@@ -1,5 +1,3 @@
-//! Validates checkout and authenticated actor identities reported by gh.
-
 use garcon_contract::gh::{GhActorIdentity, GhRepositoryIdentity};
 use garcon_contract::gh_identity::{gh_repository_identity, same_gh_repository};
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode as Code};

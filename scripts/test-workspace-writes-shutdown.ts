@@ -12,7 +12,6 @@ const result = Bun.spawnSync([process.execPath, 'test', '--max-concurrency=1',
     GARCON_TEST_WORKER: 'rust',
     GARCON_TEST_RUST_CONTROLLER_BINARY: runtime('examples/workspace-shutdown-process'),
     GARCON_TEST_RUST_EXECUTOR_BINARY: runtime('garcon-executor'),
-    // The example controller runs this executor as its managed Local worker.
     GARCON_EXECUTOR_BINARY: runtime('garcon-executor'),
     GARCON_TEST_RUST_CLI_BINARY: runtime('garcon-cli'),
     GARCON_TEST_RUST_CLI_PROBE: runtime('examples/ipc-restart-probe'),

@@ -1,6 +1,3 @@
-//! Chat handoff artifact requests and limits, shared with
-//! `contract/chat-handoff-artifact-contracts.ts`.
-
 use garcon_js::{
     clock::{parse_iso_timestamp, to_iso_string},
     is_safe_integer,

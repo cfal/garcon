@@ -154,7 +154,6 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         }
       });
       const previewRequested = otherPage.waitForRequest(previewPath);
-      // An earlier assertion can fail before the request is awaited.
       void previewRequested.catch(() => {});
       const otherPrompt = otherPage.getByPlaceholder('How can I help you today?');
       const otherDialog = otherPage.getByRole('dialog').filter({ has: otherPrompt });

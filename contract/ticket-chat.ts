@@ -31,7 +31,6 @@ export function ticketChatPromptError(template: string): TicketChatPromptError |
   return null;
 }
 
-/** Expands template variables once, without interpreting variables inside ticket content. */
 export function renderTicketChatPrompt(template: string | undefined, ticket: TicketChatSubject): string {
   const source = template?.trim() ? template : DEFAULT_TICKET_CHAT_PROMPT;
   if (ticketChatPromptError(source)) throw new Error('The ticket chat prompt template is invalid. Update it in Settings.');
@@ -42,7 +41,6 @@ export function renderTicketChatPrompt(template: string | undefined, ticket: Tic
     [TICKET_CHAT_TOKENS.description]: ticket.description,
   };
   const pattern = /{{ticket_(?:id|title|project|description)}}/g;
-  // Checks the expanded size before allocating repeated copies of a large description.
   let length = source.length;
   for (const match of source.matchAll(pattern)) length += values[match[0]]!.length - match[0].length;
   if (length > TICKET_CHAT_PROMPT_MAX_LENGTH) {

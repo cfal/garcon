@@ -3,7 +3,6 @@ import { loadCodeMirrorLanguageForFile } from '$lib/highlighting/codemirror-lang
 import { highlightGitDiffSyntheticSide } from '../git-diff-syntax-highlighter.js';
 import type { GitDiffSyntheticSide } from '../git-diff-syntax.js';
 
-// Keeps the real parser/projector boundary independent of machine speed on a large input.
 vi.mock('../git-diff-syntax.js', async (importOriginal) => {
 	const original = await importOriginal<typeof import('../git-diff-syntax.js')>();
 	return {

@@ -16,7 +16,6 @@ use crate::lifecycle::{
     process_exit_fence::{ProcessExitFence, TerminatingProcess, UnconfirmedProcessExit},
 };
 
-/// Fences process launches and joins pending native work for one integration.
 #[derive(Clone, Default)]
 pub struct AcpShutdown(Rc<Shutdown>);
 
@@ -75,7 +74,6 @@ impl AcpShutdown {
         };
         let admitted = owner.admit()?;
         let lifetime = owner.signal();
-        // The caller can disappear while its filesystem or pipe write is in progress.
         tokio::task::spawn_local(async move {
             let _admitted = admitted;
             if lifetime.is_cancelled() {
@@ -131,7 +129,6 @@ impl AcpShutdown {
     }
 
     pub(crate) async fn drain(&self) -> Result<(), UnconfirmedProcessExit> {
-        // The registration watcher also covers children force-killed before graceful retirement.
         let (retirements, ()) = tokio::join!(self.0.exits.drain(), self.0.pending.wait());
         let mut children: Vec<_> = self
             .0

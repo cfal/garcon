@@ -17,8 +17,6 @@ function dataUrl(mimeType: string, content: string): string {
   return `data:${mimeType};base64,${Buffer.from(content).toString('base64')}`;
 }
 
-// Non-image attachments of any type reach the real Codex binary as files on
-// disk that its shell tool reads.
 describe('Codex file attachments against a scripted model', () => {
   let environment: ScriptedCodexTestEnvironment | undefined;
 

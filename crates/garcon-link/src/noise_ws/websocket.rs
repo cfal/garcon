@@ -1,7 +1,3 @@
-//! The native WebSocket transport of the adapters, on tokio-tungstenite. The
-//! original has this part from Bun: a socket that queues writes, reports the
-//! bytes still queued, and closes with code 1000 or terminates.
-
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::pin::Pin;
@@ -31,21 +27,15 @@ use super::connection::{NoiseConnection, NoiseFrame, NoiseTransport, RejectedWri
 use super::errors::NoiseErrorCode;
 use super::options::MAX_FRAME_BYTES;
 
-/// `maxPayloadLength: MAX_FRAME_BYTES` of the dedicated listener. The client
-/// bounds what it reads the same way, before the connection sees it.
 pub(super) fn frame_limit() -> WebSocketConfig {
     WebSocketConfig::default()
         .max_message_size(Some(MAX_FRAME_BYTES))
         .max_frame_size(Some(MAX_FRAME_BYTES))
 }
 
-/// The dedicated listener's `backpressureLimit` with `closeOnBackpressureLimit`.
 const BACKPRESSURE_LIMIT: usize = 128 * 1024 * 1024;
-/// How long our close frame waits for the peer's before the socket is dropped.
 const CLOSE_HANDSHAKE: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Which side the stream serves: only the dedicated listener has a
-/// `backpressureLimit` that closes a socket.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Side {
     Client,
@@ -63,13 +53,9 @@ enum Activity {
     Incoming(Option<Result<Message, WebSocketError>>),
 }
 
-/// Why the driver left the loop that serves the connection.
 enum End {
-    /// The connection is finished and reported an error; the socket is only dropped.
     Aborted,
-    /// The connection is finished and closed well; the socket closes with code 1000.
     Closing,
-    /// The peer sent its close frame, which Bun reports as a `close` event.
     PeerClosed,
     Failed(NoiseErrorCode),
 }
@@ -82,13 +68,11 @@ pub(super) struct WebSocketTransport {
 
 #[derive(Default)]
 struct WriteBuffer {
-    /// Wire bytes handed to `write` and not yet flushed to the socket.
     bytes: Cell<usize>,
     drain: Notify,
 }
 
 impl WebSocketTransport {
-    /// Starts driving `stream` for `socket` and returns the transport to attach.
     pub(super) fn start<S>(
         socket: Rc<NoiseConnection>,
         stream: WebSocketStream<S>,
@@ -143,10 +127,6 @@ impl NoiseTransport for WebSocketTransport {
     }
 }
 
-/// How a failed stream reaches the connection. Once the socket is open, Bun
-/// reports every failure only as a `close` event, on either side: a reset, a
-/// bare end of stream, a protocol violation, and a close frame alike. An
-/// oversized message is delivered to the connection before Bun closes it.
 fn failure(error: &WebSocketError) -> NoiseErrorCode {
     match error {
         WebSocketError::Capacity(_) => NoiseErrorCode::ProtocolError,
@@ -154,8 +134,6 @@ fn failure(error: &WebSocketError) -> NoiseErrorCode {
     }
 }
 
-/// Hands every queued frame to the socket. What is left when the socket would
-/// block stays in the sink, so a poll that is dropped loses nothing.
 fn flush<S>(
     writer: &mut futures::stream::SplitSink<WebSocketStream<S>, Message>,
     pending: &mut VecDeque<Vec<u8>>,
@@ -186,7 +164,6 @@ where
     sink.poll_flush(cx)
 }
 
-/// Reads until the peer's close frame.
 async fn peer_close<S>(reader: &mut futures::stream::SplitStream<WebSocketStream<S>>)
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -219,7 +196,6 @@ async fn drive<S>(
         let next = poll_fn(|cx| {
             let mut incoming =
                 |cx: &mut Context<'_>| Pin::new(&mut reader).poll_next(cx).map(Activity::Incoming);
-            // Give each direction a turn under sustained bidirectional traffic.
             if read_first && let Poll::Ready(activity) = incoming(cx) {
                 return Poll::Ready(activity);
             }
@@ -244,8 +220,6 @@ async fn drive<S>(
             activity = next => activity,
         };
         read_first = !matches!(activity, Activity::Incoming(_));
-        // Bun runs what a message queued, and its nested microtasks, before the next message's
-        // callback starts, so a read that holds several messages is not applied in one poll.
         let delivered = matches!(
             activity,
             Activity::Incoming(Some(Ok(Message::Binary(_) | Message::Text(_))))
@@ -290,11 +264,8 @@ async fn drive<S>(
         if closing && buffered.bytes.get() == 0 {
             break End::Closing;
         }
-        // One hop lets what the message queued run. A continuation chain with several hops of its
-        // own is not covered: it resumes after the next message.
         if delivered && !aborted.is_cancelled() {
             if socket.take_post_receive_turn() {
-                // Producer rows can queue runnable fanout behind a continuation's first hop.
                 yield_to_event_loop().await;
             } else {
                 microtask_hop().await;
@@ -305,7 +276,6 @@ async fn drive<S>(
         End::Aborted => {}
         End::Failed(code) => {
             socket.fail(code);
-            // Logged once the connection is released, so a failing logger cannot keep it open.
             if let Some(report) = handler_panic {
                 report.log(
                     &create_logger("executor-link"),
@@ -385,7 +355,6 @@ mod tests {
             None,
         )
         .unwrap();
-        // Both sides fit in the duplex buffer: there is no OS scheduling or backpressure.
         drive(
             socket,
             stream,
@@ -432,7 +401,6 @@ mod tests {
                     aborted: aborted.clone(),
                 }));
                 socket.defer_next_message();
-                // The invalid frame aborts the attached transport from inside receive.
                 peer.send(Message::Text("not a Noise frame".into()))
                     .await
                     .unwrap();
@@ -626,7 +594,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Both leave in one turn, so the server reads them together.
         client.send(NoiseMessage::Text("first".into())).unwrap();
         client.send(NoiseMessage::Text("second".into())).unwrap();
         timeout(std::time::Duration::from_secs(5), async {

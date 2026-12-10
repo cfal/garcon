@@ -1,6 +1,3 @@
-//! The session identity plugin that OpenCode loads, and the directory that
-//! holds it for a compiled build.
-
 use std::error::Error;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -10,8 +7,6 @@ use garcon_base::errors::NamedError;
 use tokio::{sync::Mutex, task::spawn_blocking};
 use uuid::Uuid;
 
-/// The plugin OpenCode loads, which gives each shell invocation its session
-/// identity. It stays JavaScript because it runs inside OpenCode.
 pub const GARCON_SESSION_IDENTITY_PLUGIN: &str = include_str!("garcon-session-identity.mjs");
 
 const PLUGIN_DIRECTORY_PREFIX: &str = "garcon-opencode-session-identity-";
@@ -22,7 +17,6 @@ struct PluginDirectory(Option<PathBuf>);
 impl Drop for PluginDirectory {
     fn drop(&mut self) {
         if let Some(path) = self.0.take() {
-            // The last process can release custody as its executor stops.
             let _ = std::thread::Builder::new().spawn(move || std::fs::remove_dir_all(path));
         }
     }
@@ -47,7 +41,6 @@ impl SessionIdentityPlugin {
         let mut directory = self.directory.clone().lock_owned().await;
         #[cfg(test)]
         let before_write = self.before_write.clone();
-        // The blocking job holds the lock through installation even if its waiter leaves.
         spawn_blocking(move || -> BlockingResult<String> {
             let plugin_path = match directory.as_ref().and_then(|entry| entry.0.as_ref()) {
                 Some(directory) => directory.join(PLUGIN_FILE_NAME),
@@ -112,7 +105,6 @@ fn write_plugin(path: &Path) -> std::io::Result<()> {
     output.write_all(GARCON_SESSION_IDENTITY_PLUGIN.as_bytes())
 }
 
-// A directory that exists for this process alone, as `mkdtemp` makes one.
 #[cfg(unix)]
 fn create_private_directory() -> BlockingResult<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
@@ -143,8 +135,6 @@ fn create_private_directory() -> BlockingResult<PathBuf> {
     Ok(directory)
 }
 
-// `os.tmpdir()`: the first of TMPDIR, TMP, and TEMP that is set to a
-// non-blank value.
 fn temporary_directory() -> PathBuf {
     for name in ["TMPDIR", "TMP", "TEMP"] {
         if let Some(value) = std::env::var_os(name)
@@ -156,8 +146,6 @@ fn temporary_directory() -> PathBuf {
     std::env::temp_dir()
 }
 
-// `pathToFileURL(path).href`: the absolute path as a `file:` URL whose
-// pathname keeps what the URL path set leaves alone.
 #[cfg(unix)]
 pub fn path_to_file_url(path: &str) -> String {
     let cwd = std::env::current_dir()
@@ -172,7 +160,6 @@ pub fn path_to_file_url(path: &str) -> String {
             b'\n' => url.push_str("%0A"),
             b'\r' => url.push_str("%0D"),
             b'\t' => url.push_str("%09"),
-            // Bun also encodes brackets, caret, pipe, and tilde in file URL paths.
             0x00..=0x20
             | 0x22
             | 0x23

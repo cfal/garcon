@@ -1,5 +1,3 @@
-//! Serializes provider settings confirmation with durable chat selection and queue admission.
-
 use std::{
     error::Error,
     rc::Rc,
@@ -331,7 +329,6 @@ impl AgentSessionSettingsService {
         expected_agent_ownership_epoch: Option<&str>,
         signal: Option<CancellationToken>,
     ) -> ExecutionOperationResult<ChatRegistryEntry> {
-        // The reconnect budget begins before the request queues for the mutation lock.
         let deadline = (self.deadline)();
         let service = self.clone();
         let chat_id = chat_id.to_owned();
@@ -353,7 +350,6 @@ impl AgentSessionSettingsService {
         {
             return result;
         }
-        // An abandoned waiter cannot release either lock before persistence and cleanup settle.
         let policy = self.options.detached_failures.clone();
         let (done, wait) = oneshot::channel();
         self.mutations.spawn_local(async move {
@@ -590,7 +586,6 @@ impl AgentSessionSettingsService {
             }
             Ok(updated)
         };
-        // Dequeue must not observe a changed native setting before its durable selection.
         self.options
             .selection_admission_lock
             .run_exclusive(

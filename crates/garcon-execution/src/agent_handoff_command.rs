@@ -1,5 +1,3 @@
-//! Admission and retry policy for a run that changes the chat's owner.
-
 use std::rc::Rc;
 
 use garcon_chats::{

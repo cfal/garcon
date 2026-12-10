@@ -68,15 +68,12 @@ describe('scripted Pi persistence', () => {
 
       const nativeAfter = await piNativeSession(fixture, chatId);
       expect(nativeAfter).toEqual(nativeBefore);
-      // Delivery metadata on user messages is ephemeral (pending-input matching); the stable
-      // contract across restart is the message content sequence.
       const restored = await fixture.client.getMessages(chatId);
       expect(restored.messages.length).toBe(transcriptBefore.messages.length);
       expect(userContents(restored.messages)).toEqual(userContents(transcriptBefore.messages));
       expect(assistantContents(restored.messages))
         .toEqual(assistantContents(transcriptBefore.messages));
 
-      // The restarted server resumes the same pi session; turns keep appending to one file.
       const secondCursor = fixture.client.markEvents();
       const second = await fixture.client.runChat(scriptedPiRunRequest({
         chatId,
@@ -195,7 +192,6 @@ describe('scripted Pi persistence', () => {
       const native = await piNativeSession(fixture, chatId);
       await fixture.crashAndRestartGarcon();
 
-      // Execution state restarts empty: no processing ghost for the crashed chat.
       const control = await fixture.client.getExecutionControl(chatId);
       expect(control.queue.entries).toEqual([]);
       expect((await fixture.client.listChats()).sessions.find(
@@ -253,7 +249,6 @@ describe('scripted Pi persistence', () => {
         attachmentNames: [],
       }]);
       expect(await piNativeSession(fixture, chatId)).toEqual(nativeBeforeCrash);
-      // Pi now persists at the first user message, before any assistant response.
       const native = await readFile(nativeBeforeCrash.path, 'utf8');
       expect(native).toContain(lostPrompt);
       expect(native).not.toContain(lostReply);
@@ -312,7 +307,6 @@ describe('scripted Pi persistence', () => {
       const forkNative = await piNativeSession(fixture, forkChatId);
       expect(forkNative.path).not.toBe(sourceNative.path);
       expect(forkNative.agentSessionId).not.toBe(sourceNative.agentSessionId);
-      // The fork contains the source history plus the fork turn; the source is untouched.
       const forkTranscript = await fixture.client.getMessages(forkChatId);
       expect(assistantContents(forkTranscript.messages).some(
         (content) => content.includes(sourceReply),
@@ -322,7 +316,6 @@ describe('scripted Pi persistence', () => {
       )).toBe(true);
       expect((await readFile(sourceNative.path)).length).toBe(sourceSize);
 
-      // Source turns keep appending to the source file after the fork.
       const continuationCursor = fixture.client.markEvents();
       const continuation = await fixture.client.runChat(scriptedPiRunRequest({
         chatId: sourceChatId,
@@ -405,8 +398,6 @@ async function writeLegacyPiSession(input: {
   legacyPrompt: string;
   legacyReply: string;
 }): Promise<string> {
-  // Recreates Pi 0.80.10's v3 header and message-entry contract.
-  // https://github.com/earendil-works/pi/blob/8dc78834cde4e329284cf505f9e3f99763df5529/packages/coding-agent/src/core/session-manager.ts#L30-L58
   const sessionDirectory = join(input.sessionRoot, '.pi', 'agent', 'sessions');
   const nativePath = join(
     sessionDirectory,

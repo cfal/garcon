@@ -16,7 +16,6 @@ const forward = async () => {
       await child.stdin.flush();
       continue;
     }
-    // Forwards the real fork request to the two warmed Codex readers in the test.
     const response = await fetch('http://localhost/fork', { unix: socket, method: 'POST', body: line });
     if (!response.ok) throw new Error(`Codex fork test relay failed: ${await response.text()}`);
     process.stdout.write(await response.text() + '\n');

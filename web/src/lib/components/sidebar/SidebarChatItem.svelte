@@ -44,11 +44,8 @@
 		isMultiSelectMode?: boolean;
 		isMultiSelected?: boolean;
 		displayOptions?: SidebarDisplayOptions;
-		/** Nesting level beneath executor and project headers. */
 		depth?: number;
-		/** True when an executor header already names this chat's executor. */
 		executorGrouped?: boolean;
-		/** True when an Archived section header already marks this chat as archived. */
 		inArchivedSection?: boolean;
 		enableNativeDrag?: boolean;
 		enableRecenterOnRequest?: boolean;
@@ -141,7 +138,6 @@
 			onMultiSelectToggle?.(session.id, e.shiftKey);
 			return;
 		}
-		// Ctrl/Cmd+Click enters multi-select mode with this chat.
 		if ((e.metaKey || e.ctrlKey) && onEnterMultiSelect) {
 			onEnterMultiSelect(session.id);
 			return;
@@ -163,7 +159,6 @@
 
 	let menuOpen = $state(false);
 
-	// When set, the menu anchor is at cursor position instead of the 3-dots button.
 	let rightClickPos = $state<{ x: number; y: number } | null>(null);
 	let isAtCursor = $derived(rightClickPos !== null);
 
@@ -172,13 +167,11 @@
 	let menuFocusReturnTarget: HTMLButtonElement | null = null;
 	const menuTriggerClass = 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-sidebar-border/70 bg-background text-muted-foreground transition-colors hover:bg-background hover:text-foreground';
 
-	// Keeps the desktop portal owner until Bits completes its exit.
 	$effect.pre(() => {
 		if (isMobile || isMultiSelectMode) retainMenuContent = false;
 		else if (menuOpen) retainMenuContent = true;
 	});
 
-	// Positions the dropdown anchor at the cursor for desktop right-click.
 	function handleRightClick(e: MouseEvent) {
 		if (isMultiSelectMode) return;
 		e.preventDefault();
@@ -189,7 +182,6 @@
 		menuOpen = true;
 	}
 
-	// Anchors the dropdown next to the mobile 3-dot button so it opens beside the trigger.
 	function handleMobileMenuClick(e: MouseEvent) {
 		e.stopPropagation();
 		if (!itemEl) return;
@@ -235,9 +227,6 @@
 
 	let itemEl: HTMLDivElement | undefined = $state();
 
-	// Scrolls the bits-ui scroll area viewport so this item is visible.
-	// Uses manual scrollTop arithmetic because scrollIntoView does not
-	// reliably target the bits-ui viewport in a dual-overflow layout.
 	function scrollIntoViewport(el: HTMLElement) {
 		const viewport = el.closest('[data-scroll-area-viewport]');
 		if (!(viewport instanceof HTMLElement)) return;
@@ -251,7 +240,6 @@
 		}
 	}
 
-	// Scroll-to-selected on explicit chat navigation requests.
 	$effect(() => {
 		if (!enableRecenterOnRequest) return;
 		return appShell.onSidebarRecenterRequested(() => {
@@ -265,8 +253,6 @@
 
 {#snippet stateBadge()}
 	<SidebarBranchBadge {branch} {contextOnly} />
-	<!-- Virtualized section headers may be unmounted, so rows keep their archived
-	     state for assistive technology. -->
 	{#if !isMultiSelectMode && isArchived && !isPinned && inArchivedSection}
 		<span class="sr-only" data-slot="sidebar-chat-state-status">
 			{m.sidebar_chat_archived_status()}
@@ -342,8 +328,6 @@
 				{#if showDelegationArrow}<SidebarDelegationArrow depth={delegationDepth} />{/if}
 			{/snippet}
 		</ChatSummary>
-		<!-- The executor header names the executor visually; the row keeps it in its
-		     accessible name. -->
 		{#if executorGrouped && executorLabel}
 			<span class="sr-only" data-slot="sidebar-chat-executor-status">{executorLabel}</span>
 		{/if}
@@ -424,7 +408,6 @@
 		</div>
 	{/if}
 
-	<!-- Mounts the mobile dropdown anchor only after the overflow button is tapped. -->
 	{#if !isMultiSelectMode && (!isMobile || isAtCursor)}
 		<div
 			class={cn(

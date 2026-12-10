@@ -37,8 +37,6 @@ export class ConversationForkHandoffService {
 		) => Promise<ConversationSubmissionOutcome>,
 	) {}
 
-	// Continues the chat under the same agent in a fresh chat, then navigates
-	// there so the user lands in the continuation rather than the chat they left.
 	async submitHandoffCommand(
 		sourceChatId: string,
 		sourceChat: ChatSessionRecord,
@@ -59,8 +57,6 @@ export class ConversationForkHandoffService {
 		const previousText = deps.composerState.inputText;
 		const previousImages = [...deps.composerState.images];
 		deps.chatState.appendLocalNoticeForChat(sourceChatId, 'progress', m.chat_notice_handing_off_chat());
-		// Clearing through this revision on settle removes the progress notice while
-		// keeping any error notice the failure paths append after it.
 		const progressNoticeRevision = deps.chatState.noticeRevisionForChat(sourceChatId);
 		deps.chatState.isUserScrolledUp = false;
 		const clearedRevision = clearComposer
@@ -99,9 +95,6 @@ export class ConversationForkHandoffService {
 				pendingReply.apply(response);
 				return 'accepted';
 			} catch (error) {
-				// An ambiguous transport outcome may have already created the target and
-				// started its turn. Restoring the composer and calling it a failure
-				// invites a resubmission that would produce a second continuation.
 				const outcomeUnknown = error instanceof CommandOutcomeUnknownError;
 				if (!outcomeUnknown) {
 					this.#restoreComposer(sourceChatId, previousText, previousImages, clearedRevision);
@@ -151,8 +144,6 @@ export class ConversationForkHandoffService {
 		const previousText = deps.composerState.inputText;
 		const previousImages = [...deps.composerState.images];
 		deps.chatState.appendLocalNoticeForChat(sourceChatId, 'progress', m.chat_notice_forking_chat());
-		// Clearing through this revision on settle removes the progress notice while
-		// keeping any error notice the failure paths append after it.
 		const progressNoticeRevision = deps.chatState.noticeRevisionForChat(sourceChatId);
 		deps.chatState.isUserScrolledUp = false;
 		const clearedRevision = clearComposer
@@ -272,8 +263,6 @@ export class ConversationForkHandoffService {
 		}
 	}
 
-	// Resolves null when the user declines a handoff fork, so callers stay silent instead of
-	// reporting a failure.
 	async #performForkOnly(
 		sourceChatId: string,
 		upToOrdinal?: number,
@@ -340,7 +329,6 @@ export class ConversationForkHandoffService {
 			}
 			return 'accepted';
 		} catch (error) {
-			// An unconfirmed fork may already exist; restoring the command would invite a second one.
 			const outcomeUnknown = error instanceof CommandOutcomeUnknownError;
 			if (!outcomeUnknown) {
 				this.#restoreComposer(sourceChatId, previousText, previousImages, clearedRevision);

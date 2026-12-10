@@ -1,5 +1,3 @@
-//! Runs an Antigravity single query.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

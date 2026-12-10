@@ -1,7 +1,5 @@
 use rusqlite::ffi;
 
-// Result Codes and Extended Result Codes from SQLite 3.54.1's sqlite3.h
-// (bundled by libsqlite3-sys 0.40.0).
 pub(super) fn sqlite_code_name(code: i32) -> Option<&'static str> {
     macro_rules! names {
         ($($name:ident),* $(,)?) => {

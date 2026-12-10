@@ -8,7 +8,6 @@ import { readLedgerSnapshot } from '../../../integration-tests/support/ledger-fi
 import { startServer, type ServerBuild, type StartedServer } from '../environment.js';
 
 const repoRoot = resolve(import.meta.dir, '../../..');
-// The stand-in controller ignores the controller's arguments and answers a few routes.
 const probe: ServerBuild = { label: 'probe', command: [process.execPath, resolve(import.meta.dir, 'fixtures/probe-server.ts')] };
 
 const started: StartedServer[] = [];
@@ -226,9 +225,7 @@ describe('startServer', () => {
     expect(restarted.dirs).toEqual(server.dirs);
     expect(restarted.token).toBe(server.token);
     expect(restarted.pid).not.toBe(server.pid);
-    // The first process saved what it held when it stopped, and the second one loaded it.
     expect(await (await fetch(`${restarted.baseUrl}/api/v1/things`)).json()).toMatchObject({ items: [{ id: expect.any(String) }] });
-    // The first process is gone.
     await expect(fetch(`${server.baseUrl}/api/v1/auth/status`, { signal: AbortSignal.timeout(2_000) })).rejects.toThrow();
   });
 
@@ -276,14 +273,12 @@ describe('startServer', () => {
 
   test('starts with authentication disabled when a scenario asks for it, and takes no token', async () => {
     const server = await start({ account: 'none', auth: 'disabled' });
-    // The sign-in route refuses while authentication is disabled, so there is no token to take.
     expect(server.token).toBe('');
     expect(await (await fetch(`${server.baseUrl}/api/v1/auth/status`)).json())
       .toEqual({ needsSetup: false, isAuthenticated: true, authDisabled: true });
     const login = await fetch(`${server.baseUrl}/api/v1/auth/login`, { method: 'POST' });
     expect(login.status).toBe(403);
     expect(await login.json()).toMatchObject({ errorCode: 'AUTH_CHANGE_FORBIDDEN' });
-    // A scenario that asks for an account still gets one.
     const provisioned = await start({ auth: 'disabled' });
     expect(provisioned.token).toBe('');
     expect(provisioned.credentials.password).not.toBe('');

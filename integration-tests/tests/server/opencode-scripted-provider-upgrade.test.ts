@@ -49,7 +49,6 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
     environment = undefined;
   });
 
-  // https://github.com/anomalyco/opencode/blob/733b2c627e5aec39cb33cc22373bdce33053ef2c/packages/opencode/test/provider/openai.test.ts#L4-L31
   test('forwards the OpenAI ultrafast service tier through the real binary', async () => {
     const responses = FakeCodexModel.start();
     const held = responses.scriptHeldTurn([]);
@@ -104,7 +103,6 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
     }
   }, 120_000);
 
-  // https://github.com/anomalyco/opencode/blob/733b2c627e5aec39cb33cc22373bdce33053ef2c/packages/opencode/src/session/message-v2.ts#L300-L315
   test('replays xAI PNG native tool attachments but omits GIFs without losing tool text', async () => {
     const testEnvironment = requireEnvironment();
     const png = ONE_PIXEL_PNG;
@@ -162,7 +160,6 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
             { toolCallId: gifCall, content: 'Image read successfully' },
           ]);
           const transcript = await fixture.client.getMessages(chatId);
-          // Parallel reads publish in completion order.
           const reads = messagesOfType(transcript.messages, 'read-tool-use');
           expect(reads.map((tool) => tool.toolId).sort()).toEqual([pngCall, gifCall].sort());
           expect(messagesOfType(transcript.messages, 'tool-result')).toHaveLength(2);
@@ -248,7 +245,6 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
           ...withOpenCodeProvider({ npm: '@ai-sdk/openai-compatible' }),
           resolveServerEnvironment: (directories) => ({
             ...testEnvironment.resolveServerEnvironment(directories),
-            // Activates the native Responses loader without reusing the persisted config key.
             XAI_API_KEY: 'opencode-scripted-xai-env-key',
           }),
         },
@@ -260,7 +256,6 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
     }
   }, 120_000);
 
-  // https://github.com/anomalyco/opencode/blob/f4e363c8295fa90a03dddc451882fffe8fbce357/packages/opencode/src/session/message-v2.ts#L445-L498
   test('replaces the oldest inline images on the model wire without removing them from native history', async () => {
     const testEnvironment = requireEnvironment();
     const images = [0x61, 0x62, 0x63].map((fill, index) => {
@@ -345,7 +340,6 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
       ...withOpenCodeProvider({ npm: '@ai-sdk/openai-compatible' }),
       resolveServerEnvironment: (directories) => ({
         ...testEnvironment.resolveServerEnvironment(directories),
-        // The individual resize limit is independent of the history budget under test.
         OPENCODE_CONFIG_CONTENT: JSON.stringify({
           attachment: { image: { auto_resize: false, max_base64_bytes: 9 * 1024 * 1024 } },
         }),
@@ -355,8 +349,6 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
 });
 
 function paddedPng(fill: number): Buffer {
-  // The ancillary chunk makes each PNG about 8.5 MiB encoded: two exceed the
-  // 15 MiB retention target but only three cross the 25 MiB trigger.
   const png = Buffer.from(ONE_PIXEL_PNG, 'base64');
   const paddingBytes = 6.375 * 1024 * 1024;
   const chunk = Buffer.alloc(paddingBytes + 12, fill);

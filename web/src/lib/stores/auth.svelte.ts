@@ -134,7 +134,6 @@ export class AuthStore {
 			void this.reconcile();
 		};
 		const storage = (event: StorageEvent) => {
-			// Fences the document even if an unrelated write arrives before the epoch event.
 			if (!isBrowserDataCurrent()) {
 				this.#abandonFromPeer('epoch-changed');
 				return;
@@ -142,7 +141,6 @@ export class AuthStore {
 			try {
 				if (event.storageArea && event.storageArea !== window.localStorage) return;
 			} catch {
-				// Retains credential verification when browser storage becomes unavailable.
 			}
 			if (
 				event.key === null ||
@@ -169,7 +167,6 @@ export class AuthStore {
 					else if (!isBrowserDataCurrent()) this.#abandonFromPeer('epoch-changed');
 				};
 			} catch {
-				/* Storage and wakeup checks remain available. */
 			}
 		}
 		this.#dispose = () => {
@@ -209,7 +206,6 @@ export class AuthStore {
 		this.needsSetup = false;
 		this.error = null;
 		if (newerStoredCandidate) {
-			// Retains the verified response without overwriting an unverified sibling candidate.
 			retainAuthToken(data.token);
 			this.#setAvailability('repairing');
 			this.#scheduleRepair(2_000);
@@ -459,7 +455,6 @@ export class AuthStore {
 				discardStoredAuthToken(candidate);
 			}
 			if (candidate !== this.token && this.token && this.token !== this.#uncertainToken) {
-				// Untrusted storage must not revoke an independently accepted memory session.
 				try {
 					const current = this.token;
 					const data = await getUser(current);
@@ -513,7 +508,6 @@ export class AuthStore {
 			}
 			return;
 		}
-		// A failed transport probe cannot revoke an independently accepted session.
 		if (this.availability === 'active' && !this.#uncertainToken && isTransientRequestFailure(error)) {
 			this.#scheduleRepair(2_000);
 			return;
@@ -541,7 +535,6 @@ export class AuthStore {
 				epoch: logout.coordinated ? logout.epoch : null,
 			});
 		} catch {
-			/* The persisted epoch also notifies and fences sibling tabs. */
 		}
 		this.#abandon();
 		this.#logoutTask = this.#finishLogout(token, logout);
@@ -569,7 +562,6 @@ export class AuthStore {
 			await apiLogout(token);
 			revoked = true;
 		} catch {
-			/* Local logout still completes. */
 		}
 		const cleared = await cleanup;
 		const params = new URLSearchParams({ loggedOut: revoked ? 'confirmed' : 'unconfirmed' });

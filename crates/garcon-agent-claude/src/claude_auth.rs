@@ -40,7 +40,6 @@ pub async fn get_claude_auth_status(
         };
     }
 
-    // Running the CLI follows its own configuration directory and auth storage rules.
     let path = std::env::var_os("PATH");
     let output = match probe_executable_async(binary, path.as_deref()).await {
         Ok(()) => {

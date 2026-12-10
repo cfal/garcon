@@ -294,7 +294,6 @@ fn command_approval_kind(
         None => Ok(CommandApprovalKind::Command),
         Some(Value::String(kind)) if kind == "command" => Ok(CommandApprovalKind::Command),
         Some(Value::String(kind)) if kind == "writeStdin" => Ok(CommandApprovalKind::WriteStdin),
-        // Human-only checkpoints require a capability Garcon does not advertise.
         _ => Err(CodexApprovalError::UnsupportedCommandKind),
     }
 }

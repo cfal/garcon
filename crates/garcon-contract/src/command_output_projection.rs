@@ -1,6 +1,3 @@
-//! The projection of command output, shared with
-//! `contract/command-output-projection.ts`.
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -47,7 +44,6 @@ pub fn project_command_output(
         let Some(ChatMessage::CommandOutput(output)) = message else {
             continue;
         };
-        // INFALLIBLE: the first pass indexed every command output.
         let (first_index, stdout_count) = output_evidence[output.command_id.as_str()];
         let complete = output.channel == CommandOutputChannel::Stdout
             && output.offset == 0

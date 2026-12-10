@@ -19,7 +19,6 @@ export class WorkspaceWindowAddMenuState {
 	overflowMenuOpen = $state(false);
 	inlineActionCount = $state(0);
 	#pendingPromotedAction: HTMLElement | null = null;
-	// Stays non-reactive because Svelte teardown reads the previous reactive values.
 	#pendingLayoutFocusRestore: HTMLElement | null = null;
 
 	constructor(private readonly options: WorkspaceWindowAddMenuOptions) {
@@ -138,7 +137,6 @@ export class WorkspaceWindowAddMenuState {
 	}
 
 	handleCloseAutoFocus(event: Event): void {
-		// Layout handoff owns focus until the replacement controls have rendered.
 		if (this.overflowMenuOpen || this.#pendingPromotedAction || this.#pendingLayoutFocusRestore)
 			event.preventDefault();
 	}

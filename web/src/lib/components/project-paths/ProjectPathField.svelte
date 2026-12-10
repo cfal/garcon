@@ -85,7 +85,6 @@
 		if (clearSuppressedFocusTimer) clearTimeout(clearSuppressedFocusTimer);
 	});
 
-	// ArrowDown enters the popover's list, because an owner may reserve Tab for completion.
 	const handleKeydown: NonNullable<HTMLInputAttributes['onkeydown']> = (event) => {
 		inputProps.onkeydown?.(event);
 		if (event.defaultPrevented || event.key !== 'ArrowDown') return;

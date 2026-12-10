@@ -27,8 +27,6 @@ export interface VirtualListDomDriverOptions {
 	onUserIntent(): void;
 }
 
-// Matches TanStack Virtual's deliberate CSS-pixel rounding before the offsetHeight fallback.
-// https://github.com/TanStack/virtual/blob/e9874f033c74afd3251eeb9f3e60b2530cc7ae88/packages/virtual-core/src/index.ts#L259-L286
 function blockSize(entry: ResizeObserverEntry | undefined, element: HTMLElement): number {
 	return Math.round(entry?.borderBoxSize?.[0]?.blockSize ?? element.offsetHeight);
 }

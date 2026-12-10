@@ -1,6 +1,3 @@
-//! Managed Local: a worker on a loopback link backs "local" through the same
-//! remote client as other executors, with Local's wire shape and authority.
-
 use std::{
     cell::{Cell, RefCell},
     error::Error,
@@ -68,7 +65,6 @@ use tokio_util::sync::CancellationToken;
 const PROJECT: &str = "/synthetic-local";
 const DEADLINE: Duration = Duration::from_secs(15);
 
-/// Executor IDs and endpoint protocols the controller's resolver received.
 type Resolutions = Rc<RefCell<Vec<(String, Vec<ApiProtocol>)>>>;
 
 fn description(instance: &str) -> Value {
@@ -102,14 +98,12 @@ fn ready_wire(instance: &str) -> String {
     )
 }
 
-/// Requests a holding worker answers only after the test releases them.
 const HELD: [&str; 3] = [
     "projects.resolveFileMentions",
     "files.read",
     "execution.start",
 ];
 
-/// Requests one worker received, in arrival order, with the lane each used.
 #[derive(Default)]
 struct Received {
     calls: RefCell<Vec<(String, RpcLane)>>,
@@ -147,7 +141,6 @@ fn credential_reference(provider: &str) -> Opaque {
     }}))
 }
 
-/// Stands in for one `garcon-executor --managed-local` process.
 struct Worker {
     link: Rc<WebSocketLink>,
     serving: Rc<RefCell<Option<Rc<ExecutorRpcConnection>>>>,
@@ -159,7 +152,6 @@ impl Worker {
     fn dial(address: &str, instance: &'static str, hold: bool) -> Self {
         let mut options = WebSocketLinkOptions::new(LinkRole::Worker, SECRET.into());
         options.no_tls = true;
-        // An exited process never redials; keep a closed fixture from returning.
         options.redial_delays_ms = Some(vec![600_000]);
         let link = WebSocketLink::new(options).unwrap();
         let serving = Rc::new(RefCell::new(None));
@@ -227,7 +219,6 @@ impl Worker {
             .await
     }
 
-    /// Waits until `method` arrives and returns the lane it arrived on.
     async fn received(&self, method: &str) -> RpcLane {
         timeout(DEADLINE, async {
             loop {
@@ -253,7 +244,6 @@ impl Worker {
     }
 }
 
-/// The controller resolver's view of a request that holds until cancelled.
 #[derive(Default)]
 struct HeldCredential {
     signal: RefCell<Option<CancellationToken>>,
@@ -433,7 +423,6 @@ impl Controller {
     }
 }
 
-/// Renders a call failure as its delivery outcome and message.
 fn outcome(error: &(dyn Error + 'static)) -> String {
     let call = as_agent_call_error(error)
         .unwrap_or_else(|| panic!("expected a delivery outcome: {error:?}"));
@@ -463,7 +452,6 @@ async fn managed_local_projects_the_local_wire_shape_and_serves_only_credential_
                 ExecutorSnapshotAvailability::Offline
             );
 
-            // A worker that exits before connecting reports its reason without a transition.
             manager.local_worker_exited("Local executor exited with status 101");
             assert_eq!(controller.changes.get(), 1);
             assert!(controller.availability.borrow().is_empty());
@@ -521,8 +509,6 @@ async fn managed_local_projects_the_local_wire_shape_and_serves_only_credential_
             );
             assert_eq!(controller.resolutions.borrow().len(), 3);
 
-            // Local reports CLI authority for the controller's own listener; the
-            // managed worker link never forwards controller CLI calls.
             let cli = worker
                 .call("", "controllerCli.describe", Value::Null)
                 .await
@@ -724,7 +710,6 @@ async fn an_exit_report_for_a_replaced_worker_leaves_the_replacement_serving() {
                 timeout(DEADLINE, held).await.unwrap().unwrap(),
                 Ok("instance-b".into())
             );
-            // Reconnecting projects the recorded error, so the stale reason would show here.
             second.link.dispose().await;
             controller
                 .until(|| manager.is_reconnecting(LOCAL_EXECUTOR_ID))
@@ -740,7 +725,6 @@ async fn an_exit_report_for_a_replaced_worker_leaves_the_replacement_serving() {
                 Some(&ExecutorAvailability::Offline)
             );
             let changes = controller.changes.get();
-            // A repeated report for the settled process changes nothing.
             manager.local_worker_exited_for_instance(Some("instance-b"), "duplicate report");
             assert_eq!(controller.changes.get(), changes);
             assert_eq!(
@@ -780,8 +764,6 @@ async fn credential_resolution_cancellation_is_driven_by_the_worker() {
             );
             assert!(controller.resolutions.borrow().is_empty());
 
-            // The worker's cancellation reaches the resolver, and the worker's call
-            // settles from that cancellation rather than from the resolver's reply.
             let signal = CancellationToken::new();
             let pending = spawn_local(resolve("held", &signal));
             timeout(DEADLINE, controller.held_credential.entered.notified())
@@ -801,8 +783,6 @@ async fn credential_resolution_cancellation_is_driven_by_the_worker() {
             );
             timeout(DEADLINE, resolver.cancelled()).await.unwrap();
 
-            // An abort has no wire form, so one the controller raises on its own
-            // reaches the worker as a provider failure.
             let error = worker.resolve("fixture", "aborted").await.unwrap_err();
             assert!(!is_abort_error(error.as_ref()));
             let failure = error.downcast_ref::<AgentIntegrationError>().unwrap();
@@ -849,8 +829,6 @@ fn terminal_authority() -> TerminalAuthority {
     }
 }
 
-/// Holds a bulk call, a launch on a bound producer and a terminal attachment
-/// on the first worker, then reports its exit with or without a prior socket loss.
 async fn exit_settles_bulk_producer_and_terminal_work(socket_lost_first: bool) {
     let controller = Controller::start().await;
     let manager = &controller.manager;
@@ -947,7 +925,6 @@ async fn exit_settles_bulk_producer_and_terminal_work(socket_lost_first: bool) {
     let lost = Err("Unknown: The connection to the executor dropped before it replied.".into());
     assert_eq!(timeout(DEADLINE, read).await.unwrap().unwrap(), lost);
     assert_eq!(timeout(DEADLINE, launch).await.unwrap().unwrap(), lost);
-    // The retired binding is not held for a reconnect that cannot come.
     let closed = timeout(DEADLINE, integration.producers.close(binding.clone(), None))
         .await
         .unwrap()
@@ -970,7 +947,6 @@ async fn exit_settles_bulk_producer_and_terminal_work(socket_lost_first: bool) {
     let unavailable = "NotDispatched: Terminal attachment is unavailable";
     assert_eq!(outcome(input().await.unwrap_err().as_ref()), unavailable);
 
-    // The replacement neither adopts the retired binding nor the old attachment.
     let second = controller.connect("instance-b", false).await;
     let stale = integration.producers.bind(bind(), None).await.unwrap_err();
     let stale = as_agent_call_error(stale.as_ref()).unwrap();

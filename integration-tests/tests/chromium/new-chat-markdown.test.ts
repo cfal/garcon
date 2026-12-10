@@ -131,7 +131,6 @@ test('New Chat keeps its 300px input cap in Source and formatted modes on deskto
       expect(await formatted.evaluate(node => node.scrollHeight > node.clientHeight)).toBe(true);
       await browserExpect(source).toHaveValue(longDraft);
       await page.screenshot({ path: join(artifacts, `new-chat-markdown-sizing-${width}.png`) });
-      // Keeps focus inside the dialog while the storage event replaces the focused editor.
       await composer.locator('[data-composer-group="prompt"] button:enabled').first().focus();
       await setFormat(page, 'source');
       await browserExpect(source).toBeVisible();

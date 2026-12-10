@@ -155,7 +155,6 @@ pub fn validate_ticket_caller(caller: TicketCaller) -> Result<TicketCaller> {
 }
 
 pub fn ticket_fingerprint(payload: &impl Serialize, caller: &TicketCaller) -> Result<String> {
-    // Durable operation hashes use the legacy user spelling, in the original field order.
     let mut projected = serde_json::to_value(payload)?;
     let field = match projected["action"].as_str() {
         Some("create") => Some("input"),

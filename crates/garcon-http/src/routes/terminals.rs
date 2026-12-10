@@ -1,5 +1,3 @@
-//! Browser HTTP controls for executor-owned terminals.
-
 use std::rc::Rc;
 
 use garcon_base::http_error::{json_error, status_code};
@@ -84,7 +82,6 @@ pub fn create_terminal_routes(controller: Rc<TerminalController>) -> RouteMap<Ro
                             Err(error) => terminal_error(error),
                         }
                     }
-                    // INFALLIBLE: only the four registered methods reach this handler.
                     _ => unreachable!("unexpected terminal HTTP method"),
                 }
             }

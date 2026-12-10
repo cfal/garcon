@@ -1,6 +1,3 @@
-// Agent, model, and permission mode state for the active chat session.
-// Manages cycling through permission modes and models.
-
 import type { SessionAgentId } from '$lib/chat/sessions/chat-session-types';
 import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
 import type { AgentSettingsEnvelope } from '$shared/agent-integration';
@@ -26,7 +23,6 @@ export class AgentState {
 	thinkingMode = $state<ThinkingMode>('none');
 	agentSettings = $state<AgentSettingsEnvelope>(createEmptyAgentSettings('claude'));
 
-	/** Sets the selected agent. */
 	setAgentId(agentId: SessionAgentId): void {
 		this.agentId = agentId;
 	}
@@ -36,12 +32,10 @@ export class AgentState {
 		this.agentSettings = settings;
 	}
 
-	/** Sets a thinking mode supported by the selected agent. */
 	setThinkingMode(mode: ThinkingMode): void {
 		this.thinkingMode = mode;
 	}
 
-	/** Sets the full model selection including API provider metadata. */
 	setModelSelection(selection: ModelSelectionPayload): void {
 		this.model = selection.model;
 		this.apiProviderId = selection.apiProviderId ?? null;

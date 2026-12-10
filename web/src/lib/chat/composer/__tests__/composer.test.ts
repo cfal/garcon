@@ -1,6 +1,3 @@
-// Unit tests for ComposerState class. Tests synchronous state management;
-// submitMessage and localStorage-dependent draft methods are not tested here.
-
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { ComposerState } from '../composer.svelte';
 import { ChatDraftStore } from '../chat-draft-store.svelte.js';

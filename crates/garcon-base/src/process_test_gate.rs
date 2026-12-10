@@ -1,5 +1,3 @@
-//! Process-boundary rendezvous for crash tests.
-
 use std::{env, io::Read, os::unix::net::UnixStream, path::Path};
 
 pub fn hold_at(path: &Path, phase: &str) {
@@ -11,8 +9,6 @@ pub fn hold_at(path: &Path, phase: &str) {
     let socket = env::var_os("GARCON_RS_TEST_GATE_SOCKET").expect("crash gate socket path");
     match UnixStream::connect(socket) {
         Ok(mut stream) => {
-            // The accept tells the parent the child is held. Closing the peer
-            // releases it when the test does not kill the process.
             let _ = stream.read(&mut [0]);
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

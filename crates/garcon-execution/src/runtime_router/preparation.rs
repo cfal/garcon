@@ -1,5 +1,3 @@
-//! Prepares a captured launch without marking it dispatched.
-
 use garcon_base::{interactive_deadline::read_before, keyed_lock::LockAborted};
 use garcon_chats::{registry_contracts::ChatRegistryEntry, store::ChatRegistry};
 use garcon_contract::{
@@ -271,7 +269,6 @@ impl LaunchTranscript<'_> {
                 }),
             });
         }
-        // The input is already taken, so only the file resolution is retried.
         let signal = retry_signal(options.execution_admission.as_deref());
         let prompt = retry_after_session_loss(
             || {

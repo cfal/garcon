@@ -60,7 +60,6 @@ async fn dispatches_all_declared_methods_and_rejects_undeclared_methods() {
                 let service = ["files.", "git.", "gh.", "terminals.", "controllerCli.", "projects.",
                     "apiProviders.", "executor."]
                     .iter().any(|prefix| name.starts_with(prefix));
-                // A missing target file is enough to reach dispatch without performing a write.
                 let request = if name.starts_with("files.") {
                     json!({"projectPath": path, "filePath": "missing", "parentPath": path, "name": ""})
                 } else {

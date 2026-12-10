@@ -1,5 +1,3 @@
-//! Reads OpenCode's server-sent event stream and classifies its events.
-
 use std::{collections::VecDeque, error::Error};
 
 use futures::{Stream, StreamExt, stream::LocalBoxStream};
@@ -12,7 +10,6 @@ use serde_json::{Map, Value};
 use super::sdk_client::{OpenCodeClient, OpenCodeEnvelopes};
 use crate::errors::error;
 
-/// One event of the server-wide `/global/event` stream.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SseEvent {
     pub id: Option<String>,
@@ -21,7 +18,6 @@ pub struct SseEvent {
 }
 
 impl SseEvent {
-    /// The property `key` of the event: `null` where the original read `undefined`.
     pub(crate) fn property(&self, key: &str) -> &Value {
         self.properties
             .as_ref()
@@ -54,8 +50,6 @@ impl OpenCodeAssistantTerminal {
     }
 }
 
-// The server-wide /global/event stream wraps each per-instance event in an envelope.
-// The normalizer drops durable sync copies before they reach turn processing.
 pub fn unwrap_global_event(envelope: &Value) -> Option<SseEvent> {
     let payload = as_record(envelope)
         .get("payload")
@@ -124,8 +118,6 @@ pub async fn stream_global_events(
     .boxed_local())
 }
 
-// The SDK converts CRLF and CR separately on every newly decoded read. A CR
-// at one chunk's end followed by LF in the next becomes two LFs there too.
 pub(crate) fn read_sdk_events<T, E>(
     body: impl Stream<Item = Result<T, E>> + 'static,
     signal: AbortSignal,
@@ -230,7 +222,6 @@ impl SdkEventFrames {
                 1
             };
             bytes = &bytes[ending_bytes..];
-            // One line ending can still be the start of the frame delimiter.
             if self.line_ending_bytes == 0 {
                 self.line_ending_bytes = ending_bytes;
                 continue;
@@ -320,14 +311,10 @@ pub(crate) fn is_compaction_assistant(info: &Map<String, Value>) -> bool {
             || info.get("agent").and_then(Value::as_str) == Some("compaction"))
 }
 
-// OpenCode marks every provider-created automatic compaction control part with auto=true.
-// https://github.com/anomalyco/opencode/blob/49c69c5ed3ccf706b61b3febb43c8aaff7f8325e/packages/opencode/src/session/compaction.ts#L513-L536
 pub fn is_open_code_compaction_control_part(event: &SseEvent) -> bool {
     compaction_part(event, false)
 }
 
-// A summarize-kicked manual compaction carries auto !== true on its control part;
-// the running compaction turn adopts it to acquire its provider message identity.
 pub fn is_open_code_manual_compaction_control_part(event: &SseEvent) -> bool {
     compaction_part(event, true)
 }
@@ -340,8 +327,6 @@ fn compaction_part(event: &SseEvent, manual: bool) -> bool {
     part["type"].as_str() == Some("compaction") && (part["auto"].as_bool() == Some(true)) != manual
 }
 
-// The metadata key distinguishes compaction continuation from other synthetic text parts.
-// https://github.com/anomalyco/opencode/blob/49c69c5ed3ccf706b61b3febb43c8aaff7f8325e/packages/opencode/src/session/compaction.ts#L486-L501
 pub fn is_open_code_compaction_continuation_part(event: &SseEvent) -> bool {
     if event.kind != "message.part.updated" {
         return false;
@@ -352,9 +337,6 @@ pub fn is_open_code_compaction_continuation_part(event: &SseEvent) -> bool {
         && part["metadata"]["compaction_continue"].as_bool() == Some(true)
 }
 
-/// The session an event belongs to, as the payload names it. A non-string value
-/// comes back as it is, because the original returns it unchanged; `None` is
-/// the original's `undefined`.
 pub fn extract_session_id(event: &SseEvent) -> Option<Value> {
     let last = event.kind.starts_with("session.").then(|| {
         event
@@ -369,7 +351,6 @@ pub fn extract_session_id(event: &SseEvent) -> Option<Value> {
     ]
     .into_iter()
     .find(|value| is_truthy(value))
-    // `a || b || c` is `c` when every operand is falsy, even a defined falsy `c`.
     .or_else(|| last.flatten())
     .cloned()
 }
@@ -381,9 +362,6 @@ pub struct OpenCodeSessionRetryStatus {
     pub next_attempt_at: Option<String>,
 }
 
-// Reads the retry arm of the typed session.status union. Retry classification
-// is upstream's decision; only the payload discriminant is inspected here.
-// https://github.com/anomalyco/opencode/blob/49c69c5ed3ccf706b61b3febb43c8aaff7f8325e/packages/schema/src/session-status-event.ts#L9-L32
 pub fn open_code_session_retry_status(
     event: &SseEvent,
 ) -> Result<Option<OpenCodeSessionRetryStatus>, Box<dyn Error>> {
@@ -450,8 +428,6 @@ pub struct OpenCodeRetryNotice {
     pub content: String,
 }
 
-// One notice per distinct scheduled attempt: the key identifies the attempt so
-// stream replays and repeated status frames do not append duplicate rows.
 pub fn open_code_retry_notice(
     event: &SseEvent,
 ) -> Result<Option<OpenCodeRetryNotice>, Box<dyn Error>> {

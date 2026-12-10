@@ -1,5 +1,3 @@
-//! The executor Files service port and its request and result types.
-
 use async_trait::async_trait;
 use garcon_contract::file_contracts::{
     CanonicalFileIdentity, DirectoryEntry, FileRevision, FileRevisionResponse, FileTreeEntryType,

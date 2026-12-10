@@ -115,14 +115,9 @@ export type ScheduledPromptRunOutcome = (typeof SCHEDULED_PROMPT_RUN_OUTCOMES)[n
 
 export interface ScheduledPromptRunLogEntry {
   at: string;
-  // Null for scheduler-wide events that no single prompt owns.
   scheduledPromptId: string | null;
-  // The prompt's label when the run was claimed or reconciled, kept so the entry still
-  // names its prompt after that prompt is edited or removed. Null exactly when
-  // `scheduledPromptId` is; empty only for a schedule action without a body.
   promptLabel: string | null;
   outcome: ScheduledPromptRunOutcome;
-  // The chat that received or was created by the run, when one exists.
   chatId: string | null;
   message: string;
 }
@@ -529,7 +524,6 @@ export function normalizeScheduledPromptsSnapshot(value: unknown): ScheduledProm
   return { revision: raw.revision as number, prompts, runLog };
 }
 
-// A label accompanies exactly the entries that a prompt owns.
 function isRunLogPromptLabel(value: unknown, scheduledPromptId: string | null): value is string | null {
   if (scheduledPromptId === null) return value === null;
   return typeof value === 'string' && value.length <= SCHEDULED_PROMPT_LABEL_MAX_LENGTH;

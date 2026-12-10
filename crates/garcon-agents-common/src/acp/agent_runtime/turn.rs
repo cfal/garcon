@@ -190,11 +190,6 @@ impl AcpAgentRuntime {
         }))
     }
 
-    /// Ends a turn whose work panicked or was dropped before it settled. The
-    /// session's converter state may be torn, so the turn is not flushed
-    /// again, and the session is retired, which closes its process through the
-    /// process's owner. No terminal is published once admission closed or
-    /// shutdown began.
     fn fail_abandoned_turn(
         &self,
         session: &SessionRef,
@@ -202,7 +197,6 @@ impl AcpAgentRuntime {
         admission: Option<&CancellationToken>,
     ) {
         let client = Rc::clone(&session.borrow().client);
-        // The process still closes if the converter or a callback unwinds below.
         let _close = defer(move || {
             if client.is_connected() {
                 client.close();
@@ -904,7 +898,6 @@ impl AcpAgentRuntime {
         }
     }
 
-    /// Logs a contained panic through the provider's logger when it has one.
     fn log_panic(&self, report: &PanicReport, message: &str, context: &[(&str, Value)]) {
         match &self.0.logger {
             Some(logger) => report.log_agent(logger.as_ref(), message, context),
@@ -912,7 +905,6 @@ impl AcpAgentRuntime {
         }
     }
 
-    /// The agent and session the original logs a turn failure with.
     fn log_context(&self, session: Option<&SessionRef>) -> [(&'static str, Value); 2] {
         let id = session.and_then(|session| Some(session.try_borrow().ok()?.id.clone()));
         [
@@ -1020,7 +1012,6 @@ impl AcpAgentRuntime {
     }
 
     fn timestamp(&self) -> String {
-        // INFALLIBLE: wall-clock timestamps are within the JavaScript Date range.
         to_iso_string(self.0.clock.now_ms()).expect("the timestamp is in the Date range")
     }
 }
@@ -1049,8 +1040,6 @@ struct AbandonedTurn {
 }
 
 impl AbandonedTurn {
-    /// A cleanup that panics on torn state is logged, not passed to the
-    /// caller or out of a Drop.
     fn end_contained(&self, site: &'static str) {
         if let Err(report) = contain_sync(site, || {
             self.runtime
@@ -1062,9 +1051,6 @@ impl AbandonedTurn {
     }
 }
 
-/// Fails a turn whose work panicked, or that is dropped before it settled: by
-/// an unwind, by an outer boundary after a sibling's panic, or with its
-/// LocalSet. Settling disarms it.
 struct TurnUnwind(Option<AbandonedTurn>);
 
 impl TurnUnwind {

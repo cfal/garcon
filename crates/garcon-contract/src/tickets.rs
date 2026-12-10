@@ -1,6 +1,3 @@
-//! Tickets and their comments, links, owners, statuses, priorities, error
-//! codes, and limits, shared with `contract/tickets.ts`.
-
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize, Serializer};
 

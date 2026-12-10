@@ -80,8 +80,6 @@
 		};
 	});
 
-	// Spinner set selection is randomized once per load and reset whenever
-	// the selected chat changes while the indicator remains visible.
 	$effect(() => {
 		const nextSelectionKey = spinnerSelectionKey ?? null;
 		if (!isVisible) {

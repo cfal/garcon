@@ -1,6 +1,3 @@
-//! Idle chats keep their session producers registered while the controller's
-//! idle trim retires their writers to the cache size (ADR-035).
-
 use super::*;
 
 const CACHE: usize = 10;
@@ -119,7 +116,6 @@ fn registry_project_path(fixture: &Fixture) -> String {
         .project_path
 }
 
-/// Retires the chat's writer once nothing pins it; a session lease alone must not.
 async fn evict_idle(fixture: &Fixture, chat: &str) {
     let key = fixture.store.capture_chat_key(chat).unwrap();
     timeout(WAIT, async {
@@ -166,7 +162,6 @@ async fn idle_session_chats_retire_writers_to_the_cache_and_rewarm_for_late_outp
             evict_idle(&fixture, &follow_up).await;
             evict_idle(&fixture, CHAT).await;
 
-            // The session producer outlived its turn; its late output warms the evicted writer.
             assert!(
                 !fixture
                     .store

@@ -1,6 +1,3 @@
-//! Registry-backed start, resume, and turn control. A lost launch reply leaves
-//! the same run active for its captured producer binding to settle.
-
 mod compaction;
 
 use std::{
@@ -157,7 +154,6 @@ impl RegisteredTurnRunner {
         Self { options, bindings }
     }
 
-    /// For the settings service's live provider configuration check.
     pub fn has_admitted_provider_turn(&self, chat: &str) -> bool {
         self.options
             .ledger
@@ -581,7 +577,6 @@ impl RegisteredTurnRunner {
         run: &str,
         result: ExecutionOperationResult<AgentExecutionHandle>,
     ) -> ExecutionOperationResult<()> {
-        // The original awaits the launch wrapper even when there is no handle.
         microtask_hop().await;
         match result {
             Ok(handle) => {
@@ -589,7 +584,6 @@ impl RegisteredTurnRunner {
                     .registry
                     .runtime_sessions()
                     .retain_or_abort_handle(chat, agent, run, handle);
-                // Session publication can enqueue before this reservation is released.
                 microtask_hop().await;
             }
             Err(error)
@@ -635,7 +629,6 @@ impl RegisteredTurnRunner {
         let prepare = async {
             Self::assert_admission(&options)?;
             let adoption = self.ensure_adopted(&launch, &options).await;
-            // Inline dispatch stops at Bun's adoption await, even for an existing view.
             microtask_hop().await;
             adoption?;
             require_chat_for_launch(&self.options.chats, chat, options.model.as_deref())

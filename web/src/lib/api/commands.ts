@@ -1,5 +1,3 @@
-// Slash-command API for the chat composer's "/" autocomplete.
-
 import { apiGet, type ApiFetchOptions } from './client.js';
 import type { SlashCommand, SlashCommandsResponse } from '$shared/slash-commands';
 
@@ -12,7 +10,6 @@ export interface SlashCommandParams {
 	projectPath?: string | null;
 }
 
-/** Fetches the slash commands available for a project's agent. */
 export async function getSlashCommands(
 	params: SlashCommandParams,
 	options?: ApiFetchOptions,

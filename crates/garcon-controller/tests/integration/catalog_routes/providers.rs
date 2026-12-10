@@ -302,8 +302,6 @@ async fn discovers_api_provider_models_without_persisting_them() {
 #[tokio::test]
 async fn does_not_clear_the_cache_when_testing_or_discovering_provider_models() {
     live(async |_, address, local| {
-        // A cold catalog reads the readiness fence and then resolves the
-        // integration inventory. A cache hit only reads the readiness fence.
         let catalog_reads = async || {
             let before = local.readiness_reads.get();
             let result = catalog(address).await;

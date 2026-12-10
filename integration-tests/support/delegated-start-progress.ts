@@ -44,7 +44,6 @@ export async function requestSnapshotChild(
     const accepted = await fixture.client.runDirectChat({ chatId: parent, content: prompt, agent: fixture.directAgents.openAi });
     if (!accepted.turnId) throw new Error('The snapshot request was accepted without a turn id');
     const source = await held.received;
-    // Install the hold after the request matches, before its result can start the acknowledgment.
     const acknowledgment = options.holdAcknowledgment
       ? fixture.fakeProviders.openAi.holdNext({ model: source.body.model })
       : undefined;
@@ -70,9 +69,6 @@ export async function waitForStartOutcome(
   return detail;
 }
 
-// After its request turn, the parent runs a turn for each start outcome it is
-// told about and any turn the test starts. Waiting for the last of them keeps
-// its frames out of the teardown or restart that follows.
 export async function waitForParentTurnsFinished(
   fixture: IntegrationFixture, parent: string, requestTurnId: string, cursor: number, count: number,
 ): Promise<AgentRunFinishedMessage[]> {

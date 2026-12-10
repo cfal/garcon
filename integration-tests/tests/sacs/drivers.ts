@@ -145,9 +145,6 @@ function filesystemHistorySource(
   };
 }
 
-// Dropping every native line containing the marker removes the identities the
-// integration would resolve a fork boundary from, without disturbing the rest
-// of the session record.
 function pathBackedForkingFacet(agentId: string): SacsNativeForkingFacet {
   return {
     kind: 'native-forking',
@@ -557,8 +554,6 @@ const piDriver: SacsDriverFactory = {
   },
 };
 
-// Antigravity has no pre-ledger chats to adopt and no parseable native history,
-// so it registers neither import facet; native forking is unavailable over ACP.
 const antigravityDriver: SacsDriverFactory = {
   id: 'antigravity',
   label: 'Antigravity',
@@ -579,7 +574,6 @@ const antigravityDriver: SacsDriverFactory = {
       startRequest: (_fixture, input) => scriptedAntigravityStartRequest(input),
       runRequest: (_fixture, input) => scriptedAntigravityRunRequest(input),
       holdAssistant: (_fixture, content) => heldTurn(environment.model.scriptHeldTurn([geminiText(content)])),
-      // A cooperative cancel abandons the held model request, so no tool step is needed.
       holdInterruptibleAssistant: (_fixture, content) => heldTurn(environment.model.scriptHeldTurn([geminiText(content)])),
       scriptAssistant: (_fixture, content) => environment.model.scriptTurn([geminiText(content)]),
       ...scriptedModelControls(environment.model),
@@ -726,7 +720,6 @@ export const allSacsScriptedDriverFactories: readonly SacsDriverFactory[] = [
   directAnthropicDriver,
   ...(process.platform === 'linux' ? [openCodeDriver] : []),
   piDriver,
-  // Runs wherever the pinned agy binary is installed; CI installs it.
   ...(ANTIGRAVITY_BINARY ? [antigravityDriver] : []),
 ];
 

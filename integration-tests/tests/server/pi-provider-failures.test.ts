@@ -24,8 +24,6 @@ import {
   type ScriptedPiTestEnvironment,
 } from '../../support/scripted-pi.js';
 
-// Locks Pi's provider-failure contract. Pi surfaces the final failure as an ErrorMessage and
-// the Garcon-visible run fails only after agent_settled closes the four-attempt retry cycle.
 const PI_ATTEMPTS_PER_PROCESS = 4;
 
 let environment: ScriptedPiTestEnvironment | undefined;
@@ -346,8 +344,6 @@ describe('scripted Pi provider failures', () => {
   test('never wedges the chat when the model has no scripted response', async () => {
     const testEnvironment = requireEnvironment();
     const requestCursor = testEnvironment.model.markRequests();
-    // With no scripted turn, every retry receives a 500 and records a protocol violation.
-    // The run still settles and the bounded retry appetite remains observable.
     await withIntegrationFixture('pi-scripted-exhaustion', async (fixture) => {
       const chatId = fixture.newChatId();
       const cursor = fixture.client.markEvents();
@@ -373,7 +369,6 @@ describe('scripted Pi provider failures', () => {
         requestCursor,
         PI_ATTEMPTS_PER_PROCESS,
       );
-      // The violations above were provoked on purpose; clear them before recovery.
       testEnvironment.model.clearProtocolViolations();
 
       const recoveryReply = marker('EXHAUSTION_RECOVERY_REPLY');
@@ -426,7 +421,6 @@ function marker(label: string): string {
   return `SCRIPTED_PI_FAILURES_${label}_${crypto.randomUUID().replaceAll('-', '')}`;
 }
 
-// Waits for one complete retry cycle before another scripted turn is installed.
 async function waitForNewRequestCount(
   model: FakeChatCompletionsModel,
   cursor: number,

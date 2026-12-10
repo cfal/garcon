@@ -1,5 +1,3 @@
-//! Runs a one-shot query on the selected integration, without opening a chat.
-
 use std::rc::Rc;
 
 use garcon_base::keyed_lock::LockAborted;

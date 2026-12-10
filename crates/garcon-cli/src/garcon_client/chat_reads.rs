@@ -1,6 +1,3 @@
-//! Reads of a chat: its snapshot, transcript page, export, handoff artifact,
-//! turn receipt, and the chat list.
-
 use garcon_contract::{
     agent_turn_receipt::{AgentTurnReceipt, parse_agent_turn_receipt},
     chat_export_contracts::{

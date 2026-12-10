@@ -1,5 +1,3 @@
-//! The recorded cases of `contract/file-contracts.ts`.
-
 use garcon_cases::{CaseError, text, unknown};
 use garcon_contract::file_contracts::{
     directory_name_problem, is_file_revision, parse_create_directory_request,
@@ -12,7 +10,6 @@ use serde_json::{Value, json};
 use super::helpers::{self, optional, plain};
 
 fn dispatch_file_contracts(function: &str, args: &[Value]) -> Result<Value, CaseError> {
-    // Each parser takes `unknown`, which reads `undefined` as any other non-record.
     let argument = |function: &str| unknown(function, args.first());
     match function {
         "isFileRevision" => {
@@ -20,7 +17,6 @@ fn dispatch_file_contracts(function: &str, args: &[Value]) -> Result<Value, Case
             Ok(json!(is_file_revision(&value)))
         }
         "directoryNameProblem" => {
-            // The original takes a typed string.
             let name =
                 text(function, args.first())?.ok_or_else(|| CaseError::unhandled(function))?;
             Ok(optional(directory_name_problem(name), |problem| {

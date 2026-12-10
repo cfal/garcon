@@ -64,8 +64,6 @@ async fn read_version(workspace_dir: &Path) -> Result<Option<VersionStamp>, Work
     }))
 }
 
-/// Opens current workspaces and completes data-free initialization without
-/// running the old migration ladder.
 pub async fn open_workspace(workspace_dir: &Path) -> Result<(), Box<dyn Error>> {
     if let Some(stamp) = read_version(workspace_dir).await? {
         match stamp.version.cmp(&CURRENT_WORKSPACE_VERSION) {
@@ -127,7 +125,6 @@ async fn initialize_fresh_workspace(workspace_dir: &Path) -> Result<(), Box<dyn 
         }
     }
     if let Some(suffix) = assignment_prefix {
-        // Appending keeps the file a valid seed prefix even if recovery is interrupted.
         let mut file = fs::OpenOptions::new()
             .append(true)
             .open(workspace_dir.join(ASSIGNMENT_FILE))
@@ -308,7 +305,6 @@ mod tests {
         }
     }
 
-    // Creating a Windows symlink would require runner privileges or Developer Mode.
     #[cfg(unix)]
     #[tokio::test]
     async fn refuses_an_assignment_seed_symlink_without_modifying_its_target() {

@@ -216,7 +216,6 @@ impl SnippetService {
                     expanded,
                 )
             }
-            // INFALLIBLE: a missing entry returns before resolving the context.
             (None, None) => unreachable!("snippet or preamble exists"),
         };
         Ok(ExpandSnippetResponse {

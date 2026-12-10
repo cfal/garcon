@@ -1,5 +1,3 @@
-//! Parses NUL-separated Git diff file lists.
-
 use garcon_contract::git::DiffStats;
 use garcon_js::{Number, array_index, parse_int};
 use indexmap::{IndexMap, IndexSet};

@@ -16,7 +16,6 @@ export function isGhActorIdentity(value: unknown): value is GhActorIdentity {
     && Object.keys(value).every(key => key === 'id' || key === 'login');
 }
 
-// Repository URLs bind persisted names to the GitHub host that owns them.
 export function ghRepositoryIdentity(repository: { nameWithOwner: string; url: string }): GhRepositoryIdentity | null {
   try {
     const url = new URL(repository.url);

@@ -1,5 +1,3 @@
-//! Discovers OpenCode models and resolves their thinking variants.
-
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -93,8 +91,6 @@ impl OpenCodeModelDiscovery {
                 .boxed_local()
                 .shared();
             self.pending.replace(Some(pending.clone()));
-            // Armed before the spawn, so a discovery task dropped or unwinding
-            // before it settles still lets a later caller discover again.
             let release = defer({
                 let discovery = self.clone();
                 move || {

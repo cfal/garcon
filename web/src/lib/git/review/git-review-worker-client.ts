@@ -26,7 +26,6 @@ interface Request {
 	timer?: ReturnType<typeof setTimeout>;
 }
 
-// Shares bounded admission across review surfaces; their existing demand schedulers own priority.
 export class GitReviewWorkerClient {
 	private worker: GitReviewWorkerPort | null = null;
 	private active: Request | null = null;
@@ -128,7 +127,6 @@ export class GitReviewWorkerClient {
 	private fail(request: Request, error: Error): void {
 		if (this.active === request) {
 			this.active = null;
-			// Termination interrupts synchronous parsers; an abort message cannot.
 			this.retire();
 		} else {
 			const index = this.queue.indexOf(request);

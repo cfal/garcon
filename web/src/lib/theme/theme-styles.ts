@@ -2,7 +2,6 @@ import { isDefaultThemeId, type ThemeId } from './themes.js';
 
 const pendingStylesheets = new Map<ThemeId, Promise<void>>();
 
-// Returns synchronously when the profile sheet already participates in the cascade.
 export function loadThemeStyles(id: ThemeId): Promise<void> | undefined {
 	if (isDefaultThemeId(id)) return;
 	const previous = pendingStylesheets.get(id);
@@ -21,7 +20,6 @@ export function loadThemeStyles(id: ThemeId): Promise<void> | undefined {
 
 	const existing = document.head.querySelector<HTMLLinkElement>(`link[data-garcon-theme="${id}"]`);
 	if (existing?.sheet) return;
-	// By CSR start, a parser-inserted boot link has either loaded or failed.
 	existing?.remove();
 
 	const link = document.createElement('link');

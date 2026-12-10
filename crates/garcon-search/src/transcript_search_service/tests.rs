@@ -1329,7 +1329,6 @@ async fn execution_timeout_and_failed_readmission_leave_the_peer_available() {
             frame.admission_signal = Some(&admission);
             let request = service.search(frame);
             let expire = async {
-                // The peer is independent while the first reader is held.
                 tokio::task::yield_now().await;
                 admission.cancel();
                 assert_eq!(
@@ -1558,7 +1557,6 @@ async fn publishes_the_first_status_even_when_it_equals_the_one_it_starts_with()
                 listener.borrow_mut().push(status.clone())
             }));
 
-            // A workspace with the feature off takes this path at startup.
             service.disable_and_delete(&signal).await.unwrap();
             assert!(
                 published.borrow().is_empty(),
@@ -1572,7 +1570,6 @@ async fn publishes_the_first_status_even_when_it_equals_the_one_it_starts_with()
                 assert_ne!(statuses[0].updated_at, "1970-01-01T00:00:00.000Z");
             }
 
-            // An unchanged status is not published again.
             service.disable_and_delete(&signal).await.unwrap();
             sleep(Duration::from_millis(400)).await;
             assert_eq!(published.borrow().len(), 1);
@@ -1636,7 +1633,6 @@ async fn a_resync_panic_keeps_supervising_the_restarted_indexer() {
         .await;
 }
 
-/// Yields its first frame, then panics on the next poll.
 struct PanicsAfterFirstFrame(Option<TranscriptSearchSyncFrame>);
 
 #[async_trait(?Send)]
@@ -1711,7 +1707,6 @@ async fn a_panicked_ingest_job_fails_alone_and_the_queue_drains() {
         .await;
 }
 
-/// Signals when the job reaches its source, then holds it there.
 struct HeldSource {
     entered: Option<oneshot::Sender<()>>,
     release: Option<oneshot::Receiver<()>>,

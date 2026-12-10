@@ -1,5 +1,3 @@
-//! Replays the recorded cases of the ACP runtime.
-
 use std::borrow::Cow;
 use std::error::Error;
 use std::rc::Rc;
@@ -20,26 +18,21 @@ use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-/// A typed result as it crosses the JSON boundary, in the order the port writes it.
 fn wire(value: impl Serialize) -> Result<Value, CaseError> {
     let bytes =
         serde_json::to_vec(&value).map_err(|error| CaseError::undeliverable(error.to_string()))?;
     garcon_js::json::from_slice(&bytes).map_err(|error| CaseError::undeliverable(error.to_string()))
 }
 
-/// The error the port threw, in the recording's form.
 fn thrown(error: &(dyn Error + 'static)) -> CaseError {
     let metadata = error_metadata(error);
     CaseError::new(metadata.name, error.to_string())
 }
 
-/// A recorded argument the original received as a value or as `undefined`.
 fn optional(function: &str, argument: Option<&Value>) -> Result<Option<Value>, CaseError> {
     Ok(round_tripped(function, argument)?.map(Cow::into_owned))
 }
 
-/// A result in the recording's form: an object with a `$` key of its own is
-/// wrapped, so that it is never read as a marker.
 fn recorded(value: &Value) -> Value {
     match value {
         Value::Array(items) => Value::Array(items.iter().map(recorded).collect()),
@@ -58,8 +51,6 @@ fn recorded(value: &Value) -> Value {
     }
 }
 
-/// The splitter of the recording: a `marker` reports what follows its first
-/// occurrence as the failure, and `null` publishes every chunk as text.
 fn splitter(marker: Option<String>) -> Rc<dyn Fn(&str) -> AcpSplitChunk> {
     Rc::new(move |chunk| {
         let Some(marker) = &marker else {
@@ -120,8 +111,6 @@ fn rpc_error(function: &str, args: &[Value]) -> Result<AcpRpcError, CaseError> {
     ))
 }
 
-/// An error the original received that is not an `AcpRpcError`: the recorded
-/// `Error`, or a stand-in for a thrown value that is no error at all.
 fn other_error(argument: Option<&Value>) -> Result<Box<dyn Error>, CaseError> {
     let stand_in = || {
         let text = match argument {

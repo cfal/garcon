@@ -1,9 +1,3 @@
-//! Verified, account-private byte streams for local HTTP/1.1.
-//!
-//! Unix requires trusted storage parents: the config root and, for the worker,
-//! its `executor` directory. The endpoint checks `.ipc` and `cli.sock` without
-//! following symlinks, not each ancestor in the storage path.
-
 use std::{fmt, io, path::Path, time::Duration};
 
 use tokio::{
@@ -88,17 +82,14 @@ impl Endpoint {
         self.role
     }
 
-    /// A diagnostic locator that does not reveal the user's path or SID.
     pub fn locator(&self) -> &'static str {
         platform::locator(self.role)
     }
 
-    /// Reports namespace occupancy, not liveness or authorization.
     pub async fn is_present(&self) -> Result<bool, Error> {
         platform::is_present(&self.address).await
     }
 
-    /// The caller holds the selected role's storage lease through listener cleanup.
     pub async fn listen(&self) -> Result<Listener, Error> {
         Ok(Listener {
             inner: platform::listen(&self.address).await?,
@@ -106,7 +97,6 @@ impl Endpoint {
         })
     }
 
-    /// Verifies the peer and the pinned generation on this stream before returning it.
     pub async fn connect(&self, expected: Option<Generation>) -> Result<Connected, Error> {
         let mut stream = timeout(OPEN_LIMIT, platform::connect(&self.address))
             .await
@@ -149,7 +139,6 @@ impl Listener {
         self.generation
     }
 
-    /// Writes the local generation only after the OS has authenticated the peer.
     pub async fn accept(&mut self) -> Result<ServerStream, Error> {
         let mut stream = self.inner.accept().await?;
         let mut preface = [0; PREFACE_BYTES];
@@ -161,7 +150,6 @@ impl Listener {
         Ok(stream)
     }
 
-    /// Call after dropping accepted streams. Returns when the local name is released.
     pub async fn close(self) -> Result<(), Error> {
         self.inner.close().await
     }

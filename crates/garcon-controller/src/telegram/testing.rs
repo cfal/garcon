@@ -1,5 +1,3 @@
-//! Controller tests' hold on Telegram's replies.
-
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
@@ -21,8 +19,6 @@ struct Scripted {
     dropped: HashMap<&'static str, usize>,
 }
 
-/// Answers every Telegram method with the `result` it was given, and holds the
-/// requests a test asks it to hold until they are released or dropped.
 #[derive(Default)]
 pub(crate) struct TelegramScript(Rc<RefCell<Scripted>>);
 
@@ -31,7 +27,6 @@ impl TelegramScript {
         self.0.borrow_mut().answers.insert(method, result);
     }
 
-    /// Holds the next request of `method` once it arrives.
     pub(crate) fn hold(&self, method: &'static str) -> TelegramHold {
         let (arrived, reached) = oneshot::channel();
         let (release, released) = oneshot::channel();
@@ -51,14 +46,12 @@ impl TelegramScript {
         self.0.borrow().answered.get(method).copied().unwrap_or(0)
     }
 
-    /// Counts the held requests that were dropped before their release.
     pub(crate) fn dropped(&self, method: &'static str) -> usize {
         self.0.borrow().dropped.get(method).copied().unwrap_or(0)
     }
 }
 
 pub(crate) struct TelegramHold {
-    /// Resolves once the held request has arrived.
     pub(crate) reached: oneshot::Receiver<()>,
     release: Option<oneshot::Sender<()>>,
 }
@@ -71,7 +64,6 @@ impl TelegramHold {
     }
 }
 
-/// Lets a controller's notifier answer from this script.
 pub(crate) fn scripted(script: Rc<TelegramScript>) -> ScriptedTransport {
     ScriptedTransport(script)
 }
@@ -85,7 +77,6 @@ fn method_of(url: &str) -> &'static str {
     }
 }
 
-// Counts a request only when its reply never arrived, which is a dropped hold.
 struct WhileHeld {
     script: Rc<RefCell<Scripted>>,
     method: &'static str,

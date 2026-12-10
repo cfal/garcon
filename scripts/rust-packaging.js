@@ -24,7 +24,6 @@ export async function sha256File(file) {
   return hash.digest('hex');
 }
 
-// Lists every file under the bundle root in `sha256sum --check` format.
 export async function writeBundleChecksums(root) {
   const files = (await fs.readdir(root, { recursive: true, withFileTypes: true }))
     .filter((entry) => entry.isFile())
@@ -104,7 +103,6 @@ export function packageRust() {
   return stageBundle({ withWebBuild: true });
 }
 
-// Packages only dist/rust/bin, for an image that takes its web build from another stage.
 export function packageRustBinaries() {
   return stageBundle({ withWebBuild: false });
 }

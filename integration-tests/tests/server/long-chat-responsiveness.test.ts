@@ -9,12 +9,6 @@ import {
   withIntegrationFixture,
 } from '../../support/integration-fixture.js';
 
-// 30,000 native rows. Before whole-history work moved into bounded steps and a
-// Worker, reloading a history this long held the server's event loop for over
-// a second, which dropped browser heartbeats and executor links. The limit
-// leaves room for shared CI runners, where remote-controller round trips can
-// briefly exceed 200 ms without any step holding the loop. The bound remains
-// well below the over-one-second stalls this test is intended to catch.
 const TURNS = 15_000;
 const BODY = 'Synthetic long-chat content with generic identifiers and no real data. '.repeat(3);
 const PING_INTERVAL_MS = 25;

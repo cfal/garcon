@@ -1,7 +1,3 @@
-//! The used subset of `@opencode-ai/sdk/v2` (1.19.6). The shared HTTP client
-//! refuses cross-origin redirects; the OpenCode server Garcon spawns does not
-//! redirect these endpoints.
-
 use std::error::Error;
 
 use async_trait::async_trait;
@@ -317,7 +313,6 @@ async fn decode_response(
     if status.is_success() {
         let data = match media {
             None => {
-                // The SDK returns the unread stream for a missing Content-Type.
                 if status == StatusCode::NO_CONTENT {
                     Value::Null
                 } else {
@@ -342,13 +337,11 @@ async fn decode_response(
                     .await
                     .map_err(provider_http::interrupted_body_error)?;
                 if operation == OpenCodeRequest::SessionMessages {
-                    // This endpoint can return an entire transcript in one JSON array.
                     tokio::task::spawn_blocking(move || decode_json_body(&bytes)).await??
                 } else {
                     decode_json_body(&bytes)?
                 }
             }
-            // Garcon does not inspect a Blob returned in place of a JSON payload.
             Some(_) => empty_object(),
         };
         return Ok(OpenCodeSdkResult::success(data, status.as_u16()));
@@ -402,7 +395,6 @@ pub(super) mod tests {
     use super::*;
     use crate::agents::opencode::sse_events::stream_global_events;
 
-    // The pinned SDK on Bun 1.4.3 reports this for interrupted text, JSON and error bodies.
     pub(in crate::agents::opencode) const CONNECTION_CLOSED: &str = "ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()";
 
     #[derive(Clone, Copy, Debug)]

@@ -1,6 +1,3 @@
-//! The chat commands the review runner issues through the workspace's start,
-//! session, chat ID, and settings services.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;
@@ -94,9 +91,6 @@ impl ReviewCommands for WorkspaceReviewCommands {
     }
 }
 
-// The original spreads the scheduled input into a start with an empty image
-// list and the agent's own settings envelope; a missing envelope is left for
-// the start command to refuse.
 fn scheduled_start(input: ScheduledReviewStart) -> ExecutorResult<ChatStartInput> {
     let ScheduledReviewStart {
         chat_id,
@@ -105,7 +99,6 @@ fn scheduled_start(input: ScheduledReviewStart) -> ExecutorResult<ChatStartInput
         command,
         target,
     } = input;
-    // INFALLIBLE: the runner passes back the ID the allocator produced.
     let chat_id = ChatId::parse_str(&chat_id).expect("an allocated chat ID is canonical");
     let agent_settings = parse_agent_settings_by_id(target.agent_settings_by_id.as_value())
         .and_then(|mut settings| settings.shift_remove(&target.agent_id));

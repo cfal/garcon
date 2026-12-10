@@ -1,22 +1,8 @@
-//! JavaScript number semantics and the string rules the ported code shares:
-//! `Number(text)`, `Number::toString`, `parseInt`, `Math.round`, `String.prototype.trim`,
-//! `encodeURIComponent`, and the order in which JavaScript enumerates object keys.
-
 use std::cmp::Ordering;
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// A JavaScript `number` that can be fractional and reaches JSON output.
-///
-/// It serializes as JavaScript writes it: `serde_json` writes the `f64` 1.0 as
-/// `1.0` and 1e21 as `1e21`, where JavaScript writes `1` and `1e+21`. A number
-/// that is not finite is written as `null`, as `JSON.stringify` does.
-///
-/// The number is written as a raw JSON token, so it is exact when a value is
-/// serialized to text, a byte buffer, or a writer. `serde_json::to_value`
-/// cannot hold the token: it parses it again into a plain `f64`, which then
-/// prints as `serde_json` prints.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Number(pub f64);
 
@@ -57,21 +43,15 @@ impl Serialize for Number {
     }
 }
 
-/// `Number::toString()` in base 10, which is also what `JSON.stringify` writes
-/// for a finite number. `NaN`, the infinities, and zero print as JavaScript
-/// prints them.
 pub fn number_to_string(value: f64) -> String {
     ryu_js::Buffer::new().format(value).to_owned()
 }
 
-/// `Number(text)`: a trimmed numeric literal, `0` for blank text, and `NaN`
-/// for anything else.
 pub fn string_to_number(text: &str) -> f64 {
     let value = trim(text);
     if value.is_empty() {
         return 0.0;
     }
-    // A radix prefix takes no sign.
     for (prefix, radix) in [
         ("0x", 16),
         ("0X", 16),
@@ -111,15 +91,6 @@ fn radix_digits(digits: &str, radix: u32) -> f64 {
     parse_int(digits, radix).unwrap_or(f64::NAN)
 }
 
-/// `parseInt(text, radix)`. A radix of 0 means the radix was not given.
-/// Returns `None` for `NaN`.
-///
-/// Bun's `parseInt` follows JavaScriptCore
-/// (https://github.com/WebKit/WebKit/blob/6f5f583b55ecab83b237a8fd1a5aade75acef938/Source/JavaScriptCore/runtime/ParseInt.h#L136-L253):
-/// in base 10 a long digit run is converted exactly, and in another base the
-/// value accumulates in `f64` arithmetic, which the specification permits to
-/// be an approximation. The port repeats that arithmetic so the results are
-/// equal and not merely close.
 pub fn parse_int(text: &str, radix: u32) -> Option<f64> {
     if radix != 0 && !(2..=36).contains(&radix) {
         return None;
@@ -165,8 +136,6 @@ pub fn parse_int(text: &str, radix: u32) -> Option<f64> {
     if digits.is_empty() {
         return None;
     }
-    // Where the accumulation has lost digits, base 10 converts the digit run
-    // again and a power-of-two radix recovers them.
     if number >= 9007199254740992.0 {
         number = match radix {
             10 => parse_decimal(&digits),
@@ -177,19 +146,14 @@ pub fn parse_int(text: &str, radix: u32) -> Option<f64> {
     Some(if negative { -number } else { number })
 }
 
-/// A digit run in base 10 as the nearest `f64`, as a numeric literal is read.
 fn parse_decimal(digits: &[u64]) -> f64 {
     let text: String = digits
         .iter()
         .map(|digit| char::from(b'0' + *digit as u8))
         .collect();
-    // A run of digits is always a numeric literal; one too large is infinite.
     text.parse().unwrap_or(f64::INFINITY)
 }
 
-/// JavaScriptCore's `parseIntOverflow`
-/// (ParseInt.h, lines 59 to 79 of the commit above): a power-of-two radix adds
-/// each digit times its power, from the last digit back to the first.
 fn parse_int_overflow(digits: &[u64], radix: u32) -> f64 {
     let radix = f64::from(radix);
     let mut number = 0.0_f64;
@@ -207,16 +171,13 @@ fn parse_int_overflow(digits: &[u64], radix: u32) -> f64 {
     number
 }
 
-/// `Math.round`: rounds half toward positive infinity.
 pub fn math_round(value: f64) -> f64 {
     if value == 0.0 || !value.is_finite() {
         return value;
     }
-    // A negative value that rounds to zero yields negative zero.
     if (-0.5..0.0).contains(&value) {
         return -0.0;
     }
-    // The exact fraction decides, not the rounded sum `value + 0.5`.
     let magnitude = value.abs();
     let floor = magnitude.floor();
     let fraction = magnitude - floor;
@@ -229,38 +190,30 @@ pub fn math_round(value: f64) -> f64 {
     if value < 0.0 { -rounded } else { rounded }
 }
 
-/// `Number.isInteger(value)`.
 pub fn is_integer(value: f64) -> bool {
     value.is_finite() && value.trunc() == value
 }
 
-/// `Number.isSafeInteger(value)`: an integer that a `number` holds exactly.
 pub fn is_safe_integer(value: f64) -> bool {
     is_integer(value) && value.abs() <= 9007199254740991.0
 }
 
-/// `Number.isFinite(value)` for a value that is known to be a `number`.
 pub fn is_finite_number(value: f64) -> bool {
     value.is_finite()
 }
 
-/// `String.prototype.trim()`.
 pub fn trim(text: &str) -> &str {
     text.trim_matches(is_whitespace)
 }
 
-/// `String.prototype.trimStart()`.
 pub fn trim_start(text: &str) -> &str {
     text.trim_start_matches(is_whitespace)
 }
 
-/// `String.prototype.trimEnd()`.
 pub fn trim_end(text: &str) -> &str {
     text.trim_end_matches(is_whitespace)
 }
 
-/// Whether `character` is ECMAScript whitespace or a line terminator, the set
-/// `trim` removes. U+0085 is not in it.
 pub fn is_whitespace(character: char) -> bool {
     matches!(
         character,
@@ -279,8 +232,6 @@ pub fn is_whitespace(character: char) -> bool {
     )
 }
 
-/// The array index a property key names, if it is one: a canonical decimal
-/// string from 0 to 2^32 - 2.
 pub fn array_index(key: &str) -> Option<u64> {
     if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
@@ -294,8 +245,6 @@ pub fn array_index(key: &str) -> Option<u64> {
     }
 }
 
-/// Puts property keys in the order JavaScript enumerates them: array indexes
-/// in ascending numeric order, then every other key in the given order.
 pub fn sort_object_keys(keys: &mut [String]) {
     keys.sort_by(
         |left, right| match (array_index(left), array_index(right)) {
@@ -307,8 +256,6 @@ pub fn sort_object_keys(keys: &mut [String]) {
     );
 }
 
-/// `encodeURIComponent(text)`: every byte but `A-Z a-z 0-9 - _ . ! ~ * ' ( )`
-/// is `%XX` in upper-case hex.
 pub fn encode_uri_component(text: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut encoded = String::with_capacity(text.len());
@@ -390,7 +337,6 @@ mod tests {
         ] {
             assert!(string_to_number(text).is_nan(), "{text:?}");
         }
-        // A sign is allowed only before a decimal literal or an infinity.
         assert_eq!(string_to_number("-5"), -5.0);
         assert_eq!(string_to_number("+5"), 5.0);
     }
@@ -421,7 +367,6 @@ mod tests {
             (1e23, "1e+23"),
             (1.5e20, "150000000000000000000"),
             (123456.789, "123456.789"),
-            // Two shortest forms tie; JavaScript writes the even one.
             (f64::from_bits(0x4318_1996_d751_52d1), "1695883772318900.2"),
             (f64::from_bits(0x42af_c888_d706_b720), "17473074856795.562"),
         ] {
@@ -443,8 +388,6 @@ mod tests {
         );
         let array = vec![Number(f64::NAN), Number(f64::INFINITY), Number(-0.0)];
         assert_eq!(serde_json::to_string(&array).unwrap(), "[null,null,0]");
-        // `to_value` cannot hold the raw token: it parses the token again and
-        // keeps a plain `f64`, which prints as `serde_json` prints.
         assert_eq!(
             serde_json::to_value(Number(12.5)).unwrap(),
             serde_json::json!(12.5)
@@ -474,7 +417,6 @@ mod tests {
             serde_json::to_string(&settings).unwrap(),
             r#"{"min":1,"step":0.5}"#
         );
-        // An integer beyond 2^53 rounds as `JSON.parse` rounds it.
         let big: Number = crate::json::from_str("9007199254740993").unwrap();
         assert_eq!(big, Number(9007199254740992.0));
         assert!(crate::json::from_str::<Number>("\"1\"").is_err());
@@ -540,8 +482,6 @@ mod tests {
 
     #[test]
     fn classifies_numbers_as_javascript_does() {
-        // `Number.isInteger`, `Number.isSafeInteger`, `Number.isFinite`, as
-        // Bun 1.4.5 answers for each value.
         for (value, integer, safe, finite) in [
             (0.0, true, true, true),
             (-0.0, true, true, true),
@@ -550,7 +490,6 @@ mod tests {
             (-9007199254740991.0, true, true, true),
             (9007199254740991.0, true, true, true),
             (1e15, true, true, true),
-            // An integer beyond 2^53 is still an integer, but not a safe one.
             (9007199254740992.0, true, false, true),
             (1e21, true, false, true),
             (1e300, true, false, true),

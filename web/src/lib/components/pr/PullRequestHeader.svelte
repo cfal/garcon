@@ -66,7 +66,6 @@
 			class="group rounded-sm underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
 			title={m.pull_request_open_on_github()}
 		>
-			<!-- The word joiner keeps the icon on the line of the title's last word. -->
 			{pull.title}<span aria-hidden="true"
 				>&#8288;<ExternalLink
 					class="ml-1.5 inline-block h-4 w-4 align-[-0.125em] text-muted-foreground group-hover:text-foreground"

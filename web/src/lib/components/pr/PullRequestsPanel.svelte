@@ -31,7 +31,6 @@
 	interface PullRequestsPanelProps {
 		controller: PullRequestsStore;
 		isMobile?: boolean;
-		// Shows a review chat; on desktop beside this view.
 		onOpenChat: (chatId: string) => void;
 	}
 
@@ -42,7 +41,6 @@
 	const isFiltered = $derived(
 		Boolean(pullRequests.query) || pullRequests.repositoryFilter !== null,
 	);
-	// Rows name their repository only when more than one is connected.
 	const showsRepositoryNames = $derived(reviews.repositories.length > 1);
 	const hasScanFailures = $derived(
 		reviews.repositories.some((repository) => repository.scan.status !== 'ok'),
@@ -78,14 +76,12 @@
 		return registerNativeWorkspaceScrollRegion(region, 'contextual');
 	});
 
-	// Loads the selection's detail and reloads its runs when the inbox snapshot changes.
 	$effect(() => {
 		void reviews.snapshot;
 		void pullRequests.selectedKey;
 		untrack(() => pullRequests.syncSelection());
 	});
 
-	// The least recent successful scan, so the caption never overstates freshness.
 	const updatedAge = $derived.by(() => {
 		const scannedAt = reviews.repositories
 			.map((repository) => repository.scan.scannedAt)
@@ -105,7 +101,6 @@
 		collapsedGroups = next;
 	}
 
-	// Desktop opens the pull request's review chat beside the inbox; mobile keeps the user here.
 	function selectEntry(entry: PullRequestReviewInboxEntry): void {
 		pullRequests.select(entry);
 		const chatId = entry.latestRun?.chatAvailable ? entry.latestRun.chatId : null;

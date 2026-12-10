@@ -1,10 +1,3 @@
-//! Wires process-local ownership, admission, and queue delivery through ports.
-//! The server's LocalSet owns execution work. Assembly supplies committed
-//! terminals through the subscription port and queues per-chat lifecycle
-//! events after transcript publication.
-//! Chat commands use [`ChatExecutionCommands`], read-only consumers use
-//! [`ChatExecutionQueries`], and shutdown calls the coordinator directly.
-
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -276,8 +269,6 @@ impl ChatExecutionQueries for ExecutionReadState {
     }
 }
 
-/// Exposes the real query facet before the dispatch ports exist. No command
-/// facet, admission hooks, or queue drivers exist until `bind` consumes it.
 pub struct ChatExecutionStartup(Rc<ExecutionReadState>);
 
 impl ChatExecutionStartup {
@@ -477,7 +468,6 @@ impl ChatExecutionCoordinator {
     }
 
     fn owned(&self) -> Rc<Self> {
-        // INFALLIBLE: only the Rc constructor creates a coordinator.
         self.self_ref.upgrade().expect("coordinator is owned by Rc")
     }
 
@@ -632,14 +622,11 @@ impl ChatExecutionCoordinator {
         }))
     }
 
-    // Dropping an HTTP waiter must not cancel an admission, dispatch, or Stop.
     async fn owned_operation<T: 'static>(
         &self,
         operation: LocalExecutionFuture<'static, T>,
     ) -> ExecutionOperationResult<T> {
         let mut operation = Box::pin(contain_future("execution.owned_operation", operation));
-        // Promise work starts before it is handed off. Register FIFO lock
-        // waiters and run synchronous admission before the next task runs.
         if let Poll::Ready(result) = poll_once(operation.as_mut()) {
             return self.execution_result(result);
         }
@@ -726,9 +713,6 @@ impl ChatExecutionCoordinator {
             .register(chat_id, content, options)
             .await?;
         if inserted {
-            // The original's promise-based admission lets the commit observers
-            // see the input before dispatch begins. A wait in the failure path
-            // would also hold the reservation while observing a run terminal.
             self.options
                 .host
                 .wait_for_transcript_commit_dispatch(chat_id)

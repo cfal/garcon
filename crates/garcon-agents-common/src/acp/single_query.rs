@@ -1,5 +1,3 @@
-//! Runs a single query in a disposable ACP session.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -87,7 +85,6 @@ impl Drop for QueryConnection {
     }
 }
 
-/// Runs one prompt in a disposable ACP session, denying all permission requests.
 pub async fn run_acp_single_query(options: AcpSingleQueryOptions) -> ExecutorResult<String> {
     run_acp_single_query_with_shutdown(options, None).await
 }

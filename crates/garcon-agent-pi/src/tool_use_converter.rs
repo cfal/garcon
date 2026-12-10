@@ -1,5 +1,3 @@
-//! Converts Pi tool uses into canonical tool-use messages.
-
 use garcon_agents_common::shared::{
     normalize_util::normalize_tool_input,
     tool_use_helpers::{as_number, canonicalize_tool_name, owned_string as string},
@@ -12,8 +10,6 @@ use garcon_js::{
 use serde_json::{Map, Value};
 
 fn required_string(value: Option<&Value>) -> String {
-    // Matches Pi's primitive coercion; malformed calls retain empty canonical inputs.
-    // https://github.com/earendil-works/pi/blob/71023aec1546d6d677a65669c5665c0927ce0dd0/packages/ai/src/utils/validation.ts#L318-L325
     match value {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Null) => "null".to_owned(),
@@ -72,8 +68,6 @@ fn mcp_name<'a>(name: &'a str, encoded: &'a str) -> (&'a str, &'a str) {
     {
         return (&encoded[..separator], &encoded[separator + 2..]);
     }
-    // Pi sanitization and the 64-character cap can hide the server/tool boundary.
-    // https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/coding-agent/src/extensions/mcp/tools.ts#L83-L96
     ("", name)
 }
 

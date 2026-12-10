@@ -84,7 +84,6 @@ async function sample(context: Context, key: Key, roots: number[], logs: () => s
   const probeMs: number[] = [];
   let memoryTimer: ReturnType<typeof setInterval> | undefined;
   try {
-    // A round of warm-up at the measured concurrency, using distinct inputs.
     const warmed = await Promise.allSettled(Array.from({ length: writers }, (_, i) => operation(-1 - i)));
     const warmupFailure = warmed.find((run) => run.status === 'rejected');
     if (warmupFailure) throw warmupFailure.reason;
@@ -490,7 +489,6 @@ async function remoteWorkloads(context: Context, build: Build, round: number): P
 }
 
 async function measureFixture(context: Context, key: Key, run: (pending: Context) => Promise<void>): Promise<void> {
-  // A fixture that fails teardown does not publish timings.
   const pending: WorkloadData = { samples: [], omissions: [] };
   try {
     await run({ ...context, data: pending });

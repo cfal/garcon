@@ -1,5 +1,3 @@
-//! The app folders route.
-
 use std::rc::Rc;
 
 use garcon_base::errors::{ErrorInput, js_string};

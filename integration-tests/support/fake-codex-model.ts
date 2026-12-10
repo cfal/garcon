@@ -1,11 +1,3 @@
-// Scripted stand-in for the model behind a real Codex binary. Codex talks the OpenAI Responses
-// SSE protocol to whatever base_url its provider config names; pointing that at this server (via
-// the credential proxy's --upstream-url) keeps every provider-side behavior real -- process
-// lifecycle, sandboxing, rollout persistence, app-server protocol -- while the model's choices
-// become deterministic test script. Codex parses only the SSE data JSON and keys on its `type`
-// field, tolerates unknown event types, and accepts complete items via response.output_item.done,
-// so the emitted stream is the minimal created/item.done*/completed sequence.
-
 export type CodexScriptedItem = Record<string, unknown>;
 
 type CodexScriptedResponse = CodexScriptedItem[] | CodexScriptedFault;
@@ -69,7 +61,6 @@ export function codexFinalAnswerMessage(text: string): CodexScriptedItem {
   return { ...codexAssistantMessage(text), phase: 'final_answer' };
 }
 
-// The pinned Codex exposes the unified exec tool as `exec_command` with a string `cmd`.
 export function codexExecCommandCall(
   callId: string,
   cmd: string,
@@ -180,7 +171,6 @@ function heldSseResponse(events: Array<Record<string, unknown>>, gate: Promise<v
   let cancelled = false;
   return new Response(new ReadableStream<Uint8Array>({
     start(controller) {
-      // Flushes the credential proxy's chunk buffer before the item gate.
       controller.enqueue(encoder.encode(`data: ${JSON.stringify(events[0])}\n\n:${' '.repeat(16_384)}\n\n`));
       void gate.then(() => {
         if (cancelled) return;
@@ -197,8 +187,6 @@ function heldSseResponse(events: Array<Record<string, unknown>>, gate: Promise<v
 }
 
 function turnEvents(items: CodexScriptedItem[], responseId: string): Array<Record<string, unknown>> {
-  // Codex keeps sampling until the model signals it is done: tool outputs queue pending input,
-  // and end_turn tells the loop whether the model expects another round.
   const expectsFollowUp = items.some((item) =>
     item.type === 'function_call' || item.type === 'custom_tool_call' || item.type === 'local_shell_call');
   return [
@@ -285,13 +273,10 @@ export class FakeCodexModel {
     this.#turns.push({ kind: 'routed', description, matches, turn });
   }
 
-  // Holds the response before its first SSE event. Codex enforces a stream idle timeout, so
-  // callers release the turn within tens of seconds.
   scriptHeldTurn(turn: CodexScriptedTurn): HeldCodexTurn {
     return this.#scriptHeldTurn(turn);
   }
 
-  // Starts HTTP/SSE before holding items, allowing native sampling preemption.
   scriptHeldStreamTurn(items: CodexScriptedItem[]): HeldCodexTurn {
     let resolveRequested!: (request: RecordedCodexModelRequest) => void;
     const requested = new Promise<RecordedCodexModelRequest>((resolve) => { resolveRequested = resolve; });
@@ -373,8 +358,6 @@ export class FakeCodexModel {
     for (const release of [...this.#pendingReleases]) release();
   }
 
-  // Every scripted turn must have been consumed and every request must have been scripted;
-  // anything else means the test and the binary disagreed about the conversation shape.
   assertSettled(): void {
     const problems = [
       ...this.#issues,
@@ -455,7 +438,6 @@ export class FakeCodexModel {
       } catch (error) {
         const message = `Scripted Codex callback failed: ${scriptFailureMessage(error, recorded)}`;
         this.#issues.push(message);
-        // HTTP 500 and unknown Responses error codes are retryable in the pinned Codex.
         return Response.json({ error: { type: 'invalid_request_error', message } }, { status: 400 });
       }
     }

@@ -1,21 +1,3 @@
-//! Opens the in-process ledger handles that run beside an installed warm
-//! writer: background checkpoints and activity reads.
-//!
-//! SQLite reads the WAL-index header without a lock. A reader that finds its
-//! two copies torn by a commit in progress takes the WAL write lock for a
-//! moment and reads them again (`walIndexReadHdr`). The warm writer runs with
-//! `busy_timeout = 0`, so a write that begins inside that moment fails with
-//! `SQLITE_BUSY` and fences the chat. These handles open through a VFS that
-//! wraps the default one and refuses them the WAL write lock, so SQLite treats
-//! the torn header as a transient conflict: a read retries until the writer
-//! has published the header, and a passive checkpoint reports itself busy.
-//! Only the serving writer, and handles outside this process, ever hold that
-//! lock, so an external writer lock still fences a warm write at once.
-//!
-//! A handle refused the write lock cannot run WAL recovery, which the first
-//! connection to a database needs. Open one only while the chat's warm writer
-//! is installed; retirement joins these handles before it closes the writer.
-
 use std::{
     ffi::{CStr, c_char, c_int, c_void},
     path::Path,
@@ -27,8 +9,6 @@ use rusqlite::{Connection, OpenFlags, ffi};
 
 const VFS_NAME: &CStr = c"garcon-ledger-off-loop";
 
-/// The writer lock's slot among the WAL-index locks, which the WAL format
-/// fixes (<https://sqlite.org/walformat.html#locks>).
 const WAL_WRITE_LOCK: c_int = 0;
 
 static REGISTRATION: LazyLock<c_int> = LazyLock::new(register);
@@ -43,8 +23,6 @@ pub(crate) fn open(path: &Path, flags: OpenFlags) -> rusqlite::Result<Connection
     }
 }
 
-/// A file this VFS opened. The default VFS's own file follows it in the same
-/// allocation, which SQLite sizes by `szOsFile`.
 #[repr(C)]
 struct OffLoopFile {
     base: ffi::sqlite3_file,
@@ -64,7 +42,6 @@ fn register() -> c_int {
     let (version, file_bytes, max_path) =
         unsafe { ((*root).iVersion, (*root).szOsFile, (*root).mxPathname) };
     let vfs = Box::leak(Box::new(ffi::sqlite3_vfs {
-        // Version 3 adds only the system-call overrides SQLite's own tests use.
         iVersion: version.min(2),
         szOsFile: FILE_HEADER_BYTES + file_bytes,
         mxPathname: max_path,
@@ -130,8 +107,6 @@ unsafe extern "C" fn open_file(
     code
 }
 
-/// Declares a VFS method that forwards to the default VFS, returning
-/// `$missing` when the default VFS lacks it.
 macro_rules! forward_vfs {
     ($name:ident, $method:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty, $missing:expr)?) => {
         unsafe extern "C" fn $name(vfs: *mut ffi::sqlite3_vfs $(, $arg: $ty)*) $(-> $ret)? {
@@ -206,8 +181,6 @@ unsafe extern "C" fn dl_sym(
     unsafe { method(root, handle, symbol) }
 }
 
-/// Declares a file method that forwards to the default VFS's file, returning
-/// `$missing` when that file lacks it.
 macro_rules! forward_file {
     ($name:ident, $method:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty, $missing:expr)?) => {
         unsafe extern "C" fn $name(file: *mut ffi::sqlite3_file $(, $arg: $ty)*) $(-> $ret)? {
@@ -291,8 +264,6 @@ forward_file!(
     ffi::SQLITE_IOERR_MMAP
 );
 
-/// Refuses every lock request whose range starts at the writer lock, so
-/// SQLite treats it as a transient conflict and retries the read.
 unsafe extern "C" fn shm_lock(
     file: *mut ffi::sqlite3_file,
     offset: c_int,
@@ -308,8 +279,6 @@ unsafe extern "C" fn shm_lock(
 
 static METHODS: [ffi::sqlite3_io_methods; 3] = [methods(1), methods(2), methods(3)];
 
-/// The methods table SQLite reads up to `version`, mirroring the default
-/// VFS's version so that SQLite sees the same capabilities.
 const fn methods(version: c_int) -> ffi::sqlite3_io_methods {
     ffi::sqlite3_io_methods {
         iVersion: version,

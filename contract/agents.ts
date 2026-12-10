@@ -1,6 +1,3 @@
-// Shared agent contracts. Agents execute chats; API providers expose
-// compatible endpoint configurations that some agents may consume.
-
 import type { ApiProviderCatalogEntry, ApiProtocol } from "./api-providers.js";
 import type {
   AgentSettingDescriptor,

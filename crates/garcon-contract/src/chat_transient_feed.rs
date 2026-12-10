@@ -1,6 +1,3 @@
-//! The transient feed of a chat and its mutations, shared with
-//! `contract/chat-transient-feed.ts`.
-
 use std::collections::HashSet;
 
 use garcon_js::{is_safe_integer, json::as_number};

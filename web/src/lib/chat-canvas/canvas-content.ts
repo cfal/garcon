@@ -41,7 +41,6 @@ export function canvasContentsEqual(left: CanvasContent, right: CanvasContent): 
 	);
 }
 
-// Keeps validation at the edit boundary while sharing unchanged elements across undo snapshots.
 export function shareCanvasContent(previous: CanvasContent, next: CanvasContent): CanvasContent {
 	if (canvasContentsEqual(previous, next)) return previous;
 	const nodes = new Map(previous.nodes.map((node) => [node.id, node]));

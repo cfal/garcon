@@ -1,5 +1,3 @@
-//! Invokes allowlisted application handlers without the listener or HTTP authentication.
-
 use std::{error::Error, future::ready, net::SocketAddr, rc::Rc};
 
 use async_trait::async_trait;
@@ -70,7 +68,6 @@ impl HttpControllerCliRoutes {
         let mut url = web_origin.clone();
         url.set_path(request.uri().path());
         url.set_query(request.uri().query());
-        // The private Host is not an authority for publishing executor connection URLs.
         request.headers_mut().remove(http::header::HOST);
         let context = HttpRouteContext::private_cli(self.workspace_writes.clone());
         let response = activities
@@ -129,7 +126,6 @@ impl HttpControllerCliRoutes {
         } else {
             Bytes::from(garcon_js::json::to_vec(&request.body)?)
         };
-        // The original builds its Request from a string, whose text resolves in a later microtask.
         let http = Request::builder()
             .method(method)
             .uri(url.as_str())
@@ -164,7 +160,6 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
                 move || context.assert_current()
             })
             .with_workspace_writes(self.workspace_writes.clone());
-        // The original answers a handler's throw with the unhandled route error, as HTTP does.
         let dispatched = contain_future(
             "http.cli_route",
             self.dispatch(request, raw_body, route_context, signal),

@@ -1,5 +1,3 @@
-//! Git status, branches, refs, staging, commits, and remote sync.
-
 #[cfg(test)]
 mod tests;
 
@@ -779,7 +777,6 @@ pub async fn collect_commit_message_context(
 }
 
 static TRACKING_COUNTS: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the static pattern is a valid ECMAScript expression.
     Regex::new(r"^(?:ahead (\d+))?(?:, )?(?:behind (\d+))?$")
         .expect("valid Git tracking count expression")
 });

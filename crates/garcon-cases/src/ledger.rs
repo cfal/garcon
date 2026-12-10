@@ -1,21 +1,13 @@
-//! Records each replayed corpus, so CI can prove that every tracked corpus ran.
-
 use std::{
     env, fs,
     io::{self, Write},
     path::Path,
 };
 
-/// Names a directory that receives one entry per replayed corpus directory.
 const LEDGER_VARIABLE: &str = "GARCON_CASES_LEDGER";
 
-/// The file name suffix of a ledger entry. Each entry holds the canonical path
-/// of one corpus directory and a newline.
 const ENTRY_SUFFIX: &str = ".corpus";
 
-/// Records `corpus` in the ledger named by [`LEDGER_VARIABLE`], if it is set.
-/// A ledger that is set but cannot be written fails the replay, so a record
-/// with a missing corpus never passes for complete.
 pub(crate) fn record_replay(corpus: &Path) {
     let Some(ledger) = env::var_os(LEDGER_VARIABLE) else {
         return;
@@ -30,9 +22,6 @@ pub(crate) fn record_replay(corpus: &Path) {
     });
 }
 
-// An entry is named by a hash of the corpus path. Test threads and binaries
-// that replay the same corpus at once write identical entries, each through its
-// own temporary file and an atomic rename.
 fn record(ledger: &Path, corpus: &Path) -> io::Result<()> {
     let path = fs::canonicalize(corpus)?;
     let path = path
@@ -80,7 +69,6 @@ mod tests {
             for _ in 0..8 {
                 for corpus in &corpora {
                     let ledger = &ledger;
-                    // The same corpus through a path that is not canonical.
                     let indirect = corpus.join("..").join(corpus.file_name().unwrap());
                     scope.spawn(move || record(ledger, &indirect).unwrap());
                 }

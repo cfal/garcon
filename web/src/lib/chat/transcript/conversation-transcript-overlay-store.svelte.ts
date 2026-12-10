@@ -304,8 +304,6 @@ class ConversationTranscriptOverlayEntry implements ConversationTranscriptOverla
 		this.#resendFrontier = null;
 		const feedStructureChanged = this.#notices.length > 0 || this.#optimisticInputs.length > 0;
 		this.#notices = [];
-		// The revision counter stays monotonic across replacements so a revision
-		// captured before the reset cannot clear notices appended after it.
 		this.#optimisticInputs = [];
 		this.#optimisticAfterOrdinals = new Map();
 		this.#resendCandidates = [];

@@ -15,7 +15,6 @@ impl OrderedTranscriptDigest {
         self.add_serialized(&serialized)
     }
 
-    /// Adds a row whose provider-specific semantic projection has already been serialized.
     pub fn add_serialized(&mut self, serialized: &[u8]) -> ExecutorResult<()> {
         self.count += 1;
         let position = format!(r#"{{"seq":{}}}"#, self.count);

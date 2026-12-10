@@ -1,5 +1,3 @@
-//! Tickets.
-
 use garcon_contract::{
     ticket_commands::HttpTicketMutationRequest,
     ticket_query::ticket_search_params,

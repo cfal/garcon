@@ -1,5 +1,3 @@
-//! Tests request and reply limits and route failures on the forwarded CLI path.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{cell::Cell, rc::Rc};
@@ -183,7 +181,6 @@ async fn a_forwarded_route_panic_answers_the_unhandled_route_error() {
         bind_dispatcher(Rc::new(adapter)),
         async |fixture| {
             let endpoint = fixture.start_cli_gateway().await;
-            // The link and the dispatcher keep serving after each contained panic.
             for _ in 0..2 {
                 let (status, headers, body) =
                     request_json(&endpoint, Method::GET, "/api/v1/chats", Bytes::new()).await;

@@ -86,7 +86,6 @@ pub fn humanize_codex_app_server_error(error: &(dyn Error + 'static)) -> String 
             ),
         ]
         .into_iter()
-        // INFALLIBLE: The fixed ECMAScript expressions are valid.
         .map(|(pattern, description)| {
             (
                 Regex::with_flags(pattern, "i").expect("Codex error pattern"),
@@ -104,10 +103,8 @@ pub fn humanize_codex_app_server_error(error: &(dyn Error + 'static)) -> String 
 }
 
 pub fn is_utility_overload(error: &(dyn Error + 'static)) -> bool {
-    static OVERLOADED: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
-        Regex::with_flags("overloaded", "i").expect("Codex overload pattern")
-    });
+    static OVERLOADED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::with_flags("overloaded", "i").expect("Codex overload pattern"));
     error
         .downcast_ref::<CodexAppServerRpcError>()
         .is_some_and(|rpc| rpc.code.0 == -32001.0)
@@ -116,7 +113,6 @@ pub fn is_utility_overload(error: &(dyn Error + 'static)) -> bool {
 
 pub fn is_capacity_error(error: Option<&Value>) -> bool {
     static AT_CAPACITY: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
         Regex::with_flags("selected model is at capacity", "i").expect("Codex capacity pattern")
     });
     error.is_some_and(|error| {

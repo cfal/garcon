@@ -1,6 +1,3 @@
-//! The HTTP list and executor-change event serialize these producer shapes.
-//! The shared `ExecutorSnapshot` remains the typed read shape.
-
 use garcon_contract::executors::{ExecutorKind, ExecutorSnapshot};
 use serde::{Serialize, Serializer, ser::SerializeStruct};
 

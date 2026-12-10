@@ -33,7 +33,6 @@ export function compareScenario(golden: Golden | null, runs: CaseRun[], scenario
       : firstDifference(...replayHttpFraming(expected.expected, run.capture));
     return result(expected.name, difference);
   });
-  // A step added without recording again would otherwise never be checked.
   const unrecorded = runs.filter((run) => !recorded.has(run.name)).map((run) =>
     result(run.name, { path: '$', kind: 'extra', expected: '(not recorded)', actual: 'a generated case; run bun parity/cli.ts record --scenario ' + scenario }));
   return { scenario, missingGolden: false, cases: [...cases, ...unrecorded] };
@@ -49,8 +48,6 @@ function snapshotMatched(result: ScenarioResult): boolean {
   return snapshot !== undefined && snapshot.difference === null;
 }
 
-// Failures that differ the same way share one field and kind, so one regression
-// that breaks forty cases is one row in the report.
 function differenceGroup(result: CaseResult): { field: string; kind: string } {
   const difference = result.difference!;
   return { field: difference.path.replace(/\[\d+\]/g, '[]'), kind: difference.kind };
@@ -64,8 +61,6 @@ function cell(text: string): string {
   return text.replaceAll('|', '\\|').replaceAll('\n', ' ');
 }
 
-// What a replay prints: the head of a report, with the scenarios that were
-// never recorded, and the first difference of each of the first failing cases.
 export function replaySummary(results: ScenarioResult[], report: string): string {
   const failing = results.flatMap((result) => result.cases).filter((result) => result.difference);
   const shown = [report.split('\n\n## ', 1)[0]!];
@@ -75,8 +70,6 @@ export function replaySummary(results: ScenarioResult[], report: string): string
   return shown.join('\n');
 }
 
-// Renders a report with no timings or temporary paths, so two replays of the
-// same build write the same file and it can be diffed in CI.
 export function renderReport(label: string, results: ScenarioResult[], failure?: string): string {
   const cases = results.flatMap((result) => result.cases);
   const failing = cases.filter((result) => result.difference);

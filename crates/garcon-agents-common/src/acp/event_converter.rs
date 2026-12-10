@@ -1,5 +1,3 @@
-//! Converts ACP session updates and agent requests into Garcon runtime events.
-
 use std::borrow::Cow;
 use std::hash::BuildHasher;
 use std::rc::Rc;
@@ -19,14 +17,12 @@ pub struct AcpSessionUpdateContext {
     pub timestamp: String,
 }
 
-/// A request of another method the agent needs answered before it goes on.
 pub struct AcpCustomRequest<'a> {
     pub method: &'a str,
     pub permission_occurrence_id: &'a str,
     pub params: &'a Value,
 }
 
-/// Why a permission request, a turn, or a session ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AcpRetireReason {
     Cancelled,
@@ -35,7 +31,6 @@ pub enum AcpRetireReason {
 }
 
 impl AcpRetireReason {
-    /// The name the original passes as a string.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Cancelled => "cancelled",
@@ -45,7 +40,6 @@ impl AcpRetireReason {
     }
 }
 
-/// A request the runtime holds for the user's answer.
 pub struct AcpBlockingRequestToolUse {
     pub tool: ToolUseChatMessage,
     pub response_for_decision: Rc<dyn Fn(&PermissionDecisionPayload) -> Value>,
@@ -84,7 +78,6 @@ pub trait AcpEventConverter {
     ) -> Option<AcpBlockingRequestToolUse> {
         None
     }
-    // Publishes earlier pending rows without settling the turn or the call awaiting approval.
     fn flush_pending(
         &self,
         _context: &AcpSessionUpdateContext,
@@ -95,15 +88,12 @@ pub trait AcpEventConverter {
     fn end_turn(&self, _session_id: &str, _context: &AcpSessionUpdateContext) -> Vec<ChatMessage> {
         Vec::new()
     }
-    // Returns and clears a failure the agent reported in-band before ending the turn normally.
     fn take_turn_failure(&self, _session_id: &str) -> Option<String> {
         None
     }
-    // Drops per-session state once the runtime retires the session.
     fn release_session(&self, _session_id: &str) {}
 }
 
-/// Tool call statuses that settle a call; every one but `completed` is an error.
 pub const ACP_TERMINAL_TOOL_STATUSES: [&str; 5] =
     ["completed", "failed", "errored", "rejected", "cancelled"];
 
@@ -111,10 +101,8 @@ pub fn is_acp_terminal_tool_status(status: &str) -> bool {
     ACP_TERMINAL_TOOL_STATUSES.contains(&status)
 }
 
-/// Bounds a converter's per-session tool collections; the oldest entry goes first.
 pub const MAX_TOOL_ENTRIES_PER_SESSION: usize = 512;
 
-/// A converter's per-session collection: a set of tool ids or a map keyed by them.
 pub trait ToolEntries {
     fn entry_count(&self) -> usize;
     fn first_key(&self) -> Option<String>;
@@ -171,7 +159,6 @@ pub fn as_string(value: &Value) -> Option<&str> {
     value.as_str()
 }
 
-/// Text of an ACP content block, a bare string, or a list of either.
 pub fn acp_content_text(value: &Value) -> Cow<'_, str> {
     match value {
         Value::String(text) => Cow::Borrowed(text),

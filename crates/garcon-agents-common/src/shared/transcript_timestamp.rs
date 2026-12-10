@@ -1,19 +1,13 @@
-//! Deterministic timestamps for transcript entries that carry none.
-
 use garcon_js::clock::{InvalidTimeValue, to_iso_string};
 
 const SOURCE_TIMESTAMP_EPOCH_MS: f64 = 946_684_800_000.0;
-// A Date holds ±8.64e15 milliseconds.
 const MAX_TIME_VALUE: f64 = 8_640_000_000_000_000.0;
 
-/// A timestamp a transcript entry without one takes: the source epoch plus
-/// its line number, or else its byte offset.
 pub fn deterministic_transcript_timestamp(
     line_number: Option<f64>,
     byte_offset: Option<f64>,
 ) -> Result<String, InvalidTimeValue> {
     let source_position = line_number.or(byte_offset).unwrap_or(0.0);
-    // `new Date(ms)` keeps a whole number of milliseconds and is invalid for any other value.
     let epoch_ms = (SOURCE_TIMESTAMP_EPOCH_MS + source_position).trunc();
     if !epoch_ms.is_finite() || epoch_ms.abs() > MAX_TIME_VALUE {
         return Err(InvalidTimeValue);

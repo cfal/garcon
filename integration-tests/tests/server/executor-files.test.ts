@@ -97,7 +97,6 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
       const controllerBase = fixture.dirs.project;
       const route = (target: string, path: string) => `/api/v1/files/directories?${new URLSearchParams({ executorId: target, path })}`;
       const create = (target: string, path: string, name: unknown) => fixture.client.post<DirectoryEntry>(route(target, path), { name });
-      // The controller and worker share this host, so both detect what this process detects.
       const supported = descriptorPathsDirectory() !== null;
       const reported = await fixture.client.get<{ executors: ExecutorSnapshot[] }>('/api/v1/executors');
       expect(reported.executors.map((executor) => executor.executorServices.directoryCreation)).toEqual([supported, supported]);
@@ -121,7 +120,6 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
       expect(await rejectionOf(create(executorId, workerBase, 'shared name'))).toMatchObject({ status: 409, body: { errorCode: 'FILE_ALREADY_EXISTS' } });
       expect(await rejectionOf(create(executorId, workerBase, '../escape'))).toMatchObject({ status: 400, body: { errorCode: 'VALIDATION_FAILED' } });
       expect(await rejectionOf(create(executorId, join(workerBase, 'absent'), 'child'))).toMatchObject({ status: 404, body: { errorCode: 'FILE_NOT_FOUND' } });
-      // Each base belongs to one executor, so the other rejects it instead of creating there.
       expect(await rejectionOf(create(executorId, controllerBase, 'crossed'))).toMatchObject({ status: 403, body: { errorCode: 'FILE_OUTSIDE_ROOT' } });
       expect(await rejectionOf(create('local', workerBase, 'crossed'))).toMatchObject({ status: 403, body: { errorCode: 'FILE_OUTSIDE_ROOT' } });
       expect(await rejectionOf(create('99999999-9999-4999-8999-999999999999', controllerBase, 'unknown executor'))).toMatchObject({ status: 503, body: { errorCode: 'EXECUTOR_UNAVAILABLE' } });

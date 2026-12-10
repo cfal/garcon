@@ -6,10 +6,7 @@ import { GarconWsRequestError, type GarconTestClient } from './garcon-client.js'
 import type { IntegrationFixture } from './integration-fixture.js';
 
 export const LIVE_TURN_TIMEOUT_MS = 90_000;
-// Claude keeps a turn active through background continuations, so activity can outlive the
-// turn-terminal event by a wide margin.
 const RELOAD_SETTLE_TIMEOUT_MS = 30_000;
-// Each retry rebuilds the view from native history, so poll gently.
 export const POLL_INTERVAL_MS = 1_000;
 
 export function liveMarker(label: string): string {
@@ -39,9 +36,6 @@ export function expectAssistantMarker(contents: readonly string[], value: string
   expect(contents.some((content) => content.includes(value))).toBe(true);
 }
 
-// An interrupted turn proves it never completed by never delivering its completion reply. The
-// prompt asks for that reply verbatim, so the reply is the whole message; a model that narrates
-// the instruction it was given quotes the sentinel without having answered with it.
 export function expectNoCompletionReply(contents: readonly string[], value: string): void {
   expect(contents.map((content) => content.trim())).not.toContain(value);
 }
@@ -105,8 +99,6 @@ function expectVisibleResponseBeforeSettlement(input: {
   expect(terminal).toBeGreaterThan(assistantResponse);
 }
 
-// Controller reservations and remote native stops can outlive the browser's terminal event.
-// Waits for idle admission, not for provider-native history to finish persisting.
 export async function reloadFromNativeHistory(
   fixture: { client: Pick<GarconTestClient, 'reloadChat'> },
   chatId: string,
@@ -128,8 +120,6 @@ export async function reloadFromNativeHistory(
   }
 }
 
-// A provider transcript can still be flushing when its turn reports terminal, so a reload right
-// after the turn can land on history that is missing the turn's final output.
 export async function reloadUntilNativeContains(
   fixture: IntegrationFixture,
   chatId: string,
@@ -140,7 +130,6 @@ export async function reloadUntilNativeContains(
     marker);
 }
 
-// Await the rows this case requires. An unchanged page does not mean Claude has finished writing.
 export async function reloadUntilNativeHasRows(
   fixture: IntegrationFixture,
   chatId: string,
@@ -168,8 +157,6 @@ export async function reloadUntilNativeHasRows(
   }
 }
 
-// Reloads until native history holds an assistant reply past a known point. Tool-driven turns
-// cannot be pinned to an exact marker, so growth past the prior turn is the durable signal.
 export async function reloadUntilNativeAnswersAfter(
   fixture: IntegrationFixture,
   chatId: string,
@@ -189,7 +176,6 @@ export async function reloadUntilNativeAnswersAfter(
   }
 }
 
-// Reload assigns fresh ordinals, so correlation across a replacement view uses user content.
 export async function reloadUntilNativeAnswersPrompt(
   fixture: IntegrationFixture,
   chatId: string,

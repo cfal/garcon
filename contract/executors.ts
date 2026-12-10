@@ -19,7 +19,6 @@ export function isRemoteExecutorId(value: unknown): value is string {
 }
 
 export function isExecutorSecret(value: unknown): value is string {
-  // A canonical 32-byte base64url value ends with two zero padding bits.
   return typeof value === 'string' && /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u.test(value);
 }
 
@@ -56,7 +55,6 @@ export interface ExecutorSnapshot {
     readonly git: boolean;
     readonly gh: boolean;
     readonly terminals: boolean;
-    /** Whether the executor's file service can create directories. */
     readonly directoryCreation: boolean;
   };
 }

@@ -54,7 +54,6 @@ for (const overflowing of [false, true]) {
         }
 
         async function retainedMemory() {
-          // Measures retained views, not garbage awaiting collection or lazy first-use imports.
           await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
           await cdp.send('HeapProfiler.collectGarbage');
           const dom = await cdp.send('Memory.getDOMCounters');
@@ -72,7 +71,6 @@ for (const overflowing of [false, true]) {
         const after = await retainedMemory();
         console.info('Chat view retained memory', { before, after });
 
-        // Allows fixed runtime caches; the regression retained ~20,000 nodes and 300 listeners.
         expect(after.nodes - before.nodes).toBeLessThan(5_000);
         expect(after.jsEventListeners - before.jsEventListeners).toBeLessThan(100);
         expect(after.heapBytes - before.heapBytes).toBeLessThan(10 * 1024 * 1024);

@@ -25,7 +25,6 @@ function containsOnlyImages(tokens: Token[] = []): boolean {
 export function createImageParagraphMarkdownExtension(): MarkedExtension {
 	return {
 		walkTokens(token) {
-			// Svelte Markdown's synchronous parser invokes this hook only for root tokens.
 			walkTokens([token], (child) => {
 				if (child.type !== 'paragraph') return;
 				const paragraph = child as Tokens.Paragraph & { imageOnly: boolean };

@@ -1,5 +1,3 @@
-//! Planted route panics through the real binary answer the original's 500,
-//! log one line each, and leave the connection and the listener serving.
 #![cfg(unix)]
 
 use std::{path::Path, process::Stdio, time::Duration};
@@ -110,7 +108,6 @@ impl Server {
         sender
     }
 
-    /// Stops the server with SIGTERM and returns what it wrote to stderr.
     async fn stop(mut self) -> String {
         let pid = i32::try_from(self.child.id().unwrap()).unwrap();
         // SAFETY: kill takes no pointers, and the unreaped child keeps pid from being reused.
@@ -313,8 +310,6 @@ async fn a_route_panic_answers_500_on_the_same_connection_and_keeps_serving() {
     assert_one_route_panic_line(&server.stop().await, "http.route");
 }
 
-/// Plants a panic at the start of a detached owner and checks that a waiting
-/// requester gets the ordinary 500 and the panic is logged exactly once.
 async fn assert_owner_panic_logged_once(site: &str, method: &str, path: &str, body: Option<Value>) {
     let server = Server::start(site).await;
     assert_eq!(

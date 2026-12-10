@@ -1,5 +1,3 @@
-//! The Git domain error.
-
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 
 #[derive(Debug, thiserror::Error)]

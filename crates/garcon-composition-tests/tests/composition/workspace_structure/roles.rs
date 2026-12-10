@@ -1,8 +1,3 @@
-//! Keeps the controller and the executor separate crate graphs (ADR-022),
-//! with Local only ever composed as the managed worker (ADR-037): crate roles
-//! and the dependency rules between them, thin single-role mains, and where an
-//! executor or a Local runtime may be composed.
-
 use syn::visit::Visit;
 
 use super::panic_sites::crate_panic_sites;
@@ -10,13 +5,10 @@ use super::{all_rust_files, compiled_only_for_tests, crates_root, metadata, stri
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Role {
-    /// Contracts and primitives either side may use.
     Shared,
     Executor,
     Controller,
-    /// The CLI: an HTTP client of the controller.
     Client,
-    /// Binaries and tools that compose both sides.
     Composition,
 }
 
@@ -49,15 +41,10 @@ fn may_depend_on(from: Role, to: Role) -> bool {
     }
 }
 
-/// An integration is a unit of its own (ADR-027): besides the shared crates it
-/// may use only the code every integration shares, never another integration,
-/// the runtime services, or the executor that hosts it.
 fn integration_may_depend_on(dependency: &str) -> bool {
     role(dependency) == Some(Role::Shared) || dependency == "garcon-agents-common"
 }
 
-/// The shared crates depend on each other in one direction only (ADR-024):
-/// a crate may use the ones before it in this list.
 const SHARED_ORDER: [&str; 9] = [
     "garcon-js",
     "garcon-cases",
@@ -160,7 +147,6 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
     );
 }
 
-/// The single-role binaries of ADR-023.
 const THIN_MAINS: [&str; 3] = [
     "garcon-cli/src/main.rs",
     "garcon-executor/src/main.rs",
@@ -174,7 +160,6 @@ const MUSL_ALLOCATOR: &str = concat!(
 );
 
 fn assert_thin_main(path: &str, main: &str) {
-    // The allocator is a whole-program link choice, not startup logic.
     let (before, after) = main
         .split_once(MUSL_ALLOCATOR)
         .filter(|(before, _)| before.is_empty() || before.ends_with('\n'))
@@ -208,13 +193,9 @@ fn musl_allocator_does_not_exempt_extra_startup_logic() {
     assert_thin_main("planted main", &main);
 }
 
-/// The ways to compose an executor; only `garcon-executor` may use them, so
-/// Local is never composed in another process's address space (ADR-037).
 const EXECUTOR_COMPOSITION: [&str; 4] =
     ["start", "build_unstarted", "serve", "serve_managed_local"];
 
-/// Each `Executor::<composition>` path, and each renaming import of
-/// `Executor`, in a source file's tokens, macro bodies included.
 fn executor_compositions(source: &str) -> Vec<String> {
     fn scan(tokens: proc_macro2::TokenStream, found: &mut Vec<String>) {
         let tokens: Vec<_> = tokens.into_iter().collect();
@@ -304,7 +285,6 @@ fn the_executor_composition_scan_reads_paths_and_macro_bodies_but_not_strings() 
     }
 }
 
-/// Whether a type names `ExecutionRuntimeApi`, as `Rc<dyn ExecutionRuntimeApi>` does.
 fn names_execution_runtime(ty: &syn::Type) -> bool {
     #[derive(Default)]
     struct Names(bool);
@@ -319,9 +299,6 @@ fn names_execution_runtime(ty: &syn::Type) -> bool {
     names.0
 }
 
-/// Production inputs that accept an `ExecutionRuntimeApi` object: parameters
-/// of visible functions and fields of structs and enum variants, outside
-/// items compiled only for tests.
 fn runtime_injections(source: &str) -> Vec<String> {
     #[derive(Default)]
     struct Injections(Vec<String>);
@@ -411,7 +388,6 @@ fn production_controller_code_accepts_no_local_runtime_object() {
             .map(|root| crates_root().join(krate).join(root))
             .filter(|root| root.is_file())
             .collect();
-        // The panic-site scan follows only the modules compiled outside tests.
         let (files, _) = crate_panic_sites(&roots);
         for file in files.keys() {
             let source = std::fs::read_to_string(file).unwrap();

@@ -1,6 +1,5 @@
 import type { AgentCliUpdateStatus } from '$shared/agent-cli-update';
 
-// What a CLI update row offers: a one-click update, a command to run by hand, or nothing.
 type AgentCliUpdateAction = 'update' | 'manual' | 'none';
 
 interface AgentCliUpdateView {

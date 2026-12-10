@@ -181,7 +181,6 @@ test('a first publication creates the tag and a scheduled run skips once it is c
   const { world, github } = fakeGitHub();
   expect(await schedule(github, NEW)).toEqual({ build: true, canary: 'publish' });
   await publish(github, NEW);
-  // The draft and its uploads: every archive and the checksum file.
   expect(world.mutations).toEqual([...replacement.slice(0, canaryArchives(NEW).length + 2), 'POST git/refs', 'PATCH releases/100']);
   expect(world.views.slice(0, -1).every(view => view.release === null)).toBe(true);
   expectComplete(world, NEW);

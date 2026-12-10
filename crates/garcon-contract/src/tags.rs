@@ -1,5 +1,3 @@
-//! Tag normalization, shared with `contract/tags.ts`.
-
 use std::borrow::Cow;
 
 use garcon_js::trim;

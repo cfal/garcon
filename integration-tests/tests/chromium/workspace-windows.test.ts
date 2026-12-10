@@ -118,7 +118,6 @@ async function prepareReaderSplit(fixture: ChromiumFixture, chatId: string) {
   const source = await page.locator('[data-workspace-window-current="true"]')
     .getAttribute('data-workspace-window-id');
   if (!source) throw new Error('Missing source Chat window');
-  // A second tab keeps the source pane open when its Chat moves below it.
   await openWindowTab(page, source, 'Open Chat Map');
   await page.locator(`[id="${source}-tab-chat-view:${source}"]`).click();
   const sourceFeed = `[data-conversation-panel="chat-view:${source}"] [data-chat-scroll-viewport]`;
@@ -133,7 +132,6 @@ async function firstReaderPositionAfterSplit(
 ) {
   const movedPanel = `[data-conversation-panel-chat-id="${chatId}"]:not([data-conversation-panel="chat-view:${source}"])`;
   const [first] = await Promise.all([
-    // Polls for a hittable target, not the expected offset or disclosure state.
     page.waitForFunction(({ movedPanel, target }) => {
       const feed = document.querySelector(`${movedPanel} [data-chat-scroll-viewport]`);
       const node = feed?.querySelector(`[${target.attribute}="${CSS.escape(target.id)}"]`);
@@ -672,7 +670,6 @@ async function dragChatToWindow(
 ): Promise<void> {
   const source = page.locator(`[data-sidebar-virtual-row="${input.chatId}"][draggable="true"]`);
   const target = page.locator(`[data-workspace-window-id="${input.windowId}"]`);
-  // Uses Playwright actionability to wait out menu scroll locks before raw mouse input.
   await source.hover();
   const sourceBox = await source.boundingBox();
   const targetBox = await target.boundingBox();
@@ -709,9 +706,6 @@ async function dragChatToWindow(
   }
 }
 
-// Chromium can omit dragover when a dispatch changes the hit-tested element.
-// This helper nudges through a bounded set of positions, then dispatches once
-// more at the activated position after the final DOM change.
 async function nudgePointerUntilVisible(
   page: Page,
   label: Locator,
@@ -818,7 +812,6 @@ async function verifyChatScrollbarDragDoesNotResizePartition(
   });
   try {
     await thumb.waitFor({ state: 'visible' });
-    // The wheel gesture unpins the feed before the test fixes the exact starting offset.
     await viewport.hover();
     await page.mouse.wheel(0, -100_000);
     await viewport.evaluate((element) => element.scrollTo({ top: 0 }));
@@ -884,7 +877,6 @@ async function dragWorkspaceTabToWindow(
     `[id="${input.sourceWindowId}-tab-${input.surfaceId}"][draggable="true"]`,
   );
   const target = page.locator(`[data-workspace-window-id="${input.targetWindowId}"]`);
-  // Uses Playwright actionability to wait out menu scroll locks before raw mouse input.
   await source.hover();
   const sourceBox = await source.boundingBox();
   const targetBox = await target.boundingBox();
@@ -941,8 +933,6 @@ async function resizeFirstPartition(page: Page): Promise<{ value: string; persis
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.move(
-    // Drag toward the widened side so the far column stays wide enough for
-    // later center-drop phases.
     orientation === 'vertical' ? x - 80 : x,
     orientation === 'horizontal' ? y + 80 : y,
     { steps: 10 },
@@ -1454,7 +1444,6 @@ describe('Chromium workspace windows', () => {
       const contextMenu = fixture.page.locator('[data-workspace-window-tab-context-menu]');
       expect(await selectedTab.count()).toBe(1);
 
-      // The paused clock holds the animation frame in which the opened menu takes focus.
       const clockStart = Date.now();
       await fixture.page.clock.install({ time: clockStart });
       await fixture.page.clock.pauseAt(clockStart + 1_000);
@@ -1588,8 +1577,6 @@ describe('Chromium workspace windows', () => {
         await fixture.page.locator('[data-workspace-window-tab-actions-separator]').count(),
       ).toBe(1);
       await fixture.page.keyboard.press('Escape');
-      // The canonical split leaves the Chat tab rail below the full-label
-      // threshold, so widen the window before exercising adaptive label modes.
       await fixture.page.getByRole('separator', { name: 'Resize windows' }).first().focus();
       for (let step = 0; step < 8; step += 1) {
         await fixture.page.keyboard.press('ArrowRight');

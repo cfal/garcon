@@ -302,8 +302,6 @@ impl ClaudeEntryConverter {
             })
         };
 
-        // Request-cache blobs repeat model input, not conversational transcript rows.
-        // https://github.com/anthropics/claude-agent-sdk-python/blob/0e89b298e771259378a6cd3734e00d323dff5703/src/claude_agent_sdk/_internal/sessions.py#L893-L928
         if matches!(
             kind,
             Some(
@@ -491,8 +489,6 @@ fn is_system_assistant_message(text: &str) -> bool {
 }
 
 fn is_provider_owned_user_message(origin: &Value, text: &str) -> bool {
-    // The SDK treats every present origin except "human" as provider-injected.
-    // https://github.com/anthropics/claude-agent-sdk-python/blob/99a734c94ff4f41e08a9edb05371003538a366b2/src/claude_agent_sdk/types.py#L1049-L1120
     origin["kind"].as_str().is_some_and(|kind| kind != "human")
         || [
             "<command-name>",
@@ -554,7 +550,6 @@ async fn parse_claude_jsonl_file(
     let mut entries = Vec::new();
     let mut lines = read_jsonl_line_entries(native_path, JsonlLineReadOptions::default());
     while let Some(line) = lines.try_next().await? {
-        // INFALLIBLE: The JSONL reader associates each physical line with its number.
         let line_number = line.line_number.expect("physical line number");
         let entry = if strict {
             parse_strict_claude_jsonl_entry_with_source(&line.line, line_number)?

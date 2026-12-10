@@ -338,8 +338,6 @@ export function parseTranscriptMessage(data: unknown): TranscriptMessage | null 
   return { ordinal: raw.ordinal, message };
 }
 
-// Rejects the whole batch if any envelope is malformed so callers never
-// advance a cursor past an invalid row.
 export function parseTranscriptMessages(data: unknown): TranscriptMessage[] | null {
   if (!Array.isArray(data)) return null;
   const messages: TranscriptMessage[] = [];

@@ -1,5 +1,3 @@
-//! Uses the shared preamble policy for chat creation and input admission.
-
 use std::rc::Rc;
 
 use garcon_chats::registry_contracts::ChatRegistryEntry;

@@ -5,7 +5,6 @@ use super::errors::NoiseError;
 pub const NOISE_PROTOCOL: &str = "Noise_NNpsk0_25519_AESGCM_SHA256";
 pub const MAX_FRAME_BYTES: usize = 65_535;
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
-// Reconnect well before Noise's nonce/data-volume limits: at most 1 TiB per AES-GCM key.
 pub const MAX_RECORDS_PER_DIRECTION: usize = 1 << 24;
 
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
@@ -15,7 +14,6 @@ const PROTOCOL_PREFIX: &[u8] = b"cfal/noise-ws\0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NoiseCloseInfo {
-    /// True only when the peer's encrypted close record was received. Not a delivery receipt.
     pub authenticated: bool,
     pub error: Option<NoiseError>,
 }
@@ -38,7 +36,6 @@ pub struct ResolvedNoiseLimits {
     pub max_records_per_direction: usize,
 }
 
-/// A complete application message, exactly as the peer sent it: text or bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoiseMessage {
     Text(String),
@@ -46,9 +43,7 @@ pub enum NoiseMessage {
 }
 
 pub struct NoiseOptions {
-    /// Exactly 32 cryptographically random bytes, provisioned out of band. Not a password.
     pub psk: Vec<u8>,
-    /// Must match on both peers. Bind this connection to its application/protocol.
     pub context: String,
     pub limits: Option<NoiseLimits>,
     pub on_message: MessageHandler,
@@ -57,7 +52,6 @@ pub struct NoiseOptions {
     pub on_close: Option<CloseHandler>,
 }
 
-/// Whether a value is an integer JavaScript can hold exactly.
 pub(super) fn is_safe_integer(value: u64) -> bool {
     value <= MAX_SAFE_INTEGER
 }

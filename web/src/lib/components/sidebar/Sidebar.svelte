@@ -48,9 +48,6 @@
 		onChatSelect: (chatId: string) => void;
 		onNewChat: () => void;
 		onNewProjectChat: (project: NewChatProjectTarget) => void;
-		/** Applies the optimistic local removal (store + navigation) a
-		 *  ChatSessionDeletedWsMessage would trigger, without waiting for
-		 *  the server. Used by bulk delete so the list updates instantly. */
 		onLocallyDeleteChat?: (chatId: string) => void;
 		onQuietRefresh: () => Promise<void> | void;
 		onRequestDeleteChat: (chat: ChatSessionRecord) => void;
@@ -160,7 +157,6 @@
 	const bulkDelete = new SidebarBulkDeleteState();
 	const minuteClock = getMinuteClock();
 
-	// Sidebar UI state.
 	let isBulkOperating = $state(false);
 	let currentTime = $derived(minuteClock.currentTime);
 	let isMarkingAllRead = $state(false);
@@ -217,8 +213,6 @@
 		}
 	}
 
-	// Multi-select mode handlers.
-
 	function enterMultiSelect(chatId: string) {
 		if (!actionableChatIdSet.has(chatId)) return;
 		selection.enter(chatId);
@@ -245,15 +239,11 @@
 		selection.exit();
 	}
 
-	// Prunes stale selections when the chat list changes (server refresh,
-	// external delete, filter change).
 	$effect(() => {
 		if (!selection.isActive) return;
 		selection.pruneToVisible(actionableChatIdSet);
 	});
 
-	// Authoritative list of selected chats that still exist in the current
-	// chat list. All display counts and actions derive from this.
 	let selectedChats = $derived.by(() => {
 		if (!selection.isActive) return [];
 		return chats.filter((c) => actionableChatIdSet.has(c.id) && selection.isSelected(c.id));
@@ -306,14 +296,11 @@
 		const ids = bulkDelete.confirmation.chatIds;
 		bulkDelete.clear();
 		const isSelectedChatInBulk = selectedChatId && ids.includes(selectedChatId);
-		// Resolve the surviving neighbor before the optimistic removal runs.
 		const remainingSelection = isSelectedChatInBulk
 			? (chats.find((c) => !ids.includes(c.id))?.id ?? null)
 			: null;
 		isBulkOperating = true;
 		try {
-			// Drop from the store immediately so the list updates without
-			// waiting for every DELETE response to come back.
 			if (onLocallyDeleteChat) {
 				for (const id of ids) onLocallyDeleteChat(id);
 			}
@@ -330,7 +317,6 @@
 		}
 	}
 
-	// Exits multi-select on Escape key.
 	function handleSidebarKeydown(e: KeyboardEvent) {
 		if (e.key === 'Escape' && selection.isActive) {
 			e.preventDefault();
@@ -398,7 +384,6 @@
 	}
 </script>
 
-<!-- The container delegates bubbled Escape handling for multi-select. Covered by __tests__/sidebar-multi-select.test.ts. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
 	data-slot="sidebar"
@@ -519,7 +504,6 @@
 	{/if}
 </div>
 
-<!-- Bulk delete confirmation dialog -->
 <Dialog.Root
 	open={bulkDelete.confirmation !== null}
 	onOpenChange={(open) => {

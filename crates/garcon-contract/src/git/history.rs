@@ -1,5 +1,3 @@
-//! Commit history lists, commit details and commit snapshots.
-
 use garcon_js::OptionalNullable;
 
 use super::*;

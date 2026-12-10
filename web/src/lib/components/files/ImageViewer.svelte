@@ -181,7 +181,6 @@
 			else restoreSavedViewport();
 			scheduleScrollRelease();
 		});
-		// Scroll events persist offsets before detached browser viewports report zero.
 		return () => {
 			cancelAnimationFrame(frame);
 			cancelPendingManualZoom();

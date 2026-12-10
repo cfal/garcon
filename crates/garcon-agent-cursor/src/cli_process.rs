@@ -45,7 +45,6 @@ pub(crate) async fn output(
             });
         }
     };
-    // INFALLIBLE: both streams were configured as pipes.
     let mut stdout = child.take_stdout().expect("stdout pipe");
     let mut stderr = child.take_stderr().expect("stderr pipe");
     let mut out = Vec::new();

@@ -78,7 +78,6 @@ async fn cancels_an_older_reconnect_timer_when_user_admission_starts_a_replaceme
                 STREAM_ENDED
             );
 
-            // Past the old retry deadline but not the new one's.
             advance(Duration::from_millis(79)).await;
             tokio::task::yield_now().await;
             assert_eq!(instance.client.subscriptions.borrow().len(), 2);

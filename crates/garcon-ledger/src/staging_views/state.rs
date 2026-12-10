@@ -273,8 +273,6 @@ mod tests {
                         )
                         .unwrap()
                 };
-                // The pin waits for the first batch to return the writer, and
-                // the unpolled stage cannot start the next batch meanwhile.
                 let pin = store.pin_chat_for_test("chat").await.unwrap();
                 assert_eq!(committed(), 2);
                 drop(pin);

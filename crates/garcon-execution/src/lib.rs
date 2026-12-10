@@ -1,5 +1,3 @@
-//! Controller-owned execution state. Queues and command records are process-local.
-
 pub mod accepted_input_handler;
 pub mod accepted_input_transcript;
 pub mod agent_command_ports;

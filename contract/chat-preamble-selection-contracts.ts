@@ -27,8 +27,6 @@ export interface ChatPreambleSelectionTargetResponse {
   readonly success: true;
   readonly chatId: string;
   readonly transcriptViewId: string;
-  // The chat's own canonical project path, needed to project an unsaved draft
-  // client-side; it is not preamble scope or path data.
   readonly canonicalProjectPath: string;
   readonly selection: ChatPreambleSelection;
   readonly projection: PreambleSelectionProjection;
@@ -199,8 +197,6 @@ function projectionPartitionsSelection(
   );
 }
 
-// Status and notice ordinal must agree: `updated` always records its notice
-// row; `unchanged` never does; `duplicate` reports the original row.
 function updateStatusConsistent(
   status: unknown,
   noticeOrdinal: unknown,
@@ -362,8 +358,6 @@ export function parsePreambleSelectionPartialError(
     || response.retryable !== false
     || (response.selectionCommitted !== true && response.selectionCommitted !== 'unknown')
   ) return null;
-  // The commit state and error code must agree, and a supplied selection must
-  // be well formed; malformed payloads reject instead of dropping fields.
   const codeMatchesCommit = response.errorCode === 'PREAMBLE_SELECTION_NOTICE_FAILED'
     ? response.selectionCommitted === true
     : response.selectionCommitted === 'unknown';

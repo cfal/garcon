@@ -309,8 +309,6 @@ describe('shared sidebar chat row', () => {
 			document.querySelector<HTMLElement>('[data-slot="sidebar-chat-summary"]')?.className,
 		).toContain('w-full');
 
-		// The row button keeps the default-mode overlay anchor placement without
-		// reserving a right gutter, with reduced vertical padding.
 		const rowButton = title.closest('button');
 		expect(rowButton?.className).not.toContain('pr-9');
 		expect(rowButton?.className).toContain('py-[2px]');

@@ -320,8 +320,6 @@ impl GarconClient {
                     CliExitCode::Interrupted,
                 )
             })?;
-            // The next attempt checks both fences at dispatch. A refusal on
-            // that attempt cannot resolve the previous attempt's outcome.
         }
         Err(submission_recovery_error("submission recovery exhausted unexpectedly").into())
     }

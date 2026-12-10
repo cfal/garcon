@@ -291,7 +291,6 @@
 	translate: 0 -50%;
 }
 
-/* Must stay unlayered so custom accents override card and user-bubble utilities. */
 .cli-presentation-custom {
 	--cli-presentation-accent: var(--cli-presentation-accent-light);
 	border-color: color-mix(in oklab, var(--cli-presentation-accent) 45%, hsl(var(--border)));
@@ -364,7 +363,6 @@
 		backdrop-filter: none;
 	}
 
-	/* Prevent prose from overriding chat code-block styles */
 	.markdown-body pre {
 		background-color: transparent;
 		padding: 0;
@@ -460,7 +458,6 @@
 		color: hsl(var(--markdown-code-deletion-fg));
 	}
 
-	/* Keeps long inline tokens from forcing chat bubbles wider than viewport */
 	.markdown-body {
 		overflow-wrap: anywhere;
 		word-break: break-word;
@@ -562,7 +559,6 @@
 		display: none;
 	}
 
-	/* Tables within markdown */
 	.markdown-body table {
 		border-collapse: collapse;
 		width: 100%;
@@ -582,15 +578,11 @@
 }
 
 @layer utilities {
-	/* The typography plugin pads cells from the utilities layer and zeroes the
-	   outer inline padding of edge columns; bordered cells keep a uniform inset. */
 	.markdown-body th,
 	.markdown-body td {
 		padding: 0.5rem 0.75rem;
 	}
 
-	/* The typography plugin decorates inline code with literal backticks from the
-	   utilities layer; chat inline code already renders as a bordered chip. */
 	.markdown-body :not(pre) > code::before,
 	.markdown-body :not(pre) > code::after {
 		content: none;
@@ -641,7 +633,6 @@
 		box-sizing: border-box;
 	}
 
-	/* Pairs native selection backgrounds and drawn-selection text with editor colors. */
 	.cm-line::selection,
 	.cm-line ::selection {
 		background-color: var(--editor-selection-background);
@@ -662,7 +653,6 @@
 	}
 }
 
-/* Keeps independently painted surfaces from inheriting bubble selection colors. */
 .markdown-code-block::selection,
 .markdown-code-block ::selection,
 .markdown-body thead::selection,
@@ -702,8 +692,6 @@
 	filter: brightness(1.08) saturate(1.08);
 }
 
-/* Thinking treatment defaults to static. The real 1px borders pulse only when
-   the system allows motion and the local Reduce motion setting is off. */
 @keyframes composer-thinking-border-pulse {
 	0%,
 	100% {

@@ -1,5 +1,3 @@
-//! Canonical executor paths independent of the controller's platform.
-
 use garcon_js::path::{posix, win32};
 
 fn windows_path(value: &str) -> bool {
@@ -27,7 +25,6 @@ pub fn is_canonical_executor_path(value: &str) -> bool {
     }
 }
 
-/// Rejects a lone surrogate before applying the portable path rules.
 pub fn is_canonical_executor_path_utf16(value: &[u16]) -> bool {
     String::from_utf16(value).is_ok_and(|value| is_canonical_executor_path(&value))
 }

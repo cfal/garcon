@@ -1,5 +1,3 @@
-//! Reports a child's exit code after writing its prompt input failed.
-
 use std::{error::Error, future::Future, time::Duration};
 
 const EXIT_STATUS_GRACE_MS: u64 = 100;
@@ -13,10 +11,6 @@ pub struct PromptInputExitFailure {
     pub cause: Box<dyn Error>,
 }
 
-/// Returns the exit code a child reports within a short grace period after
-/// its input failed, or `None` when it has not exited or its exit is lost.
-/// Bun can reject a pipe write before publishing exit; a live child closing
-/// stdin must not stall rollback.
 pub async fn exit_code_after_input_failure<E>(
     exited: impl Future<Output = Result<i32, E>>,
 ) -> Option<i32> {
@@ -49,7 +43,6 @@ mod tests {
         let mut stdout = child.stdout.take().unwrap();
         assert_eq!(stdout.read_u8().await.unwrap(), b'!');
         let mut stdin = child.stdin.take().unwrap();
-        // A concurrent fork may briefly retain the read end until it execs.
         let error = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 if let Err(error) = stdin.write_all(&[b'x'; 4096]).await {

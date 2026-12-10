@@ -1,6 +1,4 @@
 <script lang="ts">
-	// New-chat form used inside the NewChatDialog. Delegates state management
-	// to NewChatFormState and retains only DOM interactions and template logic.
 
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import ComposerInputSurface from '../composer/ComposerInputSurface.svelte';
@@ -277,7 +275,6 @@
 		untrack(() => void catalog.refreshIfStale());
 	});
 
-	// Revalidates selected models whenever the shared model catalog updates.
 	$effect(() => {
 		void modelCatalog.version;
 		form.validateAllModelsAgainstLive();
@@ -290,8 +287,6 @@
 
 	let pathInput: HTMLInputElement | null = $state(null);
 
-	// Defers initial textarea focus until startup defaults have loaded and the
-	// input is visible.
 	$effect(() => {
 		if (!pendingTextareaFocus || !initialContentReady || form.showBrowser || !canFocusTextarea())
 			return;
@@ -304,7 +299,6 @@
 		pendingTextareaFocus = false;
 	});
 
-	// Debounced path validation reacts to path changes.
 	const validationTargetKey = $derived(`${form.pathContextKey}\u0000${form.nonblankPath}`);
 	$effect(() => {
 		const projectPath = validationTargetKey;

@@ -15,7 +15,6 @@ import { seedLocalSettings } from '../../support/local-settings-seed.js';
 
 const HEAD = '3f9c2ab41d6e0c7b8a5f2e1d9c4b3a2f1e0d9c8b';
 
-// Synthetic pull requests covering each inbox group and review state.
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const PULLS = [
   { number: 128, title: 'Keep queue controls stable during reconnect', author: { login: 'author-one', __typename: 'User' }, reviewRequests: ['synthetic-viewer'], checks: 'SUCCESS', additions: 1465, deletions: 599, headRefOid: HEAD, headRefName: 'fix/queue', createdAt: minutesAgo(26), updatedAt: minutesAgo(20) },
@@ -25,7 +24,6 @@ const PULLS = [
   { number: 136, title: 'Bump synthetic dependencies', author: { login: 'synthetic-bot', __typename: 'Bot' }, headRefName: 'deps/bump', createdAt: minutesAgo(2900), updatedAt: minutesAgo(2800) },
 ];
 
-// The shell agent prints this as its final response; #131 keeps reviewing.
 const REVIEW_SCRIPT = `#!/bin/sh
 if [ "$1" = 131 ]; then sleep 600; fi
 if [ "$1" != 128 ]; then printf 'No actionable findings.\\n\\nReviewed commit: %s\\n' "$2"; exit 0; fi
@@ -55,7 +53,6 @@ test('reviews pull requests in chats and shows them in the Github inbox', async 
     };
 
     phase('open Pull Requests from Github before connecting');
-    // Wide enough for the inbox list and detail to stay side by side next to the review chat.
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.addInitScript(seedLocalSettings, { modelControlsLeft: false });
     await page.goto(integration.garcon.baseUrl);
@@ -76,7 +73,6 @@ test('reviews pull requests in chats and shows them in the Github inbox', async 
     await browserExpect.poll(() => modelControls.evaluate(group =>
       Math.abs(group.getBoundingClientRect().right - group.parentElement!.getBoundingClientRect().right),
     )).toBeLessThan(1);
-    // Review prompts offer their own tokens, not the scheduled-prompt chat ID.
     await connectForm.getByRole('button', { name: 'Insert variable', exact: true }).click();
     await browserExpect(page.getByRole('menuitem', { name: /\{\{pull_request_number\}\}/ })).toBeVisible();
     await browserExpect(page.getByRole('menuitem', { name: /\{\{repository_url\}\}/ })).toBeVisible();
@@ -148,7 +144,6 @@ test('reviews pull requests in chats and shows them in the Github inbox', async 
     await panel.locator('[data-pr-review-history-error]').getByRole('button', { name: 'Retry' }).click();
     await panel.locator('[data-pr-review-tab]').getByText('Queue pause is lost on reconnect.').waitFor();
     await browserExpect(panel.getByRole('button', { name: 'Post to GitHub' })).toBeEnabled();
-    // Desktop shows the review chat beside the inbox.
     await page.locator('[data-workspace-surface-id^="chat-view:"]').getByText('Reviewed commit:', { exact: false }).last().waitFor();
     await capture('inbox-review-desktop');
 
@@ -249,7 +244,6 @@ test('reviews pull requests in chats and shows them in the Github inbox', async 
     await browserExpect(connectForm).toHaveCount(0);
     await page.keyboard.press('Escape');
 
-    // The repository setting applies to subsequent reviews, not just the selected pull request.
     const activeRun = saved.inbox.find((entry) => entry.pull.number === 131)!.latestRun!;
     await client.post('/api/v1/pull-request-reviews/runs/stop', { runId: activeRun.id });
     await browserExpect.poll(async () => {

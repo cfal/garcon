@@ -1,5 +1,3 @@
-//! Readable JavaScript specification vectors and the full seeded oracle streams.
-
 use std::collections::BTreeMap;
 
 use garcon_js::{
@@ -188,7 +186,6 @@ fn full_seeded_oracle_streams() {
     }
 }
 
-// FIPS 180-4, kept test-local to avoid a new crate dependency.
 fn sha256(data: &[u8]) -> String {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
@@ -259,9 +256,6 @@ fn sha256_matches_known_vectors() {
     );
 }
 
-// Bun 1.4.3, using the oracle from 8f4a6e48b4. Each section hashes one compact
-// JSON result per line, in generator order, after the same outcome projection
-// as the readable vectors.
 const SEEDED_DIGESTS: &[(&str, usize, &str)] = &[
     (
         "defaultSort",
@@ -400,8 +394,6 @@ const SEEDED_DIGESTS: &[(&str, usize, &str)] = &[
     ),
 ];
 
-// The former differential harness used the checkout as its cwd. A fixed,
-// nested Unix path keeps the same lexical coverage without baking in its location.
 const LEXICAL_CWD: &str = "/tmp/garcon-w4-bun-cwd/workspace/fixture/posix/generated/cases";
 
 const GENERATORS: [fn() -> Value; 15] = [
@@ -422,7 +414,6 @@ const GENERATORS: [fn() -> Value; 15] = [
     uri_inputs,
 ];
 
-/// A deterministic xorshift64* generator, so a failing run can be repeated.
 struct Rng(u64);
 
 impl Rng {
@@ -444,8 +435,6 @@ impl Rng {
     }
 }
 
-/// Values the number formatter must get right: boundaries of the notation
-/// forms, the extremes of the type, and decimal fractions with long digits.
 fn sample_doubles(rng: &mut Rng, count: usize) -> Vec<f64> {
     let mut values: Vec<f64> = vec![
         0.0,
@@ -498,7 +487,6 @@ fn sample_doubles(rng: &mut Rng, count: usize) -> Vec<f64> {
         values.push(f64::from_bits(rng.next()));
     }
     for _ in 0..count / 3 {
-        // A decimal fraction with up to 25 significant digits.
         let digits = 1 + rng.below(25);
         let mut text: String = (0..digits)
             .map(|_| char::from(b'0' + rng.below(10) as u8))
@@ -512,7 +500,6 @@ fn sample_doubles(rng: &mut Rng, count: usize) -> Vec<f64> {
         values.push(text.parse().unwrap());
     }
     for _ in 0..count / 3 {
-        // A power of ten with a short mantissa.
         let mantissa = 1.0 + rng.below(100_000) as f64 / 100_000.0;
         let exponent = rng.below(620) as i32 - 310;
         values.push(mantissa * 10f64.powi(exponent));
@@ -520,7 +507,6 @@ fn sample_doubles(rng: &mut Rng, count: usize) -> Vec<f64> {
     values
 }
 
-/// Path strings over the characters that drive the lexical rules.
 fn sample_paths(rng: &mut Rng, count: usize) -> Vec<String> {
     let tokens: Vec<&str> = vec![
         "/",
@@ -612,7 +598,6 @@ fn sample_paths(rng: &mut Rng, count: usize) -> Vec<String> {
     paths
 }
 
-/// A JSON number text in one of the forms a producer may write.
 fn random_number_text(rng: &mut Rng) -> String {
     let digits = 1 + rng.below(24);
     let mut number: String = (0..digits)
@@ -634,8 +619,6 @@ fn random_number_text(rng: &mut Rng) -> String {
     number
 }
 
-/// A JSON number text without a leading zero, in one of the forms a producer
-/// may write.
 fn random_json_number(rng: &mut Rng) -> String {
     let digits = 1 + rng.below(24);
     let mut number: String = std::iter::once(char::from(b'1' + rng.below(9) as u8))
@@ -864,7 +847,6 @@ fn parse_int_inputs() -> Value {
         cases.push((text, *rng.pick(&radices)));
     }
     for _ in 0..10_000 {
-        // Long digit runs, which need rounding to a double.
         let length = 1 + rng.below(330);
         let radix = *rng.pick(&[2, 8, 10, 16, 36]);
         let digits: &[char] = match radix {
@@ -958,7 +940,6 @@ fn json_inputs() -> Value {
             .collect::<Vec<_>>();
         texts.push(format!("[{}]", numbers.join(",")));
     }
-    // Numbers at and beyond the limits of the notations JavaScript chooses.
     for number in [
         "1.0",
         "1E2",
@@ -1001,8 +982,6 @@ fn json_inputs() -> Value {
         "\"\\u2028\\t\\u001f\\\"\\\\\\/é😀\"".to_owned(),
         "[1,2.5,true,false,null,\"s\",{\"z\":{},\"a\":[]}]".to_owned(),
     ]);
-    // Every sample is within the `f64` range: a number beyond it is a known
-    // difference, where the original reads an infinity and prints `null`.
     json!({ "jsonRoundTrip": texts })
 }
 

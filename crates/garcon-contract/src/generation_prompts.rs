@@ -1,6 +1,3 @@
-//! Generation prompt templates and their tokens, shared with
-//! `contract/generation-prompts.ts`.
-
 pub const GENERATION_PROMPT_TEMPLATE_MAX_LENGTH: usize = 32_000;
 
 pub const COMMIT_MESSAGE_FILES_TOKEN: &str = "{{files}}";

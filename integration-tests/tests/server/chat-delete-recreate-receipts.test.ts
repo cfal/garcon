@@ -10,8 +10,6 @@ import { readPublicationLedger } from '../../support/ledger-publication-witness.
 const timeoutMs = 15_000;
 
 test('same-ID recreation preserves each turn receipt and the replacement transcript', async () => {
-  // Stock outcome coverage. Model holds control provider input, not the publication queue
-  // after a terminal commit. The serving controls force that exact window separately.
   await withIntegrationFixture('chat-delete-recreate-receipts', async (fixture) => {
     const { client, directAgents: { openAiResponses: agent }, fakeProviders: { openAiResponses: model } } = fixture;
     const chatId = fixture.newChatId();

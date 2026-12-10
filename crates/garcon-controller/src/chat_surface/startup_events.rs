@@ -18,8 +18,6 @@ pub(super) enum ChatSurfaceEvent<'a> {
 
 type Observe = dyn for<'a> Fn(&ChatSurfaceEvent<'a>) -> ExecutorResult<()>;
 
-/// Isolates effect producers from browser and search observers, which are
-/// installed once their services exist and before the listener starts.
 #[derive(Default)]
 pub(super) struct ChatSurfaceEvents(ListenerSet<Observe>);
 

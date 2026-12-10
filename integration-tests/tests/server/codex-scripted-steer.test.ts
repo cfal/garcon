@@ -286,7 +286,6 @@ describe('scripted Codex strict steering', () => {
     const firstReply = marker('BATCH_FIRST_REPLY');
     const steeredReply = marker('BATCH_STEERED_REPLY');
     const requestCursor = testEnvironment.model.markRequests();
-    // Holds HTTP startup so both committed steers precede replacement sampling.
     const held = testEnvironment.model.scriptHeldTurn([codexAssistantMessage(firstReply)]);
     const steeredHeld = testEnvironment.model.scriptHeldTurn([codexAssistantMessage(steeredReply)]);
 
@@ -374,7 +373,6 @@ describe('scripted Codex strict steering', () => {
       const transcript = await fixture.client.getMessages(chatId);
       expect(userContents(transcript.messages)).toEqual([firstPrompt, ...committedContents]);
       const assistants = assistantContents(transcript.messages);
-      // Buffered output may win the native preemption race without reordering input.
       expect(assistants.filter((content) => content === firstReply).length).toBeLessThanOrEqual(1);
       expect(assistants.filter((content) => content === steeredReply)).toHaveLength(1);
       testEnvironment.model.assertSettled();

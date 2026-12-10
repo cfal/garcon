@@ -1,5 +1,4 @@
 <script lang="ts">
-	// Renders a compact comma-separated list of clickable file names.
 
 	interface FileListContentProps {
 		files: string[];

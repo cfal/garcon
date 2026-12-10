@@ -1,5 +1,3 @@
-// Summarises a `cargo llvm-cov report --json --summary-only` export by
-// workspace crate, as a Markdown table and as JSON.
 import { readFile, writeFile } from 'node:fs/promises';
 
 export interface Counts {
@@ -17,8 +15,6 @@ export interface CrateCoverage {
 
 const KINDS = ['lines', 'functions', 'regions'] as const;
 
-// The crate of a file under `<root>/crates/<crate>/`, or undefined for a file
-// outside the workspace's crates.
 function crateOf(filename: string, root: string): string | undefined {
   const prefix = `${root.replaceAll('\\', '/').replace(/\/+$/, '')}/`;
   const path = filename.replaceAll('\\', '/');

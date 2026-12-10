@@ -1,5 +1,3 @@
-//! Resolves the ticket project default on its selected executor.
-
 use std::rc::Rc;
 
 use garcon_base::ticket_error::validate_ticket_input;

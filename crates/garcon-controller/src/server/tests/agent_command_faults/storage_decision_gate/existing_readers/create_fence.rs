@@ -154,7 +154,6 @@ async fn exercise_create_gate(create: Create) {
     }
     controller.shutdown().await.unwrap();
 
-    // Startup cannot clear an intent when a regular entry still occupies the rename source.
     tokio::fs::remove_dir_all(&old_path).await.unwrap();
     tokio::fs::write(&old_path, b"synthetic retained path")
         .await

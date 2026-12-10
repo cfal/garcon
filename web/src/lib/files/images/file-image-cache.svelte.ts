@@ -166,7 +166,6 @@ export class FileImageCache {
 		}
 		entry.releasedAt = Date.now();
 		this.#idle.set(entry.key, entry);
-		// Incoming chat rows can reacquire older idle images after outgoing effects release.
 		this.#scheduleTrim(RELEASE_GRACE_MS);
 	}
 
@@ -204,7 +203,6 @@ export class FileImageCache {
 		this.#trimAt = Infinity;
 		let bytes = 0;
 		let retainedCount = 0;
-		// Oversized images expire independently instead of displacing retainable images.
 		for (const entry of this.#idle.values()) {
 			const size = entry.image?.estimatedBytes ?? 0;
 			if (size > this.#budgetBytes) continue;

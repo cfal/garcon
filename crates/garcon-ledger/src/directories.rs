@@ -83,7 +83,6 @@ pub(crate) fn chmod(path: &str, mode: u32) -> io::Result<()> {
     }
     #[cfg(not(unix))]
     {
-        // Node ignores the group and other bits on Windows.
         let mut permissions = fs::metadata(path)?.permissions();
         permissions.set_readonly(mode & 0o200 == 0);
         fs::set_permissions(path, permissions)

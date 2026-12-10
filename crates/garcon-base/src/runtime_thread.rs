@@ -1,5 +1,3 @@
-//! Explicit stacks for native server runtimes and their worker threads.
-
 use std::{
     io::{self, Write},
     process::ExitCode,
@@ -8,13 +6,8 @@ use std::{
 
 use crate::timer_resolution::HighResolutionTimerGuard;
 
-/// Preserves the ordinary Linux runtime margin on every host. The deepest
-/// bounded JSON walk measured about 3 MiB in release, and 2 MiB overflows
-/// some debug walks. This is stack address space, not pre-faulted memory.
 pub const SERVER_STACK_BYTES: usize = 8 * 1024 * 1024;
 
-/// Joins the server thread from main. Process-wide setup, including environment
-/// changes and the panic hook, stays with the caller before spawning.
 pub fn run_on_server_thread(
     name: &str,
     run: impl FnOnce() -> ExitCode + Send + 'static,
@@ -25,7 +18,6 @@ pub fn run_on_server_thread(
         .stack_size(SERVER_STACK_BYTES)
         .spawn(run)
     {
-        // A panic on main exits with 101. Joining must not log the same panic again.
         Ok(server) => server.join().unwrap_or(ExitCode::from(101)),
         Err(error) => {
             let _ = writeln!(

@@ -1,6 +1,3 @@
-// Typed context factories for dependency injection across the component tree.
-// Replaces string-keyed getContext/setContext with compile-time-safe accessors.
-
 import { createContext } from 'svelte';
 import type { ApiProvidersStore } from '$lib/api-providers/api-providers-store.svelte.js';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
@@ -59,7 +56,6 @@ export interface ThemeRuntime {
 	readonly profile: ThemeProfile;
 }
 
-// Root-level contexts (set in +layout.svelte)
 export const [getAuth, setAuth] = createContext<AuthStore>();
 export const [getTicketSourceNavigation, setTicketSourceNavigation] =
 	createContext<TicketSourceNavigationController>();
@@ -133,7 +129,6 @@ export const [getGitViewLauncher, setGitViewLauncher] = createContext<GitViewLau
 export const [getSingletonSurfaces, setSingletonSurfaces] =
 	createContext<SingletonSurfaceRegistry>();
 
-// Workspace Chat actions supplied by the root layout.
 export interface WorkspaceChatActions {
 	requestDelete: (chat: ChatSessionRecord) => void;
 	requestRename: (chat: ChatSessionRecord) => void;
@@ -151,7 +146,6 @@ export const [getLocalSettings, setLocalSettings] = createContext<LocalSettingsS
 export const [getThemeRuntime, setThemeRuntime] = createContext<ThemeRuntime>();
 export const [getRemoteSettings, setRemoteSettings] = createContext<RemoteSettingsStore>();
 
-// Chat-level contexts (set in ConversationWorkspace.svelte)
 export const [getComposerState, setComposerState] = createContext<ComposerState>();
 export const [getChatDrafts, setChatDrafts] = createContext<ChatDraftStore>();
 export const [getNewChatPromptDrafts, setNewChatPromptDrafts] =

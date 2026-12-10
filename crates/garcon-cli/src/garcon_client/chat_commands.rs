@@ -1,5 +1,3 @@
-//! Correlated agent commands: start, run, steer, stop, permission and fork.
-
 use garcon_contract::{
     chat_command_contracts::{
         AgentRunCommandRequest, AgentStopCommandRequest, AgentStopResponse,

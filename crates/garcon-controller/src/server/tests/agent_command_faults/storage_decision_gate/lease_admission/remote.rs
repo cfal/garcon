@@ -300,7 +300,6 @@ async fn arm_remote_trial<'a>(
             let released = released.clone();
             async move {
                 let hold = entered.await;
-                // The driver owns the pipe write and release even if the controller is blocked.
                 stdin.write_all(b"R").unwrap();
                 latched.send(stdin).unwrap();
                 EnteredHold {

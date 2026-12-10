@@ -1,5 +1,3 @@
-//! Sequential agent event fanout preserves the inline work of synchronous observers.
-
 use std::error::Error;
 
 use crate::types::{ExecutionOperationResult, LocalExecutionFuture};

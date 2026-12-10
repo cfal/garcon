@@ -246,7 +246,6 @@ impl TranscriptSearchService {
         if refresh {
             let service = self.clone();
             let life = self.lifecycle_token();
-            // Every return of refresh_status clears active itself; this covers unwind and drop.
             let release = defer({
                 let service = Rc::downgrade(self);
                 move || {
@@ -257,7 +256,6 @@ impl TranscriptSearchService {
                     }
                 }
             });
-            // The initial counts request precedes the controller's ChatStates request.
             spawn_started(async move {
                 let refresh =
                     contain_future("search.status_refresh", service.refresh_status(&life));
@@ -304,7 +302,6 @@ impl TranscriptSearchService {
                         if !self.closed.get() { self.note_status(); }
                         return;
                     }
-                    // Do not let the later ChatStates reply overtake this snapshot.
                     reply = self.read_status_snapshot() => reply,
                 };
                 test_fault::maybe_panic("search.status_refresh");
@@ -314,7 +311,6 @@ impl TranscriptSearchService {
                     return;
                 };
                 let mut status = self.status.borrow_mut();
-                // Separate reply channels can wake a newer write before this snapshot is consumed.
                 if revision != status.counts_revision {
                     continue;
                 }
@@ -391,7 +387,6 @@ impl TranscriptSearchService {
                 last_error_code: status.last_error.clone(),
                 updated_at: status.last.updated_at.clone(),
             };
-            // The initial disabled snapshot has not been queued for publication.
             if status.has_status_content && content == status.last {
                 return;
             }

@@ -50,8 +50,6 @@ impl TranscriptLedgerStore {
         Ok(observation)
     }
 
-    /// Independent-connection tests need to see commits made by another store,
-    /// without clipping the read to this connection's cached head.
     #[cfg(feature = "test-support")]
     pub fn rows_after(
         &self,
@@ -75,8 +73,6 @@ impl TranscriptLedgerStore {
         })
     }
 
-    /// Decodes the captured tail in bounded pages and validates that it still
-    /// describes the live ledger before returning to the caller's decision.
     pub async fn scan_rows_after(
         &self,
         chat_id: &str,
@@ -182,8 +178,6 @@ impl TranscriptLedgerStore {
         self.replay_page(chat_id, view_id, after, through, limit, None)
     }
 
-    /// Caps stored payload bytes as well as rows, admitting one oversized row
-    /// so callers can advance the ordinal cursor.
     pub fn replay_rows_bounded(
         &self,
         chat_id: &str,
@@ -241,7 +235,6 @@ impl TranscriptLedgerStore {
         Ok(rows)
     }
 
-    /// Rows `replay_rows` has returned, so a test can bound what a consumer read.
     #[cfg(feature = "test-support")]
     pub fn replayed_rows(&self) -> u64 {
         self.replayed_rows.get()
@@ -365,7 +358,6 @@ impl TranscriptLedgerStore {
                 assert_current(entry, &watermark.view_id)?;
                 read_page(&entry.db, &watermark.view_id, after, watermark.ordinal)
             })?;
-            // A page can be non-exhausted only after gathering at least one row.
             let next = page.rows.last().map_or(after, ordinal);
             Ok(Some((page.rows, Some((next, page.exhausted)))))
         })

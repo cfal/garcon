@@ -72,7 +72,6 @@ function scoreSamples(values: unknown, family: string, entry: number, release: n
     const timedOut = !refused && !onTime;
     assert.equal(sample.timedOut, timedOut, `${label}: inconsistent timeout verdict`);
     const observed = nullableInteger(sample.observedLatencyUs, `${label}/observedLatencyUs`);
-    // Historical captures rounded a duration and its two timestamps separately.
     assert(onTime ? observed !== null && Math.abs(observed - (completed! - scheduled)) <= Number(committedOrdinals === null) : observed === null,
       `${label}: observed latency disagrees with timestamps`);
     const progress = refused ? null : observed;

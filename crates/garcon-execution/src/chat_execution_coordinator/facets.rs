@@ -1,5 +1,3 @@
-//! The command and query facets of the bound coordinator.
-
 use super::*;
 
 #[async_trait(?Send)]
@@ -186,8 +184,6 @@ impl ChatExecutionCommands for ChatExecutionCoordinator {
                 .request_stop(&chat, ChatStopIntent::InterruptAndSend)
                 .wait()
                 .await;
-            // Unlike its neighbours this exit needs no guard: owned_operation owns the future once
-            // polled, and every outcome but an internal panic reaches this drain request.
             owner.request_drain(&chat, "interrupt")?;
             result
         }))
@@ -198,8 +194,6 @@ impl ChatExecutionCommands for ChatExecutionCoordinator {
         self.ownership.enter_deletion_suppression(chat);
         let owner = self.owned();
         let chat = chat.to_owned();
-        // Until retirement decides who holds the suppression, a panic or a dropped task rolls it
-        // back; a satisfied Stop hands it to the deletion.
         let rollback = defer({
             let owner = owner.clone();
             let chat = chat.clone();

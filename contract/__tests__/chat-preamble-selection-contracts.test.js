@@ -64,7 +64,6 @@ describe('chat preamble selection contracts', () => {
       orderedPreambleIds: [],
       extra: true,
     })).toThrow('extra is not supported');
-    // Arbitrary nonblank identities and non-chat IDs reject.
     expect(() => parseUpdateChatPreambleSelectionRequest({
       chatId: 'not-a-chat-id',
       transcriptViewId: VIEW,
@@ -141,7 +140,6 @@ describe('chat preamble selection contracts', () => {
       selection: { revision: 1, orderedPreambleIds: [ID_A, ID_B] },
       projection,
     });
-    // A projection that does not exactly partition the selection rejects.
     expect(parseChatPreambleSelectionTargetResponse({
       success: true,
       chatId: '1783725900000200',
@@ -234,7 +232,6 @@ describe('chat preamble selection contracts', () => {
       orderedPreambleIds: [ID_A, ID_B],
       projection,
     });
-    // Unbounded, duplicate, or mispartitioned preview IDs reject.
     expect(parsePreambleSelectionPreviewResponse({
       success: true,
       canonicalProjectPath: '/repo',

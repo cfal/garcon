@@ -1,5 +1,3 @@
-//! Tests terminal output under transport pressure and stalled readers.
-
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use garcon_contract::terminal::{
@@ -371,8 +369,6 @@ async fn exercise_pressure() {
     runtime.shutdown();
 }
 
-/// Forwards one dialed link and can stop reading what the worker sends, as a stalled reader does.
-/// Every proxied connection, primary and bulk alike, watches the same stall state.
 #[cfg(target_os = "linux")]
 struct StallingProxy {
     port: u16,
@@ -426,7 +422,6 @@ impl StallingProxy {
     }
 }
 
-/// The most a stalled reader's link can absorb: both loopback socket buffers at their limit.
 #[cfg(target_os = "linux")]
 fn loopback_buffer_limit() -> usize {
     ["tcp_rmem", "tcp_wmem"]
@@ -443,9 +438,6 @@ fn loopback_buffer_limit() -> usize {
         .sum()
 }
 
-// The native worker reads the PTY through a bounded channel and refuses terminal output once its
-// session queue and socket are full, so a reader that stops detaches the subscriber instead of
-// growing the worker's memory. Controller-dials only: the proxy sits on the controller's dial.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_stalled_reader_detaches_terminal_output_with_the_worker_queue_bounded() {
@@ -570,8 +562,6 @@ async fn a_stalled_reader_detaches_terminal_output_with_the_worker_queue_bounded
                 )
                 .await
                 .unwrap();
-            // The worker's own state shows the detach. Its only detach signal is the notice that
-            // crosses the stalled link, so the attachment map is polled.
             let channel = worker_connection.primary.transport.channel.clone();
             let mut most_queued = 0;
             while !server.attachments.borrow().is_empty() {
@@ -602,7 +592,6 @@ async fn a_stalled_reader_detaches_terminal_output_with_the_worker_queue_bounded
         .expect("a stalled reader did not detach terminal output");
 }
 
-/// Writes terminal input in-process and records what the terminal prints.
 #[derive(Default)]
 struct OutputPeer {
     terminals: RefCell<IndexSet<String>>,
@@ -623,8 +612,6 @@ impl TerminalPeer for OutputPeer {
     }
 }
 
-// The worker's socket writer runs on its own task and counts a frame as buffered once it is
-// handed over, so a full replay split for delivery crosses the socket's threshold mid-message.
 #[tokio::test]
 async fn a_full_replay_buffer_crosses_a_real_link_whole() {
     use base64::Engine;

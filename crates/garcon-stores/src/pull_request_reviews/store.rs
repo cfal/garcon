@@ -360,7 +360,6 @@ impl PullRequestReviewStore {
             let pulls = serde_json::to_string(pulls)?;
             let changed = db.execute("UPDATE review_repositories SET scan_json = ?, pulls_json = ? WHERE id = ?", params![encoded, pulls, id])? > 0;
             if changed {
-                // Retention starts at observed closure; a reopened pull request starts afresh.
                 db.execute("UPDATE review_pulls SET closed_at = ? WHERE repository_id = ? AND closed_at IS NULL
                     AND number NOT IN (SELECT json_extract(value, '$.number') FROM json_each(?))", params![scan.scanned_at, id, pulls])?;
                 db.execute("UPDATE review_pulls SET closed_at = NULL WHERE repository_id = ? AND closed_at IS NOT NULL

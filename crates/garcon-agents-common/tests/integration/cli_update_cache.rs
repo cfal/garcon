@@ -452,7 +452,6 @@ async fn a_panicking_lookup_gives_every_sharing_caller_no_version_and_is_forgott
         .await;
 }
 
-/// A clock that panics on its `panic_on`th reading only.
 struct PanicsOnReading {
     readings: Cell<u32>,
     panic_on: u32,
@@ -472,8 +471,6 @@ impl garcon_js::clock::Clock for PanicsOnReading {
 async fn a_clock_that_panics_while_recording_an_expiry_forgets_the_entry() {
     LocalSet::new()
         .run_until(async {
-            // The second caller's freshness check is the first reading; the
-            // shared lookup's expiry is the second.
             let clock = Rc::new(PanicsOnReading {
                 readings: Cell::new(0),
                 panic_on: 2,

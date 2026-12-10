@@ -393,7 +393,6 @@ impl ReviewRunner {
             .await;
         self.retire(&queued.id, &chat, &permissions);
         if permissions.take_overflow() {
-            // The overflow owns terminal settlement; the next pump must see its result.
             permissions.drain().await;
             return result.map(|_| ());
         }

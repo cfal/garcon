@@ -253,7 +253,6 @@ describe('OnboardingWizard', () => {
 		] as const) {
 			await fireEvent.click(screen.getByRole('radio', { name: label }));
 			expect(localSettings.sidebarChatItemLayout).toBe(layout);
-			// The archived idle delegate is hidden by default.
 			expect(preview?.querySelectorAll('[data-slot="sidebar-chat-summary"]')).toHaveLength(3);
 			expect(
 				Array.from(preview!.querySelectorAll('[data-slot="sidebar-chat-summary"]')).every(

@@ -16,7 +16,6 @@ use super::{
 
 const CAPACITY: usize = 32;
 
-/// Thread-safe handle to the workspace's ticket database.
 #[derive(Clone)]
 pub struct TicketDb {
     db: Arc<Worker<TicketStore, u64>>,
@@ -74,7 +73,6 @@ impl TicketDb {
     #[cfg(feature = "test-support")]
     pub(super) fn seal_observer_for_test(&self) -> impl Future<Output = ()> + Send + 'static {
         let quota = self.db.normal_quota_for_test();
-        // A held command makes acquiring the entire quota impossible before seal.
         async move { assert!(quota.acquire_many_owned(CAPACITY as u32).await.is_err()) }
     }
 
@@ -104,7 +102,6 @@ impl TicketPermit {
         guard: Guard,
         work: impl FnOnce(&TicketStore) -> (Result<T>, Option<u64>) + Send + 'static,
     ) -> Result<T> {
-        // A dropped request cannot release a tracked write before its publication.
         let (result, _guard) = self
             .0
             .call(move |store| {

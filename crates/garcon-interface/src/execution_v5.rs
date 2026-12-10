@@ -1,6 +1,3 @@
-//! The execution facet: start and resume requests, their context, and the
-//! handle of a submitted execution.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;
@@ -73,10 +70,8 @@ pub struct AgentStartRequestV5 {
     #[serde(flatten)]
     pub context: AgentExecutionContextV5,
     pub prompt: String,
-    /// Detected before JSON normalization replaces lone surrogates.
     #[serde(skip)]
     pub prompt_had_unpaired_surrogate: bool,
-    /// Original JSON string token for a remote launch, when the prompt is ill-formed.
     #[serde(skip)]
     pub raw_prompt: Option<String>,
     pub attachments: Vec<AgentAttachment>,
@@ -91,7 +86,6 @@ pub struct AgentResumeRequestV5 {
     pub agent_session_id: String,
     pub native_session: Option<AgentNativeSessionRef>,
     pub prompt: String,
-    /// Detected before JSON normalization replaces lone surrogates.
     #[serde(skip)]
     pub prompt_had_unpaired_surrogate: bool,
     #[serde(skip)]
@@ -111,8 +105,6 @@ pub trait AgentExecutionV5 {
         request: AgentResumeRequestV5,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle>;
-    // Local execution can read the reason alongside the caller's signal.
-    // Remote execution forwards cancellation, not its reason.
     async fn start_with_admission(
         &self,
         request: AgentStartRequestV5,

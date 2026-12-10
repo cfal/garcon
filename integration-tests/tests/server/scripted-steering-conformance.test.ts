@@ -64,10 +64,6 @@ interface SteeringContractDriver {
     directories: IntegrationDirectories,
   ) => Record<string, unknown>;
   readonly emitsTurnTerminalOnStop?: boolean;
-  // Releases the reply held through a best-effort Stop only once the model
-  // receives the next turn's request. The interrupted terminal does not mean
-  // the agent has processed the cancel, and a reply released before that can
-  // be relayed into the stopped prompt.
   readonly releaseHeldAfterNextRequest?: (held: HeldModelTurn) => Promise<void>;
   startChat(client: GarconTestClient, input: {
     chatId: string;
@@ -264,7 +260,6 @@ function defineSteeringConformance(
               await waitForCommittedAssistant(fixture.client, chatId, cancelledReply, cancelledCursor);
               const transport = OpenCodeTransportController.forFixture(fixture);
               const connection = await transport.activeGlobalConnectionId();
-              // The provider completes, but Garcon cannot see the late row until after Stop.
               await transport.holdGlobalStreamThroughMarkers(connection, lateSteerReply, lateSteerReply);
               lateSteerHeld.release();
               await transport.waitForEndMarkerBuffered(connection);
@@ -313,7 +308,6 @@ function defineSteeringConformance(
               () => `${providerName} held-reply barrier was not reached: the model never received the recovery request`,
             )
             : Promise.resolve(held.release());
-          // Awaited below; observing it now keeps an early rejection from being reported as unhandled.
           heldReleased.catch(() => {});
           lateSteerHeld?.release();
           driver.scriptReply(recoveryReply);

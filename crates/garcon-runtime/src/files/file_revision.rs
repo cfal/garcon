@@ -1,5 +1,3 @@
-//! File revisions, versioned reads and writes, and file size limits.
-
 use std::io;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};

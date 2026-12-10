@@ -1697,7 +1697,6 @@ async fn revalidates_after_waiting_for_locks() {
                         &format!("chat:{TARGET}"),
                         || async {
                             h.request(TARGET, true);
-                            // The ordered lock acquires the source before waiting for the held target.
                             tokio::time::timeout(Duration::from_secs(5), async {
                                 while !chat_lock_is_held(&h.fixture.lock, SOURCE).await {
                                     tokio::task::yield_now().await;

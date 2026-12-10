@@ -1,5 +1,3 @@
-//! The cron runtime and the jobs it schedules for each registered prompt.
-
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,8 +63,6 @@ impl CronRuntime for TokioCronRuntime {
                     }
                     continue;
                 }
-                // A stopped timer lets the callback it is running finish; the scheduler drains it.
-                // Contain the callback in place instead of selecting cancellation against it.
                 if let Err(report) = contain_future("execution.scheduled_prompts.cron", async {
                     callback().await
                 })

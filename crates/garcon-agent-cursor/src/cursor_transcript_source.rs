@@ -1,5 +1,3 @@
-//! Reads Cursor transcripts.
-
 use garcon_contract::chat_types::ChatMessage;
 use garcon_interface::resources::ExecutorResult;
 use serde_json::Value;

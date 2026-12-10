@@ -1,5 +1,3 @@
-//! Changed-file trees with their compatible wire fields.
-
 use serde::{
     Deserializer, Serializer,
     de::{DeserializeSeed, IntoDeserializer, MapAccess, Visitor, value::MapAccessDeserializer},
@@ -69,9 +67,6 @@ pub struct TreeNodeFields {
     pub deletions: Option<Number>,
 }
 
-/// A Bun 1.4.3 workbench probe with staged-first and unstaged-first directories
-/// gives opposite facet orders around changeKind. Directory field order
-/// follows first assignment while visiting descendants, not a fixed schema.
 #[derive(Clone)]
 pub struct TreeNode {
     fields: TreeNodeFields,

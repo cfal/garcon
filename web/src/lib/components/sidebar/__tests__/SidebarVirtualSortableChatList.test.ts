@@ -194,7 +194,6 @@ function querySummaryProjectPath(projectPath: string): HTMLElement | null {
 	);
 }
 
-// Expanded groups list their chats, so only collapsed groups end with a count.
 function expectCompactGroupHeader(header: HTMLElement): void {
 	const label = header.querySelector<HTMLElement>('[data-sidebar-group-header-label]');
 	const disclosureIcon = header.firstElementChild;
@@ -224,7 +223,6 @@ async function settleAutoScroll() {
 	await vi.dynamicImportSettled();
 }
 
-// Happy DOM falls back to Event for DragEvent, which drops the pointer coordinates.
 function nativeDrag(dataTransfer: DataTransfer, type: string, target: HTMLElement, y: number) {
 	const event = new MouseEvent(type, {
 		bubbles: true,
@@ -563,7 +561,6 @@ describe('SidebarVirtualSortableChatList', () => {
 				if (ending === 'row') {
 					await drag('drop', row1, 150);
 				} else if (ending === 'cancel') {
-					// Escape ends a drag over the valid row without a native drop.
 					await drag('dragend', row0, 150);
 				} else if (ending === 'no target') {
 					await releaseOver(document.body);
@@ -644,7 +641,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		expect(recipient.querySelector('[data-slot="chat-activity-indicator"]')).not.toBeNull();
 		expect(neighbor.querySelector('[data-slot="chat-activity-indicator"]')).toBeNull();
 		expect(geometry).not.toHaveBeenCalled();
-		// The geometry equality check visits every key; matching rendered items needs no second pass.
 		expect(offscreenKeyReads).toBe(count - mounted);
 	});
 
@@ -922,7 +918,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		expect(projectHeader?.querySelector('[data-sidebar-group-header-count]')).toBeNull();
 		expect(projectHeader?.getAttribute('title')).toBe(projectPath);
 
-		// A chat one level deeper starts where its parent's label does, after the chevron and gap.
 		expect(sidebarChatInset(2)).toBe(sidebarHeaderInset(1) + 18);
 		const chatButton = screen.getByText('Chat 0').closest('button');
 		expect(chatButton?.style.paddingLeft).toBe(`${sidebarChatInset(2)}px`);
@@ -930,7 +925,6 @@ describe('SidebarVirtualSortableChatList', () => {
 			document.querySelector<HTMLElement>('[data-sidebar-virtual-list-separator="normal:chat-0"]')
 				?.style.left,
 		).toBe(`${sidebarChatInset(2)}px`);
-		// The executor header already names the executor, so the row omits its pill.
 		expect(document.querySelector('[data-slot="chat-executor-pill"]')).toBeNull();
 	});
 
@@ -950,7 +944,6 @@ describe('SidebarVirtualSortableChatList', () => {
 			);
 		expect(badge(ungrouped!.chat.id)).toBeTruthy();
 		expect(badge(sectioned!.chat.id)).toBeNull();
-		// The section header may be virtualized away, so the row itself still announces its state.
 		expect(screen.getByRole('button', { name: /Chat 1.*Archived/ })).toBeTruthy();
 	});
 
@@ -1095,8 +1088,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		expect(querySummaryProjectPath('/tmp/project/packages/b')).toBeNull();
 	});
 
-	// Returns headers and chat rows in DOM order, labeled by project path (header)
-	// or chat id (row), so tests can assert both group order and within-group order.
 	function readVirtualRowOrder(): string[] {
 		return Array.from(
 			document.querySelectorAll<HTMLElement>(
@@ -1112,8 +1103,6 @@ describe('SidebarVirtualSortableChatList', () => {
 	}
 
 	it('sorts chats newest-first within each project group while keeping groups alphabetical', () => {
-		// Scrambled input; project-b holds the globally newest chat, but project-a
-		// must still render first (alphabetical group order is independent of recency).
 		const chats = [
 			makeChat(0, { projectPath: '/tmp/project-b', lastActivityAt: '2025-09-01T00:00:00.000Z' }),
 			makeChat(1, { projectPath: '/tmp/project-a', lastActivityAt: '2025-03-01T00:00:00.000Z' }),
@@ -1465,7 +1454,6 @@ describe('SidebarVirtualSortableChatList', () => {
 	});
 
 	it('preserves the given order within groups under manual sort', () => {
-		// Manual mode must not reorder by recency: input order wins within each group.
 		const chats = [
 			makeChat(0, { projectPath: '/tmp/project-a', lastActivityAt: '2025-01-01T00:00:00.000Z' }),
 			makeChat(1, { projectPath: '/tmp/project-a', lastActivityAt: '2025-09-01T00:00:00.000Z' }),
@@ -1668,19 +1656,14 @@ describe('SidebarVirtualSortableChatList', () => {
 		});
 
 		await waitFor(() => {
-			// Preserves the fractional offset within chat-26 as rows shrink from 76px to 40px.
 			expect(viewport.scrollTop).toBe(1053);
 		});
 
-		// happy-dom does not emit a scroll event for programmatic writes, which
-		// the virtualizer needs to recompute its visible range.
 		viewport.dispatchEvent(new Event('scroll'));
 		await tick();
 
 		const anchoredRow = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-26"]');
 		if (!anchoredRow) throw new Error('expected anchored row to stay mounted');
-		// happy-dom bounding rects ignore transforms, so verify the rendered
-		// position arithmetically instead.
 		expect(anchoredRow.parentElement?.style.transform).toContain('translateY(1040px)');
 	});
 
@@ -1746,7 +1729,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		});
 
 		await waitFor(() => {
-			// Uniform row geometry is unaffected by the layout switch.
 			expect(viewport.scrollTop).toBe(2000);
 		});
 	});
@@ -1817,7 +1799,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		);
 		if (!viewport) throw new Error('expected viewport');
 
-		// The two 32px headers and first 76px chat precede this fractional offset.
 		viewport.scrollTop = 160.5;
 		viewport.dispatchEvent(new Event('scroll'));
 		await tick();
@@ -1834,7 +1815,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		});
 
 		await waitFor(() => {
-			// The normalized target exceeds the shrunken list's 80px maximum.
 			expect(viewport.scrollTop).toBe(80);
 		});
 
@@ -1878,8 +1858,6 @@ describe('SidebarVirtualSortableChatList', () => {
 			},
 		});
 
-		// The normalized target exceeds the shrunken list's 1776px maximum,
-		// including the 16px trailing padding, so Virt records the attained clamp.
 		await waitFor(() => {
 			expect(viewport.scrollTop).toBe(1776);
 		});
@@ -2302,8 +2280,6 @@ describe('SidebarVirtualSortableChatList', () => {
 			source: 'chat-list',
 		});
 
-		// Rows are not reorder targets under the derived recent sort, so a drop
-		// inside the sidebar persists nothing and only ends the workspace drag.
 		await fireEvent.drop(row1, { clientX: 20, clientY: rowHeight + 44, dataTransfer });
 		vi.advanceTimersByTime(17);
 		await tick();
@@ -2352,9 +2328,6 @@ describe('SidebarVirtualSortableChatList', () => {
 			registered.windowDnd?.payload?.kind === 'chat' && registered.windowDnd.payload.chatId,
 		).toBe('chat-0');
 
-		// The recent sort is derived from live activity, so a background update
-		// can push the dragged row out of the virtual window mid-drag. The workspace
-		// drag must survive so a drop on a workspace window still lands.
 		viewport.scrollTop = rowHeight * 120;
 		await fireEvent.scroll(viewport);
 		await tick();

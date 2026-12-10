@@ -43,9 +43,6 @@
 		onSwitchBranch: (branch: string, refKind?: GitRefKind) => void | Promise<void>;
 		onSearchRefs?: (query: string) => void | Promise<void>;
 		onSortRefs: (key: GitRefSortKey, query: string) => void | Promise<void>;
-		// Invoked when the switch-confirmation dialog finishes closing so the
-		// hosting surface can reclaim focus (e.g. return it to the chat composer).
-		// Defaults to focusing the selector trigger when omitted.
 		onSwitchDialogClose?: () => void;
 	}
 
@@ -210,10 +207,6 @@
 		pendingSwitchRef = null;
 	}
 
-	// The confirmation dialog opens in the same tick the branch popover closes,
-	// so Bits UI's captured pre-focus element is already gone by the time the
-	// dialog closes. Take over close-focus explicitly to avoid stranding focus
-	// on document.body, which leaves surfaces like the chat composer untypeable.
 	function handleSwitchDialogCloseAutoFocus(event: Event): void {
 		event.preventDefault();
 		if (onSwitchDialogClose) {

@@ -227,7 +227,6 @@ async fn keeps_a_ready_steering_preparation_from_continuing_in_the_callers_stack
                 }),
             );
 
-            // The preparation has resolved, and the turn asks to end while its delivery is reserved.
             let session = runtime.0.sessions.borrow()["amp-steer"].clone();
             let steer = runtime.steer(RuntimeSteerRequest {
                 question_reply: None,
@@ -262,7 +261,6 @@ async fn keeps_a_ready_steering_preparation_from_continuing_in_the_callers_stack
                 "the write started in the caller's stack"
             );
 
-            // This task runs after the step that fails the write and before the reservation is released.
             let (seen, observed) = oneshot::channel();
             tokio::task::spawn_local({
                 let ended = ended.clone();
@@ -420,7 +418,6 @@ async fn tlv5_l07_10_amp_releases_activation_and_retires_sources_without_disturb
                 assert!(old.sources.borrow().is_empty());
                 assert!(turn.process.borrow().is_none());
                 drop((old, turn, process, callback));
-                // The stdout reader retains the turn until it drains.
                 while weak_turn.strong_count() != 0 {
                     tokio::time::sleep(Duration::from_millis(1)).await;
                 }

@@ -1,5 +1,3 @@
-//! Visible assistant text and system reminders in Factory output.
-
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 use garcon_js::trim;
 

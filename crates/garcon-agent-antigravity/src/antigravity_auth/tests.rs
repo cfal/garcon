@@ -388,7 +388,6 @@ async fn checks_an_enterprise_method_with_agy_models_where_authenticate_could_op
     .await;
 }
 
-/// Counts the callers waiting on in-flight probes, apart from the registry.
 fn waiters<T>(in_flight: &InFlightProbes<T>) -> usize {
     in_flight
         .borrow()
@@ -418,8 +417,6 @@ async fn abort_probe(
         "AbortError"
     );
     assert_eq!(in_flight_waiters(&probes), 0);
-    // A settled probe no longer shares, so the hold stays until the next
-    // status check has joined the probe the aborted one left running.
     let next = status(&probes, false, headless);
     let release = async {
         while in_flight_waiters(&probes) == 0 {

@@ -141,7 +141,6 @@ async fn a_read_blocking_external_exclusive_lock_fences_both_directions() {
             let store = managed(root.path());
             let (_, a, view) = warm(&store, "a").await;
             let (_, b, other) = warm(&store, "b").await;
-            // WAL BEGIN EXCLUSIVE permits readers; rollback-journal EXCLUSIVE blocks them.
             let mode: String = store
                 .read("a", |entry| {
                     Ok(entry
@@ -273,7 +272,6 @@ async fn full_checkpoint_restoration_failure_fences_the_returned_writer() {
                 safe_fence_diagnostic(failure.as_ref()).cause_code,
                 "SQLITE_AUTH"
             );
-            // Snapshot and append both reject the fenced serving connection.
             assert!(matches!(
                 store.pin_installed(&key),
                 Err(error) if matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. }))
@@ -394,7 +392,6 @@ async fn retirement_joins_an_open_passive_handle_before_touching_the_writer() {
                 Ok(())
             }).unwrap();
             timeout(WAIT, held.entered).await.unwrap().unwrap();
-            // Admissions while the physical worker is held coalesce into one pending rerun.
             store.append("a", &view, &[notice()]).unwrap();
             let head = if matches!(op, Retire::Full) { store.high_watermark("a").unwrap() } else { head };
             let job = store.passive_checkpoints.jobs.borrow().get(&key).unwrap().clone();
@@ -464,7 +461,6 @@ async fn warm_appends_share_wal_with_passive_and_activity_during_eviction() {
                     assert_eq!(store.append("a", &view, &[notice()]).unwrap().len(), 1);
                     tokio::task::yield_now().await;
                 }
-                // The rerun and subsequent checkpoints race with the remaining appends.
                 held.release.send(()).unwrap();
                 for _ in 0..240 {
                     assert_eq!(store.append("a", &view, &[notice()]).unwrap().len(), 1);
@@ -502,7 +498,6 @@ async fn warm_appends_share_wal_with_passive_and_activity_during_eviction() {
         .await;
 }
 
-/// Returns the main database file of `db` after a read has mapped its WAL index.
 fn wal_index_file(db: &Connection) -> *mut ffi::sqlite3_file {
     db.query_row("PRAGMA schema_version", [], |_| Ok(()))
         .unwrap();
@@ -520,8 +515,6 @@ fn wal_index_file(db: &Connection) -> *mut ffi::sqlite3_file {
     file
 }
 
-/// Takes or releases slot 0, the WAL write lock, which `walIndexReadHdr` takes
-/// after reading a torn WAL-index header.
 fn wal_write_lock(file: *mut ffi::sqlite3_file, flags: std::ffi::c_int) -> std::ffi::c_int {
     // SAFETY: `file` belongs to an open WAL database whose index is mapped.
     unsafe { (*(*file).pMethods).xShmLock.unwrap()(file, 0, 1, flags) }
@@ -593,8 +586,6 @@ async fn warm_appends_survive_concurrent_off_loop_header_reads() {
             let path = db_path(root.path(), "a");
             let stop = StopOnDrop(Arc::new(AtomicBool::new(false)));
             let reading = Arc::new(AtomicUsize::new(0));
-            // Each read begins a transaction, which reads the WAL-index header
-            // while the loop commits.
             let readers = (0..READERS)
                 .map(|_| {
                     let (path, stop, reading) = (path.clone(), stop.0.clone(), reading.clone());
@@ -711,7 +702,6 @@ async fn reader_pinned_incomplete_close_time_passive_never_blocks_retirement() {
             for op in [
                 Retire::Close,
                 Retire::Evict,
-                // SQLite on Windows does not share delete access with the external reader.
                 #[cfg(not(windows))]
                 Retire::Delete,
                 Retire::Shutdown,

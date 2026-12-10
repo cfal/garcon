@@ -1,5 +1,3 @@
-//! The remote Git and GitHub services over RPC.
-
 use std::{future::Future, pin::pin, rc::Rc, time::Duration};
 
 use async_trait::async_trait;

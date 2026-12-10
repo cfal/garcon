@@ -69,7 +69,6 @@ fn patch(value: &Value) -> Result<Vec<Change>, CaseError> {
                 "terminalRetentionOrdinal" => {
                     Change::Detail(Detail::TerminalRetentionOrdinal(typed(value)?))
                 }
-                // The original overwrites a patched updatedAt on every update.
                 "updatedAt" => {
                     return Err(CaseError::undeliverable(
                         "unexpected updatedAt in ledger test",
@@ -507,7 +506,6 @@ async fn captured_deletion_does_not_retarget_a_pre_schedule_retry() {
         .unwrap();
     ledger.begin_chat_deletion("chat");
     let removed = ledger.capture_chat_deletion("chat");
-    // A re-admission invalidates the captured record even if its request and turn IDs match.
     assert!(matches!(
         ledger
             .accept(&input("agent-run", "first", Some("first")))
@@ -531,7 +529,6 @@ async fn captured_deletion_does_not_retarget_an_evicted_private_terminal() {
     let old = accept(&ledger, "first").await;
     ledger.begin_chat_deletion("chat");
     let removed = ledger.capture_chat_deletion("chat");
-    // A retained private terminal can be trimmed without public settlement.
     ledger
         .update(
             &old.key,

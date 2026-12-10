@@ -83,8 +83,6 @@ describe("Chromium New Chat composer layout", () => {
         expect(
           dialogBoxAtPhoneWidth.x + dialogBoxAtPhoneWidth.width,
         ).toBeLessThanOrEqual(362);
-        // The dialog clips horizontal overflow; the form must fit inside the
-        // dialog instead of relying on the clip to hide it.
         expect(
           await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth),
         ).toBe(true);
@@ -258,7 +256,6 @@ describe("Chromium New Chat composer layout", () => {
         await expectLocator(longModelTrigger).toBeFocused();
         markPhase("restoring the agent prefix and every shortcut when the full row fits");
         await fixture.page.setViewportSize({ width: 1280, height: 900 });
-        // Leaves the right end of Project Path exposed beside the open model picker.
         await dialog.evaluate(node => { node.style.maxWidth = node.style.width = '1120px'; });
         await expectLocator(longModelTrigger).toHaveText(`Direct (Chat Completions) ${LONG_MODEL_LABEL}`);
         await expectLocator(addTrigger).toHaveCount(0);

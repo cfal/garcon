@@ -1,11 +1,6 @@
 import type { ExecutorsChangedMessage } from '../../contract/ws-events.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 
-/**
- * Waits for the executor to become unavailable and then ready again. With
- * `bulkReady`, ready also requires the bulk lane, for a next step that would
- * otherwise race the bulk handshake.
- */
 export async function waitForExecutorReconnect(
   fixture: IntegrationFixture, afterIndex: number, options: { bulkReady?: boolean } = {},
 ): Promise<void> {

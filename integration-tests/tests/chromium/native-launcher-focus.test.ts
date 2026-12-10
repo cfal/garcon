@@ -56,7 +56,6 @@ test('native launcher retains focus only on eligible controls across delayed sna
         hold = true;
         window.dispatchEvent(new Event('garcon-chooser-update'));
         if (scenario.name === 'overlapping updates') window.dispatchEvent(new Event('garcon-chooser-update'));
-        // A rendering turn makes Chromium actually blur disabled controls.
         const paint = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
         await paint();
         const blurred = document.activeElement === document.body;

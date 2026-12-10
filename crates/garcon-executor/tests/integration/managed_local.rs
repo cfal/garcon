@@ -1,8 +1,3 @@
-//! The controller-managed Local worker (ADR-037) as a real process: a loopback
-//! link handed over on stdin, Local storage and CLI authority, and shutdown when
-//! the controller's end of stdin closes. The end-of-input case runs on every
-//! platform; the Shell, signal and refusal cases need a Unix shell.
-
 use std::{
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
@@ -58,7 +53,6 @@ struct Paths {
 impl Paths {
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
-        // Windows canonical paths are verbatim (`\\?\`), which a project base does not take.
         let root = if cfg!(windows) {
             temp.path().to_owned()
         } else {
@@ -79,7 +73,6 @@ impl Paths {
     }
 }
 
-/// The controller's side of the loopback link, as the Local supervisor binds it.
 struct Controller {
     link: Rc<WebSocketLink>,
     sessions: mpsc::UnboundedReceiver<Rc<ExecutorRpcConnection>>,
@@ -140,7 +133,6 @@ impl Controller {
 
 fn managed_worker(paths: &Paths) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_garcon-executor"));
-    // Windows sockets need the inherited system environment.
     #[cfg(unix)]
     command
         .env_clear()
@@ -227,7 +219,6 @@ async fn describe(rpc: &Rc<ExecutorRpc>) -> (Value, ExecutorDescription) {
     )
 }
 
-/// Starts a Shell turn and returns the receiver of its producer event types.
 #[cfg(unix)]
 async fn start_shell_turn(
     connection: &ExecutorRpcConnection,
@@ -482,7 +473,6 @@ async fn closing_the_parent_pipe_stops_the_worker_and_reaps_shell_process_groups
             let sleeper = sleeper.trim();
             assert!(alive(sleeper).await);
 
-            // The controller dying, even by SIGKILL, closes its end of the pipe.
             drop(stdin);
             let exited = exited(child, PARENT_EXIT_BUDGET).await;
             assert!(exited.status.success(), "{}", exited.stderr);
@@ -559,7 +549,6 @@ async fn refuses_a_missing_oversized_or_invalid_bootstrap_line_before_startup() 
     ] {
         let mut child = managed_worker(&paths).spawn().unwrap();
         let mut stdin = child.stdin.take().unwrap();
-        // A refused line may close the pipe before the whole input is written.
         let _ = stdin.write_all(input.as_bytes()).await;
         drop(stdin);
         let exited = exited(child, DEADLINE).await;

@@ -1,4 +1,3 @@
-<!-- Renders one agent auth/readiness card. -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { copyToClipboard } from '$lib/utils/clipboard';
@@ -58,7 +57,6 @@
 		clearTimeout(copyTimer);
 	});
 
-	// Requests expansion only when auth details appear so polling cannot undo a manual close.
 	$effect(() => {
 		const hasDeviceAuth = deviceAuth !== undefined;
 		if (hasDeviceAuth && !hadDeviceAuth) onOpenChange?.(true);

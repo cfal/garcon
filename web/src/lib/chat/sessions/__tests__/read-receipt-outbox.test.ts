@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-// Mock the API module before importing the store.
 vi.mock('$lib/api/chats', () => ({
 	markChatsReadBatch: vi.fn(),
 }));
@@ -70,11 +69,9 @@ describe('ReadReceiptOutboxStore', () => {
 
 		outbox.enqueue('a', '2026-02-25T10:00:00.000Z');
 
-		// Advance by 1s -- should not have flushed yet.
 		await vi.advanceTimersByTimeAsync(1000);
 		expect(mockMarkBatch).not.toHaveBeenCalled();
 
-		// Advance to 2s -- should flush.
 		await vi.advanceTimersByTimeAsync(1000);
 		expect(mockMarkBatch).toHaveBeenCalledTimes(1);
 	});
@@ -83,13 +80,11 @@ describe('ReadReceiptOutboxStore', () => {
 		const { outbox } = createTestStore();
 		mockMarkBatch.mockResolvedValue({ success: true, results: [] });
 
-		// Enqueue repeatedly, each time resetting the debounce.
 		for (let i = 0; i < 10; i++) {
 			outbox.enqueue('a', `2026-02-25T10:0${i}:00.000Z`);
 			await vi.advanceTimersByTimeAsync(1500);
 		}
 
-		// After 15s of enqueues (10 * 1.5s), maxWait should have forced at least one flush.
 		expect(mockMarkBatch).toHaveBeenCalled();
 	});
 
@@ -154,7 +149,6 @@ describe('ReadReceiptOutboxStore', () => {
 	it('acknowledged entries cleared after success', async () => {
 		const { outbox, sessions } = createTestStore();
 
-		// Set up sessions with the chat so patchLastReadAt works.
 		sessions.upsertFromServer([
 			{
 				id: 'a',
@@ -281,11 +275,9 @@ describe('ReadReceiptOutboxStore', () => {
 		outbox.enqueue('a', '2026-02-25T10:00:00.000Z');
 		await outbox.flushNow();
 
-		// Pending entry should still exist.
 		expect(outbox.pendingByChatId['a']).toBe('2026-02-25T10:00:00.000Z');
 		expect(outbox.retryIndex).toBe(1);
 
-		// Retry timer should be set (2s for first retry).
 		mockMarkBatch.mockResolvedValue({
 			success: true,
 			results: [{ chatId: 'a', lastReadAt: '2026-02-25T10:00:00.000Z' }],

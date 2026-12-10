@@ -1,7 +1,3 @@
-//! `garcon-controller` with its managed Local worker (ADR-037) as real
-//! processes: the controller finds `garcon-executor` beside itself, which the
-//! workspace test run builds into the same profile directory.
-
 #![cfg(target_os = "linux")]
 
 use std::{
@@ -147,7 +143,6 @@ impl Running {
         send_signal(self.pid as libc::pid_t, signal);
     }
 
-    /// Waits for exit and returns the status with every log line.
     async fn exit(mut self) -> (ExitStatus, String) {
         let status = timeout(DEADLINE, self.child.wait())
             .await
@@ -249,7 +244,6 @@ fn chat_id() -> String {
     (now.as_millis() * 1000 + u128::from(now.subsec_micros() % 1000)).to_string()
 }
 
-/// Every child of every thread of the process.
 fn children(pid: u32) -> BTreeSet<u32> {
     let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
         return BTreeSet::new();
@@ -277,7 +271,6 @@ fn process_group(pid: u32) -> u32 {
     fields.split(' ').nth(2).unwrap().parse().unwrap()
 }
 
-/// Whether the process exists and is not a zombie.
 fn running(pid: u32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
         stat.rsplit_once(") ")
@@ -506,7 +499,6 @@ async fn settles_a_running_turn_and_respawns_when_the_worker_is_killed() {
 async fn ctrl_c_reaches_only_the_controller_which_stops_the_worker_in_order() {
     let paths = Paths::new();
     let mut command = paths.command(SYSTEM_PATH);
-    // A terminal delivers Ctrl-C to the controller's whole process group.
     command.process_group(0);
     let controller = Running::start(command).await;
     let worker = controller.worker();
@@ -515,7 +507,6 @@ async fn ctrl_c_reaches_only_the_controller_which_stops_the_worker_in_order() {
         .start_shell(&paths.project, "echo started > held; sleep 30")
         .await;
     read_when_present(&paths.project.join("held")).await;
-    // The controller leads a process group of its own.
     send_signal(-(controller.pid as libc::pid_t), libc::SIGINT);
     let (status, logs) = controller.exit().await;
     assert!(status.success(), "{logs}");

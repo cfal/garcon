@@ -1,5 +1,3 @@
-//! Routes browser GitHub reads through the selected executor's gh service.
-
 use std::{collections::HashSet, rc::Rc};
 
 use garcon_contract::{

@@ -1,5 +1,3 @@
-//! Secures the controller's ticket and review databases and their sidecars.
-
 use std::error::Error;
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -89,7 +87,6 @@ pub fn open_private_sqlite_database(
     after_open()?;
     let opened =
         secure_file(path, Mode::Required)?.ok_or("SQLite database disappeared while opening.")?;
-    // SQLite does not expose its handle, so this only checks the pathname's current identity.
     let current = stat_std_handle(&opened)?.identity;
     if (current.dev, current.ino) != (original.dev, original.ino) {
         return Err("SQLite database was replaced while opening.".into());

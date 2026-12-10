@@ -26,7 +26,6 @@ async function switchWorkspaceSurface(
   readySelector: string,
 ): Promise<void> {
   await page.evaluate(() => {
-    // Keeps Lightpanda's CDP acknowledgement outside the palette's DOM update.
     setTimeout(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, bubbles: true }));
     }, 0);
@@ -78,8 +77,6 @@ async function waitForSettledGitBodies(page: Page): Promise<void> {
   );
 }
 
-// A body landing above the top row moves scrollTop, and one landing at the top row moves the
-// rendered window without moving scrollTop, so the offset is re-applied until neither happens.
 async function settleGitVirtualScrollTop(page: Page, scrollTop: number): Promise<void> {
   let settledScrollTop = Number.NaN;
   for (let attempt = 0; attempt < 3 && settledScrollTop !== scrollTop; attempt += 1) {
@@ -226,8 +223,6 @@ describe('Lightpanda Git virtual demand lifecycle', () => {
         () => document.querySelectorAll('[data-git-virtual-row]').length > 0,
         { timeout: 20_000 },
       );
-      // The first file's navigation body is only visible to the settled predicate while its
-      // placeholder is mounted, so it lands here rather than after scrolling away from it.
       await waitForSettledGitBodies(fixture.page);
 
       await setLightpandaVirtualScrollTop(
@@ -285,8 +280,6 @@ describe('Lightpanda Git virtual demand lifecycle', () => {
         { timeout: 20_000 },
       );
       await showWorkbenchDiff(fixture.page);
-      // Restoring republishes viewport demand. Re-scrolling here would hide a restore that
-      // loses the offset, so this sample only waits for the bodies that demand requests.
       await waitForSettledGitBodies(fixture.page);
       const retainedAfter = await fixture.page.evaluate(() => {
         const viewport = document.querySelector<HTMLElement>('[data-git-virtual-diff-root]');

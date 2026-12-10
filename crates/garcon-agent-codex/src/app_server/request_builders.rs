@@ -86,7 +86,6 @@ pub struct LeadingSlashCommand<'a> {
 
 pub fn parse_leading_slash_command(command: &str) -> Option<LeadingSlashCommand<'_>> {
     static LEADING_SLASH: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
         Regex::new(r"^/([a-zA-Z0-9:_-]+)(?:\s+([\s\S]*))?$").expect("Codex slash command pattern")
     });
     let parsed = LEADING_SLASH.find(command)?;

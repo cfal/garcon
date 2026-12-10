@@ -1,5 +1,3 @@
-//! Spawns Claude CLI processes and starts or resumes their sessions.
-
 use super::*;
 
 impl ClaudeCli {
@@ -277,7 +275,6 @@ impl ClaudeCli {
                 .version_probe
                 .assert_compatible(&(self.executable)()?)
                 .await;
-            // A cached compatibility result must not launch a CLI in the caller's poll.
             microtask_hop().await;
             compatible.map(Some)
         }

@@ -279,7 +279,6 @@ impl ExecutorRpc {
         await_reply(self.start_call(integration_id, method, request, None, options))
     }
 
-    /// Sends a launch without normalizing escapes in its prompt.
     pub fn call_launch(
         self: &Rc<Self>,
         integration_id: &str,
@@ -299,7 +298,6 @@ impl ExecutorRpc {
         await_reply(started)
     }
 
-    /// Sends a reverse CLI request without normalizing away its body escapes.
     pub fn call_controller_cli_raw(
         self: &Rc<Self>,
         raw_request: Box<RawValue>,
@@ -541,8 +539,6 @@ impl ExecutorRpc {
         bytes: usize,
     ) -> Result<(), SessionError> {
         let call = self.state.borrow().pending.get(id).cloned();
-        // The original's abort listener settles a call as its signal aborts, so a reply that was
-        // already waiting on the socket never wins over a cancellation that came first.
         let call = match call {
             Some(call)
                 if call
@@ -582,7 +578,6 @@ impl ExecutorRpc {
         Ok(())
     }
 
-    /// Hands a reply that no longer has a waiting call to its retained late-result handler.
     fn receive_late_reply(self: &Rc<Self>, id: &str, kind: &str, frame: &Value) {
         let late = self.state.borrow_mut().late_results.shift_remove(id);
         if let Some(late) = late {

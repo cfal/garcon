@@ -1,6 +1,3 @@
-//! Tracks the native prompts of one turn, including steering prompts, and
-//! attributes their replies.
-
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::future::Future;
@@ -91,7 +88,6 @@ struct Inner {
     drained: Drained,
 }
 
-/// Tracks the native prompts of one Garcon turn. Only one overlap can await attribution.
 #[derive(Clone)]
 pub struct AcpTurnPrompts(Rc<Inner>);
 
@@ -163,8 +159,6 @@ impl AcpTurnPrompts {
             .boxed_local(),
         };
         let (complete, completed) = oneshot::channel();
-        // Dropping the result does not release the reservation while delivery is pending.
-        // The delivery starts here, as the original calls it before its first await.
         spawn_started(async move {
             let result = await_microtask(delivered).await;
             drop(guard);

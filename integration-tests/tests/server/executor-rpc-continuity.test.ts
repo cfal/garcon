@@ -8,7 +8,6 @@ import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForBulk } from '../../support/executor-bulk-fixture.js';
 
-// Matches the browser's request timeout, which the interactive budget answers within.
 const BROWSER_REQUEST_TIMEOUT_MS = 30_000;
 
 for (const executionBackend of remoteBackendsForTrace()) {
@@ -24,7 +23,6 @@ for (const executionBackend of remoteBackendsForTrace()) {
         const before = await client.get<ReadTextResponse>(route);
         const cursor = client.markEvents();
 
-        // The worker never receives the save while the link is silent.
         proxy!.blackhole();
         const saving = client.put<SaveTextResponse>(route, {
           content: 'Synthetic content saved across a blip', expectedRevision: before.revision, conflictResolution: 'reject',
@@ -49,9 +47,6 @@ for (const executionBackend of remoteBackendsForTrace()) {
     } finally { await proxy?.close(); }
   }, 60_000);
 
-  // A new chat's start holds its chat's lock through dispatch. Into a link that
-  // went silent, its executor checks give up within the interactive budget, before
-  // the chat is created.
   test(`a new chat start into a silent link fails in time without creating the chat (${executionBackend})`, async () => {
     let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
     try {
@@ -77,9 +72,6 @@ for (const executionBackend of remoteBackendsForTrace()) {
     } finally { await proxy?.close(); }
   }, 60_000);
 
-  // Browsers give each request 30 seconds. A settings change holding the chat's
-  // lock stops waiting for a reconnecting executor first, so the Stop queued
-  // behind it still gets its answer in time.
   test(`a settings change stops waiting for a reconnecting executor in time for a Stop queued behind it (${executionBackend})`, async () => {
     let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
     try {
@@ -104,7 +96,6 @@ for (const executionBackend of remoteBackendsForTrace()) {
         const requested = performance.now();
         const patching = browser.patch('/api/v1/chats/execution-settings', { chatId, agentSettingsPatch: {} })
           .then(() => null, (error: unknown) => error);
-        // Lets the settings change take the chat's lock first.
         await Bun.sleep(500);
         const stopping = browser.stopChat({ chatId, clientRequestId: crypto.randomUUID() });
 
@@ -115,10 +106,6 @@ for (const executionBackend of remoteBackendsForTrace()) {
         expect(performance.now() - requested).toBeLessThan(29_000);
         expect(stopped.outcome).toBe('interrupt-requested');
 
-        // The Stop reaches the native turn once the executor reconnects, which can
-        // wait for the dialer's next attempt. An attempt already sent into the silent
-        // link is left to time out like the ones before it, so the published failure
-        // does not depend on where the restore falls in the redial cycle.
         const reconnectCursor = client.markEvents();
         proxy!.restore();
         await client.waitForEvent(

@@ -207,7 +207,6 @@ test.each(['allow', 'deny', 'stop'] as const)(
         expect((await client.waitForTurnTerminal(chatId, turn.turnId, { afterIndex, timeoutMs: LIVE_TURN_TIMEOUT_MS })).type)
           .toBe('agent-run-finished');
         if (action === 'stop' && process.env.GARCON_TEST_TRACE_DIR) {
-          // The interrupted tool result can arrive after the cancellation row and run end.
           await client.waitForEvent(
             (event): event is ChatMessagesMessage => event.type === 'chat-messages'
               && event.chatId === chatId && event.transcriptViewId === before.transcriptViewId

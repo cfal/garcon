@@ -39,19 +39,24 @@ This is the operating model for how engineers design, implement, review, and evo
 - Chat busy-ness has exactly two public questions: use `owns_execution` on the execution coordinator for exclusive access to a chat's transcript or view, and `ChatProcessingActivity::phase` in `garcon_chats::chat_processing_activity` for whether the user should see a turn running. Do not add an ownership boolean, public coordinator predicate, or ad hoc check combining ownership, provider running state, and reservations. Such checks previously made fork and reload guards contradict each other. If a predicate must be added or widened, update the documentation in `crates/garcon-execution/src/execution_ownership.rs` and the tests in `crates/garcon-execution/tests/cases/execution_api_contract.rs` in the same change.
 - Use the official Claude Agent SDK as the primary reference when changing the Claude integration. It is not a complete source of truth because Garcon adds lifecycle requirements such as provider-neutral queue ownership, but its protocol, process, control, and cleanup behavior should guide the implementation.
 - When a provider's stream behavior is ambiguous, check its upstream SDK before inventing local semantics. The Python Agent SDK's inline comments and issue references document Claude CLI protocol rationale (turn versus run boundaries, task lifecycle frames versus `background_tasks_changed` snapshots), and its CHANGELOG maps each release to the bundled CLI version whose behavior it describes. Compare that against the CLI version Garcon runs.
-- Clone references into /tmp pinned to a commit, and cite file plus line as permalinks at that commit in comments and design docs, so the citation survives upstream drift:
+- Clone references into /tmp pinned to a commit, and cite file plus line as permalinks at that commit in design docs, so the citation survives upstream drift:
   - https://github.com/anthropics/claude-agent-sdk-python - the readable mirror of the closed-source TypeScript SDK; its comments state where they mirror the TypeScript implementation, so treat it as authoritative for both.
   - https://github.com/openai/codex - codex-rs holds core, rollout, and app-server behavior; verify fake-server and scripted-model assumptions against the pinned clone, not memory.
   - [https://github.com/anomalyco/opencode](https://github.com/anomalyco/opencode) - SDK contained inside
 
 ## Comment Style
 
-- Always be concise
-- Use third-person declarative form, eg. "Executes the provided command."
-- Include comments that would be helpful for future changes and where the rationale isn't clear from the code.
-- DO NOT use separator lines or emojis, eg === or ---
-- DO NOT enumerate steps, eg "N.", "Step N." or "Part N" - simply mention what is happening
-- DO NOT include comments that are already clear from the code
+Agents copy whatever already exists, so a comment explaining a workaround spreads, goes stale, and is then trusted over the code. The codebase carries no comments, and agents do not add them.
+
+- DO NOT add comments, including doc comments (`///`, `//!`, `/** */`), unless the user explicitly asks for them. Put rationale in the commit message, the PR description, or a design doc.
+- Make the code say it: rename, extract, add a type, or reshape the code instead of annotating a surprise. Encode a constraint such as "do not remove" or "keep in sync with X" as a type, test, or lint, never as prose.
+- When touching code, delete any comment that appears. Never restore one.
+- Exceptions, and only these:
+  - Legal or license headers.
+  - Comments that a tool requires: `// SAFETY:` blocks (`clippy::undocumented_unsafe_blocks`), `/// # Safety` sections on `unsafe fn` (`clippy::missing_safety_doc`), `@ts-expect-error`, `eslint-disable`, `prettier-ignore`, and `svelte-ignore` directives, `/// <reference>`, bundler hints such as `@vite-ignore`, and JSDoc type tags (`@typedef`, `@type`, `@param`) in `.js` files that `checkJs` type-checks. Prefer `.ts` for new files.
+  - Suppressions keep the rationale and durable reference required by the Quality Gate and Accessibility Baseline, and are allowed only when the rule is faulty, pedantic, or style-only. Never suppress a rule that protects correctness or safety.
+  - Non-obvious behavior forced by an outside dependency, platform, vendor, or protocol that cannot be reshaped, with an issue or RFC link. Surprises in our own code never qualify.
+- When the user does ask for a comment, keep it concise, in third-person declarative form (eg. "Executes the provided command."), with no separator lines, emojis, or enumerated steps.
 
 ## WebSocket and API Contract Discipline
 
@@ -138,7 +143,6 @@ Every CLI command and CLI-facing API change must account for both the controller
 - Avoid boolean-flag overload APIs; prefer specific methods.
 - Avoid duplicated business logic across components.
 - Avoid "magic strings" crossing module boundaries without types/constants.
-- Keep comments high-signal: explain why, not what.
 - Remove dead paths quickly.
 
 ## Quality Gate

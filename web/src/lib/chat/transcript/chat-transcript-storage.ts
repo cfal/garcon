@@ -106,7 +106,6 @@ function readIndex(justWrittenKey?: string): ChatSnapshotIndex {
 }
 
 function writeIndex(index: ChatSnapshotIndex): void {
-	// Quota recovery can evict snapshots referenced by the index being written.
 	if (canPersistBrowserData()) localStorage.setItem(INDEX_KEY, JSON.stringify(index));
 }
 
@@ -155,7 +154,6 @@ function pruneIndex(index: ChatSnapshotIndex): ChatSnapshotIndex {
 		try {
 			localStorage.removeItem(snapshotKey(entry.chatId));
 		} catch {
-			// Leaves storage cleanup best-effort.
 		}
 	}
 	return { ...index, entries: keep };
@@ -287,7 +285,6 @@ export class LocalChatTranscriptStorage {
 			const index = readIndex();
 			writeIndex(removeEntry(index, chatId));
 		} catch {
-			// Leaves removal best-effort.
 		}
 	}
 
@@ -298,7 +295,6 @@ export class LocalChatTranscriptStorage {
 			const entry = index.entries.find(item => item.chatId === chatId);
 			if (entry && !entry.stale) writeIndex(upsertEntry(index, { ...entry, stale: true }));
 		} catch {
-			// Leaves stale marking best-effort.
 		}
 	}
 
@@ -313,7 +309,6 @@ export class LocalChatTranscriptStorage {
 				),
 			});
 		} catch {
-			// Leaves stale marking best-effort.
 		}
 	}
 
@@ -348,7 +343,6 @@ export class LocalChatTranscriptStorage {
 		try {
 			discardSnapshotIndex();
 		} catch {
-			// Ignores clear failures.
 		}
 	}
 }

@@ -1,6 +1,3 @@
-//! The transcript search controller: initializes the index and keeps it in sync
-//! with chats.
-
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},

@@ -1,4 +1,3 @@
-// Call armGarconWheelTrain(viewport) before wheeling; call finish() after the viewport settles.
 globalThis.armGarconWheelTrain = (viewport) => {
   if (!(viewport instanceof HTMLElement)) throw new Error('Expected a scroll viewport');
   const stop = new AbortController();

@@ -1,5 +1,3 @@
-//! Transcript publication and ordered browser events.
-
 mod lifecycle;
 mod task_queue;
 
@@ -67,8 +65,6 @@ pub struct ServerEventWiringDeps {
     pub replace_metadata: Rc<ReplaceChatMetadata>,
     pub resend_candidates: Rc<ResendCandidates>,
     pub queued_resend_candidates: Rc<QueuedResendCandidates>,
-    /// Reports whether the chat's resend lookups read its ledger. It is false
-    /// only when both return no candidate without reading storage.
     pub needs_resend_candidates: Rc<dyn Fn(&ChatId) -> bool>,
     pub publish: Rc<ChatEventPublisher>,
     pub publish_execution_control: Rc<ChatExecutionControlPublisher>,
@@ -214,9 +210,6 @@ impl ServerEventWiring {
     }
 
     pub fn capture_commit_fanout(&self, chat_id: &str) -> LocalBoxFuture<'static, ()> {
-        // The ledger queues the commit fanout before direct input preparation
-        // awaits admission and scheduling, so the fanout updates metadata before
-        // the command projects the accepted chat.
         let queue = self.queue.clone();
         let chat = chat_id.to_owned();
         let captured = self
@@ -232,8 +225,6 @@ impl ServerEventWiring {
     }
 
     pub fn remove_failed_start(&self, chat: ChatId) -> LocalBoxFuture<'static, ExecutorResult<()>> {
-        // Remove the chat after the committed rows, before waking later tasks
-        // on the same queue. The original's terminal activity sees it gone.
         let queue = self.queue.clone();
         let registry = self.deps.registry.clone();
         let removed = self.deps.ledger.capture_after_commit_dispatch(&chat, {
@@ -263,7 +254,6 @@ impl ServerEventWiring {
         view_id: TranscriptViewId,
         reply: oneshot::Receiver<()>,
     ) -> LocalBoxFuture<'static, ()> {
-        // Capture at cutover: later fanout may be queued behind the reply itself.
         let fanout = self.capture_commit_fanout(&chat_id);
         self.reload_replies
             .borrow_mut()
@@ -279,9 +269,6 @@ impl ServerEventWiring {
     ) -> Completion {
         let queue = self.queue.clone();
         let chat = chat_id.clone();
-        // Capture only the committed prefix at this notification. Enqueue inside
-        // its dispatch so a later commit cannot jump ahead, without waiting for
-        // either the browser fanout or the ledger's async subscribers.
         let mut enqueued = self
             .deps
             .ledger
@@ -350,8 +337,6 @@ impl ServerEventWiring {
             self.deps.metadata.invalidate_transcript_view(&chat_id);
         }
         if registered {
-            // A direct admission is still processing when its input reaches
-            // commit observers, even if pre-run failure retires it before fanout.
             let active_direct_input = matches!(
                 event.as_ref(),
                 TranscriptCommitEvent::Rows { rows, queued_input: false, .. }
@@ -569,9 +554,6 @@ impl ServerEventWiring {
             if !self.reads_resend_candidates(chat_id, queued_input, active_direct_input) {
                 vec![]
             } else if queued_input {
-                // Dequeue commits the input before starting its turn. Fanout may
-                // run after either activation or more commits; neither changes the
-                // candidates at the dequeue's causal boundary.
                 (self.deps.queued_resend_candidates)(
                     chat_id,
                     &TranscriptWatermark {
@@ -595,11 +577,6 @@ impl ServerEventWiring {
         )))
     }
 
-    /// Whether this fanout reads resend candidates for `chat_id`: for a
-    /// dequeued input, or for rows committed while the chat is not processing,
-    /// and only when the chat's resend lookup reads its ledger. A chat whose
-    /// lookup reads none, such as a literal-execution agent, needs no ledger
-    /// pin for a notice; pinning would reopen an evicted ledger.
     fn reads_resend_candidates(
         &self,
         chat_id: &ChatId,

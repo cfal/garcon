@@ -23,7 +23,6 @@ pub struct CodexObservedTurnCompletion {
     pub final_response: Option<AgentFinalResponse>,
 }
 
-// Projects rows before handing completion back to the session lifecycle.
 pub fn dispatch_turn_notification(
     registry: &RefCell<CodexSourceRegistry>,
     logger: &dyn AgentLogger,

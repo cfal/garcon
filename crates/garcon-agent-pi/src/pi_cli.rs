@@ -1,6 +1,3 @@
-//! Pi CLI invocation: prompts, environment, thinking levels, models, the RPC
-//! spawn command, and single queries.
-
 use std::{ffi::OsStr, process::Stdio};
 
 use garcon_agents_common::lifecycle::process_group::{ProcessGroupChild, warn_sweep_failure};
@@ -44,7 +41,6 @@ pub fn map_thinking_mode(mode: Option<ThinkingMode>) -> Option<PiThinkingLevel> 
         ThinkingMode::Low => PiThinkingLevel::Low,
         ThinkingMode::Medium => PiThinkingLevel::Medium,
         ThinkingMode::High => PiThinkingLevel::High,
-        // Keeps Garcon's xhigh ceiling even when the resolved model supports max.
         ThinkingMode::Xhigh | ThinkingMode::Max | ThinkingMode::Ultra => PiThinkingLevel::Xhigh,
     })
 }
@@ -86,7 +82,6 @@ pub fn build_pi_cli_env(overrides: Option<&IndexMap<String, String>>) -> IndexMa
     if let Some(overrides) = overrides {
         env.extend(overrides.clone());
     }
-    // Nested session metadata can redirect the child to the outer session's files.
     env.retain(|key, _| {
         !PI_NESTED_SESSION_ENV.contains(&key.as_str()) && !key.starts_with("PI_SESSION_")
     });

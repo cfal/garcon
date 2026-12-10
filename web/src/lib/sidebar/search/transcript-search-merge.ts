@@ -16,7 +16,6 @@ export function facetFilteredChats(
 	return chats.filter((chat) => matchesChatFilter(chat, facetSpec));
 }
 
-// Appends transcript-only matches after metadata matches for the same query.
 export function mergeTranscriptMatches(
 	query: string,
 	metadataMatches: ChatSessionRecord[],

@@ -1,5 +1,3 @@
-//! Browser framing and client-facing outbound buffering.
-
 use std::cell::{Cell, OnceCell, RefCell};
 use std::future::poll_fn;
 use std::io;
@@ -26,10 +24,6 @@ pub(crate) enum SendResult {
     Dropped,
 }
 
-/// The only permessage-deflate response the server gives, whatever window the
-/// client offered, as Bun does. Every compressing peer therefore reads the same
-/// stateless 15-bit-window raw deflate, so one compressed broadcast frame
-/// serves them all.
 pub(super) const PERMESSAGE_DEFLATE: &str =
     "permessage-deflate; client_no_context_takeover; server_no_context_takeover";
 
@@ -45,7 +39,6 @@ pub(crate) trait PrimaryTransport {
     fn terminate(&self);
 }
 
-/// Deflate state reused across broadcasts and reset for each message.
 #[derive(Default)]
 pub(crate) struct BroadcastDeflate(RefCell<Option<Compress>>);
 
@@ -61,7 +54,6 @@ impl BroadcastDeflate {
             deflate
                 .compress_vec(&payload[consumed..], &mut output, FlushCompress::Sync)
                 .ok()?;
-            // A sync flush is complete once it returns with output space to spare.
             if deflate.total_in() == payload.len() as u64 && output.len() < output.capacity() {
                 break;
             }
@@ -70,8 +62,6 @@ impl BroadcastDeflate {
     }
 }
 
-/// One text message published to many peers. Each encoding is framed at most
-/// once, when the first open peer that reads it is sent the message.
 pub(crate) struct BroadcastMessage<'a> {
     payload: &'a Bytes,
     deflate: &'a BroadcastDeflate,
@@ -100,7 +90,6 @@ impl<'a> BroadcastMessage<'a> {
     }
 }
 
-/// Frames a whole unmasked server text message as the codec does.
 fn text_frame(compressed: bool, payload: &[u8]) -> Bytes {
     let mut frame = BytesMut::with_capacity(10 + payload.len());
     frame.put_u8(if compressed { 0xc1 } else { 0x81 });
@@ -210,8 +199,6 @@ impl<S: AsyncRead + Unpin> AsyncRead for ClientSocket<S> {
         }
         if socket.read_batch == ReadBatch::HasFrame && buf.remaining() > 0 {
             socket.read_batch = ReadBatch::Ready;
-            // A real I/O wait already returns to the runtime. Only hold bytes
-            // from an immediately ready read, before the codec can process them.
             let mut storage = [MaybeUninit::uninit(); READ_AHEAD_LIMIT];
             let mut next = ReadBuf::uninit(&mut storage[..buf.remaining().min(READ_AHEAD_LIMIT)]);
             std::task::ready!(Pin::new(&mut socket.socket).poll_read(cx, &mut next))?;
@@ -242,8 +229,6 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ClientSocket<S> {
     }
 
     fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-        // The codec hands off encoded bytes synchronously; the socket loop
-        // flushes staged bytes independently of reads and the codec.
         Poll::Ready(Ok(()))
     }
 
@@ -269,7 +254,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
             read_batch: ReadBatch::Ready,
             next_read: Bytes::new(),
         }));
-        // The inflater checks an exclusive boundary; the shared Bun limit is inclusive.
         let limit = shared_message_limit.saturating_add(1);
         let options = Options::default()
             .with_limits(limit, limit)
@@ -316,14 +300,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
             self.socket.borrow_mut().read_batch = ReadBatch::HasFrame;
             match frame.opcode() {
                 OpCode::Ping => {
-                    // The codec stages the owed pong when the sink is driven.
                     if let Poll::Ready(Err(error)) = Pin::new(&mut *codec).poll_ready(cx) {
                         return Poll::Ready(Err(error));
                     }
                 }
                 OpCode::Close => {
-                    // Stages the protocol's own close acknowledgement, without
-                    // waiting for more input after the application retires it.
                     let _ = codec.poll_next_frame(cx);
                     self.state.set(SocketState::Closing);
                 }
@@ -373,9 +354,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
         Ok(())
     }
 
-    /// Stages a frame encoded outside the codec, after any control frames the
-    /// codec owes. The codec hands each frame it encodes to `ClientIo` before
-    /// returning, so these bytes never land inside one of its frames.
     fn queue_encoded(&self, frame: &[u8]) -> yawc::Result<()> {
         let task = self.task.borrow().clone();
         let mut cx = Context::from_waker(task.as_ref().unwrap_or(Waker::noop()));
@@ -505,7 +483,6 @@ mod tests {
         }
     }
 
-    /// Inflates one message with fresh state, as a no-context-takeover peer does.
     fn inflate(compressed: &[u8]) -> Vec<u8> {
         let input = [compressed, &DEFLATE_TAIL].concat();
         let mut output = Vec::with_capacity(1 << 20);
@@ -515,8 +492,6 @@ mod tests {
         output
     }
 
-    /// Empty, 100 B, 16 KB and 60 KB multibyte text, and 100 KB of noise whose
-    /// compressed frame needs a 64-bit length.
     fn broadcast_payloads() -> Vec<Bytes> {
         let text = "Grüße, garçon ✓ ";
         let mut seed = 0x2545_f491_u32;

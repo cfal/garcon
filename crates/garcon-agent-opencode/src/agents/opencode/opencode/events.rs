@@ -67,7 +67,6 @@ impl OpenCodeRuntime {
             session.provider_work_requires_quiescence =
                 open_code_turn_requires_provider_quiescence(&session.turn);
             session.status = SessionStatus::Completed;
-            // A completed turn no longer has an abort to wait for.
             session.aborting = session.aborting.map(|_| false);
             session.last_activity_at = self.now();
             session.turn.clone()
@@ -583,7 +582,6 @@ impl OpenCodeRuntime {
         input: ConfirmEventDeliveryInput,
     ) -> LocalBoxFuture<'static, ExecutorResult<()>> {
         let marker = format!("garcon-event-stream-readiness-{}", (self.new_id)());
-        // Registers before the stream consumes another buffered event.
         let mut delivery = (input.wait_for_event)(
             Rc::new({
                 let marker = marker.clone();
@@ -598,8 +596,6 @@ impl OpenCodeRuntime {
             let scope = OpenCodeRequestScope {
                 directory: input.directory,
             };
-            // The global route registers its bus listener lazily after server.connected.
-            // An echoed TUI event proves delivery without creating a provider session.
             loop {
                 if let Some(result) = (&mut delivery).now_or_never() {
                     return result.map(|_| ());

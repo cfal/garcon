@@ -195,7 +195,6 @@ export class TicketsController implements PortableSingletonController {
 		this.#collectionQuery = null;
 		this.detail.releaseReadOnly();
 		this.mutations.reset();
-		// Unobserved derived values retain their cached projection until read again.
 		untrack(() => this.displayedCollection);
 		this.stale = true;
 	}

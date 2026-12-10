@@ -28,7 +28,6 @@ for (const executionBackend of remoteBackendsForTrace()) {
         if (!pause) throw new Error('Expected a paused queue');
         const cursor = client.markEvents();
 
-        // Each redial fails the same way until the queue has been resumed.
         const refused = proxy!.refuseConnections();
         proxy!.disconnect();
         const reconnecting = await client.waitForEvent(
@@ -37,7 +36,6 @@ for (const executionBackend of remoteBackendsForTrace()) {
           'executor reconnecting', { afterIndex: cursor, timeoutMs: 20_000 },
         );
         await client.resumeQueue(chatId, pause.id);
-        // The awaited coordinator contract covers non-admission; this scenario covers recovery.
         const waiting = await client.getExecutionControl(chatId);
         expect(waiting.queue.entries.map(entry => entry.content)).toEqual([queuedText]);
         expect(waiting.queue.pause).toBeNull();

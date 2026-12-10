@@ -1,5 +1,3 @@
-//! Creates and removes temporary Git indexes.
-
 use std::io::{self, ErrorKind};
 use std::rc::Rc;
 use std::time::UNIX_EPOCH;

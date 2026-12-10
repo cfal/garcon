@@ -72,7 +72,6 @@ export function clearAuthToken(): void {
 		if (readStoredAuthToken() === previous)
 			globalThis.localStorage.removeItem(LOCAL_STORAGE_KEYS.authToken);
 	} catch {
-		/* Memory remains authoritative when storage is unavailable. */
 	}
 }
 
@@ -81,7 +80,6 @@ export function discardStoredAuthToken(rejected: string): void {
 		if (readStoredAuthToken() === rejected)
 			globalThis.localStorage.removeItem(LOCAL_STORAGE_KEYS.authToken);
 	} catch {
-		/* A rejected stored candidate never replaces memory authority. */
 	}
 }
 
@@ -100,7 +98,6 @@ export function notifyAuthRejection(capturedToken: string | null, code: string |
 	for (const listener of listeners) listener({ token: capturedToken, code });
 }
 
-// Claims order already validated sessions; they never grant request authority.
 export function authTokenIdentity(value: string | null): AuthTokenIdentity | null {
 	try {
 		const encoded = value?.split('.')[1];
@@ -137,7 +134,6 @@ export function publishCredentialPending(value: string): void {
 			JSON.stringify({ ...identity, deadline: Date.now() + CREDENTIAL_PENDING_MS }),
 		);
 	} catch {
-		/* Sibling coordination is best effort; no secrets are stored in this notice. */
 	}
 }
 

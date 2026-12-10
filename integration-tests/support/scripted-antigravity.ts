@@ -1,12 +1,3 @@
-// Runs the real pinned Antigravity CLI (`agy`) with its model swapped for a
-// script. agy authenticates with `gemini-api-key` and sends every agent turn to
-// GOOGLE_GEMINI_BASE_URL, which points at FakeGeminiModel, so CLI behavior stays
-// real while every model choice is deterministic and no Google account is used.
-// The fixture's isolated HOME keeps the user's ~/.gemini untouched.
-//
-// ANTIGRAVITY_BIN names the pinned binary installed by
-// `bun scripts/install-antigravity-cli.ts`; suites skip when it is unset.
-
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
@@ -22,7 +13,6 @@ import type { GarconTestClient } from './garcon-client.js';
 import type { IntegrationDirectories } from './integration-fixture.js';
 import { waitForPersistedNativeSession } from './persisted-chat.js';
 
-// agy 1.5.13's model list for a Gemini API key; the fake accepts any model name.
 export const ANTIGRAVITY_TEST_MODEL = 'gemini-3.1-pro-low';
 export const ANTIGRAVITY_TEST_ALTERNATE_MODEL = 'gemini-3.1-pro-high';
 
@@ -50,11 +40,8 @@ export interface ScriptedAntigravityTestEnvironment {
   dispose(): void;
 }
 
-// agy logs this line whenever it starts its background self-updater, which
-// would replace the binary that running sessions use.
 const UPDATER_SPAWN_LOG = 'Spawned background update process';
 
-// Each agy run writes its own log under `log/`.
 export async function antigravityUpdaterSpawns(directories: IntegrationDirectories): Promise<number> {
   const logDir = join(directories.home, '.gemini', 'antigravity-cli', 'log');
   const names = await readdir(logDir);
@@ -79,7 +66,6 @@ export function startScriptedAntigravityTestEnvironment(): ScriptedAntigravityTe
       PATH: SYSTEM_PATH,
     },
     async prepareWorkspace(directories) {
-      // `agy models` lists Gemini API models only with this documented setting.
       const settingsDir = join(directories.home, '.gemini', 'antigravity-cli');
       await mkdir(settingsDir, { recursive: true });
       await writeFile(join(settingsDir, 'settings.json'), JSON.stringify({ modelProvider: 'gemini' }), { mode: 0o600 });

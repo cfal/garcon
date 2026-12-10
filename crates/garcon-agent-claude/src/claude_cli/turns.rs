@@ -1,5 +1,3 @@
-//! Runs user turns and applies session setting changes.
-
 use super::*;
 
 impl ClaudeCli {

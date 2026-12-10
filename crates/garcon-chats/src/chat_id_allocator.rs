@@ -1,5 +1,3 @@
-//! Allocates monotonic chat IDs without claiming an existing registry ID.
-
 use std::{cell::Cell, rc::Rc};
 
 use garcon_contract::chat_id::{ChatId, InvalidChatIdError, chat_id_from_epoch_microseconds};

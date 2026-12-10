@@ -213,7 +213,6 @@ describe('scripted Pi queue lifecycle', () => {
         afterIndex: firstCursor,
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
       });
-      // The pause must survive the active turn settling.
       expect((await fixture.client.getExecutionControl(chatId)).queue.pause?.kind)
         .toBe('manual');
 
@@ -292,7 +291,6 @@ describe('scripted Pi queue lifecycle', () => {
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
       })).type);
 
-      // Exactly one extra model request: the duplicate never became a turn.
       expect(assistantContents((await fixture.client.getMessages(chatId)).messages)
         .filter((content) => content.includes(queuedReply))).toHaveLength(1);
       testEnvironment.model.assertSettled();

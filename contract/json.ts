@@ -6,7 +6,6 @@ export interface JsonObject {
   readonly [key: string]: JsonValue;
 }
 
-/** Serializes JSON semantics with recursively sorted object keys. */
 export function stableJsonStringify(value: unknown): string {
   const serialized = JSON.stringify(value);
   if (serialized === undefined) {

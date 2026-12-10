@@ -549,13 +549,11 @@ async fn releasing_the_last_pin_on_the_loop_leaves_idle_eviction_off_the_loop() 
         let serving_pin = store.ensure_open_pinned(&serving).await.unwrap();
         let mut hold = store.hold_next_physical_close_for_test("idle").unwrap();
 
-        // A second idle writer puts the cache of one over its size.
         drop(idle_pin);
         tokio::time::timeout(std::time::Duration::from_secs(5), hold.entered())
             .await
             .expect("releasing the pin must evict the idle writer")
             .unwrap();
-        // The eviction's close is held in SQLite while the loop keeps committing.
         let view = store
             .initialize_current_view(
                 "serving",

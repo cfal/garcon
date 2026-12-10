@@ -1,5 +1,3 @@
-//! Replay and frame sizing for the browser's view-qualified subscription.
-
 use std::{collections::VecDeque, error::Error, rc::Rc};
 
 use bytes::Bytes;
@@ -95,7 +93,6 @@ impl ChatSubscriptions for ChatSubscribeHandler {
             let feed = self
                 .feeds
                 .snapshot(chat_id, &replay.append.transcript_view_id)?;
-            // A ready replay answers before the next buffered request can prepare a reload.
             Ok::<_, Box<dyn Error>>(fit_chat_subscribed_page(
                 client_request_id,
                 chat_id,
@@ -188,20 +185,16 @@ fn fit_chat_subscribed_page(
 
     let after_ordinal = first_ordinal - 1;
     let mut set_prefix = |count: usize| {
-        // Move between the candidate and its suffix without cloning row payloads.
         while count > page.messages.len() {
-            // INFALLIBLE: the probe is within the original message count.
             page.messages
                 .push(suffix.pop_front().expect("row in excluded suffix"));
         }
         while count < page.messages.len() {
-            // INFALLIBLE: the candidate has more than count rows.
             suffix.push_front(page.messages.pop().expect("row in candidate"));
         }
         if suffix.is_empty() {
             next_after_ordinal
         } else {
-            // INFALLIBLE: the probe excludes at least one row.
             suffix.front().expect("excluded row").ordinal.0 as u64 - 1
         }
     };

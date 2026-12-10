@@ -92,7 +92,6 @@
 		if (!open || !argumentsRef) return false;
 		argumentsRef.focus({ preventScroll: true });
 		const end = argumentsRef.value.length;
-		// Selects a pre-filled default so typing replaces it; an edited retry draft keeps the caret at the end.
 		const selectAll = selectInitialArguments && end > 0;
 		argumentsRef.setSelectionRange(selectAll ? 0 : end, end);
 		return true;

@@ -1,5 +1,3 @@
-//! Steering error constructors and messages.
-
 use std::error::Error;
 
 use garcon_base::{

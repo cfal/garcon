@@ -111,7 +111,6 @@ describe('per-chat preambles', () => {
       expect(saved.projection.eligiblePreambles.map((entry) => entry.title))
         .toEqual(['Second', 'First']);
 
-      // The update notice is committed before the per-chat invalidation fires.
       const invalidation = await fixture.client.waitForEvent(
         (event): event is ChatPreamblesInvalidatedMessage =>
           event.type === 'chat-preambles-invalidated' && event.chatId === chatId,
@@ -138,8 +137,6 @@ describe('per-chat preambles', () => {
         agent: fixture.directAgents.openAi,
       });
       const applyRequest = await applyHeld.received;
-      // The prefix precedes the whole resend composition, so it must lead the
-      // frame with the selected-order bodies.
       expect(applyRequest.lastUserText.startsWith(
         '<garcon-preambles version="1">\nSYNTHETIC_SECOND_BODY\n\nSYNTHETIC_FIRST_BODY\n</garcon-preambles>\n\n<!-- garcon-preamble-input --> ',
       )).toBeTrue();
@@ -158,7 +155,6 @@ describe('per-chat preambles', () => {
       expect(JSON.stringify(history)).not.toContain('SYNTHETIC_FIRST_BODY');
       expect(JSON.stringify(history)).not.toContain('SYNTHETIC_SECOND_BODY');
 
-      // A second ordinary turn applies nothing further.
       const laterHeld = fixture.fakeProviders.openAi.holdNext({
         model: fixture.directAgents.openAi.provider.model,
       });
@@ -340,7 +336,6 @@ describe('per-chat preambles', () => {
       const forkTarget = await selectionTarget(fixture, forkChatId);
       expect(forkTarget.selection).toEqual({ revision: 0, orderedPreambleIds: [forkSecondId, forkFirstId] });
 
-      // Deleting a selected catalog entry keeps the ID saved as missing.
       await fixture.client.delete('/api/v1/preambles', {
         expectedRevision: forkCatalog.revision,
         id: forkSecondId,
@@ -372,7 +367,6 @@ describe('per-chat preambles', () => {
         preambles: [{ id: forkFirstId, title: 'First' }],
       });
 
-      // A newly created catalog entry can never acquire the retired identity.
       await createPreamble(fixture, globalDefinition('Resurrected', 'SYNTHETIC_RESURRECTED_BODY'));
       const snapshot = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
       expect(snapshot.preambles.map((preamble) => preamble.id)).not.toContain(forkSecondId);

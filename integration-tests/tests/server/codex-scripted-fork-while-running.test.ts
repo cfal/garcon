@@ -81,9 +81,6 @@ describe('scripted Codex fork while running', () => {
         await fixture.client.forkChat({ sourceChatId, chatId: wholeForkId });
         await expectForkRows(fixture, wholeForkId, prompt, []);
 
-        // A point inside the running turn names an in-progress turn, which the
-        // app-server refuses; without consent that surfaces as the typed refusal
-        // instead of a quiet session-less fork.
         const streamedForkId = fixture.newChatId();
         await expectForkRefusal(fixture.client.forkChat({
           sourceChatId,
@@ -92,8 +89,6 @@ describe('scripted Codex fork while running', () => {
           transcriptViewId: streamedBash.transcriptViewId,
         }), 'TRANSCRIPT_NOT_YET_PERSISTED');
 
-        // Carryover remains complete when the user consents to a handoff fork at
-        // the same in-flight provider position.
         await fixture.client.forkChat({
           sourceChatId,
           chatId: streamedForkId,
@@ -138,9 +133,6 @@ describe('scripted Codex fork while running', () => {
         transcriptViewId: streamedBash.transcriptViewId,
       }), 'STALE_TRANSCRIPT_VIEW');
 
-      // The settled turn forks natively at turn granularity: the app-server keeps the
-      // whole turn named by the anchor, so the reply lands in the fork even though the
-      // anchor row itself is the bash call.
       const recoveredForkId = fixture.newChatId();
       await fixture.client.forkChat({
         sourceChatId,

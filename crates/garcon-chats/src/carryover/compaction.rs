@@ -63,8 +63,6 @@ pub trait CarryOverCompactionAgents {
     fn single_query_runs_tools_without_permission(&self, agent_id: &str, executor_id: &str)
     -> bool;
 
-    /// Retries only executor session loss, without modifying the fitted prompt
-    /// or consuming a size-reduction attempt. Each query gets its own timeout.
     async fn run_single_query_with_session_loss_retry(
         &self,
         prompt: &str,
@@ -418,7 +416,6 @@ impl CompactionSummaryError {
 }
 
 fn validate_compaction_summary(raw: &str) -> Result<&str, CompactionSummaryError> {
-    // Rust text is well-formed. The JSON boundary handles lone surrogates.
     let Some(inner) = trim(raw)
         .strip_prefix(SUMMARY_OPEN)
         .and_then(|tail| tail.strip_suffix(SUMMARY_CLOSE))

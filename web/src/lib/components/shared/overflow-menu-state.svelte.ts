@@ -20,7 +20,6 @@ export class OverflowMenuState {
 	onCloseAutoFocus = (event: Event): void => {
 		if (!this.#afterClose) return;
 		event.preventDefault();
-		// The parent focus scope resumes after the close-autofocus handler returns.
 		queueMicrotask(this.#afterClose);
 		this.#afterClose = undefined;
 	};

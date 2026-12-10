@@ -179,7 +179,6 @@ async fn plain_text(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(missing()),
         Err(error) => return Err(error.into()),
     };
-    // Bun.file supplies the wire length, not an explicit Content-Length for range selection.
     Ok(no_store(
         Response::builder()
             .header(CONTENT_TYPE, "text/plain; charset=utf-8")
@@ -198,7 +197,6 @@ fn html(page: String, llm_path: Option<&str>) -> RouteResponse {
     );
     headers.insert(VARY, HeaderValue::from_static("Accept"));
     if let Some(path) = llm_path {
-        // INFALLIBLE: the configured base path and validated token form an ASCII URI path.
         headers.insert(
             LINK,
             HeaderValue::from_str(&format!("<{path}>; rel=\"alternate\"; type=\"text/plain\""))

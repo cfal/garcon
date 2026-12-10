@@ -49,9 +49,6 @@ import {
 
 const TS = '2026-03-01T00:00:00.000Z';
 
-// Serializes a message via JSON.stringify and parses it back through
-// parseChatMessage, verifying the round-trip produces the same subclass
-// with equivalent fields.
 function roundTrip<T>(message: T): T {
 	const json = JSON.parse(JSON.stringify(message));
 	const parsed = parseChatMessage(json);

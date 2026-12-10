@@ -45,8 +45,6 @@
 		pageTitleElement?.focus();
 	}
 
-	// Moves focus to the page heading on each step change so assistive
-	// technology announces the new page; focus otherwise stays on Continue.
 	$effect(() => {
 		wizard.pageIndex;
 		if (dialogElement) dialogElement.scrollTop = 0;

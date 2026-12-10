@@ -1,6 +1,3 @@
-//! Model discovery for stored provider endpoints, which the controller asks
-//! of the managed Local worker over its link.
-
 use std::cell::RefCell;
 
 use garcon_http::{
@@ -131,9 +128,6 @@ fn saved_request(profile: &Value, base: &str, mode: &str) -> Value {
         "apiProviderId":profile["id"],"endpointId":profile["endpoints"][0]["id"],"revision":profile["revision"]})
 }
 
-/// The managed Local worker reads a stored key from the controller over its
-/// link when a generation runs, and the controller releases it only to an
-/// installed integration that speaks the endpoint's protocol.
 #[tokio::test]
 async fn local_credential_release_requires_the_installed_agents_endpoint_protocol() {
     LocalSet::new()

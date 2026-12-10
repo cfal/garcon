@@ -1,5 +1,3 @@
-//! Executor configuration and provider assignments.
-
 use garcon_contract::executors::{
     CreateExecutorRequest, ExecutorConnection, UpdateExecutorRequest, is_remote_executor_id,
     parse_executor_connection,

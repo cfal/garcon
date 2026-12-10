@@ -759,7 +759,6 @@ struct IdleLedger {
 }
 
 impl IdleLedger {
-    /// Opens a session lease on an idle chat, then evicts the chat's writer.
     async fn evicted(chat: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
         let store = Rc::new(
@@ -861,13 +860,11 @@ async fn late_events_on_an_evicted_writer_rewarm_it_off_the_loop_and_commit_in_o
                     AgentProducerNotificationEvent::Provider(assistant(content)),
                 );
             }
-            // Nothing opened on the loop: the route queued behind an off-loop warm.
             assert!(!ledger.installed());
             assert_eq!(
                 ledger.assistant_rows("late", 3).await,
                 ["late 1", "late 2", "late 3"]
             );
-            // With the writer warm again, delivery is inline.
             fixture.producers.emit(
                 &binding,
                 AgentProducerNotificationEvent::Provider(assistant("inline")),
@@ -917,7 +914,6 @@ async fn remote_frames_for_an_evicted_writer_settle_only_after_they_commit() {
                 };
                 assert!(consumer.try_offer(frame, receipt).is_ok());
             }
-            // The worker keeps both frames until their commits settle them.
             assert!(settled.borrow().is_empty());
             assert!(!ledger.installed());
             assert_eq!(

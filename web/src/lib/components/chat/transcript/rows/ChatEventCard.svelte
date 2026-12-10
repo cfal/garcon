@@ -1,6 +1,4 @@
 <script lang="ts">
-	// Shared surface primitive for all non-primary chat rows (tool, thinking,
-	// permission, error, info). Centralizes variant styling and row anatomy.
 
 	import type { Snippet } from 'svelte';
 	import {
@@ -13,8 +11,6 @@
 		variant?: ChatEventCardVariant;
 		compact?: boolean;
 		header?: Snippet;
-		// Omitted while a disclosure body is hidden so the card does not
-		// reserve the header gap for content it is not showing.
 		body?: Snippet;
 		footer?: Snippet;
 		class?: string;

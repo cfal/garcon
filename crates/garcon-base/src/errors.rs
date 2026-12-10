@@ -1,5 +1,3 @@
-//! Extraction of messages and diagnostic codes from typed or structural errors.
-
 use std::borrow::Cow;
 use std::error::Error;
 use std::io;
@@ -58,7 +56,6 @@ impl<'a> ErrorInput<'a> {
     }
 }
 
-/// The `TimeoutError` an operation reports when its own deadline passes.
 pub fn timeout_error() -> Box<dyn Error> {
     Box::new(NamedError {
         name: TIMEOUT_ERROR_NAME.to_owned(),
@@ -67,7 +64,6 @@ pub fn timeout_error() -> Box<dyn Error> {
     })
 }
 
-/// Captures backend error metadata before sharing the original error.
 pub fn share_error(error: Box<dyn Error>) -> SharedDiagnosticError {
     match error.downcast::<SharedDiagnosticError>() {
         Ok(shared) => *shared,
@@ -97,12 +93,10 @@ pub fn has_node_error_code(error: ErrorInput<'_>, code: &str) -> bool {
     structured_error_code(error) == Some(code)
 }
 
-/// Matches the outer error's diagnostic name, not its code, message, or sources.
 pub fn is_abort_error(error: &(dyn Error + 'static)) -> bool {
     error_metadata(error).name == "AbortError"
 }
 
-/// Matches the outer error's diagnostic name, not its code, message, or sources.
 pub fn is_timeout_error(error: &(dyn Error + 'static)) -> bool {
     error_metadata(error).name == TIMEOUT_ERROR_NAME
 }
@@ -128,7 +122,6 @@ fn structured_error_code(error: ErrorInput<'_>) -> Option<&str> {
     }
 }
 
-/// Reads a shared error's original class name and code independently.
 pub fn error_metadata<'a>(error: &'a (dyn Error + 'static)) -> ErrorMetadata<'a> {
     if let Some(error) = error.downcast_ref::<SharedDiagnosticError>() {
         return error.diagnostic_metadata();
@@ -184,7 +177,6 @@ pub fn error_metadata<'a>(error: &'a (dyn Error + 'static)) -> ErrorMetadata<'a>
         return ErrorMetadata::coded("Error", WorkspaceLeaseCompromised::CODE);
     }
 
-    // These Rust enums transparently hold the error that the original throws.
     if let Some(error) = error.downcast_ref::<ProjectPathError>() {
         return match error {
             ProjectPathError::Io(error) => error_metadata(error),
@@ -232,7 +224,6 @@ pub fn error_metadata<'a>(error: &'a (dyn Error + 'static)) -> ErrorMetadata<'a>
     ErrorMetadata::named("Error")
 }
 
-/// Formats a diagnostic value, using JavaScript's string form for JSON.
 pub fn js_string(error: ErrorInput<'_>) -> Cow<'_, str> {
     match error {
         ErrorInput::Error(error) => Cow::Owned(error.to_string()),

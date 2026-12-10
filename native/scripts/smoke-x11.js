@@ -14,7 +14,6 @@ async function probe(command, signal = startup) {
 }
 
 async function waitForDisplay() {
-  // A pointer query uses the authenticated X connection without needing a window manager.
   while (!await probe('getmouselocation')) {
     assert.ok(!startup.aborted, 'The smoke display did not accept an X connection');
     await nextProbe(startup);
@@ -48,7 +47,6 @@ async function runSmoke() {
       }
       if (exited.signal.aborted) {
         const error = await diagnostics;
-        // Xvfb can reset after the last probe disconnects.
         if (attempt === 0 && !startup.aborted && manager.exitCode === 1
             && error.includes('Failed to open the display from the DISPLAY environment variable.')) {
           continue;

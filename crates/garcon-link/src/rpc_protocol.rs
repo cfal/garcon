@@ -1,6 +1,3 @@
-//! The executor RPC protocol: its revision, method policies, and the payloads
-//! that cross the link.
-
 use garcon_contract::agent_integration::{
     AgentDescriptor, AgentSettingDescriptor, AgentSettingsEnvelope,
 };
@@ -56,8 +53,6 @@ pub struct IntegrationManifest {
     pub literal_execution: Option<AgentLiteralExecution>,
     pub auth_methods: IntegrationManifestAuthMethods,
     pub single_query_runs_tools_without_permission: bool,
-    /// The catalog's generation defaults. The controller reads them for its
-    /// managed Local worker, which chooses automatic generation (ADR-037).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation: Option<AgentGenerationModel>,
 }
@@ -153,7 +148,6 @@ macro_rules! declare_rpc_methods {
             $(pub const $name: &str = $wire;)*
         }
 
-        /// Declared wire names except the methods already listed by GitMethod and GhMethod.
         pub const RPC_METHODS: &[&str] = &[$(method::$name),*];
 
         pub(crate) fn rpc_method_policy(method: &str) -> Option<(RpcContinuity, RpcLanePolicy)> {
@@ -167,8 +161,6 @@ macro_rules! declare_rpc_methods {
     };
 }
 
-// Git and GitHub use their existing typed method lists. Every other method
-// declares its wire name, continuity and routing policy here.
 declare_rpc_methods! {
     EXECUTOR_DESCRIBE = "executor.describe", Session, Fixed(Primary);
     API_PROVIDERS_DISCOVER_MODELS = "apiProviders.discoverModels", Journaled, Fixed(Primary);
@@ -266,10 +258,8 @@ pub struct ExecutorRpcRequest {
     pub integration_id: String,
     pub method: String,
     pub request: Opaque,
-    /// Inbound metadata from the original JSON text; not a wire field.
     #[serde(skip)]
     pub prompt_had_unpaired_surrogate: bool,
-    /// Original CLI body token when normalization would replace an unpaired surrogate.
     #[serde(skip)]
     pub controller_cli_raw_body: Option<Box<str>>,
 }

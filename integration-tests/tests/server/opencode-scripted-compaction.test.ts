@@ -146,7 +146,6 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
     });
   }, 120_000);
 
-  // https://github.com/anomalyco/opencode/blob/f4e363c8295fa90a03dddc451882fffe8fbce357/packages/llm/src/provider-error.ts#L21-L25
   test.each(['Request body too large', 'multimodal data size is too large'])(
     'classifies a plain HTTP 400 "%s" as overflow and continues through compaction',
     async (message) => {
@@ -494,9 +493,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
       const boundaries = messagesOfType(transcript.messages, 'compaction');
       expect(boundaries).toHaveLength(1);
       expect(boundaries[0]).toMatchObject({ trigger: 'manual' });
-      // The fault surfaces only as the provider retry notice, not as content.
       expect(JSON.stringify(transcript.messages)).not.toContain(summary);
-      // The summarize loop consumed the fault then completed from the retry.
       expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(3);
       testEnvironment.model.assertSettled();
 
@@ -667,7 +664,6 @@ async function exerciseInterruptedCompaction(
       ))).toBe(phase === 'continuation');
 
       if (phase === 'continuation') {
-        // Native progress and Stop do not acknowledge in-flight provider publication.
         await fixture.client.waitForEvent(
           (event): event is ChatMessagesMessage =>
             event.type === 'chat-messages'
@@ -693,7 +689,6 @@ async function exerciseInterruptedCompaction(
       expectCompactionInternalsHidden(stopped.messages, [overflow, summary, stoppedAnswer]);
       await reloadFromNativeHistory(fixture, chatId);
       const reloaded = await fixture.client.getMessages(chatId);
-      // Automatic boundaries are live-only and intentionally absent after native Reload.
       expect(messagesOfType(reloaded.messages, 'compaction')).toEqual([]);
       expectCompactionInternalsHidden(reloaded.messages, [overflow, summary, stoppedAnswer]);
 

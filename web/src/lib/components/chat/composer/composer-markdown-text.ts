@@ -1,12 +1,6 @@
 import type { JSONContent } from '@tiptap/core';
 
-// The Markdown serializer backslash-escapes or entity-encodes every one of these characters in
-// text, which turns `my_var`, `<tag>`, and `C:\dir` into `my\_var`, `&lt;tag&gt;`, and `C:\\dir`
-// in the prompt. Characters that cannot change the parse are swapped for private-use sentinels
-// before serialization and restored afterwards, so only the ambiguous ones stay escaped.
 const SPECIAL_CHARACTERS = '\\`*_[]~&<>';
-// The serializer would write these as character references, which the draft parser leaves as
-// written. They take a backslash instead where they cannot stay bare.
 const BACKSLASH_ESCAPED = '<>';
 const PRIVATE_USE_START = 0xe000;
 const PRIVATE_USE_END = 0xf8ff;
@@ -16,7 +10,6 @@ const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 const AUTOLINK = /^<(?:[a-z][a-z0-9+.-]{1,31}:|[^\s<>@]+@)/i;
 const TASK_MARKER = /^\[[ xX]\](?:\s|$)/;
 
-/** Scans repeated mark attributes once per pass without expanding them into JSON strings. */
 export class MarkdownPrivateUseCharacters {
 	readonly used = new Set<number>();
 	#strings = new Map<string, boolean>();
@@ -50,9 +43,7 @@ export class MarkdownPrivateUseCharacters {
 }
 
 export interface TextContext {
-	/** The text begins a line, where `>`, `*`, and task markers open a block. */
 	lineStart: boolean;
-	/** The text is a link label, where brackets end the label. */
 	link: boolean;
 }
 
@@ -64,7 +55,6 @@ function literalProseAt(text: string, context: TextContext): (index: number) => 
 		const next = text[index + 1];
 		switch (text[index]) {
 			case '\\':
-				// A backslash escapes only ASCII punctuation; a trailing one may meet it in the next node.
 				return next !== undefined && !ASCII_PUNCTUATION.test(next);
 			case '*':
 				if (index === leading || previous === undefined || next === undefined) return false;
@@ -79,7 +69,6 @@ function literalProseAt(text: string, context: TextContext): (index: number) => 
 				return text.indexOf('~', index + 1) === -1 && text.indexOf('~') === index;
 			case '[': {
 				if (context.link || (index === leading && TASK_MARKER.test(text.slice(index)))) return false;
-				// Nested or unfinished labels share the same next `]` as protection moves forward.
 				if (index > close) {
 					close = text.indexOf(']', index + 1);
 					if (close === -1) close = text.length;
@@ -90,7 +79,6 @@ function literalProseAt(text: string, context: TextContext): (index: number) => 
 			case ']':
 				return !context.link;
 			case '&':
-				// The draft parser leaves character references as written, so none needs an escape.
 				return true;
 			case '<':
 				return !AUTOLINK.test(text.slice(index));
@@ -103,17 +91,11 @@ function literalProseAt(text: string, context: TextContext): (index: number) => 
 }
 
 export interface TextProtection {
-	/** Protects every special character, for text the serializer must emit verbatim. */
 	verbatim(text: string): string;
-	/** Protects the special characters in prose that read the same without an escape. */
 	prose(text: string, context: TextContext): string;
 	restore(markdown: string): string;
 }
 
-/**
- * Picks sentinels the draft does not use. Returns null when the draft occupies the whole
- * private-use area, in which case the serializer's own escaping applies unchanged.
- */
 export function createTextProtection(draft: JSONContent | string): TextProtection | null {
 	const characters = new MarkdownPrivateUseCharacters();
 	characters.scan(draft);

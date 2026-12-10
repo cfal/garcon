@@ -3,7 +3,6 @@ use std::borrow::Cow;
 use garcon_js::utf16;
 
 pub(super) fn prefix(text: &str, units: usize) -> Cow<'_, str> {
-    // At most three UTF-8 bytes per UTF-16 unit, plus one boundary character.
     let limit = units.saturating_mul(3).saturating_add(4).min(text.len());
     let candidate = &text[..text.floor_char_boundary(limit)];
     let head = utf16::truncate(candidate, units);

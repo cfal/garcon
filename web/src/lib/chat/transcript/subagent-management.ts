@@ -132,7 +132,6 @@ export function buildSubagentManagementModel(
 	}
 
 	if (rootStatus === 'idle') {
-		// An idle Garcon session has shut down its dedicated Codex client and workers.
 		for (const entry of orderedSubagents) {
 			if (entry.status === 'running' || entry.status === 'waiting' || entry.status === 'observing') {
 				entry.status = 'closed';

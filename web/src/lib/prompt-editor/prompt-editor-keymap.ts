@@ -23,8 +23,6 @@ export const PROMPT_EDITOR_KEYMAP: readonly KeyBinding[] = [
 
 const EMACS_STYLE_KEYS = new Set(emacsStyleKeymap.map((binding) => binding.key));
 
-// The standard map excludes CodeMirror's broader macOS Emacs aliases; the curated map supplies
-// the approved cross-platform chords.
 export const PROMPT_EDITOR_STANDARD_KEYMAP: readonly KeyBinding[] = standardKeymap.filter(
 	(binding) => binding.mac === undefined || !EMACS_STYLE_KEYS.has(binding.mac),
 );

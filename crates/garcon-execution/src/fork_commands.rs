@@ -1,5 +1,3 @@
-//! Fork command identity and preparation. Turn admission stays in SessionCommands.
-
 use std::{cell::RefCell, rc::Rc};
 
 use async_trait::async_trait;
@@ -452,7 +450,6 @@ fn fork_run_payload(
     if let (Some(payload), Value::Object(fields)) =
         (payload.as_object_mut(), serde_json::to_value(input)?)
     {
-        // Consent retries the same logical command after a pre-schedule refusal.
         payload.extend(fields.into_iter().filter(|(key, _)| {
             !matches!(
                 key.as_str(),

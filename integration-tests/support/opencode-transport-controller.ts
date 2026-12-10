@@ -1,8 +1,3 @@
-// Test-side control of the supervisor's optional reverse proxy. The controller appends
-// directives (hold selected stream frames or HTTP responses, release them, or reset an exact
-// active global connection) and waits on proxy observations; both files are atomic JSON snapshots
-// below the fixture proxy directory. Tests synchronize on observed state, never on guessed sleeps.
-
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { IntegrationFixture } from './integration-fixture.js';
@@ -34,15 +29,11 @@ export class OpenCodeTransportController {
 
   static forFixture(fixture: IntegrationFixture, executorId = fixture.client.executorId): OpenCodeTransportController {
     const owner = openCodeStateOwner(fixture, executorId);
-    // The proxy directory is keyed by the OpenCode wrapper's parent: Local's managed
-    // worker for the controller's Local, otherwise the lane's own execution process.
     const pid = owner === 'remote-controller' ? fixture.garcon.localWorkerPid : [...fixture.executionProcessIds].at(-1);
     if (pid == null) throw new Error('Execution runtime has not started.');
     return new OpenCodeTransportController(join(openCodePaths(fixture.executionDirs, owner).proxy, String(pid)));
   }
 
-  // Resolves once the proxy has applied the hold, so the next global stream is held
-  // deterministically rather than racily.
   async holdNextConnectedFrame(): Promise<void> {
     const seq = await this.#append({ action: 'hold' });
     await this.#waitForObservation(
@@ -52,7 +43,6 @@ export class OpenCodeTransportController {
     );
   }
 
-  // Resolves once the proxy holds the real server.connected frame of the next global stream.
   async waitForConnectedFrameHeld(timeoutMs = DEFAULT_TIMEOUT_MS): Promise<number> {
     const connection = await this.#waitForObservation(
       (observations) => observations.connections.find((entry) => entry.held && !entry.released),

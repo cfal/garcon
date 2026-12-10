@@ -599,7 +599,6 @@ async function runAfterHandoffRecovery(input: {
         && error.body.retryable === true;
       if (!pending || Date.now() >= deadline) throw error;
     }
-    // Admission remains authoritative because the durable journal rename can precede its in-memory swap.
     await Bun.sleep(20);
   }
 }

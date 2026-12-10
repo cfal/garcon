@@ -22,16 +22,12 @@ async function outcome(fixture: IntegrationFixture, chatId: string, ref: string,
   return detail;
 }
 
-// The interrupted notice is recorded under the parent's mutation lock without waiting for the
-// parent's turn, so it lands on either side of the acknowledgment turn's terminal row unless that
-// turn has finished before the child is interrupted.
 async function acknowledgmentFinished(fixture: IntegrationFixture, chatId: string, content: string, afterIndex: number): Promise<void> {
   await fixture.client.waitForEvent(
     (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
       && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === content),
     'acknowledgment reply', { afterIndex },
   );
-  // The delegating turn and the acknowledgment turn are the parent's only turns after the cursor.
   await fixture.client.waitForEventCount(
     (event): event is AgentRunFinishedMessage => event.type === 'agent-run-finished' && event.chatId === chatId,
     2, 'acknowledgment turn finished', { afterIndex },

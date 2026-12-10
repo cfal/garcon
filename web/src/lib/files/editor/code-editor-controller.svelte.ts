@@ -210,7 +210,6 @@ export class CodeEditorController {
 		if (!view?.scrollDOM.isConnected) return;
 		if (this.session.textScrollTop !== view.scrollDOM.scrollTop ||
 			this.session.textScrollLeft !== view.scrollDOM.scrollLeft) {
-			// A renderer can be removed before detach; pixels alone cannot restore wrapped lines.
 			this.#captureScroll(view);
 		}
 	};

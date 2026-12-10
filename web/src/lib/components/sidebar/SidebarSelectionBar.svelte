@@ -55,7 +55,6 @@
 		'animate-in slide-in-from-bottom-2 duration-200',
 	)}
 >
-	<!-- Top row: count + select/deselect + done -->
 	<div class="flex items-center justify-between gap-2">
 		<div class="flex items-center gap-2 min-w-0">
 			<span class="text-xs font-medium text-foreground tabular-nums whitespace-nowrap">
@@ -84,7 +83,6 @@
 		</Button>
 	</div>
 
-	<!-- Bottom row: action buttons -->
 	<div class="selection-action-row flex items-center gap-1">
 		{#if showPin}
 			<Button

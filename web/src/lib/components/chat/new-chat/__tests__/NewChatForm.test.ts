@@ -183,7 +183,6 @@ async function renderSubmittableForm(
 	) as HTMLTextAreaElement;
 	await fireEvent.input(messageInput, { target: { value: 'first line' } });
 
-	// Wait for the seeded path to validate so the submit gate opens.
 	await waitFor(() => {
 		const submit = screen.getByRole('button', { name: 'Start session' }) as HTMLButtonElement;
 		expect(submit.disabled).toBe(false);
@@ -762,8 +761,6 @@ describe('NewChatForm', () => {
 		const onStartChat = vi.fn();
 		const messageInput = await renderSubmittableForm(onStartChat);
 
-		// fireEvent returns false when the handler called preventDefault. On mobile
-		// Enter must fall through to the textarea so a newline is inserted.
 		const notPrevented = await fireEvent.keyDown(messageInput, { key: 'Enter' });
 
 		expect(onStartChat).not.toHaveBeenCalled();

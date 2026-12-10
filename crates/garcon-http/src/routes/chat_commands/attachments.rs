@@ -1,5 +1,3 @@
-//! Validates attachments submitted with chat commands.
-
 use std::sync::LazyLock;
 
 use garcon_base::domain_error::DomainError;
@@ -16,7 +14,6 @@ use garcon_js::trim;
 use regex::Regex;
 
 static DATA_URL: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: fixed attachment data URL pattern.
     Regex::new(r"^data:([^;,]*);base64,([A-Za-z0-9+/]*={0,2})\z").expect("data URL pattern")
 });
 

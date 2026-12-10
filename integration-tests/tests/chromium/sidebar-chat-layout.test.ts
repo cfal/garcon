@@ -10,7 +10,6 @@ import { parseChatListResponse } from '../../../contract/chat-list.js';
 
 async function openSidebar(page: Page): Promise<void> {
   const mobile = page.viewportSize()!.width <= 768;
-  // Viewport resizing precedes the app's responsive presentation handoff.
   await browserExpect(page.locator('.mobile-shell')).toHaveCount(mobile ? 1 : 0);
   const controls = page.locator('[data-slot="sidebar-controls-row"]');
   if (mobile && !(await controls.isVisible())) {
@@ -19,7 +18,6 @@ async function openSidebar(page: Page): Promise<void> {
   await browserExpect(controls).toBeVisible();
 }
 
-// Callers opt out of idle delegate hiding so the preview lists all four sample chats.
 async function chooseMenuOption(page: Page, name: string): Promise<void> {
   await page.getByRole('button', { name: 'More actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Sidebar display', exact: true }).click();
@@ -348,7 +346,6 @@ for (const executionBackend of ['local', 'remote-controller-dials'] as const) {
             await browserExpect(row.locator('xpath=ancestor::*[@data-sidebar-virtual-item]').locator('[data-sidebar-tree-guides]')).toHaveCount(0);
             const header = row.locator('[data-slot="chat-summary-header"]');
             await browserExpect(header.locator('[data-slot="sidebar-chat-timestamp-badge"]')).toHaveCount(1);
-            // Project grouping places remote chats beneath an executor header, which replaces the pill.
             const pillCount = executionBackend !== 'local' && layout !== 'single-line' && width === 1440 ? 1 : 0;
             await browserExpect(row.locator('[data-slot="chat-executor-pill"]')).toHaveCount(pillCount);
             if (pillCount) {

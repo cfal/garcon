@@ -45,7 +45,6 @@ pub fn parse_connection_url(value: &str) -> Result<ConnectionUrl, DomainError> {
         return Err(invalid_credential());
     }
     let Value::String(secret) = secret else {
-        // INFALLIBLE: the credential was constructed as a string.
         unreachable!();
     };
     url.set_fragment(None);

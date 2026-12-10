@@ -22,7 +22,6 @@ async function selectConnectionDirection(fixture: E2eFixture): Promise<void> {
   await fixture.page.$eval('#executor-direction', (element) => {
     const input = element as HTMLSelectElement;
     input.value = 'controller-connects';
-    // Lightpanda 0.3.5 lacks option :checked matching, required by Svelte's binding.
     const query = input.querySelector.bind(input);
     Object.defineProperty(input, 'querySelector', {
       configurable: true,

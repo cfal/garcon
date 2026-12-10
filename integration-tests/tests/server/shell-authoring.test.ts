@@ -156,7 +156,6 @@ test('agent commands can start and resume Shell tasks', async () => {
       projectPath: fixture.executionDirs.project, content: 'Send a synthetic control message.' });
     await control.received;
     control.releaseText(`<garcon-send-message to="${child}" hide-sender="false">synthetic control input</garcon-send-message>`);
-    // Control envelopes are admitted unchanged; the shell, not an origin gate, rejects invalid syntax.
     expect((await client.waitForTurnTerminal(child, undefined, { afterIndex: controlCursor })).type)
       .toBe('agent-run-failed');
     const outcome = await client.waitForEvent(

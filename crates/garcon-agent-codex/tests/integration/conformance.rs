@@ -276,7 +276,6 @@ async fn reports_a_stalled_authentication_probe_as_a_retryable_single_query_time
             0o755,
         )
         .unwrap();
-        // The child gets its own CLI override without mutating this process's environment.
         let output = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",

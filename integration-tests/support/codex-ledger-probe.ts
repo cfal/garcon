@@ -56,8 +56,6 @@ const OBSERVED_METHODS = new Set([
   'turn/start', 'turn/steer', 'turn/interrupt',
 ]);
 
-// Samples the committed controller database before forwarding the original request
-// to the pinned binary. Model-server arrival would observe a later boundary.
 export async function runCodexLedgerProbe(binary: string, root: string): Promise<number> {
   const args = process.argv.slice(2);
   const isAppServer = args.includes('app-server');
@@ -67,7 +65,6 @@ export async function runCodexLedgerProbe(binary: string, root: string): Promise
     const failingHome = readFileSync(failure, 'utf8');
     unlinkSync(failure);
     env = { ...env, CODEX_HOME: failingHome };
-    // Codex falls back to defaults at startup but retains CLI overrides.
     args.push('--config', 'features.plugins=false');
   }
   const child = Bun.spawn([binary, ...args], {

@@ -24,12 +24,10 @@ thread_local! {
 
 pub fn price_table_key(model: &str) -> String {
     static SUFFIXES: LazyLock<[Regex; 3]> = LazyLock::new(|| {
-        // INFALLIBLE: These fixed ECMAScript expressions are valid.
         [r"-v\d+(?::\d+)?$", r"-\d{8}$", r"-\d{4}-\d{2}-\d{2}$"]
             .map(|pattern| Regex::with_flags(pattern, "u").expect("version suffix pattern"))
     });
     static CLAUDE_DOTTED: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
         Regex::with_flags(r"(\d)\.(\d)", "u").expect("dotted Claude version pattern")
     });
     let key = trim(model).to_lowercase();

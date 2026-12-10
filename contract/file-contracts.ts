@@ -44,7 +44,6 @@ export interface SaveTextResponse {
   revision: FileRevision;
 }
 
-// Longest single path segment the common filesystems accept.
 export const MAX_DIRECTORY_NAME_BYTES = 255;
 
 export type DirectoryNameProblem =
@@ -57,7 +56,6 @@ export interface CreateDirectoryRequest {
   name: string;
 }
 
-// One directory as browsing lists it and as creation returns it.
 export interface DirectoryEntry {
   name: string;
   path: string;
@@ -153,8 +151,6 @@ export function parseSaveTextRequest(value: unknown): SaveTextRequest | null {
   };
 }
 
-// Reports why a name cannot identify one new directory inside its parent.
-// Separators and dot segments would address another directory.
 export function directoryNameProblem(name: string): DirectoryNameProblem | null {
   if (name.length === 0) return 'empty';
   if (name === '.' || name === '..') return 'reserved';

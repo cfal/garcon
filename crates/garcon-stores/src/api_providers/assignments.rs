@@ -1,5 +1,3 @@
-//! Workspace-local assignment authority. Profile credentials never enter this file.
-
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashSet;
 use std::io;
@@ -119,7 +117,6 @@ impl ApiProviderAssignmentStore {
     }
 
     pub async fn initialize_fresh_workspace(workspace: &Path) -> io::Result<()> {
-        // An interrupted first write leaves a fail-closed file instead of an absent legacy policy.
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -132,7 +129,6 @@ impl ApiProviderAssignmentStore {
         sync_directory(workspace).await
     }
 
-    /// Called only by the one-time legacy workspace migration.
     pub async fn migrate(
         workspace: &str,
         executors: &[String],

@@ -24,7 +24,6 @@ test('queues a composer image behind a running turn and sends it with its own tu
     await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
     const composer = page.getByPlaceholder('Reply...', { exact: true });
     const queueButton = page.getByRole('button', { name: 'Queue message', exact: true });
-    // A remote executor validates the model catalog after the first paint.
     await browserExpect(queueButton).toBeVisible({ timeout: 20_000 });
     await composer.fill('Synthetic queued caption');
     await page.locator('input[type="file"]').setInputFiles({

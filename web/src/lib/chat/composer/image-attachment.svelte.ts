@@ -34,7 +34,6 @@ export function hasChatAttachmentSupport(support: ChatAttachmentSupport): boolea
 	return support.allowImages || hasFileAttachmentSupport(support.fileMimeTypes);
 }
 
-// An empty accept attribute lets the picker offer every file type.
 export function chatAttachmentAccept(
 	support: ChatAttachmentSupport = DEFAULT_CHAT_ATTACHMENT_SUPPORT,
 ): string {
@@ -67,7 +66,6 @@ export function isVideoChatAttachment(file: Pick<File, 'name' | 'type'>): boolea
 	return mimeTypeForChatAttachment(file).startsWith('video/');
 }
 
-/** Manages selected attachments and image preview object URLs. */
 export class ImageAttachmentState {
 	images = $state.raw<File[]>([]);
 	#urls = $state.raw<Map<File, string>>(new Map());

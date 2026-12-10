@@ -6,7 +6,6 @@ export async function waitForReloadIdleActivity(client: GarconTestClient, chatId
     (event): event is ChatTranscriptReplacedMessage => event.type === 'chat-transcript-replaced' && event.chatId === chatId,
     'reloaded transcript replacement', { afterIndex: reloadCursor },
   );
-  // The reload reply can precede the outcome repair's activity publication.
   await client.waitForEventCount(
     (event): event is ChatActivityUpdatedMessage =>
       event.type === 'chat-activity-updated' && event.chatId === chatId && event.activityStatus === null,

@@ -1,5 +1,3 @@
-//! Serves the workspace generation-model validation action.
-
 use std::rc::Rc;
 
 use garcon_base::http_error::json_error;

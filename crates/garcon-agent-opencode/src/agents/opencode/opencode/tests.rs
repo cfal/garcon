@@ -35,8 +35,6 @@ type Reply = (ExecutorResult<OpenCodeSdkResult>, oneshot::Sender<()>);
 type Call = (OpenCodeRequest, Map<String, Value>);
 type RequestObserver = Rc<dyn Fn(OpenCodeRequest)>;
 
-/// What one call answers before the default reply, as the original's
-/// `mockRejectedValueOnce` and `mockResolvedValueOnce` chains do.
 enum Answer {
     Failure(OpenCodeSdkResult),
     Reject(String),
@@ -85,13 +83,10 @@ struct Client {
     subscriptions: RefCell<Vec<AbortSignal>>,
     next_subscription: Cell<Option<oneshot::Sender<()>>>,
     scripted: RefCell<Option<mpsc::UnboundedSender<ObservedRequest>>>,
-    // Every request in call order, for assertions about which call precedes which.
     calls: RefCell<Vec<Call>>,
     answers: RefCell<VecDeque<(OpenCodeRequest, Answer)>>,
-    // What `session.create` returns, in call order.
     sessions: RefCell<VecDeque<Value>>,
     prompt_async_reply: Cell<Option<oneshot::Receiver<Reply>>>,
-    // Sees each request as it is made, in call order.
     on_request: RefCell<Option<RequestObserver>>,
 }
 
@@ -219,7 +214,6 @@ impl OpenCodeClient for Client {
 }
 
 impl Client {
-    /// Scripts what the next call of `operation` answers.
     fn answer(&self, operation: OpenCodeRequest, answer: Answer) {
         self.answers.borrow_mut().push_back((operation, answer));
     }
@@ -917,8 +911,6 @@ async fn closes_an_incompatible_sdk_instance_before_rejecting_startup() {
 async fn starts_again_on_a_later_operation_after_an_executable_refusal() {
     LocalSet::new()
         .run_until(async {
-            // Availability is checked while the executable is installed and startup
-            // finds it gone. The original keeps that refusal for every later operation.
             let lookups = Rc::new(Cell::new(0));
             let clock = Rc::new(ManualClock::new(1_000));
             let runtime = OpenCodeRuntime::new(OpenCodeRuntimeOptions {

@@ -143,7 +143,6 @@
 			runtimeTerminalId = currentTerminalId;
 			runtime = null;
 		}
-		// Creates the retained third-party runtime after render rather than from a template derivation.
 		void untrack(() => terminals.ensureRuntime(currentTerminalId))
 			.then((nextRuntime) => {
 				if (

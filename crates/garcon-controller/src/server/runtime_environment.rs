@@ -2,7 +2,6 @@ use std::{error::Error, path::PathBuf};
 
 use crate::config::{ServerConfig, initialize_server_config, is_help_requested};
 
-/// The parsed controller startup, with the child discovery environment installed.
 pub struct ControllerStartup(pub(super) Result<Option<ServerConfig>, String>);
 
 /// Installs the process panic hook, prepares the controller startup and sets the

@@ -13,7 +13,6 @@ use garcon_js::{
 };
 use serde_json::{Value, json};
 
-// https://github.com/openai/codex/blob/ccf9be8cc458bd6b8336fe84d68d8893f2691a5e/codex-rs/context-fragments/src/answered_question.rs#L18-L44
 const REPLY_START: &str = "<send_user_message_question_reply>";
 const REPLY_END: &str = "</send_user_message_question_reply>";
 const NATIVE_REPLY_FIELD_MAX_BYTES: usize = 512;

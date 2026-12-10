@@ -209,7 +209,6 @@ async fn post_run_validates_content_and_session_existence() {
                     .contains("command or images")
             );
 
-            // The original's route double bypasses adoption to reach the later 404.
             let missing = "1111111111111112";
             let mut absent = f.direct_input(REQUEST, MESSAGE);
             absent["chatId"] = json!(missing);
@@ -779,7 +778,6 @@ async fn maps_retryable_transcript_adoption_failure_to_the_typed_run_response() 
             assert!(f.provider.resumed.borrow().is_empty());
             assert_eq!(f.provider.start_count.get(), 0);
 
-            // Restores the same view named by the request once the source is available.
             {
                 let _pin = seed_fixture_writer(&f.store, CHAT).await;
                 f.store

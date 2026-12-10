@@ -1,6 +1,3 @@
-//! Tests the session identity plugin configuration and the autocompaction
-//! architecture.
-
 use garcon_agent_opencode::agents::opencode::server_instance::{
     ServerEnvironment, build_open_code_server_env, merge_open_code_config_content,
 };
@@ -278,6 +275,5 @@ fn keeps_compaction_enabled_without_the_retired_operation_identity_plugin() {
     assert!(!server_instance.contains("operation-identity-plugin"));
     assert!(!server_instance.contains("operation_identity_plugin"));
     assert!(!server_instance.contains("\"--pure\""));
-    // The plugin the compiled original extracts at startup is embedded instead.
     assert!(GARCON_SESSION_IDENTITY_PLUGIN.contains("'shell.env'"));
 }

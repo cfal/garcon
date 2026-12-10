@@ -202,7 +202,6 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode long-running fo
       expect((await fixture.client.listChats()).sessions.map(({ id }) => id)).toEqual([sourceChatId]);
       const childLedger = transcriptLedgerPath(fixture.dirs.workspace, childChatId);
       if (existsSync(childLedger)) {
-        // Collision detection may have opened the file, but no view may have been seeded.
         const db = new Database(childLedger, { readonly: true });
         try {
           expect(db.query('SELECT view_id FROM transcript_views').all()).toEqual([]);

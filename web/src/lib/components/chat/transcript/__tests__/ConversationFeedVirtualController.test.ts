@@ -412,7 +412,6 @@ describe('ConversationFeedVirtualController', () => {
 		const settleTarget = runtime.settleConversationTarget;
 		const finishFirst = Promise.withResolvers<void>();
 		using settle = vi.spyOn(runtime, 'settleConversationTarget');
-		// Delays the first request's cleanup until the second owns the viewport.
 		settle.mockImplementationOnce(async input => {
 			const result = await settleTarget(input);
 			await finishFirst.promise;
@@ -507,7 +506,6 @@ describe('ConversationFeedVirtualController', () => {
 		} else {
 			await seek;
 		}
-		// The preceding row now straddles the viewport top; its own growth must not scroll it.
 		ResizeObserverHarness.emit(preceding, view.clientWidth, 80);
 		delete node.dataset.chatLayoutPending;
 		expect(await seek).toBe(result);

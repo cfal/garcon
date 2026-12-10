@@ -1,6 +1,3 @@
-//! Transcript rules: provider-neutral core, captured operation publishers, and
-//! native activity scheduling.
-
 use std::path::{Path, PathBuf};
 
 use syn::visit::Visit;

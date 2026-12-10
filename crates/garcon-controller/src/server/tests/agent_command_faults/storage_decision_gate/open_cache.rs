@@ -113,7 +113,6 @@ fn admission(error: &(dyn std::error::Error + 'static), expected: LedgerAdmissio
 }
 
 async fn cold_open_trials(gate: &Gate<'_>, healthy: &TranscriptViewId, save: impl FnMut(Value)) {
-    // B is the warm probe control; a pin on B does not protect the victim.
     let healthy_key = gate.store.capture_chat_key(HEALTHY_CHAT).unwrap();
     let _healthy = gate
         .store
@@ -217,7 +216,6 @@ fn public_create_trial<'a>(gate: &'a Gate<'_>, trial: TrialSpec) -> CellTrial<'a
                 let key = gate.store.capture_chat_key(&chat).unwrap();
                 let pin = join_cold_writer(gate, &key, trial).await;
                 let initial = gate.store.current_view_for_pin(&key, &pin).unwrap();
-                // Genesis can require a staging checkout. Do not pin the writer while awaiting publication.
                 drop(pin);
                 (key, initial)
             };
@@ -454,7 +452,6 @@ async fn checkout_trials(gate: &Gate<'_>, healthy: &TranscriptViewId, save: impl
         })
         .unwrap();
     let producer = gate.ledger.open_producer(PROTECTED, AGENT).unwrap();
-    // The active run, not the session lease, keeps the writer installed.
     gate.ledger
         .begin_run(PROTECTED, Some("protected-run"))
         .unwrap();
@@ -488,7 +485,6 @@ async fn checkout_trials(gate: &Gate<'_>, healthy: &TranscriptViewId, save: impl
     .unwrap();
     let stage_intact = || {
         assert_eq!(gate.store.retained_staging_count_for_test(STAGED), 1);
-        // This cannot reopen a writer evicted despite the live staging receipt.
         drop(
             gate.store
                 .pin_installed(&stage_key)

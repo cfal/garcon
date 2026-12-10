@@ -1,6 +1,3 @@
-//! Attachment checks are synchronous so queue admission can read the current
-//! chat selection under the same lock as dequeue.
-
 use std::rc::Rc;
 
 use garcon_chats::{registry_contracts::ChatRegistryEntry, store::ChatRegistry};

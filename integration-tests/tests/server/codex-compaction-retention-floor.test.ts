@@ -11,10 +11,6 @@ const FIRST_ANSWER = 'pre-compaction answer';
 const SECOND_PROMPT = 'post-compaction prompt';
 const SECOND_ANSWER = 'post-compaction answer';
 
-// Codex compaction is append-only: the rollout keeps every row and records a
-// contextCompaction marker rather than pruning history. The committed ledger
-// preserves the complete conversation across the marker and a restart, and a
-// point below the marker stays forkable because the provider still retains it.
 describe('Codex compaction interleaving', () => {
   test('preserves the full ledger across an append-only compaction marker and restart', async () => {
     const chatId = String(Date.now() * 1_000 + 41);
@@ -87,8 +83,6 @@ describe('Codex compaction interleaving', () => {
       const after = await fixture.client.getMessages(chatId);
       expect(rendered(after)).toEqual(rendered(before));
 
-      // A point in the retained pre-compaction turn stays forkable, since the
-      // append-only rollout never dropped it.
       const forkId = fixture.newChatId();
       await fixture.client.forkChat({
         sourceChatId: chatId,

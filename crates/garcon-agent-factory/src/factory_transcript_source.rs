@@ -1,5 +1,3 @@
-//! Reads Factory transcripts and resolves their native paths.
-
 use std::rc::Rc;
 
 use garcon_contract::chat_types::ChatMessage;

@@ -1,5 +1,3 @@
-//! Keeps deferred aborts on the executor that owns the captured execution handle.
-
 use std::{
     cell::RefCell,
     rc::Rc,
@@ -95,7 +93,6 @@ impl ExecutionAborts {
                 return;
             }
         };
-        // Native abort begins inline; promise rejection observes readiness on the next turn.
         let first = work.as_mut().poll(&mut Context::from_waker(Waker::noop()));
         if matches!(first, Poll::Ready(Ok(_))) {
             return;

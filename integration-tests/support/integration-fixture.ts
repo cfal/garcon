@@ -51,10 +51,6 @@ let chatIdSequence = 0;
 async function settleSearchStartup(garcon: GarconProcess, client: GarconTestClient): Promise<void> {
   const status = await client.waitForSearchPhase(['disabled', 'ready'], { timeoutMs: 60_000, trace: 'omit' });
   if (status.phase !== 'disabled') return;
-  // The disabled snapshot does not acknowledge publication. Wait out its 250 ms
-  // coalescer plus margin from the startup banner (search/controller.ts initialize;
-  // crates/garcon-search/
-  // crates/garcon-search/src/transcript_search_service/status.rs schedule_emit).
   const remaining = garcon.startedAt + 300 - performance.now();
   if (remaining > 0) await Bun.sleep(remaining);
 }
@@ -87,10 +83,8 @@ export interface GarconRestartTimings {
 
 export interface IntegrationFixtureOptions {
   executionBackend?: ExecutionBackend;
-  /** Final disposal only, for Windows IPC tests that do not require orderly flushing. */
   windowsFinalTeardown?: FixtureStop;
   executorReadiness?: ExecutorReadiness;
-  /** Attaches before startup readiness for tests that observe startup progress. */
   observeStartupEvents?: boolean;
   interceptExecutorConnection?: (url: URL) => Promise<string>;
   projectRoots?: 'shared' | 'separate';
@@ -100,25 +94,15 @@ export interface IntegrationFixtureOptions {
   forbiddenPersistedValues?: readonly string[];
   prepareWorkspace?: (directories: IntegrationDirectories) => Promise<void>;
   prepareControllerWorkspace?: (directories: IntegrationDirectories) => Promise<void>;
-  // Prepares a separate controller-side environment only when the selected executor is remote.
   prepareRemoteController?: (directories: IntegrationDirectories) => Promise<Record<string, string>>;
-  // Runs after the final Garcon child exits and before the fixture root can be removed;
-  // the only reliable place to inspect provider grandchildren. Hook failures join the
-  // fixture's cleanup errors and preserve its artifact root.
   afterGarconStop?: (directories: IntegrationDirectories) => Promise<void>;
-  // Synchronous bounded diagnostics added under an `extensions` key in failure artifacts.
   extraDiagnostics?: (directories: IntegrationDirectories) => Record<string, unknown>;
-  // Derives environment from the created fixture directories; resolved once before
-  // prepareWorkspace and reused for every replacement process. Resolver values win over
-  // static serverEnvironment entries with the same name.
   resolveServerEnvironment?: (
     directories: IntegrationDirectories,
   ) => Record<string, string>;
   redactSensitiveDiagnostics?: boolean;
   serverEnvironment?: Record<string, string>;
-  /** Applied only to the controller process, including when it hosts Local. */
   controllerEnvironment?: Record<string, string>;
-  // Applied only on the machine hosting the selected executor, including Local.
   executorEnvironment?: Record<string, string>;
   namedWorkspace?: string;
 }
@@ -174,7 +158,6 @@ async function directoryContainsAnyValue(
       const contents = await readFile(path);
       if (values.some((value) => contents.indexOf(value) >= 0)) return true;
     } catch (error) {
-      // Provider subprocesses can retire temporary entries after enumeration.
       if (!hasNodeErrorCode(error, 'ENOENT')) throw error;
     }
   }
@@ -278,7 +261,6 @@ export class IntegrationFixture {
     anthropic: FakeAnthropicServer;
   };
   readonly directAgents: DirectTestAgents;
-  /** The remote settings version the fixture's own setup PUT produced. */
   readonly setupSettingsVersion: number;
   readonly #forbiddenPersistedValues: readonly string[];
   readonly #redactSensitiveDiagnostics: boolean;
@@ -292,7 +274,6 @@ export class IntegrationFixture {
   readonly #clients = new Map<string, GarconTestClient>();
   readonly #completedRuns: IntegrationProcessRunDiagnostics[] = [];
   #disposed = false;
-  // Processes a side started before its latest crash may belong to the crashed generation.
   #controllerCrashTicks: number | null = null;
   #workerCrashTicks: number | null = null;
 
@@ -370,9 +351,6 @@ export class IntegrationFixture {
     let client: GarconTestClient | null = null;
     let backend: ExecutionBackendFixture | null = null;
     try {
-      // The resolver runs before prepareWorkspace so preparation can depend on derived paths;
-      // the static record is spread afterwards because legacy tests mutate it during
-      // preparation. Resolver values still win on conflicts.
       const resolvedEnvironment = options.resolveServerEnvironment?.(executionDirs) ?? {};
       await options.prepareControllerWorkspace?.(dirs);
       await options.prepareWorkspace?.(executionDirs);
@@ -542,10 +520,8 @@ export class IntegrationFixture {
     beforeStart?: () => Promise<void>;
     beforeConnect?: GarconTestClientOptions['beforeConnect'];
     preserveExecutorWorker?: boolean;
-    /** Observes startup events instead of waiting for the search startup barrier on this restart. */
     observeStartupEvents?: boolean;
     onTimings?: (timings: GarconRestartTimings) => void;
-    /** Reports the replacement browser listener before the worker readiness wait. */
     onListenerReady?: GarconProcessOptions['onListenerReady'];
   } = {}): Promise<void> {
     const closeStarted = performance.now();
@@ -594,8 +570,6 @@ export class IntegrationFixture {
   }
 
   async crashAndRestartExecutorWorker(projectBasePath?: string): Promise<void> {
-    // Taken before the replacement starts, so its own startup children count. It is
-    // taken on the crash request, before the backend confirms it has a worker.
     this.#workerCrashTicks = linuxUptimeTicks();
     await this.#backend.crashAndRestartWorker(projectBasePath);
   }
@@ -709,7 +683,6 @@ export class IntegrationFixture {
     } catch (error) {
       errors.push(error);
     }
-    // Provider grandchildren are inspected and cleaned while the fixture root still exists.
     if (this.#afterGarconStop) {
       try {
         await this.#afterGarconStop(this.dirs);
@@ -727,7 +700,6 @@ export class IntegrationFixture {
       ...sensitiveEnvironmentValues(this.#serverEnvironment),
       ...this.#forbiddenPersistedValues,
     ];
-    // Credential-backed fixtures verify that redaction never became on-disk persistence.
     if (forbiddenPersistedValues.length > 0) {
       try {
         await assertSensitiveValuesNotPersisted({
@@ -758,7 +730,6 @@ export class IntegrationFixture {
     }
   }
 
-  // Reports original-side and crash-exempt strays without failing teardown.
   async #reapStrays(): Promise<void> {
     const controllerMarker = configDirMarker(this.dirs.config);
     const workerMarker = configDirMarker(this.executionDirs.config);
@@ -782,7 +753,6 @@ export class IntegrationFixture {
     }
   }
 
-  // Only crash() marks a boundary; a graceful stop or an unexpected exit does not.
   #noteControllerCrash(): void {
     const crashed = this.garcon.crashedAtTicks;
     if (crashed !== null) this.#controllerCrashTicks = Math.max(this.#controllerCrashTicks ?? crashed, crashed);
@@ -869,7 +839,6 @@ export class IntegrationFixture {
     };
   }
 
-  // Callback failures are recorded instead of masking the original test failure.
   #safeExtraDiagnostics(): Record<string, unknown> | null {
     if (!this.#extraDiagnostics) return null;
     try {
@@ -885,7 +854,6 @@ export class IntegrationFixture {
       const pending = client.prepareSocketClose();
       return pending ? [pending] : [];
     });
-    // Keep every socket open until the starts on all clients have been observed.
     if (preparations.length) await Promise.allSettled(preparations);
     const results = await Promise.allSettled(
       clients.map(client => client.close()),

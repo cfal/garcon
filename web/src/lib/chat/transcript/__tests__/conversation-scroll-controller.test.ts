@@ -1555,8 +1555,6 @@ describe('ConversationScrollController', () => {
 
 	it('restores a pinned hidden viewport through the port', async () => {
 		const { controller, viewport } = controllerFixture();
-		// The fake reaches the physical end only after the corrective recheck scroll, so
-		// the bounded recheck issues exactly one extra end scroll and then stops.
 		viewport.isAtEnd.mockImplementation(() => viewport.scrollToEnd.mock.calls.length >= 2);
 		controller.setViewportVisible(false);
 		controller.setViewportVisible(true);

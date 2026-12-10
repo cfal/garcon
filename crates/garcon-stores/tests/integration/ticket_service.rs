@@ -1,5 +1,3 @@
-//! Drives the serving ticket service from the synchronous store fixtures.
-
 use std::{error::Error, path::Path};
 
 use garcon_contract::{

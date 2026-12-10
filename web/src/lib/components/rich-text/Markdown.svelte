@@ -1,8 +1,3 @@
-<!--
-@component
-Renders markdown content with syntax-highlighted code blocks.
-Supports visual variants for assistant, user, presented, and thinking contexts.
--->
 <script module lang="ts">
 	import {
 		buildUnsupportedHTML,
@@ -41,7 +36,6 @@ Supports visual variants for assistant, user, presented, and thinking contexts.
 		blockKatex: MathRenderer,
 	};
 	const sanitizeMarkdownUrl: SanitizeUrlFn = (url, context) => {
-		// Drive paths reach only the root-confined image resolver, never a native src.
 		if (context.type === 'image' && /^[A-Za-z]:[/\\]/.test(url)) return url;
 		return defaultSanitizeUrl(url, context);
 	};
@@ -75,10 +69,8 @@ Supports visual variants for assistant, user, presented, and thinking contexts.
 		source?: string;
 		variant?: MarkdownVariant;
 		class?: string;
-		/** Base path for accepting absolute file links. */
 		fileLinkBasePath?: string;
 		resolveImageFile?: ResolveMarkdownImageFile;
-		/** Called when a link is clicked. Return true to prevent default navigation. */
 		onLinkNavigate?: (link: MarkdownLinkNavigateEvent) => boolean | void;
 		resolveChatReference?: ResolveChatReference;
 		chatReferencePolicy?: ChatReferencePolicy;

@@ -27,8 +27,6 @@ async function directories(): Promise<Directories> {
   return { root, configDir, workspaceDir };
 }
 
-// A file the harness did not give a mode to takes the host's default, so a
-// test that names a mode sets it.
 async function write(path: string, contents: string | Uint8Array, mode = 0o644): Promise<void> {
   await writeFile(path, contents, { mode });
   await chmod(path, mode);
@@ -95,7 +93,6 @@ describe('diskSnapshot', () => {
     expect(snapshot.files['config/state.sqlite']!.tables).toEqual({
       comments: [['{{first.body.id}}', 'Written second'], ['{{second.body.id}}', 'Written first']],
     });
-    // Without the names of the responses, the rows would follow the identifiers, which differ from one run to the next.
     expect((await diskSnapshot(dirs, identity) as typeof snapshot).files['config/state.sqlite']!.tables).toEqual({
       comments: [[earlier, 'Written second'], [later, 'Written first']],
     });
@@ -108,7 +105,6 @@ describe('diskSnapshot', () => {
     const db = new Database(path);
     db.exec('PRAGMA journal_mode = WAL; PRAGMA user_version = 3; CREATE TABLE rows (ord INTEGER PRIMARY KEY, payload TEXT)');
     db.query('INSERT INTO rows VALUES (?, ?)').run(1, 'only in the log');
-    // An open connection keeps the log from being checkpointed into the file.
     expect((await readdir(dirs.workspaceDir)).sort()).toEqual(['ledger.sqlite', 'ledger.sqlite-shm', 'ledger.sqlite-wal']);
 
     const snapshot = await diskSnapshot(dirs, identity) as { files: Record<string, Json> };
@@ -213,7 +209,6 @@ describe('diskSnapshot', () => {
     const two = 'workspace/sessions/{{uuid2}}.sqlite';
     expect([files[one]?.tables?.example[0], files[two]?.tables?.example[0]])
       .toEqual(bound ? [['one'], ['two']] : expect.arrayContaining([['one'], ['two']]));
-    // The UUIDs that alone tell paths apart come first; the rest follow in the order paths sort.
     expect(files['workspace/unrelated-{{uuid3}}.txt']).toBeDefined();
     if (bound) expect(files['workspace/chats.json']).toMatchObject({
       value: { sessions: { first: { agentSessionId: '{{uuid1}}' }, second: { agentSessionId: '{{uuid2}}' } } },
@@ -232,11 +227,9 @@ describe('diskSnapshot', () => {
     const highRow = 'fffffffe-ffff-4fff-8fff-ffffffffffff';
     const make = async (one: string, two: string, rows: [string, string], selected: string) => {
       const dirs = await directories();
-      // The file of `two` sorts first without its UUID, whichever way the UUIDs sort.
       await mkdir(join(dirs.workspaceDir, 'a'));
       await write(join(dirs.workspaceDir, 'a', `${one}.json`), JSON.stringify({ name: 'one' }));
       await write(join(dirs.workspaceDir, 'a', `${two}-backup.json`), JSON.stringify({ name: 'two' }));
-      // SQLite returns these rows in the order of their UUIDs.
       const db = new Database(join(dirs.workspaceDir, 'state.sqlite'));
       db.exec('CREATE TABLE items (id TEXT PRIMARY KEY, name TEXT) WITHOUT ROWID');
       for (const [id, name] of [[rows[0], 'one'], [rows[1], 'two']]) db.query('INSERT INTO items VALUES (?, ?)').run(id, name);
@@ -255,7 +248,6 @@ describe('diskSnapshot', () => {
     expect(recorded.files['workspace/z-selected.txt']?.value).toBe('{{uuid2}}');
 
     const golden = { scenario: 'uuid-order', cases: [{ name: DISK_SNAPSHOT, expected: recorded as unknown as Json, noise: [] }] };
-    // A selection that names the file of `two` instead fails, whichever UUIDs the run made.
     const replayed = compareScenario(golden, [{
       name: DISK_SNAPSHOT, capture: await make(high, low, [highRow, lowRow], low),
     }], golden.scenario).cases[0]?.difference;
@@ -276,7 +268,6 @@ describe('scenario steps', () => {
     const one = (step: unknown) => expect(() => valid([step])).toThrow('s.json: every step needs a name and exactly one of http, ws, or restart');
     one({ name: 'a' });
     one({ name: 'a', http, restart: true });
-    // A restart is true or absent, never false.
     expect(() => valid([{ name: 'a', restart: false }])).toThrow('s.json: a: restart is true or absent');
   });
 });

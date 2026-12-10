@@ -1,5 +1,3 @@
-//! Validates the current registry in the original's order.
-
 use std::collections::HashSet;
 
 use garcon_contract::{

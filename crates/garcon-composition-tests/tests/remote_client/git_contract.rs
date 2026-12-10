@@ -1,6 +1,3 @@
-//! Tests remote Git and GitHub calls: review batches, deadlines, and uncertain
-//! mutations.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{cell::RefCell, rc::Rc, time::Duration};

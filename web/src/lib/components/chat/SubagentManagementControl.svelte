@@ -42,7 +42,6 @@
 		sizing ? `height: ${sizing.iconSizePx}px; width: ${sizing.iconSizePx}px;` : undefined,
 	);
 
-	// Surfaces the most urgent subagent status while the control is collapsed.
 	const summaryStatus = $derived.by<SubagentManagementStatus>(() => {
 		if (model.subagents.some((entry) => entry.status === 'error')) return 'error';
 		if (model.subagents.some((entry) => entry.status === 'running')) return 'running';

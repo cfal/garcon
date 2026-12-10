@@ -1,6 +1,5 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages.js';
-	// Renders a todo/plan list as a compact checklist.
 
 	import type { PlanStep } from '$shared/chat-types';
 	import CircleMinus from '@lucide/svelte/icons/circle-minus';

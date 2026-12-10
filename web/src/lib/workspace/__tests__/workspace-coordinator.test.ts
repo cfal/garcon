@@ -2281,8 +2281,6 @@ describe('WorkspaceCoordinator', () => {
 
 			const entering = coordinator.enterMobilePresentation();
 			await vi.waitFor(() => expect(coordinator.frameVersion('singleton:git')).toBe(2));
-			// The mobile frame is still unregistered, so the handoff waits here with its layout
-			// already published: the window where a user can open a menu the deferred focus would steal.
 			expect(layout.snapshot.mobileActiveSurfaceId).toBe('singleton:git');
 			const closeMenuLayer = layered ? openMenuLayer(transientLayers) : null;
 			try {
@@ -3918,7 +3916,6 @@ describe('WorkspaceCoordinator', () => {
 			`workspace-window-titlebar:${historyWindowId}`,
 		);
 		await vi.waitFor(() => expect(terminals.create).toHaveBeenCalledOnce());
-		// Simulate a restored live terminal racing the creation.
 		await coordinator.handleTerminalSessionTerminated('terminal-race').catch(() => undefined);
 		creation.resolve('terminal-race');
 		await opening;
@@ -4171,8 +4168,6 @@ describe('WorkspaceCoordinator', () => {
 			attachRetainedRenderer: attachDialog,
 			focusPrimary: vi.fn(),
 		});
-		// The canonical Files window becomes visible again on desktop return, so its
-		// frame must attach for the transition to settle.
 		frames.register('singleton:files', 'window-files', {
 			element: document.createElement('div'),
 			attachRetainedRenderer: vi.fn(),
@@ -4532,7 +4527,6 @@ describe('forked chat placement', () => {
 	});
 
 	describe('in a measured workspace', () => {
-		// Opens three Chat columns in a wide host, then narrows it so that none can be halved.
 		async function threeColumns(width: number) {
 			let hostSize: WorkspaceHostSize = { width: 4000, height: 800 };
 			const harness = createHarness({
@@ -4565,7 +4559,6 @@ describe('forked chat placement', () => {
 			expect(windowCountOf(right.layout.snapshot)).toBe(4);
 			expect(Object.values(columnWidths(right.layout.snapshot))).toEqual([0.25, 0.25, 0.25, 0.25]);
 
-			// The first column is wide enough to halve downward but not sideways.
 			const below = await threeColumns(1280);
 			await below.coordinator.openForkedChat('fork-a', 'chat-a', 'split-below');
 			const destinationWindowId = forkWindowId(below.layout.snapshot, 'fork-a');

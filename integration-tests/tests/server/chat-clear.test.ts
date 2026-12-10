@@ -31,7 +31,6 @@ test('Clear before a note keeps its suffix and native Reload restores all notes'
       const cleared = await fixture.client.post<ClearChatResponse>('/api/v1/chats/clear', { chatId, transcriptViewId: current.transcriptViewId,
         lastOrdinal: current.lastOrdinal, target: { kind: 'before-message', ordinal: target.ordinal } } satisfies ClearChatRequest);
       expect((await fixture.client.getMessages(chatId)).messages.map(row => row.message)).toEqual(retained);
-      // A later Clear or restart can supersede the asynchronous outcome repair.
       const replaced = await fixture.client.waitForEvent(
         (event): event is ChatTranscriptReplacedMessage => event.type === 'chat-transcript-replaced'
           && event.chatId === chatId && event.transcriptViewId === cleared.transcriptViewId,
@@ -200,7 +199,6 @@ test('cold Clear previews never substitute a later input when bounded reconstruc
     const metadataPath = join(fixture.dirs.workspace, 'chat-metadata.json');
     await fixture.restartGarcon({ beforeStart: async () => {
       const metadata = JSON.parse(await readFile(metadataPath, 'utf8'));
-      // Reproduces a durable first input whose preview missed the post-Clear save.
       metadata.chats[chatId].firstMessage = '';
       metadata.chats[chatId].lastMessage = '';
       await writeFile(metadataPath, JSON.stringify(metadata));

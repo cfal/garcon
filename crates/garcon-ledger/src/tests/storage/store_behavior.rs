@@ -163,7 +163,6 @@ async fn preamble_expansion_and_combination_keep_their_original_fence_cause_name
         .await;
 }
 
-// TLV5-L02.01-STORE-UNIT-01
 #[tokio::test]
 async fn commits_atomic_batches_with_dense_view_local_ordinals() {
     tokio::task::LocalSet::new()
@@ -228,7 +227,6 @@ async fn commits_atomic_batches_with_dense_view_local_ordinals() {
         .await;
 }
 
-// TLV5-L11.05-STORE-UNIT-02
 #[tokio::test]
 async fn preserves_a_write_fence_across_lru_eviction() {
     tokio::task::LocalSet::new()
@@ -284,7 +282,6 @@ async fn preserves_a_write_fence_across_lru_eviction() {
         .await;
 }
 
-// TLV5-L04.04-CORE-UNIT-01
 #[tokio::test]
 async fn deduplicates_a_committed_submission_without_redispatching_it() {
     tokio::task::LocalSet::new()

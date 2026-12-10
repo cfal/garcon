@@ -1,5 +1,3 @@
-//! Controller routes served with the managed Local worker.
-
 mod api_provider_service;
 #[cfg(unix)]
 mod files_identity;

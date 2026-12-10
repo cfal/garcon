@@ -1,5 +1,3 @@
-//! Review document summaries, rendered diff rows and file bodies.
-
 use indexmap::IndexMap;
 
 use super::*;

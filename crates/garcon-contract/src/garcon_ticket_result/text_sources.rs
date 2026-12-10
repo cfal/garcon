@@ -80,7 +80,6 @@ impl ResultText<'_, '_> {
     }
 }
 
-// IDs and enums already reject the normalized replacement; only free text needs the source token.
 pub(super) fn contains_unpaired(
     body: &Value,
     source: &str,

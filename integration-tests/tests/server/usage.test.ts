@@ -8,7 +8,6 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
 const DAY_MS = 86_400_000;
-// Fixed once per run, so seeding, requests, and assertions agree across UTC midnight.
 const TODAY_MS = Date.now();
 const day = (offset: number) => new Date(TODAY_MS + offset * DAY_MS).toISOString().slice(0, 10);
 const window = () => ({ sinceDay: day(-6), untilDay: day(0), timeZone: 'UTC' });
@@ -18,7 +17,6 @@ interface SeededUsage {
   readonly codexModel: string;
 }
 
-// One Claude response written as two content-block lines, and one Codex request.
 async function seedTranscripts(home: string, seed: SeededUsage): Promise<void> {
   const at = `${day(-1)}T12:00:00.000Z`;
   const claudeDir = join(home, '.claude', 'projects', '-workspace-synthetic');
@@ -82,7 +80,6 @@ test(`usage counts Codex fork responses once across incremental scans (${backend
     const sharedHistory = turn(1, 'inherited-turn', 'default')
       + response(5, parentId, 'inherited-turn', 'inherited', 1000)
       + turn(10, sourceTurn, 'priority');
-    // A point fork retargets metadata, not the response IDs or their owning thread.
     const seedRollout = async (id: string) => {
       const path = join(dir, `rollout-synthetic-${id}.jsonl`);
       await writeFile(path, row(0, 'session_meta', { id, forked_from_id: parentId }) + sharedHistory);
@@ -101,7 +98,6 @@ test(`usage counts Codex fork responses once across incremental scans (${backend
       day: usageDay, model, records: 1, totals: { outputTokens: 100 }, costUsd: 100 * 20 / 1_000_000,
     }] });
 
-    // The copy skipped the first response; its delayed counter must not bill it again.
     const snapshot = usage(firstOutput);
     const delayedCounter = row(2000, 'event_msg', {
       type: 'token_count', info: { last_token_usage: snapshot, total_token_usage: snapshot },
@@ -143,7 +139,6 @@ test(`usage reads Claude and Codex transcripts on the selected executor (${backe
     }
 
     if (executorId !== 'local') {
-      // Local reads the controller's own home, never the worker's.
       const local = await readUsage(client, 'local');
       expect(agent(local, 'claude').buckets.map((bucket) => bucket.model)).toEqual([CONTROLLER_USAGE.claudeModel]);
       expect(agent(local, 'codex').buckets.map((bucket) => bucket.model)).toEqual([CONTROLLER_USAGE.codexModel]);

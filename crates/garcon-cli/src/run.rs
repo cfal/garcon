@@ -1,5 +1,3 @@
-//! Command dispatch of the command-line client; the binary only starts it.
-
 use std::{cell::Cell, io::Write, process::ExitCode};
 
 use garcon_contract::{
@@ -610,7 +608,6 @@ fn output_error(error: impl std::error::Error + 'static) -> CliError {
     .with_cause(error)
 }
 
-/// Runs one command line and returns the process's exit status.
 pub fn run() -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -637,7 +634,6 @@ pub fn run() -> ExitCode {
             result = &mut command => result,
         }
     });
-    // An interrupted process may still have a blocking operating-system stdin read.
     runtime.shutdown_background();
     result
 }

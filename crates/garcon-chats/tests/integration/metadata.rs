@@ -916,7 +916,6 @@ async fn slow_outcome_repair_neither_delays_other_previews_nor_overwrites_a_live
 
 const REPAIR_FAULT: &str = "metadata.test.outcome_reader";
 
-/// Panics once, after the test has registered its waiters behind the gate.
 struct PanickingOutcome {
     gate: RefCell<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
 }
@@ -938,7 +937,6 @@ impl MetadataOutcomeReader for PanickingOutcome {
     }
 }
 
-/// Records the error lines of the index's repair reports.
 #[derive(Default)]
 struct RepairReports(RefCell<Vec<String>>);
 

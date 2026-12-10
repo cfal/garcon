@@ -367,7 +367,6 @@ async fn reload_replies_between_view_replacement_and_activity_on_the_requesting_
     LocalSet::new()
         .run_until(async {
             let fixture = Fixture::open(true).await;
-            // Cross the ledger read page boundary so replacement fanout yields.
             *fixture.provider.history.borrow_mut() = (0..1_001)
                 .map(|i| imported("assistant-message", AT, &format!("Synthetic row {i}")))
                 .collect();

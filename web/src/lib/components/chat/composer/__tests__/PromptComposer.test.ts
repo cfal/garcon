@@ -1439,14 +1439,10 @@ describe('PromptComposer focus', () => {
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 
-		// While hidden (e.g. the Git tab is active) the focus request must not be
-		// consumed against a display:none textarea, so focus stays put.
 		await nextAnimationFrame();
 		await nextAnimationFrame();
 		expect(document.activeElement).not.toBe(textarea);
 
-		// Returning to the chat tab makes the composer visible and the pending
-		// request focuses it, so the user can type immediately.
 		await rerender({
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',

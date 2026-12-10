@@ -346,7 +346,6 @@ async fn dropping_the_worker_on_the_loop_joins_its_connection_before_returning()
             let db = rusqlite::Connection::open_in_memory().unwrap();
             opened.send(()).unwrap();
             assert!(commands.blocking_recv().is_none());
-            // A detached join would return before this close.
             std::thread::sleep(Duration::from_millis(100));
             db.close().unwrap();
             closed.store(true, Ordering::Release);

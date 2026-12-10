@@ -1,5 +1,3 @@
-//! Shared runtimes, keys, and in-memory transports for the Noise tests.
-
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
@@ -18,8 +16,6 @@ use crate::noise_ws::options::{NoiseLimits, NoiseMessage, NoiseOptions};
 pub(super) const PSK: [u8; 32] = [42; 32];
 pub(super) const CONTEXT: &str = "noise-ws-tests/v1";
 
-/// Runs a test on one single-threaded runtime, with its local tasks and the
-/// clock paused.
 pub(super) fn paused(body: impl Future<Output = ()>) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -29,8 +25,6 @@ pub(super) fn paused(body: impl Future<Output = ()>) {
     runtime.block_on(LocalSet::new().run_until(body));
 }
 
-/// Runs a test on one single-threaded runtime with its local tasks, on the
-/// real clock: its sockets and child processes are real.
 pub(super) fn real(body: impl Future<Output = ()>) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -43,7 +37,6 @@ pub(super) fn real(body: impl Future<Output = ()>) {
     }));
 }
 
-/// Fails the test if `promise` does not finish within `ms`.
 #[track_caller]
 pub(super) fn deadline<T>(promise: impl Future<Output = T>, ms: u64) -> impl Future<Output = T> {
     let caller = std::panic::Location::caller();
@@ -54,20 +47,16 @@ pub(super) fn deadline<T>(promise: impl Future<Output = T>, ms: u64) -> impl Fut
     }
 }
 
-/// Sleeps for `ms`, which lets queued tasks run.
 pub(super) async fn settle(ms: u64) {
     tokio::time::sleep(Duration::from_millis(ms)).await;
 }
 
-/// Which side of a pair wrote a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum From {
     Left,
     Right,
 }
 
-/// A pair's frame filter: the frame to deliver, `None` to withhold it, or
-/// `Err` for a write that throws.
 pub(super) type Filter = Box<dyn FnMut(&[u8], From) -> Result<Option<Vec<u8>>, RejectedWrite>>;
 
 #[derive(Default)]
@@ -119,7 +108,6 @@ impl NoiseTransport for PairTransport {
     }
 }
 
-/// A transport that accepts every frame and delivers nothing.
 pub(super) struct Silent;
 
 impl NoiseTransport for Silent {
@@ -151,7 +139,6 @@ fn recording() -> (Messages, MessageHandler) {
     (messages, handler)
 }
 
-/// The `Partial<NoiseOptions>` each side of a pair takes.
 #[derive(Default)]
 pub(super) struct Overrides {
     pub psk: Option<Vec<u8>>,
@@ -188,7 +175,6 @@ pub(super) struct Pair {
     control: Rc<Control>,
 }
 
-/// `pair(leftOptions, rightOptions)`.
 pub(super) fn pair(left_options: Overrides, right_options: Overrides) -> Pair {
     let (left_messages, left_on_message) = recording();
     let (right_messages, right_on_message) = recording();
@@ -263,17 +249,14 @@ impl Pair {
     }
 }
 
-/// The connection ended with this error code.
 pub(super) fn code(info: crate::noise_ws::options::NoiseCloseInfo) -> NoiseErrorCode {
     info.error.expect("the connection ended with an error").code
 }
 
-/// A handler that throws `message`.
 pub(super) fn throwing(message: &'static str) -> MessageHandler {
     Rc::new(move |_, _| Err(message.into()))
 }
 
-/// An `onOpen` handler that counts its calls.
 pub(super) fn counting(
     counter: Rc<Cell<u32>>,
 ) -> impl Fn(&Rc<NoiseConnection>, ()) -> crate::noise_ws::connection::HandlerResult + 'static {
@@ -283,17 +266,14 @@ pub(super) fn counting(
     }
 }
 
-/// A text message.
 pub(super) fn text(value: &str) -> NoiseMessage {
     NoiseMessage::Text(value.to_owned())
 }
 
-/// A binary message of `length` zero bytes.
 pub(super) fn binary(length: usize) -> NoiseMessage {
     NoiseMessage::Binary(vec![0; length])
 }
 
-/// The messages one side of a pair received.
 pub(super) fn messages(pair: &Pair, side: From) -> Vec<NoiseMessage> {
     match side {
         From::Left => &pair.left_messages,
@@ -303,7 +283,6 @@ pub(super) fn messages(pair: &Pair, side: From) -> Vec<NoiseMessage> {
     .clone()
 }
 
-/// How many frames one side of a pair wrote.
 pub(super) fn frames(pair: &Pair, side: From) -> usize {
     match side {
         From::Left => &pair.left_frames,
@@ -313,17 +292,14 @@ pub(super) fn frames(pair: &Pair, side: From) -> usize {
     .len()
 }
 
-/// The error's message says `text`.
 pub(super) fn throws(error: crate::noise_ws::NoiseError, text: &str) {
     assert!(error.to_string().contains(text), "{error}");
 }
 
-/// `onMessage() {}`.
 pub(super) fn ignoring() -> MessageHandler {
     Rc::new(|_, _| Ok(()))
 }
 
-/// `NoiseOptions` with the tests' key and context.
 pub(super) fn options(on_message: MessageHandler) -> NoiseOptions {
     NoiseOptions {
         psk: PSK.to_vec(),
@@ -336,7 +312,6 @@ pub(super) fn options(on_message: MessageHandler) -> NoiseOptions {
     }
 }
 
-/// `NoiseClientOptions` with the tests' key and context.
 pub(super) fn client_options(on_message: MessageHandler) -> NoiseClientOptions {
     NoiseClientOptions {
         psk: PSK.to_vec(),
@@ -352,8 +327,6 @@ pub(super) fn client_options(on_message: MessageHandler) -> NoiseClientOptions {
     }
 }
 
-/// `NoiseOptions` for a listener's fixture: the tests' key and context, an
-/// `onOpen`, and limits.
 pub(super) fn server_options(
     on_open: Option<OpenHandler>,
     limits: Option<NoiseLimits>,
@@ -369,10 +342,8 @@ pub(super) fn server_options(
     }
 }
 
-/// A socket's inbox: what its `onMessage` receives.
 pub(super) type Inbox = Rc<RefCell<Vec<NoiseMessage>>>;
 
-/// An empty inbox and the handler that fills it.
 pub(super) fn inbox() -> (Inbox, MessageHandler) {
     let inbox: Inbox = Rc::default();
     let handler = {
@@ -385,13 +356,10 @@ pub(super) fn inbox() -> (Inbox, MessageHandler) {
     (inbox, handler)
 }
 
-/// Waits until the inbox holds `count` messages.
 pub(super) async fn received(inbox: &Inbox, count: usize) -> Vec<NoiseMessage> {
     received_within(inbox, count, 5_000).await
 }
 
-/// Preserves the oracle's I/O deadlines in optimized builds. Unoptimized
-/// RustCrypto can spend several seconds per 16 MiB encryption or decryption.
 pub(super) fn large_exchange_ms(oracle_ms: u64) -> u64 {
     if garcon_base::UNOPTIMIZED_BUILD {
         30_000
@@ -417,7 +385,6 @@ pub(super) async fn received_within(inbox: &Inbox, count: usize, ms: u64) -> Vec
     .await
 }
 
-/// Waits until `condition` holds.
 pub(super) async fn until(condition: impl Fn() -> bool) {
     deadline(
         async {

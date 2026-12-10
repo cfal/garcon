@@ -1,5 +1,3 @@
-//! Workbench snapshots, working tree fingerprints and quick summaries.
-
 use garcon_js::OptionalNullable;
 
 use super::*;

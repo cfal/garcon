@@ -1,5 +1,3 @@
-//! The error boundary of the Git and GitHub services.
-
 use std::error::Error;
 use std::sync::LazyLock;
 
@@ -29,14 +27,11 @@ enum Domain {
 }
 
 static MISSING_GIT: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the literal is the original's missing-executable pattern.
     Regex::with_flags("Executable not found.*git|command not found.*git", "i")
         .expect("valid missing Git pattern")
 });
-static NON_WHITESPACE: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the literal is the original's word-matching pattern.
-    Regex::new(r"\S+").expect("valid Git redaction pattern")
-});
+static NON_WHITESPACE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\S+").expect("valid Git redaction pattern"));
 
 fn bounded_service_error(domain: Domain, code: &str, message: &str) -> GitServiceError {
     let candidate = match code {
@@ -313,7 +308,6 @@ mod tests {
                         expected["code"]
                     );
                     if let Some(kind) = kind {
-                        // Bun labels the native spawn error; Rust retains the I/O error itself.
                         assert_eq!(
                             expected["message"],
                             if kind == io::ErrorKind::NotADirectory {

@@ -6,7 +6,6 @@ use std::{
     process::{Command, Stdio},
 };
 
-/// Writes the executable in a child so sibling tests cannot inherit its write descriptor.
 pub fn write_executable(path: &Path, bytes: impl AsRef<[u8]>, mode: u32) -> io::Result<()> {
     let mut writer = Command::new("/bin/sh")
         .args(["-c", "exec /bin/cat > \"$1\"", "write-executable"])

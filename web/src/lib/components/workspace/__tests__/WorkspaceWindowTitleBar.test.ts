@@ -1746,7 +1746,6 @@ describe('WorkspaceWindowTitleBar', () => {
 			const retainedAction = screen.getByRole('menuitem', { name: retainedLabel });
 			retainedAction.focus();
 
-			// Bits UI refreshes its focus scope with close/open callbacks while the menu stays open.
 			const refreshClose = new CustomEvent('focusScope.onCloseAutoFocus', { cancelable: true });
 			owner.handleCloseAutoFocus(refreshClose);
 			expect(refreshClose.defaultPrevented).toBe(true);
@@ -2206,7 +2205,6 @@ describe('WorkspaceWindowTitleBar', () => {
 			move.focus();
 			noteWindowChromeFocus.mockClear();
 			moveTabToNewWindow.mockImplementationOnce(async () => {
-				// Publication precedes the menu's close-auto-focus effect.
 				runtime.currentWindowId = currentWindowId;
 			});
 

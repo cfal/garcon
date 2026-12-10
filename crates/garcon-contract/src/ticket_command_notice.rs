@@ -1,5 +1,3 @@
-//! Ticket command notices, shared with `contract/ticket-command-notice.ts`.
-
 use garcon_js::json::stringify;
 use serde::Serialize;
 use serde_json::Value;

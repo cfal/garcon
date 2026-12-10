@@ -1,6 +1,3 @@
-//! The remote executor client: a managed remote executor that exposes a
-//! worker's integrations and services over RPC.
-
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::{
     cell::{Cell, RefCell},
@@ -273,8 +270,6 @@ impl RemoteExecutorClient {
             connection.retain_subscription(subscription);
         }
         let client = self.clone();
-        // Each installing candidate owns its work; a superseded candidate may
-        // close only its own transport and cannot publish availability.
         tokio::task::spawn_local(async move {
             let stage = Cell::new("describe");
             if let Err(error) = client.install(&connection, &stage).await {
@@ -368,7 +363,6 @@ impl RemoteExecutorClient {
             Ok(())
         }));
         stage.set("resume-bindings");
-        // Reconciliation is sent first; producer replay can fill the queue.
         let (reconciled, ()) = tokio::try_join!(biased;
             async { Ok::<_, SessionError>(rpc.reconcile_parked().await) },
             async {
@@ -676,18 +670,12 @@ impl ManagedRemoteExecutor for RemoteExecutorClient {
         {
             return false;
         }
-        // A later report for the same process finds no installed instance and
-        // leaves a replacement's installation alone.
         self.instance_id.take();
-        // Dropping the candidate fences an installation still in flight and
-        // keeps the closing session from entering the reconnect grace.
         let connection = self.connection.take();
         self.terminals.disconnect();
         self.sessions.set_backing(RpcLane::Primary, None);
         self.sessions.set_backing(RpcLane::Bulk, None);
         if let Some(connection) = connection {
-            // The link fences bulk with its primary; journaled calls on both
-            // lanes park as the sessions close and are rejected below.
             connection
                 .primary
                 .transport

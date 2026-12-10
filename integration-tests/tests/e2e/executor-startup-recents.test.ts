@@ -45,7 +45,6 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
             socket.addEventListener('message', (event) => {
               const payload = JSON.parse(String(event.data));
               if (gate.hold && payload.type === 'settings-changed') {
-                // Copies the payload before Lightpanda releases the event's backing storage.
                 const data = JSON.stringify(payload);
                 gate.pending.push(() => handler?.call(socket, new MessageEvent('message', { data })));
               } else {

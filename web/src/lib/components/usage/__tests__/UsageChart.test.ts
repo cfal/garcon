@@ -4,7 +4,6 @@ import UsageChart from '../UsageChart.svelte';
 
 afterEach(cleanup);
 
-// Hovers the chart at a fraction of its plot width; jsdom has no layout, so the plot reports a fixed box.
 async function hoverAt(fraction: number): Promise<HTMLElement> {
 	const plot = document.querySelector<HTMLElement>('[data-usage-chart] [role="presentation"]')!;
 	plot.getBoundingClientRect = () => new DOMRect(0, 0, 400, 200);

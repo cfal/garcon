@@ -1,5 +1,3 @@
-//! Pushes a branch ref.
-
 use garcon_interface::resources::ExecutorResult;
 use indexmap::IndexSet;
 

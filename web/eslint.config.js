@@ -43,10 +43,9 @@ export default defineConfig(
 			},
 		},
 		rules: {
-			// Domain state replaces plain collections; SvelteMap and SvelteSet would alter effect tracking.
 			'svelte/prefer-svelte-reactivity': 'off',
-			// The SPA has no base path, and dynamic external URLs must remain untouched.
 			'svelte/no-navigation-without-resolve': 'off',
+			'no-empty': ['error', { allowEmptyCatch: true }],
 			'@typescript-eslint/no-unused-vars': [
 				'error',
 				{

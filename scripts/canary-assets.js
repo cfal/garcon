@@ -16,7 +16,6 @@ export function canaryRoleFiles(role, bundle) {
     ...(role === 'executor' ? ['garcon-executor.sha256'] : bundle.filter(file => file.startsWith('web/build/')))].sort();
 }
 
-/** The controller ships its managed Local worker beside it. */
 export function canaryRoleBinaries(role) {
   return [`bin/garcon-${role}`, ...(role === 'controller' ? ['bin/garcon-executor'] : []), 'bin/garcon-cli'];
 }

@@ -1,6 +1,3 @@
-//! The panic-site table of the shipping crates and the scanner that keeps it
-//! current.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -8,7 +5,6 @@ use syn::visit::Visit;
 
 use super::{compiled_only_for_tests, crates_root, metadata, strings};
 
-/// Crates whose source never ships, so the panic-site table leaves them out.
 const NOT_SHIPPING: [(&str, &str); 3] = [
     (
         "garcon-bench",
@@ -24,7 +20,6 @@ const NOT_SHIPPING: [(&str, &str); 3] = [
     ),
 ];
 
-/// The kinds of panic site the table counts, in its column order.
 const PANIC_SITE_KINDS: [&str; 6] = [
     "unwrap",
     "unwrap_err",
@@ -34,11 +29,6 @@ const PANIC_SITE_KINDS: [&str; 6] = [
     "unreachable!",
 ];
 
-/// Panic sites in each shipping crate's source outside test code, in the
-/// order of `PANIC_SITE_KINDS`, counted over every platform's code, macro
-/// arguments and constants included. Every site is a reviewed internal
-/// invariant; the table changes only on purpose, in the commit that adds or
-/// removes one.
 const PANIC_SITES: [(&str, [usize; 6]); 32] = [
     ("garcon-agent-amp", [0, 0, 0, 0, 0, 0]),
     ("garcon-agent-antigravity", [0, 0, 2, 0, 0, 0]),
@@ -80,7 +70,6 @@ const PANIC_SITES: [(&str, [usize; 6]); 32] = [
     ("garcon-tls", [0, 0, 0, 0, 0, 0]),
 ];
 
-/// Counts of each kind in `PANIC_SITE_KINDS`.
 type PanicSiteCounts = [usize; 6];
 
 const INCLUDE_REJECTION: &str = "include! pulls in code the panic-site scan does not read";
@@ -100,22 +89,17 @@ fn macro_site_kind(name: &str) -> Option<usize> {
     }
 }
 
-/// An out-of-line module a source file declares outside test code.
 struct DeclaredModule {
-    /// The inline modules enclosing the declaration, outermost first.
     within: Vec<String>,
     name: String,
     path: Option<String>,
 }
 
-/// The panic sites in one source file and the modules it declares, both
-/// outside items compiled only for tests.
 #[derive(Default)]
 struct PanicSiteScan {
     counts: PanicSiteCounts,
     modules: Vec<DeclaredModule>,
     within: Vec<String>,
-    /// Constructs the scan cannot follow, which shipping source may not use.
     rejected: Vec<&'static str>,
 }
 
@@ -124,9 +108,6 @@ impl PanicSiteScan {
         self.counts[kind] += 1;
     }
 
-    /// Macro bodies are not parsed, so their tokens are matched instead:
-    /// `.kind(...)`, any path ending in `::kind`, and `panic!` or
-    /// `unreachable!`, at any depth.
     fn scan_macro_tokens(&mut self, tokens: proc_macro2::TokenStream) {
         use proc_macro2::{Delimiter, TokenTree};
         let tokens: Vec<TokenTree> = tokens.into_iter().collect();
@@ -234,8 +215,6 @@ pub(super) fn expr_attrs(expr: &syn::Expr) -> &[syn::Attribute] {
     }
 }
 
-/// Whether attributes compile their item only for tests, or mark a test,
-/// directly or through `cfg_attr`.
 pub(super) fn test_code(attrs: &[syn::Attribute]) -> bool {
     let marks_test = |path: &syn::Path| {
         path.segments
@@ -318,8 +297,6 @@ impl<'ast> Visit<'ast> for PanicSiteScan {
         }
     }
 
-    // Test hooks inside production functions: `#[cfg(test)]` on a statement,
-    // an expression, a match arm or a field initializer.
     fn visit_local(&mut self, local: &'ast syn::Local) {
         if !test_code(&local.attrs) {
             syn::visit::visit_local(self, local);
@@ -357,8 +334,6 @@ impl<'ast> Visit<'ast> for PanicSiteScan {
         syn::visit::visit_expr_method_call(self, call);
     }
 
-    // Any qualified path to a panicking method counts, whatever its owner:
-    // `Option::unwrap`, `<Result<T, E>>::expect`, or an alias's.
     fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
         let qualified = path.qself.is_some() || path.path.segments.len() > 1;
         if qualified
@@ -390,9 +365,6 @@ fn scan_panic_sites(source: &str) -> syn::Result<PanicSiteScan> {
     Ok(scan)
 }
 
-/// The panic sites in each file of a crate reached from its target roots
-/// through modules compiled outside tests, and the constructs the scan
-/// rejected, by file.
 pub(super) fn crate_panic_sites(
     roots: &[PathBuf],
 ) -> (
@@ -401,7 +373,6 @@ pub(super) fn crate_panic_sites(
 ) {
     let mut files = BTreeMap::new();
     let mut rejected = Vec::new();
-    // Each file with the directory its out-of-line modules live in.
     let mut pending: Vec<(PathBuf, PathBuf)> = roots
         .iter()
         .map(|root| (root.clone(), root.parent().unwrap().to_path_buf()))
@@ -464,8 +435,6 @@ fn panic_sites_table(actual: &BTreeMap<String, PanicSiteCounts>) -> String {
     table
 }
 
-/// Each shipping workspace crate by name, with the root source files of its
-/// library, procedural macro, and binary targets.
 pub(super) fn shipping_crate_roots() -> Vec<(String, Vec<PathBuf>)> {
     let metadata = metadata();
     let members: BTreeSet<&str> = strings(&metadata["workspace_members"])
@@ -689,7 +658,6 @@ fn the_panic_site_scanner_counts_only_code_compiled_outside_tests() {
 fn the_panic_site_scanner_follows_paths_macros_and_modules_and_rejects_what_it_cannot_read() {
     let scan = |source: &str| scan_panic_sites(source).unwrap();
     let counts = |source: &str| scan(source).counts;
-    // A path outside any macro, so only the path visitor can see it.
     assert_eq!(
         counts(
             "fn f(v: Vec<Option<u8>>) -> Vec<u8> { v.into_iter().map(Option::unwrap).collect() }"

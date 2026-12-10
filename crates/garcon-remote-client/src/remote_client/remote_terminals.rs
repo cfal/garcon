@@ -1,5 +1,3 @@
-//! The remote terminal service over RPC.
-
 use std::{cell::RefCell, rc::Rc};
 
 use async_trait::async_trait;
@@ -131,7 +129,6 @@ impl RemoteTerminalService {
                 action: AttachmentAction::Detach,
             })
         {
-            // A retired transport already released its worker-side attachments.
             let _ = rpc.detach_terminal(request);
         }
     }

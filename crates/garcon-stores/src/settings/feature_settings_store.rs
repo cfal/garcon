@@ -18,7 +18,6 @@ impl SettingsStore {
         self.snapshot().features
     }
 
-    /// Stores the transcript search preference without starting or stopping the search runtime.
     pub async fn set_feature_settings(
         &self,
         patch: SettingsFeaturePatch,

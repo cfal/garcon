@@ -1,5 +1,3 @@
-//! Project path updates for OpenCode sessions.
-
 use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
@@ -21,8 +19,6 @@ use garcon_js::OptionalNullable;
 use super::{request_control::OpenCodeTimeoutError, sdk_result::OpenCodeSdkResultError};
 use crate::errors::error_of;
 
-// OpenCode 1.18.34 flattens mismatch and missing-session errors into fixed messages.
-// https://github.com/anomalyco/opencode/blob/aec0b9a6d8898f68f923aaf08b7306d931fd9d76/packages/opencode/src/server/routes/instance/httpapi/handlers/control-plane.ts#L30-L36
 const DESTINATION_PROJECT_MISMATCH: &str = "Destination directory belongs to another project";
 const SESSION_NOT_FOUND_PREFIX: &str = "Session not found:";
 

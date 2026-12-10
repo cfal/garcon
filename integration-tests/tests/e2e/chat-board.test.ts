@@ -168,7 +168,6 @@ describe("Lightpanda Chat Board", () => {
         }
         select.value = option.value;
         if (select.value !== option.value) {
-          // Lightpanda 0.3.5 omits optgroup descendants from native select accessors.
           Object.defineProperty(select, "value", {
             configurable: true,
             writable: true,

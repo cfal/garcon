@@ -1,5 +1,3 @@
-//! The execution facet of a direct integration.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -92,7 +90,6 @@ impl<R: DirectCompatibleRuntime> AgentRuntimeExecution for DirectExecution<R> {
         if established.borrow().is_none() {
             activate(&result)?;
         }
-        // INFALLIBLE: successful activation fills the established session exactly once.
         Ok(established
             .take()
             .expect("a successful direct start established its session"))

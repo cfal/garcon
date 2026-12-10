@@ -1,5 +1,3 @@
-//! Creates a child directory in a project.
-
 use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_interface::resources::ExecutorResult;
@@ -57,7 +55,6 @@ async fn create_child(
     let handle = open.open(parent).await?;
     let pinned = format!("{descriptor_paths}/{}", handle.as_raw_fd());
     let result: ExecutorResult<_> = async {
-        // The open descriptor stays live through mkdir, even if an ancestor moves.
         if fs::read_link(&pinned).await?.as_os_str() != OsStr::new(parent) {
             return Err(file_revision_conflict().into());
         }

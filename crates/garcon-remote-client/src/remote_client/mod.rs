@@ -1,5 +1,3 @@
-//! Controller-side adapters for authenticated executor links.
-
 pub mod cli_dispatcher;
 mod executor_client;
 mod producer_frontier;

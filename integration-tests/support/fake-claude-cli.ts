@@ -292,9 +292,6 @@ function handleInput(line: string, nativePath: string, sessionId: string): void 
   });
 }
 
-// Mirrors a turn whose assistant output reaches the stream before the CLI appends it to the
-// transcript. The turn stays active until the release file appears, so tests can observe forks
-// against a chat whose view has outrun native history.
 function streamActiveTurn(turn: {
   sessionId: string;
   nativePath: string;

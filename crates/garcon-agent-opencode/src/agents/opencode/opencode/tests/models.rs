@@ -1,5 +1,3 @@
-//! Tests model discovery and instance shutdown across the runtime's lifetime.
-
 use std::{future::pending, time::Duration};
 
 use super::{abort::wait_for, *};

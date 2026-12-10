@@ -151,8 +151,6 @@ impl ExecutorRpc {
                 if !rpc.is_current(&frame.id, &call) {
                     return;
                 }
-                // A task that ends without replying, by a panic after its handler or by being
-                // dropped, settles the call as unknown.
                 if !replied.get() {
                     let reply = frame_reply(&frame.id, Err(unconfirmed_handler()));
                     let _ = contain_sync("rpc.incoming_reply", || {
@@ -203,8 +201,6 @@ impl ExecutorRpc {
     }
 
     fn is_current(&self, id: &str, call: &Rc<IncomingCall>) -> bool {
-        // Retirement empties the incoming map in the borrow that sets `retired`, and nothing is
-        // added afterwards, so an entry found here belongs to a live session.
         self.state
             .borrow()
             .incoming
@@ -221,11 +217,8 @@ impl ExecutorRpc {
     ) {
         let handler = self.state.borrow().handler.clone();
         let rpc = Rc::clone(self);
-        // INFALLIBLE: a reply and its fallback contain only JSON data.
         let placeholder =
             undeliverable_reply(&frame.id).expect("the unknown-outcome reply serializes");
-        // A task that ends before its reply is journaled, by a panic or by being dropped before
-        // its first poll, leaves the call's outcome explicitly unknown.
         let settle = defer({
             let (journal, call, placeholder) =
                 (Rc::clone(&journal), Rc::clone(&call), placeholder.clone());

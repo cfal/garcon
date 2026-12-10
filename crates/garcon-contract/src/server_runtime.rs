@@ -1,5 +1,3 @@
-//! Controller identity and context shared by the CLI and its gateway.
-
 use garcon_js::trim;
 use serde::Serialize;
 use serde_json::Value;

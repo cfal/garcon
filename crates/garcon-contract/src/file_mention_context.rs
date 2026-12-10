@@ -1,6 +1,3 @@
-//! Resolved file mention context in messages, shared with
-//! `contract/file-mention-context.ts`.
-
 use garcon_js::utf16;
 
 pub const FILE_CONTEXT_SEPARATOR: &str = "\n\nReferenced file contents from @file mentions:\n\n";

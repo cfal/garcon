@@ -55,7 +55,6 @@ test('artifact preflight rejects empty, disguised, and symlinked artifacts and r
     bytes.write('!<arch>\n');
     await writeFile(path, bytes);
     expect(await inspectArtifact(path, 'deb')).toEqual({ file: 'synthetic.deb', bytes: 1024, format: 'deb', sha256: createHash('sha256').update(bytes).digest('hex') });
-    // Windows CI may lack symlink privileges; all platforms still reject non-regular files.
     await expect(inspectArtifact(directory, 'deb')).rejects.toThrow('nonempty regular artifact');
     if (process.platform !== 'win32') {
       const link = resolve(directory, 'link.deb');

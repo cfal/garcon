@@ -1,10 +1,3 @@
-//! Structural comparison of a recorded result with a port's result, with the
-//! rules of the recording wildcard comparator: a string that contains `[..]`
-//! matches any run of characters in place
-//! of it, while a string that is exactly `[..]` matches any value. Where both
-//! recording runs varied the same way, a wildcard is written with its shape:
-//! `[..hex:44]` matches exactly 44 lowercase hexadecimal characters.
-
 use serde_json::{Map, Number, Value};
 
 use crate::markers;
@@ -88,8 +81,6 @@ fn integer(number: &Number) -> Option<i128> {
 }
 
 fn float_equals_integer(float: &Number, integer: i128) -> bool {
-    // All serde_json integers fit in i128; an out-of-range float saturates
-    // past every integer this comparison can receive.
     float
         .as_f64()
         .is_some_and(|value| value.fract() == 0.0 && value as i128 == integer)
@@ -104,8 +95,6 @@ fn numbers_equal(left: &Number, right: &Number) -> bool {
     }
 }
 
-/// One piece of a pattern: a literal text, a wildcard that takes any run of
-/// characters, or one that takes exactly `length` characters of an alphabet.
 enum Part<'a> {
     Literal(&'a str),
     Any,
@@ -131,9 +120,6 @@ fn alphabet(name: &str) -> Option<fn(char) -> bool> {
     }
 }
 
-// The wildcard at the start of `text`, if `text` starts with one: `[..]`, or
-// `[..<alphabet>:<length>]`, followed by the rest of the text. Anything else
-// between the brackets is not a wildcard and stays literal.
 fn wildcard_at<'a>(text: &'a str) -> Option<(Part<'a>, &'a str)> {
     let inner = text.strip_prefix("[..")?;
     let end = inner.find(']')?;
@@ -214,7 +200,6 @@ fn wildcard_matches(pattern: &str, actual: &str) -> bool {
     matches(&parts(pattern), actual)
 }
 
-/// Every position where a recording has a wildcard, as JSON paths.
 pub fn wildcard_paths(value: &Value, path: &str) -> Vec<String> {
     match value {
         Value::String(text) if has_wildcard(text) => vec![path.to_owned()],
@@ -234,13 +219,10 @@ pub fn wildcard_paths(value: &Value, path: &str) -> Vec<String> {
     }
 }
 
-/// The first position where `actual` departs from `expected`, walking object
-/// keys in sorted order so reports are stable.
 pub fn first_difference(expected: &Value, actual: &Value) -> Option<Difference> {
     difference(expected, actual, "$")
 }
 
-/// Compares the serialized object order after structural comparison passed.
 pub(crate) fn first_key_order_difference(expected: &Value, actual: &Value) -> Option<Difference> {
     compare_key_order(expected, actual, "$")
 }
@@ -248,7 +230,6 @@ pub(crate) fn first_key_order_difference(expected: &Value, actual: &Value) -> Op
 fn compare_key_order(expected: &Value, actual: &Value, path: &str) -> Option<Difference> {
     match (expected, actual) {
         (Value::Object(entries), Value::Object(others)) => {
-            // A recorded undefined property can be absent at the JSON boundary.
             let keys = || entries.keys().filter(|key| others.contains_key(*key));
             if keys().ne(others.keys()) {
                 let expected = Value::Array(keys().cloned().map(Value::String).collect());
@@ -280,7 +261,6 @@ fn difference(expected: &Value, actual: &Value, path: &str) -> Option<Difference
     {
         return None;
     }
-    // A port's negative zero is the recording's `-0` marker.
     let negative_zero = markers::number(-0.0);
     let actual = if matches!(actual, Value::Number(number) if is_negative_zero(number)) {
         &negative_zero
@@ -361,7 +341,6 @@ mod tests {
         first_difference(&expected, &actual)
     }
 
-    // The difference between two values that differ.
     fn found(expected: Value, actual: Value) -> Difference {
         first_difference(&expected, &actual).expect("the values differ")
     }
@@ -527,12 +506,10 @@ mod tests {
         assert_eq!(found(json!("[..digits:3]"), json!("12")).kind, "value");
         assert_eq!(found(json!("[..digits:3]"), json!("abc")).kind, "value");
 
-        // Inside a string, and beside an unshaped wildcard.
         assert!(difference(json!("id-[..hex:4].json"), json!("id-7f3a.json")).is_none());
         assert!(difference(json!("a[..][..hex:4]z"), json!("anything7f3az")).is_none());
         assert!(!difference(json!("a[..][..hex:4]z"), json!("anything7f3az!")).is_none());
 
-        // A shaped wildcard still needs a string, where `[..]` takes any value.
         assert!(difference(json!("[..]"), json!({ "any": "thing" })).is_none());
         assert_eq!(found(json!("[..digits:3]"), json!(123)).kind, "type");
         assert_eq!(

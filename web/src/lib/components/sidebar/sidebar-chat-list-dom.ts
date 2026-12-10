@@ -1,7 +1,3 @@
-// Pure DOM lookup helpers for the virtualized sidebar chat list. Kept free of
-// drag/reorder state so the sortable list component orchestrates them without
-// owning geometry details.
-
 import type { Edge } from '@atlaskit/pragmatic-drag-and-drop-hitbox/types';
 import type { SidebarVirtualRow } from '$lib/sidebar/display/sidebar-virtual-chat-list';
 
@@ -41,8 +37,6 @@ export interface SidebarScrollTarget {
 	sectionKey?: string;
 }
 
-// Resolves a chat to a scroll anchor: its own row when mounted, otherwise the
-// collapsed project or time-section header containing it.
 export function sidebarScrollTargetForChat(
 	rows: readonly SidebarVirtualRow[],
 	chatId: string,

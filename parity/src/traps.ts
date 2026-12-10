@@ -1,10 +1,5 @@
 import type { HttpStep, Scenario, ScenarioStep } from './scenario.js';
 
-// Trap variants probe the edges a port most often gets wrong: authentication
-// failures, path decoding and traversal, method and trailing-slash routing,
-// non-ASCII input, and malformed bodies. They run after the scenario's own
-// steps, in a fixed order, so both builds see the same server state.
-
 const PATH_TRAPS: Array<[string, (path: string) => string]> = [
   ['trailing-slash', (path) => (path.endsWith('/') ? path.slice(0, -1) || '/' : `${path}/`)],
   ['dot-segment', (path) => `${path.replace(/\/$/, '')}/../${path.split('/').filter(Boolean).at(-1) ?? ''}`],

@@ -19,7 +19,6 @@ export function plainToolResultTextPart(block: unknown): ToolTextPart | null {
   return hasOnlyFields(block, 'type', 'content') ? block.content : null;
 }
 
-// Search inspects only its indexed prefix; the transcript inspects the full body.
 export function isEmptyToolResult(content: unknown, limits?: { maxChars: number; maxBlocks: number }): boolean {
   if (content == null) return true;
   if (!isRecord(content)) return false;

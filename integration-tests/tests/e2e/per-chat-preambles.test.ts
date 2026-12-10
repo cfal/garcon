@@ -66,7 +66,6 @@ describe('Lightpanda per-chat preambles', () => {
       const alphaId = catalog.preambles.find((preamble) => preamble.title === 'Alpha rules')!.id;
       const betaId = catalog.preambles.find((preamble) => preamble.title === 'Beta rules')!.id;
 
-      // Open the New Chat dialog and wait for it to settle.
       await app.clickButton('New Chat');
       await fixture.page.waitForFunction(
         () => {
@@ -148,7 +147,6 @@ describe('Lightpanda per-chat preambles', () => {
         () => document.querySelector('[data-slot="new-chat-preamble-scroll-body"]') === null,
         { timeout: 20_000 },
       );
-      // The form presents the explicit selection as pills in application order.
       await fixture.page.waitForFunction(
         () => [...document.querySelectorAll<HTMLElement>('[data-slot="new-chat-preamble-pill"]')]
           .map((element) => element.textContent?.trim()).join('|') === 'Beta rules|Alpha rules',
@@ -187,7 +185,6 @@ describe('Lightpanda per-chat preambles', () => {
         { timeout: 20_000 },
       );
 
-      // The persisted registry selection keeps both explicit IDs.
       const target = await fixture.integration.client.get<ChatPreambleSelectionTargetResponse>(
         `/api/v1/chats/preambles?chatId=${await currentChatId(fixture)}`,
       );
@@ -211,7 +208,6 @@ describe('Lightpanda per-chat preambles', () => {
       await firstHeld.received;
       expect(firstHeld.releaseText('existing first response')).toBeTrue();
 
-      // The chat predates the catalog entry, so its saved selection is empty.
       const initialCatalog = await fixture.integration.client.get<PreamblesSnapshot>(
         '/api/v1/preambles',
       );
@@ -225,8 +221,6 @@ describe('Lightpanda per-chat preambles', () => {
         },
       }).then((response) => response.snapshot);
 
-      // Configure preambles from the chat window's own surface menu; the
-      // callback captures the window's chat, not the sidebar selection.
       await app.clickButton('Window actions');
       await app.waitForMenuItemEnabled('Configure preambles');
       await app.clickMenuItem('Configure preambles');
@@ -262,7 +256,6 @@ describe('Lightpanda per-chat preambles', () => {
         button.click();
       });
 
-      // The committed update notice is the browser-visible Save barrier.
       await fixture.page.waitForFunction(
         (title) => [...document.querySelectorAll<HTMLElement>(
           '[data-slot="preamble-selection-changed-title"]',
@@ -271,8 +264,6 @@ describe('Lightpanda per-chat preambles', () => {
         'Existing rules',
       );
 
-      // Once the WS row is visible, one authoritative read verifies the
-      // registry decision without timing-based polling.
       const chatIdForSave = await currentChatId(fixture);
       const savedTarget = await fixture.integration.client.get<ChatPreambleSelectionTargetResponse>(
         `/api/v1/chats/preambles?chatId=${chatIdForSave}`,

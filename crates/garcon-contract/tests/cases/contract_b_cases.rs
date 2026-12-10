@@ -1,5 +1,3 @@
-//! ADR-020 recordings for the browser WebSocket and controller contracts.
-
 use garcon_cases::{CaseError, javascript_number, markers, replay, round_tripped, text, unknown};
 use serde::Serialize;
 use serde::de::DeserializeOwned;

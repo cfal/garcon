@@ -2,14 +2,12 @@ import { defineConfig } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { CODEMIRROR_PACKAGES } from './codemirror-packages.ts';
 
-// Excludes the CodeMirror package whose export map has no root entry for Vite to prebundle.
 const TEST_OPTIMIZED_DEPENDENCIES = [
 	...CODEMIRROR_PACKAGES.filter((packageName) => packageName !== '@codemirror/legacy-modes'),
 	'katex',
 	'@replit/codemirror-vim',
 ];
 const IMPORT_AUDIT_ENABLED = process.env.VITEST_IMPORT_AUDIT === '1';
-// Uses process workers under Bun because Vitest's thread pools require unavailable Node Worker stdout streams.
 const TESTS_RUN_ON_BUN = 'bun' in process.versions;
 
 export default defineConfig({
@@ -26,7 +24,6 @@ export default defineConfig({
 			},
 		},
 		projects: [
-			// Logic tests opt in by filename after avoiding components, browser globals, and module mocks.
 			{
 				extends: true,
 				test: {
@@ -47,8 +44,6 @@ export default defineConfig({
 					exclude: ['src/**/*.logic.test.ts'],
 					globals: true,
 					include: ['src/**/*.test.ts'],
-					// Reuses worker threads while retaining an isolated VM context for each test file.
-					// Cross-realm boundary values must use shape checks rather than constructor identity.
 					pool: TESTS_RUN_ON_BUN ? 'forks' : 'vmThreads',
 					setupFiles: ['./src/test/vitest-setup.ts'],
 				},
@@ -56,8 +51,6 @@ export default defineConfig({
 		],
 		server: {
 			deps: {
-				// CodeMirror extensions rely on instanceof checks from @codemirror/state.
-				// Inline the whole family so Vitest cannot mix externalized and Vite-transformed copies.
 				inline: [...CODEMIRROR_PACKAGES, '@replit/codemirror-vim', '@replit/codemirror-vim-core'],
 			},
 		},
@@ -69,7 +62,6 @@ export default defineConfig({
 	},
 	resolve: {
 		conditions: ['browser'],
-		// CodeMirror extensions rely on instanceof checks from @codemirror/state.
 		dedupe: [...CODEMIRROR_PACKAGES],
 	},
 });

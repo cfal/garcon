@@ -103,7 +103,6 @@
 		return virtualWindow.bindViewport();
 	});
 
-	// Tracks browser-owned viewport metrics that cannot be derived from props.
 	$effect(() => {
 		return virtualWindow.observeViewport();
 	});

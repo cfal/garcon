@@ -19,7 +19,6 @@ async function openChat(fixture: ChromiumFixture) {
   await collapseCanonicalFilesWindow(fixture.page);
 }
 
-// Connects the worker checkout so the inbox lists its pull requests.
 async function connectReviewRepository(fixture: ChromiumFixture) {
   const { client, executionDirs } = fixture.integration;
   await client.post('/api/v1/pull-request-reviews/repositories', {
@@ -41,8 +40,6 @@ interface PathValidationRefusal {
   errorCode: unknown;
 }
 
-// New Chat revalidates its path 300 ms after every executor state change, so how many of those
-// validations meet the unavailable executor depends on reconnect timing.
 function watchPathValidations(page: Page) {
   const isValidation = (request: Request) => new URL(request.url()).pathname === '/api/v1/chats/validate-start';
   const inFlight = new Set<Request>();
@@ -52,7 +49,6 @@ function watchPathValidations(page: Page) {
   const onResponse = (response: PageResponse) => {
     if (!isValidation(response.request()) || response.ok()) return;
     const status = response.status();
-    // An unreadable or non-object body fails the refusal comparison instead of rejecting unobserved.
     refusals.push(response.json().then(
       (body: unknown) => ({ status, errorCode: typeof body === 'object' && body !== null ? (body as { errorCode?: unknown }).errorCode : body }),
       (error: unknown) => ({ status, errorCode: `unreadable body: ${String(error)}` }),
@@ -70,7 +66,6 @@ function watchPathValidations(page: Page) {
   };
   return {
     stop,
-    // Resolves the refused validations once none is in flight, and stops watching.
     async drain(): Promise<PathValidationRefusal[]> {
       await browserExpect.poll(() => inFlight.size).toBe(0);
       stop();
@@ -186,7 +181,6 @@ test('repository reconnect preserves the worktree result and filter focus', asyn
     await initializeFixtureRepository(project);
     const pathValidations = watchPathValidations(page);
     try {
-      // New Chat also requests a preamble preview while the repository executor is disconnected.
       await page.route('**/api/v1/preambles/selection-preview', route => {
         const { executorId, projectPath } = route.request().postDataJSON();
         return route.fulfill({ json: {

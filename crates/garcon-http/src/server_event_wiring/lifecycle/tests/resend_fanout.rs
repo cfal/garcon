@@ -1,6 +1,3 @@
-//! Commit fanout on a managed ledger: when it pins the writer and when it
-//! reads resend candidates.
-
 use std::{cell::Cell, path::Path, rc::Rc};
 
 use garcon_chats::chat_message_reader::ResendCandidates;
@@ -44,8 +41,6 @@ struct Fanout {
 }
 
 impl Fanout {
-    /// `needs_resend_candidates` answers for CHAT as the controller would:
-    /// false for a chat whose resend lookup reads no storage.
     async fn open(workspace: &Path, needs_resend_candidates: Rc<dyn Fn(&ChatId) -> bool>) -> Self {
         Self::open_with(workspace, needs_resend_candidates, None).await
     }
@@ -151,8 +146,6 @@ impl Fanout {
         }
     }
 
-    /// Holds CHAT's publication queue, so a commit reaches the wiring before
-    /// its fanout runs.
     fn hold_fanout(&self) -> oneshot::Sender<()> {
         let (release, held) = oneshot::channel();
         drop(
@@ -166,7 +159,6 @@ impl Fanout {
         release
     }
 
-    /// Runs a commit and returns once the wiring has taken it.
     async fn dispatched<T>(&self, commit: impl FnOnce() -> ExecutorResult<T>) -> T {
         let (delivery, delivered) = oneshot::channel();
         let delivery = RefCell::new(Some(delivery));
@@ -185,7 +177,6 @@ impl Fanout {
         committed
     }
 
-    /// Commits a CLI row notice through the ledger service, as the rows route does.
     async fn commit_notice(&self, id: &str) -> LedgerRow {
         let pin = self.store.ensure_open_pinned(&self.key).await.unwrap();
         let row = self
@@ -209,7 +200,6 @@ impl Fanout {
         row
     }
 
-    /// Commits a user input; a queued one is the dequeue's commit.
     async fn commit_input(&self, id: &str, content: &str, queued: bool) -> LedgerRow {
         let pin = self.store.ensure_open_pinned(&self.key).await.unwrap();
         let Ok(Some(ChatMessage::User(message))) = parse_chat_message(&json!({
@@ -239,7 +229,6 @@ impl Fanout {
         row
     }
 
-    /// Commits a run's terminal through the producer and returns its ordinal.
     async fn commit_run_ended(&self, outcome: RunOutcome) -> u64 {
         let pin = self.store.ensure_open_pinned(&self.key).await.unwrap();
         self.agents
@@ -282,13 +271,11 @@ impl Fanout {
         ordinal
     }
 
-    /// Retires CHAT's idle writer, as idle eviction does.
     async fn evict_idle_writer(&self) {
         self.store.evict_if_idle(&self.key).await.unwrap();
         Self::assert_evicted(&self.store, &self.key);
     }
 
-    /// The chat's writer is closed and no connection to its ledger is held.
     fn assert_evicted(store: &TranscriptLedgerStore, key: &LedgerKey) {
         assert!(
             matches!(
@@ -392,7 +379,6 @@ async fn an_idle_notice_for_a_chat_with_no_resend_read_leaves_its_evicted_ledger
                 (notice.ordinal, notice.ordinal)
             );
             assert!(frames[0].resend_candidates.is_empty());
-            // Neither a pin nor a resend lookup reopened the evicted ledger.
             assert_eq!(reads.get(), 0);
             Fanout::assert_evicted(&fanout.store, &fanout.key);
             #[cfg(target_os = "linux")]
@@ -410,8 +396,6 @@ async fn a_dequeued_input_for_a_chat_with_no_resend_read_publishes_no_candidates
             let queued = fanout.commit_input("queued-1", INPUT, true).await;
             fanout.wiring.wait_for_idle().await.unwrap();
 
-            // The dequeued user input is conversational, so its fanout still
-            // pins the ledger for the metadata update; only the lookup is skipped.
             let frames = fanout.chat_messages();
             assert_eq!(frames.len(), 1);
             assert_eq!(frames[0].last_ordinal, queued.ordinal);
@@ -437,7 +421,6 @@ async fn a_conversational_row_for_that_chat_still_pins_the_ledger_for_its_metada
             assert_eq!(frames.len(), 1);
             assert_eq!(frames[0].last_ordinal, input.ordinal);
             assert!(frames[0].resend_candidates.is_empty());
-            // The metadata update pinned the ledger, which reopened the evicted writer.
             assert_eq!(
                 fanout.metadata.list_all_chat_metadata()[CHAT].last_message,
                 INPUT
@@ -465,7 +448,6 @@ async fn an_idle_notice_after_an_interrupted_turn_still_carries_the_unanswered_i
             assert_eq!(carried(&frames[0]), expected);
             assert_eq!(frames[1].last_ordinal, terminal);
             assert_eq!(carried(&frames[1]), expected);
-            // The idle notice overwrites the browser's candidates, so it must carry them.
             assert_eq!(frames[2].last_ordinal, notice.ordinal);
             assert_eq!(carried(&frames[2]), expected);
         })
@@ -482,14 +464,12 @@ async fn a_dequeued_input_keeps_its_watermark_candidates_when_a_later_terminal_o
             let queued = fanout.commit_input("queued-1", INPUT, true).await;
             fanout.processing.1.borrow_mut().push(CHAT.into());
             let terminal = fanout.commit_run_ended(RunOutcome::Finished).await;
-            // The run is over and the chat is idle again before either fanout runs.
             fanout.processing.1.borrow_mut().clear();
             release.send(()).unwrap();
             fanout.wiring.wait_for_idle().await.unwrap();
 
             let frames = fanout.chat_messages();
             assert_eq!(frames.len(), 2);
-            // The dequeue's candidates stop at its own ordinal.
             assert_eq!(frames[0].last_ordinal, queued.ordinal);
             assert_eq!(carried(&frames[0]), input_candidate(&queued, INPUT));
             assert_eq!(frames[1].last_ordinal, terminal);
@@ -518,8 +498,6 @@ async fn a_fenced_resend_read_fails_the_fanout_closed() {
             let fanout = Fanout::open_with(workspace.path(), Rc::new(|_| true), Some(fenced)).await;
             fanout.commit_notice("notice-1").await;
 
-            // The failed fanout is reported once to whoever waits for idle,
-            // and nothing reached the browser.
             let idle = fanout.wiring.wait_for_idle().await;
             assert!(
                 matches!(

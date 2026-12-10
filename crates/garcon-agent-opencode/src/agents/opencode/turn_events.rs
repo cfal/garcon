@@ -1,5 +1,3 @@
-//! Turn and session state driven by OpenCode events.
-
 use std::cell::{Ref, RefCell, RefMut};
 use std::cmp::Ordering;
 use std::fmt;
@@ -20,23 +18,14 @@ use crate::logging::log_fields;
 pub struct TurnContextData {
     pub operation: AgentRuntimeOperation,
     pub final_response: Option<TurnFinalResponse>,
-    // A manual compaction turn: the provider's summary assistant settles the turn
-    // and its internals stay out of the transcript.
     pub compaction: bool,
-    // Later message updates retain the completed timestamp, so a manual turn
-    // would otherwise republish its boundary.
     pub manual_compaction_boundary_published: bool,
-    // OpenCode assigns this ID and Garcon resolves it from the submitted prompt part event.
     pub provider_message_id: Option<String>,
     pub provider_prompt_part_id: String,
     pub provider_prompt_request_completed: bool,
     pub provider_steering_delivery_unconfirmed: bool,
-    // Identity of the last surfaced retry notice so stream replays and repeated
-    // status frames for the same scheduled attempt append one row, not many.
     pub last_retry_notice_key: Option<String>,
     pub provider_continuation_message_ids: IndexSet<String>,
-    // Tracks automatic control messages and linked summary assistants so prompt
-    // failures exclude internal compaction work.
     pub automatic_compaction_message_ids: IndexSet<String>,
     pub recent_event_ids: IndexSet<String>,
     pub provider_steering_part_ids: IndexSet<String>,
@@ -60,7 +49,6 @@ impl fmt::Debug for TurnContextData {
     }
 }
 
-/// The context of one turn, shared by its session, its routes, and steering.
 pub type OpenCodeTurnContext = Shared<TurnContextData>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,33 +61,23 @@ pub enum SessionStatus {
 #[derive(Debug, PartialEq)]
 pub struct SessionData {
     pub status: SessionStatus,
-    // Set while a provider abort is in flight so a named completion cannot claim the turn
-    // before the abort is acknowledged; a rejected abort replays the completion.
     pub aborting: Option<bool>,
     pub chat_id: String,
     pub model: Option<String>,
-    // The variant the current turn submitted, so steering joins the same effort.
     pub thinking_variant: Option<String>,
     pub permission_mode: PermissionMode,
     pub directory: Option<String>,
     pub started_at: String,
     pub last_activity_at: f64,
-    // Turn-derived uncertainty requires an abort before reuse. Stream loss pins it until process
-    // closure; abort start sets it eagerly, while steering release and settlement may recompute it.
-    // Pending reverts remain purge-fenced.
     pub provider_work_requires_quiescence: bool,
     pub active_steering_deliveries: usize,
     pub deferred_terminal: Option<OpenCodeAssistantTerminal>,
-    // A stopped turn leaves accepted follow-up messages in OpenCode's transcript. The next
-    // prompt reverts the earliest unconsumed one before OpenCode can include it in model input.
     pub pending_steering_revert_message_id: Option<String>,
     pub turn: OpenCodeTurnContext,
 }
 
-/// The runtime's record of one provider session, shared by every holder.
 pub type OpenCodeSession = Shared<SessionData>;
 
-/// Shared session or turn state, keyed by allocation identity.
 pub struct Shared<T>(Rc<RefCell<T>>);
 
 impl<T> Clone for Shared<T> {
@@ -181,10 +159,6 @@ pub fn activate_open_code_session_turn(
     session.turn = input.turn;
 }
 
-// OpenCode assigns IDs before durable commits, so concurrent publishers can deliver unseen
-// events outside lexical order. The bounded window rejects actual duplicates without making
-// ordering an arrival contract; durable sequence metadata can replace it if global replay grows.
-// https://github.com/anomalyco/opencode/blob/49c69c5ed3ccf706b61b3febb43c8aaff7f8325e/packages/core/src/event.ts#L419-L437
 const RECENT_EVENT_ID_LIMIT: usize = 512;
 
 pub fn create_open_code_turn_context(
@@ -223,7 +197,6 @@ pub fn open_code_turn_requires_provider_quiescence(turn: &OpenCodeTurnContext) -
         || !turn.pending_steering_message_ids.is_empty()
 }
 
-/// `prt_` and a UUID without its hyphens.
 pub fn create_open_code_prompt_part_id(new_id: &dyn Fn() -> String) -> String {
     format!("prt_{}", new_id().replace('-', ""))
 }
@@ -289,7 +262,6 @@ pub fn accept_unique_open_code_turn_event(
     let replayed = {
         let mut turn = turn.borrow_mut();
         if turn.recent_event_ids.insert(event_id.to_owned()) {
-            // The oldest ID is the first one inserted.
             if turn.recent_event_ids.len() > RECENT_EVENT_ID_LIMIT {
                 turn.recent_event_ids.shift_remove_index(0);
             }
@@ -310,7 +282,6 @@ pub fn accept_unique_open_code_turn_event(
     !replayed
 }
 
-/// `publish` delivers the turn's events through the runtime's contained publisher.
 pub fn open_code_event_belongs_to_turn(
     turn: &OpenCodeTurnContext,
     event: &SseEvent,
@@ -346,7 +317,6 @@ pub fn open_code_event_belongs_to_turn(
             {
                 return false;
             }
-            // The parent matched the source or a continuation, so it is a string here.
             let parent_id = info["parentID"].as_str().unwrap_or_default();
             let mut turn = turn.borrow_mut();
             if info.as_object().is_some_and(is_compaction_assistant) {
@@ -354,8 +324,6 @@ pub fn open_code_event_belongs_to_turn(
                     if !turn.automatic_compaction_message_ids.contains(parent_id) {
                         return false;
                     }
-                    // A recorded terminal means this automatic boundary already dispatched;
-                    // terminal recording follows dispatch in the global event handler.
                     if turn.assistant_terminals.contains_key(message_id) {
                         return false;
                     }
@@ -366,8 +334,6 @@ pub fn open_code_event_belongs_to_turn(
                 return true;
             }
             turn.assistant_message_ids.insert(message_id.to_owned());
-            // A batched loop consumes every queued steering message up to its parent;
-            // ids sort lexically, so all pending steers at or below the parent were read.
             turn.pending_steering_message_ids
                 .retain(|pending| utf16::cmp(pending, parent_id) == Ordering::Greater);
             true
@@ -377,8 +343,6 @@ pub fn open_code_event_belongs_to_turn(
             let message_id = part["messageID"].as_str().unwrap_or_default();
             let prompt_part_id = turn.borrow().provider_prompt_part_id.clone();
             if turn.borrow().provider_message_id.is_none() {
-                // OpenCode preserves caller-owned part IDs while assigning the ordered message ID.
-                // https://github.com/anomalyco/opencode/blob/49c69c5ed3ccf706b61b3febb43c8aaff7f8325e/packages/opencode/src/session/prompt.ts#L693-L697
                 if message_id.is_empty() || part["id"].as_str() != Some(prompt_part_id.as_str()) {
                     return false;
                 }
@@ -387,7 +351,6 @@ pub fn open_code_event_belongs_to_turn(
                     let turn = turn.borrow();
                     (turn.compaction, turn.operation.clone())
                 };
-                // Steering joins the loop that answers this message, so the turn can take it from now on.
                 if !compaction {
                     publish(&operation, AgentRuntimeEvent::Steerable);
                 }
@@ -408,8 +371,6 @@ pub fn open_code_event_belongs_to_turn(
 }
 
 pub fn should_warn_for_unrouted_open_code_event(event_type: &str, managed_session: bool) -> bool {
-    // Native fork replays are published before OpenCode returns the child session identity.
-    // https://github.com/anomalyco/opencode/blob/47b6b6f5f4f9b42d2bce7af1c4e5bf6efaf22ba7/packages/opencode/src/session/session.ts#L691-L730
     if !managed_session && matches!(event_type, "message.updated" | "message.part.updated") {
         return false;
     }

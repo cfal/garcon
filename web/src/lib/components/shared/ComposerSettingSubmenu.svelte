@@ -52,7 +52,6 @@
 		trigger?.focus({ preventScroll: true });
 	}
 
-	// Workspace Escape closes the innermost open level, not the entire toolbar menu.
 	$effect(() => {
 		if (!open || !content || !layers) return;
 		return layers.register({

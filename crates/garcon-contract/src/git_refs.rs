@@ -1,6 +1,3 @@
-//! Git ref kinds, sorting, result limits, and ref responses, shared with
-//! `contract/git-refs.ts`.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

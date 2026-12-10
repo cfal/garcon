@@ -88,7 +88,6 @@ pub fn extract_text_content(content: &Value) -> String {
 
 pub fn parse_apply_patch(input: &str) -> ParsedApplyPatch {
     static FILE: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
         Regex::new(r"\*\*\* (?:Add|Update|Delete) File: (.+)").expect("Codex patch file header")
     });
     let file_path = FILE
@@ -408,7 +407,6 @@ fn tool_result(timestamp: &str, id: &str, output: Option<&Opaque>, failed: bool)
 
 fn parse_exec_output(output: &str) -> Option<(&str, bool)> {
     static WRAPPER: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
         Regex::new(r"^Chunk ID: \S+\nWall time: [\d.]+ seconds\nProcess exited with code (\d+)\n(?:Original token count: \d+\n)?Output:\n")
             .expect("Codex exec output wrapper")
     });

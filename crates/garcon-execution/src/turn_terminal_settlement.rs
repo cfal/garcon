@@ -1,6 +1,3 @@
-//! Event wiring calls settlement on its per-chat task queue after transcript
-//! rows have been published, before the public terminal lifecycle events.
-
 use std::{cell::Cell, error::Error, rc::Rc};
 
 use async_trait::async_trait;
@@ -76,7 +73,6 @@ impl TurnEventMetadata {
     }
 }
 
-/// The queued publication that owns processing for this terminal's retirement.
 pub struct TerminalProjection {
     chat_id: ChatId,
     turn: Option<TurnEventMetadata>,

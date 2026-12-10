@@ -1,5 +1,3 @@
-//! The native Antigravity agent integration.
-
 pub mod antigravity_account;
 pub mod antigravity_acp_event_converter;
 pub mod antigravity_acp_policy;

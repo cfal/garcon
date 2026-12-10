@@ -1,6 +1,3 @@
-//! The work an open or a close runs on the blocking pool, and the `Send`
-//! form its failures take back across that boundary.
-
 use std::{collections::HashSet, error::Error, fmt, io, sync::Arc, sync::LazyLock};
 
 use garcon_base::{
@@ -29,13 +26,11 @@ pub(super) struct OpenRequest {
     pub(super) chat_id: String,
     pub(super) synchronous: LedgerSynchronous,
     pub(super) create: bool,
-    /// Staging views the open's cleanup spares.
     pub(super) retained_staging: HashSet<String>,
     #[cfg(test)]
     pub(super) probes: super::tests::OpenProbes,
 }
 
-/// A failure to stat a ledger for a reason other than its absence.
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{message}")]
 pub struct ProbeFailure {
@@ -44,8 +39,6 @@ pub struct ProbeFailure {
     message: String,
 }
 
-/// The cause of a failed open, shared by every requester of that open and
-/// by the chat's failure fence.
 #[derive(Debug, Clone)]
 pub struct OpenFailure(Arc<OpenCause>);
 
@@ -132,8 +125,6 @@ impl OpenOutcome {
     }
 }
 
-/// Closes `entry` on the calling thread. A refused close returns the entry
-/// with its failure, so the caller keeps it rather than dropping a live handle.
 pub(super) fn close(entry: ConnectionEntry, staging: CloseStaging) -> CloseOutcome {
     match close_connection_with_staging(entry, staging) {
         ConnectionCloseAttempt::Closed {
@@ -155,9 +146,6 @@ pub(super) fn close(entry: ConnectionEntry, staging: CloseStaging) -> CloseOutco
     }
 }
 
-/// Closes a held entry at shutdown on the calling thread. A handle SQLite
-/// still refuses to close is leaked here, for the process to release, and
-/// its failure returned; dropping it would only retry the close and lose it.
 pub(super) fn close_at_shutdown(entry: ConnectionEntry) -> Option<OpenFailure> {
     match close(entry, CloseStaging::Preserve) {
         CloseOutcome::CloseFailed { entry, failure } => {
@@ -171,8 +159,6 @@ pub(super) fn close_at_shutdown(entry: ConnectionEntry) -> Option<OpenFailure> {
     }
 }
 
-/// Leaks a held entry whose opener is dropped before draining, so that no
-/// close runs on the dropping thread.
 pub(super) fn leak_undrained(entry: ConnectionEntry) {
     LOGGER.error("Ledger connection left open: its opener was dropped before draining");
     std::mem::forget(entry);
@@ -223,7 +209,6 @@ impl OpenFailure {
         }))
     }
 
-    /// Rebuilds the typed cause the open failed with.
     pub fn to_error(&self) -> Box<dyn Error> {
         self.0.to_error()
     }
@@ -232,8 +217,6 @@ impl OpenFailure {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
-    /// Rebuilds the SQLite error a refused close carried; any other cause
-    /// becomes a generic SQLite error with its message.
     pub fn to_sqlite_error(&self) -> SqliteError {
         match self.0.as_ref() {
             OpenCause::Sqlite(SqliteCause::Failure {
@@ -386,8 +369,6 @@ impl SqliteCause {
         }
     }
 
-    // A variant without an SQLite code reports only a plain error name, so it
-    // is rebuilt as one with the same message.
     fn to_error(&self) -> Box<dyn Error> {
         match self {
             Self::Failure {

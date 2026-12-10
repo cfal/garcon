@@ -1,5 +1,3 @@
-//! The chat details route.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

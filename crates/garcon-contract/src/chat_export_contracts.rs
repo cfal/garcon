@@ -1,6 +1,3 @@
-//! Transcript export formats and categories, shared with
-//! `contract/chat-export-contracts.ts`.
-
 use garcon_js::{
     clock::{parse_iso_timestamp, to_iso_string},
     is_safe_integer,

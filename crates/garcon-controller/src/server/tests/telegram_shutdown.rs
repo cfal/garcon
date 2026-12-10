@@ -1,6 +1,3 @@
-//! Telegram requests against the controller's own shutdown: it ends a request
-//! that is still reading Telegram, and drains the write a request has admitted.
-
 use std::{net::SocketAddr, path::Path, path::PathBuf, rc::Rc, time::Duration};
 
 use garcon_base::workspace_lease::WORKSPACE_LOCK_NAME;
@@ -28,7 +25,6 @@ struct Running {
     lock: PathBuf,
 }
 
-// The controller answers Telegram through `script`, which stays its transport.
 async fn start(
     root: &Path,
     script: Rc<TelegramScript>,
@@ -78,7 +74,6 @@ async fn exchange(address: SocketAddr, method: &str, path: &str, body: &str) -> 
     response
 }
 
-// Stores a token and begins a link. Returns the code of the link.
 async fn begin_link(address: SocketAddr) -> String {
     let stored = exchange(address, "PUT", "/app/telegram/token", TOKEN).await;
     assert!(stored.starts_with("HTTP/1.1 200 "), "{stored}");
@@ -102,7 +97,6 @@ fn start_update(code: &str) -> serde_json::Value {
     }])
 }
 
-// A request on a connection the test keeps open until it drops the stream.
 async fn parked(address: SocketAddr, method: &str, path: &str) -> TcpStream {
     send(address, method, path, "", false).await
 }
@@ -123,7 +117,6 @@ async fn shutdown_ends_a_parked_link_poll_inside_the_bound_and_writes_nothing_af
             let code = begin_link(address).await;
             let before = tokio::fs::read(&notifications).await.unwrap();
 
-            // A client whose link poll waits on Telegram.
             let client = parked(address, "POST", RESOLVE).await;
             tokio::time::timeout(Duration::from_secs(3), &mut hold.reached)
                 .await
@@ -149,7 +142,6 @@ async fn shutdown_ends_a_parked_link_poll_inside_the_bound_and_writes_nothing_af
             );
             assert!(!lock.exists());
 
-            // Telegram's answer arrives after shutdown: too late to persist anything.
             script.answer("getUpdates", start_update(&code));
             hold.release();
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -174,7 +166,6 @@ async fn shutdown_drains_an_admitted_telegram_write_before_releasing_the_lease()
             let code = begin_link(address).await;
             script.answer("getUpdates", start_update(&code));
 
-            // The poll answers at once, and the write it admits is held in flight.
             let mut hold = gate.hold_next_write();
             let client = parked(address, "POST", RESOLVE).await;
             tokio::time::timeout(Duration::from_secs(3), &mut hold.reached)

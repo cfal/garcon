@@ -64,7 +64,6 @@ impl CodexAppServerRuntime {
         let mut active = None;
         let result = async {
             let resumed = self.resume_session(&mut request, &mut opening).await;
-            // Reactivation can finish inline; delivery still follows the resume await.
             microtask_hop().await;
             let source = resumed?;
             active = Some(source.clone());

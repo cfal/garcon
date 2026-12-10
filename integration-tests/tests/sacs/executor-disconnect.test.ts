@@ -41,7 +41,6 @@ for (const factory of sacsScriptedDriverFactories) {
             (event.type === 'agent-run-finished' || event.type === 'agent-run-failed')
             && event.chatId === chatId && event.turnId === turnId);
 
-          // Holding the link down makes the reconnecting phase observable before the resume.
           proxy!.refuseConnections();
           proxy!.disconnect();
           const reconnecting = await processingPhase('reconnecting');

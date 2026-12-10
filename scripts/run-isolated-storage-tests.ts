@@ -1,15 +1,3 @@
-// Runs the storage and residency correctness tests that are #[ignore]d because
-// they share process-global storage gate state (`garcon_ledger::storage_gate`):
-// the recorder, its armed holds, and the controller-loop marker. Each test runs
-// alone in a fresh process of its crate's library test binary and must report
-// exactly one passing test, so a renamed or removed test fails the run. The
-// binaries come from the workspace test build on the CI test profile, which the
-// Rust Parity unit test step has already built: a single-package build would
-// leave out the `test-support` features its dependents enable, and the tests with
-// them.
-//
-//   bun scripts/run-isolated-storage-tests.ts [--repeat N] [--filter TEXT]
-
 import { resolve } from 'node:path';
 
 export interface IsolatedSuite {
@@ -20,9 +8,6 @@ export interface IsolatedSuite {
 const GATE = 'server::tests::agent_command_faults::storage_decision_gate';
 export const CI_TEST_PROFILE = 'ci-test';
 
-// Timing captures, collectors, the callback peer cell, and the warm writer
-// qualification, which bounds serving latency in wall-clock time, stay with the
-// manually dispatched Storage Decision Gate.
 export const ISOLATED_STORAGE_TESTS: readonly IsolatedSuite[] = [
   {
     package: 'garcon-controller',
@@ -89,7 +74,6 @@ interface CargoArtifact {
   target?: { name?: string; kind?: string[] };
 }
 
-// The library test executable of `cargoPackage` among Cargo's JSON messages.
 export function libraryTestExecutable(messages: string, cargoPackage: string): string {
   const target = cargoPackage.replaceAll('-', '_');
   const executables = messages.split('\n').filter(line => line.startsWith('{')).flatMap(line => {
@@ -103,7 +87,6 @@ export function libraryTestExecutable(messages: string, cargoPackage: string): s
   return executables[0]!;
 }
 
-// The test names in libtest `--list` output.
 export function listedTests(output: string): Set<string> {
   return new Set(output.split('\n').flatMap(line => {
     const match = /^(.+): test$/.exec(line.trim());
@@ -115,8 +98,6 @@ export function unlistedTests(planned: readonly string[], listed: Set<string>): 
   return planned.filter(name => !listed.has(name));
 }
 
-// Whether an exact-name run passed exactly one test. A selector that matches
-// nothing also exits successfully in libtest.
 export function passedExactlyOne(exitCode: number | null, stdout: string): boolean {
   const summary = stdout.split('\n').reverse().find(line => line.startsWith('test result: '));
   return exitCode === 0 && summary !== undefined && PASSED_ONE.test(summary);

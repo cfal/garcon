@@ -1,5 +1,3 @@
-//! Adapts a stable metadata snapshot to the shared ordering rules.
-
 use std::{cell::RefCell, collections::HashMap};
 
 use garcon_contract::chat_order_sort::{
@@ -30,7 +28,6 @@ pub fn build_chat_order_comparator(
                 );
             }
         }
-        // INFALLIBLE: both entries were populated above.
         compare(&timestamps[left], &timestamps[right])
     }
 }

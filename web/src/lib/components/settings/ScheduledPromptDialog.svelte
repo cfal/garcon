@@ -111,7 +111,6 @@
 	const timezone = $derived(browserTimeZoneLabel(currentTime));
 	const schedulePreview = $derived(form.schedulePreview(PREVIEW_RUN_COUNT, currentTime));
 	const canSave = $derived(form.canSaveAt(currentTime));
-	// A saved recurring prompt has already started, so its date and time are its next run.
 	const editingRecurrence = $derived(scheduledPrompt?.schedule.type === 'recurring');
 	const dateLabel = $derived.by(() => {
 		if (form.scheduleType === 'once') return m.scheduled_prompts_date();
@@ -200,14 +199,12 @@
 		}
 	}
 
-	// Keeps sub-hour presets short enough for the four chips to share one row on a phone.
 	function presetLabel(intervalMinutes: number): string {
 		return intervalMinutes < 60
 			? m.scheduled_prompts_preset_minutes({ count: intervalMinutes })
 			: recurringCadenceLabel(intervalMinutes);
 	}
 
-	// Escape and the overlay ask to close like the buttons do, and a save in flight refuses them all.
 	function requestClose(): void {
 		if (!form.saving) onClose();
 	}

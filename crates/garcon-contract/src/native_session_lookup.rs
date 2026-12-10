@@ -1,6 +1,3 @@
-//! Native session lookup requests and responses, shared with
-//! `contract/native-session-lookup.ts`.
-
 use garcon_js::trim;
 use serde::Serialize;
 use serde_json::Value;

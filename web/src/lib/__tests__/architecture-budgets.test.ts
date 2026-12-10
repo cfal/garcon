@@ -2,16 +2,11 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
-// Guards against god files. Any production source under src/lib over MAX_LINES
-// must earn a grandfathered ceiling below. The list only shrinks: when a file
-// decomposes to MAX_LINES or fewer, its entry must be removed, and no entry may
-// grow past its recorded ceiling. New files start under the budget.
 const MAX_LINES = 1000;
 
 const GRANDFATHER: Record<string, number> = {
 };
 
-// paraglide is generated; it is not hand-written production code.
 const SKIP_DIRS = new Set(['__tests__', 'node_modules', 'paraglide']);
 
 function productionFiles(directory: string): string[] {

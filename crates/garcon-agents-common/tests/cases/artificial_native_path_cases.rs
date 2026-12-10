@@ -1,5 +1,3 @@
-//! Replays the recorded cases of artificial native paths.
-
 use garcon_agents_common::chats::artificial_native_path::{
     create_artificial_native_path, get_artificial_agent_session_id, is_artificial_native_path,
     parse_artificial_native_path,
@@ -7,7 +5,6 @@ use garcon_agents_common::chats::artificial_native_path::{
 use garcon_cases::{CaseError, replay, round_tripped, text};
 use serde_json::{Value, json};
 
-// A `string | readonly string[]` argument, as the ids it names.
 fn string_or_strings(function: &str, argument: Option<&Value>) -> Result<Vec<String>, CaseError> {
     let value = round_tripped(function, argument)?
         .ok_or_else(|| CaseError::undeliverable("expected agent ids"))?;

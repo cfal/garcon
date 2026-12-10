@@ -1,4 +1,3 @@
-// Opt-in browser comparison on an isolated synthetic fixture, not a CI timing threshold.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';

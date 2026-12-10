@@ -26,8 +26,6 @@ fn check_non_directory_ancestor(_path: &Path, _error: &io::Error) -> io::Result<
     Ok(())
 }
 
-// Windows reports ERROR_PATH_NOT_FOUND (mapped to ENOENT) both when an
-// intermediate directory is missing and when an ancestor component is a file.
 #[cfg(windows)]
 fn check_non_directory_ancestor(path: &Path, error: &io::Error) -> io::Result<()> {
     const ERROR_FILE_NOT_FOUND: i32 = 2;

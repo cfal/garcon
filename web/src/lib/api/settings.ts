@@ -1,5 +1,3 @@
-// App settings API for session naming, remote settings, and sidebar management.
-
 import { apiGet, apiPut, apiPost, apiDelete } from './client.js';
 import {
 	type RemoteSettingsSnapshot,
@@ -17,7 +15,6 @@ import type {
 
 const GENERATION_MODEL_TEST_TIMEOUT_MS = 120_000;
 
-/** Renames a chat session. */
 export async function updateSessionName(
 	chatId: string,
 	title: string,
@@ -26,7 +23,6 @@ export async function updateSessionName(
 	return apiPut<UpdateChatTitleResponse>('/api/v1/app/session-name', request);
 }
 
-/** Fetches the current remote settings snapshot. */
 export async function getRemoteSettings(): Promise<RemoteSettingsSnapshot> {
 	const payload = await apiGet<unknown>('/api/v1/app/settings');
 	const snapshot = normalizeRemoteSettingsSnapshot(payload);
@@ -41,7 +37,6 @@ export interface UpdateRemoteSettingsResponse {
 	settings: RemoteSettingsSnapshot;
 }
 
-/** Applies a partial update to remote settings and returns the canonical snapshot. */
 export async function updateRemoteSettings(
 	patch: UpdateRemoteSettingsInput,
 ): Promise<UpdateRemoteSettingsResponse> {
@@ -53,7 +48,6 @@ export async function updateRemoteSettings(
 	return { ...payload, settings: snapshot };
 }
 
-/** Tests the saved effective model for a generation target. */
 export async function testGenerationModel(
 	target: GenerationTestTarget,
 	configurationKey: string,
@@ -105,12 +99,10 @@ function normalizeTelegramSettingsMutationResponse(
 	return { ...payload, settings: snapshot };
 }
 
-/** Sends a test Telegram notification. */
 export async function sendTelegramTest(): Promise<TelegramTestResponse> {
 	return apiPost<TelegramTestResponse>('/api/v1/app/telegram/test');
 }
 
-/** Stores a Telegram bot token on the server. */
 export async function saveTelegramBotToken(
 	botToken: string,
 ): Promise<TelegramSettingsMutationResponse> {
@@ -120,20 +112,17 @@ export async function saveTelegramBotToken(
 	return normalizeTelegramSettingsMutationResponse(payload);
 }
 
-/** Tests a typed or saved Telegram bot token. */
 export async function testTelegramBotToken(botToken?: string): Promise<TelegramTokenTestResponse> {
 	return apiPost<TelegramTokenTestResponse>('/api/v1/app/telegram/token/test', {
 		botToken: botToken ?? '',
 	});
 }
 
-/** Clears the stored Telegram bot token from the server. */
 export async function clearTelegramBotToken(): Promise<TelegramSettingsMutationResponse> {
 	const payload = await apiDelete<TelegramSettingsMutationResponse>('/api/v1/app/telegram/token');
 	return normalizeTelegramSettingsMutationResponse(payload);
 }
 
-/** Creates a Telegram deep link for the intended recipient. */
 export async function beginTelegramRecipientLink(): Promise<TelegramRecipientLinkResponse> {
 	const payload = await apiPost<TelegramRecipientLinkResponse>(
 		'/api/v1/app/telegram/recipient/link',
@@ -145,7 +134,6 @@ export async function beginTelegramRecipientLink(): Promise<TelegramRecipientLin
 	return { ...payload, settings: snapshot };
 }
 
-/** Polls Telegram updates for the pending recipient deep link. */
 export async function resolveTelegramRecipientLink(): Promise<TelegramSettingsMutationResponse> {
 	const payload = await apiPost<TelegramSettingsMutationResponse>(
 		'/api/v1/app/telegram/recipient/resolve',
@@ -155,7 +143,6 @@ export async function resolveTelegramRecipientLink(): Promise<TelegramSettingsMu
 	return normalizeTelegramSettingsMutationResponse(payload);
 }
 
-/** Clears the linked Telegram recipient. */
 export async function clearTelegramRecipient(): Promise<TelegramSettingsMutationResponse> {
 	const payload = await apiDelete<TelegramSettingsMutationResponse>(
 		'/api/v1/app/telegram/recipient',

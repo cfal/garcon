@@ -1,5 +1,3 @@
-//! The execution, producer, and permission facets of the shell integration.
-
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -224,8 +222,6 @@ impl ShellExecution {
             session_id,
             handle: handle.clone(),
             started_at: self.0.timestamp()?,
-            // The admission signal cancels the invocation as it is cancelled,
-            // not when its task next yields.
             cancellation: signal
                 .as_ref()
                 .map_or_else(CancellationToken::new, CancellationToken::child_token),
@@ -238,8 +234,6 @@ impl ShellExecution {
             .borrow_mut()
             .insert(chat.clone(), invocation.clone());
         let state = self.0.clone();
-        // Settle and release run however the task ends, even unpolled; a settled task
-        // releases the chat, delivers the terminal and only then settles, as the original does.
         let settle = defer({
             let (state, invocation) = (state.clone(), invocation.clone());
             move || {
@@ -268,7 +262,6 @@ impl ShellExecution {
             invocation.settled.clone(),
         );
         tokio::task::spawn_local(async move {
-            // A panicking run fails like a thrown error.
             let terminal = match contain_future(
                 "shell_execution.run",
                 state.run(&invocation, &request, command),
@@ -290,8 +283,6 @@ impl ShellExecution {
                     None,
                 )
             });
-            // The original schedules terminal delivery through the run promise's
-            // catch and then continuations, after queued session observers.
             microtask_hop().await;
             microtask_hop().await;
             test_fault::maybe_panic("shell_execution.settle");
@@ -299,7 +290,6 @@ impl ShellExecution {
             state.emit(&invocation.binding, provider(terminal));
             settle.run_now();
         });
-        // A fresh launch reply follows the durable native input and its session notification.
         if fresh_session {
             tokio::select! {
                 () = committed.cancelled() => {},
@@ -660,8 +650,6 @@ impl State {
                 .map(|timestamp| CommandResultMessage::new(timestamp, command_id.clone(), outcome))
         };
         let combined = match outcome {
-            // If output persistence fails after the command ends, record an
-            // incomplete result without retrying any of the output rows.
             Ok(outcome) => {
                 async {
                     publish_output().await?;

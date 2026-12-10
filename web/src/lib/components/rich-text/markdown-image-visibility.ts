@@ -10,7 +10,6 @@ const observers = new Map<
 let rootsThisTurn: WeakMap<HTMLElement, HTMLElement | null> | undefined;
 
 function imageScrollRoot(target: HTMLElement): HTMLElement | null {
-	// Shares ancestor checks within a mount batch without retaining roots across style changes.
 	if (!rootsThisTurn) {
 		rootsThisTurn = new WeakMap();
 		queueMicrotask(() => {

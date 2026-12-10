@@ -1,6 +1,3 @@
-//! Shared model options and the built-in model lists of each provider, shared
-//! with `contract/models.ts`.
-
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

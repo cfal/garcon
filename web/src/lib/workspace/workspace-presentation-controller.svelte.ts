@@ -582,11 +582,6 @@ export class WorkspacePresentationController {
 		});
 	}
 
-	/**
-	 * Responsive handoffs are viewport-driven rather than user-driven and settle asynchronously, so
-	 * they must leave focus alone while a menu, popover, or dialog is on screen. Pulling focus into
-	 * the presented surface closes whichever layer the user is working in.
-	 */
 	#focusPresentedSurfaceUnlessLayered(surfaceId: string): void {
 		if (this.deps.transientLayers.hasVisibleLayer) return;
 		this.focusPresentedSurface(surfaceId);
@@ -784,7 +779,6 @@ export class WorkspacePresentationController {
 					for (const surfaceId of removedSurfaceIds) this.#frames.release(surfaceId);
 					const presentationTarget = resolveTarget?.() ?? null;
 					if (presentationTarget && presentationTo) {
-						// Focus must follow the new bindings before reactive selection observes them.
 						presentationGeneration = this.#frames.supersedePendingTransition();
 						this.#adoptPublishedPresentationTarget(next, presentationTarget, presentationTo);
 					}

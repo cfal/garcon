@@ -37,7 +37,6 @@ export class WorkspaceHostGeometryState {
 		});
 
 	layoutPublished(): void {
-		// Fullscreen and mobile change the host box on the following DOM update.
 		this.#scheduleMeasure();
 	}
 

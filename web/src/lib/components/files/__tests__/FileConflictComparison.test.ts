@@ -4,7 +4,6 @@ import { tick } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import * as m from '$lib/paraglide/messages.js';
 import { lazyRenderer } from '$lib/utils/lazy-renderer.js';
-// Snapshot assertions do not depend on cold renderer transformation timing.
 import '../FileConflictDiff.svelte';
 import FileConflictComparison from '../FileConflictComparison.svelte';
 

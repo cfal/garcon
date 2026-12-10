@@ -1,5 +1,3 @@
-//! Questions offered without an active permission prompt and their durable replies.
-
 use std::collections::HashSet;
 
 use garcon_js::{is_safe_integer, json::as_number};

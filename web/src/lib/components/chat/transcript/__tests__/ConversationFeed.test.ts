@@ -88,7 +88,6 @@ describe('ConversationFeed', () => {
 
 	let restoreResizeObserver: () => void;
 	beforeAll(() => {
-		// Bits UI retains one shared observer for the lifetime of its module.
 		restoreResizeObserver = installResizeObserverHarness();
 	});
 	afterAll(() => restoreResizeObserver());
@@ -186,7 +185,6 @@ describe('ConversationFeed', () => {
 			const modelCount = Number(sizer.dataset.chatVirtualModelCount);
 			const revision = Number(sizer.dataset.chatVirtualDataRevision);
 			let reads = 0;
-			// Excludes mounted edge rows and the announcer's independent 512-row tail.
 			for (const row of transcript.visibleRows.slice(25, -512)) {
 				const id = row.id;
 				Object.defineProperty(row, 'id', { configurable: true, get() { reads++; return id; } });

@@ -31,7 +31,6 @@ function editingManager(): MarkdownManager {
 	configureComposerMarkdown(manager);
 	return manager;
 }
-// Serializes the way the editor does after `edit` changes the parsed top-level nodes.
 function serializeAfterEdit(
 	source: string,
 	edit: (content: JSONContent[]) => JSONContent[],
@@ -253,7 +252,6 @@ describe('composer Markdown source preservation', () => {
 		expect(output).toBe(prompt.replace('| - | - |\n| max_tokens |', '| --- | --- |\n| top_p |'));
 	});
 	it('restores the exact draft when an edit is undone', () => {
-		// Undo yields nodes equal to the parsed ones that are no longer the same objects.
 		const undone = (content: JSONContent[]) => content.map((node) => structuredClone(node));
 		const deepEquals = (a: JSONContent, b: JSONContent) => JSON.stringify(a) === JSON.stringify(b);
 		expect(serializeAfterEdit(prompt, undone, deepEquals)).toBe(prompt);

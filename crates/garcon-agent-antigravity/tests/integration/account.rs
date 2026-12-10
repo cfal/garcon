@@ -199,7 +199,6 @@ async fn keeps_default_on_listing_failure_but_does_not_claim_native_discovery_su
     }).await;
 }
 
-// The descendant leaves the process group before agy exits, so the exit sweep spares it.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn model_listing_timeout_includes_child_pipe_drain() {

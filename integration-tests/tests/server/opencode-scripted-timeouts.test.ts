@@ -18,8 +18,6 @@ import {
 let environment: ScriptedOpenCodeTestEnvironment;
 const describeOnLinux = process.platform === 'linux' ? describe : describe.skip;
 
-// Short fixture-only limits exercise the five-minute native defaults without a turn deadline.
-// https://github.com/anomalyco/opencode/blob/148842ef7cb1bc34192b3fff57d0f9721ab9c801/packages/opencode/src/provider/provider.ts#L35-L125
 describeOnLinux('scripted OpenCode provider timeouts', () => {
   beforeEach(() => {
     environment = startScriptedOpenCodeTestEnvironment();

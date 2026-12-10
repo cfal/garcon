@@ -1,5 +1,3 @@
-//! Runs a Cursor single query.
-
 use std::rc::Rc;
 
 use garcon_agents_common::{

@@ -10,10 +10,7 @@ import { seedClaudeDrift, seedReplayPages, seedTranscriptViews } from './ledger-
 
 const READY_PATTERN = /Started at (http:\/\/[^\s]+)/;
 const STARTUP_TIMEOUT_MS = 60_000;
-// A fixed web build keeps static-asset recordings independent of local builds.
 const WEB_BUILD_FIXTURE = 'parity/fixtures/web-build';
-// Shell discovery and project Git commands need these; all other tools are
-// intentionally absent from the server's PATH.
 const SERVER_TOOLS = ['sh', 'bash', 'git'];
 const AGENT_CLI_TOOLS = ['codex', 'opencode', 'pi', 'amp', 'droid', 'agy', 'cursor-agent'];
 const SYSTEM_PATH = '/usr/bin:/bin';
@@ -39,10 +36,6 @@ export interface ParityCredentials {
 export interface ServerBuild {
   label: string;
   command: string[];
-  // How long to let the controller's deferred writes land before it is
-  // stopped after a scenario. The chat registry saves up to a second after
-  // its last change; waiting that long shows whether the save came without a
-  // shutdown to flush it.
   settleMs?: number;
 }
 
@@ -55,25 +48,15 @@ export interface StartedServer {
   token: string;
   credentials: ParityCredentials;
   dirs: ParityDirectories;
-  // The spawned controller process.
   pid: number;
-  // From spawn until the server announced its URL.
   startupMs: number;
   waitForModelRequest?(): Promise<void>;
   releaseModelResponse?(): void;
-  // `[value, placeholder]`: values the harness made for this start, which a
-  // recording shows under the placeholder wherever the server keeps them.
   fixture: ReadonlyArray<readonly [string, string]>;
   logs(): string;
-  // Stops the process and waits for its exit, forcing it after ten seconds
-  // when it ignores the signal. Resolves to whether it stopped on its own.
   shutdown(): Promise<boolean>;
-  // Stops the model fixture and removes the directories. The process must
-  // have stopped first.
   dispose(): Promise<void>;
   stop(): Promise<void>;
-  // Stops the server and starts it again on the same directories, with the
-  // session the first start took.
   restart(): Promise<StartedServer>;
 }
 
@@ -86,19 +69,11 @@ export interface ServerOptions {
   terminalFixture?: 'quiet-shell';
   agentCliFixture?: 'fail-start';
   modelFixture?: ModelFixture;
-  // Defaults to the fixture build; benchmarks serve a real production build.
   webBuildDir?: string;
   prepare?(dirs: ParityDirectories): Promise<void>;
   onReady?(pid: number): void;
-  // Extra environment for this server, such as a restricted PATH.
   environment?: Record<string, string>;
-  // `none` starts without a provisioned account, for registration and the
-  // setup-required states. No session token is taken, and a request that asks
-  // for one is sent without it.
   account?: 'provisioned' | 'none';
-  // `disabled` starts the server with authentication disabled, for a user
-  // behind their own authentication. Every request is accepted without a
-  // token, and the routes that register, sign in, or change credentials refuse.
   auth?: 'enabled' | 'disabled';
 }
 
@@ -108,7 +83,6 @@ export function commandBuild(command: string): ServerBuild {
   return { label: 'native', command: args, settleMs: DEFERRED_WRITE_SETTLE_MS };
 }
 
-// Credential files must not be readable by another account.
 const PRIVATE_FILE = 0o600;
 const PRIVATE_DIRECTORY = 0o700;
 const PROJECT_FILE = 0o664;
@@ -143,8 +117,6 @@ async function createToolPath(root: string): Promise<string> {
   return path;
 }
 
-// A config or workspace seed gets the modes the server uses. Project tree recordings compare the
-// seeded permissions, which must not depend on the replay host's umask.
 async function seedFiles(dirs: ParityDirectories, files: Record<string, string>): Promise<void> {
   for (const [relativePath, contents] of Object.entries(files)) {
     const [root, ...rest] = relativePath.split('/');
@@ -200,7 +172,6 @@ async function seedRemoteFixture({ root, projectDir: project }: ParityDirectorie
   await mkdir(remote);
   await runFixtureGit(remote, 'init', '--bare', '-b', 'main', '--template=', '--object-format=sha1');
   await runFixtureGit(project, 'remote', 'add', 'origin', remote);
-  // Otherwise Git 2.48+ can add an origin/HEAD decoration on fetch.
   await runFixtureGit(project, 'config', 'remote.origin.followRemoteHEAD', 'never');
   await runFixtureGit(project, 'config', 'pull.rebase', 'false');
   await runFixtureGit(project, 'push', '--set-upstream', 'origin', 'main');
@@ -288,9 +259,6 @@ async function seedModelFixture(dirs: ParityDirectories, model: FakeChatCompleti
   return turns;
 }
 
-// The secrets the fixture account was written with. The server signs its
-// sessions with one and checks passwords against the other, so each must
-// survive every rewrite of the file unless a route replaces it.
 async function fixtureSecrets(configDir: string): Promise<Array<readonly [string, string]>> {
   const stored = JSON.parse(await readFile(join(configDir, 'auth.json'), 'utf8')) as Record<string, unknown>;
   return ['passwordHash', 'jwtSecret']
@@ -311,7 +279,6 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
       await chmod(failure, 0o700);
       await Promise.all(AGENT_CLI_TOOLS.map((tool) => symlink(failure, join(path, tool))));
     }
-    // A fixed username keeps recorded responses that echo it comparable.
     const credentials = unprovisioned
       ? { username: 'parity', password: '' }
       : await prepareFixtureAuth(dirs.configDir, 'parity');
@@ -330,7 +297,6 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
       model = FakeChatCompletionsModel.start();
       heldTurns = await seedModelFixture(dirs, model, options.modelFixture);
     }
-    // The loopback model the provider points at listens on a port of its own.
     if (model) fixture.push([model.baseUrl, '{{modelOrigin}}']);
     return { path, credentials, fixture };
   })().catch(async (error: unknown) => {
@@ -354,17 +320,12 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
     await rm(dirs.root, { recursive: true, force: true });
   };
 
-  // Starts a process and waits for its URL. The first start takes a session
-  // token; a restart keeps the one it took, which must outlive the process.
   const launch = async (session: string | null): Promise<StartedServer> => {
     const spawnedAt = performance.now();
-    // A fixed umask keeps the mode of a file the server writes with default
-    // permissions the same on every machine.
     const umask = process.umask(0o022);
     const child = Bun.spawn({
       cmd: [...build.command, ...args],
       cwd: repoRoot,
-      // A fixed time zone and locale keep recordings comparable across machines.
       env: isolatedEnvironment(dirs.homeDir, {
         TZ: 'UTC',
         LANG: 'C.UTF-8',
@@ -412,8 +373,6 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
         origin: url.origin,
         baseUrl,
         port: url.port,
-        // A server without an account has no session to log into, and with
-        // authentication disabled the login route refuses: neither needs a token.
         token: session === null
           ? (unprovisioned || options.auth === 'disabled' ? '' : await fixtureAuthToken(baseUrl, credentials))
           : session,

@@ -1,6 +1,3 @@
-//! Tests that execution handles fence runs even when a provider reuses its
-//! session ID.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{

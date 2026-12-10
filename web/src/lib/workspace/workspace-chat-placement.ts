@@ -247,10 +247,6 @@ export class WorkspaceChatPlacementService {
 		return destination.windowId;
 	}
 
-	// Anchors on the source chat's window rather than focus, so a fork started from a sidebar
-	// menu or a background window still lands next to the chat it branched from. An unplaced
-	// source anchors on the last focused window. When the preferred split does not fit, the fork
-	// replaces the anchor's chat, as it always does in the single mobile presentation.
 	async openFork(
 		chatId: string,
 		sourceChatId: string,
@@ -286,7 +282,6 @@ export class WorkspaceChatPlacementService {
 			}
 			const replacement = this.#setWindowChatPlan(anchorWindowId, chatId);
 			if (!replacement.destination) return replacement;
-			// Activation leaves another window's fullscreen, which would otherwise hide the fork.
 			return {
 				...replacement,
 				mutations: [...replacement.mutations, ...this.#activate(replacement.destination)],
@@ -421,9 +416,6 @@ export class WorkspaceChatPlacementService {
 		};
 	}
 
-	// Splitting right halves the source beside it, or adds an equal-width column to its row when
-	// the source is too narrow to halve; splitting below halves it downward. Auto tries both in
-	// that order. Null means the fork replaces the source.
 	#forkWindowMutations(
 		latest: WorkspaceLayoutSnapshot,
 		placement: ForkOpenPlacementPreference,
@@ -450,7 +442,6 @@ export class WorkspaceChatPlacementService {
 	): WorkspaceLayoutMutation[] | null {
 		const opened = reduceWorkspaceLayout(latest, [opening]).desktopRoot;
 		const balanced = balanceWindowRow(opened, opening.newWindowId);
-		// With only the source and its fork, the row is the halving that admission just refused.
 		if (!balanced || balanced.columnCount < 3) return null;
 		if (!this.deps.windowsFitHost(balanced.root, balanced.windowIds)) return null;
 		const openedRatios = new Map(

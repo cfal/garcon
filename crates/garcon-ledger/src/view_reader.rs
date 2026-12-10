@@ -38,8 +38,6 @@ use shutdown::ReadShutdown;
 
 const MAX_STORED_SNAPSHOTS: usize = 4;
 
-/// Creates a current view only for the captured incarnation and repairs its session cache.
-/// The caller must not hold a writer pin during adoption.
 pub trait TranscriptViewAdoption {
     fn ensure<'a>(
         &'a self,
@@ -372,7 +370,6 @@ impl TranscriptViewReader {
         let result = async {
             let key = self.capture_chat_key(chat_id)?;
             let view = self.adoption.ensure(&key, Some(signal)).await;
-            // An existing view is ready in Rust; Bun still awaits it before capturing rows.
             microtask_hop().await;
             let view = view?;
             signal.check()?;
@@ -414,7 +411,6 @@ impl TranscriptViewReader {
         result.map_err(translate_read_fence)
     }
 
-    /// Resolves the source on an installed ledger already pinned by the caller.
     pub fn resolve_ticket_source(
         &self,
         source: &TicketSource,

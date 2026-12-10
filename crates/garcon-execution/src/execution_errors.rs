@@ -1,5 +1,3 @@
-//! Execution error constructors.
-
 use std::error::Error;
 
 use garcon_base::domain_error::{DomainError, as_domain_error};
@@ -37,8 +35,6 @@ pub(crate) fn execution_domain_error<'a>(
         })
 }
 
-/// Whether a preamble admission error leaves the input recoverable. Callers share
-/// this predicate rather than defining another.
 pub fn is_recoverable_preamble_admission_error(error: &(dyn Error + 'static)) -> bool {
     execution_domain_error(error).is_some_and(|error| {
         matches!(

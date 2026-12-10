@@ -1,9 +1,3 @@
-//! The JSON-RPC transport to an ACP agent's child process.
-//!
-//! The child process sits behind [`AcpProcess`], whose stdin reports a write as
-//! the bytes it took at once, or a future for the rest. The transport preserves
-//! the order of sends, replies, output held during a confirmed send, and exit.
-
 mod pipe;
 
 use std::cell::{OnceCell, RefCell};
@@ -50,38 +44,24 @@ const STDOUT_EXIT_DRAIN_LIMIT: Duration = Duration::from_millis(100);
 
 pub use crate::lifecycle::process_control::TerminationSignal as AcpSignal;
 
-/// What the child's stdin reported for a write or a flush, as Bun's `FileSink`
-/// reports it.
 pub enum StdinReport {
-    /// The sink took the bytes at once: their count, or nothing.
     Accepted(Option<usize>),
-    /// The input closed with the process, and the sink reports success
-    /// without a count.
     Closed,
-    /// The sink took the bytes and reports when it wrote them.
     Pending(LocalBoxFuture<'static, io::Result<Option<usize>>>),
 }
 
-/// The stdin of an ACP process.
 pub trait AcpStdin {
-    /// `stdin.write(data)`.
     fn write(&mut self, data: &[u8]) -> io::Result<StdinReport>;
-    /// `stdin.flush()`; a flush that throws does so here.
     fn flush(&mut self) -> io::Result<StdinReport>;
 }
 
 pub type AcpStdinHandle = Rc<RefCell<dyn AcpStdin>>;
 
-/// `exited`: the process's exit code, 128 plus the signal for a signal exit.
 pub type ExitedFuture = LocalBoxFuture<'static, ExecutorResult<i32>>;
 
-/// A child process speaking ACP on its standard streams.
 pub trait AcpProcess {
-    /// The pipe to the process's stdin, for as long as it has one.
     fn stdin(&self) -> Option<AcpStdinHandle>;
-    /// Takes the process's stdout, once.
     fn take_stdout(&mut self) -> Option<Box<dyn AsyncRead + Unpin>>;
-    /// Takes the process's stderr, once.
     fn take_stderr(&mut self) -> Option<Box<dyn AsyncRead + Unpin>>;
     fn exited(&self) -> ExitedFuture;
     fn kill(&mut self, signal: AcpSignal);
@@ -99,9 +79,6 @@ struct TransportProcess {
 
 impl TransportProcess {
     fn new(process: Box<dyn AcpProcess>) -> Rc<Self> {
-        // The exit is contained before it is shared, so a panic while it is
-        // observed reaches every waiter as a failed wait instead of poisoning
-        // the exit for all of them.
         let exited = process.exited();
         let exit = contain_future(EXIT_SITE, async move {
             test_fault::maybe_panic(EXIT_OBSERVE_SITE);
@@ -196,8 +173,6 @@ impl AcpCommand {
 
 impl Drop for AcpCommand {
     fn drop(&mut self) {
-        // Only an observed exit spares the child; a failed observation did
-        // not confirm one.
         if let Some(child) = &self.child
             && !matches!(self.process.exit.peek(), Some(Ok(_)))
         {
@@ -206,30 +181,24 @@ impl Drop for AcpCommand {
     }
 }
 
-/// How to start the agent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AcpSpawnSpec {
     pub command: String,
     pub args: Vec<String>,
     pub cwd: String,
-    /// The process's whole environment; `None` leaves a variable out.
     pub env: BTreeMap<String, Option<String>>,
 }
 
 pub type AcpSpawn = Rc<dyn Fn(&AcpSpawnSpec) -> ExecutorResult<Box<dyn AcpProcess>>>;
 
-/// The answer to a request: its result, or the error it failed with.
 #[derive(Clone, Copy)]
 pub enum AcpReply<'a> {
     Result(&'a Value),
     Error(&'a (dyn Error + 'static)),
 }
 
-/// Runs once the request's frame is written.
 pub type SentCallback = Rc<dyn Fn() -> ExecutorResult<()>>;
 
-/// Runs at the wire boundary, before later frames in the same read can change
-/// session state.
 pub type ReplyCallback = Rc<dyn Fn(AcpReply<'_>) -> ExecutorResult<()>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -243,7 +212,6 @@ pub struct AcpRequestOptions {
     pub on_sent: Option<SentCallback>,
     pub on_reply: Option<ReplyCallback>,
     pub output_during_write: Option<AcpOutputDuringWrite>,
-    /// Overrides the transport default for one request; 0 disables it.
     pub timeout_ms: Option<f64>,
 }
 
@@ -253,11 +221,8 @@ pub struct AcpTransportOptions {
     pub request_timeout_ms: Option<f64>,
 }
 
-/// A listener to the process's messages.
 type AcpRpcListener = dyn Fn(&AcpJsonRpcMessage) -> ExecutorResult<()>;
-/// A listener to the process's stderr and to the transport's own diagnostics.
 type AcpStderrListener = dyn Fn(&str);
-/// A listener to the process's exit.
 type AcpExitListener = dyn Fn(i32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,7 +236,6 @@ struct HeldOutput {
     value: Option<Vec<u8>>,
 }
 
-/// The answer to a request, once it settles.
 type Settled = Result<Value, Rc<dyn Error>>;
 
 struct PendingRequest {
@@ -303,7 +267,6 @@ struct Listeners {
 }
 
 struct TransportInner {
-    /// The transport's own handle, for the tasks it starts.
     me: OnceCell<Weak<TransportInner>>,
     spawn: Option<AcpSpawn>,
     request_timeout_ms: f64,
@@ -313,11 +276,9 @@ struct TransportInner {
     listeners: Listeners,
     stdout_lines: RefCell<LineBuffer>,
     stderr_lines: RefCell<LineBuffer>,
-    /// Wakes the exit drain each time the transport disconnects.
     disconnected: Notify,
 }
 
-/// A JSON-RPC connection to one agent process over its standard streams.
 pub struct AcpTransport(Rc<TransportInner>);
 
 impl AcpTransport {
@@ -353,7 +314,6 @@ impl AcpTransport {
             stderr_lines: RefCell::new(LineBuffer::new()),
             disconnected: Notify::new(),
         });
-        // INFALLIBLE: the handle is set once, before anyone else holds the transport.
         assert!(inner.me.set(Rc::downgrade(&inner)).is_ok());
         Self(inner)
     }
@@ -367,8 +327,6 @@ impl AcpTransport {
         self.0.state.borrow().process.is_some()
     }
 
-    /// Starts the process and its readers; a connected transport ignores a
-    /// second call.
     pub async fn connect(&self, spec: &AcpSpawnSpec) -> ExecutorResult<()> {
         if let Some(shutdown) = self.0.shutdown.get() {
             shutdown.assert_open()?;
@@ -408,9 +366,6 @@ impl AcpTransport {
         Ok(())
     }
 
-    /// Sends a request and returns the answer of its reply. The frame is
-    /// written when this is called; `timeoutMs` overrides the transport default
-    /// for one request, and 0 disables it.
     pub fn request(
         &self,
         method: &str,
@@ -447,7 +402,6 @@ impl AcpTransport {
                 let Some(transport) = transport.upgrade() else {
                     return Ok(());
                 };
-                // A request that timed out before its flush is no longer sent.
                 if transport.has_pending(&id) {
                     on_sent()?;
                 }
@@ -484,7 +438,6 @@ impl AcpTransport {
             match settled.await {
                 Ok(Ok(result)) => Ok(result),
                 Ok(Err(error)) => Err(boxed(&error)),
-                // The transport is gone with the request unanswered.
                 Err(_) => Err(plain_error("ACP transport closed")),
             }
         }
@@ -539,8 +492,6 @@ impl AcpTransport {
         )
     }
 
-    /// Closes the transport with `ACP transport closed` and terminates the
-    /// process.
     pub fn close(&self) {
         self.0
             .close_with_error(shared_error("ACP transport closed"), AcpSignal::Sigterm);
@@ -557,13 +508,9 @@ impl AcpTransport {
         self.0.listeners.stderr.subscribe(Rc::new(callback))
     }
 
-    /// A listener attached after the process exited still hears of it, so a
-    /// watcher added after the last awaited reply cannot miss a death.
     pub fn on_exit(&self, callback: impl Fn(i32) + 'static) -> Subscription {
         let exit_code = self.0.state.borrow().exit_code;
         if let Some(exit_code) = exit_code {
-            // The task is the original's microtask: it runs from the local
-            // queue without a turn of the I/O driver ahead of it.
             let delivery = spawn_local(async move {
                 deliver_exit(&callback, exit_code);
             });
@@ -573,7 +520,6 @@ impl AcpTransport {
     }
 }
 
-/// `JSON.stringify(payload)` followed by the frame's newline.
 fn frame(message: Vec<(&str, Value)>) -> Vec<u8> {
     let payload = object(message);
     let mut frame = stringify(&payload).into_bytes();
@@ -598,11 +544,9 @@ fn id_value(id: &AcpJsonRpcId) -> Value {
 }
 
 impl TransportInner {
-    /// The transport's own weak handle, for a task that outlives a call.
     fn weak(&self) -> Weak<Self> {
         match self.me.get() {
             Some(me) => Weak::clone(me),
-            // INFALLIBLE: the constructor sets the handle before any task can start.
             None => unreachable!("the transport's own handle is set at construction"),
         }
     }
@@ -611,7 +555,6 @@ impl TransportInner {
         self.state.borrow().generation
     }
 
-    /// Whether `generation` names the process the transport is connected to.
     fn is_process(&self, generation: u64) -> bool {
         let state = self.state.borrow();
         state.generation == generation && state.process.is_some()
@@ -646,7 +589,6 @@ impl TransportInner {
         let reply = match on_reply {
             None => reply,
             Some(on_reply) => {
-                // A reply callback that throws settles the request with its error.
                 let delivered = contain_sync("acp.transport.on_reply", || match &reply {
                     Ok(result) => on_reply(AcpReply::Result(result)),
                     Err(error) => on_reply(AcpReply::Error(error.as_ref())),
@@ -723,8 +665,6 @@ impl TransportInner {
         }
     }
 
-    /// `onFailure`: ends the process `generation` names, unless the transport
-    /// moved on from it.
     fn fail(&self, generation: u64, error: Rc<dyn Error>) {
         if self.is_process(generation) {
             self.close_with_error(error, AcpSignal::Sigkill);
@@ -739,8 +679,6 @@ impl TransportInner {
         }
     }
 
-    /// `#write`: writes one frame, and confirms a send only once the pipe
-    /// took it. A confirmed send holds what the process writes until then.
     fn write(
         &self,
         frame: Vec<u8>,
@@ -873,8 +811,6 @@ const STDIN_UNAVAILABLE: &str = "ACP transport stdin is unavailable";
 const TRANSPORT_FAILED: &str = "ACP transport failed";
 const REPLY_FAILED: &str = "ACP reply handler failed";
 
-/// Tells one exit listener; a listener that panics does not keep the exit from
-/// the others.
 fn deliver_exit(listener: &dyn Fn(i32), exit_code: i32) {
     if let Err(report) = contain_sync("acp.transport.on_exit", || listener(exit_code)) {
         report.log_with(
@@ -885,10 +821,6 @@ fn deliver_exit(listener: &dyn Fn(i32), exit_code: i32) {
     }
 }
 
-/// Closes a reader's process generation when the reader is dropped before it
-/// settled: by an unwind, by an outer boundary after a panic, or with its
-/// LocalSet. The exit watcher disarms it before aborting a reader whose
-/// generation it reports itself.
 type ReadFailure = ScopeGuard<Box<dyn FnOnce()>>;
 
 fn close_generation(transport: &Weak<TransportInner>, generation: u64, error: Rc<dyn Error>) {
@@ -899,8 +831,6 @@ fn close_generation(transport: &Weak<TransportInner>, generation: u64, error: Rc
     }
 }
 
-/// A running reader, which the exit watcher can stop without closing its
-/// generation.
 struct ReadTask {
     task: JoinHandle<()>,
     failure: Weak<ReadFailure>,
@@ -916,8 +846,6 @@ impl ReadTask {
 }
 
 impl TransportInner {
-    /// `consume`: decodes what a read returned, delivers the lines it
-    /// completes, and ends the transport when stdout ends.
     fn consume(
         &self,
         stream: Stream,
@@ -949,8 +877,6 @@ impl TransportInner {
     }
 
     fn handle_stdout_line(&self, line: &str) -> ExecutorResult<()> {
-        // The suffix is this port's parse error text; the original prints
-        // JavaScriptCore's.
         let message = match Opaque::parse(line) {
             Ok(json) => AcpJsonRpcMessage::new(json),
             Err(error) => {
@@ -1044,15 +970,12 @@ impl TransportInner {
         }
     }
 
-    /// Drains stdout before rejecting unanswered requests or reporting exit.
     fn spawn_watch_exit(&self, exited: ExitedFuture, generation: u64, stdout: Option<ReadTask>) {
         let transport = self.weak();
         spawn_local(async move {
             let exit_code = match exited.await {
                 Ok(exit_code) => exit_code,
                 Err(error) => {
-                    // The original's `exited` never rejects; a wait that
-                    // fails ends the pipe here.
                     if let Some(inner) = transport.upgrade()
                         && inner.is_process(generation)
                     {
@@ -1061,10 +984,6 @@ impl TransportInner {
                     return;
                 }
             };
-            // Tokio may deliver child exit before waking the reader for
-            // buffered bytes and EOF. A descendant can keep stdout open. The
-            // drain ends at EOF, at its limit, or as soon as the transport
-            // closes, so nothing a descendant writes after that is consumed.
             if let Some(mut stdout) = stdout {
                 let cap =
                     tokio::time::sleep_until(tokio::time::Instant::now() + STDOUT_EXIT_DRAIN_LIMIT);
@@ -1135,7 +1054,6 @@ impl AcpLineTooLarge {
     }
 }
 
-// Held output cannot be decoded yet, but must still be checked on arrival.
 fn count_held_line_bytes(
     bytes: &[u8],
     line_bytes: &mut usize,
@@ -1152,9 +1070,6 @@ fn count_held_line_bytes(
     Ok(())
 }
 
-/// Reads a pipe to its end, one chunk at a time, and hands each chunk to
-/// `consume`; output that arrives during a confirmed send is held for the
-/// send to publish in order.
 async fn read_lines(
     transport: &Weak<TransportInner>,
     stream: Stream,
@@ -1203,8 +1118,6 @@ async fn read_lines(
     }
 }
 
-/// What `writeFrame` returned: a sink that needs no confirming, or the flush
-/// that confirms the send.
 enum FrameFlush {
     Settled,
     Pending(LocalBoxFuture<'static, Result<(), Rc<dyn Error>>>),
@@ -1225,9 +1138,6 @@ fn io_shared<T>(result: io::Result<T>) -> Result<T, Rc<dyn Error>> {
     })
 }
 
-/// `writeFrame`: writes one frame and, when the send is confirmed, flushes
-/// it. A write that took fewer bytes than the frame, or that found the input
-/// closed, is incomplete.
 fn write_frame(
     stdin: &AcpStdinHandle,
     frame: &[u8],
@@ -1246,7 +1156,6 @@ fn write_frame(
     }
     match written {
         StdinReport::Accepted(bytes) => flush(stdin, bytes, false, frame.len()),
-        // The sink's `true` is neither the count nor `undefined`.
         StdinReport::Closed => flush(stdin, None, true, frame.len()),
         StdinReport::Pending(written) => {
             let stdin = Rc::clone(stdin);
@@ -1281,7 +1190,6 @@ fn flush(
     })
 }
 
-/// One pipe's bounded pending line. UTF-8 decoding waits for LF or EOF.
 struct LineBuffer {
     pending: Vec<u8>,
 }
@@ -1293,8 +1201,6 @@ impl LineBuffer {
         }
     }
 
-    /// Appends what a read returned and records the lines it completes;
-    /// `None` ends the stream, which completes an unterminated last line.
     fn receive(
         &mut self,
         value: Option<&[u8]>,

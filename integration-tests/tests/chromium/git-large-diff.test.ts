@@ -66,7 +66,6 @@ test('retains a large highlighted threaded review through inbox refresh, failure
     await thread.click();
     await browserExpect(thread).toHaveAttribute('aria-expanded', 'false');
     await settleRender();
-    // Holds real DOM nodes and a native selection, not just matching replacement text.
     const row = await panel.locator('[data-git-diff-review-row]').first().elementHandle();
     if (!row) throw new Error('Missing deep review row');
     const selected = await row.evaluate(element => {
@@ -127,7 +126,6 @@ test('retains a large highlighted threaded review through inbox refresh, failure
 
       phase('failed refresh and explicit retry');
       failing = true;
-      // DOM clicks avoid replacing the native selection through pointer focus.
       await refresh.evaluate(element => (element as HTMLButtonElement).click());
       await browserExpect(panel.locator('[data-pr-detail]').getByText('Synthetic refresh failure', { exact: true })).toBeVisible();
       await assertRetained();

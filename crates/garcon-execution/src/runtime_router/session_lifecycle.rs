@@ -1,5 +1,3 @@
-//! Process-local ownership of the router's leases, native handles, and launch state.
-
 use std::{cell::RefCell, rc::Rc};
 
 use garcon_base::{
@@ -86,7 +84,6 @@ impl RuntimeSessions {
         }
         let entry = self.chats.get_chat(chat_id);
         require_chat_execution_config(chat_id, entry.as_ref().map(|entry| &entry.execution))?;
-        // INFALLIBLE: a required configuration was found on this chat entry.
         let entry = entry.expect("valid configuration belongs to a chat");
         let lease = self.ledger.open_producer(chat_id, &entry.agent_id)?;
         self.producers.borrow_mut().insert(
@@ -317,7 +314,6 @@ impl RuntimeSessions {
                 ));
             }
         }
-        // A lease close clears its active run, so the terminal commit must come first.
         for (chat_id, lease) in leases {
             if let Err(error) = lease.close() {
                 self.logger.warn(&format!(

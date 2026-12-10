@@ -1,5 +1,3 @@
-//! The client of the Pi RPC process: commands, responses, and errors.
-
 #[cfg(test)]
 mod tests;
 
@@ -294,7 +292,6 @@ impl State {
         }
     }
 
-    /// Reports a malformed line without letting its handler unwind the reader.
     fn malformed(&self, line: &str) {
         if let Err(report) = contain_sync("pi_rpc_client.on_malformed", || {
             test_fault::maybe_panic("pi_rpc_client.on_malformed");
@@ -343,11 +340,9 @@ impl State {
                     .map(Opaque::from_value),
             };
             let outcome = if response.success {
-                // Observes acceptance before delivering later events in the same stdout read.
                 request
                     .observe
                     .map_or(Ok(()), |observe| {
-                        // A panicking observer rejects its request as a throwing one does.
                         contain_sync("pi_rpc_client.observe", || {
                             test_fault::maybe_panic("pi_rpc_client.observe");
                             observe(&response)
@@ -424,7 +419,6 @@ async fn write_lines(
             let id = line.id;
             let command = request.command.clone();
             let state = state.clone();
-            // The original arms the timer as the write settles, not when the callback first runs.
             let timer = tokio::time::sleep(Duration::from_millis(timeout_ms));
             request.timer = Some(
                 tokio::task::spawn_local(async move {

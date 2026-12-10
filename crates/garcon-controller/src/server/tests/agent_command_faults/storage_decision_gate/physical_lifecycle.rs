@@ -209,7 +209,6 @@ pub(super) async fn fail_delete_at_trash_rename(gate: &Gate<'_>, id: &str) {
     let mut hold = gate.store.hold_next_trash_rename_for_test(id).unwrap();
     let driver = tokio::spawn(on_driver(async move {
         wait_for_io_entry(&mut hold).await;
-        // Removing the destination parent makes the actual rename fail on both platforms.
         tokio::fs::remove_dir(trash).await.unwrap();
         hold.release();
     }));
@@ -306,7 +305,6 @@ async fn startup_retires_the_bootstrapped_key_for_a_prepared_delete() {
             fail_delete_at_trash_rename(&gate, CHAT).await;
             controller.shutdown().await.unwrap();
 
-            // Reconstruct the crash point after journal preparation but before registry removal.
             tokio::fs::write(registry, before_removal).await.unwrap();
             let controller = start_managed_controller(root.path(), 10).await;
             assert!(controller.chats().registry().get_chat(CHAT).is_none());
@@ -743,8 +741,6 @@ pub(super) async fn startup_unwind_evidence() -> ShutdownEvidence {
         .unwrap();
     drop(store);
 
-    // The ownership journal opens after bootstrap installs the registered writer,
-    // but before a StartedChatSurface exists to retain it.
     tokio::fs::write(workspace.join("agent-ownership-journal.json"), b"{broken")
         .await
         .unwrap();
@@ -989,7 +985,6 @@ pub(super) async fn terminal_close_failure_evidence() -> ShutdownEvidence {
     assert_eq!(exit.code(), Some(1));
     let retired = Instant::now();
 
-    // The lock directory survives exit. Takeover uses the shipping stale-holder rule.
     let db = workspace
         .join("transcript-ledgers")
         .join(CHAT)
@@ -1143,7 +1138,6 @@ async fn cancelled_startup_holds_the_workspace_lease_through_orphan_rename() {
 fn assert_sqlite_handle_released(db: &Path) {
     use std::os::windows::fs::OpenOptionsExt;
 
-    // The file still exists at the rename barrier, but no reader or writer may own it.
     drop(
         std::fs::OpenOptions::new()
             .read(true)

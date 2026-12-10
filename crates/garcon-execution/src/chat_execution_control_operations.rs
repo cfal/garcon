@@ -1,5 +1,3 @@
-//! Applies queue transitions under the controller's shared per-chat lock.
-
 use std::{collections::HashSet, error::Error, future::Future, rc::Rc};
 
 use garcon_base::{
@@ -162,7 +160,6 @@ impl ChatExecutionControlOperations {
 
     async fn load(&self, chat_id: &str) -> Control {
         let current = self.repository.load(chat_id);
-        // The original awaits its synchronous load while still holding the lock.
         microtask_hop().await;
         current
     }
@@ -220,7 +217,6 @@ impl ChatExecutionControlOperations {
         current: &Control,
         transition: ControlTransition<T>,
     ) -> ExecutionOperationResult<Committed<T>> {
-        // A committed entry must be announced before the operation can be dropped.
         match transition.outcome {
             TransitionOutcome::Rejected { rejection } => Err(erase_transition_error(
                 transition_error(&rejection, current),
@@ -661,7 +657,6 @@ impl ChatExecutionControlOperations {
             let control = self
                 .commit_transition(chat_id, &current, transition)?
                 .control;
-            // INFALLIBLE: a successful reservation keeps the entry and the repository saves its copy.
             let entry = control
                 .entries
                 .iter()

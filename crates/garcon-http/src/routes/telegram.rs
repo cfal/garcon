@@ -1,5 +1,3 @@
-//! Telegram token, recipient, and test routes.
-
 use std::{future::Future, rc::Rc};
 
 use async_trait::async_trait;
@@ -36,8 +34,6 @@ use crate::{
 
 const TELEGRAM_LINK_POLL_SECONDS: f64 = 20.0;
 
-/// The Telegram notifier as these routes use it. The notifier belongs to the
-/// controller, which depends on this crate.
 #[async_trait(?Send)]
 pub trait TelegramDelivery {
     fn is_configured(&self) -> bool;
@@ -58,9 +54,7 @@ pub struct TelegramRouteServices {
     pub telegram: Rc<TelegramSettingsStore>,
     pub settings: Rc<SettingsStore>,
     pub remote_settings: Rc<dyn RemoteSettingsSource>,
-    /// Telegram requests that shutdown may cancel before they admit persistence.
     pub requests: TrackedTasks,
-    /// Persistence a request has admitted. Shutdown drains it, never cancels it.
     pub writes: TaskTracker,
 }
 
@@ -158,7 +152,6 @@ async fn dispatch(
         action,
         Action::DeleteToken | Action::Link | Action::DeleteRecipient
     ) {
-        // Nothing to read from Telegram: the whole handler is an admitted write.
         spawn_started(writes.track_future(own_detached_route("http.telegram.write", run))).await?
     } else {
         requests
@@ -446,7 +439,6 @@ async fn delete_recipient(services: &TelegramRouteServices) -> ExecutorResult<Ro
     saved(services).await
 }
 
-// The reply to a mutation that leaves no pending link.
 async fn saved(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse> {
     let snapshot = services.remote_settings.remote_settings_snapshot().await?;
     Ok(json_response(
@@ -460,8 +452,6 @@ async fn saved(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse
     )?)
 }
 
-// Admits persistence once Telegram has answered. The write outlives the request
-// that awaits it: shutdown drains it, and cancelling the request spares it.
 async fn persist<F, Fut>(services: &TelegramRouteServices, write: F) -> RouteResult
 where
     F: FnOnce(TelegramRouteServices) -> Fut,
@@ -475,7 +465,6 @@ fn as_json_body(value: &Value) -> Map<String, Value> {
     value.as_object().cloned().unwrap_or_default()
 }
 
-// The test route answers a notifier failure with the status its message asks for.
 fn reply_to_test(result: ExecutorResult<RouteResponse>) -> RouteResult {
     match result {
         Ok(response) => Ok(response),
@@ -499,11 +488,9 @@ fn reply_to_test(result: ExecutorResult<RouteResponse>) -> RouteResult {
     }
 }
 
-// `jsonErrorFromCorruptStateFile(error) ?? jsonErrorFromUnknown(error, 400)`.
 fn reply_or_corrupt(result: ExecutorResult<RouteResponse>) -> RouteResult {
     match result {
         Ok(response) => Ok(response),
-        // A panic in the persisting write was already logged as an unhandled route error.
         Err(error) if error.is::<LoggedRouteFailure>() => unknown_error_response(error.as_ref()),
         Err(error) => {
             let corrupt = error.is::<CorruptStateFileError>()

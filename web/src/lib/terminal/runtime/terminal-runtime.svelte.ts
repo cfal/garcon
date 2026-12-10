@@ -231,7 +231,6 @@ export class TerminalRuntime {
 		});
 	}
 
-	// Resolves null when a font change or disposal supersedes the wait.
 	#waitForFont(preference: FontPreference): Promise<string | null> {
 		return new Promise<string | null>((resolve) => {
 			this.#fontWaiters.add(resolve);

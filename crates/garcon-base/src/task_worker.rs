@@ -1,11 +1,3 @@
-//! The stateless TaskWorker supervisor. Owned inputs and outputs move through
-//! typed channels.
-//!
-//! A thread cannot be terminated from outside. Cancellation retires the result
-//! and signals the handler immediately. Handlers must check the token during
-//! long operations. The successor waits for the former handler's slot, even if
-//! it ignores cancellation, so retired threads cannot pile up.
-
 use std::{
     cell::RefCell,
     error::Error,
@@ -30,7 +22,6 @@ use crate::{
 
 const MAX_QUEUED_TASKS: usize = 8;
 
-/// A task error crosses the thread boundary as its original message and code.
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub struct TaskFailure {
@@ -81,7 +72,6 @@ fn join_thread(join: &Mutex<Option<thread::JoinHandle<()>>>) {
     }
 }
 
-/// Runs one task at a time on a lazily started, reusable thread.
 pub struct TaskWorker<T, I, O> {
     thread_name: String,
     label: String,
@@ -174,7 +164,6 @@ impl<T: Send + 'static, I: Send + 'static, O: Send + 'static> TaskWorker<T, I, O
         let (reply, result) = oneshot::channel();
         let mut result = RetireReply(result);
         let token = self.closed.child_token();
-        // INFALLIBLE: this run owns the payload and only dispatch takes it.
         let (task, items) = payload.0.take().expect("pending payload is consumed once");
         let job = Job {
             task,
@@ -204,13 +193,11 @@ impl<T: Send + 'static, I: Send + 'static, O: Send + 'static> TaskWorker<T, I, O
         }
     }
 
-    /// Rejects active and queued waiters and signals the thread to stop.
     pub fn close(&self) {
         self.closed.cancel();
         self.thread.borrow_mut().take();
     }
 
-    /// Seals admission and waits for the last thread to physically exit.
     pub async fn close_and_join(&self) {
         self.close();
         self.join_retired().await;
@@ -237,8 +224,6 @@ impl<T: Send + 'static, I: Send + 'static, O: Send + 'static> TaskWorker<T, I, O
 
     fn admit(&self, signal: Option<&CancellationToken>) -> TaskWorkerResult<Rc<AdmissionSlot>> {
         let mut waiting = self.waiting.borrow_mut();
-        // Abort listeners remove queued jobs synchronously in Bun. Reclaim
-        // their capacity even if the canceled future has not been polled yet.
         waiting.retain(WaitingAdmission::retain_slot);
         let permit = self.admitted.clone().try_acquire_owned().map_err(|_| {
             DomainError::new(
@@ -287,9 +272,6 @@ impl<T, I, O> Drop for TaskWorker<T, I, O> {
         self.closed.cancel();
         self.thread.get_mut().take();
         if let Some(join) = self.join.get_mut().take() {
-            // A handler may ignore cancellation. Its thread holds no workspace
-            // handle, so the loop leaves the join to the blocking pool;
-            // `close_and_join` remains the orderly path.
             match tokio::runtime::Handle::try_current() {
                 Ok(runtime) => drop(runtime.spawn_blocking(move || join_thread(&join))),
                 Err(_) => join_thread(&join),
@@ -331,8 +313,6 @@ struct RetireReply<O: Send + 'static>(oneshot::Receiver<Completion<O>>);
 
 impl<O: Send + 'static> Drop for RetireReply<O> {
     fn drop(&mut self) {
-        // A reply racing with cancellation can already own a whole transcript.
-        // Closing first means any later send fails and drops it on the worker.
         self.0.close();
         if let Ok(reply) = self.0.try_recv() {
             drop_off_core(reply.result);
@@ -404,7 +384,6 @@ fn spawn_worker<T: Send + 'static, I: Send + 'static, O: Send + 'static>(
                 report.log(&panic_logger("task-worker"), "Worker job panicked");
                 report.message
             });
-            // The controller retains the permits until it processes the outcome.
             let retire = result.is_err() || token.is_cancelled();
             let sent = reply
                 .send(Completion {

@@ -1,5 +1,3 @@
-//! Git command contracts.
-
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 

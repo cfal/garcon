@@ -318,7 +318,6 @@ impl ClaudeCli {
                     response: None,
                 },
             );
-            // INFALLIBLE: Only a structured question decision can fail; no response was supplied.
             let response = response.expect("unstructured approval cannot inspect question answers");
             self.try_send_permission_response(
                 session,

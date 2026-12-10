@@ -2,8 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
-// The interrupted prompt was never answered, so the resend fold carries it into the successor's
-// prompt rather than losing it. One request, both inputs.
 const FOLDED_PROMPT = 'ui-interrupt-a\n\nui-interrupt-b';
 
 describe('Lightpanda interrupt and send', () => {

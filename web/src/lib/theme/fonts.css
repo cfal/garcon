@@ -47,7 +47,6 @@ body {
 	font-size: calc(1rem * var(--text-scale));
 }
 
-/* Absolute-size labels retain their hierarchy without scaling rem-based spacing. */
 [class~='text-[9px]'] {
 	font-size: calc(9px * var(--text-scale, 1));
 }

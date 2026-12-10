@@ -362,7 +362,6 @@ describe('catalog helpers', () => {
 			}),
 		).toEqual([]);
 
-		// Same-source server update plus an ambiguous preamble refreshes both catalogs.
 		expect(
 			staleSelectionRefreshSources(
 				selected,

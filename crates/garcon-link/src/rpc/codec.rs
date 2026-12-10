@@ -191,8 +191,6 @@ pub(super) fn decode_failure(value: &Value) -> Result<SessionError, SessionError
 }
 
 pub fn own_rpc_error(error: SessionError) -> Box<dyn Error> {
-    // The public services expose owned errors. Preserve the classes consumers
-    // inspect rather than replacing transport failures with their display text.
     if let Some(error) = error.downcast_ref::<ExecutorSessionLostError>() {
         return error.clone().into();
     }
@@ -209,7 +207,6 @@ pub fn own_rpc_error(error: SessionError) -> Box<dyn Error> {
         return error.clone().into();
     }
     if let Some(error) = as_domain_error(error.as_ref()) {
-        // The link's domain errors carry no cause; RPC does not transmit one.
         return DomainError {
             kind: error.kind.clone(),
             ..DomainError::new(

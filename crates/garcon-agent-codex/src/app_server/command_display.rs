@@ -12,7 +12,6 @@ pub fn normalize_codex_command_display(command: &str) -> Cow<'_, str> {
 }
 
 fn unwrap_codex_shell_command(mut argv: Vec<String>) -> Option<String> {
-    // Mirrors Codex's wrapper argv: https://github.com/openai/codex/blob/ccf9be8cc458bd6b8336fe84d68d8893f2691a5e/codex-rs/core/src/shell.rs#L24-L50
     let shell = argv.first()?.rsplit(['/', '\\']).next()?.to_lowercase();
     let shell = shell.strip_suffix(".exe").unwrap_or(&shell);
     let unwrap = match argv.as_slice() {
@@ -72,7 +71,6 @@ fn shell_words(command: &str) -> Option<Vec<String>> {
     let chars: Vec<_> = command.chars().collect();
     let mut words = Vec::new();
     let mut i = 0;
-    // shell-quote finds adjacent quote/bareword chunks before scanning each word.
     while let Some(&ch) = chars.get(i) {
         if is_control(ch) {
             return None;

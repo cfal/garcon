@@ -38,7 +38,6 @@ pub(super) struct CatalogConfiguration {
 
 impl CatalogConfiguration {
     pub async fn open(workspace_dir: &str, clock: &dyn Clock) -> Result<Self, Box<dyn Error>> {
-        // Bundles introduce no executor references, and startup precedes executor mutations.
         let stores = initialize_snippet_and_preamble_stores(workspace_dir, clock, None).await?;
         let short_names = Rc::new(SnippetShortNameCoordinator::new(
             stores.snippets.clone(),

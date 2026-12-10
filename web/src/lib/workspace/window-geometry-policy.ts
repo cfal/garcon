@@ -77,7 +77,6 @@ export interface ResolvedWorkspacePartitionRatioBounds {
 	readonly bounds: WorkspacePartitionRatioBounds;
 }
 
-// Reports whether the given windows of a projected desktop layout keep a resizable size.
 export type WorkspaceWindowsFitResolver = (
 	root: DesktopWorkspaceNode,
 	windowIds: readonly WorkspaceWindowId[],
@@ -152,11 +151,6 @@ function siblingWindowId(
 	return siblingWindowId(first, windowId) ?? siblingWindowId(second, windowId);
 }
 
-/**
- * Requires the resize bound's safety pixel beyond the minimum window size, so the partitions
- * between the windows stay adjustable and a one-pixel host shrink prunes none of them. An
- * unmeasured host admits any layout, as split admission does.
- */
 export function workspaceWindowsFitHost(
 	root: DesktopWorkspaceNode,
 	windowIds: readonly WorkspaceWindowId[],

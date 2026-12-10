@@ -1,6 +1,3 @@
-//! Tracks exclusive execution ownership, not the user-visible processing projection.
-//! Only the coordinator may combine this owner state with the provider's running state.
-
 use std::{
     cell::RefCell,
     collections::HashSet,
@@ -197,7 +194,6 @@ impl ExecutionOwnership {
     pub async fn wait_for_owners(&self) {
         let mut changes = self.owners_changed.subscribe();
         while self.has_any_owner() {
-            // INFALLIBLE: self owns the sender for the duration of the wait.
             changes
                 .changed()
                 .await
@@ -264,7 +260,6 @@ impl ExecutionOwnership {
         self.release_matching_snapshot(reservation).map(|_| ())
     }
 
-    /// Reports whether this reservation still held a snapshot slot.
     pub(crate) fn release_matching_snapshot(
         &self,
         reservation: &TranscriptSnapshotReservation,

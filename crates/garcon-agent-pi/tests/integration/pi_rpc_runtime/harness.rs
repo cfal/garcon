@@ -1,9 +1,3 @@
-//! Drives `PiRpcRuntime` through a real scripted Pi RPC process. The process is
-//! `tests/fixtures/rpc-pi.ts`: each request names the behavior of the process it
-//! spawns through `ExecutionOptions::spawn`, and a control socket lets a test
-//! push events and output, change behavior and end the process while the process
-//! reports every spawn, command and signal back to the test.
-
 use std::{
     cell::{Cell, RefCell},
     future::Future,
@@ -67,7 +61,6 @@ pub struct IdlePurgeTiming {
     pub max_idle_ms: i64,
 }
 
-/// Selects a run and the process it spawns.
 #[derive(Default)]
 pub struct ExecutionOptions {
     pub run_id: Option<&'static str>,
@@ -77,11 +70,9 @@ pub struct ExecutionOptions {
     pub thinking_mode: Option<ThinkingMode>,
     pub images: Vec<AgentAttachment>,
     pub env: Vec<(&'static str, String)>,
-    /// `GARCON_TEST_PI_OPTIONS` of the process this request spawns.
     pub spawn: Option<Value>,
 }
 
-/// A runtime whose Pi CLI is `binary`.
 pub fn runtime_with_binary(binary: &str, logger: Rc<dyn AgentLogger>) -> PiRpcRuntime {
     let config = Rc::new(create_pi_config(Rc::new(Environment {
         binary: binary.to_owned(),
@@ -98,8 +89,6 @@ pub fn runtime_with_binary(binary: &str, logger: Rc<dyn AgentLogger>) -> PiRpcRu
 impl Harness {
     pub async fn new(idle_purge: Option<IdlePurgeTiming>) -> Self {
         let directory = tempfile::tempdir().unwrap();
-        // A symlinked temporary root would otherwise differ from the path the
-        // fixture reports for its working directory.
         let root = fs::canonicalize(directory.path()).await.unwrap();
         for part in ["project", "sessions", "agent"] {
             fs::create_dir_all(root.join(part)).await.unwrap();
@@ -151,7 +140,6 @@ impl Harness {
         self.runtime.clone()
     }
 
-    /// A second runtime on the same fixture, like a second `createRuntime()`.
     pub fn another_runtime(&self) -> PiRpcRuntime {
         PiRpcRuntime::new(
             self.config.clone(),
@@ -191,7 +179,6 @@ impl Harness {
         self.fakes.borrow().len()
     }
 
-    /// The process of the given spawn, once it reports its arguments.
     pub async fn fake(&self, index: usize) -> Rc<Fake> {
         let deadline = Instant::now() + WAIT;
         loop {
@@ -210,7 +197,6 @@ impl Harness {
         }
     }
 
-    /// Waits until the session has an active turn and returns its steer target.
     pub async fn wait_for_active(&self, session_id: &str) -> RuntimeSteerTarget {
         let deadline = Instant::now() + WAIT;
         loop {
@@ -252,7 +238,6 @@ impl Harness {
         )
     }
 
-    /// A new session.
     pub fn start(&self, options: ExecutionOptions) -> (PiStartRequest, Rc<Collected>) {
         let (execution, collected) = self.execution(options);
         (
@@ -264,8 +249,6 @@ impl Harness {
         )
     }
 
-    /// A turn of an existing session, which talks to `session_id` through its
-    /// session file.
     pub fn resume(
         &self,
         options: ExecutionOptions,
@@ -287,8 +270,6 @@ impl Harness {
         )
     }
 
-    /// A steering request of chat `chat-2` for `SESSION_ID`; defaults follow the
-    /// original steering calls.
     pub fn steer(&self, runtime: PiRpcRuntime, input: &str, client_message_id: &str) -> Steer {
         let target = runtime.capture_steer_target(SESSION_ID);
         Steer {
@@ -329,7 +310,6 @@ impl Steer {
         self
     }
 
-    /// The serialized result, shaped as `{ kind, ... }`.
     pub async fn send(self) -> Value {
         serde_json::to_value(self.runtime.steer(self.request).await.unwrap()).unwrap()
     }
@@ -352,7 +332,6 @@ impl AgentEnvironmentReader for Environment {
     }
 }
 
-/// Asserts that `args` passes `value` to `flag`.
 pub fn assert_flag(args: &[String], flag: &str, value: &str) {
     let index = args
         .iter()
@@ -361,7 +340,6 @@ pub fn assert_flag(args: &[String], flag: &str, value: &str) {
     assert_eq!(args[index + 1], value, "{flag} argument");
 }
 
-/// Polls `condition` for up to `WAIT`.
 pub async fn wait_until(what: &str, condition: impl Fn() -> bool) {
     let deadline = Instant::now() + WAIT;
     while !condition() {
@@ -389,8 +367,6 @@ async fn accept_fixtures(
     }
 }
 
-/// One spawned process as the test sees it: what it reports and how the test
-/// drives it.
 pub struct Fake {
     state: RefCell<Reports>,
     control: Mutex<OwnedWriteHalf>,
@@ -477,7 +453,6 @@ impl Fake {
         let mut bytes = serde_json::to_vec(&line).unwrap();
         bytes.push(b'\n');
         self.control.lock().await.write_all(&bytes).await.unwrap();
-        // The process acknowledges once the output is in the runtime's pipes.
         self.wait_until(|reports| reports.pushed >= id, "accept pushed output")
             .await;
     }
@@ -490,19 +465,16 @@ impl Fake {
         self.state.borrow().commands.clone()
     }
 
-    /// The first command of the type.
     pub fn command(&self, kind: &str) -> Option<Value> {
         self.commands()
             .into_iter()
             .find(|command| command["type"] == kind)
     }
 
-    /// The `PI_` variables the process started with.
     pub fn environment(&self) -> Value {
         self.state.borrow().env.clone().unwrap_or(Value::Null)
     }
 
-    /// Whether the runtime has signaled the process.
     pub fn killed(&self) -> bool {
         !self.state.borrow().signals.is_empty()
     }
@@ -543,7 +515,6 @@ impl Fake {
         self.control(json!({ "event": event })).await;
     }
 
-    /// Several protocol lines in one stdout write.
     pub async fn push_raw(&self, lines: Vec<Value>) {
         let raw = lines
             .iter()
@@ -575,8 +546,6 @@ impl Fake {
     }
 }
 
-/// Collects what an operation publishes, keeping the run's steerability apart
-/// from its transcript events.
 pub struct Collected {
     events: RefCell<Vec<Value>>,
     steerable: Cell<usize>,
@@ -613,12 +582,10 @@ impl Collected {
         self.events.borrow().clone()
     }
 
-    /// The last published event; panics when nothing was published.
     pub fn last(&self) -> Value {
         self.events().pop().expect("nothing was published")
     }
 
-    /// Every row of every `rows` event.
     pub fn rows(&self) -> Vec<Value> {
         self.events()
             .iter()
@@ -660,7 +627,6 @@ impl Collected {
     }
 }
 
-/// The shape of a runtime event as the tests compare it.
 pub fn describe(event: AgentRuntimeEvent) -> Value {
     match event {
         AgentRuntimeEvent::Rows { rows } => json!({
@@ -703,7 +669,6 @@ pub fn describe(event: AgentRuntimeEvent) -> Value {
     }
 }
 
-/// The `run-ended` events only.
 pub fn run_ended(collected: &Collected) -> Vec<Value> {
     collected
         .events()
@@ -712,7 +677,6 @@ pub fn run_ended(collected: &Collected) -> Vec<Value> {
         .collect()
 }
 
-/// A finalized assistant text message.
 pub fn assistant(text: &str) -> Value {
     json!({
         "type": "message_end",
@@ -729,8 +693,6 @@ pub fn settled() -> Value {
     json!({ "type": "agent_settled" })
 }
 
-/// Whether `actual` contains `expected` at every key `expected` names, like the
-/// original `toMatchObject` and `objectContaining`.
 pub fn matches(actual: &Value, expected: &Value) -> bool {
     match (actual, expected) {
         (Value::Object(actual), Value::Object(expected)) => {
@@ -765,7 +727,6 @@ pub fn assert_contains(value: &Value, text: &str) {
     );
 }
 
-/// Lets the event loop and the process pipes drain.
 pub async fn settle_io() {
     for _ in 0..50 {
         tokio::task::yield_now().await;
@@ -780,7 +741,6 @@ pub fn launch<T: 'static>(future: impl Future<Output = T> + 'static) -> JoinHand
     tokio::task::spawn_local(future)
 }
 
-/// Runs a turn as its own task, like an unawaited original `runTurn`.
 pub fn spawn_turn(
     runtime: PiRpcRuntime,
     request: PiResumeRequest,
@@ -788,7 +748,6 @@ pub fn spawn_turn(
     launch(async move { runtime.run_turn(request).await })
 }
 
-/// Runs a new session as its own task, like an unawaited original `startSession`.
 pub fn spawn_start(
     runtime: PiRpcRuntime,
     request: PiStartRequest,

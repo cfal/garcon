@@ -1,6 +1,3 @@
-//! The ACP client: its connection and its session, prompt, configuration, and
-//! cancellation requests.
-
 use std::cell::RefCell;
 use std::future::Future;
 
@@ -93,7 +90,6 @@ impl AcpClient {
 
     pub async fn connect(&self, spec: &AcpSpawnSpec) -> ExecutorResult<AcpClientConnection> {
         let connected = self.transport.connect(spec).await;
-        // The original awaits the connect even when spawning fails.
         microtask_hop().await;
         connected?;
         let initialize = serde_json::to_string(&self.options.initialize)?;
@@ -177,7 +173,6 @@ impl AcpClient {
         params: Map<String, Value>,
         mut options: AcpRequestOptions,
     ) -> impl Future<Output = ExecutorResult<AcpSessionPromptResult>> + use<> {
-        // A prompt lasts as long as the turn unless the caller sets a deadline.
         options.timeout_ms = Some(options.timeout_ms.unwrap_or(0.0));
         self.transport
             .request("session/prompt", Some(Value::Object(params)), options)

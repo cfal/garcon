@@ -1,6 +1,3 @@
-//! Tests steering through the runtime. The steering controller's own tests are
-//! in `steering/tests.rs`.
-
 use std::{cell::Cell, collections::HashMap, error::Error, rc::Rc};
 
 use futures::FutureExt;
@@ -33,15 +30,11 @@ const STOPPED_BEFORE_STEERING: &str = "OpenCode stopped before processing accept
 const RETIRED_IN_FLIGHT: &str =
     "OpenCode server process was retired while the request was in flight";
 
-/// The original's `createEventStream`: a prompt request settles once the
-/// assistant that answers its user message completes.
 struct Provider {
     events: mpsc::UnboundedSender<Value>,
     prompts: Vec<Option<PendingPrompt>>,
     by_message: HashMap<String, usize>,
-    // The part id of each steering submission and the session it continues.
     continuations: HashMap<String, String>,
-    // The completions whose prompt request is due to settle, the `setImmediate`.
     immediates: Vec<(usize, Value)>,
 }
 
@@ -117,8 +110,6 @@ impl Provider {
         }
     }
 
-    /// Holds a turn's prompt request at its `promptAsync` call, which steering
-    /// submissions share.
     fn hold(&mut self, prompt: PendingPrompt) {
         let index = self.prompts.len() + self.continuations.len();
         while self.prompts.len() < index {
@@ -162,7 +153,6 @@ impl Steering {
         fixture
     }
 
-    /// Observes a turn's prompt request, as `eventStream.prompt` records it.
     async fn register(&mut self, reply: HeldReply) {
         let parameters = next_prompt(&mut self.instance).await;
         self.provider.hold(PendingPrompt {
@@ -172,8 +162,6 @@ impl Steering {
         });
     }
 
-    /// Runs a recovery turn after the provider requests in `first`, holding
-    /// its prompt.
     async fn recover(
         &mut self,
         published: &Published,
@@ -195,7 +183,6 @@ impl Steering {
         turn
     }
 
-    /// Resumes the event stream on a replacement provider process.
     fn respawn(&mut self, instance: InstanceFixture, events: mpsc::UnboundedSender<Value>) {
         self.instance = instance;
         self.provider.events = events;
@@ -222,7 +209,6 @@ impl Steering {
         })
     }
 
-    /// Waits for the steering submission and returns the part id it carries.
     async fn submission(&mut self) -> String {
         next_request(&mut self.instance, OpenCodeRequest::SessionPromptAsync).await;
         let (_, parameters) = self
@@ -343,8 +329,6 @@ impl Steering {
         message_id.to_owned()
     }
 
-    /// Answers each due prompt request with the assistant completion that
-    /// settles it.
     async fn settle_prompts(&mut self) {
         for (index, info) in std::mem::take(&mut self.provider.immediates) {
             self.provider
@@ -359,7 +343,6 @@ impl Steering {
         }
     }
 
-    /// The retired route aborts its prompt request, as the signal listener does.
     async fn reject_prompt(&mut self, call_index: usize) {
         self.provider
             .settle(
@@ -412,8 +395,6 @@ fn resolves() -> PrepareDelivery {
     Rc::new(|| async { Ok(()) }.boxed_local())
 }
 
-/// The `promptAsync` calls in order with their positions in the call log: a
-/// turn's prompt submits before its request, and steering submits on its own.
 fn submissions(clients: &[&Client]) -> Vec<(usize, Map<String, Value>)> {
     calls(clients)
         .into_iter()
@@ -438,8 +419,6 @@ fn assert_unconfirmed(result: ExecutorResult<AgentSteerResult>) {
     );
 }
 
-/// Asserts the unconsumed steering message was reverted and returns the
-/// revert's position in the call log.
 fn assert_reverted(clients: &[&Client]) -> usize {
     let revert = nth_call(clients, OpenCodeRequest::SessionRevert, 0);
     let parameters = calls(clients)[revert].1.clone();
@@ -845,7 +824,6 @@ async fn fences_cleanup(admission: Admission, timing: ReplacementTiming) {
     let first = std::mem::replace(&mut fixture.instance, replacement);
     let first_client = first.client.clone();
     let closed = first.closed.clone();
-    // `retired` resolves once the dead process is closed.
     drop(first.exit(&fixture.runtime).await);
     assert_eq!(closed.get(), 1);
     let mut stale = Some(stale);

@@ -31,7 +31,6 @@ export function bindMobileViewport(
 		onMetrics(metrics);
 		if (!metrics.keyboardVisible) {
 			if (!overlayOnly) baselineAppHeight = metrics.appHeight;
-			// Leaves safe-area geometry to CSS unless the keyboard occludes the viewport.
 			clearViewportOverrides();
 			return;
 		}

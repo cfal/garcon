@@ -1,6 +1,3 @@
-//! Tests for the ACP transport: request settlement and the order of writes,
-//! output, and exit.
-
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::io;
@@ -18,9 +15,6 @@ use tokio::time::{sleep, timeout};
 use super::*;
 use crate::acp::testing::{Deferred, FakeAcpControl, FakeAcpProcess, Report};
 
-/// Names the transport cases that are tests. The transport starts local
-/// tasks, so each case runs on the runtime's `LocalSet`; `paused` cases run
-/// with the clock paused, as their timers are what they measure.
 macro_rules! local_tests {
     (paused: $($name:ident),* $(,)?) => {
         $(#[tokio::test(start_paused = true)]
@@ -42,9 +36,7 @@ macro_rules! local_tests {
     };
 }
 
-/// How long a test polls for a condition.
 const WAIT: Duration = Duration::from_secs(2);
-/// How long a test waits for an answer of a real child.
 const LIMIT: Duration = Duration::from_secs(5);
 
 fn spec(command: &str, args: &[&str], env: BTreeMap<String, Option<String>>) -> AcpSpawnSpec {
@@ -56,7 +48,6 @@ fn spec(command: &str, args: &[&str], env: BTreeMap<String, Option<String>>) -> 
     }
 }
 
-/// A transport over the fake process.
 fn transport_for(process: Box<dyn AcpProcess>, request_timeout_ms: f64) -> AcpTransport {
     let process = RefCell::new(Some(process));
     AcpTransport::new(AcpTransportOptions {
@@ -70,7 +61,6 @@ fn transport_for(process: Box<dyn AcpProcess>, request_timeout_ms: f64) -> AcpTr
     })
 }
 
-/// A transport over a real `sh` running `script`, in this environment.
 fn shell_transport(script: &str, request_timeout_ms: f64) -> (AcpTransport, AcpSpawnSpec) {
     child_transport("sh", &["-c", script], request_timeout_ms)
 }
@@ -96,12 +86,10 @@ fn child_spec(command: &str, args: &[&str]) -> AcpSpawnSpec {
     spec(command, args, env)
 }
 
-/// A value as it crosses the wire.
 fn text(value: &Value) -> String {
     stringify(value)
 }
 
-/// Lets the spawned tasks run until each waits.
 async fn settle() {
     sleep(Duration::from_millis(1)).await;
 }
@@ -112,7 +100,6 @@ async fn within<T>(future: impl Future<Output = T>) -> T {
         .expect("the operation settled in time")
 }
 
-/// `waitFor`: polls `predicate` until it holds.
 async fn wait_for(mut predicate: impl FnMut() -> bool) {
     let started = tokio::time::Instant::now();
     while !predicate() {
@@ -128,7 +115,6 @@ fn recorder(order: Rc<RefCell<Vec<&'static str>>>, mark: &'static str) -> SentCa
     })
 }
 
-/// A transport over a fake process whose flush the test confirms.
 async fn held_transport() -> (AcpTransport, FakeAcpControl, Rc<Deferred<Report>>) {
     let (process, control) = FakeAcpProcess::create();
     let flush = Rc::new(Deferred::<Report>::new());
@@ -144,7 +130,6 @@ async fn held_transport() -> (AcpTransport, FakeAcpControl, Rc<Deferred<Report>>
     (transport, control, flush)
 }
 
-/// The transport cases, each named after its test.
 mod cases {
     use super::*;
 
@@ -313,7 +298,6 @@ mod cases {
         assert!(!transport.is_connected());
     }
 
-    /// Answers `ping` and, to `finish`, writes a reply without its newline.
     const REPLYING_CHILD: &str = r#"while IFS= read -r line; do id=${line#*'"id":'}; id=${id%%,*}; case "$line" in *'"ping"'*) printf '{"id":%s,"result":"alive"}\n' "$id";; *'"finish"'*) printf '{"id":%s,"result":"final reply"}' "$id"; TERMINATE;; esac; done"#;
 
     pub(super) async fn accepts_a_final_unterminated_stdout_reply_when_the_child_closes_stdout() {
@@ -448,8 +432,6 @@ mod cases {
         }
     }
 
-    /// Reads the start of the prompt, writes 512 updates to `FD`, reads the rest
-    /// of the prompt to its newline, and answers with the bytes it read.
     const DRAINING_CHILD: &str = r#"
 const { readSync, writeSync } = require('node:fs');
 const fd = FD;
@@ -658,7 +640,6 @@ setInterval(() => {}, 10000);
 
     pub(super) async fn lets_a_request_opt_out_of_the_transport_timeout() {
         let (process, control) = FakeAcpProcess::create();
-        // `createProcess(async () => 0)`: the flush answers with a promise.
         control.on_flush(|| StdinReport::Pending(Box::pin(async { Ok(Some(0)) })));
         let transport = transport_for(process, 5.0);
         transport
@@ -723,7 +704,6 @@ setInterval(() => {}, 10000);
         let pending = transport.request("slow", None, AcpRequestOptions::default());
         let before_exit = tokio::time::Instant::now();
         control.exit(7);
-        // A descendant still owns the pipe and can write within the drain window.
         sleep(STDOUT_EXIT_DRAIN_LIMIT / 2).await;
         assert!(transport.is_connected());
         control.write_stdout_line(&json!({ "method": "session/update" }));
@@ -750,8 +730,6 @@ setInterval(() => {}, 10000);
         assert!(control.kills().is_empty());
     }
 
-    /// Closing the transport while a descendant still holds the exited child's
-    /// stdout ends the drain at once. Nothing written after that is consumed.
     pub(super) async fn ends_the_exit_drain_as_soon_as_the_transport_closes() {
         let (process, control) = FakeAcpProcess::create();
         let transport = transport_for(process, 1000.0);
@@ -773,8 +751,6 @@ setInterval(() => {}, 10000);
         let pending = transport.request("slow", None, AcpRequestOptions::default());
         let before_exit = tokio::time::Instant::now();
         control.exit(7);
-        // A descendant still owns stdout and writes nothing, so the exit watcher
-        // is draining a pipe that stays open.
         sleep(STDOUT_EXIT_DRAIN_LIMIT / 2).await;
         assert!(transport.is_connected());
         transport.close();
@@ -937,7 +913,6 @@ setInterval(() => {}, 10000);
         transport.close();
     }
 
-    /// A `sh` that closes its stdin, says so on stderr, and stays alive.
     const CLOSED_INPUT_CHILD: &str = "exec 0<&-; printf 'closed\\n' >&2; exec sleep 30";
 
     async fn wait_for_closed_input(transport: &AcpTransport, lines: &RefCell<Vec<String>>) {
@@ -950,7 +925,6 @@ setInterval(() => {}, 10000);
             .as_ref()
             .and_then(|process| process.stdin())
             .unwrap();
-        // An inherited read descriptor can outlive the child's marker. Confirms closure at the writer.
         wait_for(|| {
             matches!(
                 write_frame(&stdin, b"\n", true),
@@ -961,8 +935,6 @@ setInterval(() => {}, 10000);
     }
 
     pub(super) async fn replaces_the_childs_environment_and_leaves_out_an_undefined_value() {
-        // The child answers with the three variables it was given and with
-        // `PATH`, which it was not; `b` is `set` only where `B` exists.
         let transport = AcpTransport::new(AcpTransportOptions {
             spawn: None,
             request_timeout_ms: Some(1500.0),
@@ -1010,8 +982,6 @@ setInterval(() => {}, 10000);
         });
         transport.connect(&spec).await.unwrap();
         let (sent, callback) = counter();
-        // The echoed frame carries an id but no result: it is a message, not
-        // the request's reply, which stays pending until the transport closes.
         drop(transport.request(
             "ping",
             Some(json!({"x": 1})),
@@ -1020,8 +990,6 @@ setInterval(() => {}, 10000);
                 ..Default::default()
             },
         ));
-        // `stdin.write` and `stdin.flush` both answer with a byte count: there
-        // is nothing to wait for before the send is confirmed.
         assert_eq!(sent.get(), 1);
         wait_for(|| messages.borrow().len() == 1).await;
         assert_eq!(
@@ -1061,7 +1029,6 @@ setInterval(() => {}, 10000);
         );
         assert_eq!(error.to_string(), "EPIPE: broken pipe, write");
         assert_eq!(sent.get(), 0);
-        // The pipe is closed with SIGKILL: 128 plus the signal.
         assert_eq!(within(exit.shared()).await.unwrap(), 137);
     }
 
@@ -1149,8 +1116,6 @@ setInterval(() => {}, 10000);
 
     pub(super) async fn treats_a_write_after_the_process_exited_as_incomplete_only_when_confirmed()
     {
-        // Bun's sink answers `true` for it: with nothing to confirm, the frame
-        // counts as written.
         let (process, control) = FakeAcpProcess::create();
         let transport = transport_for(process, 1000.0);
         transport
@@ -1193,8 +1158,6 @@ setInterval(() => {}, 10000);
         control.write_stderr(b"  second  \n\n");
         control.write_stdout(b"not json\n");
         settle().await;
-        // The two pipes are read concurrently, so the lines of each keep their
-        // order and the pipes may interleave either way.
         let lines = lines.borrow();
         assert_eq!(lines.len(), 3, "{lines:?}");
         assert!(lines.iter().any(|line| line == "first"), "{lines:?}");
@@ -1462,7 +1425,6 @@ setInterval(() => {}, 10000);
             state()
         );
         drop(running);
-        // Nothing reaps the child here, so a terminated child stays a zombie.
         within(wait_for(|| {
             let state = state();
             state.is_empty() || state.starts_with('Z')

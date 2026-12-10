@@ -17,7 +17,6 @@ interface QueuedInputEditorOptions {
 export class QueuedInputEditorState {
 	entryId = $state<string | null>(null);
 	draft = $state('');
-	// Kept after the entry departs so a recovered draft can say what it no longer carries.
 	attachments = $state<readonly QueueEntryAttachment[]>([]);
 	baseRevision = $state<number | null>(null);
 	mutation = $state<QueuedInputMutation>('idle');
@@ -42,7 +41,6 @@ export class QueuedInputEditorState {
 		return 'removed';
 	});
 	mutationBlocked = $derived.by(() => this.options.queue?.steeringEntryId != null);
-	// A replacement edits text only; a live entry keeps its attachments.
 	hasReplacementContent = $derived(
 		this.draft.trim().length > 0 || (this.liveEntry?.attachments.length ?? 0) > 0,
 	);

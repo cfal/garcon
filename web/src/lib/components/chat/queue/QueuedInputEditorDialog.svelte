@@ -79,7 +79,6 @@
 
 	function restoreChatFocus(event: Event): void {
 		event.preventDefault();
-		// Defers focus until the dialog releases the workspace's inert state.
 		void tick().then(() => {
 			if (queueSurface && queueSurface.dataset.queueChatId !== originChatId) return;
 			const target =

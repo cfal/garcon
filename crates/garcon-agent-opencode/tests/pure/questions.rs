@@ -1,5 +1,3 @@
-//! Tests for OpenCode question requests and decisions.
-
 use std::sync::LazyLock;
 
 use crate::support::event;

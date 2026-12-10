@@ -1,6 +1,3 @@
-//! Prioritized selection of transcript entries for projection, shared with
-//! `contract/transcript-projection.ts`.
-
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ptr;

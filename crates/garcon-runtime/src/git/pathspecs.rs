@@ -1,5 +1,3 @@
-//! Builds literal Git pathspecs and splits them into chunks.
-
 use std::collections::HashSet;
 
 const MAX_PATHS_PER_GIT_COMMAND: usize = 256;

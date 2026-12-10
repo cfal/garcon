@@ -386,7 +386,6 @@ async function runTransaction<T>(
 	const names = typeof storeNames === 'string' ? [storeNames] : storeNames;
 	const transaction = database.transaction(names, mode);
 	const completion = indexedDbTransactionCompletion(transaction);
-	// A request failure also aborts the transaction; both promises must be observed.
 	void completion.catch(() => undefined);
 	try {
 		const result = await operation(transaction.objectStore(names[0]), transaction);
@@ -396,7 +395,6 @@ async function runTransaction<T>(
 		try {
 			transaction.abort();
 		} catch {
-			// A completed or already aborted transaction cannot be aborted again.
 		}
 		await completion.catch(() => undefined);
 		throw error;

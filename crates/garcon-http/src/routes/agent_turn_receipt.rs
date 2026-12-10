@@ -1,5 +1,3 @@
-//! The agent turn receipt route.
-
 use std::rc::Rc;
 
 use garcon_base::http_error::json_error;

@@ -170,7 +170,6 @@ async fn directory_creation_never_replaces_escapes_or_nests() {
 impl Fixture {
     async fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
-        // Temp paths may contain symlink components on some platforms.
         let root = garcon_base::path_boundary::realpath(temp.path())
             .await
             .unwrap();

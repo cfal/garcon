@@ -27,8 +27,6 @@ enum PhysicalRetirementFailure {
 }
 
 impl TranscriptLedgerStore {
-    /// Runs at startup before chat mutations are admitted. `None` means the
-    /// registry did not load from disk, not that it loaded an empty chat list.
     pub async fn remove_unregistered_chat_directories(
         &self,
         registered_chat_ids: Option<&HashSet<String>>,
@@ -60,7 +58,6 @@ impl TranscriptLedgerStore {
                 steps.next().await;
             }
             for name in candidates {
-                // The blocking rename retains its drain token if startup is dropped.
                 let pending = self.trash_removals.token();
                 let (root, chat) = (root.clone(), name.clone());
                 if tokio::task::spawn_blocking(move || {
@@ -76,13 +73,11 @@ impl TranscriptLedgerStore {
             Ok(removed)
         }
         .await;
-        // One blocking sweep also picks up directories left by an interrupted deletion.
         let pending = self.trash_removals.token();
         let sweep = tokio::task::spawn_blocking(move || {
             let _pending = pending;
             sweep_trash(&root.join(TRASH_DIRECTORY));
         });
-        // Startup keeps rename admission closed until the sweep removes empty trash.
         let _ = sweep.await;
         result
     }
@@ -147,7 +142,6 @@ impl TranscriptLedgerStore {
             .await?
     }
 
-    /// Called only when startup replay has no bootstrap key for this chat.
     pub async fn confirm_startup_delete_absent(&self, chat_id: &str) -> LedgerResult<()> {
         validate_chat_directory_name(chat_id)?;
         let path = Path::new(&self.state.borrow().connections.root_directory).join(chat_id);
@@ -265,7 +259,6 @@ fn remove_deleted(path: &Path) {
 
 #[cfg(test)]
 pub(super) fn probe_removal_warning(root: &Path) {
-    // The filesystem rejects this component before permissions can affect the outcome.
     remove_deleted(&root.join(format!("synthetic-private-target-{}", "x".repeat(512))));
 }
 

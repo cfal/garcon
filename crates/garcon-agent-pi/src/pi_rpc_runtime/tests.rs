@@ -319,7 +319,6 @@ async fn keeps_a_ready_steering_preparation_from_continuing_in_the_callers_stack
             let root = tempfile::tempdir().unwrap();
             let runtime = runtime(root.path());
             let session = steerable_session(&runtime);
-            // The preparation has resolved, and the turn has settled while its delivery is reserved.
             let turn = session.borrow().turn.clone().unwrap();
             let steer = runtime.steer(steer_request(
                 &runtime,

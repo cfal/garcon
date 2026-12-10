@@ -13,7 +13,6 @@ interface RuntimeShellAssets {
 
 const SW_PRECACHE_BINDING = '__GARCON_PRECACHE__';
 
-// Validates SvelteKit's generated bootstrap at build time, never rewrites hashed bundles.
 export async function prepareRuntimeShell(html: string, assets?: RuntimeShellAssets): Promise<string> {
   if (html.includes(RUNTIME_BASE_PATH_TOKEN)) {
     throw new Error('Web shell already contains the runtime base token');
@@ -77,8 +76,6 @@ export async function prepareRuntimeShell(html: string, assets?: RuntimeShellAss
     .on('[href], [src]', {
       element(element) {
         const href = element.getAttribute('href');
-        // Kit includes dynamic-import CSS in the fallback's root node even with SSR disabled.
-        // Vite's import preloader still loads those sheets with their respective chunks.
         if (assets && href?.startsWith('/_app/') && element.getAttribute('rel') === 'stylesheet'
             && !assets.eagerStyles.has(href.slice(1))) {
           element.remove();
@@ -164,7 +161,6 @@ if (import.meta.main) {
   if (!workspaceEntry || !settingsEntry) throw new Error('Missing offline Settings entry points');
   const workspace = collectEagerAssets([workspaceEntry.file], [], manifest);
   const settings = collectEagerAssets([settingsEntry.file], [], manifest);
-  // Settings opens from an already loaded workspace. Only its additional assets need precaching.
   const eager = [...new Set([
     ...offline.files, ...offline.cssFiles,
     ...[...settings.files].filter(file => !workspace.files.has(file)),

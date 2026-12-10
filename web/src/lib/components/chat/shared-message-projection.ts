@@ -19,7 +19,6 @@ export function parseSharedMessages(rawMessages: unknown[], start: number): Shar
 			const message = parseChatMessage(raw);
 			if (message) entries.push({ index: start + offset, message });
 		} catch {
-			// A malformed row must not shift the snapshot indices of later messages.
 		}
 	});
 	return entries;

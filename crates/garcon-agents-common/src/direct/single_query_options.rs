@@ -1,5 +1,3 @@
-//! Single query options and timeouts for direct integrations.
-
 use std::{future::Future, time::Duration};
 
 use garcon_base::errors::abort_error;

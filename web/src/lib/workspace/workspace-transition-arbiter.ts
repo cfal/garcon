@@ -64,7 +64,6 @@ export class WorkspaceTransitionArbiter {
 				}
 				throw error;
 			}
-			// Success observers run outside rollback handling: the layout is already committed.
 			hooks.afterPublish?.(publishedSnapshot);
 			return true;
 		});

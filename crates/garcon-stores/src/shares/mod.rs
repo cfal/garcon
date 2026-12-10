@@ -1,5 +1,3 @@
-//! Durable share index and immutable snapshot artifacts.
-
 mod snapshot;
 mod store;
 
@@ -23,7 +21,6 @@ pub struct RenderedShareSnapshot {
     pub text: Vec<u8>,
 }
 
-/// Caller-owned snapshot rendering, dispatched by the rendering worker.
 pub type RenderShareRows = Box<
     dyn FnOnce(
             ShareSnapshotHeader,

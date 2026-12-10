@@ -704,8 +704,6 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
         .await;
 }
 
-// What one append costs through the real workers: the ledger rows the controller
-// replays and the rows the derived index gains.
 #[derive(Debug, PartialEq, Eq)]
 struct AppendWork {
     rows_read: u64,

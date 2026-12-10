@@ -1,6 +1,3 @@
-//! The primary and bulk RPC lanes and the control messages that attach a bulk
-//! connection to its session.
-
 use garcon_contract::executors::is_remote_executor_id;
 use garcon_js::json::Opaque;
 use serde::{Deserialize, Serialize};
@@ -92,7 +89,6 @@ pub fn parse_bulk_control(
         .filter(|id| is_session_id(id))
         .and_then(Value::as_str)
         .ok_or(InvalidBulkConnectionControl)?;
-    // String(array) also accepts nested singleton arrays; the parser returns the original field.
     let mut text = control_type;
     while let Some([item]) = text.as_array().map(Vec::as_slice) {
         text = item;

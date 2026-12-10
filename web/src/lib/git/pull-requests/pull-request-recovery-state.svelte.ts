@@ -2,7 +2,6 @@ import { getPullRequestReviewRecovery } from '$lib/api/pull-request-reviews.js';
 import type { PullRequestReviewRun } from '$shared/pull-request-reviews';
 import { errorMessage } from '$lib/utils/error-message.js';
 
-// Owns one bounded page sequence while the unresolved-post list is open.
 export class PullRequestRecoveryState {
 	runs = $state<PullRequestReviewRun[]>([]);
 	nextCursor = $state<string | null>(null);

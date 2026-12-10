@@ -1,5 +1,3 @@
-//! Probes the worktree layout of a repository.
-
 use garcon_js::path::native;
 use serde::Serialize;
 

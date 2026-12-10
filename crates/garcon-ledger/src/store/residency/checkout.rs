@@ -146,7 +146,6 @@ impl Residency {
             {
                 return Err(Admission::CheckoutBusy.into());
             }
-            // Delete fences immediately, but the admitted batch still owns the writer.
             checkout.delete_after = Some(serial);
         } else {
             slot.checkout = Some(Checkout {
@@ -392,8 +391,6 @@ impl TranscriptLedgerStore {
                 ),
             ));
         }
-        // An uninstalled open may have returned a second, refused handle.
-        // Closing only the installed writer is not proof that Delete can rename.
         if checkout.reason == CheckoutReason::Delete
             && held
             && (cache.entries.contains_key(chat_id) || cache.failed_close.contains_key(chat_id))
@@ -579,7 +576,6 @@ impl TranscriptLedgerStore {
                         slot.mirror = ViewMirror::Unprobed;
                         self.staging.abandon(chat_id);
                     }
-                    // The tracked release still needs this exact key to settle.
                     Registration::Releasing => {}
                     Registration::Prospective | Registration::ReleaseFailed => {
                         prune_prospect = true;
@@ -721,8 +717,6 @@ impl TranscriptLedgerStore {
         residency.start_checkout(key, CheckoutReason::Close)
     }
 
-    /// Called only after the complete per-key reset close loop reported a local
-    /// failure. Failures not localized to a key use `finish_ledger_drain`.
     pub(in crate::store) fn finish_ledger_reset_after_close_failures(
         &self,
         drain: DrainTicket,
@@ -822,7 +816,6 @@ impl TranscriptLedgerStore {
                         fences.clear();
                     }
                     residency.slots.retain(|chat_id, slot| {
-                        // Reset can close a tombstone's writer, but only Delete can retire its ID.
                         if slot.deleting {
                             return true;
                         }

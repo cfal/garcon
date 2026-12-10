@@ -24,7 +24,6 @@ fn dispatch_chooser_request(host: &Host, id: u64, dispatch: impl FnOnce(u64, boo
         let opened = host.request_chooser(Some(id));
         host.chooser_open.then_some((host.generation, opened))
     });
-    // Tauri may execute a main-thread dispatch synchronously.
     if let Some((revision, opened)) = presentation {
         dispatch(revision, opened);
     }
@@ -83,7 +82,6 @@ pub fn cancel_chooser(
 }
 
 #[tauri::command]
-// Windows WebView creation must not run in a synchronous IPC command.
 pub async fn connect_server(
     url: String,
     name: Option<String>,
@@ -231,7 +229,6 @@ pub(crate) fn open_remote(app: &tauri::AppHandle, id: u64) -> Result<(), String>
     .title(&title)
     .inner_size(1200.0, 800.0)
     .visible(false)
-    // GTK needs initial focusability; other engines must not focus during hidden construction.
     .focused(cfg!(target_os = "linux"))
     .background_color(tauri::window::Color(244, 246, 249, 255))
     .decorations(!server.titlebar_hidden)

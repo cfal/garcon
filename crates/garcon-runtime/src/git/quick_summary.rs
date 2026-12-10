@@ -1,5 +1,3 @@
-//! The Git quick summary of a project.
-
 use std::cell::RefCell;
 
 use garcon_contract::git::{GitQuickSummaryDiffStats, GitQuickSummaryResponse};

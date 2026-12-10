@@ -127,7 +127,6 @@ export function createSpecification(config: BrowserConfig) {
     waitUntil(readyFor(config.chatB)),
     click('chatA'),
     waitUntil(readyFor(config.chatA)),
-    // The checkpoint survives Reload; document count proves that a new document was observed.
     (_snapshot, next) => [prepareReload(next)],
     (snapshot, next) => snapshot.documents <= snapshot.reloadBaseline ? ['Reload'] : [checkpoint(next)],
     waitUntil(readyFor(config.chatA)),

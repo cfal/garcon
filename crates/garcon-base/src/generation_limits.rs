@@ -17,7 +17,6 @@ pub struct GenerationRequestSignal {
 }
 
 impl GenerationRequestSignal {
-    /// Follows the caller's signal with no deadline of its own.
     pub fn without_timeout(external: &CancellationToken) -> Self {
         Self {
             token: external.clone(),

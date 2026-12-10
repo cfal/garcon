@@ -36,7 +36,6 @@ impl TranscriptLedgerService {
         self.append_input(chat_id, input, false)
     }
 
-    /// A queued input is committed before the dequeue installs its provider attempt.
     pub fn append_queued_input_and_compose(
         &self,
         chat_id: &str,

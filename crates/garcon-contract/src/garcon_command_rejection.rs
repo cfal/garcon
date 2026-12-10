@@ -1,6 +1,3 @@
-//! Rejections of Garcon commands and their issues, shared with
-//! `contract/garcon-command-rejection.ts`.
-
 use garcon_js::{
     is_safe_integer,
     json::{as_number, parse_with_unpaired_surrogate_fields, stringify},

@@ -37,7 +37,6 @@ export class ScheduledSnippetBoundaryError extends Error {
   }
 }
 
-// Defers runtime substitution, including escaped tokens, to the scheduled run.
 export function expandScheduledSnippetTemplate(
   template: string,
   values: Pick<SnippetTemplateValues, 'arguments' | 'projectPath'>,
@@ -61,7 +60,6 @@ export function expandScheduledSnippetTemplate(
   }
 }
 
-// Escapes replacement tokens once more so the scheduled pass preserves literal values.
 function escapeDeferredTokens(value: string): string {
   let result = '';
   let cursor = 0;
@@ -93,7 +91,6 @@ function assertDeferredTokenBoundaries(
   }
   collectFragmentTokens(template.slice(cursor));
   const actualTokens = [...matchTemplateTokens(expanded, RUNTIME_TEMPLATE_VARIABLES)];
-  // Joined fragments must not synthesize tokens or change an existing token's escape.
   if (
     actualTokens.length !== expectedTokens.length
     || actualTokens.some(

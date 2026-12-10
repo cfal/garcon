@@ -1,5 +1,3 @@
-//! Tests that converting a long session's history yields the event loop.
-
 use std::{
     cell::Cell,
     future::{Future, poll_fn},

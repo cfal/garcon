@@ -1,8 +1,3 @@
-<!--
-@component
-Renders highlighted token spans without adding layout or presentation wrappers.
-The raw source remains visible while the language package loads.
--->
 <script module lang="ts">
 	import {
 		plainCodeSegments,
@@ -40,7 +35,6 @@ The raw source remains visible while the language package loads.
 		cached ?? (highlighted?.input === input ? highlighted.segments : plainSegments),
 	);
 
-	// Highlights asynchronously while preserving immediate plain-text rendering.
 	$effect(() => {
 		const current = input;
 		highlighted = undefined;
@@ -54,7 +48,6 @@ The raw source remains visible while the language package loads.
 				const nextSegments = await highlightCodeFence(current.text, current.language, abort.signal);
 				if (!abort.signal.aborted) highlighted = { input: current, segments: nextSegments };
 			} catch {
-				// Plain text remains visible when the lazy highlighter cannot load.
 			}
 		})();
 

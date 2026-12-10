@@ -1,5 +1,3 @@
-//! Tests for the chat order state.
-
 use std::{cell::RefCell, rc::Rc};
 
 use garcon_base::subscription::Subscription;
@@ -329,7 +327,6 @@ async fn resolves_the_section_after_an_earlier_queued_group_mutation() {
     }).await;
 }
 
-// The part of a saved mutation the tests read.
 fn saved(result: &ChatOrderStateMutationResult) -> (PersistedChatOrderGroup, bool, bool, bool) {
     let ChatOrderStateMutationResult::Saved(response) = result else {
         panic!("the mutation is saved: {result:?}");
@@ -393,7 +390,6 @@ async fn archives_once_leaves_pinned_state_and_unarchives_only_archived_chats() 
             assert_eq!(snapshot.pinned_chat_ids, Vec::<String>::new());
             assert_eq!(snapshot.normal_chat_ids, ["c", "b"]);
             assert_eq!(snapshot.archived_chat_ids, ["a"]);
-            // Only leaving the pinned group changes the remote settings.
             assert_eq!(snapshot.remote_settings_version, version + 1);
             assert_eq!(
                 &*events.borrow(),

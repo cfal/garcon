@@ -1,8 +1,3 @@
-// Owns one Pull Requests surface: the inbox selection, search, the selected
-// pull request's detail from its repository's executor, and that pull
-// request's review runs. The inbox itself comes from the shared review store,
-// so it shows the last scan immediately instead of waiting on GitHub.
-
 import { getPullRequest, type PullRequestDetail } from '$lib/api/pull-requests.js';
 import {
 	getPullRequestReviewRun,
@@ -66,7 +61,6 @@ export class PullRequestsStore implements PortableSingletonController {
 	selectedRun = $state.raw<PullRequestReviewRunDetail | null>(null);
 	isRunLoading = $state(false);
 	runError = $state<string | null>(null);
-	// The run shown in the Review tab; null shows the latest.
 	selectedRunId = $state<string | null>(null);
 
 	constructor(deps: PullRequestsStoreDeps) {
@@ -160,7 +154,6 @@ export class PullRequestsStore implements PortableSingletonController {
 		};
 	});
 
-	// The inbox does not follow the chat's project.
 	setProjectState(): void {}
 
 	setPresentationVisible(visible: boolean): void {
@@ -171,7 +164,6 @@ export class PullRequestsStore implements PortableSingletonController {
 		this.syncSelection();
 	}
 
-	// Asks the server to read every connected repository's pull requests now.
 	async scan(): Promise<void> {
 		try {
 			await this.reviews.scan();
@@ -216,7 +208,6 @@ export class PullRequestsStore implements PortableSingletonController {
 		this.runError = null;
 	}
 
-	// Follows scanner changes without publishing detail from an earlier head or executor.
 	syncSelection(): void {
 		const entry = this.selectedEntry;
 		if (this.selectedKey && (!entry || !this.selectedRepository)) {
@@ -278,7 +269,6 @@ export class PullRequestsStore implements PortableSingletonController {
 		if (!entry || !repository) return;
 		const owner = this.#selectedDetailOwner();
 		const head = entry.pull.headRefOid;
-		// Live detail can reach the next head before the inbox catches up.
 		const headChanged = head !== this.#detailHead && head !== this.detail?.headRefOid;
 		if (owner !== this.#detailOwner || headChanged) this.detail = null;
 		this.#detailOwner = owner;

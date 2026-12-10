@@ -1,5 +1,3 @@
-//! The chat parent route.
-
 use std::rc::Rc;
 
 use garcon_chats::chat_parent_mutation_service::ChatParentMutationService;

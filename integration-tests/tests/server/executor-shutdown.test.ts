@@ -69,13 +69,10 @@ test('shutdown closes browser sockets and aborts remote work without waiting for
       });
       const closed = new Promise<CloseEvent>(resolve => { browser!.onclose = resolve; });
       const aborted = held.expectAbort();
-      // The request still reaches the worker; only its confirmation is held.
       for (const socket of replies) socket.pause();
       stopping = fixture.garcon.stop();
       await aborted;
       expect((await closed).code).toBe(1001);
-      // Native abort is best-effort; a withheld reply does not keep the listener alive.
-      // HTTP and upgrade admission during shutdown are covered at their handler boundaries.
       await stopping;
       expect(fixture.garcon.isRunning).toBe(false);
     } finally {
@@ -126,7 +123,6 @@ test.skipIf(process.platform === 'win32')('shutdown does not wait for automatic 
     try {
       await writeFile(marker('armed'), '');
       expect(entries()).toHaveLength(0);
-      // A CLI start still generates an automatic title but does not record startup preferences.
       const turn = await client.startChat({
         ...client.directStartRequest({
           chatId, projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi,
@@ -161,7 +157,6 @@ test.skipIf(process.platform === 'win32')('shutdown does not wait for automatic 
     async prepareControllerWorkspace(dirs) {
       const binary = join(dirs.root, 'title-probe-amp');
       serverEnvironment.AMP_BINARY = binary;
-      // Auto checks Amp auth, and a signed-out result preserves the other generation defaults.
       await writeFile(binary, `#!${process.execPath}
 import { existsSync, watch, writeFileSync } from 'node:fs';
 const root = new URL('.', import.meta.url);

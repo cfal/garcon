@@ -26,7 +26,6 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 pub const LEDGER_RECORD_LIMIT: usize = 1000;
-// Evicting a steering identity could redeliver an already delivered native steer.
 pub const STEER_IDENTITY_LIMIT: usize = 10_000;
 pub const TURN_RESULT_BYTE_LIMIT: usize = 4 * 1024 * 1024;
 pub const TOTAL_TURN_RESULT_BYTE_LIMIT: usize = 64 * 1024 * 1024;
@@ -189,7 +188,6 @@ pub struct CommandLedgerRecord {
     pub updated_at: String,
     pub turn_id: Option<String>,
     pub entry_id: Option<String>,
-    // Updating a property preserves its insertion slot, even after setting it to undefined.
     details: Vec<CommandLedgerDetail>,
     payload_at_end: bool,
 }
@@ -569,7 +567,6 @@ impl CommandLedger {
             .map(|record| record.borrow().clone())
     }
 
-    /// Registers immediately so a terminal receipt cannot be evicted before the future is polled.
     pub fn wait_for_turn_terminal<E, F: FnOnce() -> E>(
         &self,
         chat_id: &str,
@@ -666,7 +663,6 @@ impl CommandLedger {
                 if bytes as f64 > self.turn_result_byte_limit {
                     CommandTurnResult::unavailable(TooLarge)
                 } else {
-                    // This record is not public, so it cannot be a candidate.
                     drop(record);
                     state.expire_terminal_results(bytes, self.total_turn_result_byte_limit);
                     let result =
@@ -817,8 +813,6 @@ impl CommandLedger {
 
     pub fn capture_chat_deletion(&self, chat_id: &str) -> ChatDeletionReceipts {
         let mut state = self.state.borrow_mut();
-        // The registry removal still holds the chat key. Transfer its fence to the
-        // old receipts so a recreated chat is independent before publication catches up.
         state.pending_chat_deletions.shift_remove(chat_id);
         let keys: Vec<_> = state
             .records
@@ -1138,7 +1132,6 @@ impl LedgerState {
     }
 
     fn next_record(&self, cursor: &mut u64) -> Option<LiveRecord> {
-        // Publication can trim records, so resume by insertion ordinal rather than index.
         let i = self
             .records
             .as_slice()

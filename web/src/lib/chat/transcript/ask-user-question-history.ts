@@ -54,7 +54,6 @@ function selectedOptionIds(
 ): string[] {
 	const optionIdByLabel = new Map(question.options.map((option) => [option.label, option.id]));
 	if (question.allowFreeText) {
-		// Native answers contain labels or text, never generated option IDs.
 		const values = completeAnswerValues(answer);
 		if (values.some((value) => !optionIdByLabel.has(value))) return [];
 		return Array.from(new Set(values.map((value) => optionIdByLabel.get(value)!)));

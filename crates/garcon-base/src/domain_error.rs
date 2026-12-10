@@ -8,21 +8,16 @@ use garcon_contract::{
 
 use crate::errors::{DiagnosticError, ErrorMetadata};
 
-/// An error the server reports to a client with a structured code, the HTTP
-/// status to answer with, and whether sending the request again can succeed.
 #[derive(Debug)]
 pub struct DomainError {
     pub code: ErrorCode,
     pub message: String,
     pub status: u16,
     pub retryable: bool,
-    /// The error class the original names, with the fields a subclass adds.
     pub kind: DomainErrorKind,
-    /// The error that caused this one, as `ErrorOptions.cause` holds it.
     pub cause: Option<Box<dyn Error>>,
 }
 
-/// Which original error class this `DomainError` represents.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DomainErrorKind {
     Domain,
@@ -36,7 +31,6 @@ pub enum DomainErrorKind {
 }
 
 impl DomainErrorKind {
-    /// The name the original gives the error.
     pub fn name(&self) -> &'static str {
         match self {
             DomainErrorKind::Domain => "DomainError",
@@ -49,8 +43,6 @@ impl DomainErrorKind {
 }
 
 impl DomainError {
-    /// Creates the error. The original defaults the status to 400 and makes
-    /// the error not retryable; a caller passes both.
     pub fn new(
         code: ErrorCode,
         message: impl Into<String>,
@@ -67,8 +59,6 @@ impl DomainError {
         }
     }
 
-    /// Creates a `ValidationDomainError`: a request the server could not read,
-    /// answered with 400.
     pub fn new_validation(message: impl Into<String>) -> DomainError {
         DomainError {
             kind: DomainErrorKind::Validation,
@@ -76,8 +66,6 @@ impl DomainError {
         }
     }
 
-    /// Creates a `ProjectUnavailableError`: a project path that cannot be
-    /// used, answered with 409.
     pub fn new_project_unavailable(
         project_path: impl Into<String>,
         reason: ProjectUnavailableReason,
@@ -93,7 +81,6 @@ impl DomainError {
         }
     }
 
-    /// Refuses work under the previous owner until a decided handoff rolls forward.
     pub fn new_ownership_transfer_pending() -> Self {
         Self {
             kind: DomainErrorKind::OwnershipTransferPending,
@@ -118,7 +105,6 @@ impl DomainError {
         }
     }
 
-    /// The same error, caused by `cause`.
     pub fn with_cause(self, cause: Box<dyn Error>) -> DomainError {
         DomainError {
             cause: Some(cause),
@@ -141,7 +127,6 @@ impl Error for DomainError {
     }
 }
 
-/// A domain error whose caller can also inspect the degraded history state.
 #[derive(Debug)]
 pub struct TranscriptHistoryUnavailableError {
     domain: DomainError,
@@ -201,8 +186,6 @@ pub const TRANSCRIPT_UNAVAILABLE_MESSAGE: &str = "Chat transcript is unavailable
 pub const TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE: &str =
     "Chat transcript is temporarily unavailable. Retry the request.";
 
-/// The message for a chat whose transcript cannot be read: it says whether
-/// sending the request again can succeed.
 pub fn transcript_unavailable_message(retryable: bool) -> &'static str {
     if retryable {
         TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE
@@ -211,8 +194,6 @@ pub fn transcript_unavailable_message(retryable: bool) -> &'static str {
     }
 }
 
-/// Whether `error` is a `DomainError` or one of its subclasses.
-/// Its fields are read through `as_domain_error(error)`.
 pub fn is_domain_error(error: &(dyn Error + 'static)) -> bool {
     as_domain_error(error).is_some()
 }
@@ -343,7 +324,6 @@ mod tests {
             error.cause.as_deref().map(ToString::to_string).as_deref(),
             Some("the disk is full")
         );
-        // The cause does not change what the error says.
         assert_eq!(error.to_string(), "Chat parent could not be saved");
         assert!(error.source().and_then(|cause| cause.source()).is_none());
     }

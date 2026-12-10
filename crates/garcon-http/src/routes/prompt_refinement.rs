@@ -1,5 +1,3 @@
-//! The prompt refinement route.
-
 use std::rc::Rc;
 
 use garcon_base::{http_body::MalformedJsonError, http_error::json_error};

@@ -131,7 +131,6 @@ for (const backend of remoteBackendsForTrace()) {
       expect(client.eventsSince(cursor).filter(event => event.type === 'executors-changed'
         && event.executors.some(executor => executor.id === executorId && executor.availability !== 'ready'))).toEqual([]);
 
-      // Reverse bulk RPC can invoke forward primary work without holding its reply lane.
       const forkId = fixture.newChatId();
       const fork = { sourceChatId: historyId, chatId: forkId };
       const forked = await invokeCliProbe<ForkChatResponse>(configDir, role, 'fork', fork);

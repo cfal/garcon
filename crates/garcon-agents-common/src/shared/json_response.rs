@@ -1,5 +1,3 @@
-//! Reads error messages from JSON responses.
-
 use std::borrow::Cow;
 
 use garcon_base::errors::{ErrorInput, js_string};

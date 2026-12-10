@@ -1,6 +1,3 @@
-// App-session sidebar search state. Owns active filtering, search dialog state,
-// and saved-search CRUD so mobile drawer remounts do not reset search context.
-
 import type { SavedChatSearch } from '$lib/api/settings';
 import {
 	isEmptyFilter,
@@ -210,9 +207,6 @@ export class SidebarSearchStore {
 		this.highlightedResultIndex = 0;
 	}
 
-	// Clears every search dialog state without the suspend/resume origin
-	// paths, so a dialog cluster that outlived a mobile drawer remount can
-	// never reopen. Applied filters (activeQuery) survive.
 	resetDialogs(): void {
 		this.managerOrigin = null;
 		this.editorOrigin = null;

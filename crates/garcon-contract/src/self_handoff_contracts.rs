@@ -1,6 +1,3 @@
-//! Self-handoff run command requests, shared with
-//! `contract/self-handoff-contracts.ts`.
-
 use serde::Serialize;
 use serde_json::Value;
 

@@ -1,5 +1,3 @@
-//! Explicit controller startup and teardown seams for controller tests.
-
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use garcon_base::subscription::Subscription;
@@ -20,7 +18,6 @@ pub(crate) type ObserveStores = Box<dyn FnOnce(Rc<TicketRuntime>, Rc<PullRequest
 
 #[derive(Default)]
 pub(crate) struct ControllerTestHooks {
-    /// Names each resource as teardown closes it, in order.
     pub closed: Rc<RefCell<Vec<&'static str>>>,
     pub workspace_route_inventory: Vec<(String, bool)>,
     pub clock: Option<Rc<dyn garcon_js::Clock>>,
@@ -35,6 +32,5 @@ pub(crate) struct ControllerTestHooks {
     pub close_reviews_on_start: bool,
     #[cfg(unix)]
     pub local_executor: LocalExecutorTestHooks,
-    /// Runs after every production resource has dropped.
     pub last_drop_probe: Option<Subscription>,
 }

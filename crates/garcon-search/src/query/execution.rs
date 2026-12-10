@@ -62,7 +62,6 @@ fn serialize_index<S: Serializer>(
     {
         return value.serialize(writer);
     }
-    // The nonempty allowlist branch appends pendingChatCount after the failure fields.
     let mut object = writer.serialize_struct("ChatSearchIndexStatus", 8)?;
     object.serialize_field("indexedChatCount", &value.indexed_chat_count)?;
     object.serialize_field("failedChatCount", &value.failed_chat_count)?;

@@ -460,7 +460,6 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
         'user-message', 'assistant-message', 'agent-switch', 'user-message',
         'transcript-notice', 'assistant-message', 'agent-switch',
       ]);
-      // Reload keeps frozen conversation and switch boundaries, not the carryover status notice.
       const prefix = frozen.messages.filter(({ message }) => message.type !== 'transcript-notice')
         .map(({ message }, index) => ({ ordinal: index + 1, message }));
       model.scriptTurn([chatCompletionsText(lastReply)]);

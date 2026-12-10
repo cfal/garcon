@@ -50,7 +50,6 @@ export class ChatBoardViewportState {
 			this.options.focus.setRoot(this.root);
 		});
 
-		// Supplies bookmark-aware focus while the workspace replaces presentation hosts.
 		$effect(() =>
 			frameBridge.provideRenderer({
 				attach: () => {},
@@ -145,7 +144,6 @@ export class ChatBoardViewportState {
 	}
 
 	#isPresentationChangePending(): boolean {
-		// Chromium can reset scrollTop before ResizeObserver commits the new band.
 		const width = this.root?.getBoundingClientRect().width ?? 0;
 		return width > 0 && this.#presentationBandForWidth(width) !== this.presentationBand;
 	}
@@ -157,7 +155,6 @@ export class ChatBoardViewportState {
 		if (!this.#validLaneScrollKeys.has(key)) return;
 		const offsets = this.options.memory.laneScrollOffsets;
 		if (offsets.get(key) === scrollTop) return;
-		// Checks the band with the scroll sample, before a resize can invalidate it.
 		if (this.#isPresentationChangePending()) return;
 		offsets.set(key, scrollTop);
 	};

@@ -169,7 +169,6 @@ test('persists inline image size limits and bounds local and external images wit
         await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
         const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
         const sizeSelect = dialog.getByRole('combobox', { name: 'Inline image thumbnail size (px)' });
-        // Isolates preference changes from desktop/mobile presentation remounts.
         const originalImage = await smallImage.elementHandle();
         const originalSource = await smallImage.getAttribute('src');
         await sizeSelect.selectOption(size);

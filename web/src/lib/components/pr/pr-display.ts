@@ -1,6 +1,3 @@
-// Pure presentation helpers for the pull request viewer. Maps PR domain state
-// to semantic-token classes so components stay free of hard-coded palettes.
-
 import type {
 	PullRequestCheck,
 	PullRequestChecksState,
@@ -137,7 +134,6 @@ export function reviewRunChip(run: PullRequestReviewRun): ReviewChip | null {
 	}
 }
 
-// The one chip an inbox row shows: the review of the current head, else why it was skipped.
 export function inboxReviewChip(entry: PullRequestReviewInboxEntry): ReviewChip | null {
 	const run = entry.latestRun;
 	const head = entry.pull.headRefOid;
@@ -167,7 +163,6 @@ const CHECK_ORDER: Record<PullRequestCheck['state'], number> = {
 	skipped: 4,
 };
 
-// Failing checks first, then running ones, so what needs attention is on top.
 export function sortChecksForReview(checks: readonly PullRequestCheck[]): PullRequestCheck[] {
 	return checks.toSorted((left, right) => CHECK_ORDER[left.state] - CHECK_ORDER[right.state]);
 }

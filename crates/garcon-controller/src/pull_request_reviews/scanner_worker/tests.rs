@@ -1,6 +1,3 @@
-//! Tests for repository scans: deferred reads, scan slots, coalescing, and
-//! panics.
-
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -652,7 +649,6 @@ fn scanner_with_clock(
 
 #[tokio::test]
 async fn a_clock_panic_while_dispatching_does_not_claim_a_scan_slot() {
-    /// Panics on the given call, counting from one.
     struct CountdownClock(Rc<ManualClock>, Cell<u32>);
     impl Clock for CountdownClock {
         fn now_ms(&self) -> i64 {
@@ -678,7 +674,6 @@ async fn a_clock_panic_while_dispatching_does_not_claim_a_scan_slot() {
                 Box::pin(async { scoped(list(vec![scan_pull(HEAD)])) })
             })
         };
-        // The first read is the pass's time and the second the repository's attempt time.
         let clock = Rc::new(CountdownClock(fixture.clock.clone(), Cell::new(2)));
         let invoked = clock.clone();
         let scanning = scanner_with_clock(&fixture, read, clock);

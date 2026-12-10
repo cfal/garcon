@@ -39,7 +39,6 @@ export function apkSignerFingerprint(output) {
   const counts = lines.filter(line => line.startsWith('Number of signers:'));
   const certificates = lines.filter(line => line.includes('certificate SHA-256 digest')
     && !/^Source Stamp Signer: certificate SHA-256 digest: [a-fA-F0-9]{64}$/.test(line));
-  // Build Tools 37 uses scheme labels; rotation and hybrid identities need a richer manifest.
   const fingerprint = certificates.length === 1
     ? /^(?:V1|V2|V3\.0) Signer: certificate SHA-256 digest: ([a-fA-F0-9]{64})$/.exec(certificates[0])?.[1]
     : undefined;

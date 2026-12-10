@@ -1,6 +1,3 @@
-//! Agent auth login and device auth shapes, shared with
-//! `contract/agent-auth.ts`.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

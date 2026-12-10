@@ -42,7 +42,6 @@ async fn start_tracked_git(
         .spawn()
         .unwrap();
     let input = child.stdin.take().unwrap();
-    // The subprocess stays alive until the test closes its input.
     std::mem::drop(track_git_process(async move {
         assert!(child.wait().await?.success());
         settled.set(true);

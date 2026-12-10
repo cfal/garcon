@@ -37,7 +37,6 @@ pub(super) const RELEASE: u8 = b'R';
 pub(super) const SOURCE: &str = "GARCON_CALLBACK_PEER_SOURCE ";
 pub(super) const CHILD: &str = "GARCON_CALLBACK_PEER_CHILD ";
 pub(super) const OCCURRENCE: &str = "synthetic-permission";
-// The fixture observes the child's real Stop separately, without subscribing to its terminal result.
 pub(super) const START: &str = r#"<garcon-start-agent ref="task" async="true" agent="fixture" model="fixture" title="Synthetic task">Synthetic task.</garcon-start-agent>"#;
 pub(super) const NEXT: &str = "Synthetic row immediately after the embedded start command";
 
@@ -254,7 +253,6 @@ impl AgentRuntimeExecution for Runtime {
         request: AgentRuntimeResumeRequest,
         publish: AgentRuntimePublisher,
     ) -> ExecutorResult<()> {
-        // A queued admission reply can drain after the source Stop. It is not either measured turn.
         let Some(AgentChildOutcomeNoticeDetail::AgentStartOutcome(result)) =
             parse_garcon_agent_result(&request.prompt)
         else {

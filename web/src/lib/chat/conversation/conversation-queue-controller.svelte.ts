@@ -127,7 +127,6 @@ export class ConversationQueueController {
 			});
 		this.#controlRefreshByChatId.set(chatId, refresh);
 		void refresh.catch(() => {
-			// A later broadcast, reconnect, or server-side admission check still preserves FIFO.
 		});
 		return refresh;
 	}
@@ -136,7 +135,6 @@ export class ConversationQueueController {
 		try {
 			await refresh;
 		} catch {
-			// The server rejects a direct run while queued inputs are pending.
 		}
 	}
 

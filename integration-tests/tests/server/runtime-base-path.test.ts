@@ -71,14 +71,12 @@ for (const basePath of ['', '/garcon', '/tools/garcon']) {
         expect(missingShare.status).toBe(404);
         expect(unknownShare.status).toBe(404);
         expect(await missingShare.text()).toBe(await unknownShare.text());
-        // The burst proves the real listener passes its client address to the limiter.
         let probe = await request('/api/v1/shared?token=synthetic-unknown-token');
         for (let attempt = 0; attempt < SHARED_CHAT_RATE_LIMIT_MAX_REQUESTS && probe.status === 404; attempt++) {
           probe = await request('/api/v1/shared?token=synthetic-unknown-token');
         }
         expect(probe.status).toBe(429);
         expect(probe.headers.get('retry-after')).toBe(String(SHARED_CHAT_RATE_LIMIT_WINDOW_MS / 1_000));
-        // The page and plain-text routes share that budget.
         expect((await request(`/shared/llm/${share.shareToken}`)).status).toBe(429);
         expect((await fetch(origin + share.shareUrl, { headers: { Accept: 'text/html' } })).status).toBe(429);
 

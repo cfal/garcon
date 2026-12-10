@@ -23,7 +23,6 @@ impl OpenCodeRuntime {
             activate_open_code_session_turn(session, input, self.now());
             return;
         }
-        // INFALLIBLE: wall-clock time fits a JavaScript Date.
         let started_at =
             garcon_js::to_iso_string(self.options.clock.now_ms()).expect("valid wall clock time");
         self.sessions.borrow_mut().insert(

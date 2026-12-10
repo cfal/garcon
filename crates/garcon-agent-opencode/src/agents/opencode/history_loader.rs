@@ -1,5 +1,3 @@
-//! Loads stored OpenCode messages and converts them into transcript rows.
-
 use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
 use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::{
@@ -103,8 +101,6 @@ fn user_images(message: &Value) -> Vec<ChatImage> {
         .collect()
 }
 
-// Compaction summaries and their continuation prompts are provider bookkeeping.
-// A failed summary and a manual boundary retain the summary's message identity.
 #[derive(Default)]
 struct StoredMessageVisibility {
     overflow_pending: bool,
@@ -357,7 +353,6 @@ fn append_stored_message(
 ) {
     let info = &message["info"];
     let time = &info["time"];
-    // INFALLIBLE: a wall-clock reading fits a JavaScript Date.
     let ts = date_to_iso(time.get("created"))
         .unwrap_or_else(|| to_iso_string(clock.now_ms()).expect("valid wall clock time"));
     let mut push = |message, entry: &Value, ordinal| {
@@ -536,7 +531,6 @@ pub async fn load_required_open_code_chat_messages(
     let messages = request_scoped_stored_messages(id, client, options)
         .await?
         .ok_or(OpenCodeTranscriptNotFoundError)?;
-    // Validation, projection, and dropping the decoded tree are whole-history work.
     tokio::task::spawn_blocking(move || import_owned_messages(messages, &clock))
         .await?
         .map_err(|message| error("Error", message))

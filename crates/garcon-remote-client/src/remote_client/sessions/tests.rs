@@ -1,5 +1,3 @@
-//! Tests that a call pinned to another worker instance is not dispatched.
-
 use garcon_interface::execution_runtime::ExecutorServices;
 use garcon_link::{
     message_session::{SessionError, SessionSocket},

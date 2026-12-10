@@ -483,9 +483,6 @@ async fn after_a_panicking_abort_task_the_turn_finishes_steers_and_retires() {
         .await;
 }
 
-// With containment on, the error branch recovers the turn itself, so the
-// recover guard only matters when the task unwinds or is dropped: turning
-// that guard off alone leaves this test passing by design.
 #[tokio::test(start_paused = true)]
 async fn a_terminal_deferred_during_a_failed_abort_is_delivered() {
     LocalSet::new()
@@ -530,8 +527,6 @@ async fn a_terminal_deferred_during_a_failed_abort_is_delivered() {
                 .await;
             assert!(!timeout(LIMIT, stopping).await.unwrap());
             drop(fault);
-            // Only the contained panic at the plant logs the warning with the
-            // plant's message and a backtrace; the plain rejection logs neither.
             let failures = log.entries("OpenCode session abort failed");
             let [fields] = failures.as_slice() else {
                 panic!("expected one contained abort panic, got {}", failures.len());

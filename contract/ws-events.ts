@@ -113,12 +113,9 @@ export type ChatReloadPhase = typeof CHAT_RELOAD_PHASES[number];
 
 export interface ChatReloadProgress {
   readonly phase: ChatReloadPhase;
-  // Native history rows read so far, or the total being saved.
   readonly rows: number;
 }
 
-// Sent at least once a second while a reload runs, so the client can tell a
-// long reload from a lost one.
 export class ChatReloadProgressMessage implements ChatReloadProgress {
   readonly type = 'chat-reload-progress' as const;
   constructor(
@@ -266,8 +263,6 @@ function parseChatOperationalNoticeDetail(value: unknown): ChatOperationalNotice
   }
 }
 
-// Process-only advisory overlay for the chat feed. Notices never enter the
-// transcript sequence space, pages, replay, search, or shares.
 export class ChatOperationalNoticeMessage {
   readonly type = 'chat-operational-notice' as const;
   constructor(
@@ -409,7 +404,6 @@ export class PreamblesInvalidatedMessage {
   constructor(public reason: PreamblesInvalidationReason) {}
 }
 
-// Body-free per-chat invalidation; distinct from workspace catalog invalidation.
 export class ChatPreamblesInvalidatedMessage {
   readonly type = 'chat-preambles-invalidated' as const;
   constructor(

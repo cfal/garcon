@@ -56,7 +56,6 @@ test.each(['paginated', 'legacy'] as const)('keeps saved native providers on res
             const path = String(native.nativeSession!.value.path);
             const lines = (await readFile(path, 'utf8')).trimEnd().split('\n');
             const metadata = JSON.parse(lines[0]!);
-            // Selects the legacy decoding path; paginated history is exercised through list APIs.
             metadata.payload.history_mode = 'legacy';
             delete metadata.payload.history_base;
             lines[0] = JSON.stringify(metadata);
@@ -237,7 +236,6 @@ test.each(['paginated', 'legacy'] as const)('preserves endpoint-bound Codex sess
         if (restart) {
           await fixture.restartGarcon({ beforeStart: async () => {
             if (historyMode !== 'legacy') return;
-            // Exercises the supported legacy JSONL fork path, not the paginated projection.
             const path = String(native.nativeSession!.value.path);
             const lines = (await readFile(path, 'utf8')).trimEnd().split('\n');
             const metadata = JSON.parse(lines[0]!);

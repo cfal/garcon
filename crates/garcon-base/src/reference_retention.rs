@@ -1,8 +1,5 @@
-//! Holds durable references across persistence and publication.
-
 use std::{cell::RefCell, collections::HashMap, error::Error, rc::Rc};
 
-/// Protects the proposed and previous IDs, in that order, until publication settles.
 pub type RetainReferences =
     Rc<dyn Fn(&[String], &[String]) -> Result<ReferenceLease, Box<dyn Error>>>;
 
@@ -39,7 +36,6 @@ impl ReferenceWrites {
         ReferenceLease::new(move || {
             let mut writers = owner.borrow_mut();
             for id in ids {
-                // INFALLIBLE: each lease owns exactly the counts it added.
                 let count = writers.get_mut(&id).expect("retained reference");
                 *count -= 1;
                 if *count == 0 {

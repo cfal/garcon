@@ -28,7 +28,6 @@ export function cliCommand(runtime?: RuntimeKind): string[] {
   return [requireRustTestBinary(REPO_ROOT, process.env.GARCON_TEST_RUST_CLI_BINARY, 'garcon-cli')];
 }
 
-// Every suite spawn of the CLI goes through here, so each launch is suite evidence.
 export function spawnCli<
   const In extends Bun.SpawnOptions.Writable = 'ignore',
   const Out extends Bun.SpawnOptions.Readable = 'pipe',
@@ -36,7 +35,6 @@ export function spawnCli<
 >(arguments_: readonly string[], options: Bun.SpawnOptions.SpawnOptions<In, Out, Err>, runtime?: RuntimeKind) {
   const child = Bun.spawn([...cliCommand(runtime), ...arguments_], options);
   try {
-    // Synchronously, because a test may end as soon as the child exits.
     recordSuiteLaunchSync('cli', cliImplementation(runtime));
   } catch (error) {
     child.kill();
@@ -49,8 +47,6 @@ export function cliRuntime(fixture: IntegrationFixture): RuntimeKind {
   return fixture.client.executorId === 'local' ? 'controller' : 'executor';
 }
 
-// Remote lanes keep the controller's runtime under the fixture's own directories and the
-// executor gateway's under the worker's, even though both are the same in-process.
 function cliDirectories(fixture: IntegrationFixture, runtime: RuntimeKind) {
   return runtime === 'controller' ? fixture.dirs : fixture.executionDirs;
 }

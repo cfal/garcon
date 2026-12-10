@@ -69,7 +69,6 @@ describe('scripted Codex escalation', () => {
             `${chatId} session created`,
             { afterIndex: cursor },
           );
-          // The initial reservation also emits Running. Only the post-session frame observes launch completion.
           const afterSession = cursor + fixture.client.eventsSince(cursor).indexOf(session) + 1;
           await fixture.client.waitForEvent(
             (event): event is ChatProcessingUpdatedMessage => event.type === 'chat-processing-updated'
@@ -173,9 +172,6 @@ describe('scripted Codex escalation', () => {
         ]);
 
         const streamed = await fixture.client.getMessages(chatId);
-        // Codex can stream a denial that misses its early-exit window; only completed live items count.
-        // https://github.com/openai/codex/blob/83086188ae0614bd882818ff1aa23f3194962012/codex-rs/core/src/unified_exec/process.rs#L355-L395
-        // https://github.com/openai/codex/blob/83086188ae0614bd882818ff1aa23f3194962012/codex-rs/core/src/unified_exec/process_manager.rs#L785-L835
         const liveCommandIds = await protocolProbe.readCompletedCommandItemIds();
         expect([
           ['call_escalated_retry'],

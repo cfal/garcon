@@ -1,6 +1,3 @@
-//! Applies the transcript search setting: enables, disables, and rebuilds the
-//! index.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;
@@ -156,7 +153,6 @@ impl TranscriptSearchSettingsCoordinator {
                 SETTINGS_LOCK_KEY,
                 || async {
                     let confirmed = self.settings.confirm_durability().await;
-                    // A ready confirmation must not disable the index in the caller's stack.
                     microtask_hop().await;
                     confirmed?;
                     if !self.settings.is_enabled() {

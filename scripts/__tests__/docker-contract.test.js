@@ -38,7 +38,6 @@ let dockerignore;
 let dockerPublishWorkflow;
 let rootPackage;
 let integrationPackage;
-let opencodeSdkClient;
 let opencodeSupervisor;
 
 beforeAll(async () => {
@@ -51,7 +50,6 @@ beforeAll(async () => {
     dockerPublishWorkflow,
     rootPackage,
     integrationPackage,
-    opencodeSdkClient,
     opencodeSupervisor,
   ] = await Promise.all([
     readFile(path.join(repositoryRoot, 'Dockerfile'), 'utf8'),
@@ -62,7 +60,6 @@ beforeAll(async () => {
     readFile(path.join(repositoryRoot, '.github/workflows/docker-publish.yml'), 'utf8'),
     readFile(path.join(repositoryRoot, 'package.json'), 'utf8').then(JSON.parse),
     readFile(path.join(repositoryRoot, 'integration-tests/package.json'), 'utf8').then(JSON.parse),
-    readFile(path.join(repositoryRoot, 'crates/garcon-agent-opencode/src/agents/opencode/sdk_client.rs'), 'utf8'),
     readFile(path.join(repositoryRoot, 'integration-tests/support/opencode-process-supervisor.ts'), 'utf8'),
   ]);
 });
@@ -168,7 +165,6 @@ describe('Docker contract', () => {
   test('keeps the OpenCode CLI, SDK, and integration supervisor aligned', () => {
     const openCodeVersion = integrationPackage.devDependencies['opencode-ai'];
     expect(dockerfile).toContain(`ARG OPENCODE_VERSION=${openCodeVersion}`);
-    expect(opencodeSdkClient).toContain(`\`@opencode-ai/sdk/v2\` (${openCodeVersion})`);
     expect(opencodeSupervisor).toContain(`export const PINNED_OPENCODE_VERSION = '${openCodeVersion}';`);
     expect(dockerfile).not.toContain('opencode-ai@latest');
   });
@@ -294,7 +290,6 @@ describe('Docker contract', () => {
       'scripts/build-web.js', 'scripts/runtime-shell.ts', 'scripts/rust-packaging.js', 'scripts/web-build-cache.js']) {
       expect(paths).toContain(path);
     }
-    // The image carries only the web build and the native binaries.
     for (const path of ['docker/**', 'legacy/cli/**', 'legacy/server/**', 'legacy/server-agents/**']) expect(paths).not.toContain(path);
     const verify = workflow.jobs.verify_pr;
     expect(verify['timeout-minutes']).toBe(60);
@@ -330,7 +325,6 @@ describe('Docker contract', () => {
     expect(Object.fromEntries(Object.entries(workflow.jobs).map(([name, job]) => [name, job['timeout-minutes']]))).toEqual({
       source: 10, verify_pr: 60, publish_sha: 90, smoke: 15, promote_main: 10, promote_release: 10,
     });
-    // A later push must not cancel an earlier commit's image: the guide promises a sha tag for every main commit.
     expect(workflow.concurrency).toBeUndefined();
     expect(workflow.jobs.publish_sha.concurrency).toEqual({
       group: 'docker-publish-sha-${{ needs.source.outputs.sha }}', 'cancel-in-progress': false,

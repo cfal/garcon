@@ -243,7 +243,6 @@ export function sanitizeGlobalShortcutOverrides(
 		if (binding && isSafeGlobalShortcutBinding(binding)) overrides[id] = binding;
 	}
 
-	// Preserves persisted custom bindings when a later release adds or moves a default.
 	for (const definition of GLOBAL_SHORTCUT_DEFINITIONS) {
 		if (Object.hasOwn(overrides, definition.id)) continue;
 		const defaultBinding = getDefaultGlobalShortcut(definition.id, isMac);

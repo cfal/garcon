@@ -45,7 +45,6 @@ async function seedDepthLimitChats(fixture: IntegrationFixture, count: number): 
         const view = store.currentView(chatId);
         if (!view) throw new Error('Missing synthetic transcript');
         let nested: JsonValue = LEAF;
-        // The stored payload, message, and content object account for the other levels.
         for (let i = 0; i < DEPTH - 3; i += 1) nested = [nested];
         store.append(chatId, view.viewId, [{
           kind: 'provider-row',
@@ -99,7 +98,6 @@ test('a row at the stored depth limit reaches page, socket, CLI, share and expor
 for (const executionBackend of remoteBackendsForTrace()) {
   test(`a depth-limit snapshot reaches status and both resume paths through the executor CLI (${executionBackend})`, async () => {
     await withCliFixture(`transcript-depth-gateway-${executionBackend}`, async fixture => {
-      // Each submission must read the limit row before it can append any new rows.
       const [synchronousChat, asynchronousChat] = await seedDepthLimitChats(fixture, 2);
       if (!synchronousChat || !asynchronousChat) throw new Error('Missing depth-limit chats');
       const status = await runCli(fixture, ['status', synchronousChat, '--messages', '1', '--json'], 'executor');

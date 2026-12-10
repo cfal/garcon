@@ -1,5 +1,3 @@
-//! Context returned only by the native, account-private CLI endpoint.
-
 use serde::Serialize;
 use serde_json::Value;
 

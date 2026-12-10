@@ -1,5 +1,3 @@
-//! Continues a settled conversation in a fresh, provider-neutral chat.
-
 use std::{cell::Cell, future::Future, rc::Rc};
 
 use async_trait::async_trait;
@@ -218,7 +216,6 @@ impl SelfHandoffCommands {
     }
 }
 
-/// The source chat and the ledgers reserved for a continuation that is not a replay.
 struct ContinuationSeed {
     entry: ChatRegistryEntry,
     ledgers: ContinuationLedgers,

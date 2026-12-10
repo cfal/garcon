@@ -163,7 +163,6 @@ impl ClaudeProbeTasks {
     pub fn observe_exit(&self, context: &'static str, exit: ClaudeExitStatus) {
         let errors = self.exit_errors.clone();
         self.spawn(async move {
-            // The probe can time out without having observed the actual child exit.
             if let Err(detail) = exit.await {
                 errors.borrow_mut().push((context, detail));
             }
@@ -208,7 +207,6 @@ thread_local! {
     static SUBPROCESS_SPAWN: RefCell<Option<Rc<SpawnOverride>>> = const { RefCell::new(None) };
 }
 
-/// Replaces process creation until the returned guard is dropped.
 #[cfg(all(test, unix))]
 pub(crate) fn override_subprocess_spawn(spawn: Rc<SpawnOverride>) -> impl Drop {
     struct Reset;
@@ -527,7 +525,6 @@ impl ClaudeProcessTransport {
     }
 
     pub(crate) fn retire_probe(&self, shutdown: &CancellationToken) -> Retirement {
-        // Discovery disables session persistence, so shutdown need not wait for an EOF flush.
         self.retire_with_shutdown(Some(shutdown.clone()))
     }
 
@@ -560,8 +557,6 @@ impl ClaudeProcessTransport {
 
 impl Inner {
     fn driver_panicked(&self, kind: ClaudeTransportFailureKind, report: &PanicReport) {
-        // The I/O task does not own Child. Close this process through its signal path
-        // and leave the shared exit observation running for retirement and shutdown.
         let signal_error = self.kill(ClaudeProcessSignal::Sigkill).err();
         report.log_agent(
             self.logger.as_ref(),

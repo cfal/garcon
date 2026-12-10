@@ -11,10 +11,6 @@ import { ReloadCapture } from './reload-capture.js';
 import { reloadCaptureRequest, type HttpStep, type RequestAuth, type ScenarioStep, type WebSocketStep } from './scenario.js';
 import { isObject, type Json } from './wildcard.js';
 
-// Response headers that are part of the contract. Per-response headers such as
-// Date are left out. Content-Length is compared only for uncompressed bodies,
-// since compressed lengths depend on the encoder and the decoded body is
-// compared instead.
 const CONTRACT_HEADERS = [
   'accept-ranges',
   'access-control-allow-origin',
@@ -50,8 +46,6 @@ export type CapturedBody =
   | { kind: 'empty' }
   | { kind: 'json'; value: Json }
   | { kind: 'text'; value: string }
-  // Too large to record whole. It is normalized like any other text and then
-  // kept as a digest.
   | { kind: 'large-text'; value: string }
   | { kind: 'bytes'; sha256: string; length: number };
 
@@ -59,7 +53,6 @@ export interface CapturedExchange {
   request: { method: string; path: string; auth: RequestAuth; rawHeaders?: HttpStep['rawHeaders'] };
   status: number;
   headers: Record<string, string>;
-  // Available to later request placeholders, not part of the golden.
   rawHeaders?: Headers;
   body: CapturedBody;
 }
@@ -70,11 +63,7 @@ export interface CapturedSocket {
   protocol: string;
   frames: Json[];
   activation?: Pick<CapturedExchange, 'status' | 'headers' | 'body'> | { error: string };
-  // How the server closed a connection it had accepted. Null for a refused
-  // upgrade: the client makes up a close code and reason for one, so they are
-  // not the server's behavior.
   close: { code: number; reason: string } | null;
-  // The HTTP response to a refused upgrade, which WebSocket clients hide.
   refusal: { status: number; contentType: string | null; body: string } | null;
   rawHeaders?: Headers;
 }
@@ -96,7 +85,6 @@ function base64Url(input: string | Buffer): string {
   return Buffer.from(input).toString('base64url');
 }
 
-// A well-formed HS256 token signed with an unrelated secret.
 function forgedToken(username: string): string {
   const header = base64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const now = Math.floor(Date.now() / 1000);
@@ -134,7 +122,7 @@ export function textOrBytes(bytes: Uint8Array, contentType: string): CapturedBod
   if (contentType.includes('json')) {
     try {
       return { kind: 'json', value: JSON.parse(text) as Json };
-    } catch { /* Malformed JSON is recorded as text. */ }
+    } catch { }
   }
   return { kind: 'text', value: text };
 }
@@ -169,8 +157,6 @@ function incomingHeaders(response: IncomingMessage): Headers {
 }
 
 async function rawHttpResponse(url: URL, method: string, headers: string[], body: string | undefined, signal: AbortSignal) {
-  // Fetch combines duplicate fields; node:http's flat header array writes
-  // them as separate lines. This mode must supply its own Host and framing.
   const response = await new Promise<IncomingMessage>((resolve, reject) => {
     const outgoing = httpRequest(url, {
       method, headers, agent: false, signal,
@@ -204,8 +190,6 @@ async function captureHttp(server: StartedServer, step: HttpStep, placeholders: 
   } else if (step.body !== undefined) {
     body = expandPlaceholders(step.body, placeholders.values);
   }
-  // Compression is requested explicitly unless the step chooses its own
-  // Accept-Encoding; an empty value sends none.
   if (!hasHeader('accept-encoding')) headers.set('Accept-Encoding', 'gzip');
   const url = requestUrl(server, step, placeholders);
   let response: { status: number; headers: Headers; bytes: Uint8Array };
@@ -231,8 +215,6 @@ async function captureHttp(server: StartedServer, step: HttpStep, placeholders: 
     }
     response = await rawHttpResponse(target, step.method, [...headers, ...raw].flat(), body, signal);
   } else {
-    // Redirects are recorded rather than followed. Decode the body ourselves
-    // so encoders that produce different bytes for the same content compare equal.
     const fetched = await fetch(url, {
       method: step.method,
       headers,
@@ -287,9 +269,6 @@ function parseFrame(data: unknown): Json {
   }
 }
 
-// Repeats a refused upgrade as a raw HTTP/1.1 request to record the status and
-// body the WebSocket client does not expose. A refused upgrade has no side
-// effects, so sending it twice is safe.
 function captureRefusal(url: string, protocols: string[]): Promise<Pick<CapturedSocket, 'refusal' | 'rawHeaders'>> {
   return new Promise((resolve, reject) => {
     const outgoing = httpRequest(url.replace(/^ws/, 'http'), {
@@ -311,7 +290,6 @@ function captureRefusal(url: string, protocols: string[]): Promise<Pick<Captured
         rawHeaders: incomingHeaders(response),
       });
     });
-    // An upgrade that succeeds on the second attempt is recorded as such.
     outgoing.on('upgrade', (response, socket) => {
       socket.destroy();
       resolve({ refusal: { status: response.statusCode ?? 101, contentType: null, body: '' } });
@@ -398,7 +376,6 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
       }
       frames.push(frame);
       if (step.frames === undefined || frames.length < step.frames) armQuietTimer();
-      // Terminal output streams past any limit; another correlated reply is a defect.
       else if (attachmentIds.size > 0) finish('frame limit');
       else if (frames.length > step.frames) finish('frame overflow');
       else armQuietTimer();
@@ -445,8 +422,6 @@ async function waitForChatMetadata(server: StartedServer, step: HttpStep, placeh
   if (!chatId) throw new Error('Waiting for chat metadata requires a chat ID');
   const list: HttpStep = { method: 'GET', path: '/api/v1/chats', auth: step.auth ?? 'token' };
   const signal = AbortSignal.timeout(10_000);
-  // Startup repair can broadcast before the test connects. The refreshed list
-  // retains a positive signal: lastActivityAt is null until metadata is valid.
   while (!signal.aborted) {
     const capture = await captureHttp(server, list, placeholders, signal);
     if (capture.status !== 200 || capture.body.kind !== 'json'

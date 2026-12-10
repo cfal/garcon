@@ -70,8 +70,6 @@ test('reports a definitely undelivered permission when its claim cannot be resto
             event.type === 'chat-activity-updated' && event.chatId === chatId && event.activityStatus === 'working',
           'the still-live permission is claimed', { afterIndex: claimCursor, timeoutMs: 8_000 },
         );
-        // Fence the warm view through a real history read, without retiring the
-        // claim or depending on eviction. Only the unrelated input is edited.
         const db = new Database(dbPath, { readwrite: true, create: false });
         const view = snapshot.transientFeed.transcriptViewId;
         let first: Response;
@@ -99,8 +97,6 @@ test('reports a definitely undelivered permission when its claim cannot be resto
           db.close();
         }
         const body: unknown = await first.json();
-        // Same request ID: a definite-failure receipt revalidates the now
-        // unactionable claim. An unknown receipt replays 500 instead.
         const replay = await decide();
         const replayed: unknown = await replay.json();
         expect(readPermissionRows()).toEqual(expectedRows);

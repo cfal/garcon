@@ -1,5 +1,3 @@
-//! Native PTY I/O for the executor terminal manager.
-
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::rc::Rc;
@@ -23,9 +21,6 @@ use tokio_util::sync::CancellationToken;
 const READ_BYTES: usize = 4096;
 const OUTPUT_QUEUE: usize = 16;
 const POLL_INTERVAL: Duration = Duration::from_millis(8);
-/// PTY threads copy bounded chunks and never recurse on input, so they keep std's 2 MiB
-/// default rather than the server stack, independent of `RUST_MIN_STACK`. That leaves room to
-/// capture and format the backtrace of a contained panic.
 const PTY_THREAD_STACK_BYTES: usize = 2 * 1024 * 1024;
 
 pub(super) struct PtyCommand {
@@ -42,13 +37,10 @@ pub(super) struct PtyCommand {
 pub(super) enum PtyEvent {
     Output(String),
     Exited(u32),
-    /// A PTY thread panicked: the child was reaped, and it has no native exit code to report.
     Failed,
 }
 
 pub(super) trait PtyControl {
-    /// Hands the input to the PTY's writer thread and returns at once, as the original's
-    /// synchronous `pty.write` does.
     fn write(&self, data: String) -> ExecutorResult<()>;
     fn resize(&self, cols: u16, rows: u16) -> ExecutorResult<()>;
     fn kill(&self);
@@ -77,11 +69,8 @@ type Reader = Box<dyn Read + Send>;
 
 struct Handles {
     master: Mutex<Option<Master>>,
-    // Dropping the master's writer sends a newline and EOF to the terminal, so it outlives the
-    // reader thread: the last holder of the handles releases it.
     writer: Mutex<Writer>,
     stopped: CancellationToken,
-    /// Set before `stopped` when a thread's panic ends the terminal, so its exit is reported.
     failed: AtomicBool,
 }
 
@@ -96,14 +85,12 @@ impl Handles {
     }
 }
 
-/// Runs a PTY thread's body; a panic in it ends the terminal instead of leaving it half served.
 fn contain_thread(site: &'static str, handles: &Handles, body: impl FnOnce()) {
     if let Err(report) = contain_sync(site, || {
         test_fault::maybe_panic(site);
         body();
     }) {
         handles.fail();
-        // A second planted panic stands for a failing logger after the terminal is ended.
         test_fault::maybe_panic(site);
         report.log(
             &create_logger("terminals:manager"),
@@ -112,7 +99,6 @@ fn contain_thread(site: &'static str, handles: &Handles, body: impl FnOnce()) {
     }
 }
 
-/// What the writer thread does next, in the order it was handed over.
 enum Instruction {
     Write(Vec<u8>),
     Resize { cols: u16, rows: u16 },
@@ -120,7 +106,6 @@ enum Instruction {
 
 struct NativePty {
     handles: Arc<Handles>,
-    /// The writer thread's inbox; dropping it ends that thread.
     instructions: Sender<Instruction>,
 }
 
@@ -172,12 +157,8 @@ impl PtyControl for NativePty {
     }
 }
 
-// The PTY's writer thread, as bun-pty has one: every write and resize is done here, in the
-// order handed over, so the caller's loop never waits on the terminal.
 fn write_loop(pending: Receiver<Instruction>, handles: &Handles) {
     for instruction in pending {
-        // Input handed over just before a kill is dropped there, as bun-pty's write returns
-        // at once while its terminal is closing.
         if handles.stopped.is_cancelled() {
             continue;
         }
@@ -186,7 +167,6 @@ fn write_loop(pending: Receiver<Instruction>, handles: &Handles) {
                 .and_then(|mut writer| write_all(&mut writer, &data, &handles.stopped)),
             Instruction::Resize { cols, rows } => resize(handles, cols, rows),
         };
-        // bun-pty's writer thread drops the chunk that failed and goes on with the next.
         if let Err(error) = result {
             log_write_error(error);
         }
@@ -197,7 +177,6 @@ fn write_all(writer: &mut Writer, data: &[u8], stopped: &CancellationToken) -> i
     let mut remaining = data;
     while !remaining.is_empty() && !stopped.is_cancelled() {
         match writer.write(remaining) {
-            // Nothing taken for a non-empty buffer is a closed handle, not a full terminal.
             Ok(0) => {
                 return Err(io::Error::new(
                     io::ErrorKind::WriteZero,
@@ -206,7 +185,6 @@ fn write_all(writer: &mut Writer, data: &[u8], stopped: &CancellationToken) -> i
             }
             Ok(n) => remaining = &remaining[n..],
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            // The terminal's input buffer is full, as it stays while the shell reads nothing.
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 std::thread::sleep(POLL_INTERVAL);
             }
@@ -227,7 +205,6 @@ fn log_write_error(error: io::Error) {
     create_logger("terminals:manager").warn(&format!("terminal PTY write failed: {error}"));
 }
 
-// A failed thread start must still reap the process it was going to supervise.
 struct ReapChild(NativeChild);
 
 impl Drop for ReapChild {
@@ -245,11 +222,8 @@ struct PtySpawnError(#[source] Box<dyn std::error::Error + Send + Sync>);
 
 #[cfg(test)]
 thread_local! {
-    /// The thread `start_thread` refuses, as a start fails for want of a resource.
     static REFUSED_THREAD: std::cell::RefCell<Option<&'static str>> =
         const { std::cell::RefCell::new(None) };
-    /// A fault site, and how often it fires, armed on each thread `start_thread` starts, as
-    /// `test_fault` arms only the thread that asks.
     static THREAD_FAULT: std::cell::Cell<Option<(&'static str, usize)>> =
         const { std::cell::Cell::new(None) };
 }
@@ -316,7 +290,6 @@ fn launch(command: PtyCommand) -> io::Result<(NativePty, mpsc::Receiver<PtyEvent
     ))
 }
 
-// Starts the reader and the writer of an opened terminal.
 fn start(
     handles: Arc<Handles>,
     reader: Reader,
@@ -334,8 +307,6 @@ fn start(
             }
         })
     });
-    // A thread that did start stops on the stop signal and the closed master, and the one
-    // holding the child reaps it.
     if let Err(error) = started {
         handles.stopped.cancel();
         drop(lock(&handles.master).ok().and_then(|mut slot| slot.take()));
@@ -362,8 +333,6 @@ impl Output {
     }
 
     fn data(&mut self, bytes: &[u8], last: bool) -> bool {
-        // A replacement character can use three bytes for every byte received,
-        // including the incomplete sequence held across reads.
         let mut text = String::with_capacity(bytes.len() * 3 + 12);
         let _ = self.decoder.decode_to_string(bytes, &mut text, last);
         text.is_empty() || self.sender.blocking_send(PtyEvent::Output(text)).is_ok()
@@ -378,9 +347,6 @@ impl Output {
 }
 
 impl Drop for Output {
-    /// Reports a terminal that a panic ended, however its reader thread leaves. Readers drop
-    /// their child first, so it is reaped by then. The decoder may hold the panic's partial
-    /// state, so it is not flushed.
     fn drop(&mut self) {
         if !self.exited && self.handles.failed() {
             let _ = self.sender.blocking_send(PtyEvent::Failed);
@@ -418,7 +384,6 @@ fn start_reader(
         use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
         let mut output = Output::new(sender, Arc::clone(&handles));
-        // Declared after `output`, so the child is reaped before a failure is reported.
         let mut child = child;
         let mut run = || -> io::Result<Option<u32>> {
             let mut buffer = [0; READ_BYTES];
@@ -501,7 +466,6 @@ fn start_reader(
                 loop {
                     match reader.read(&mut buffer) {
                         Ok(0) => return Ok(()),
-                        // ClosePseudoConsole can wait for its final output to be drained.
                         Ok(count) if delivering => {
                             delivering = output.data(&buffer[..count], false)
                         }
@@ -514,7 +478,6 @@ fn start_reader(
             };
             let mut result = Ok(());
             contain_thread("terminals.pty_reader", &handles, || result = read());
-            // A failed reader releases its pipe before it waits for ConPTY to close.
             drop(reader);
             if let Err(error) = result {
                 log_read_error(error);
@@ -526,9 +489,6 @@ fn start_reader(
         }
     })?;
     start_thread("garcon-pty-wait", move || {
-        // Closing ConPTY lets the reader drain and reach EOF, even if the terminal's retained
-        // metadata still holds its control handle. It closes after the child is reaped, and
-        // also when this thread panics.
         let close = defer(|| drop(lock(&handles.master).ok().and_then(|mut slot| slot.take())));
         let mut child = child;
         let mut code = None;
@@ -551,8 +511,6 @@ fn start_reader(
     })
 }
 
-/// Held by every test that opens a real PTY, so that tests counting PTY threads in this
-/// process see only their own.
 #[cfg(all(test, unix))]
 pub(super) static REAL_PTY: Semaphore = Semaphore::const_new(1);
 
@@ -642,7 +600,6 @@ mod thread_refusal_tests {
         .expect("the child is reaped and no output thread remains");
     }
 
-    /// Writes chunks until the non-blocking pipe refuses one, and returns the bytes it took.
     #[cfg(target_os = "linux")]
     fn fill(writer: &mut io::PipeWriter, chunk: &[u8]) -> usize {
         let mut written = 0;
@@ -655,15 +612,12 @@ mod thread_refusal_tests {
         }
     }
 
-    // A stalled consumer bounds what the reader takes from the terminal: the channel fills and the
-    // reader parks with one more chunk, so the producer stops at the pipe's capacity.
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn a_stalled_consumer_back_pressures_the_terminal_producer() {
         use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
         use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 
-        // The PTY channel's bound, pinned so that widening it fails here.
         const CHANNEL_CHUNKS: usize = 16;
         assert_eq!(OUTPUT_QUEUE, CHANNEL_CHUNKS);
         let _real = REAL_PTY.acquire().await.unwrap();
@@ -695,8 +649,6 @@ mod thread_refusal_tests {
         let instructions = start(Arc::clone(&handles), reader, child, sender).unwrap();
 
         let chunk = [b'x'; READ_BYTES];
-        // The reader has parked once two refusals, with the reader given its turn between them,
-        // see the same consumption while the channel is full.
         let taken = timeout(Duration::from_secs(20), async {
             let mut written = 0;
             let mut previous = None;
@@ -738,7 +690,6 @@ mod thread_refusal_tests {
         drop(instructions);
     }
 
-    /// A second panic is planted after the terminal is ended, as a failing logger would be.
     async fn assert_failed_thread(site: &'static str, panics: usize) {
         let reaped = Arc::new(Notify::new());
         let child = ReapChild(Box::new(RunningChild {
@@ -869,7 +820,6 @@ mod tests {
             "stty -echo -icanon; printf 'RAW\\n'; exec sleep 30",
         ))
         .unwrap();
-        // In canonical mode the terminal discards what does not fit and goes on taking input.
         let mut announced = String::new();
         while !announced.contains("RAW") {
             match timeout(Duration::from_secs(5), events.recv())
@@ -880,7 +830,6 @@ mod tests {
                 other => panic!("the shell left before raw mode: {other:?}"),
             }
         }
-        // Nothing reads from the terminal now, so its input queue fills and stays full.
         let mut blocked = false;
         for _ in 0..64 {
             match lock(&pty.handles.writer)
@@ -905,7 +854,6 @@ mod tests {
 
     #[test]
     fn a_write_that_takes_nothing_fails_at_once_as_write_zero() {
-        /// Takes nothing, as a writer on a closed handle does.
         struct Closed;
 
         impl Write for Closed {
@@ -919,7 +867,6 @@ mod tests {
         }
 
         let stopped = CancellationToken::new();
-        // Ends the write should it retry instead of failing, so that a regression cannot hang.
         let backstop = {
             let stopped = stopped.clone();
             std::thread::spawn(move || {
@@ -1007,8 +954,6 @@ exit 7
         let _real = REAL_PTY.acquire().await.unwrap();
         let mut pty = spawn(shell("/bin/sh", "exit 0")).await.unwrap();
         assert!(matches!(event(&mut pty).await, Some(PtyEvent::Exited(0))));
-        // The shell is gone, so nothing can take its input: the hand-off still succeeds and
-        // the writer thread drops the chunks that fail.
         pty.control.write("x".into()).unwrap();
         pty.control.resize(80, 24).unwrap();
         pty.control.kill();

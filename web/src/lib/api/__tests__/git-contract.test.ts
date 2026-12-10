@@ -305,8 +305,6 @@ describe('git API contract', () => {
 		});
 	});
 
-	// Workbench contract tests
-
 	it('getGitWorkbenchSnapshot posts the first-paint workbench request', async () => {
 		const payload = {
 			status: 'ready',

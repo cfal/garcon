@@ -486,7 +486,6 @@ async fn handler_tasks_dropped_before_their_first_poll_release_admission_and_set
                     ))
                     .unwrap();
             }
-            // Both handler tasks are spawned but not yet polled.
             assert_eq!(worker.incoming_admission.size(), 2);
             assert_eq!(worker.state.borrow().incoming.len(), 1);
             assert_eq!(journal.running(), 1);
@@ -499,7 +498,6 @@ async fn handler_tasks_dropped_before_their_first_poll_release_admission_and_set
     assert!(worker.state.borrow().incoming.is_empty());
     assert_eq!(journal.running(), 0);
     assert!(journal.has("call-2"));
-    // The session call was answered as unknown rather than left without a reply.
     assert!(
         sent.0
             .borrow()

@@ -133,7 +133,6 @@ export type ScheduledSnippetExpansionContext = {
 
 export type SnippetExpansionContext =
   | ScheduledSnippetExpansionContext
-  // Registered chats resolve their authoritative project path from the server registry.
   | { type: 'chat'; chatId: string }
   | { type: 'new-chat'; chatId: string; projectPath: string; executorId?: string | null };
 

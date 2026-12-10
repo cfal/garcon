@@ -315,7 +315,6 @@ async fn parked_call_dispatch_deadlines_follow_reconciliation_outcomes() {
                 };
                 match scenario {
                     Replacement::PendingAfterDeadline | Replacement::NotReceivedAfterDeadline => {
-                        // The reply is processed after the deadline but before its timer runs.
                         std::thread::sleep(
                             deadline.saturating_duration_since(Instant::now())
                                 + Duration::from_millis(5),

@@ -1,5 +1,3 @@
-//! Builds workbench snapshots and applies selected Git changes.
-
 use std::convert::Infallible;
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -880,7 +878,6 @@ fn transform_hunk_lines<'a>(
 }
 
 static HUNK_HEADER: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: constant JavaScript hunk-header pattern.
     Regex::new(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$").expect("valid hunk-header pattern")
 });
 

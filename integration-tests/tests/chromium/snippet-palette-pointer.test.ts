@@ -6,7 +6,6 @@ import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { Deferred } from '../../support/deferred.js';
 
 async function settlePaletteLayout(palette: Locator): Promise<void> {
-  // Allows layout-driven boundary events to fire before checking keyboard selection.
   await palette.evaluate(async (element) => {
     await Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished));
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));

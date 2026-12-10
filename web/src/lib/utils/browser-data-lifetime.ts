@@ -77,11 +77,9 @@ export function finishBrowserLogoutCleanup(logout: BrowserLogout): void {
 		)
 			globalThis.localStorage.removeItem(BROWSER_LOGOUT_CLEANUP_KEY);
 	} catch {
-		/* The bounded notice expires when storage is unavailable. */
 	}
 }
 
-// Fences pending checkpoints and pagehide flushes from an abandoned document.
 export function isBrowserDataCurrent(): boolean {
 	return !retired && (documentEpoch === undefined || documentEpoch === readBrowserLogoutEpoch());
 }
@@ -94,7 +92,6 @@ export function publishBrowserLogout(): BrowserLogout {
 	retireBrowserData();
 	const notice = { epoch: createRandomId(), deadline: Date.now() + CLEANUP_LIMIT_MS };
 	try {
-		// The admission gate precedes the epoch so fresh documents cannot write during cleanup.
 		globalThis.localStorage.setItem(BROWSER_LOGOUT_CLEANUP_KEY, JSON.stringify(notice));
 		globalThis.localStorage.setItem(BROWSER_LOGOUT_EPOCH_KEY, notice.epoch);
 		return { ...notice, coordinated: true };

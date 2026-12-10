@@ -1,5 +1,3 @@
-//! Process-owned executor services and the worker that serves them.
-
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::ffi::OsString;
@@ -303,8 +301,6 @@ pub(crate) struct Executor {
 }
 
 impl Executor {
-    /// Starts an in-process executor for unit tests, including each
-    /// integration's migration and startup.
     #[cfg(test)]
     pub(crate) async fn start(options: ExecutorOptions) -> ExecutorResult<Self> {
         Self::start_with_integrations(options, &default_agent_integrations()).await
@@ -437,8 +433,6 @@ impl Executor {
         Ok((executor, api))
     }
 
-    /// Runs the remote worker until shutdown. The authenticated controller
-    /// supplies its executor identity before the process services are started.
     pub async fn serve(
         options: ExecutorWorkerOptions,
         environment: Vec<(OsString, OsString)>,
@@ -462,9 +456,6 @@ impl Executor {
         .await
     }
 
-    /// Runs the controller's Local executor until the controller closes stdin
-    /// or a shutdown signal arrives (ADR-037). The controller holds the
-    /// workspace lease and the CLI endpoint, so the worker takes neither.
     pub(crate) async fn serve_managed_local(
         options: ManagedLocalOptions,
         bootstrap: ManagedLocalBootstrap,
@@ -546,11 +537,7 @@ struct Serving {
 }
 
 enum WorkerRole {
-    /// Serves the executor its controller names. Children reach the worker's
-    /// CLI gateway through the worker's environment.
     Standalone { child_environment: ChildEnvironment },
-    /// Serves the controller's Local executor. Children inherit the process
-    /// environment and keep the controller's CLI authority.
     ManagedLocal { user_shell: String },
 }
 
@@ -558,8 +545,6 @@ struct Worker {
     link: Rc<WebSocketLink>,
     role: WorkerRole,
     project_base_path: String,
-    /// Integration storage root: `<config>/executor` for a standalone worker,
-    /// the controller's workspace for Local.
     data_dir: String,
     executor: RefCell<Option<Executor>>,
     serving: RefCell<Option<Serving>>,
@@ -728,7 +713,6 @@ impl Worker {
         let availability = transport.on_availability(Rc::new({
             let executor_id = transport.executor_id.clone();
             let runtime_id = self.link.runtime_id.clone();
-            // The controller's Local readiness is the link handshake; its stdout stays quiet.
             let announced = matches!(self.role, WorkerRole::Standalone { .. });
             move |available| {
                 if available && announced {
@@ -747,14 +731,9 @@ impl Worker {
             connection,
             server,
         }));
-        // The controller's bulk prepare ends the primary installation reserve.
         Ok(())
     }
 
-    /// Builds the executor for the first session. A standalone worker takes
-    /// the identity its controller names; the managed worker is always Local,
-    /// so a session naming another executor takes the mismatch path.
-    /// The controller starts integrations through lifecycle RPCs.
     fn build_executor(self: &Rc<Self>, named_executor_id: &str) -> ExecutorResult<Executor> {
         let (executor_id, user_shell, child_environment) = match &self.role {
             WorkerRole::Standalone { child_environment } => (
@@ -795,8 +774,6 @@ impl Worker {
     }
 }
 
-/// A cancelled resolution fails as an abort, which providers recognize, rather
-/// than as the link's undelivered or unknown outcome.
 async fn resolve_credential(
     connection: Option<Rc<ExecutorRpcConnection>>,
     request: ResolveIntegrationCredentialRequest,
@@ -927,8 +904,6 @@ async fn serve_leased(
     .await
 }
 
-/// Serves sessions on the worker's link until `stop`, a shutdown signal, or
-/// an unrecoverable listener, then retires the link and disposes the executor.
 async fn serve_worker(
     worker: Rc<Worker>,
     stop: CancellationToken,
@@ -1024,9 +999,7 @@ async fn serve_worker(
         Some(executor) => executor.api.dispose().await,
         None => Ok(()),
     };
-    // Cancellation fences new work, not a durable write already in progress.
     worker.handlers.wait().await;
-    // Cleanup runs even after startup fails and reports its own first error.
     gateway_cleanup.and(executor_cleanup).and(result)
 }
 
@@ -1405,7 +1378,6 @@ mod tests {
             .await;
     }
 
-    /// A managed Local worker dialed into a controller link naming `named`.
     struct ManagedPair {
         worker: Rc<Worker>,
         link: Rc<WebSocketLink>,
@@ -1522,7 +1494,6 @@ mod tests {
                 assert!(aborted(
                     resolve_credential(current(), credential_request(cancelled.clone())).await
                 ));
-                // A disconnected worker still reports the abort first.
                 assert!(aborted(
                     resolve_credential(None, credential_request(cancelled)).await
                 ));

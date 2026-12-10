@@ -1,5 +1,3 @@
-//! The only owner of genesis adoption for a registered chat.
-
 use std::{error::Error, rc::Rc};
 
 use futures::{StreamExt, future::LocalBoxFuture};
@@ -130,7 +128,6 @@ impl<C> TranscriptAdoptionService<C> {
         }
     }
 
-    /// Captures the chat's current ledger incarnation for an adoption.
     pub fn capture_chat_key(&self, chat_id: &str) -> LedgerResult<LedgerKey> {
         self.options.store.capture_chat_key(chat_id)
     }
@@ -419,7 +416,6 @@ impl<C> TranscriptAdoptionService<C> {
         }
         check_signal(signal)?;
         if let Some(receipt) = entry.session.native_seed_receipt.as_ref() {
-            // Receipt sanitation inspects only the first user message.
             let seed_candidate = first_user.map(|index| rows[index].message.clone());
             match sanitize_recorded_carried_context(
                 seed_candidate.into_iter().collect(),

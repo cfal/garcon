@@ -345,7 +345,6 @@ async fn worker_keeps_its_lease_until_an_admitted_native_fork_commits() {
                 data_dir: data_dir.to_owned(),
                 transform: Rc::new(move |input| {
                     let (entered, resume) = barrier.take().expect("one admitted native fork");
-                    // The real JSONL writer consumes these entries immediately next.
                     Box::pin(async move {
                         entered.send(()).unwrap();
                         resume.await.unwrap();
@@ -406,7 +405,6 @@ async fn gateway_startup_failure_leaves_old_descriptors_inert_and_keeps_children
                     "synthetic-inherited-root".into(),
                 ),
                 ("GARCON_CLI_RUNTIME".into(), "controller".into()),
-                // Bun on Windows refuses to start without SystemRoot, which a real worker inherits.
                 #[cfg(windows)]
                 ("SystemRoot".into(), std::env::var_os("SystemRoot").unwrap()),
             ];
@@ -516,8 +514,6 @@ async fn gateway_cleanup_errors_do_not_skip_listener_shutdown_or_lease_release_o
                     .unwrap()
                     .is_cancelled()
             );
-            // Another test can hold the port number by the time the failure returns, so
-            // binding that port again would not say which listener held it.
             assert_eq!(
                 link.take().unwrap().listener_stopped(),
                 Some(true),

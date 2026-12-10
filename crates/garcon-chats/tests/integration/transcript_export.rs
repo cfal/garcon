@@ -177,7 +177,6 @@ fn assert_export(expected: &[Vec<u8>], actual: &[Vec<u8>]) {
     }
 }
 
-// TLV5-L01.02-CORE-EXPORT-01: bytes and privacy from both ledger writers.
 #[tokio::test]
 async fn export_bytes_match_bun_on_ledgers_from_both_writers() {
     tokio::task::LocalSet::new()

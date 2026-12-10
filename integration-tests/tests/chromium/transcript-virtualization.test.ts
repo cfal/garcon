@@ -1748,7 +1748,6 @@ async function focusWorkspaceWindow(page: Page, windowId: string): Promise<void>
 
 async function openAdjacentTerminalWindow(page: Page): Promise<string> {
   const existingWindowIds = new Set(await workspaceWindowIds(page));
-  // Terminal input owns Control+P; invoke the palette from window chrome instead.
   await page.locator('[data-workspace-window-current="true"]').getByRole('tab', { selected: true }).press('Control+p');
   const palette = page.getByRole('dialog', { name: 'Command palette', exact: true });
   await palette.getByRole('combobox').fill('New Terminal');
@@ -2256,8 +2255,6 @@ async function createTranscript(fixture: ChromiumFixture): Promise<string> {
   if (!response?.ok()) throw new Error(`SPA navigation failed with ${response?.status()}.`);
 
   await waitForTranscriptReady(fixture.page);
-  // Appending never rotates the transcript view, so the surface identity is expected to
-  // hold here; the appended turn rendering is what proves the feed caught up.
   await appendTurn(fixture.integration, chatId, 'chromium-generation-prime');
   await fixture.page
     .locator(FEED_SELECTOR)
@@ -2445,7 +2442,6 @@ async function verifyEarlierPrefetchDuringProcessing(fixture: ChromiumFixture): 
       feed.scrollTop = 0;
       feed.dispatchEvent(new Event('scroll', { bubbles: true }));
     });
-    // A clamped viewport emits no scroll event for the subsequent upward gesture.
     const secondDemandRequestBaseline = earlierRequestCount;
     const secondPageRequest = waitForEarlierRequest();
     await signalScrollIntent(fixture.page, 'earlier');
@@ -2583,8 +2579,6 @@ async function verifyTouchDragPrepend(
       await fixture.integration.client.waitForProcessing(chatId, false, {
         afterIndex: stopCursor,
       });
-      // The interrupt lifecycle must be published in the model before the
-      // baseline-delta oracle is established, or the delta misattributes it.
       await fixture.page.waitForFunction((preStopRevision) => {
         const sizer = document.querySelector<HTMLElement>('[data-chat-virtual-sizer]');
         return Number(sizer?.dataset.chatVirtualDataRevision ?? 0) > preStopRevision;
@@ -3214,7 +3208,6 @@ async function revealEarlierTranscript(
           await settle();
           await settle();
           attempts.push({ maximum, target, scrollTop: feed.scrollTop });
-          // First measurements may correct the offset; the anchor sampler starts after they settle.
           if (feed.scrollTop > 100 && feed.scrollTop <= feed.clientHeight) {
             return {
               attempts,
@@ -3560,8 +3553,6 @@ async function verifyAppendGeometry(fixture: ChromiumFixture, chatId: string): P
   fixture.assertNoBrowserErrors();
 }
 
-// Samples every frame across a chat switch and rejects visible end drift, paint-gate
-// leaks, and post-reveal changes to the visible virtual row geometry.
 async function expectNoSwitchPaintFlicker(
   fixture: ChromiumFixture,
   switchAction: () => Promise<void>,
@@ -3794,8 +3785,6 @@ async function verifyChatSwitchBottomRestore(
 ): Promise<void> {
   const secondaryMarker = 'chromium-heterogeneous-switch-0';
   const secondaryChatId = await seedHeterogeneousTranscript(fixture, environment);
-  // The scripted start can select its newly created chat. Re-establishes the primary
-  // surface before sampling the actual sidebar switch in either direction.
   await prepareTranscript(fixture, primaryChatId);
   await scrollToPosition(fixture.page, 'end');
   await waitForDistanceFromEnd(fixture.page, 1);
@@ -4369,7 +4358,6 @@ async function verifyWindowCountGeometryStability(
   const originalFeed = await fixture.page.locator(FEED_SELECTOR).elementHandle();
   if (!originalFeed) throw new Error('The reading transcript is not mounted.');
 
-  // Adjacent placement resizes Chat without invoking non-combined hide/cache restoration.
   const terminalWindowId = await openAdjacentTerminalWindow(fixture.page);
   await focusWorkspaceWindow(fixture.page, chatIdentity.windowId);
   await waitForTranscriptReady(fixture.page);
@@ -4386,13 +4374,9 @@ async function verifyWindowCountGeometryStability(
     ),
   ).toBeLessThanOrEqual(1);
 
-  // The pre-canonical four-window case left Chat at 25% width. Splitting Chat
-  // again here would reduce it to 15.5%, adding a narrower layout than this
-  // geometry regression covers. Split Terminal instead, leaving Chat at 31%.
   await focusWorkspaceWindow(fixture.page, terminalWindowId);
   await fixture.page.locator(`[data-workspace-window-id="${terminalWindowId}"] .xterm-helper-textarea`).focus();
   const secondTerminalWindowId = await openAdjacentTerminalWindow(fixture.page);
-  // The canonical desktop layout already provides the fourth window (Files).
   const filesWindowId = await canonicalFilesWindowId(fixture.page);
   await focusWorkspaceWindow(fixture.page, chatIdentity.windowId);
   await waitForTranscriptReady(fixture.page);

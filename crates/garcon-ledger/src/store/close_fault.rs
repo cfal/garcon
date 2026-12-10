@@ -6,7 +6,6 @@ use crate::sqlite_operations::{LedgerResult, as_error};
 
 use super::TranscriptLedgerStore;
 
-/// Keeps a real SQLite statement outstanding without retaining a writer pin.
 #[must_use = "dropping the guard finalizes the statement"]
 pub struct HeldWriterStatement(NonNull<ffi::sqlite3_stmt>);
 
@@ -19,8 +18,6 @@ impl Drop for HeldWriterStatement {
 }
 
 impl TranscriptLedgerStore {
-    /// Installs a close fault on this writer. In managed mode the caller
-    /// acquires a pin for setup and drops that pin before attempting close.
     pub fn hold_writer_statement_for_test(
         &self,
         chat_id: &str,

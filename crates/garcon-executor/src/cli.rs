@@ -1,5 +1,3 @@
-//! Executor startup: parses arguments and environment and runs the worker.
-
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::net::Ipv6Addr;
@@ -55,7 +53,6 @@ Workspace selectors apply only to controllers.
 
 const INVALID_ARGUMENTS: &str = "Invalid executor arguments; use executor --help";
 
-/// Internal flag for the Local executor a controller spawns (ADR-037); not in HELP.
 const MANAGED_LOCAL: &str = "managed-local";
 
 const WORKER_CLEARED_ENVIRONMENT: [&str; 4] = [
@@ -346,8 +343,6 @@ fn is_managed_local_flag(argument: &str) -> bool {
         .is_some_and(|flag| flag.split_once('=').map_or(flag, |(name, _)| name) == MANAGED_LOCAL)
 }
 
-/// Reads the controller's arguments for its Local executor. The controller
-/// supplies every path, and the link credential arrives on stdin, not argv.
 fn read_managed_local_options(
     args: &[String],
     environment: &Environment,
@@ -485,12 +480,9 @@ enum WorkerCommand {
 }
 
 impl WorkerCommand {
-    /// The CLI discovery context its provider children and PTYs inherit:
-    /// the config root and the runtime whose endpoint `garcon-cli` selects.
     fn child_discovery(&self) -> Option<(&str, &'static str)> {
         match self {
             Self::Serve(options, _) => Some((&options.config_dir, "executor")),
-            // Local children keep the controller's direct CLI authority.
             Self::ManagedLocal(options) => Some((&options.config_dir, "controller")),
             Self::Help | Self::ConnectionUrl(..) => None,
         }
@@ -516,7 +508,6 @@ fn prepare(arguments: Vec<String>, mut environment: Environment) -> ExecutorResu
     Ok(WorkerCommand::Serve(options, environment))
 }
 
-/// Parsed worker startup, with CLI discovery installed for inherited children.
 pub struct WorkerStartup(Result<WorkerCommand, String>);
 
 /// Installs the process panic hook, prepares the worker command and sets the

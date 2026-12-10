@@ -1,5 +1,3 @@
-//! Reads file history, blame, and the commit graph.
-
 use garcon_contract::git::{
     BlameOptions, FileHistoryOptions, GitBlameLine, GitBlameResult, GitFileHistoryEntry,
     GitFileHistoryResult, GitGraphCommit, GitGraphResult, GraphOptions,

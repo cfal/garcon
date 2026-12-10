@@ -1,5 +1,3 @@
-//! Prevents deletion while a saved selection is being published.
-
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;

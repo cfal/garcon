@@ -17,7 +17,6 @@
 		contentHeight: number;
 		width: number;
 	} = $props();
-	// Clipping hides overflow; filtering also bounds the number of mounted rails.
 	const continuationDepths = $derived.by(() => {
 		const depths: number[] = [];
 		for (let rail = guide.continuations; rail; rail = rail.outer) {
@@ -27,7 +26,6 @@
 	});
 	const junction = $derived(Math.round((contentHeight - 1) / 2));
 	const parentRail = $derived(sidebarChatInset(guide.parentDepth));
-	// Arms leave a gap before chat content or the header chevron.
 	const armEnd = $derived(
 		row.type === 'chat' ? sidebarChatInset(row.depth) - 4 : sidebarHeaderInset(row.depth) - 2,
 	);

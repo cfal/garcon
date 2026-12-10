@@ -1,5 +1,4 @@
 <script lang="ts" module>
-	// First-party vendor CLIs whose vendor-account sign-in Garcon drives in-app.
 	export const NATIVE_AGENT_IDS = ['claude', 'codex', 'antigravity'] as const;
 </script>
 

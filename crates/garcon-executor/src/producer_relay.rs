@@ -1,6 +1,3 @@
-//! The worker's producer relay, which retains producer notifications and launch
-//! outcomes so they resume on the next session.
-
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::error::Error;
@@ -321,7 +318,6 @@ impl ProducerRelay {
                     binding.session = Some(session.clone());
                     *retained_bytes -= binding.release(acknowledged);
                     binding.sent = 0;
-                    // The controller waits for this tail to settle lost launches.
                     let replay_through_seq = binding.retained.back().map_or(acknowledged, |tail| {
                         tail.droppable.set(false);
                         tail.seq
@@ -424,8 +420,6 @@ impl ProducerRelay {
         let outcome = match run_launch(run(launch.signal.clone())).await {
             Ok(handle) if launch.cancelled.get() => {
                 let execution = integration.execution.clone();
-                // The original calls abort without awaiting it, so its first step runs before
-                // the rejection below reaches the relay's own settlement.
                 spawn_started(async move {
                     let _ = execution.abort(handle, None).await;
                 });
@@ -584,7 +578,6 @@ impl ProducerRelay {
             let Some(next) = next else { return };
             let accepted = (next.session)(next.frame.payload.clone());
             let mut state = self.state.borrow_mut();
-            // Offering may synchronously retire the session.
             let Some(binding) = state.bindings.get_mut(&next.id).filter(|binding| {
                 binding.generation == next.generation && binding.is_session(&next.session)
             }) else {

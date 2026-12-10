@@ -1,5 +1,3 @@
-//! Controller-free executor binary (ADR-022). Startup lives in the library.
-
 #[cfg(target_env = "musl")]
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;

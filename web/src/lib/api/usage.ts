@@ -6,7 +6,6 @@ import {
 	type UsageSummary,
 } from '$shared/usage';
 
-// The controller bounds its own read; the extra margin lets its timeout answer first.
 const USAGE_REQUEST_TIMEOUT_MS = USAGE_READ_TIMEOUT_MS + 10_000;
 
 export async function getUsageSummary(

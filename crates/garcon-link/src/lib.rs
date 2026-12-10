@@ -1,7 +1,3 @@
-//! The encrypted executor link: Noise WebSockets, the primary and bulk RPC
-//! lanes, their admission and queue budgets, and the wire protocol between a
-//! controller and its executors.
-
 pub mod bulk_connection;
 pub mod cli_admission;
 pub mod cli_protocol;

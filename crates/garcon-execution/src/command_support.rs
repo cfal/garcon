@@ -1,5 +1,3 @@
-//! Shared admission helpers for registry-backed chat commands.
-
 use std::{future::Future, rc::Rc};
 
 use futures::FutureExt;
@@ -110,11 +108,9 @@ impl CommandSupport {
             let keys: Vec<_> = keys.iter().map(String::as_str).collect();
             lock.run_exclusive_many(&keys, || work(deadline)).await
         }));
-        // Enter the FIFO lock on this turn, as KeyedPromiseLock does.
         if let Some(result) = operation.as_mut().now_or_never() {
             return result;
         }
-        // The operation keeps the lock through settlement after a request drops.
         tokio::task::spawn_local(operation).await?
     }
 
@@ -153,7 +149,6 @@ pub(crate) fn include_raw_command_identity(
     raw_command: Option<&str>,
 ) -> ExecutionOperationResult<()> {
     if let Some(source) = raw_command {
-        // The decoded text cannot distinguish lone surrogates from U+FFFD.
         payload["rawCommand"] =
             Value::String(map_json_string_chunks(source, |chunk, _| Ok(chunk.into()))?);
     }

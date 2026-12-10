@@ -1,5 +1,3 @@
-//! Binds fresh-start carryover to this workspace's ledger and fitting queue.
-
 use std::{collections::HashSet, rc::Rc};
 
 use async_trait::async_trait;

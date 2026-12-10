@@ -1,5 +1,3 @@
-//! Native counterparts to the usage-rpc and cli-update-rpc transport tests.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{

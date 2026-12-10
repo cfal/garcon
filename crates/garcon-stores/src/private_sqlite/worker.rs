@@ -1,5 +1,3 @@
-//! One blocking SQLite owner with ordered delivery back to the LocalSet.
-
 use std::{
     io,
     sync::{Arc, Mutex, PoisonError},
@@ -28,7 +26,6 @@ pub(crate) enum Refused {
 
 type Job<D, C> = Box<dyn FnOnce(&D) -> Finished<C> + Send>;
 type Reply = Box<dyn FnOnce(OwnedSemaphorePermit) + Send>;
-// On abandonment, release the FIFO slot before anything the job or reply owns.
 type Queued<T> = (OwnedSemaphorePermit, T);
 type JobSender<D, C> = mpsc::Sender<Queued<Job<D, C>>>;
 
@@ -112,7 +109,6 @@ impl<D: 'static, C: Send + 'static> Worker<D, C> {
                         if !available {
                             inbox.seal();
                         }
-                        // The same permit covers the command and its completion, so delivery cannot block the worker.
                         if settled.try_send((permit, outcome)).is_err() || !available {
                             break;
                         }
@@ -244,7 +240,6 @@ impl<D: 'static, C: Send + 'static> Permit<D, C> {
 
 impl<D, C> Drop for Worker<D, C> {
     fn drop(&mut self) {
-        // Fallback only for an abandoned owner, before its workspace lease can drop.
         self.close_blocking();
     }
 }

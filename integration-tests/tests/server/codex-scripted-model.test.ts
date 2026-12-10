@@ -20,8 +20,6 @@ import {
   type ScriptedCodexTestEnvironment,
 } from '../../support/scripted-codex.js';
 
-// The real pinned Codex binary runs the whole turn -- spawn, tool execution, rollout
-// persistence, app-server protocol -- while the model behind it is a deterministic script.
 describe('Codex against a scripted model', () => {
   let environment: ScriptedCodexTestEnvironment | undefined;
 

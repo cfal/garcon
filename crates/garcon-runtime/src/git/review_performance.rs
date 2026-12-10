@@ -1,5 +1,3 @@
-//! Measures the phases of a Git review.
-
 use std::cell::RefCell;
 use std::future::Future;
 

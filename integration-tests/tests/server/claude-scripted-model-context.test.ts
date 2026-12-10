@@ -31,7 +31,6 @@ test('Claude rejects invalid initial models consistently before creating a chat'
       expect(environment.model.requests()).toHaveLength(0);
       expect(fixture.executionLogs.filter(line => line.includes('Spawning Claude CLI'))).toHaveLength(0);
 
-      // Reusing the rejected request identity proves preflight did not reserve a command or chat.
       const reply = 'The initial model is corrected.';
       environment.model.scriptTurn([claudeText(reply)]);
       const cursor = fixture.client.markEvents();
@@ -85,7 +84,6 @@ for (const { suffix, nextSuffix, expectsCompaction } of [
     const environment = await startScriptedClaudeTestEnvironment();
     const serverEnvironment = {
       ...environment.serverEnvironment,
-      // The explicit [922k] cap must win; native [1m] preserves this override.
       CLAUDE_CODE_AUTO_COMPACT_WINDOW: '1000000',
     };
     const probe = createLiveClaudeProtocolProbe(serverEnvironment);
@@ -94,7 +92,6 @@ for (const { suffix, nextSuffix, expectsCompaction } of [
     const referenceNote = 'Synthetic context entry for the scripted compaction test.';
     const summary = 'The previous turn recorded synthetic reference notes.';
     try {
-      // Reported usage exercises the CLI's budgeting without sending a 900K-token fixture.
       const firstReply = 'The initial reference notes are recorded.';
       const historyReply = 'The reference notes are recorded.';
       environment.model.scriptTurn([claudeText(firstReply)]);
@@ -114,14 +111,12 @@ for (const { suffix, nextSuffix, expectsCompaction } of [
           ...liveClaudeStartRequest({
             chatId,
             projectPath: fixture.dirs.project,
-            // Mutable history keeps the fake usage from looking like an oversized fixed system prefix.
             command: 'Record these reference notes for a later turn:\n'
               + `${referenceNote}\n`.repeat(4_000),
             permissionMode: 'bypassPermissions',
           }),
           model,
         });
-        // Reactive compaction retains the last assistant-led group; an older assistant must remain.
         await waitForVisibleResponse({
           fixture, chatId, turnId: historyTurn.turnId, marker: firstReply, afterIndex: historyCursor,
         });
@@ -288,7 +283,6 @@ test('Claude retires a mutated process when runtime cap verification fails and d
       expect(fixture.executionLogs.filter(line => line.includes('Claude context-window update failed'))).toHaveLength(1);
       const windows = (await probe.readContextObservations()).filter(entry => entry.type === 'context-window');
       expect(windows).toHaveLength(1);
-      // The real CLI applied the cap; only its verification response was corrupted by the probe.
       expect(windows[0]).toMatchObject({ model: 'second[1m]', source: 'env', window: 850_000 });
       const transcript = await fixture.client.getMessages(chatId);
       expect(messagesOfType(transcript.messages, 'user-message')).toHaveLength(2);

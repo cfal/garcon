@@ -1,5 +1,3 @@
-//! The Factory integration.
-
 pub mod config;
 mod execution;
 pub mod factory_auth;
@@ -167,7 +165,6 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
                 .boxed_local()
             })),
         });
-        // INFALLIBLE: Factory uses the fixed positive default tail size.
         let activity = create_factory_native_activity_probe(sessions)
             .expect("default Factory native activity probe");
         AgentIntegration {

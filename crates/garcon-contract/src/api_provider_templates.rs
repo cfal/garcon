@@ -1,5 +1,3 @@
-//! API provider templates, shared with `contract/api-provider-templates.ts`.
-
 use std::sync::LazyLock;
 
 use garcon_js::collation::Collation;

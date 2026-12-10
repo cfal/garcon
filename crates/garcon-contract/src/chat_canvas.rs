@@ -1,6 +1,3 @@
-//! Chat canvas documents, their requests, and their limits, shared with
-//! `contract/chat-canvas.ts`.
-
 use std::collections::HashSet;
 
 use garcon_js::{Number, date_parse::date_parse, is_safe_integer, json::as_number, trim, utf16};

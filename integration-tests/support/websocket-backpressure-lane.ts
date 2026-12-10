@@ -16,7 +16,6 @@ async function tcpAutotuningCanAbsorbBurst(): Promise<boolean> {
       throw error;
     }
   }));
-  // Large loopback queues can absorb the 16 MiB ping burst before the paused browser forces application backpressure.
   return maxima[0]! + maxima[1]! >= 16 * 1024 * 1024;
 }
 

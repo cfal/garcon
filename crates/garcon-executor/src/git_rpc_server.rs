@@ -1,5 +1,3 @@
-//! Serves Git and GitHub RPC calls on the worker.
-
 use std::rc::Rc;
 
 use garcon_contract::{
@@ -200,7 +198,6 @@ fn typed_request<T: DeserializeOwned>(
     method: &str,
     input: &Value,
 ) -> Result<T, SessionError> {
-    // The opaque input stores JavaScript numbers as doubles; the wire form restores integers.
     json::from_str(&json::stringify(input))
         .map_err(|_| shared_error(invalid(format!("Invalid {service} {method} request"))))
 }

@@ -1,6 +1,3 @@
-//! The producer and permission facets: published events, run outcomes, remote
-//! delivery receipts, and permission responses.
-
 use std::{borrow::Cow, ops::RangeInclusive, rc::Rc};
 
 use async_trait::async_trait;
@@ -309,11 +306,8 @@ pub struct AgentProducerBindRequest {
     pub chat_id: String,
 }
 
-/// Additional bytes charged for each admitted frame's queue entry and allocations.
 pub const REMOTE_PRODUCER_FRAME_OVERHEAD_BYTES: usize = 768;
 
-/// Controller-local admission, not a wire message. The binding's scope
-/// identifies the worker instance; the connection identifies this delivery.
 pub struct RemoteProducerFrame<'wire> {
     pub binding: AgentProducerBinding,
     pub connection_id: String,
@@ -324,7 +318,6 @@ pub struct RemoteProducerFrame<'wire> {
 }
 
 impl RemoteProducerFrame<'_> {
-    /// Copies raw bytes only after the consumer has reserved admission credit.
     pub fn into_owned(self) -> RemoteProducerFrame<'static> {
         RemoteProducerFrame {
             binding: self.binding,
@@ -368,8 +361,6 @@ impl RemoteProducerReceipt {
         }
     }
 
-    /// Checked before committing. Reconnect or retiring only ingress does
-    /// not revoke an admitted frame; closing the lease or replacing the binding does.
     pub fn can_settle(&self) -> bool {
         !self.lifetime.is_cancelled()
     }
@@ -384,21 +375,16 @@ impl RemoteProducerReceipt {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RemoteProducerOfferRefusal {
     Overloaded,
-    /// Includes stale ingress and a revoked binding lifetime.
     Closed,
 }
 
 pub trait RemoteProducerConsumer {
-    /// The link checks the delivering connection before this call. A refusal
-    /// returns the unsettled receipt without admitting the frame.
     fn try_offer(
         &self,
         frame: RemoteProducerFrame<'_>,
         receipt: RemoteProducerReceipt,
     ) -> Result<(), (RemoteProducerOfferRefusal, RemoteProducerReceipt)>;
 
-    /// Orders the failure after the admitted prefix. Ingress is already closed,
-    /// but the admitted work remains authorized on the lease.
     fn binding_failed(&self, binding: AgentProducerBinding, error: AgentRunFailureDetail);
 
     fn binding_lost(&self, binding: AgentProducerBinding, error: AgentRunFailureDetail) {
@@ -410,7 +396,6 @@ pub trait RemoteProducerConsumer {
 
 #[async_trait(?Send)]
 pub trait AgentProducers {
-    /// Captures the scope of the currently available executor instance.
     fn scope(&self) -> ExecutorResult<AgentResourceScope>;
     async fn bind(
         &self,
@@ -423,7 +408,6 @@ pub trait AgentProducers {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()>;
     fn detach(&self, binding: AgentProducerBinding);
-    /// Only the controller-side remote facet installs this consumer.
     fn install_remote_consumer(
         &self,
         _consumer: Rc<dyn RemoteProducerConsumer>,

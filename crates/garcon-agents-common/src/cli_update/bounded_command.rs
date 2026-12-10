@@ -16,13 +16,10 @@ use crate::spawn_failure::spawn_failure_in_async;
 const KILL_GRACE: Duration = Duration::from_secs(1);
 const MAX_PARTIAL_LINE_CHARS: usize = 4_096;
 
-static REDRAW: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: The fixed redraw expression is valid.
-    Regex::new(r"\x1b\[(?:0*1?G|999D)").expect("redraw pattern")
-});
+static REDRAW: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\x1b\[(?:0*1?G|999D)").expect("redraw pattern"));
 
 static VT_CONTROL: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: The fixed Node stripVTControlCharacters expression is valid.
     Regex::new(r"[\u001B\u009B][[\]()#;?]*(?:(?:(?:(?:;[-a-zA-Z\d\/#&.:=?%@~_]+)*|[a-zA-Z\d]+(?:;[-a-zA-Z\d\/#&.:=?%@~_]*)*)?(?:\u0007|\u001B\\))|(?:(?:\d{1,4}(?:;\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]))").expect("VT control pattern")
 });
 
@@ -170,7 +167,6 @@ async fn collect(
     let mut buffer = [0; 8192];
     loop {
         let count = stream.read(&mut buffer).await;
-        // Yield between ready chunks even during an unconstrained first poll.
         garcon_base::event_loop::microtask_hop().await;
         let count = count?;
         if count == 0 {

@@ -44,7 +44,6 @@ const sections: SidebarChatSection[] = [
 
 export interface SidebarRowModelInput extends SidebarCollapseChoices {
 	allChats: readonly ChatSessionRecord[];
-	/** Search matches; a query lists matches from the full roster, so it supersedes idle delegate filtering. */
 	matchingChatIds?: ReadonlySet<string>;
 	orders: SidebarChatOrderMap;
 	groupingFields: readonly SidebarGroupingSelection[];
@@ -99,7 +98,6 @@ export function sidebarProjectKey(path: string, executorId?: string | null): str
 }
 
 function groupLookupKey(executorId: string, normalizedPath: string): string {
-	// Removing a path segment or its trailing slash can expose whitespace and another slash.
 	return normalizedPath.trimEnd() === normalizedPath
 		? projectKey(executorId, normalizedPath)
 		: sidebarProjectKey(normalizedPath, executorId);
@@ -181,14 +179,12 @@ function childTreeScope(
 	parent?: SidebarTreeGuide,
 ): SidebarTreeScope {
 	let continuations = parent?.continuations ?? null;
-	// Shared tails keep deep projections linear; terminal ancestors need no rail.
 	if (parent && !parent.isLastChild) {
 		continuations = { depth: parent.parentDepth, outer: continuations };
 	}
 	return { parentDepth, delegationDepth, continuations };
 }
 
-/** Returns the chats a filter lists as rows, or undefined when every chat is listed. */
 function filteredChatIds(
 	input: SidebarRowModelInput,
 	forest: SidebarDelegationForest,
@@ -320,7 +316,6 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 			if (!row.contextOnly) model.actionableChatIds.push(row.chat.id);
 			const children = forest.branches.get(row.chat.id)!.children;
 			if (children.length && !row.branch?.isCollapsed) {
-				// Full-roster siblings keep inherited headers stable while searching.
 				const inheritedFields = fields.filter((field) => {
 					const value = valueFor(field, row.chat);
 					return children.every((id) => valueFor(field, byId.get(id)!) === value);
@@ -342,7 +337,6 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 		const field = fields[task.path.length];
 		if (field !== undefined) {
 			if (task.inheritedFields.includes(field)) {
-				// Retains structural scope keys without an invisible collapse gate or extra indent.
 				tasks.push({
 					...task,
 					path: [...task.path, [field, valueFor(field, byId.get(task.ids[0])!)]],
@@ -407,7 +401,6 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 						ids,
 						path,
 						depth: task.depth + 1,
-						// Root grouping headers do not start delegated tree guides.
 						tree: row.tree
 							? childTreeScope(row.depth, row.tree.delegationDepth, row.tree)
 							: undefined,

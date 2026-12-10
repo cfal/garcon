@@ -74,7 +74,6 @@ impl AgentStartProgress {
             }
             TranscriptCommitWork::Complete(Ok(()))
         }));
-        // Commit and cancellation can both happen before either task is polled.
         let weak = Rc::downgrade(&progress);
         let terminal = ledger.subscribe_run_ended_committed(Rc::new(move |run| {
             if let Some(progress) = weak.upgrade()
@@ -121,7 +120,6 @@ impl AgentStartProgress {
         if self.notices.existing_current_view(&self.chat_id)?.as_ref() != Some(&self.view_id) {
             return Ok(());
         }
-        // INFALLIBLE: the contract defines content for every phase.
         let content = AGENT_START_PROGRESS_CONTENT
             .iter()
             .find(|(candidate, _)| *candidate == phase)

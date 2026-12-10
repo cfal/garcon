@@ -1,21 +1,3 @@
-//! Runs per-chat ledger opens and closes on the blocking pool for the
-//! loop-owned store, so no SQLite or filesystem work runs on the loop.
-//!
-//! Each started open is one tracked loop task that owns it until it settles,
-//! even when nothing waits for it. It takes one of a fixed number of permits,
-//! runs the open on the blocking pool and hands the outcome, including the
-//! hydrated connection, to the store's [`OpenInstaller`] on the loop. Its
-//! flight settles only after the installer has returned. An entry the
-//! installer refuses as stale is closed on the blocking pool first, under the
-//! same permit, so a later open of the same chat never overlaps it. When
-//! SQLite refuses that close, the opener keeps the handle, reports the failure
-//! to the installer and never signals the key safe to reuse. Draining reports
-//! every connection whose release the opener cannot prove.
-//!
-//! The opener keeps no installed connection, pin or staging state: the
-//! store's chat slot is the single authority for a chat's flight and entry,
-//! and joins concurrent requesters to one flight.
-
 mod open_job;
 #[cfg(test)]
 mod tests;
@@ -42,9 +24,6 @@ pub use open_job::{OpenFailure, ProbeFailure};
 
 const SIMULTANEOUS_OPENS: usize = 4;
 
-/// One lifetime of a chat ID: a deleted chat and a later chat with the same
-/// ID have different incarnations. The caller captures it under its own
-/// authority.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ChatIncarnation(Arc<str>);
 
@@ -54,7 +33,6 @@ impl ChatIncarnation {
     }
 }
 
-/// The store epoch, chat and incarnation an open belongs to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LedgerKey {
     pub epoch: u64,
@@ -70,44 +48,25 @@ impl LedgerKey {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenMode {
-    /// Opens only a ledger that exists and is not empty; never creates one.
     ProbeExisting,
     AcquireOrCreate,
 }
 
-/// Identifies one started open; the store accepts its outcome only into the
-/// slot that recorded this ticket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OpenTicket(u64);
 
-/// What one open produced, handed to the installer exactly once.
 pub enum OpenOutcome {
-    /// The hydrated connection: current view, next ordinal, and staging
-    /// views outside the retained set already removed.
     Opened(ConnectionEntry),
-    /// A probe found no ledger, or an empty one, and created nothing.
     Missing,
-    /// A probe could not stat the ledger for a reason other than its absence.
     ProbeFailed(ProbeFailure),
     Failed(OpenFailure),
-    /// The open was not run: the opener sealed or the store no longer wanted
-    /// it when a permit became free.
     Abandoned,
 }
 
-/// The loop-owned side that consumes each open's outcome.
 pub trait OpenInstaller {
-    /// Reports whether `ticket` still names the open the store's slot is
-    /// waiting for; checked once a permit is free, before any I/O.
     fn wants(&self, ticket: OpenTicket, key: &LedgerKey) -> bool;
-    /// Takes the outcome into the slot that recorded `ticket`. Returns the
-    /// entry of an `Opened` outcome the store no longer wants, for the opener
-    /// to close.
     fn complete(&self, ticket: OpenTicket, key: &LedgerKey, outcome: OpenOutcome)
     -> InstallOutcome;
-    /// Reports that the stale entry of `ticket` could not be closed: the
-    /// opener holds it until [`LedgerOpener::take_failed_close`], and the key
-    /// must stay fenced until then.
     fn stale_close_failed(&self, ticket: OpenTicket, key: &LedgerKey, failure: &OpenFailure);
 }
 
@@ -116,64 +75,39 @@ pub trait OpenInstaller {
     reason = "moved once per open or close and never stored, so boxing would only add an allocation"
 )]
 pub enum InstallOutcome {
-    /// The store took the outcome, and any entry, into the matching slot,
-    /// whether to serve or only to hand to a checkout in progress.
     Accepted,
     Stale(Option<ConnectionEntry>),
 }
 
-/// What a waiter learns when a flight settles. It never carries the entry.
 #[derive(Debug, Clone)]
 pub enum FlightResult {
-    /// The store took the entry; whether it serves is the slot's state,
-    /// which waiters recheck.
     Installed,
     Missing,
     ProbeFailed(ProbeFailure),
-    /// The installer owns the recorded failure.
     Failed,
-    /// The store refused the outcome; any connection it opened has closed.
     Stale,
-    /// The store refused the outcome and its connection could not be closed;
-    /// the opener holds the handle.
     StaleCloseFailed(OpenFailure),
     Abandoned,
 }
 
-/// One physical close, as the loop receives it from the blocking pool.
 #[expect(
     clippy::large_enum_variant,
     reason = "moved once per open or close and never stored, so boxing would only add an allocation"
 )]
 pub enum CloseOutcome {
-    /// SQLite released the ledger's files.
     Closed,
-    /// SQLite released the files; the passive checkpoint before the close
-    /// failed, which is a diagnostic only.
     ClosedCheckpointFailed(OpenFailure),
-    /// SQLite refused to close: the handle is returned, still open, for the
-    /// caller to retain and fence.
     CloseFailed {
         entry: ConnectionEntry,
         failure: OpenFailure,
     },
-    /// The close never returned: it panicked or its task was lost, and no
-    /// handle remains. Whether SQLite released the files is unknown: the
-    /// handle was dropped while unwinding, and a close SQLite refuses there
-    /// leaves the connection open with nothing left to close it. The opener
-    /// reports the key when it drains. A close whose outcome never reaches
-    /// its flight also reads as `Lost`.
     Lost(OpenFailure),
 }
 
-/// How [`LedgerOpener::drain`] left the connections it closed or held.
 #[must_use]
 #[derive(Debug)]
 pub enum DrainOutcome {
-    /// SQLite released every connection the opener closed or held.
     Clean,
-    /// Connections whose release is not proven; the ledger files may still
-    /// be held until the process exits.
     Retained(Vec<RetainedConnection>),
 }
 
@@ -186,18 +120,10 @@ pub struct RetainedConnection {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetainedHandle {
-    /// SQLite refused the shutdown close. The handle is leaked rather than
-    /// dropped, so no close runs on the loop; its files stay held until the
-    /// process exits.
     LeftOpen,
-    /// A close was lost (see [`CloseOutcome::Lost`]), or a drain was
-    /// cancelled while the close ran.
     Unknown,
 }
 
-/// A tracked close. Dropping it does not stop the close; a handle SQLite
-/// refuses to close stays in the opener's custody under its key, whether the
-/// refusal arrives before or after the drop.
 pub struct CloseFlight {
     opener: Rc<LedgerOpener>,
     key: LedgerKey,
@@ -210,14 +136,10 @@ pub enum LedgerOpenerError {
     Sealed,
     #[error("Chat ID is not a safe ledger directory name")]
     InvalidChatId,
-    /// The opener still holds a connection of this chat that SQLite refused
-    /// to close; a second connection would bypass that handle's fence.
     #[error("Transcript ledger holds a connection that failed to close")]
     HeldFailedClose,
 }
 
-/// Starts ledger opens and closes on the blocking pool and tracks them until
-/// they settle.
 pub struct LedgerOpener {
     root_directory: String,
     synchronous: LedgerSynchronous,
@@ -226,15 +148,12 @@ pub struct LedgerOpener {
     next_ticket: Cell<u64>,
     sealed: Cell<bool>,
     failed_closes: RefCell<Vec<(LedgerKey, ConnectionEntry)>>,
-    // Both lists only grow: once release is unproven it stays unproven, so
-    // every later drain reports it again.
     left_open: RefCell<Vec<(LedgerKey, OpenFailure)>>,
     lost_closes: RefCell<Vec<(LedgerKey, OpenFailure)>>,
     #[cfg(test)]
     probes: tests::Probes,
 }
 
-/// A started open. Every clone observes the same settlement.
 #[derive(Clone)]
 pub struct OpenFlight {
     ticket: OpenTicket,
@@ -265,9 +184,6 @@ impl LedgerOpener {
         }))
     }
 
-    /// Starts one tracked open of `key`. It runs to completion and hands its
-    /// outcome to `installer` whether or not anything waits for the flight.
-    /// `retained_staging` names the staging views its cleanup spares.
     pub fn start(
         self: &Rc<Self>,
         key: LedgerKey,
@@ -312,9 +228,6 @@ impl LedgerOpener {
         Ok(flight)
     }
 
-    /// Closes `entry`, an entry of `key`, on the blocking pool and tracks the
-    /// close. Closes take no open permit, so they progress while every
-    /// permit is held, and the opener accepts them after it seals.
     pub fn close_off_loop(self: &Rc<Self>, key: LedgerKey, entry: ConnectionEntry) -> CloseFlight {
         self.close_with_staging_off_loop(key, entry, CloseStaging::Preserve)
     }
@@ -341,8 +254,6 @@ impl LedgerOpener {
         flight
     }
 
-    /// Reports whether the opener holds an entry of `key` that SQLite
-    /// refused to close.
     pub fn holds_failed_close(&self, key: &LedgerKey) -> bool {
         self.failed_closes
             .borrow()
@@ -350,26 +261,16 @@ impl LedgerOpener {
             .any(|(held, _)| held == key)
     }
 
-    /// Hands an entry of `key` that SQLite refused to close to the store's
-    /// lifecycle, which owns closing it from then on.
     pub fn take_failed_close(&self, key: &LedgerKey) -> Option<ConnectionEntry> {
         let mut held = self.failed_closes.borrow_mut();
         let index = held.iter().position(|(held, _)| held == key)?;
         Some(held.remove(index).1)
     }
 
-    /// Refuses later starts. Opens already holding a permit run; queued ones
-    /// are abandoned without I/O.
     pub fn seal(&self) {
         self.sealed.set(true);
     }
 
-    /// Seals the opener, waits without a deadline for every open and close it
-    /// started, then closes, off the loop, every entry it still holds. Reports
-    /// each connection whose release it cannot prove, so shutdown can keep
-    /// the workspace fenced; a later drain reports them again.
-    ///
-    /// Cancelling a drain leaves the entries it has not reached in custody.
     pub async fn drain(&self) -> DrainOutcome {
         self.seal();
         self.work.close();
@@ -396,16 +297,10 @@ impl LedgerOpener {
         }
     }
 
-    // Releases the borrow before the caller awaits, so a close that fails
-    // into custody meanwhile can still record its handle.
     fn pop_failed_close(&self) -> Option<(LedgerKey, ConnectionEntry)> {
         self.failed_closes.borrow_mut().pop()
     }
 
-    /// Closes one held entry at shutdown. A refused close leaks the handle on
-    /// the blocking pool, so it never returns to the loop. Until the close
-    /// returns, the key counts as of unknown release: a drain cancelled
-    /// meanwhile can no longer reach the handle.
     async fn retry_at_shutdown(&self, key: LedgerKey, entry: ConnectionEntry) {
         let interrupted = OpenFailure::interrupted_close();
         self.lost_closes
@@ -434,7 +329,6 @@ impl LedgerOpener {
         }
     }
 
-    /// Closes `entry` on the blocking pool, recording a lost close for drain.
     async fn close_on_pool(
         &self,
         key: &LedgerKey,
@@ -464,7 +358,6 @@ impl LedgerOpener {
         request: OpenRequest,
         installer: Rc<dyn OpenInstaller>,
     ) {
-        // A stale connection is closed under this permit before it is released.
         let permit = self.open_permits.acquire().await.ok();
         let wanted =
             permit.is_some() && !self.sealed.get() && installer.wants(flight.ticket, &flight.key);
@@ -536,7 +429,6 @@ impl LedgerOpener {
 }
 
 impl Drop for LedgerOpener {
-    // Dropping a held handle would close it here, on the loop.
     fn drop(&mut self) {
         for (_, entry) in self.failed_closes.get_mut().drain(..) {
             open_job::leak_undrained(entry);
@@ -561,8 +453,6 @@ impl OpenFlight {
         self.settled.value.borrow().is_some()
     }
 
-    /// Resolves after the installer has taken the outcome and any stale
-    /// connection has closed. Dropping the wait does not stop the open.
     pub async fn settled(&self) -> FlightResult {
         self.settled.wait().await
     }
@@ -588,8 +478,6 @@ impl Settled {
 }
 
 impl CloseFlight {
-    /// Resolves with the close's outcome. A handle SQLite refused to close
-    /// comes back inside it, so the caller now holds that handle.
     pub async fn outcome(mut self) -> CloseOutcome {
         (&mut self.receiver)
             .await
@@ -598,8 +486,6 @@ impl CloseFlight {
 }
 
 impl Drop for CloseFlight {
-    // A refused close delivered before the flight was dropped is still
-    // buffered here; dropping it would destroy a live handle on the loop.
     fn drop(&mut self) {
         if let Ok(CloseOutcome::CloseFailed { entry, .. }) = self.receiver.try_recv() {
             self.opener
@@ -611,8 +497,6 @@ impl Drop for CloseFlight {
 }
 
 impl CloseOutcome {
-    /// Rebuilds the store's close attempt, with typed SQLite errors, on the
-    /// loop. A lost close has no handle to report and returns its failure.
     pub fn into_close_attempt(self) -> Result<ConnectionCloseAttempt, OpenFailure> {
         match self {
             Self::Closed => Ok(ConnectionCloseAttempt::Closed {
@@ -630,8 +514,6 @@ impl CloseOutcome {
     }
 }
 
-// The serving store applies the same rule; the two unite when the serving
-// store moves onto the opener.
 fn is_chat_directory_name(name: &str) -> bool {
     !name.is_empty()
         && name

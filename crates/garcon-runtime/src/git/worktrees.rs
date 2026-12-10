@@ -1,5 +1,3 @@
-//! Lists, creates, and removes worktrees.
-
 use std::convert::Infallible;
 use std::io::ErrorKind;
 use std::rc::Rc;

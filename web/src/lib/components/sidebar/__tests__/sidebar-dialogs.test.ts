@@ -793,7 +793,6 @@ describe('Sidebar dialogs', () => {
 			await fireEvent.input(input, { target: { value: 'hello world' } });
 			await fireEvent.keyDown(input, { key: 'Enter' });
 
-			// The normalized tag should appear as a button in the editing list
 			expect(screen.getByRole('button', { name: /hello-world/ })).toBeTruthy();
 		} finally {
 			await unmountDialog(rendered);
@@ -837,11 +836,9 @@ describe('Sidebar dialogs', () => {
 		});
 
 		try {
-			// Click the quick-assign 'ops' tag
 			const opsTag = screen.getByText('ops');
 			await fireEvent.click(opsTag);
 
-			// Save and verify 'ops' was included
 			await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 			await waitFor(() => {
 				expect(onSave).toHaveBeenCalledWith('chat-1', [], ['ops']);
@@ -871,7 +868,6 @@ describe('Sidebar dialogs', () => {
 			await fireEvent.input(input, { target: { value: 'OPS' } });
 			await fireEvent.keyDown(input, { key: 'Enter' });
 
-			// Save should still only have the original 'ops', no duplicate
 			await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 			await waitFor(() => {
 				expect(onSave).toHaveBeenCalledWith('chat-1', ['ops'], ['ops']);

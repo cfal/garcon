@@ -1,5 +1,3 @@
-// API provider HTTP client. API providers are persisted compatible endpoints.
-
 import { apiDelete, apiGet, apiPost, apiPut } from './client.js';
 import type {
 	ApiProviderInput,

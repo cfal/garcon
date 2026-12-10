@@ -45,7 +45,6 @@ pub struct IncompatibleCodex;
 
 pub fn assert_compatible_codex(user_agent: &str) -> Result<(), IncompatibleCodex> {
     static VERSION: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
         Regex::new(r"^[^\s/]+/(\d+)\.(\d+)\.\d+(?:[-+\s]|$)").expect("Codex version pattern")
     });
     let version = VERSION.find(user_agent).ok_or(IncompatibleCodex)?;

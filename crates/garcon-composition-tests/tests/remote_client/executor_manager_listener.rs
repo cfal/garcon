@@ -308,7 +308,6 @@ async fn reverse_credentials_require_the_current_primary_endpoint() {
         let (bulk, bulk_handler) = endpoints.recv().await.unwrap();
         assert_eq!(bulk.transport.lane, RpcLane::Bulk);
         assert_eq!(bulk.transport.primary_session_id, primary.transport.id);
-        // Exercise the authority guard itself, not RPC lane routing or socket closure.
         let resolve = |handler: &RpcHandler| handler(Rc::new(ExecutorRpcRequest {
             id: "synthetic".into(),
             seq: 1,
@@ -463,7 +462,6 @@ async fn reverse_credential_policy(controller_dials: bool) {
         link.dial(&format!("ws://{address}/executor/{}", remote.id))
             .unwrap();
     }
-    // Advertises a second integration with a deliberately incompatible endpoint protocol.
     descriptions.recv().await.unwrap().release_edited(|frame| {
         let value = &mut frame["value"];
         let mut other = value["integrations"][0].clone();
@@ -477,7 +475,6 @@ async fn reverse_credential_policy(controller_dials: bool) {
             .unwrap()
             .push(json!(OTHER));
     });
-    // The advertised integration needs no storage or startup beyond this credential probe.
     synthetic_start
         .recv()
         .await

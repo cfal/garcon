@@ -10,7 +10,6 @@ export type ExecutionControlInstanceDecision =
 			confirmedSocketInstanceId: string | null;
 	  };
 
-/** Resolves opaque process identities using correlated socket responses as authority. */
 export class ExecutionControlInstanceAuthority {
 	#currentInstanceId: string | null = null;
 	#confirmedSocketInstanceId: string | null = null;
@@ -33,7 +32,6 @@ export class ExecutionControlInstanceAuthority {
 	}
 
 	confirmSocketInstance(serverInstanceId: string, probeStartedAt?: number): SocketInstanceAcceptance | null {
-		// An older probe cannot order a process observed while its response was in flight.
 		if (probeStartedAt !== undefined && !this.acceptsSocketObservation(serverInstanceId, probeStartedAt)) return null;
 		if (this.#confirmedSocketInstanceId !== serverInstanceId) this.#authorityRevision += 1;
 		this.#confirmedSocketInstanceId = serverInstanceId;

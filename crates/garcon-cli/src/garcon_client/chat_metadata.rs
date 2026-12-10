@@ -94,7 +94,6 @@ impl GarconClient {
         request: &SetChatTagsRequest,
         signal: Option<&CancellationToken>,
     ) -> Result<SetChatTagsResponse, GarconClientError> {
-        // Reconciles a previous uncertain save without making the snapshot a write precondition.
         let query = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("chatId", &request.chat_id)
             .finish();

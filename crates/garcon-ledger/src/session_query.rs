@@ -6,8 +6,6 @@ use crate::{
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
 };
 
-// The session row can be near the start of a large view. The index avoids a
-// scan of the primary key on every newest-history read.
 pub const SESSION_INDEX_SQL: &str = "
   CREATE INDEX transcript_session_rows ON transcript_rows (view_id, ordinal)
   WHERE kind = 'session'

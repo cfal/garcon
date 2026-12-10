@@ -1,4 +1,3 @@
-<!-- Hides transcript tool calls with one switch and a dropdown for individual tool types. -->
 <script lang="ts">
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import { Switch } from '$lib/components/ui/switch/index.js';
@@ -73,7 +72,6 @@
 				{/each}
 			</DropdownMenuContent>
 		</DropdownMenu>
-		<!-- The summary announces a partial selection, which an off switch cannot express. -->
 		<Switch
 			checked={allHidden}
 			onCheckedChange={(hidden) => ls.setToolTypesHidden(allToolTypes, hidden)}

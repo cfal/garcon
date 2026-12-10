@@ -1,7 +1,3 @@
-// Opt-in QA, not a CI latency gate. Run from the repo root against a current production build:
-// bun integration-tests/scripts/pane-fullscreen.ts --engine=chromium [--smoke] [--panes=1,4,12] [--rounds=4]
-// For WebKitGTK use --engine=gtk --webdriver=http://127.0.0.1:PORT (a dedicated MiniBrowser driver).
-// Stdout is sanitized JSONL; only runs ending with "complete" include all checks and cleanup.
 import assert from 'node:assert/strict';
 import { parseArgs } from 'node:util';
 import type { PersistedWorkspaceLayoutNode, PersistedWorkspaceLayoutV2 } from '../../contract/workspace-layout.js';
@@ -87,7 +83,6 @@ try {
     const probe = <T>(method: string, ...args: unknown[]) =>
       d.evaluate<T>(`return window.fullscreenQA.${method}(...arguments);`, ...args);
     async function open(panes: number) {
-      // Unload the previous app before seeding so pagehide persistence cannot overwrite the new layout.
       await d.navigate(fixture.garcon.baseUrl + '/robots.txt');
       await d.evaluate(`
         if (document.scripts.length) throw Error('Expected a neutral document');
@@ -133,7 +128,6 @@ try {
         }
       }
     }
-    // Separate from timing: one hidden reader receives a held real turn before the original tile is revealed.
     const panes = Math.max(...counts);
     if (counts.at(-1) !== panes) await open(panes);
     await probe('prepareShortcut');
@@ -148,7 +142,6 @@ try {
         await probe('waitProcessing', true);
         held.releaseEcho();
         await finished(ids[1]!, turn.turnId);
-        // The terminal processing broadcast follows the same chat's committed messages on this socket.
         await probe('waitProcessing', false);
       } finally { held.releaseEcho(); }
       assert.equal(await probe('modelCount'), before, 'Hidden presentation changed');

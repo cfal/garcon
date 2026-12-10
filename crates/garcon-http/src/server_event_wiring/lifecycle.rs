@@ -197,8 +197,6 @@ impl ServerEventWiring {
                 if let RegistryEvent::ChatAdded(chat) = event
                     && wiring.deps.processing.phase(chat.as_str()).is_some()
                 {
-                    // A first-turn chat reserves execution before its registry entry exists, so
-                    // the existence guard drops that reservation's processing broadcast.
                     wiring.schedule_processing(chat);
                 }
                 if let RegistryEvent::ChatProjectPathUpdated(path) = event {
@@ -266,8 +264,6 @@ impl ServerEventWiring {
             if let Some(wiring) = wiring.upgrade() {
                 let id = chat_id(chat)?;
                 wiring.deps.metadata.clear_run_outcome(&id, run);
-                // Direct admission schedules this before launch, even when
-                // fanout delays the task until after a rejected launch.
                 let phase = run.and_then(|_| wiring.deps.processing.phase(&id));
                 drop(wiring.queue.clone().schedule(
                     chat,
@@ -663,7 +659,6 @@ impl ServerEventWiring {
             .metadata
             .capture_failure_attempt(&chat_id, turn.and_then(|turn| turn.turn_id.as_deref()));
         let wiring = self.clone();
-        // Keep an already-idle interrupted turn separate from a successor's activation.
         let phase_source = if matches!(
             terminal,
             Terminal::Finished(_, AgentRunCompletionOutcome::Interrupted)
@@ -783,8 +778,6 @@ impl ServerEventWiring {
                 }
                 if compensated_start(turn) {
                     if !released {
-                        // Deletion may be queued behind this task. Publish after it
-                        // without waiting on our own tail.
                         let terminal_wiring = wiring.clone();
                         let chat_id = chat_id.clone();
                         let turn = turn.cloned();
@@ -817,8 +810,6 @@ impl ServerEventWiring {
         ListenerWork::Pending(
             async move {
                 task.await;
-                // A derived terminal can wait on commit fanout or deletion,
-                // both of which may be queued behind the initial terminal task.
                 let publication = deferred_terminal.borrow_mut().take();
                 if let Some(publication) = publication {
                     publication.await;
@@ -836,7 +827,6 @@ impl ServerEventWiring {
         turn: Option<&TurnEventMetadata>,
         clock: &dyn Clock,
     ) -> ExecutorResult<()> {
-        // A replacement with the same ID owns its own processing and activity.
         if !self.deps.registry.has_chat(chat_id) {
             self.publish_processing(chat_id, None)?;
         }
@@ -864,12 +854,9 @@ impl ServerEventWiring {
         let result = coordinator
             .settle_projected_terminal(projection, outcome)
             .await;
-        // The original awaits terminal settlement before projecting the phase,
-        // allowing a control turn waiting on retirement to reserve first.
         microtask_hop().await;
         let result = result?;
         if !compensated_start(projection.turn()) && self.deps.registry.has_chat(chat_id) {
-            // A live terminal covers receipts only when it takes over phase publication.
             if phase_source == TerminalPhaseSource::Live {
                 direct.cover_since(chat_id, start);
             }
@@ -1055,8 +1042,6 @@ impl ServerEventWiring {
             self.command_ledger()?
                 .mark_public_terminal(chat_id, turn_id, interruption)
                 .await?;
-            // Wake the receipt observer before the per-chat terminal task
-            // completes and releases the following processing publication.
             microtask_hop().await;
         }
         Ok(())

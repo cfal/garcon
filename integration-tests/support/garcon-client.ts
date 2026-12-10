@@ -224,15 +224,12 @@ export interface GarconTestClientOptions {
   requestTimeoutMs?: number;
 }
 
-// Deprecated options still accepted by the archived benchmark driver.
 type RequestTraceOptions = { trace?: 'omit' };
 
 export type CommittedUserInputMessage = ChatMessagesMessage;
 
 const WEB_SOCKET_OPEN = 1;
 const WEB_SOCKET_CLOSED = 3;
-// Fails a hung request before the lanes' 30 s test timeout, which would otherwise end the test
-// without naming the request or writing fixture diagnostics.
 const REQUEST_TIMEOUT_MS = 20_000;
 const SAFE_DIAGNOSTIC_STRING_KEYS = new Set([
   'agentid',
@@ -247,8 +244,6 @@ const SAFE_DIAGNOSTIC_STRING_KEYS = new Set([
   'type',
 ]);
 
-// A typed deferred or degraded history response; tests assert on the state
-// instead of a transport failure.
 export class UnavailableChatHistoryError extends Error {
   constructor(
     readonly chatId: string,

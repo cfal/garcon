@@ -24,7 +24,6 @@ interface Observation {
   rows: StoredRow[];
 }
 
-// One frame agy sent Garcon, with the ledger rows committed before Garcon received it.
 export interface AcpFrame {
   kind: 'update' | 'reply';
   update?: string;
@@ -98,7 +97,6 @@ export async function antigravityObservations(
   return completeJsonLines<Observation>(log);
 }
 
-// Waits until the probe has recorded an observation of this kind.
 export async function antigravityObservation(
   fixture: Parameters<typeof antigravityObservations>[0],
   method: Observation['method'],
@@ -106,7 +104,6 @@ export async function antigravityObservation(
 ): Promise<Observation> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    // The probe creates the log with its first observation.
     const observations = await antigravityObservations(fixture).catch((error: unknown) => {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw error;
@@ -125,11 +122,9 @@ export async function antigravityAcpFrames(
   return completeJsonLines<AcpFrame & { source: string }>(log);
 }
 
-// A prompt at least this wide is held while `agy-hold-prompt` exists, before the rest of it is written.
 export const HELD_PROMPT_BYTES = 32_000;
 
 function committedRows(address: string): StoredRow[] {
-  // Reads committed rows on a separate SQLite connection before agy can observe the input.
   return existsSync(address) ? readScriptedLedgerRows(address) : [];
 }
 
@@ -149,7 +144,6 @@ async function relayInput(source: string): Promise<void> {
     appendFileSync(observations, `${JSON.stringify(observation)}\n`);
   }
   let line = Buffer.alloc(0);
-  // Reads one bounded chunk at a time, so a held prompt keeps Garcon's write of it pending.
   for (;;) {
     if (line.length >= HELD_PROMPT_BYTES && line.subarray(0, 200).includes('"session/prompt"') && existsSync(hold)) {
       record('prompt-writing');
@@ -171,7 +165,6 @@ async function relayInput(source: string): Promise<void> {
         record(method, texts);
       }
       if (method === 'session/cancel' && existsSync(suppressCancel)) {
-        // A delayed session-wide cancel can interrupt the successor after the old prompt settles.
         record('cancel-suppressed');
         continue;
       }
@@ -193,7 +186,6 @@ async function observeOutput(source: string): Promise<void> {
       result?: { stopReason?: string };
     };
     const update = params?.update;
-    // A held completion is recorded with, and reaches Garcon after, the rows committed at its release.
     const held = existsSync(heldTool) ? readFileSync(heldTool, 'utf8').trim() : '';
     const isHeld = update?.sessionUpdate === 'tool_call_update' && update.status === 'completed' && update.toolCallId === held;
     while (isHeld && existsSync(heldTool)) await Bun.sleep(20);
@@ -235,7 +227,6 @@ async function rejectStart(): Promise<never> {
       if (value.includes(0x0a)) return true;
     }
   };
-  // Leaves initialize pending when stdout closes, without waiting indefinitely on a bad client.
   const defaultTimeoutMs = 30_000;
   const overrideMs = Number(process.env.SCRIPTED_LEDGER_REJECT_TIMEOUT_MS);
   const timeoutMs = overrideMs > 0 && overrideMs < defaultTimeoutMs ? overrideMs : defaultTimeoutMs;

@@ -64,7 +64,6 @@ export class ProjectPathCompletionController {
 				this.target.showBrowser = true;
 			}
 		} catch {
-			// Completion is best-effort; explicit path validation reports errors.
 		}
 	}
 }

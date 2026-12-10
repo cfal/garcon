@@ -9,7 +9,6 @@ use super::{Duration, Instant, thread};
 type Sync = unsafe extern "C" fn(*mut sqlite3_file, c_int) -> c_int;
 type ShmLock = unsafe extern "C" fn(*mut sqlite3_file, c_int, c_int, c_int) -> c_int;
 
-// SQLite's WAL_CKPT_LOCK byte in the documented VFS shared-memory lock area.
 const WAL_CHECKPOINT_LOCK: c_int = 1;
 
 struct State {

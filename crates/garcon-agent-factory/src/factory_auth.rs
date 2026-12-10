@@ -1,5 +1,3 @@
-//! Reads whether Factory is authenticated.
-
 use garcon_interface::resources::ExecutorResult;
 
 use crate::{config::FactoryConfig, factory_paths::get_factory_auth_paths};

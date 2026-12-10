@@ -1,5 +1,3 @@
-//! Native routes return buffered JSON or a demand-driven file body.
-
 use std::error::Error;
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
@@ -86,7 +84,6 @@ impl HttpRouteContext {
         self.peer.map(|peer| peer.ip())
     }
 
-    /// Rechecks delegated authority at admission or publication. Direct HTTP has no link lease.
     pub fn assert_current(&self) -> Result<(), DomainError> {
         self.assert_executor_authority
             .as_ref()
@@ -116,8 +113,6 @@ impl HttpRouteContext {
             .transpose()
     }
 
-    /// Admits persistent work after reading the request. Disconnecting the requester
-    /// does not cancel its write or release the workspace lease under it.
     pub(crate) async fn workspace_write<T: 'static>(
         &self,
         work: impl Future<Output = Result<T, Box<dyn Error>>> + 'static,
@@ -133,9 +128,6 @@ impl HttpRouteContext {
     }
 }
 
-/// Contains work that outlives a requester that disconnects. A panic is logged
-/// here once, whether or not the requester still waits, and reaches a waiting
-/// requester as an already-logged failure.
 pub(crate) async fn own_detached<F: Future>(
     site: &'static str,
     work: F,
@@ -151,7 +143,6 @@ pub(crate) async fn own_detached<F: Future>(
     })
 }
 
-/// [`own_detached`] for route work, whose errors then include an already-logged failure.
 pub(crate) async fn own_detached_route<T>(
     site: &'static str,
     work: impl Future<Output = Result<T, Box<dyn Error>>>,
@@ -161,13 +152,10 @@ pub(crate) async fn own_detached_route<T>(
         .unwrap_or_else(|failure| Err(failure.into()))
 }
 
-/// A route failure its owner already logged; renderers answer the ordinary
-/// internal error without logging it again.
 #[derive(Debug, thiserror::Error)]
 #[error("Internal server error")]
 pub(crate) struct LoggedRouteFailure;
 
-/// Closes admission and tracks already-admitted HTTP writes through settlement.
 #[derive(Clone, Default)]
 pub struct WorkspaceWriteFence(Arc<Mutex<TaskTracker>>);
 
@@ -180,7 +168,6 @@ impl WorkspaceWriteFence {
         &self,
         #[cfg(test)] before_register: impl FnOnce(),
     ) -> Result<TaskTrackerToken, DomainError> {
-        // Closing a TaskTracker does not prevent new registrations on its own.
         let tracker = self.lock();
         Self::check_open(&tracker)?;
         #[cfg(test)]
@@ -238,8 +225,6 @@ pub struct Route {
 }
 
 impl Route {
-    /// Uses the same admission fence for direct and delegated workspace writes.
-    /// JSON body readers recheck it after decoding an already-admitted request.
     pub fn workspace_mutation(mut self) -> Self {
         self.metadata.workspace_mutation = true;
         let handler = self.handler;
@@ -334,7 +319,6 @@ mod tests {
             let writes = writes.clone();
             async move {
                 assert_ne!(thread::current().id(), admission_thread);
-                // If shutdown can take the lock, make it finish draining before registration.
                 let exposed = !matches!(writes.0.try_lock(), Err(TryLockError::WouldBlock));
                 if exposed {
                     writes.close();

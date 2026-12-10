@@ -1,11 +1,3 @@
-//! Quiesce stops new workspace mutation admission without stopping the listener.
-//! A drain deadline cancels queued lock acquisition, not persistence that owns
-//! the lock. The lease is released only after the listener stops and every
-//! admitted controller write has settled, including background writers. Local
-//! runtime disposal owns settlement of provider writes under the same lease,
-//! a managed Local worker must be confirmed exited, and the transcript ledger
-//! must prove its handles retired before release.
-
 use std::{cell::Cell, error::Error, future::Future, rc::Rc, time::Duration};
 
 use garcon_base::{
@@ -42,7 +34,6 @@ impl<T> Drop for RunningListener<T> {
     }
 }
 
-/// Owns each resource as soon as it opens, before the next startup step can fail.
 #[derive(Default)]
 pub(super) struct ControllerResources {
     pub activities: Rc<ActivityTracker>,
@@ -92,14 +83,12 @@ struct LedgerCustody {
     ledger: Rc<TranscriptLedgerService>,
     lease: Rc<ControllerLease>,
     drained: bool,
-    // A cancelled startup or a dropped controller can leave retirement running.
     _timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
 }
 
 impl Drop for LedgerCustody {
     fn drop(&mut self) {
         if !self.drained {
-            // No release proof: retain both the writer custody and the lease until process exit.
             std::mem::forget((self.ledger.clone(), self.lease.clone()));
         }
     }
@@ -119,8 +108,6 @@ impl LedgerRetirement {
         };
         let (request, start) = oneshot::channel();
         let task = tokio::task::spawn_local(async move {
-            // A failed or cancelled startup drops the sender. The drain already owns
-            // the store and lease; starting it does not depend on spawning from Drop.
             tokio::select! {
                 biased;
                 _ = start => {}
@@ -152,7 +139,6 @@ impl LedgerCustody {
 
 impl Drop for ControllerResources {
     fn drop(&mut self) {
-        // Exceptional teardown fences retained handles; it cannot drain tasks asynchronously.
         self.shutting_down.set(true);
         if let Some(chats) = &self.chats {
             chats.http_workspace_writes.close();
@@ -202,7 +188,6 @@ impl ControllerResources {
         let timeout = SHUTDOWN_TIMEOUT;
         #[cfg(test)]
         let timeout = if listener.is_some() {
-            // Ordinary fixture teardown does not measure filesystem latency.
             self.test
                 .shutdown_timeout
                 .unwrap_or(super::TEST_SHUTDOWN_TIMEOUT)
@@ -285,8 +270,6 @@ impl ControllerResources {
             executors.drain(),
             [executors.persistence()]
         ));
-        // Executors are quiesced and background work drained before executors are
-        // disposed and stores flushed.
         drain!("executor change cleanup", async {
             if let Some(chats) = &self.chats {
                 chats.execution.runtime.manager.drain_mutations().await;
@@ -317,8 +300,6 @@ impl ControllerResources {
             }
             None => (Ok(()), None),
         };
-        // The worker writes agent-data under the lease, so its exit is confirmed
-        // after the manager has settled Local and before the lease is released.
         let local_executor_result = match self.local_executor.take() {
             Some(local) => {
                 let result = local.stop().await;
@@ -328,7 +309,6 @@ impl ControllerResources {
             None => Ok(()),
         };
         close!(executor_sockets, |sockets| sockets.close());
-        // The sealed listener keeps answering 503 until the chat surface has disposed.
         let listener_result = match listener {
             Some(mut listener) => {
                 listener.stop.cancel();
@@ -347,7 +327,6 @@ impl ControllerResources {
             }
             None => Ok(Ok(())),
         };
-        // Requests both listeners admitted can render until they drain.
         if let Some((_, _, artifacts)) = &chat_resources {
             artifacts.close_rendering().await;
             closed!("transcript rendering");
@@ -413,7 +392,6 @@ impl ControllerResources {
                 drain_error.get_or_insert(error);
             }
         }
-        // Every opened ledger installed its retirement at startup.
         if let Some(retirement) = self.ledger_retirement.take() {
             retirement.finish().await?;
         }

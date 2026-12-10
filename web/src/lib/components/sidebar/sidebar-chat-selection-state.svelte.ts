@@ -1,6 +1,3 @@
-// Multi-select state for sidebar chat items. Tracks which chats are
-// selected and provides range-select, select-all, and bulk toggle.
-
 export class SidebarChatSelectionState {
 	selectedIds = $state.raw<Set<string>>(new Set());
 	isActive = $state(false);
@@ -14,7 +11,6 @@ export class SidebarChatSelectionState {
 		return this.selectedIds.has(id);
 	}
 
-	// Enters multi-select mode, optionally selecting an initial chat.
 	enter(initialId?: string): void {
 		this.isActive = true;
 		if (initialId) {
@@ -40,8 +36,6 @@ export class SidebarChatSelectionState {
 		this.lastClickedId = next.size > 0 ? id : null;
 	}
 
-	// Selects a contiguous range from lastClickedId to targetId within
-	// an ordered list. Additive: existing selections are preserved.
 	selectRange(orderedIds: string[], targetId: string): void {
 		if (!this.lastClickedId) {
 			this.toggle(targetId);
@@ -71,7 +65,6 @@ export class SidebarChatSelectionState {
 		this.lastClickedId = null;
 	}
 
-	// Removes ids that no longer exist in the visible chat list.
 	pruneToVisible(visibleIds: Set<string>): void {
 		const next = new Set<string>();
 		for (const id of this.selectedIds) {

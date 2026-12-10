@@ -8,16 +8,9 @@ use garcon_link::{
     limits::PRODUCER_RELAY_RETENTION_TARGET_BYTES, session_socket::SESSION_MESSAGE_BYTES,
 };
 
-// A single chat can consume a worker's entire soft retention target; the
-// workspace gives two workers that much credit. Non-droppable facts, the
-// pinned replay tail and newest frame can exceed the relay target. Extra
-// bytes already evicted at the worker and more than two simultaneous full
-// replays can exhaust credit, refusing only the binding that cannot fit.
 const CHAT_BYTES: usize = PRODUCER_RELAY_RETENTION_TARGET_BYTES;
 const WORKSPACE_BYTES: usize = 2 * PRODUCER_RELAY_RETENTION_TARGET_BYTES;
 
-// Includes two queue slots (capacity slack) and 192 bytes for the frontier
-// entry, receipt callback, copied IDs and allocation bookkeeping.
 const _: () = assert!(
     FRAME_OVERHEAD
         >= 2 * size_of::<(RemoteProducerFrame<'static>, RemoteProducerReceipt, Credit)>() + 192
@@ -97,8 +90,6 @@ mod tests {
 
     #[test]
     fn even_the_shortest_producer_envelope_pays_a_full_entry_charge() {
-        // A single digit and one-byte resource IDs give the most optimistic
-        // count; real binding IDs and rising sequence numbers can only lower it.
         let wire = r#"{"type":"producer","seq":1,"notification":{"binding":{"executorId":"e","instanceId":"w","integrationId":"a","kind":"producer","id":"b"},"event":{"type":"publication-gap"}}}"#;
         let expected = CHAT_BYTES / (wire.len() + FRAME_OVERHEAD);
         let budget = Rc::new(RemoteProducerBudget::default());

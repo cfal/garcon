@@ -164,7 +164,6 @@ mod tests {
         }];
         let injected = Arc::new(AtomicBool::new(false));
         let did_inject = injected.clone();
-        // The detail query first reads last_error_code after the count query has run.
         reader
             .authorizer(Some(move |context: AuthContext<'_>| {
                 if matches!(

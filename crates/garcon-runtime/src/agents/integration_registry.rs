@@ -150,7 +150,6 @@ impl IntegrationRegistry {
                 "integration_registry.start_all",
                 start_all(integrations),
             ));
-            // Settles in its own task, so concurrent callers share a startup that completed inline.
             let handle = tokio::task::spawn_local(async move {
                 let _clear_slot = clear_slot;
                 let result = match work.await {
@@ -201,7 +200,6 @@ impl IntegrationRegistry {
                     }
                 })
                 .await;
-                // Concurrent callers share even a shutdown that failed without suspending.
                 microtask_hop().await;
                 test_fault::maybe_panic("integration_registry.settle");
                 result
@@ -223,8 +221,6 @@ fn share_lifecycle_error(error: Rc<dyn Error>) -> Box<dyn Error> {
 }
 
 fn reserve_lifecycle(slot: &mut Option<LifecycleTask>) -> (LifecycleTask, LifecycleStart) {
-    // Share only the handle; provider code is contained before it is polled inline.
-    // Publish ownership before polling it outside the registry borrow.
     let (launch, handle) = oneshot::channel::<JoinHandle<ExecutorResult<()>>>();
     let task = async move {
         handle

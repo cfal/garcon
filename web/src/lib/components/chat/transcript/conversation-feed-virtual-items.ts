@@ -166,7 +166,6 @@ function groupToolRuns(
 	return grouped;
 }
 
-// Consumes the requests anchored to this row so a later row cannot claim them again.
 function takeAnchoredPermissions(
 	permissionsByAnchor: Map<number, PendingPermissionRequest[]>,
 	item: ConversationFeedRenderItem,
@@ -195,9 +194,6 @@ export function buildConversationVirtualFeedModel(
 			spacingAfter: 'none',
 		});
 	}
-	// A permission request renders after the row it was raised against, so it stays put as
-	// the transcript grows. Requests whose anchor belongs to another view, or to a row this
-	// window has not loaded, fall through to the end of the feed.
 	const permissionsByAnchor = new Map<number, PendingPermissionRequest[]>();
 	const detachedPermissions: PendingPermissionRequest[] = [];
 	for (const permission of input.pendingPermissions) {
@@ -290,7 +286,6 @@ function indexConversationItems(
 	transcriptEndIndex: number,
 	tail?: { previous: ConversationVirtualFeedModel; from: number },
 ): ConversationVirtualFeedModel {
-	// An append retains every member. Only a growing tail group and the suffix need new targets.
 	const indexByKey = new Map(tail?.previous.indexByKey);
 	const indexByRowId = new Map(tail?.previous.indexByRowId);
 	const previousAliases = tail?.previous.rowIdByToolAnchorId;
@@ -300,7 +295,6 @@ function indexConversationItems(
 		const alias = toolAnchorId(item);
 		if (alias === undefined && !(changedAliases ?? previousAliases)?.has(item.id)) return;
 		changedAliases ??= new Map(previousAliases);
-		// When an alias coincides with a row ID the last indexed occurrence owns that DOM target.
 		changedAliases.delete(item.id);
 		if (alias !== undefined) changedAliases.set(alias, item.id);
 	}
@@ -450,8 +444,6 @@ export function estimateConversationFeedItemSize(
 		if (isInterAgentMessageReceivedNoticeDetail(renderItem.message.detail)) {
 			return 230 + spacing;
 		}
-		// The collapsed handoff body is clamp-bounded, so its default height is stable
-		// enough to estimate even though expansion is measured after render.
 		return (isHandoffSummaryNoticeDetail(renderItem.message.detail) ? 230 : 52) + spacing;
 	}
 	if (renderItem.message.type === 'user-message') {

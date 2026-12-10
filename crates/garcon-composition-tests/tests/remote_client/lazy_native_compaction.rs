@@ -327,7 +327,6 @@ async fn check_sources(
             store.clone(),
             Default::default(),
         ));
-        // Startup registers every persisted chat before serving it.
         store.register_chat_key(CHAT).unwrap();
         assert_eq!(
             store

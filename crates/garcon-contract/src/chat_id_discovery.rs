@@ -1,6 +1,3 @@
-//! Chat ID discovery disclosures and notices, shared with
-//! `contract/chat-id-discovery.ts`.
-
 use garcon_js::trim;
 
 use crate::chat_id::ChatId;

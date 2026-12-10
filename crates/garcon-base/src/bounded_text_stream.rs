@@ -1,9 +1,6 @@
-//! Bounded UTF-8 prefixes of byte streams.
-
 use bytes::Bytes;
 use futures::{Stream, StreamExt};
 
-/// Drains a stream while retaining only its bounded prefix.
 pub async fn read_text_stream_prefix<S, E>(
     stream: Option<&mut S>,
     max_bytes: usize,

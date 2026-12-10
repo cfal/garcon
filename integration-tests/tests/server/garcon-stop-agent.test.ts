@@ -113,7 +113,6 @@ for (const creation of ['markup', 'cli'] as const) for (const remove of [false, 
         await fixture.client.waitForProcessing(child, false, { afterIndex: resumeCursor });
         expect(userContents((await fixture.client.getMessages(child)).messages))
           .toEqual(['Synthetic child task.', 'Synthetic resumed task.']);
-        // Both turns were released together; the parent's must finish before teardown.
         await fixture.client.waitForTurnTerminal(child, undefined, { afterIndex: resumeCursor });
         await fixture.client.waitForTurnTerminal(parent, undefined, { afterIndex: ackCursor });
         await fixture.client.waitForProcessing(parent, false, { afterIndex: ackCursor });
@@ -195,7 +194,6 @@ for (const remove of [false, true]) test(`stop with remove=${remove} releases pa
     await fixture.client.waitForProcessing(child, false, { afterIndex: queueCursor });
     expect((await fixture.client.getExecutionControl(child)).queue.entries).toEqual([]);
     expect(JSON.stringify(await fixture.client.getMessages(parent))).not.toContain('stop-agent-result');
-    // Nothing above waits for the parent's rejection turn, which must finish before teardown.
     await fixture.client.waitForTurnTerminal(parent, undefined, { afterIndex: rejectedCursor });
   }, { namedWorkspace: WORKSPACE });
 }, 60_000);

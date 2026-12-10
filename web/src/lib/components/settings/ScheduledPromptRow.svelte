@@ -46,7 +46,6 @@
 		existingChat?: Pick<ChatSessionRecord, 'id' | 'title'>;
 		executorLabel?: string;
 		lastRun?: ScheduledPromptRunLogEntry;
-		// Set only when the chat a run created still exists and can be opened.
 		lastRunChatId?: string | null;
 		currentTime: Date;
 		disabled?: boolean;

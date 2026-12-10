@@ -38,7 +38,6 @@ export async function liveClaudeServerEnvironment(): Promise<Record<string, stri
   const testingModel = requiredTestingEnvironment('CLAUDE_TESTING_MODEL');
   await access(CLAUDE_BINARY, constants.X_OK);
 
-  // The fixture isolates HOME and passes the testing provider only to its Garcon child.
   return {
     ANTHROPIC_API_KEY: testingKey,
     ANTHROPIC_AUTH_TOKEN: '',

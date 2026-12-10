@@ -32,7 +32,6 @@
 				layerControl.close();
 				return true;
 			},
-			// Bits restores this opening's focus and honors the consumer's onCloseAutoFocus.
 			restoreFocus: () => undefined,
 		});
 	});

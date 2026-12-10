@@ -1,7 +1,3 @@
-// Shared contract for automatic pull request review: connected repositories,
-// review runs, the cross-repository inbox, and the text conventions that tie a
-// review to the commit it describes.
-
 import { isRecord } from './json.js';
 import type { GhActorIdentity, PullRequestSummary } from './gh.js';
 import {
@@ -10,7 +6,6 @@ import {
 } from './scheduled-prompts.js';
 import { expandTemplate, TemplateExpansionTooLongError } from './template-tokens.js';
 
-// Marks review chats so the sidebar can filter them.
 export const PULL_REQUEST_REVIEW_TAG = 'auto-review';
 
 export type PullRequestReviewRunState =
@@ -32,9 +27,7 @@ export const PULL_REQUEST_REVIEW_MAX_FILTER_VALUES = 20;
 export const PULL_REQUEST_REVIEW_RECENT_RUN_LIMIT = 100;
 export const PULL_REQUEST_REVIEW_RUN_PAGE_SIZE = 20;
 export const PULL_REQUEST_REVIEW_SCAN_INTERVAL_MINUTES = 5;
-// Reviews running at once across the workspace; each repository runs one at a time.
 export const PULL_REQUEST_REVIEW_MAX_RUNNING = 2;
-// An unattended review that waits this long on a permission request fails.
 export const PULL_REQUEST_REVIEW_PERMISSION_TIMEOUT_MINUTES = 30;
 
 export const PULL_REQUEST_REVIEW_PROMPT_TOKENS = {
@@ -61,13 +54,10 @@ export const DEFAULT_PULL_REQUEST_REVIEW_PROMPT = [
 
 export interface PullRequestReviewFilters {
   skipDrafts: boolean;
-  // Limits automatic review to owners, members, and collaborators.
   trustedAuthorsOnly: boolean;
-  // Empty lists place no restriction.
   baseBranches: string[];
   includeLabels: string[];
   excludeLabels: string[];
-  // Additions plus deletions; null places no ceiling.
   maxChangedLines: number | null;
 }
 
@@ -75,10 +65,8 @@ export interface PullRequestReviewSettings {
   autoReview: boolean;
   onlyWhenReviewRequested: boolean;
   filters: PullRequestReviewFilters;
-  // Minutes a head commit must stay unchanged before it is reviewed.
   debounceMinutes: number;
   autoPost: boolean;
-  // Empty uses the built-in prompt.
   prompt: string;
   maxAttemptsPerCommit: number;
   dailyReviewLimit: number;
@@ -106,13 +94,11 @@ export type PullRequestReviewScanStatus = 'pending' | 'ok' | 'failed' | 'executo
 
 export interface PullRequestReviewScan {
   status: PullRequestReviewScanStatus;
-  // When the pull request list was last read successfully.
   scannedAt: string | null;
   message: string | null;
 }
 
 export interface PullRequestReviewRepositoryInput {
-  // Where the review chat starts and who reviews; its executor and folder own `gh`.
   target: NewChatScheduledPromptTarget;
   settings: PullRequestReviewSettings;
 }
@@ -121,7 +107,6 @@ export interface PullRequestReviewRepository extends PullRequestReviewRepository
   id: string;
   nameWithOwner: string;
   url: string;
-  // The `gh` login reviews are read and posted as.
   viewerLogin: string | null;
   createdAt: string;
   updatedAt: string;
@@ -136,7 +121,6 @@ export interface PullRequestReviewAbandonRequest {
 }
 
 export interface PullRequestReviewPost {
-  // Captured durably before dispatch so unknown outcomes retain their author.
   actor: GhActorIdentity | null;
   status: PullRequestReviewPostStatus;
   commentUrl: string | null;
@@ -150,15 +134,12 @@ export interface PullRequestReviewRun {
   repositoryId: string;
   number: number;
   title: string;
-  // The head commit the scanner saw when the run was created.
   headSha: string;
-  // The commit named by the review's `Reviewed commit:` line.
   reviewedSha: string | null;
   state: PullRequestReviewRunState;
   trigger: 'auto' | 'manual';
   message: string | null;
   chatId: string | null;
-  // False once the review chat has been deleted.
   chatAvailable: boolean;
   createdAt: string;
   startedAt: string | null;
@@ -229,7 +210,6 @@ export function renderPullRequestReviewPrompt(
 export function pullRequestReviewPromptFits(template: string, projectPath: string): boolean {
   if (template.length > PULL_REQUEST_REVIEW_PROMPT_MAX_LENGTH) return false;
   try {
-    // Sized with the longest repository name and number GitHub allows.
     renderPullRequestReviewPrompt(template, { repository: 'o'.repeat(140), repositoryUrl: `https://${'h'.repeat(253)}/${'o'.repeat(140)}`, number: Number.MAX_SAFE_INTEGER, projectPath });
     return true;
   } catch (error) {
@@ -240,14 +220,12 @@ export function pullRequestReviewPromptFits(template: string, projectPath: strin
 
 const REVIEWED_COMMIT_LINE = /^[ \t>*_-]*Reviewed commit:[ \t*_]*`?([0-9a-f]{40}(?:[0-9a-f]{24})?)`?[ \t.*_]*$/gim;
 
-// Returns the commit a review names, or null when it names none or more than one.
 export function parseReviewedCommit(review: string): string | null {
   const commits = new Set<string>();
   for (const match of review.matchAll(REVIEWED_COMMIT_LINE)) commits.add(match[1].toLowerCase());
   return commits.size === 1 ? [...commits][0] : null;
 }
 
-// Prefix of the hidden marker that identifies Garcon's review comments on one pull request.
 export function pullRequestReviewMarkerPrefix(nameWithOwner: string, number: number): string {
   return `garcon-review ${nameWithOwner.toLowerCase()}#${number} `;
 }

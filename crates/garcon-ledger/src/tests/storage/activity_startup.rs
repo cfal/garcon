@@ -64,7 +64,6 @@ async fn deletion_reports_a_rename_failure_without_losing_the_ledger() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let store = store(root.path());
-            // The ledger name fits, but the trash suffix makes the rename target exceed NAME_MAX.
             let chat = "a".repeat(255);
             drop(initialize(&store, &chat, VIEW, &[terminal(RunOutcome::Finished)]).await);
 
@@ -74,7 +73,6 @@ async fn deletion_reports_a_rename_failure_without_losing_the_ledger() {
                 .unwrap();
             assert_ne!(io.kind(), std::io::ErrorKind::NotFound);
             assert!(root.path().join(&chat).join("ledger.sqlite").is_file());
-            // The failed delete leaves a tombstone, so the chat is retired rather than absent.
             let retired = store.probe_current_view_for_test(&chat).await.unwrap_err();
             assert!(
                 matches!(retired.downcast_ref(), Some(LedgerAdmissionError::Retired)),

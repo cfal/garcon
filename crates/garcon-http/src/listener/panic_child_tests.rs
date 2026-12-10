@@ -1,6 +1,3 @@
-//! Runs a planted-panic test again in a child process with the production
-//! panic hook, so the parent can count what reached stderr.
-
 use std::future::Future;
 use std::process::Command;
 
@@ -9,7 +6,6 @@ use garcon_base::panic_containment::install_panic_hook;
 
 const CHILD: &str = "GARCON_HTTP_PANIC_CHILD";
 
-/// Returns the child's stderr in the parent, and `None` in the child, which then runs the scenario.
 pub(crate) fn stderr_of(test: &str) -> Option<String> {
     if std::env::var_os(CHILD).is_some() {
         install_panic_hook();
@@ -30,7 +26,6 @@ pub(crate) fn stderr_of(test: &str) -> Option<String> {
     Some(stderr)
 }
 
-/// The start of a panic report's log line: its message, then its `error` field.
 pub(crate) fn report(message: &str, summary: &str) -> String {
     format!("{message} {{\"error\":\"{summary}\",")
 }

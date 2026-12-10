@@ -1,5 +1,3 @@
-//! The OpenCode runtime and its parts.
-
 pub mod compaction_routing;
 pub mod endpoint_coordinator;
 pub mod event_converter;

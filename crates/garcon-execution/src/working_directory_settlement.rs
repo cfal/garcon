@@ -1,5 +1,3 @@
-//! Settles a literal turn's reported directory under the shared chat mutation lock.
-
 use std::{error::Error, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
@@ -34,13 +32,10 @@ pub struct WorkingDirectoryBinding {
     pub project_path: String,
 }
 
-/// Keeps the chat's writer installed across the synchronous failure notice.
 pub struct NoticeWriter(pub Option<LedgerPin>);
 
 #[async_trait(?Send)]
 pub trait WorkingDirectoryPorts {
-    /// Pins the chat's existing writer off the loop, or `None` when its
-    /// ledger is gone. A port whose notices bypass the ledger pins nothing.
     async fn pin_notice_writer(
         &self,
         _chat_id: &str,
@@ -192,9 +187,6 @@ impl WorkingDirectorySettlementPort for WorkingDirectorySettler {
                     )
                 }
             };
-            // An uncertain save can publish its candidate path without changing the owner or view.
-            // The idle writer may have been evicted while the directory was inspected, so a
-            // still-owned binding reopens it off the loop and is checked again once pinned.
             let writer = match owned_binding()? {
                 Some(_) => self.ports.pin_notice_writer(chat_id).await?,
                 None => None,

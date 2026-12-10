@@ -1,5 +1,3 @@
-//! ACP JSON-RPC errors and their classification.
-
 use std::error::Error;
 use std::fmt;
 use std::rc::Rc;
@@ -12,19 +10,14 @@ use serde_json::Value;
 
 use super::json_values::is_number;
 
-/// The error the agent answered a request with.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AcpRpcError {
-    /// The `message` of the agent's error; `Error(undefined)` leaves it empty.
     pub message: String,
-    /// The `code` of the agent's error, absent where it sent none.
     pub code: Option<Value>,
-    /// The `data` of the agent's error, absent where it sent none.
     pub data: Option<Value>,
 }
 
 impl AcpRpcError {
-    /// `new AcpRpcError(message, code, data)` with the members the agent sent.
     pub fn new(message: Option<&Value>, code: Option<Value>, data: Option<Value>) -> Self {
         Self {
             message: message.map_or_else(String::new, |message| {
@@ -35,7 +28,6 @@ impl AcpRpcError {
         }
     }
 
-    /// Whether `code` is the number `expected`, as `===` compares it.
     pub fn has_code(&self, expected: f64) -> bool {
         self.code
             .as_ref()
@@ -84,8 +76,6 @@ pub fn is_recoverable_load_failure(error: &(dyn Error + 'static)) -> bool {
     is_method_not_found_error(error) || is_session_not_found_error(error)
 }
 
-/// The `AcpRpcError` behind an error the transport settled with: itself, or
-/// the failure a shared error holds.
 pub fn as_rpc_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a AcpRpcError> {
     let mut error = Some(error);
     while let Some(current) = error {
@@ -97,7 +87,6 @@ pub fn as_rpc_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a AcpRpcEr
     None
 }
 
-/// `new Error(message)`.
 pub(super) fn plain_error(message: impl Into<String>) -> Box<dyn Error> {
     NamedError {
         name: "Error".to_owned(),
@@ -107,7 +96,6 @@ pub(super) fn plain_error(message: impl Into<String>) -> Box<dyn Error> {
     .into()
 }
 
-/// `new Error(message)` as one object that rejects many promises.
 pub(super) fn shared_error(message: impl Into<String>) -> Rc<dyn Error> {
     Rc::new(NamedError {
         name: "Error".to_owned(),
@@ -116,12 +104,10 @@ pub(super) fn shared_error(message: impl Into<String>) -> Rc<dyn Error> {
     })
 }
 
-/// One failure for every promise it rejects.
 pub(super) fn shared(error: impl Error + 'static) -> Rc<dyn Error> {
     Rc::new(error)
 }
 
-/// The failure one caller receives from an error shared with others.
 pub(super) fn boxed(error: &Rc<dyn Error>) -> Box<dyn Error> {
     Box::new(SharedDiagnosticError::new(
         Rc::clone(error),
@@ -137,8 +123,6 @@ mod tests {
 
     #[test]
     fn an_rpc_error_keeps_the_fields_the_agent_sent() {
-        // `Error(message)` on Bun 1.4.3: `undefined` leaves the message empty,
-        // and every other value is read as its text.
         for (message, expected) in [
             (None, ""),
             (Some(json!(null)), "null"),
@@ -157,8 +141,6 @@ mod tests {
 
     #[test]
     fn the_code_compares_as_a_javascript_number() {
-        // `===` reads another spelling as the same number, and another type as
-        // another value.
         assert!(AcpRpcError::new(None, Some(json!(-32602.0)), None).has_code(-32602.0));
         assert!(AcpRpcError::new(None, Some(json!(-0.0)), None).has_code(0.0));
         for code in [json!("-32602"), json!(null), json!(-32603.0), json!(0.0)] {
@@ -168,7 +150,6 @@ mod tests {
 
     #[test]
     fn only_an_rpc_error_answers_the_predicates() {
-        // Another error of the same class name and code is still another error.
         let other: Box<dyn Error> = NamedError {
             name: "AcpRpcError".to_owned(),
             message: "Session not found".to_owned(),

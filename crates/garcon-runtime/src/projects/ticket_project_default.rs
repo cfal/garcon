@@ -1,5 +1,3 @@
-//! Resolves the default project of a ticket.
-
 use std::ffi::OsString;
 use std::ops::AsyncFn;
 use std::time::Duration;
@@ -23,7 +21,6 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const PROBE_LIMIT: usize = 1024 * 1024;
 
 fn unavailable() -> TicketDomainError {
-    // INFALLIBLE: the shared registry defines TICKET_PROJECT_UNAVAILABLE.
     let code = TicketErrorCode::try_from(ErrorCode::TICKET_PROJECT_UNAVAILABLE)
         .expect("registered ticket code");
     TicketDomainError::new(

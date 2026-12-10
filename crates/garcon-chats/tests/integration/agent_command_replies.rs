@@ -592,8 +592,6 @@ async fn retains_an_actionable_domain_failure_without_leaking_unknown_exception_
 async fn does_not_recreate_a_deleted_chat_or_publish_into_its_replacement_view() {
     LocalSet::new()
         .run_until(async {
-            // Deletion fences the incarnation at once and waits for the
-            // progress to release its writer pin before it removes the ledger.
             let f = ProgressLedger::new().await;
             f.pin.take();
             let key = f.store.capture_chat_key(CHAT).unwrap();
@@ -623,8 +621,6 @@ async fn does_not_recreate_a_deleted_chat_or_publish_into_its_replacement_view()
             assert!(f.store.current_rows(CHAT).unwrap().is_empty());
             drop(pin);
 
-            // Staging needs the writer to itself, so the replacement is staged
-            // before a progress takes its pin and promoted while it holds it.
             let f = ProgressLedger::new().await;
             f.pin.take();
             f.progress.dispose();
@@ -659,9 +655,6 @@ async fn does_not_recreate_a_deleted_chat_or_publish_into_its_replacement_view()
                 .unwrap();
             drop(pin);
             f.ledger.drain_commit_notifications().await;
-            // The replacement retires the progress and its pin, so the
-            // deletion completes and a chat recreated with the captured view
-            // ID does not receive its notices.
             let key = f.store.capture_chat_key(CHAT).unwrap();
             tokio::time::timeout(
                 std::time::Duration::from_secs(10),

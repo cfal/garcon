@@ -1,6 +1,3 @@
-// Shared types for the chat sharing feature.
-
-// Identity of the transcript view copied into the self-contained share.
 export interface SharedChatOrigin {
   transcriptViewId: string;
   lastOrdinal: number;
@@ -15,7 +12,6 @@ export interface SharedChatSnapshot {
   projectPath: string;
   sharedAt: string;
   origin?: SharedChatOrigin;
-  // Number of public messages before the current binding, when a share spans that boundary.
   frozenMessageCount?: number;
   messages: unknown[];
 }
@@ -33,8 +29,6 @@ export interface ShareStatusResponse {
   sharedAt?: string;
 }
 
-// Fields public share readers receive. The owning chat, its project path, and its
-// transcript origin stay on the controller.
 export type PublicSharedChatSnapshot = Pick<
   SharedChatSnapshot,
   'shareToken' | 'title' | 'agentId' | 'model' | 'sharedAt' | 'messages' | 'frozenMessageCount'

@@ -18,7 +18,6 @@ use super::http_route_types::{
     LoggedRouteFailure, RouteResponse, RouteResult, WorkspaceWriteFence,
 };
 
-/// Leaves malformed JSON for the router to map, without hiding body read failures.
 pub async fn read_json_body(
     request: Request<impl Body<Data: Buf, Error = Box<dyn Error + Send + Sync>>>,
 ) -> ExecutorResult<Value> {
@@ -52,7 +51,6 @@ fn body_result<T>(
     }
 }
 
-/// Replies with the shared HTTP status and redaction policy for erased errors.
 pub fn unknown_error_response(error: &(dyn Error + 'static)) -> RouteResult {
     if error.is::<LoggedRouteFailure>() {
         return Ok(route_error(

@@ -1,5 +1,3 @@
-//! The executor Git and GitHub service ports.
-
 use async_trait::async_trait;
 use garcon_contract::gh::{self, GhStatusResponse};
 use garcon_contract::git::*;

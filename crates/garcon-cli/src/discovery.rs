@@ -146,7 +146,6 @@ async fn connect_runtime(
         return Err("CLI context does not match the selected role and endpoint generation".into());
     }
     let context = parse_cli_context(&value)?;
-    // Validate the fence at bootstrap, not after a command has begun.
     http::HeaderValue::from_str(&context.server_instance_id)?;
     Ok(RuntimeConnection {
         endpoint,

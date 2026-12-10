@@ -37,7 +37,6 @@ describe('Tickets surface', () => {
 		controller.setPresentationVisible(false);
 		controller.releaseReadOnly();
 		await tick();
-		// Reading displayedCollection here would itself refresh the otherwise-retained cache.
 		expect(project).toHaveBeenCalledExactlyOnceWith(null, controller.collectionQuery);
 		expect(project).toHaveReturnedWith(null);
 		expect(controller.drafts.needsExitGuard).toBe(true);

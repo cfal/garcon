@@ -93,7 +93,6 @@ describe('transcript write-fence isolation', () => {
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(1);
 
       const healthyChat = fixture.newChatId();
-      // The healthy start publishes startup preferences after its turn; observe them before the test ends.
       const healthy = await startAndObserveStartupPreferences(fixture.client, fixture.client.directStartRequest({
         chatId: healthyChat,
         content: 'healthy-after-other-chat-write-failure',

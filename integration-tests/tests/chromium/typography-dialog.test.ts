@@ -65,7 +65,6 @@ test("plain and formatted composers share Interface sizing on mouse and touch", 
       });
       await integration.client.waitForTurnTerminal(chatId, turn.turnId);
       await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
-      // Typography settles before authentication mounts the workspace shortcuts.
       await browserExpect(
         page.getByRole("button", { name: "New Chat", exact: true }).first(),
       ).toBeVisible();
@@ -524,7 +523,6 @@ test("expanded editor keeps its document and undo while its typography changes i
     "expanded-editor-typography",
     async ({ page, context, integration, assertNoBrowserErrors }) => {
       await page.goto(integration.garcon.baseUrl);
-      // Explicit defaults separate this test's live owners from legacy preference seeding.
       await setTypography(page, {
         expandedEditorFont: "default",
         expandedEditorFontSize: "default",

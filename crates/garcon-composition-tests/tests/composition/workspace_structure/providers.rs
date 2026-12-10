@@ -1,6 +1,3 @@
-//! Provider isolation: each integration in its own crate, composed only by the
-//! executor behind the `garcon-interface` ports.
-
 use super::{crates_root, metadata, provider_source_roots, rust_sources, source_at, strings};
 
 #[test]

@@ -22,7 +22,6 @@
 		getFocusReturnTarget?: () => HTMLElement | null;
 		usePointerBackdrop?: boolean;
 	} = $props();
-	// A force-mounted ref survives dismissal and must not keep a backdrop over the page.
 	const blockWithBackdrop = $derived(usePointerBackdrop && !restProps.forceMount);
 	const transientLayers = getOptionalTransientLayers();
 	const layerControl = getTransientLayerControl();

@@ -25,7 +25,6 @@ import {
 
 const CREATED_AT = '2026-09-03T10:00:00.000Z';
 
-// Deterministic canonical UUID v4 fixtures.
 const TEST_ID_ONE = '3502b645-222b-49d2-ac39-1c91f9fb1174';
 const TEST_ID_TWO = '80becfa6-c9c7-4b31-9190-fd23c0bedf9c';
 

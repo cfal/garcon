@@ -1,7 +1,3 @@
-//! Runs a small corpus written to disk through the public case runner. The
-//! production base-path functions replay their recorded corpus in
-//! `garcon-contract`; this file exercises only the runner around a corpus.
-
 use std::{fs, path::PathBuf};
 
 use serde_json::{Value, json};
@@ -17,7 +13,6 @@ const CORPUS: &str = r#"{"id":"stripMount#0","fn":"stripMount","args":["/tools/g
 {"id":"requireAbsolute#1","fn":"requireAbsolute","args":["relative"],"result":{"$":"error","name":"Error","message":"Not an absolute path","properties":{}}}
 "#;
 
-// Two string functions, with each argument read as it was recorded.
 fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
     let argument = |index: usize| {
         text(function, args.get(index))
@@ -46,7 +41,6 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
     }
 }
 
-// The corpus in a temporary directory, for edits and failure paths.
 fn recording() -> (tempfile::TempDir, PathBuf) {
     let root = tempfile::tempdir().expect("a temporary directory");
     let directory = root.path().join("synthetic");
@@ -83,7 +77,6 @@ fn an_edited_case_file_replays() {
 #[should_panic(expected = "FAIL stripMount#1 at $.result (value): expected \"/\", got \"//\"")]
 fn a_result_that_differs_fails_on_that_field() {
     let (_root, directory) = recording();
-    // A planted bug: a path equal to its mount keeps one character too many.
     replay(&directory, |function, args| {
         let value = dispatch(function, args)?;
         Ok(if function == "stripMount" && args.first() == args.get(1) {

@@ -74,7 +74,6 @@ pub fn convert_codex_subagent_lifecycle_text(
         ));
     }
     static NOTIFICATION: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
         Regex::new(r"^<subagent_notification>\s*([\s\S]*?)\s*</subagent_notification>$")
             .expect("subagent notification pattern")
     });
@@ -102,7 +101,6 @@ struct FinalAnswer<'a> {
 
 fn parse_final_answer(text: &str) -> Option<FinalAnswer<'_>> {
     static FINAL_ANSWER: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
         Regex::new(r"^Message Type: FINAL_ANSWER\r?\nTask name: ([^\r\n]+)\r?\nSender: ([^\r\n]+)\r?\nPayload:(?:\r?\n([\s\S]*))?$")
             .expect("subagent final answer pattern")
     });

@@ -54,7 +54,6 @@ async function installSocketTracker(context: BrowserContext): Promise<void> {
           try {
             tracker.frames.push(JSON.parse(String(event.data)));
           } catch {
-            // Product code owns malformed-message handling.
           }
         });
         return socket;
@@ -68,7 +67,6 @@ async function allowDirectChats(context: BrowserContext): Promise<void> {
     const settings = JSON.parse(globalThis.localStorage.getItem('pref_local_settings') ?? '{}');
     globalThis.localStorage.setItem(
       'pref_local_settings',
-      // The sidebar-preview assertions need the detailed chat-item layout.
       JSON.stringify({ ...settings, allowDirectChats: true, sidebarChatItemLayout: 'detailed' }),
     );
   });

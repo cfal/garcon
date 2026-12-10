@@ -1019,8 +1019,6 @@ async fn fences_a_late_agent_or_queue_failure_after_command_settlement_waits() {
                         );
                         None
                     };
-                    // Rust settles its in-memory command synchronously. Hold the failure task
-                    // after it captures the old attempt but before it can settle and project it.
                     let record = fixture.commands.get_turn_record(CHAT, TURN).await.unwrap();
                     assert!(record.public_terminal_at().is_none());
                     match change {

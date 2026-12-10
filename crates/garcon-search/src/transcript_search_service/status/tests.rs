@@ -168,7 +168,6 @@ async fn with_paused_time(
     let (started, ready) = oneshot::channel();
     let (expired, watchdog) = oneshot::channel();
     let (release, frozen) = std::sync::mpsc::channel::<()>();
-    // The indexer is on a real thread; keep Tokio from advancing while it replies.
     let guard = tokio::task::spawn_blocking(move || {
         let _ = started.send(());
         if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = frozen.recv_timeout(watchdog_limit)
@@ -184,7 +183,6 @@ async fn with_paused_time(
     };
     drop(release);
     guard.await.unwrap();
-    // A successful body ends paused; a timeout can also catch an unpaused worker join.
     if result.is_ok() {
         tokio::time::resume();
     }
@@ -209,7 +207,6 @@ async fn finish_retry_shutdown(
         .expect("shutdown must start with an armed count retry");
     tokio::join!(shutdown, async {
         retry.cancelled().await;
-        // Worker joining may sleep briefly after exit notification.
         tokio::time::resume();
     });
     tokio::time::pause();
@@ -324,7 +321,7 @@ async fn run_publication_schedule(sample: bool, stage: &Cell<&'static str>) {
         status.active_chat.is_some_and(|p| p.position == 0)
     })
     .await;
-    yield_now().await; // Poll the spawned timer at the original virtual instant.
+    yield_now().await;
     advance_to(start + Duration::from_millis(100)).await;
     clock.advance(100);
     first.send(()).unwrap();
@@ -349,7 +346,6 @@ async fn run_publication_schedule(sample: bool, stage: &Cell<&'static str>) {
             (1, 1, 1)
         );
         assert_eq!(latest.active_chat.unwrap().total, 2);
-        // The row changed at t=100. At the original deadline it is still held.
         advance_to(start + Duration::from_millis(249)).await;
         yield_now().await;
         assert!(
@@ -425,7 +421,6 @@ async fn run_publication_schedule(sample: bool, stage: &Cell<&'static str>) {
 
     drop(listener);
     stage.set("worker shutdown");
-    // Joining the real worker threads can sleep after their exit notification.
     tokio::time::resume();
     service.close().await;
     tokio::time::pause();
@@ -461,7 +456,6 @@ async fn inline_count_snapshot_includes_progress_before_first_row() {
             let service = service(dir.path(), Rc::new(Logs::default()));
             service.enable(&CancellationToken::new()).await.unwrap();
             eventually(|| service.status().phase == TranscriptSearchPhase::Degraded).await;
-            // The next counts readback can finish in note_durable's first poll.
             INLINE_COUNTS.with(|counts| {
                 counts.set(Some(SearchStatusCounts {
                     pending: 1,
@@ -523,8 +517,6 @@ async fn held_initial_counts_reply_expires_at_the_progress_watchdog() {
             timeout(Duration::from_secs(10), source).await.unwrap().unwrap();
             let counts = timeout(Duration::from_secs(10), held.recv()).await.unwrap().unwrap();
             assert!(matches!(counts.request, IndexerRequest::StatusSnapshot));
-            // The real fixture worker forwarded the request. Its reply is still open
-            // when the watchdog fires, with no startup or filesystem work in the budget.
             let stage = Cell::new(INITIAL_PROGRESS);
             let expired = with_paused_time(&stage, Duration::from_millis(25), async {
                 computed_status(&service, |status| status.active_chat.is_some()).await;
@@ -747,7 +739,6 @@ async fn empty_resync_publishes_startup_phases_when_worker_replies_arrive_togeth
                 listener.borrow_mut().push(status.clone());
             }));
             service.enable(&CancellationToken::new()).await.unwrap();
-            // Start the resync request before the local queue gets another poll.
             let resync = spawn_started({
                 let service = service.clone();
                 async move {
@@ -756,7 +747,6 @@ async fn empty_resync_publishes_startup_phases_when_worker_replies_arrive_togeth
                 }
             });
 
-            // Both requests are waiting before the controller can poll either reply.
             let counts = held.recv().await.unwrap();
             assert!(matches!(counts.request, IndexerRequest::StatusSnapshot));
             let chats = held.recv().await.unwrap();
@@ -821,7 +811,6 @@ async fn a_failed_count_readback_never_publishes_ready_before_retry() {
             let signal = CancellationToken::new();
             service.enable(&signal).await.unwrap();
             service.begin_resync(0).unwrap().complete().unwrap();
-            // Failing the first snapshot after resync leaves the timer as the only refresh trigger.
             let first = timeout(Duration::from_secs(10), held.recv())
                 .await
                 .expect("startup did not request counts")
@@ -911,7 +900,6 @@ async fn a_panicked_status_refresh_releases_active_and_retries_with_the_latest_n
                     .await
                     .expect("status refresh failure was not reported")
                     .unwrap();
-                // Observe the failed refresh and issue the next note before the timer can run.
                 assert_eq!(state, (false, true, true));
                 next_note.unwrap();
             }
@@ -945,7 +933,6 @@ async fn a_panicking_status_listener_does_not_starve_later_listeners() {
         .await;
 }
 
-/// Keeps every status snapshot request pending, so a refresh stays in flight.
 fn unanswered_snapshots(epoch: u64) -> io::Result<IndexerWorker> {
     SearchWorker::spawn(
         "test-unanswered-snapshots",

@@ -26,7 +26,6 @@
 	const clipboard = new ChatClipboardFeedback();
 	let requestGeneration = 0;
 
-	// Triggers share creation when chatId changes.
 	$effect(() => {
 		const id = chatId;
 		const generation = ++requestGeneration;

@@ -633,7 +633,6 @@ async fn a_panicking_publisher_fails_or_settles_its_run_and_leaves_the_session_r
         let fixture = Fixture::new();
         let (_, runtime) = runtime(fixture.store.clone(), [Completion::Ready("first"), Completion::Ready("second"), Completion::Ready("third")], 8);
         let (sink, mut events) = mpsc::unbounded_channel();
-        // Each planted site is the runtime event type whose publication panics.
         let faulting = |run_id: &str| {
             let mut execution = request(run_id, run_id, sink.clone());
             let publish = execution.operation.publish.clone();
@@ -667,7 +666,6 @@ async fn a_panicking_publisher_fails_or_settles_its_run_and_leaves_the_session_r
 async fn a_panic_after_the_contained_turn_still_settles_the_session() {
     LocalSet::new().run_until(async {
         let fixture = Fixture::new();
-        // A turn that fails after suspending is still running when the planted panic lands.
         let (abandoned, failing) = oneshot::channel();
         let (_, runtime) = runtime(fixture.store.clone(), [Completion::Deferred(failing), Completion::Ready("second")], 8);
         let (sink, mut events) = mpsc::unbounded_channel();
@@ -682,7 +680,6 @@ async fn a_panic_after_the_contained_turn_still_settles_the_session() {
             }
         }).await.expect("the unwound turn left its session running");
         drop(fault);
-        // The planted panic preceded the failed run's publication.
         assert!(events.try_recv().is_err());
 
         runtime.run_turn(DirectResumeRequest { execution: request("run-2", "second", sink), agent_session_id: id, native_session: Some(started.native_session) }).await.unwrap();
@@ -797,7 +794,6 @@ async fn retains_an_input_when_admission_closes_after_its_durable_append() {
         let started = runtime.start_session(DirectStartRequest { execution: request("run-first", "first message", sink.clone()), on_session_activated: None }).await.unwrap();
         next_events(&mut events).await;
         let admission = CancellationToken::new();
-        // The runtime projects the new user record only after the append succeeds.
         observed.cancel_while_projecting.replace(Some(admission.clone()));
         let mut execution = request("run-stopped", "admitted then stopped", sink.clone());
         execution.execution_admission = Some(Rc::new(Admission(admission)));

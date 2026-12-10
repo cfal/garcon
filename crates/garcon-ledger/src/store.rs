@@ -127,7 +127,6 @@ impl TranscriptLedgerStore {
         (self.create_view_id)()
     }
 
-    /// Constructs a store whose writers are opened, retired and closed by managed residency.
     pub fn new_managed(
         root_directory: &str,
         options: TranscriptLedgerStoreOptions,
@@ -271,7 +270,6 @@ impl TranscriptLedgerStore {
             let encoded = encode_drafts(&prepared.drafts)?;
             let first_ordinal = entry.next_ordinal;
             let committed_rows = materialize_rows(request.view_id, &encoded, first_ordinal)?;
-            // INFALLIBLE: preparing preambles always produces a final input draft.
             let input = committed_rows.last().expect("prepared input row").clone();
             let (prompt, scanned) = with_warm_writer_io(entry, || {
                 run_transaction(&entry.db, || {
@@ -713,7 +711,6 @@ fn append_notice(
     append()?;
     entry.next_ordinal += 1;
     entry.memory.resend.get_mut().record(view_id, &rows);
-    // INFALLIBLE: the notice append paths each pass one draft.
     Ok(rows.pop().expect("materialized notice"))
 }
 
@@ -829,7 +826,6 @@ mod close_tests {
                     let mut expected = Vec::new();
                     for (index, chat) in chats.iter().enumerate() {
                         if index == 2 {
-                            // Touching the first writer leaves the second least recently used.
                             let touched = store.with_installed_pin_for_test(&chats[0], |store| {
                                 store.current_view(&chats[0])
                             });
@@ -848,8 +844,6 @@ mod close_tests {
                         expected.push((rows, checkpoints, wal));
                     }
 
-                    // Three unpinned writers exceed the cache of two. The idle
-                    // trim retires exactly the least recently used one.
                     let candidate = store.idle_eviction_candidate().unwrap();
                     assert_eq!(candidate.chat_id(), chats[1]);
                     store.evict_if_idle(&candidate).await.unwrap();

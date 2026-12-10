@@ -47,7 +47,6 @@ pub(crate) async fn send(
     if head.status().is_informational() {
         return Err(format!("Unexpected informational HTTP response: {}.", head.status()).into());
     }
-    // Match Fetch's redirect errors even when the response has no Location.
     if matches!(head.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
         return Err("The request was redirected.".into());
     }

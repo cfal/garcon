@@ -2,7 +2,6 @@ import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 
 type ProxyDirection = 'toTarget' | 'fromTarget';
 
-// What a held direction reads and keeps before it stops reading its source.
 export const HELD_BUFFER_BYTES = 1024 * 1024;
 
 export interface ProxyConnection {
@@ -18,7 +17,6 @@ export interface ProxyConnection {
   waitForBytes(direction: ProxyDirection, minimum: number): Promise<void>;
 }
 
-/** Faults the encrypted byte stream without stopping either endpoint process. */
 export async function tcpLinkProxy(target: URL) {
   const sockets = new Set<Socket>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -37,7 +35,6 @@ export async function tcpLinkProxy(target: URL) {
       return;
     }
     if (holding) {
-      // Accepted but unanswered: the dialer's bytes wait here until release.
       client.pause();
       heldClients.add(client); sockets.add(client);
       const drop = () => { heldClients.delete(client); sockets.delete(client); };
@@ -58,7 +55,6 @@ export async function tcpLinkProxy(target: URL) {
     const lanes: { pump(): void; drop(): void }[] = [];
     const forward = (source: Socket, destination: Socket) => {
       const direction = destination === upstream ? 'toTarget' : 'fromTarget';
-      // Chunks not yet written, oldest first; offset is how much of the first has been written.
       const pending: Buffer[] = [];
       let pendingBytes = 0;
       let offset = 0;
@@ -68,9 +64,6 @@ export async function tcpLinkProxy(target: URL) {
         if (writing || source.destroyed || destination.destroyed) return;
         if (mode.silent) { source.resume(); return; }
         if (isHeld()) {
-          // A held direction keeps reading, so everything that arrives is counted in order and
-          // a small frame such as a heartbeat cannot hide what follows it; past the bound the
-          // source pauses, so a held lane still pushes back on its sender.
           if (pendingBytes < HELD_BUFFER_BYTES) source.resume();
           else source.pause();
           return;
@@ -141,7 +134,6 @@ export async function tcpLinkProxy(target: URL) {
       },
       disconnect: close,
       disconnectLeg(leg) {
-        // The surviving leg stays open without buffering undeliverable bytes until disconnect().
         split = true;
         client.pause(); upstream.pause();
         (leg === 'dialer' ? client : upstream).destroy();
@@ -174,17 +166,13 @@ export async function tcpLinkProxy(target: URL) {
     },
     throttle(bytesPerSecond: number) { rate = bytesPerSecond; for (const path of paths.values()) path.throttle(bytesPerSecond); },
     blackhole() { silent = true; for (const path of paths.values()) path.blackhole(); },
-    // Flips the last payload byte of the next frame bound for the target, part of an
-    // encrypted record's authentication tag, so the target fails that record.
     corruptNextToTarget() { corrupting = true; },
     restore() { silent = false; rate = null; for (const path of paths.values()) path.restore(); },
-    // Keeps a lost link down and resolves when the first redial is refused.
     refuseConnections() {
       refusing ??= Promise.withResolvers();
       return refusing.promise;
     },
     acceptConnections() { refusing = null; },
-    // Holds redials unanswered and resolves when the first is held.
     holdConnections() {
       holding ??= Promise.withResolvers();
       return holding.promise;
@@ -204,9 +192,6 @@ export async function tcpLinkProxy(target: URL) {
   };
 }
 
-// Follows WebSocket frames in the client-to-target stream after the HTTP upgrade
-// and returns the chunk offsets where frame payloads end. TCP chunks need not
-// align with frames, so a byte chosen by chunk position could be a frame header.
 function webSocketPayloadEnds(): (chunk: Buffer) => number[] {
   let handshake: Buffer | null = Buffer.alloc(0);
   let header: number[] = [];

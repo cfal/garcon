@@ -373,7 +373,6 @@ describe('File editor controls', () => {
       await page.locator('[data-file-tree-entry-text]').filter({ hasText: filename }).click();
       await page.setViewportSize({ width: 390, height: 844 });
 
-      // Holds the parent's queued autofocus until the submenu owns focus.
       const autofocus = await page.evaluateHandle(() => {
         const original = window.requestAnimationFrame;
         let held: FrameRequestCallback | null = null;
@@ -443,7 +442,6 @@ describe('File editor controls', () => {
         await page.locator('[data-file-tree-entry-text]').filter({ hasText: filename }).click();
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
 
-        // Focuses the mounted item before the scope's reactive remount can restore the trigger.
         const earlyFocus = await page.evaluateHandle(() => {
           let focused = false;
           const focusItem = () => {
@@ -485,7 +483,6 @@ describe('File editor controls', () => {
   test('recovers a failed Vim chunk by reloading only after unsaved work is saved', async () => {
     await withChromiumFixture('file-editor-vim-reload', async (fixture, markPhase) => {
       const { page, integration } = fixture;
-      // Precaching must not bypass the deliberate page-level chunk failure.
       const cdp = await page.context().newCDPSession(page);
       await cdp.send('Network.enable');
       await cdp.send('Network.setBypassServiceWorker', { bypass: true });
@@ -560,7 +557,6 @@ describe('File editor controls', () => {
       );
       await page.locator('[data-file-tree-entry-text]').filter({ hasText: filename }).click();
       await surface.locator('.cm-vim-panel').waitFor({ state: 'visible' });
-      // Reload may use precached bytes, but must replace the failed JavaScript module map.
       expect(await page.evaluate(() => performance.timeOrigin)).not.toBe(previousDocument);
       expect(await surface.getByRole('button', { name: 'Reload application' }).count()).toBe(0);
       expect(await source.innerText()).toContain('unsaved one');

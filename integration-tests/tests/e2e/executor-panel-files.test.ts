@@ -84,7 +84,6 @@ test('simultaneous Local and remote panels never use the selected chat for file 
     await fixture.page.$eval(fileLink(remoteId), (element) => (element as HTMLElement).click());
     await app.waitForText('Synthetic worker snapshot');
     expect(fileRequests.some((request) => new URL(request).searchParams.get('executorId') === client.executorId)).toBe(true);
-    // The processes share a filesystem; changing it distinguishes the retained executor-owned documents.
     await writeFile(join(dirs.project, 'panel-file.txt'), 'Synthetic controller snapshot');
     fileRequests.length = 0;
 

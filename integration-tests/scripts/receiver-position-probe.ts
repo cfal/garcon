@@ -1,4 +1,3 @@
-// Serialized into the synthetic page; only the optional attribution pass wraps the receiver.
 export function receiverPositionProbe(chatId: string, pinned: boolean, counters: boolean) {
   const panel = document.querySelector(`[data-conversation-panel-chat-id="${chatId}"]:not([inert])`)!;
   const view = panel.querySelector<HTMLElement>('[data-chat-scroll-viewport]')!;

@@ -187,7 +187,6 @@ async fn tlv5_l07_05_direct_unit_01_exposes_no_unnamed_runtime_emission_surface(
         .start(start("named-run", None), capture_events(events.clone()))
         .await
         .unwrap();
-    // The Rust runtime can publish only through a concrete request's operation.
     assert!(matches!(
         events.borrow().as_slice(),
         [AgentRuntimeEvent::Session { .. }]

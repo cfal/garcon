@@ -1,6 +1,3 @@
-//! Tests producer delivery: acknowledgement, budgets, admission, and receipts
-//! across worker replacement.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{
@@ -284,7 +281,6 @@ async fn remote_budget_refusal_keeps_other_bindings_and_the_authenticated_link_l
                     consumer.arrived.notified().await;
                 }
             }
-            // The relay can evict a batch whose admitted bytes A still holds.
             row(&native, &content);
             let close = closes.recv().await.unwrap();
             assert_eq!(close.body["request"]["id"], format!("binding-{RUN}"));
@@ -459,7 +455,6 @@ impl BoundedReceipts {
         receipt.settle(no_op());
         let mut reported = self.reported.borrow_mut();
         reported.push(HeldReport::Row(seq));
-        // The held consumer models the owner's reserved loss record behind its prefix.
         if self.held.borrow().is_empty() {
             reported.extend(self.failures.borrow().iter().cloned().map(HeldReport::Lost));
         }

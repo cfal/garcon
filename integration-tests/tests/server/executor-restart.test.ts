@@ -33,7 +33,6 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
       await healthyAbort;
       expect(await fixture.client.waitForTurnTerminal(healthyChat, healthy.turnId)).toMatchObject({ type: 'agent-run-failed' });
       await fixture.client.waitForProcessing(healthyChat, false);
-      // The replacement worker publishes bulk readiness after primary readiness; observe it before requesting a snapshot.
       await waitForBulk(fixture);
       expect((await fixture.client.reconnectState([])).processing).toEqual({ outcome: 'snapshot', chats: [] });
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(2);
@@ -91,7 +90,6 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
       expect(await fixture.client.waitForTurnTerminal(chatId, blocked.turnId)).toMatchObject({
         type: 'agent-run-failed', error: expect.stringContaining('earlier turn is still running'),
       });
-      // Pending Bun matchers can drop subprocess pipe events (oven-sh/bun#33261).
       const reloadError = await fixture.client.reloadChat(chatId).then(() => null, (error: unknown) => error);
       expect(reloadError).toMatchObject({ response: {
         code: 'HISTORY_LOAD_FAILED', message: expect.stringContaining('turn is still running'),

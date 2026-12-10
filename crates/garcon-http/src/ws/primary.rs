@@ -1,5 +1,3 @@
-//! Session requests from the controller's primary browser WebSocket.
-
 use std::rc::Rc;
 
 use bytes::Bytes;
@@ -202,8 +200,6 @@ impl PrimaryRequests for PrimaryHandler {
     }
 
     fn closed(&self, peer: &Rc<PrimaryPeer>, close: BrowserCloseDiagnostic) {
-        // The chat diagnostic is written even when terminal cleanup panics, as
-        // in the original's finally; the panic is then reported once here.
         let cleanup = contain_sync("ws.primary.closed", || {
             self.terminal_streams.closed(peer);
         });
@@ -317,7 +313,6 @@ impl Reply {
     }
 }
 
-/// Chat services for tests that exercise no chat: an empty processing snapshot and reconnect state.
 #[cfg(test)]
 pub(super) fn no_chat_services() -> BrowserChatServices {
     use garcon_contract::{
@@ -696,7 +691,6 @@ mod tests {
             *socket.0.borrow(),
             [json!({"type":"chat-subscribed","clientRequestId":"req-sub-dropped"})]
         );
-        // A reply the socket drops ends the peer, which is how the request is rejected.
         assert!(!peer.is_open());
     }
 

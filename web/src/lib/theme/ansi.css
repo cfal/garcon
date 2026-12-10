@@ -177,7 +177,6 @@
 		outline-offset: 2px;
 	}
 
-	/* The overlay frame preserves the separately positioned window content's geometry. */
 	[data-workspace-window-active-border] {
 		border: 3px double hsl(var(--primary));
 	}

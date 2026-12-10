@@ -1,5 +1,3 @@
-//! Resolves the destination under the caller's interactive executor deadline.
-
 use std::rc::Rc;
 
 use futures::future::LocalBoxFuture;

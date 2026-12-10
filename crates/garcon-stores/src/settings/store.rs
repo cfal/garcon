@@ -1,5 +1,3 @@
-//! Owns the cache and write lock for `project-settings.json`.
-
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::error::Error;
@@ -213,7 +211,6 @@ impl SettingsStore {
         self.persistence
             .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
                 let confirmed = self.confirm_pending().await;
-                // A clean confirmation is ready in Rust, but Bun awaits it under this lock.
                 microtask_hop().await;
                 confirmed?;
                 let mut next = (*self.snapshot()).clone();

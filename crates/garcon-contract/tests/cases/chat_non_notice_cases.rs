@@ -82,7 +82,6 @@ fn chat_transient_feed_cases_match() {
         let mut fields = row["message"].take().as_object().unwrap().clone();
         let tool = fields.get_mut("requestedTool").unwrap();
         let tool_fields = tool.take().as_object().unwrap().clone();
-        // The recorded permission rows all carry this concrete tool class.
         assert_eq!(tool_fields["type"], "bash-tool-use");
         *tool = markers::instance("BashToolUseMessage", tool_fields);
         row["message"] = markers::instance("PermissionRequestMessage", fields);

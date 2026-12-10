@@ -51,7 +51,6 @@
 		});
 	});
 
-	// Keeps the preview at or ahead of the loaded catalog without refetching its first match.
 	$effect(() => {
 		const activeSelection = selection;
 		const revision = preamblesCatalog.snapshot?.revision;

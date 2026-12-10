@@ -1,5 +1,3 @@
-//! Tests output bounds on producer, history, and reply payloads.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{

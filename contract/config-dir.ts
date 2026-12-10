@@ -6,8 +6,6 @@ export interface ConfigDirectoryEnvironment {
   HOME?: string;
 }
 
-// Windows ignores HOME: Git Bash, MSYS, and agent sandboxes set it inconsistently, so
-// launches from different shells would otherwise resolve different config roots.
 export function resolveHomeDirectory(
   home: string | undefined,
   platform: NodeJS.Platform = process.platform,

@@ -1,6 +1,3 @@
-//! Agent CLI update runs and their output limits, shared with
-//! `contract/agent-cli-update.ts`.
-
 use garcon_js::{array_index, date_parse::date_parse, utf16};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};

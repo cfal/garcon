@@ -1,6 +1,3 @@
-//! Agent service facets: readiness, catalogs, settings, auth, commands,
-//! steering, compaction, lifecycle, and single queries.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;
@@ -96,7 +93,6 @@ pub struct AgentCatalogSnapshot {
 
 #[async_trait(?Send)]
 pub trait AgentCatalog {
-    /// Returns Local generation metadata without running model discovery.
     fn generation(&self) -> Option<&AgentGenerationModel> {
         None
     }
@@ -262,7 +258,6 @@ pub trait AgentCompaction {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle>;
 
-    // Local compaction can read the caller's reason; the link forwards only cancellation.
     async fn compact_with_admission(
         &self,
         request: AgentResumeRequestV5,

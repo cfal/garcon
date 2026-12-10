@@ -18,35 +18,6 @@ import { INTEGRATION_OPENAI_API_KEY } from '../../support/openai-test-contract.j
 import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-// Controller authority inventory (API paths relative to /api/v1).
-// Workspace-wide: /executors and executors-changed; /chats, /chats/details registry facts,
-// /chats/{snapshot,messages,rows,combined-messages,export,handoff-artifact,turn-receipt},
-// /chats/search{,/status,/navigate,/rebuild}; chat-subscribe, ws-pong, reconnect-state,
-// chat list and processing events. /chats/queue and queue edits don't need an executor
-// unless they dispatch admitted work. Provider profile management/list and app settings
-// are workspace state, even when they contain executor-qualified assignments or selections.
-// Explicit executor or resource owner: /agents{,/auth,/readiness,/auth/login,/auth/login/complete},
-// /models (full, selected, confirmation), /agents/cli-updates, /usage, /commands,
-// /api-provider-assignments mutations, /api-providers/{test,models}, and reverse
-// credentials.resolve (receiver-bound). /chats/{start,validate-start,lookup-native-session,
-// run,stop,interrupt-and-send,steer,permissions/decision,compact,clear,fork,fork-run,
-// handoff-run,agent-handoff,execution-settings,model,project-path}, queue dispatch/steer,
-// DELETE /chats, chat-reload, and scheduled starts/continues use the named or captured target.
-// /chats/details transcriptSource uses the captured chat owner's integration, not a query target.
-// Delegated agent start uses its explicit executor or the parent's executor for strict catalog
-// selection and child admission; unlike an unqualified fresh start, it does not default to Local.
-// /projects/resolve, /preambles/selection-preview, /tickets/project-default,
-// /files/{tree,browse,directories,list,identity,
-// revision,content,text}, all /git repository operations, /gh/{status,pull-requests,pull-request},
-// repository-bound pull request review actions and /terminals (HTTP and socket) use their
-// owning executor. Generation's executor is independent of the repository and chat owners:
-// /app/generation/{effective,test}, /chats/title/generate, background titles, /prompts/refine,
-// /git/generate-{name,commit-message}, and one-shot carryover compaction use the saved or
-// explicitly selected model target.
-// Intentionally Local-only: generation Auto of each family, and unqualified catalog,
-// native-session, new chat, project, Files, Git/GH, CLI status, usage and terminal selectors
-// where omission is supported. A stored/chat-bound owner is not an omitted selector.
-
 const ABSENT = '22222222-2222-4222-8222-222222222222';
 const WORKER_INPUT = 'Standalone capability worker input';
 const WORKER_ANSWER = 'Standalone capability worker answer';
@@ -84,17 +55,14 @@ function binary(variable: string): string {
 for (const { composition, executionBackend } of lanes) {
   test(`preserves executor authority while a worker turn is held (${composition}, ${executionBackend})`, async () => {
     expect([process.env.GARCON_TEST_CONTROLLER, process.env.GARCON_TEST_WORKER]).toEqual(['rust', 'rust']);
-    // One garcon-controller serves both compositions; only GARCON_LOCAL_EXECUTOR differs.
     expect(binary('GARCON_TEST_RUST_CONTROLLER_BINARY')).not.toBe(binary('GARCON_TEST_RUST_EXECUTOR_BINARY'));
     const executorEnvironment: Record<string, string> = {};
     await withIntegrationFixture('standalone-remote-capabilities', async (fixture) => {
       await assertHeldCapabilityChain(fixture, composition);
     }, {
       executionBackend, projectRoots: 'separate', executorEnvironment,
-      // The standalone controller serves without Local (ADR-030).
       controllerEnvironment: composition === 'standalone' ? { GARCON_LOCAL_EXECUTOR: 'false' } : {},
       async prepareWorkspace({ home }) {
-        // Direct endpoints support explicit generation, but have no native Auto model.
         const cli = fileURLToPath(new URL('../../support/fake-claude-cli.ts', import.meta.url));
         const launcher = join(home, 'claude');
         await writeFile(launcher, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(cli)} "$@"\n`, { mode: 0o700 });

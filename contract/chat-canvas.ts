@@ -36,7 +36,6 @@ export interface CanvasConnection {
   label: string;
 }
 
-// Node order determines the order of chats within each box.
 export interface CanvasContent {
   title: string;
   nodes: CanvasNode[];

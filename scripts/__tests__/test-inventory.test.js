@@ -105,7 +105,6 @@ test('inventory patterns match the executable discovery commands', () => {
 });
 
 test('every repository test file belongs to exactly one primary lane', () => {
-  // Backend matrices, shards and capability reruns subdivide or repeat these primary lanes.
   const result = Bun.spawnSync(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root });
   expect(result.exitCode).toBe(0);
   const files = [...new Set(result.stdout.toString().split('\0'))]
@@ -116,7 +115,6 @@ test('every repository test file belongs to exactly one primary lane', () => {
 });
 
 test('native Linux and Windows CI require the three workspace-write shutdown topologies', () => {
-  // Every topology's controller runs the profile's garcon-executor as its managed Local worker.
   for (const [workflow, job, profile, cargoFlags, guards, executorBuild] of [
     ['rust-parity', 'rust-parity', 'release', ' --release', [], 'cargo build --locked --release --workspace'],
     ['rust-windows', 'windows-smoke', 'debug', '', ['if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }'],

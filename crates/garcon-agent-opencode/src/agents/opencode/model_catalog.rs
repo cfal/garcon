@@ -1,5 +1,3 @@
-//! Builds model options from OpenCode's configured and connected providers.
-
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_js::{
     json::{is_truthy, strictly_equal, to_js_string},
@@ -17,9 +15,6 @@ pub struct OpenCodeModelOption {
     pub thinking_modes: Option<Vec<ThinkingMode>>,
 }
 
-// The server computes capabilities.input from config modalities and the
-// registry, so it is the authoritative image-input signal; older payloads
-// without it fall back to the raw declarations.
 fn model_supports_images(model: &Value) -> Option<bool> {
     if let Some(image) = model["capabilities"]["input"]["image"].as_bool() {
         return Some(image);
@@ -55,7 +50,6 @@ pub fn connected_providers_from_list_result(result: &Value) -> Vec<&Value> {
         .collect()
 }
 
-// `provider.id || provider.name`.
 fn provider_identity(provider: &Value) -> &Value {
     let id = &provider["id"];
     if is_truthy(id) { id } else { &provider["name"] }
@@ -90,9 +84,6 @@ pub fn models_from_providers(providers: &[&Value]) -> Vec<OpenCodeModelOption> {
     models
 }
 
-/// `Object.entries(value)` for the values a provider's `models` can be: an
-/// object's keys in the order JavaScript enumerates them, the indexes of an
-/// array, or the UTF-16 units of a string.
 fn object_entries(value: &Value) -> Vec<(String, &Value)> {
     match value {
         Value::Object(object) => {
@@ -108,13 +99,7 @@ fn object_entries(value: &Value) -> Vec<(String, &Value)> {
             .map(|(index, item)| (index.to_string(), item))
             .collect(),
         Value::String(text) => (0..utf16::len(text))
-            .map(|index| {
-                (
-                    index.to_string(),
-                    // The unit of a string is never a record, so the entry's value is not read.
-                    &Value::Null,
-                )
-            })
+            .map(|index| (index.to_string(), &Value::Null))
             .collect(),
         _ => Vec::new(),
     }

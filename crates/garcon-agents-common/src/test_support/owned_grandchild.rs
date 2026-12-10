@@ -19,8 +19,6 @@ pub enum GrandchildTerm {
     Ignore,
 }
 
-/// A background `sleep 30` that a fixture leader starts in its own process
-/// group and records, so a test can assert that cleanup reached it.
 pub struct OwnedGrandchild {
     directory: tempfile::TempDir,
 }
@@ -42,8 +40,6 @@ impl OwnedGrandchild {
         self.directory.path().join("grandchild.pid")
     }
 
-    /// Shell source for a leader that starts and records the grandchild,
-    /// then runs `then`. The grandchild inherits the leader's standard streams.
     pub fn script(&self, term: GrandchildTerm, then: &str) -> String {
         let start = match term {
             GrandchildTerm::Default => "sleep 30 &",
@@ -54,7 +50,6 @@ impl OwnedGrandchild {
         format!("{start}\nprintf '%s\\n' \"$!\" > '{pid_file}'\n{then}\n")
     }
 
-    /// Waits until the leader has recorded the grandchild.
     pub async fn pid(&self) -> i32 {
         let deadline = Instant::now() + SETTLE;
         loop {
@@ -71,7 +66,6 @@ impl OwnedGrandchild {
         }
     }
 
-    /// Asserts that the grandchild exits; a zombie awaiting its reaper has exited.
     pub async fn assert_gone(&self) {
         let pid = self.pid().await;
         let deadline = Instant::now() + SETTLE;

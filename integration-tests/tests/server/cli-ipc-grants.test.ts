@@ -19,19 +19,12 @@ import { GarconTestClient } from '../../support/garcon-client.js';
 import { controllerLaunch, isolatedEnvironment, pumpLines } from '../../support/garcon-process.js';
 import { recordSuiteLaunch } from '../../support/suite-launch-evidence.js';
 
-// remote_client_cli_dispatcher.rs::revoked_schedule_reply_cannot_undo_a_committed_mutation
-// covers mutation publication. This process test covers dispatch denial, revocation
-// during a real read callback, and uncertainty after commit and transport loss.
-// Holding an already-sent reply here does not test the controller's publication guard.
-
 const repo = fileURLToPath(new URL('../../..', import.meta.url));
 const guardMs = 10_000;
 const project = 'Synthetic CLI grants';
 const description = 'Synthetic ticket payload. '.repeat(64);
 type Peer = 'controller' | 'worker';
 
-// Witness only wire sizes: the ticket command and its result exceed this bound,
-// unlike heartbeats. The relay neither reads nor rewrites the encrypted payload.
 function wireWitness(onLargeFrame: () => void) {
   let header = true;
   let pending = Buffer.alloc(0);
@@ -142,7 +135,6 @@ async function startController(dirs: ReturnType<typeof directories>) {
   const auth = await prepareFixtureAuth(dirs.config, 'synthetic-owner');
   const env = isolatedEnvironment(dirs.home);
   await mkdir(env.TMPDIR!, { recursive: true });
-  // This scoped launch keeps the fixture on loopback until the shared launcher stops binding wildcard.
   const child = Bun.spawn([...command, '--config-dir', dirs.config, '--workspace-dir', dirs.workspace,
     '--project-base-dir', dirs.project, '--bind-address', '127.0.0.1', '--port', '0'], { cwd: repo, env, stdout: 'pipe', stderr: 'pipe' });
   const ready = Promise.withResolvers<string>();

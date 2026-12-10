@@ -1,5 +1,3 @@
-//! Reads commit history and commit snapshots.
-
 use std::cell::RefCell;
 
 use garcon_contract::git::{

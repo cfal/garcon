@@ -1,5 +1,3 @@
-//! Tests RPC frame admission and oversized attachment rejection.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use garcon_base::executor_disconnect::as_agent_call_error;

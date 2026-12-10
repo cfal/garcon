@@ -98,7 +98,6 @@ export function sidebarFallbackDropInstruction(
 		return null;
 	if (context.kind === 'empty') return fallback;
 	if (context.kind !== 'source-row') return null;
-	// A preview can move the source under the pointer; only peer roots establish adjacency.
 	const peers = rows.flatMap((row) =>
 		row.type === 'chat' && row.reorderScopeKey === source.reorderScopeKey ? [row.chat.id] : [],
 	);

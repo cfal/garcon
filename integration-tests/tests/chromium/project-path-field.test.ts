@@ -69,7 +69,6 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       phase('nested picker Escape leaves the new-chat form open');
       const worktreeButton = field.getByRole('button', { name: 'Select a different worktree', exact: true });
       await prompt.focus();
-      // Activates the opener without the implicit mouse focus some browsers supply.
       await worktreeButton.dispatchEvent('click');
       const picker = page.getByRole('dialog', { name: 'Select worktree', exact: true });
       await browserExpect(picker.getByRole('option', { name: /feature/ })).toBeVisible();

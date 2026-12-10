@@ -1,5 +1,3 @@
-//! Owns the private, controller-side executor configuration file.
-
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::error::Error;
@@ -78,7 +76,6 @@ pub struct RemoteExecutorConfig {
     pub connection: RemoteExecutorConnection,
     pub no_tls: bool,
     pub allow_unverified_tls: bool,
-    // The original's create and file-read constructors insert the keys in different orders.
     created_here: bool,
 }
 
@@ -310,7 +307,6 @@ impl ExecutorConfigStore {
                 executor.connection = match change.direction {
                     ExecutorDirection::ExecutorConnects => RemoteExecutorConnection::ExecutorConnects { advertised_url: address },
                     ExecutorDirection::ControllerConnects => RemoteExecutorConnection::ControllerConnects {
-                        // A change to this direction requires a URL, and an existing target always has one.
                         target_url: address.ok_or_else(|| DomainError::new_validation("Changing connection direction requires a connection URL"))?,
                     },
                 };
@@ -347,7 +343,6 @@ impl ExecutorConfigStore {
         Fut: Future<Output = Result<T>> + 'static,
     {
         let store = self.clone();
-        // A disconnected caller must not release the write lock before a rename settles.
         self.writes
             .run(async move {
                 store
@@ -556,7 +551,6 @@ fn describe_open_error(path: &str, error: ReadJsonStateError) -> BoxError {
             "{upgrade} Update a copy of {quarantine} and restore it to {path} before restarting; keep the original backup."
         );
         let ReadJsonStateError::Corrupt(corrupt) = error else {
-            // INFALLIBLE: this is the error borrowed by the enclosing branch.
             unreachable!();
         };
         return Box::new(ExecutorConfigUpgradeError {

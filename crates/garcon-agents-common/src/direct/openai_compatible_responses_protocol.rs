@@ -1,5 +1,3 @@
-//! Stream parsing and request errors of the OpenAI-compatible Responses API.
-
 use std::error::Error;
 
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};

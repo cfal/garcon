@@ -1,5 +1,3 @@
-//! Chat preamble selection routes.
-
 #[cfg(test)]
 mod tests;
 

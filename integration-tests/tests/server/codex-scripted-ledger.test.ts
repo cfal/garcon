@@ -221,7 +221,6 @@ test('[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread withou
       const replacementIndex = fixture.client.events().findLastIndex((event, index) =>
         index >= reloadCursor && event.type === 'chat-transcript-replaced' && event.chatId === chatId);
       expect(replacementIndex).toBeGreaterThanOrEqual(reloadCursor);
-      // The replacement publishes activity again when its outcome repair settles.
       await fixture.client.waitForEventCount(
         (event): event is ChatActivityUpdatedMessage => event.type === 'chat-activity-updated'
           && event.chatId === chatId && event.activityStatus === null,

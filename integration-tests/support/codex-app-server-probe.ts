@@ -175,7 +175,6 @@ function speed(tier: unknown): string {
   return tier === 'flex' || tier === 'ultrafast' ? tier : 'unknown';
 }
 
-// The pinned app-server records billed responses separately from context counters.
 export function rolloutSpeeds(rollout: string): string[] {
   const speeds: string[] = [];
   const turns = new Map<string, string | null>();

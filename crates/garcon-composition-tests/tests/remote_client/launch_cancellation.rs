@@ -1,6 +1,3 @@
-//! Tests Stop and cancellation while a remote start, resume, or path preparation
-//! is in flight.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use futures::{future::LocalBoxFuture, poll};

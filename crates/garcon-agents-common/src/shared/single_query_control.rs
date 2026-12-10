@@ -1,5 +1,3 @@
-//! Isolation, working directory, and runtime options for single queries.
-
 use std::error::Error;
 use std::future::Future;
 use std::time::Duration;
@@ -40,8 +38,6 @@ where
     result
 }
 
-// Runs a one-shot query in a disposable directory. A failure that is not
-// already an integration error becomes a non-retryable provider failure.
 pub async fn run_isolated_single_query<T, F, Fut>(
     request: &AgentSingleQueryRequest,
     operation: F,
@@ -128,7 +124,6 @@ pub fn single_query_cli_options(
 #[derive(Debug, Default)]
 pub struct SingleQueryControlOptions<'a> {
     pub signal: Option<AbortSignal>,
-    /// `timeoutMs` as the caller passed it: anything but a positive finite number means no timeout.
     pub timeout_ms: Option<&'a Value>,
 }
 
@@ -165,8 +160,6 @@ where
     let operation = operation(controller.clone());
     tokio::pin!(caller_cancelled, timed_out, operation);
 
-    // An abort settles the caller's wait before the operation can react to it,
-    // as the abort listener registered first does in the original.
     tokio::select! {
         biased;
         reason = &mut caller_cancelled => {
@@ -188,8 +181,6 @@ where
     }
 }
 
-/// Rounds a positive finite `timeoutMs` to whole milliseconds, at least one.
-/// A timeout beyond `u64` milliseconds saturates and so never fires.
 fn normalized_timeout(value: Option<&Value>) -> Option<Duration> {
     let value = as_number(value?)?;
     (value.is_finite() && value > 0.0)
@@ -489,7 +480,6 @@ mod tests {
         .unwrap_err();
         assert_eq!(kept.downcast_ref::<AgentIntegrationError>(), Some(&failure));
 
-        // Each subclass passes as the integration error it extends.
         let call = AgentCallError::new(AgentDeliveryOutcome::Rejected, "Refused");
         let kept = run_isolated_single_query(&request(), {
             let call = call.clone();

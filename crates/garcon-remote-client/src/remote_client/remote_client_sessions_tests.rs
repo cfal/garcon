@@ -120,7 +120,6 @@ async fn a_request_proven_unsent_retries_only_on_the_same_worker_instance() {
                     Box::pin(
                         sessions.send(RpcLane::Primary, HeldCallOptions::default(), |held| {
                             if Rc::ptr_eq(&old, &held.backing.rpc) {
-                                // Acquisition completed but the socket retired before dispatch.
                                 old.transport.close(None);
                                 sessions.set_backing(RpcLane::Primary, None);
                                 sessions.set_availability(ExecutorAvailability::Reconnecting);

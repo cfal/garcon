@@ -134,7 +134,6 @@ fn chats(result: &SearchIndexResult) -> Vec<&str> {
         .collect()
 }
 
-/// The search row of a user message, as the index stores it.
 fn user(body: &str) -> String {
     project_search_message(&ChatMessage::User(UserMessage {
         timestamp: String::new(),
@@ -147,7 +146,6 @@ fn user(body: &str) -> String {
     .body
 }
 
-/// The tokens a browser parses out of a query.
 fn browser(query: &str) -> Vec<String> {
     parse_chat_search(query).text_tokens
 }

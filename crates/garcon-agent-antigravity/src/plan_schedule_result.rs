@@ -1,5 +1,3 @@
-//! The results of Antigravity plan and schedule tool calls.
-
 use std::borrow::Cow;
 
 use garcon_contract::tool_result_content::{plain_tool_result_text_part, tool_result_text_part};

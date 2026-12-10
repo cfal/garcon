@@ -1,6 +1,3 @@
-//! The executor's private CLI gateway, which forwards allowlisted CLI requests
-//! to the controller over the executor link.
-
 use std::cell::{Cell, RefCell};
 use std::convert::Infallible;
 use std::error::Error;
@@ -234,7 +231,6 @@ impl Gateway {
         let call = parse_controller_cli_request(&envelope).map_err(shared_error)?;
         let policy = cli_policy(call.http.operation, &call.http.body);
         let _lease = self.admit(policy.pool, lane)?;
-        // The captured RPC deadlines, not the HTTP idle clock, govern controller work.
         socket.set_idle(None);
         let (rpc, timeout) = connection
             .acquire(lane, abort.clone(), policy.timeout_ms)
@@ -350,7 +346,6 @@ fn rpc_options(abort: &CancellationToken, timeout: Option<u64>) -> RpcCallOption
     }
 }
 
-// Node's IncomingMessage keeps the first value of singleton headers.
 fn first_header(headers: &HeaderMap, name: HeaderName) -> Option<String> {
     Some(
         headers
@@ -663,7 +658,6 @@ async fn accept_connections(
             () = gateway.stop.cancelled() => break,
             joined = sockets.join_next(), if !sockets.is_empty() => {
                 if let Some(Err(error)) = joined && error.is_panic() {
-                    // A failing logger must not end the accept loop.
                     let _ = contain_sync("executor.cli_gateway.log", || {
                         create_logger("executor-cli-gateway")
                             .error(&format!("CLI socket task failed: {error}"));
@@ -730,7 +724,6 @@ async fn serve_http(
             }
         }
     });
-    // One response per socket keeps its admission until Hyper has drained it or the socket closes.
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(deadlines.head)
@@ -745,7 +738,6 @@ async fn serve_http(
         () = socket.idle_expired() => return,
     };
     if result.is_err_and(|error| error.is_timeout()) {
-        // Hyper closes on a header timeout without writing Node's response.
         let _ = timeout(
             REJECTED_IDLE,
             io.write_all(b"HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n"),

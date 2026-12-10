@@ -1,5 +1,3 @@
-//! A provider's model catalog: static options and discovered models.
-
 use std::collections::HashSet;
 use std::rc::Rc;
 

@@ -37,7 +37,6 @@ function isApprovalMethod(value: unknown): value is string {
   ].includes(value);
 }
 
-// Delay only the completed assistant item that triggers the fixture's chat-ID steer.
 function forwardGated(frame: string, method?: unknown, item: Record<string, unknown> = {}): void {
   const command = chatIdSteerGates[nextChatIdSteer];
   if (command && method === 'item/completed' && item.type === 'agentMessage'

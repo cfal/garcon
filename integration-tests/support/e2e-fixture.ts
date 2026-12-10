@@ -114,7 +114,6 @@ export class E2eFixture {
                 try {
                   scope.__garconSpaWsEvents?.push(JSON.parse(String(event.data)));
                 } catch {
-                  // Product code owns protocol validation; the fixture only records parseable events.
                 }
               });
             }

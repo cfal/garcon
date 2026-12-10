@@ -1,5 +1,3 @@
-//! Validating views, admitting candidate chats and running bounded transcript queries.
-
 use super::*;
 
 const DEFAULT_SEARCH_TIMEOUT: Duration = Duration::from_secs(5);

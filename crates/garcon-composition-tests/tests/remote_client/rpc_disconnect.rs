@@ -1,5 +1,3 @@
-//! Tests malformed frames, lost start replies, and producer resume validation.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{cell::RefCell, rc::Rc};

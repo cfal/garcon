@@ -1,6 +1,3 @@
-// Pure helper functions for tool display formatting. Extracted from
-// the monolithic tool-renderers module for testability and reuse.
-
 import * as m from '$lib/paraglide/messages.js';
 import type { ToolPayload } from '$lib/chat/tools/tool-display-contract.js';
 import { isEmptyToolResult, isPlainTextPart } from '$shared/tool-result-content';
@@ -14,7 +11,6 @@ interface ReadRangePayload {
 	endLine?: unknown;
 }
 
-/** Coerces a value to a finite number, returning null when not representable. */
 export function asFiniteNumber(value: unknown): number | null {
 	if (typeof value === 'number' && Number.isFinite(value)) return value;
 	if (typeof value === 'string' && value.trim() !== '') {
@@ -24,7 +20,6 @@ export function asFiniteNumber(value: unknown): number | null {
 	return null;
 }
 
-/** Formats a human-readable line range string from Read tool input. */
 export function readRangePresenter(input: ReadRangePayload): string | undefined {
 	const offset = asFiniteNumber(input.offset ?? input.startLine);
 	const limit = asFiniteNumber(input.limit ?? input.numLines);
@@ -51,17 +46,12 @@ export function readRangePresenter(input: ReadRangePayload): string | undefined 
 	return undefined;
 }
 
-/** Formats instruction text from WebFetch tool input. */
 export function webFetchSecondaryPresenter(input: ToolPayload): string | undefined {
 	const prompt = String(input.prompt ?? '').trim();
 	if (!prompt) return undefined;
 	return `${m.chat_tool_web_fetch_instruction()}: ${prompt}`;
 }
 
-/** Extracts a displayable string from normalized tool-result content.
- * Content is always Record<string, any> from normalizeToolResultContent:
- * { raw: string } for plain strings, { items: [...] } for arrays, or
- * arbitrary object keys for structured data. */
 export function extractContentString(content: unknown): string {
 	if (!content || typeof content !== 'object') return '';
 	const rec = content as Record<string, unknown>;
@@ -101,7 +91,6 @@ function reportedResultBody(content: ToolPayload): string {
 		}
 		if (!hasMetadata) return text;
 	}
-	// A second plain output string is supplementary progress, not another result.
 	if (text && typeof rawOutput === 'string') return text;
 	const details = JSON.stringify(rawOutput, null, 2);
 	return text ? text + '\n\n' + details : details;
@@ -113,7 +102,6 @@ export function reportedResultProps(result: ToolPayload) {
 
 function completeReportBody(body: ToolPayload): string {
 	const fields = Object.keys(body);
-	// Plain-text shortcuts are safe only if they account for every field in the report.
 	if (fields.length === 0 || (fields.length === 1 && ['raw', 'rawOutput', 'items'].includes(fields[0]))) return reportedResultBody(body);
 	return JSON.stringify(body, null, 2);
 }
@@ -122,13 +110,11 @@ export function completeReportProps(result: ToolPayload) {
 	return { content: formatToolReport(result.content, completeReportBody), format: 'plain' };
 }
 
-/** Derives a short file name from a tool input's filePath field. */
 export function fileTitlePresenter(input: ToolPayload): string {
 	const fp = input.filePath as string | undefined;
 	return fp?.split('/').pop() || fp || 'file';
 }
 
-/** Builds diff content props from old/new string fields. */
 export function diffProps(
 	input: ToolPayload,
 	badge: string,

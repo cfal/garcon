@@ -1,5 +1,3 @@
-//! The link handshake: each side's role, hello message, and dial target.
-
 use garcon_js::utf16;
 use serde::Serialize;
 use serde_json::Value;

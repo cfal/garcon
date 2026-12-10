@@ -1,9 +1,6 @@
 use garcon_js::{array_index, json::as_number, number_to_string};
 use serde_json::{Map, Value};
 
-// Both walks recurse once per nested object or array. No Codex setting nests
-// more than a few levels; the bound keeps a hostile value that the JSON
-// limit (3,072 levels) still admits from exhausting a small stack.
 const MAX_CONFIG_OVERRIDE_DEPTH: usize = 128;
 
 #[derive(Debug, thiserror::Error)]
@@ -148,7 +145,6 @@ fn format_toml_key(key: &str) -> String {
 }
 
 fn quote(value: &str) -> String {
-    // INFALLIBLE: JSON serialization of a Rust string cannot fail.
     serde_json::to_string(value).expect("serialize a config string")
 }
 
@@ -159,7 +155,6 @@ mod tests {
     use super::*;
 
     const MIB: usize = 1024 * 1024;
-    // The JSON boundary admits 3,072 levels.
     const JSON_LIMIT: usize = 3_072;
 
     fn nested_arrays(depth: usize) -> Value {
@@ -170,8 +165,6 @@ mod tests {
         (1..depth).fold(json!(1), |value, _| json!({ "a": value }))
     }
 
-    // Builds and drops the deep value on a large stack, since a deep
-    // serde_json value drops recursively; only the walk runs on `stack`.
     fn args_on(
         stack: usize,
         config: impl FnOnce() -> Value + Send + 'static,

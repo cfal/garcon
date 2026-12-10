@@ -1,8 +1,6 @@
 import { test } from 'bun:test';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
-// Keeps sockets that never start the encrypted handshake open against an executor
-// endpoint, reopening each one the controller closes, as a peer without the secret can.
 function holdUnfinishedHandshakes(url: string, count: number) {
   let holding = true;
   let opened = 0;

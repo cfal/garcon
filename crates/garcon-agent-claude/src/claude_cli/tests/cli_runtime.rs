@@ -1,5 +1,3 @@
-// Tests for the Claude CLI runtime.
-
 use super::fake_process::*;
 use crate::{
     claude_cli::ClaudeCli,
@@ -17,7 +15,6 @@ mod steering;
 
 const SESSION: &str = "expected-session";
 
-/// A runtime over one fake process that answers `initialize` and `set_model` itself.
 struct Fixture {
     spawner: Rc<Spawner>,
     fake: Rc<FakeClaude>,
@@ -39,7 +36,6 @@ fn fixture() -> Fixture {
     }
 }
 
-/// The update the project-path titles prepare.
 fn path_update() -> crate::runtime_types::ClaudeProjectPathUpdate {
     crate::runtime_types::ClaudeProjectPathUpdate {
         chat_id: CHAT_ID.into(),

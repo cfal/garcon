@@ -1,6 +1,3 @@
-//! Listens to the server-wide `/global/event` stream and confirms event
-//! delivery.
-
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -67,8 +64,6 @@ pub struct OpenCodeGlobalEventListenerOptions {
     pub close_unavailable_instance_if_idle: Rc<dyn Fn() -> bool>,
     pub confirm_event_delivery: ConfirmEventDelivery,
     pub handle_event: HandleEvent,
-    /// Retires the instance whose reader cannot continue, failing its running turns;
-    /// the next demand starts a replacement.
     pub retire_instance: RetireInstance,
 }
 
@@ -148,10 +143,6 @@ fn abort_timer(timer: Option<JoinHandle<()>>) {
     }
 }
 
-/// Retires the generation its reader was reading unless the reader disarms
-/// it. `start` arms it before spawning the reader, so a reader dropped before
-/// its first poll, or unwinding from a logger or callback, still releases the
-/// generation.
 struct ReaderGuard {
     listener: Rc<OpenCodeGlobalEventListener>,
     attempt: Rc<Attempt>,
@@ -312,9 +303,6 @@ impl OpenCodeGlobalEventListener {
         let directory = state.readiness_directory.clone();
         state.attempt = Some(attempt.clone());
         drop(state);
-        // The instance this generation starts against; the reader refreshes it
-        // once it holds a client. A reader that never got one cannot retire an
-        // instance another caller started meanwhile.
         let reader = ReaderGuard {
             listener: self.clone(),
             attempt: attempt.clone(),
@@ -361,8 +349,6 @@ impl OpenCodeGlobalEventListener {
         match read {
             Ok(Ok(())) => reader.disarm(),
             Ok(Err(failure)) if failure.is::<OpenCodeSseFrameTooLarge>() => {
-                // The envelope was never decoded, so no session can safely
-                // continue on this process-wide stream.
                 let failure = garcon_base::errors::share_error(failure);
                 self.reject_generation(attempt.generation, failure.clone());
                 reader.failure.replace(Some(failure));
@@ -386,7 +372,6 @@ impl OpenCodeGlobalEventListener {
                 );
             }
         }
-        // A guard still armed here retires the generation.
         drop(reader);
         self.reject_generation(
             attempt.generation,
@@ -451,7 +436,6 @@ impl OpenCodeGlobalEventListener {
             });
             match dispatched {
                 Ok(handled) => handled?,
-                // One event's handler is not the stream's state, so the stream continues.
                 Err(report) => report.log_agent(
                     self.options.logger.as_ref(),
                     "OpenCode event handler panicked",
@@ -593,15 +577,12 @@ impl OpenCodeGlobalEventListener {
         }));
     }
 
-    /// Settles a generation whose reader cannot continue and hands its instance
-    /// to the owner to retire. Runs from a guard, possibly while unwinding.
     fn retire_torn_generation(
         self: &Rc<Self>,
         attempt: &Attempt,
         failure: SharedError,
         instance_generation: Option<u64>,
     ) {
-        // Runs from a Drop, possibly while unwinding, where a second panic aborts.
         let _ = contain_sync("opencode.global_events.retire", || {
             attempt.settle(Err(failure.clone()));
             if !attempt.signal.aborted() {
@@ -610,10 +591,7 @@ impl OpenCodeGlobalEventListener {
             if !self.is_current(attempt.generation) {
                 return;
             }
-            // The reader's state may be torn, so the owner closes this generation
-            // instead of reconnecting the stream to the same instance.
             let retire = (self.options.retire_instance)(failure, instance_generation);
-            // Outside a LocalSet the spawn fails, and the listener still closes.
             let _ = contain_sync("opencode.global_events.retire_spawn", || {
                 spawn_local(retire);
             });
