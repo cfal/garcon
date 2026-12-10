@@ -324,7 +324,8 @@ async fn stops_waiting_on_a_disabled_executor_or_lost_authority() {
 #[tokio::test]
 async fn reports_the_last_executor_error_when_the_wait_times_out() {
     let last_error = json!({ "code": "CONNECT_FAILED", "message": "Worker unreachable" });
-    let run = run_with(wait(50), true, None, |_| {
+    // The deadline runs in real time; the first poll must finish well inside it.
+    let run = run_with(wait(2_000), true, None, |_| {
         listing(&[remote(
             REMOTE_ID,
             "Worker",
@@ -334,6 +335,7 @@ async fn reports_the_last_executor_error_when_the_wait_times_out() {
         )])
     })
     .await;
+    assert!(!run.requests.is_empty());
     assert!(run.stdout.is_empty());
     assert_eq!(
         failure(run.result),
