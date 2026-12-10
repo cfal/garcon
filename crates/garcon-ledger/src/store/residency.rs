@@ -58,8 +58,17 @@ pub struct LedgerPin(Rc<Pins>);
 struct Pins {
     count: Cell<usize>,
     pending: Cell<usize>,
+    idle_since: Cell<Option<tokio::time::Instant>>,
     changed: Rc<Notify>,
     trim: Rc<Notify>,
+}
+
+impl Pins {
+    fn record_if_idle(&self) {
+        if self.count.get() == 0 && self.pending.get() == 0 {
+            self.idle_since.set(Some(tokio::time::Instant::now()));
+        }
+    }
 }
 
 struct Opening {
@@ -76,6 +85,7 @@ impl Drop for AwaitingOpen {
             self.0.changed.notify_waiters();
             self.0.trim.notify_one();
         }
+        self.0.record_if_idle();
     }
 }
 
@@ -87,6 +97,7 @@ impl Drop for LedgerPin {
             self.0.changed.notify_waiters();
             self.0.trim.notify_one();
         }
+        self.0.record_if_idle();
     }
 }
 
@@ -246,6 +257,7 @@ impl Residency {
         Rc::new(Pins {
             count: Cell::new(0),
             pending: Cell::new(0),
+            idle_since: Cell::new(None),
             changed: self.changed.clone(),
             trim: self.trim.clone(),
         })
@@ -298,6 +310,10 @@ impl Slot {
 
     fn pinned(&self) -> bool {
         self.pins.as_ref().is_some_and(|pins| pins.count.get() != 0)
+    }
+
+    fn idle_since(&self) -> Option<tokio::time::Instant> {
+        self.pins.as_ref().and_then(|pins| pins.idle_since.get())
     }
 }
 

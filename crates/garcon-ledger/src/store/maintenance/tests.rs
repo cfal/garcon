@@ -521,3 +521,309 @@ async fn maintenance_waits_for_its_idle_delay() {
         })
         .await;
 }
+
+fn managed_with_cache(root: &Path, size: usize) -> Rc<TranscriptLedgerStore> {
+    Rc::new(
+        TranscriptLedgerStore::new_managed(
+            root.to_str().unwrap(),
+            crate::store::TranscriptLedgerStoreOptions {
+                connection_cache_size: Some(size),
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+    )
+}
+
+async fn seed_chat(
+    store: &Rc<TranscriptLedgerStore>,
+    chat: &str,
+    drafts: &[LedgerRowDraft],
+) -> TranscriptViewId {
+    let _pin = store.pin_chat_for_test(chat).await.unwrap();
+    store
+        .initialize_current_view(
+            chat,
+            InitializeViewInput {
+                view_id: None,
+                content_start_ordinal: 1,
+                rows: drafts,
+            },
+        )
+        .unwrap()
+        .view_id
+}
+
+fn ledger_path(root: &Path, chat: &str) -> std::path::PathBuf {
+    root.join(chat).join("ledger-v4.sqlite")
+}
+
+async fn settle_writers(store: &TranscriptLedgerStore, size: usize) -> Vec<String> {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let mut installed = store.installed_writers_for_test();
+            if installed.len() <= size {
+                installed.sort();
+                return installed;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("idle writers did not retire to the cache size before maintenance was due")
+}
+
+fn deny_insert_into(
+    table: &'static str,
+) -> impl FnMut(rusqlite::hooks::AuthContext<'_>) -> rusqlite::hooks::Authorization
++ Send
++ std::panic::RefUnwindSafe
++ 'static {
+    use rusqlite::hooks::{AuthAction, Authorization};
+    move |context| match context.action {
+        AuthAction::Insert { table_name } if table_name == table => Authorization::Deny,
+        _ => Authorization::Allow,
+    }
+}
+
+#[tokio::test]
+async fn a_briefly_held_lock_delays_sealing_without_fencing_the_chat() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = managed(root.path());
+            let key = store.register_chat_key(CHAT).unwrap();
+            let view = seed_chat(&store, CHAT, &rows(11, 70)).await;
+            let path = ledger_path(root.path(), CHAT);
+            let (locked, lock_taken) = std::sync::mpsc::channel();
+            let holder = std::thread::spawn(move || {
+                let db = Connection::open(path).unwrap();
+                db.execute_batch("BEGIN IMMEDIATE").unwrap();
+                locked.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(300));
+                db.execute_batch("COMMIT").unwrap();
+            });
+            lock_taken.recv().unwrap();
+            assert!(store.maintain_if_idle(&key).await.unwrap());
+            holder.join().unwrap();
+            assert!(layout(root.path()).1 > 0);
+            {
+                let _pin = store.pin_installed(&key).unwrap();
+                store
+                    .append(CHAT, &view, &[input("after the lock")])
+                    .unwrap();
+            }
+            store.close_for_test().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_step_that_rolls_back_suspends_maintenance_without_fencing_the_chat() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = managed(root.path());
+            let key = store.register_chat_key(CHAT).unwrap();
+            let view = seed_chat(&store, CHAT, &rows(12, 70)).await;
+            {
+                let _pin = store.pin_installed(&key).unwrap();
+                store
+                    .read(CHAT, |entry| {
+                        entry
+                            .db
+                            .authorizer(Some(deny_insert_into("transcript_blocks")))?;
+                        Ok(())
+                    })
+                    .unwrap();
+            }
+            assert!(store.maintain_if_idle(&key).await.unwrap());
+            assert_eq!(layout(root.path()).1, 0);
+            assert!(matches!(
+                store.maintenance_candidate(
+                    tokio::time::Instant::now() + MAINTENANCE_IDLE_DELAY * 2,
+                    MAINTENANCE_IDLE_DELAY
+                ),
+                Err(None)
+            ));
+            {
+                let _pin = store.pin_installed(&key).unwrap();
+                store
+                    .append(CHAT, &view, &[input("after the rollback")])
+                    .unwrap();
+            }
+            store.close_for_test().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_corrupt_tail_found_by_maintenance_fences_the_chat() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = managed(root.path());
+            let key = store.register_chat_key(CHAT).unwrap();
+            let view = seed_chat(&store, CHAT, &rows(13, 70)).await;
+            Connection::open(ledger_path(root.path(), CHAT))
+                .unwrap()
+                .execute("DELETE FROM transcript_rows WHERE id & 4294967295 = 10", [])
+                .unwrap();
+            let error = store.maintain_if_idle(&key).await.unwrap_err();
+            assert!(
+                matches!(
+                    error.downcast_ref::<crate::errors::LedgerError>(),
+                    Some(crate::errors::LedgerError::Fenced { .. })
+                ),
+                "{error}"
+            );
+            let _pin = store.pin_installed(&key).unwrap();
+            assert!(store.append(CHAT, &view, &[input("refused")]).is_err());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn idle_eviction_counts_due_chats_and_prefers_chats_without_due_maintenance() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = managed_with_cache(root.path(), 2);
+            seed_chat(&store, "due-a", &rows(21, 70)).await;
+            seed_chat(&store, "quiet-b", &rows(22, 3)).await;
+            seed_chat(&store, "due-c", &rows(23, 70)).await;
+            assert_eq!(
+                store
+                    .idle_eviction_candidate()
+                    .map(|key| key.chat_id().to_owned()),
+                Some("quiet-b".to_owned())
+            );
+            let trim = tokio::task::spawn_local({
+                let store = store.clone();
+                async move { store.trim_idle_writers().await }
+            });
+            assert_eq!(settle_writers(&store, 2).await, ["due-a", "due-c"]);
+            seed_chat(&store, "due-d", &rows(24, 70)).await;
+            assert_eq!(settle_writers(&store, 2).await, ["due-c", "due-d"]);
+            trim.abort();
+            store.close_for_test().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn write_fenced_due_chats_are_evicted_and_never_maintained() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = managed_with_cache(root.path(), 1);
+            for (seed_value, chat) in [(31, "fenced-a"), (32, "fenced-b")] {
+                let view = seed_chat(&store, chat, &rows(seed_value, 70)).await;
+                let key = store.register_chat_key(chat).unwrap();
+                let _pin = store.pin_installed(&key).unwrap();
+                store
+                    .read(chat, |entry| {
+                        entry
+                            .db
+                            .authorizer(Some(deny_insert_into("transcript_rows")))?;
+                        Ok(())
+                    })
+                    .unwrap();
+                assert!(store.append(chat, &view, &[input("refused")]).is_err());
+            }
+            assert!(matches!(
+                store.maintenance_candidate(
+                    tokio::time::Instant::now() + MAINTENANCE_IDLE_DELAY * 2,
+                    MAINTENANCE_IDLE_DELAY
+                ),
+                Err(None)
+            ));
+            assert_eq!(
+                store
+                    .idle_eviction_candidate()
+                    .map(|key| key.chat_id().to_owned()),
+                Some("fenced-a".to_owned())
+            );
+            let trim = tokio::task::spawn_local({
+                let store = store.clone();
+                async move { store.trim_idle_writers().await }
+            });
+            assert_eq!(settle_writers(&store, 1).await, ["fenced-b"]);
+            trim.abort();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_step_that_reclaims_nothing_is_suspended_instead_of_retried() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            {
+                let store = managed(root.path());
+                seed_chat(&store, CHAT, &rows(41, 3)).await;
+                store.close_for_test().await.unwrap();
+            }
+            {
+                let db = Connection::open(ledger_path(root.path(), CHAT)).unwrap();
+                db.execute_batch(
+                    "PRAGMA auto_vacuum = NONE; VACUUM;
+                     CREATE TABLE filler(value BLOB);
+                     WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+                       INSERT INTO filler SELECT zeroblob(3000) FROM n;
+                     DROP TABLE filler;",
+                )
+                .unwrap();
+                let free: i64 = db
+                    .query_row("PRAGMA freelist_count", [], |row| row.get(0))
+                    .unwrap();
+                assert!(free > 64, "{free}");
+                assert!(!crate::ledger_v4::reclaims_free_pages(&db).unwrap());
+            }
+            let store = managed(root.path());
+            let key = store.register_chat_key(CHAT).unwrap();
+            drop(store.pin_chat_for_test(CHAT).await.unwrap());
+            let later = tokio::time::Instant::now() + MAINTENANCE_IDLE_DELAY * 2;
+            assert_eq!(
+                store
+                    .maintenance_candidate(later, MAINTENANCE_IDLE_DELAY)
+                    .ok(),
+                Some(key.clone())
+            );
+            assert!(store.maintain_if_idle(&key).await.unwrap());
+            assert!(matches!(
+                store.maintenance_candidate(later, MAINTENANCE_IDLE_DELAY),
+                Err(None)
+            ));
+            store.close_for_test().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn maintenance_waits_for_its_idle_delay_after_the_last_pin_drops() {
+    tokio::time::pause();
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = managed(root.path());
+            let pin = store.pin_chat_for_test(CHAT).await.unwrap();
+            store
+                .initialize_current_view(
+                    CHAT,
+                    InitializeViewInput {
+                        view_id: None,
+                        content_start_ordinal: 1,
+                        rows: &rows(51, 70),
+                    },
+                )
+                .unwrap();
+            tokio::time::advance(MAINTENANCE_IDLE_DELAY + Duration::from_secs(1)).await;
+            drop(pin);
+            assert!(matches!(store.next_maintenance(), MaintenanceWake::At(_)));
+            tokio::time::advance(MAINTENANCE_IDLE_DELAY).await;
+            assert!(matches!(store.next_maintenance(), MaintenanceWake::Now(_)));
+            store.close_for_test().await.unwrap();
+        })
+        .await;
+}

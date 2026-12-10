@@ -28,10 +28,12 @@ pub fn bind_ordinal(ordinal: u64) -> rusqlite::types::Value {
 
 pub fn next_ordinal(database: LedgerDatabase<'_>, view_id: &str) -> LedgerResult<u64> {
     if database.format == LedgerFormat::V4 {
-        let last = match ViewRows::open(database.db, view_id)? {
-            Some(rows) => rows.last_ordinal()?,
-            None => 0,
-        };
+        let last = run_query(|| -> LedgerResult<u64> {
+            match ViewRows::open(database.db, view_id)? {
+                Some(rows) => rows.last_ordinal(),
+                None => Ok(0),
+            }
+        })?;
         return Ok(last + 1);
     }
     run_query(|| {

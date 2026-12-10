@@ -8,7 +8,7 @@ use crate::{
     contracts::TranscriptView,
     directories::LedgerFormat,
     input_composition::ResendCache,
-    ledger_v4::{VACUUM_FREELIST_PAGES, maintenance_snapshot},
+    ledger_v4::{VACUUM_FREELIST_PAGES, freelist_pages, maintenance_snapshot},
     sqlite_operations::SqliteError,
 };
 
@@ -58,6 +58,15 @@ impl ConnectionEntry {
 
     pub fn database_path(&self) -> PathBuf {
         PathBuf::from(&self.directory).join(self.format.file_name())
+    }
+
+    pub(crate) fn refresh_freelist(&mut self) {
+        if self.format != LedgerFormat::V4 {
+            return;
+        }
+        if let Ok(pages) = freelist_pages(&self.db) {
+            self.memory.maintenance.freelist_pages = pages;
+        }
     }
 
     pub(crate) fn refresh_maintenance(&mut self) {

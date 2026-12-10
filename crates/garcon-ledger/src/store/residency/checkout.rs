@@ -193,17 +193,20 @@ impl TranscriptLedgerStore {
         let cache = &state.connections;
         let residency = &cache.residency;
         residency.require_admitting().ok()?;
-        let mut idle = cache
-            .entries
-            .iter()
-            .filter(|(_, entry)| {
-                entry.format != LedgerFormat::V4 || !entry.memory.maintenance.due()
+        let idle = || {
+            cache.entries.iter().filter_map(|(id, entry)| {
+                residency
+                    .slots
+                    .get(id.as_str())
+                    .filter(|slot| cache.is_idle(slot))
+                    .map(|slot| (slot, maintainable(&state, id, entry)))
             })
-            .filter_map(|(id, _)| residency.slots.get(id.as_str()))
-            .filter(|slot| cache.is_idle(slot));
-        let first = idle.next()?;
-        idle.nth(cache.cache_size - 1)?;
-        Some(first.key.clone())
+        };
+        idle().nth(cache.cache_size)?;
+        let (slot, _) = idle()
+            .find(|(_, maintainable)| !maintainable)
+            .or_else(|| idle().next())?;
+        Some(slot.key.clone())
     }
 
     pub(in crate::store) async fn wait_for_idle_trim(&self) {
@@ -241,11 +244,7 @@ impl TranscriptLedgerStore {
         }
         let mut wake: Option<tokio::time::Instant> = None;
         for (chat_id, entry) in &cache.entries {
-            let maintenance = &entry.memory.maintenance;
-            if entry.format != LedgerFormat::V4
-                || !maintenance.due()
-                || state.fences.write_failure(chat_id).is_some()
-            {
+            if !maintainable(&state, chat_id, entry) {
                 continue;
             }
             let Some(slot) = cache.residency.slots.get(chat_id.as_str()) else {
@@ -254,7 +253,8 @@ impl TranscriptLedgerStore {
             if !cache.is_idle(slot) {
                 continue;
             }
-            let ready = maintenance.last_used.map_or(now, |used| used + idle_delay);
+            let quiet_since = entry.memory.maintenance.last_used.max(slot.idle_since());
+            let ready = quiet_since.map_or(now, |since| since + idle_delay);
             if ready <= now {
                 return Ok(slot.key.clone());
             }
@@ -268,17 +268,14 @@ impl TranscriptLedgerStore {
         key: &LedgerKey,
     ) -> LedgerResult<Option<CheckoutTicket>> {
         let mut state = self.state.borrow_mut();
-        let StoreState {
-            connections: cache,
-            fences,
-        } = &mut *state;
-        let due = cache.entries.get(key.chat_id()).is_some_and(|entry| {
-            entry.format == LedgerFormat::V4 && entry.memory.maintenance.due()
-        });
-        if !due
+        let ready = state
+            .connections
+            .entries
+            .get(key.chat_id())
+            .is_some_and(|entry| maintainable(&state, key.chat_id(), entry));
+        let cache = &mut state.connections;
+        if !ready
             || cache.residency.require_admitting().is_err()
-            || fences.write_failure(key.chat_id()).is_some()
-            || cache.open_failure(key.chat_id()).is_some()
             || !cache
                 .residency
                 .slot(key)
@@ -290,6 +287,18 @@ impl TranscriptLedgerStore {
             .residency
             .start_checkout(key, CheckoutReason::Maintain)
             .map(Some)
+    }
+
+    pub(in crate::store) fn suspend_maintenance(&self, key: &LedgerKey) {
+        if let Some(entry) = self
+            .state
+            .borrow_mut()
+            .connections
+            .entries
+            .get_mut(key.chat_id())
+        {
+            entry.memory.maintenance.suspended = true;
+        }
     }
 
     pub(in crate::store) fn begin_checkout(
@@ -909,4 +918,11 @@ impl TranscriptLedgerStore {
         residency.signal();
         result
     }
+}
+
+fn maintainable(state: &StoreState, chat_id: &str, entry: &ConnectionEntry) -> bool {
+    entry.format == LedgerFormat::V4
+        && entry.memory.maintenance.due()
+        && state.fences.write_failure(chat_id).is_none()
+        && state.connections.open_failure(chat_id).is_none()
 }

@@ -115,8 +115,99 @@ fn an_oversized_row_seals_alone_but_never_with_another_row() {
             .seal(3, &[row(&large), row("{}")]),
         Err(BlockError::OverBudget)
     ));
-    let half = "y".repeat(BLOCK_MAX_PAYLOAD_BYTES / 2);
-    assert_eq!(reopen(&seal(1, &[row(&half), row(&half)])).len(), 2);
+    let framing = row("").encoded_bytes();
+    let half = "y".repeat(BLOCK_MAX_PAYLOAD_BYTES / 2 - framing);
+    let pair = seal(1, &[row(&half), row(&half)]);
+    assert_eq!(pair.extent.raw_bytes, 5 + BLOCK_MAX_PAYLOAD_BYTES as u64);
+    assert_eq!(reopen(&pair).len(), 2);
+    let over = "y".repeat(BLOCK_MAX_PAYLOAD_BYTES / 2 - framing + 1);
+    assert!(matches!(
+        BlockEncoder::new()
+            .unwrap()
+            .seal(1, &[row(&half), row(&over)]),
+        Err(BlockError::OverBudget)
+    ));
+}
+
+#[test]
+fn the_budget_counts_each_row_with_its_identity_and_framing() {
+    let identity = "i".repeat(16 * 1024);
+    let tagged = BlockRowRef {
+        client_message_id: Some(&identity),
+        ..row("{}")
+    };
+    assert_eq!(
+        tagged.encoded_bytes(),
+        4 + tagged.kind.len() + 4 + tagged.at.len() + 1 + 4 + identity.len() + 4 + 2
+    );
+    let fitting = BLOCK_MAX_PAYLOAD_BYTES / tagged.encoded_bytes();
+    let plan = plan_blocks(&vec![tagged.encoded_bytes(); fitting + 1]);
+    assert_eq!((plan.block_rows, plan.tail_rows), (vec![fitting], 1));
+    let group = vec![tagged; fitting];
+    assert_eq!(reopen(&seal(1, &group)).len(), fitting);
+    assert!(matches!(
+        BlockEncoder::new()
+            .unwrap()
+            .seal(1, &vec![tagged; fitting + 1]),
+        Err(BlockError::OverBudget)
+    ));
+}
+
+#[test]
+fn a_recorded_size_no_valid_block_can_have_is_refused_before_decompressing() {
+    let rows = [row("{}"), row("{}")];
+    let block = seal(1, &rows);
+    let inflated = BlockExtent {
+        raw_bytes: 5 + BLOCK_MAX_PAYLOAD_BYTES as u64 + 1,
+        ..block.extent
+    };
+    assert!(matches!(
+        open_block(inflated, &block.payload_zstd),
+        Err(BlockError::RawSizeOutOfBounds { rows: 2, .. })
+    ));
+    let single = seal(1, &rows[..1]);
+    let inflated = BlockExtent {
+        raw_bytes: 5 + 1_000_000_000 + 1,
+        ..single.extent
+    };
+    assert!(matches!(
+        open_block(inflated, &single.payload_zstd),
+        Err(BlockError::RawSizeOutOfBounds { rows: 1, .. })
+    ));
+
+    let mut context = zstd::zstd_safe::CCtx::create();
+    context
+        .set_parameter(zstd::zstd_safe::CParameter::ContentSizeFlag(false))
+        .unwrap();
+    let raw = layout(
+        BLOCK_LAYOUT_VERSION,
+        1,
+        &[
+            &text_field(b"notice"),
+            &text_field(b"2026-01-01T00:00:00.000Z"),
+            &[ABSENT],
+            &text_field(b"{}"),
+        ],
+    );
+    let mut unsized_frame = Vec::with_capacity(zstd::zstd_safe::compress_bound(raw.len()));
+    context.compress2(&mut unsized_frame, &raw).unwrap();
+    let recorded = BlockExtent {
+        start_ordinal: 1,
+        end_ordinal: 1,
+        raw_bytes: 512 * 1024 * 1024,
+    };
+    assert!(matches!(
+        open_block(recorded, &unsized_frame),
+        Err(BlockError::MissingContentSize)
+    ));
+    let exact = BlockExtent {
+        raw_bytes: raw.len() as u64,
+        ..recorded
+    };
+    assert!(matches!(
+        open_block(exact, &unsized_frame),
+        Err(BlockError::MissingContentSize)
+    ));
 }
 
 #[test]
@@ -175,7 +266,7 @@ fn a_damaged_frame_is_a_typed_error() {
     ));
     assert!(matches!(
         open_block(block.extent, &[]),
-        Err(BlockError::Decompression(_) | BlockError::SizeMismatch { .. })
+        Err(BlockError::MissingContentSize)
     ));
 
     let smaller = BlockExtent {
@@ -184,7 +275,7 @@ fn a_damaged_frame_is_a_typed_error() {
     };
     assert!(matches!(
         open_block(smaller, &block.payload_zstd),
-        Err(BlockError::Decompression(_))
+        Err(BlockError::SizeMismatch { .. })
     ));
     let larger = BlockExtent {
         raw_bytes: block.extent.raw_bytes + 1,
@@ -328,7 +419,10 @@ fn every_planned_block_seals() {
         .iter()
         .map(|&size| "z".repeat(size))
         .collect();
-    let sizes: Vec<usize> = payloads.iter().map(String::len).collect();
+    let sizes: Vec<usize> = payloads
+        .iter()
+        .map(|payload| row(payload).encoded_bytes())
+        .collect();
     let plan = plan_blocks(&sizes);
     let mut encoder = BlockEncoder::new().unwrap();
     let mut start = 0;

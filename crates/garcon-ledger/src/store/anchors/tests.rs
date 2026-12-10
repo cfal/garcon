@@ -441,10 +441,12 @@ async fn check_missing_row() {
             let cause = std::iter::successors(Some(error.as_ref()), |&error| error.source())
                 .last()
                 .unwrap();
-            let expected = if matches!((direction, missing), (Forward, 405) | (Backward, 1)) {
-                "Transcript anchor scan ended before its fixed history edge"
-            } else {
-                "Transcript anchor scan encountered a noncontiguous raw interval"
+            let expected = match (direction, missing) {
+                (Forward, 405) => "Transcript anchor scan ended before its fixed history edge",
+                (Backward, 405) => {
+                    "Transcript anchor scan encountered a noncontiguous raw interval"
+                }
+                _ => "Transcript rows do not cover a contiguous ordinal range",
             };
             assert_eq!(
                 cause.to_string(),

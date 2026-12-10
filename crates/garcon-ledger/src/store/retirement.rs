@@ -37,17 +37,16 @@ impl WriterDrainFailure {
 
 impl TranscriptLedgerStore {
     pub(crate) async fn trim_idle_writers(self: &Rc<Self>) {
-        let mut stalled = false;
         loop {
             match self.next_maintenance() {
-                MaintenanceWake::Now(_) if !stalled => {}
-                MaintenanceWake::At(at) if !stalled => {
+                MaintenanceWake::Now(_) => {}
+                MaintenanceWake::At(at) => {
                     tokio::select! {
                         () = self.wait_for_idle_trim() => {}
                         () = tokio::time::sleep_until(at) => {}
                     }
                 }
-                _ => self.wait_for_idle_trim().await,
+                MaintenanceWake::Idle => self.wait_for_idle_trim().await,
             }
             while let Some(candidate) = self.idle_eviction_candidate() {
                 if let Err(error) = self.evict_if_idle(&candidate).await {
@@ -58,23 +57,19 @@ impl TranscriptLedgerStore {
                     break;
                 }
             }
-            stalled = false;
             while let MaintenanceWake::Now(candidate) = self.next_maintenance() {
                 match self.maintain_if_idle(&candidate).await {
-                    Ok(true) => yield_to_event_loop().await,
-                    Ok(false) => {
-                        stalled = true;
-                        break;
-                    }
+                    Ok(true) => {}
+                    Ok(false) => self.suspend_maintenance(&candidate),
                     Err(error) => {
                         LOGGER.warn(&format!(
                             "Ledger maintenance failed for {}: {error}",
                             candidate.chat_id(),
                         ));
-                        stalled = true;
-                        break;
+                        self.suspend_maintenance(&candidate);
                     }
                 }
+                yield_to_event_loop().await;
             }
         }
     }

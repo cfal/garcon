@@ -5,7 +5,6 @@ use garcon_contract::{
         is_publication_gap_notice_detail,
     },
 };
-use std::ops::ControlFlow;
 
 use rusqlite::{Connection, params, types::ValueRef};
 use serde::Serialize;
@@ -18,7 +17,7 @@ use crate::{
         is_conversational_ledger_row, is_presentation_only_provider_row,
     },
     directories::LedgerFormat,
-    ledger_v4::ViewRows,
+    ledger_v4::{EdgeRow, ViewRows},
     sqlite_operations::{
         LedgerResult, as_error, bind_ordinal, non_negative_integer, read_stored_row,
     },
@@ -26,7 +25,7 @@ use crate::{
 };
 
 const PREVIEW_EDGE_ROWS: u64 = 32;
-const PREVIEW_ROW_BYTES: i64 = 64 * 1024;
+const PREVIEW_ROW_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -149,35 +148,48 @@ fn read_v4_preview_edges(
     view_id: &TranscriptViewId,
     last: u64,
 ) -> LedgerResult<PreviewEdges> {
-    let Some(view) = ViewRows::open(db, view_id.as_str())? else {
-        return Ok(PreviewEdges {
-            head: Vec::new(),
-            first_omitted_head_ordinal: None,
-            tail: Vec::new(),
-        });
+    let mut edges = PreviewEdges {
+        head: Vec::new(),
+        first_omitted_head_ordinal: None,
+        tail: Vec::new(),
     };
-    let edge = |start: u64, end: u64| -> LedgerResult<(Vec<LedgerRow>, Option<u64>)> {
-        let mut first_omission = None;
-        let mut decoded = Vec::new();
-        view.ascending(start.saturating_sub(1), end, &mut |row| {
-            if row.kind == "user-input" || row.kind == "provider-row" {
-                if row.payload_json.len() as i64 <= PREVIEW_ROW_BYTES {
-                    decoded.push(decode_stored_ledger_row(&row)?);
-                } else if first_omission.is_none() {
-                    first_omission = Some(row.ordinal.0 as u64);
+    let Some(view) = ViewRows::open(db, view_id.as_str())? else {
+        return Ok(edges);
+    };
+    let head_end = PREVIEW_EDGE_ROWS;
+    let tail_start = last.saturating_sub(PREVIEW_EDGE_ROWS - 1).max(1);
+    let mut take = |row: EdgeRow| -> LedgerResult<()> {
+        match row {
+            EdgeRow::Stored(row) if is_preview_kind(&row.kind) => {
+                let ordinal = row.ordinal.0 as u64;
+                let decoded = decode_stored_ledger_row(&row)?;
+                if (tail_start..=last).contains(&ordinal) {
+                    edges.tail.push(decoded.clone());
+                }
+                if ordinal <= head_end {
+                    edges.head.push(decoded);
                 }
             }
-            Ok(ControlFlow::Continue(()))
-        })?;
-        Ok((decoded, first_omission))
+            EdgeRow::Oversized { ordinal, kind } if is_preview_kind(&kind) => {
+                if ordinal <= head_end && edges.first_omitted_head_ordinal.is_none() {
+                    edges.first_omitted_head_ordinal = Some(ordinal);
+                }
+            }
+            EdgeRow::Stored(_) | EdgeRow::Oversized { .. } => {}
+        }
+        Ok(())
     };
-    let (head, first_omitted_head_ordinal) = edge(1, PREVIEW_EDGE_ROWS)?;
-    let (tail, _) = edge(last.saturating_sub(PREVIEW_EDGE_ROWS - 1).max(1), last)?;
-    Ok(PreviewEdges {
-        head,
-        first_omitted_head_ordinal,
-        tail,
-    })
+    if tail_start <= head_end + 1 {
+        view.edge_rows(0, head_end.max(last), PREVIEW_ROW_BYTES, &mut take)?;
+    } else {
+        view.edge_rows(0, head_end, PREVIEW_ROW_BYTES, &mut take)?;
+        view.edge_rows(tail_start - 1, last, PREVIEW_ROW_BYTES, &mut take)?;
+    }
+    Ok(edges)
+}
+
+fn is_preview_kind(kind: &str) -> bool {
+    kind == "user-input" || kind == "provider-row"
 }
 
 fn read_legacy_preview_edges(
@@ -199,7 +211,7 @@ fn read_legacy_preview_edges(
         let mut decoded = Vec::new();
         let mut rows = statement
             .query(params![
-                PREVIEW_ROW_BYTES,
+                PREVIEW_ROW_BYTES as i64,
                 view_id.as_str(),
                 bind_ordinal(start),
                 bind_ordinal(end)

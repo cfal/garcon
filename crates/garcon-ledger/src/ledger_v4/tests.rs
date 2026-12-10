@@ -847,3 +847,270 @@ fn incremental_vacuum_returns_every_requested_free_page() {
 fn rows_for_vacuum() -> Vec<LedgerRowDraft> {
     (0..300).map(synthetic_corpus_row).collect()
 }
+
+fn notices(count: usize) -> Vec<LedgerRowDraft> {
+    (0..count)
+        .map(|index| notice(json!({"index": index})))
+        .collect()
+}
+
+fn undecodable(error: &(dyn std::error::Error + 'static)) -> bool {
+    error.is::<crate::errors::UndecodableLedgerRowError>()
+}
+
+fn ascending_error(db: &Connection, after: u64, through: u64) -> Option<String> {
+    match read_bounded_stored_page(v4(db), &view_id(), after, through) {
+        Ok(_) => None,
+        Err(error) => {
+            assert!(undecodable(error.as_ref()), "{error}");
+            Some(error.to_string())
+        }
+    }
+}
+
+fn descending_error(db: &Connection) -> Option<String> {
+    match read_raw_page(v4(db), &view_id(), 1000, None) {
+        Ok(_) => None,
+        Err(error) => {
+            assert!(undecodable(error.as_ref()), "{error}");
+            Some(error.to_string())
+        }
+    }
+}
+
+#[test]
+fn every_gap_or_overlap_fails_both_page_readers() {
+    const ORDINAL: &str = "id & 4294967295";
+    let corruptions: [(&str, String); 6] = [
+        (
+            "missing middle block",
+            format!("DELETE FROM transcript_blocks WHERE {ORDINAL} = 65"),
+        ),
+        (
+            "missing first block",
+            format!("DELETE FROM transcript_blocks WHERE {ORDINAL} = 1"),
+        ),
+        (
+            "overlapping block",
+            format!(
+                "INSERT INTO transcript_blocks(id, end_ordinal, raw_bytes, max_row_bytes, payload_zstd)
+                 SELECT id - 5, end_ordinal - 5, raw_bytes, max_row_bytes, payload_zstd
+                 FROM transcript_blocks WHERE {ORDINAL} = 65"
+            ),
+        ),
+        (
+            "tail row inside a block",
+            format!(
+                "INSERT INTO transcript_rows(id, kind, at, client_message_id, payload_bytes, payload_json)
+                 SELECT id - 29, kind, at, client_message_id, payload_bytes, payload_json
+                 FROM transcript_rows WHERE {ORDINAL} = 129"
+            ),
+        ),
+        (
+            "gap at the block-to-tail handoff",
+            format!("DELETE FROM transcript_rows WHERE {ORDINAL} = 129"),
+        ),
+        (
+            "gap inside the tail",
+            format!("DELETE FROM transcript_rows WHERE {ORDINAL} = 131"),
+        ),
+    ];
+    for (label, sql) in corruptions {
+        let db = v4_ledger();
+        append(&db, &notices(132), 1);
+        assert_eq!(seal(&db), 128);
+        assert!(ascending_error(&db, 0, 132).is_none(), "{label}");
+        assert!(descending_error(&db).is_none(), "{label}");
+        assert_eq!(db.execute(&sql, []).unwrap(), 1, "{label}");
+        assert!(ascending_error(&db, 0, 132).is_some(), "{label}: ascending");
+        assert!(descending_error(&db).is_some(), "{label}: descending");
+    }
+    let db = v4_ledger();
+    append(&db, &notices(130), 1);
+    seal(&db);
+    db.execute(
+        "DELETE FROM transcript_blocks WHERE id & 4294967295 = 65",
+        [],
+    )
+    .unwrap();
+    assert!(ascending_error(&db, 64, 130).is_some());
+}
+
+#[test]
+fn next_ordinal_failures_classify_as_query_failures_in_both_formats() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    let (mut legacy_db, mut v4_db, _) = parity_ledgers();
+    for db in [&mut legacy_db, &mut v4_db] {
+        db.authorizer(Some(|context: AuthContext<'_>| match context.action {
+            AuthAction::Read {
+                table_name: "transcript_rows" | "transcript_blocks",
+                ..
+            } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+    }
+    for database in [legacy(&legacy_db), v4(&v4_db)] {
+        let error = next_ordinal(database, VIEW).unwrap_err();
+        assert!(
+            crate::sqlite_operations::is_query_failure(error.as_ref()),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn sealing_plans_from_a_bounded_prefix_of_the_tail() {
+    let db = v4_ledger();
+    append(&db, &notices(1000), 1);
+    db.execute(
+        "DELETE FROM transcript_rows WHERE id & 4294967295 = 900",
+        [],
+    )
+    .unwrap();
+    let summary = run_transaction(&db, || {
+        seal_complete_blocks(
+            &db,
+            require_view_seq(&db, VIEW)?,
+            &mut BlockEncoder::new()?,
+            SEAL_BLOCKS_PER_STEP,
+        )
+    })
+    .unwrap();
+    assert_eq!((summary.blocks, summary.rows), (8, 8 * 64));
+}
+
+#[test]
+fn a_maintenance_step_updates_tail_totals_by_what_it_sealed() {
+    let db = v4_ledger();
+    append(&db, &notices(600), 1);
+    let exact = maintenance_snapshot(&db, Some(&view_id())).unwrap();
+    let previous = crate::connection_entry::LedgerMaintenance {
+        tail_rows: exact.tail_rows + 1000,
+        tail_bytes: exact.tail_bytes + 7,
+        ..exact
+    };
+    let step = maintenance_step(&db, Some(&view_id()), previous).unwrap();
+    assert!(step.progressed);
+    let after = maintenance_snapshot(&db, Some(&view_id())).unwrap();
+    assert!(after.tail_rows < exact.tail_rows);
+    assert_eq!(step.snapshot.tail_rows, after.tail_rows + 1000);
+    assert_eq!(step.snapshot.tail_bytes, after.tail_bytes + 7);
+}
+
+#[test]
+fn discarding_a_staged_view_deletes_its_lookup_facts_in_bounded_batches() {
+    let db = v4_ledger();
+    db.execute(
+        "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+         VALUES ('staged', 'staging', ?, 1)",
+        [AT],
+    )
+    .unwrap();
+    let staged = transcript_view_id("staged").unwrap();
+    let ids: Vec<String> = (0..4096)
+        .map(|index| format!("synthetic-input-{index}"))
+        .collect();
+    let rows: Vec<_> = ids.iter().map(|id| input(Some(id), None)).collect();
+    let encoded = encode_drafts(&rows).unwrap();
+    run_transaction(&db, || insert_encoded_rows(v4(&db), &staged, &encoded, 1)).unwrap();
+    let seq = require_view_seq(&db, "staged").unwrap().value();
+    let facts = |db: &Connection| -> i64 {
+        [
+            "transcript_submissions",
+            "transcript_sessions",
+            "transcript_activity_markers",
+            "transcript_ticket_outcomes",
+            "transcript_preamble_boundaries",
+        ]
+        .iter()
+        .map(|table| {
+            db.query_row(
+                &format!("SELECT count(*) FROM {table} WHERE view_seq = ?"),
+                [seq],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+        })
+        .sum()
+    };
+    assert_eq!(facts(&db), 8192);
+    loop {
+        let before = facts(&db);
+        let (done, _) = crate::staging_views::delete_staging_batch(v4(&db), &staged).unwrap();
+        let removed = before - facts(&db);
+        assert!(removed <= 2000, "{removed}");
+        if done {
+            break;
+        }
+    }
+    assert_eq!(facts(&db), 0);
+    assert!(ViewRows::open(&db, "staged").unwrap().is_none());
+}
+
+#[test]
+fn a_forward_anchor_batch_yields_before_opening_the_next_block() {
+    use crate::anchor_page::AnchorBatchStop;
+    let db = v4_ledger();
+    append(&db, &notices(320), 1);
+    assert_eq!(seal(&db), 320);
+    db.execute(
+        "UPDATE transcript_blocks SET payload_zstd = x'00' WHERE id & 4294967295 = 257",
+        [],
+    )
+    .unwrap();
+    let input = AnchorScanInput {
+        direction: TranscriptAnchorDirection::Forward,
+        cursor_ordinal: 56,
+        watermark_ordinal: 320,
+        anchors_remaining: 1,
+    };
+    let batch = read_anchor_batch(
+        v4(&db),
+        &view_id(),
+        &input,
+        AnchorScanProgress {
+            cursor_ordinal: 56,
+            anchors_remaining: 1,
+        },
+        || false,
+    )
+    .unwrap();
+    assert_eq!(batch.stop, AnchorBatchStop::Yield);
+    assert_eq!(batch.rows.len(), 200);
+    assert_eq!(batch.progress.cursor_ordinal, 256);
+}
+
+#[test]
+fn preview_edges_omit_an_oversized_sealed_row_without_decompressing_it() {
+    let large = "x".repeat(600 * 1024);
+    let rows = vec![assistant("first"), assistant(&large), assistant("last")];
+    let legacy_db = legacy_ledger(&rows);
+    let db = v4_ledger();
+    append(&db, &rows, 1);
+    assert_eq!(seal(&db), 2);
+    let mut payload: Vec<u8> = db
+        .query_row(
+            "SELECT payload_zstd FROM transcript_blocks WHERE id & 4294967295 = 2",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let end = payload.len();
+    for byte in &mut payload[end - 4..] {
+        *byte ^= 0xff;
+    }
+    db.execute(
+        "UPDATE transcript_blocks SET payload_zstd = ? WHERE id & 4294967295 = 2",
+        [payload],
+    )
+    .unwrap();
+    assert!(ViewRows::open(&db, VIEW).unwrap().unwrap().row(2).is_err());
+    let edges = read_preview_edges(v4(&db), &view_id(), 3).unwrap();
+    assert_eq!(edges.first_omitted_head_ordinal, Some(2));
+    assert_eq!(
+        serde_json::to_value(&edges).unwrap(),
+        serde_json::to_value(read_preview_edges(legacy(&legacy_db), &view_id(), 3).unwrap())
+            .unwrap()
+    );
+}

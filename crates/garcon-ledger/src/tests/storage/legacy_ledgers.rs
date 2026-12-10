@@ -151,3 +151,68 @@ async fn a_legacy_ledger_only_ever_receives_the_index_upgrade_to_v3() {
         })
         .await;
 }
+
+fn journal_header(bytes: &[u8]) -> (u8, u8) {
+    (bytes[18], bytes[19])
+}
+
+#[tokio::test]
+async fn reading_a_rollback_journal_v3_ledger_leaves_its_file_unchanged() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let db =
+                write_legacy_ledger(root.path(), CHAT, VIEW, &[notice(0), notice(1), notice(2)]);
+            db.execute_batch("PRAGMA journal_mode = DELETE").unwrap();
+            db.close().unwrap();
+            let path = root.path().join(CHAT).join(LEGACY_LEDGER_FILENAME);
+            let before = std::fs::read(&path).unwrap();
+            assert_eq!(journal_header(&before), (1, 1));
+
+            read_and_close(root.path()).await;
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            assert!(!root.path().join(CHAT).join("ledger.sqlite-wal").exists());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_wal_v3_ledger_is_read_with_its_uncheckpointed_frames_and_left_unchanged() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let db = write_legacy_ledger(root.path(), CHAT, VIEW, &[notice(0), notice(1)]);
+            db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA wal_autocheckpoint = 0;")
+                .unwrap();
+            let extra = [notice(2)];
+            let encoded = crate::staging_views::encode_drafts(&extra).unwrap();
+            db.execute(
+                "INSERT INTO transcript_rows(
+                   view_id, ordinal, kind, at, client_message_id, payload_json
+                 ) VALUES (?, 3, ?, ?, NULL, ?)",
+                rusqlite::params![
+                    VIEW,
+                    encoded[0].draft.data.kind(),
+                    encoded[0].draft.at,
+                    encoded[0].encoded.payload_json
+                ],
+            )
+            .unwrap();
+            db.set_db_config(
+                rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+                true,
+            )
+            .unwrap();
+            db.close().unwrap();
+            let path = root.path().join(CHAT).join(LEGACY_LEDGER_FILENAME);
+            let wal = root.path().join(CHAT).join("ledger.sqlite-wal");
+            assert!(std::fs::metadata(&wal).unwrap().len() > 0);
+            let before = std::fs::read(&path).unwrap();
+            let frames = std::fs::read(&wal).unwrap();
+
+            read_and_close(root.path()).await;
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            assert_eq!(std::fs::read(&wal).unwrap(), frames);
+        })
+        .await;
+}

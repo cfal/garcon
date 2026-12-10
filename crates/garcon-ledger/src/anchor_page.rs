@@ -234,7 +234,7 @@ impl<Yield: FnMut() -> bool> AnchorBatch<'_, Yield> {
         if self.at_edge() {
             return Ok(self.stop(AnchorBatchStop::Exhausted));
         }
-        if (self.should_yield)() {
+        if (self.should_yield)() || self.visited == ANCHOR_SCAN_BATCH_ROWS {
             return Ok(self.stop(AnchorBatchStop::Yield));
         }
         Ok(ControlFlow::Continue(()))

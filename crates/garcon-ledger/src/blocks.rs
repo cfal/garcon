@@ -8,6 +8,9 @@ pub const BLOCK_LAYOUT_VERSION: u8 = 1;
 const COMPRESSION_LEVEL: i32 = 3;
 const ABSENT: u8 = 0;
 const PRESENT: u8 = 1;
+const LAYOUT_HEADER_BYTES: usize = 1 + 4;
+const LENGTH_BYTES: usize = 4;
+const SQLITE_MAX_VALUE_BYTES: u64 = 1_000_000_000;
 
 thread_local! {
     static DECOMPRESSOR: RefCell<Option<Decompressor<'static>>> = const { RefCell::new(None) };
@@ -62,6 +65,43 @@ impl BlockExtent {
     }
 }
 
+impl BlockRowRef<'_> {
+    pub fn encoded_bytes(self) -> usize {
+        encoded_row_bytes(
+            self.kind,
+            self.at,
+            self.client_message_id,
+            self.payload_json.len(),
+        )
+    }
+}
+
+pub fn encoded_row_bytes(
+    kind: &str,
+    at: &str,
+    client_message_id: Option<&str>,
+    payload_bytes: usize,
+) -> usize {
+    let identity = client_message_id.map_or(0, |id| LENGTH_BYTES + id.len());
+    LENGTH_BYTES
+        + kind.len()
+        + LENGTH_BYTES
+        + at.len()
+        + 1
+        + identity
+        + LENGTH_BYTES
+        + payload_bytes
+}
+
+fn max_raw_bytes(rows: usize) -> u64 {
+    let rows_bytes = if rows > 1 {
+        BLOCK_MAX_PAYLOAD_BYTES as u64
+    } else {
+        SQLITE_MAX_VALUE_BYTES
+    };
+    LAYOUT_HEADER_BYTES as u64 + rows_bytes
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SealedBlock {
     pub extent: BlockExtent,
@@ -72,31 +112,27 @@ pub struct SealedBlock {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BlockBudget {
     rows: usize,
-    payload_bytes: usize,
+    encoded_bytes: usize,
 }
 
 impl BlockBudget {
-    pub fn admits(self, payload_bytes: usize) -> bool {
+    pub fn admits(self, encoded_bytes: usize) -> bool {
         self.rows == 0
             || (self.rows < BLOCK_MAX_ROWS
-                && self.payload_bytes.saturating_add(payload_bytes) <= BLOCK_MAX_PAYLOAD_BYTES)
+                && self.encoded_bytes.saturating_add(encoded_bytes) <= BLOCK_MAX_PAYLOAD_BYTES)
     }
 
-    pub fn add(&mut self, payload_bytes: usize) {
+    pub fn add(&mut self, encoded_bytes: usize) {
         self.rows += 1;
-        self.payload_bytes = self.payload_bytes.saturating_add(payload_bytes);
+        self.encoded_bytes = self.encoded_bytes.saturating_add(encoded_bytes);
     }
 
     pub fn is_full(self) -> bool {
-        self.rows >= BLOCK_MAX_ROWS || self.payload_bytes >= BLOCK_MAX_PAYLOAD_BYTES
+        self.rows >= BLOCK_MAX_ROWS || self.encoded_bytes >= BLOCK_MAX_PAYLOAD_BYTES
     }
 
     pub fn rows(self) -> usize {
         self.rows
-    }
-
-    pub fn payload_bytes(self) -> usize {
-        self.payload_bytes
     }
 }
 
@@ -106,10 +142,10 @@ pub struct BlockPlan {
     pub tail_rows: usize,
 }
 
-pub fn plan_blocks(payload_bytes: &[usize]) -> BlockPlan {
+pub fn plan_blocks(encoded_row_bytes: &[usize]) -> BlockPlan {
     let mut block_rows = Vec::new();
     let mut budget = BlockBudget::default();
-    for &bytes in payload_bytes {
+    for &bytes in encoded_row_bytes {
         if !budget.admits(bytes) {
             block_rows.push(budget.rows());
             budget = BlockBudget::default();
@@ -154,6 +190,10 @@ pub enum BlockError {
     InvalidMarker,
     #[error("Transcript block text is not valid UTF-8")]
     InvalidUtf8,
+    #[error("Transcript block records {recorded} raw bytes, more than a {rows}-row block can hold")]
+    RawSizeOutOfBounds { recorded: u64, rows: usize },
+    #[error("Transcript block frame does not record its content size")]
+    MissingContentSize,
 }
 
 pub struct BlockEncoder {
@@ -178,10 +218,7 @@ impl BlockEncoder {
         if count == 0 {
             return Err(BlockError::Empty);
         }
-        let payload_bytes = rows.iter().fold(0_usize, |sum, row| {
-            sum.saturating_add(row.payload_json.len())
-        });
-        if count > BLOCK_MAX_ROWS || (count > 1 && payload_bytes > BLOCK_MAX_PAYLOAD_BYTES) {
+        if count > BLOCK_MAX_ROWS {
             return Err(BlockError::OverBudget);
         }
         let end_ordinal = start_ordinal
@@ -189,6 +226,9 @@ impl BlockEncoder {
             .filter(|_| start_ordinal >= 1)
             .ok_or(BlockError::InvalidRange)?;
         let raw = encode_layout(rows)?;
+        if raw.len() as u64 > max_raw_bytes(count) {
+            return Err(BlockError::OverBudget);
+        }
         let payload_zstd = self
             .compressor
             .compress(&raw)
@@ -210,17 +250,7 @@ impl BlockEncoder {
 }
 
 pub fn open_block(extent: BlockExtent, payload_zstd: &[u8]) -> Result<Vec<BlockRow>, BlockError> {
-    let expected_rows = extent.row_count()?;
-    let capacity = usize::try_from(extent.raw_bytes).map_err(|_| BlockError::SizeMismatch {
-        expected: extent.raw_bytes,
-        actual: 0,
-    })?;
-    if capacity == 0 {
-        return Err(BlockError::SizeMismatch {
-            expected: extent.raw_bytes,
-            actual: 0,
-        });
-    }
+    let (expected_rows, capacity) = checked_frame(extent, payload_zstd)?;
     let raw = DECOMPRESSOR.with(|slot| {
         let mut decompressor = match slot.borrow_mut().take() {
             Some(decompressor) => decompressor,
@@ -241,12 +271,81 @@ pub fn open_block(extent: BlockExtent, payload_zstd: &[u8]) -> Result<Vec<BlockR
     decode_layout(&raw, expected_rows)
 }
 
-fn encode_layout(rows: &[BlockRowRef<'_>]) -> Result<Vec<u8>, BlockError> {
-    let mut size = 1 + 4;
-    for row in rows {
-        size += 4 + row.kind.len() + 4 + row.at.len() + 1 + 4 + row.payload_json.len();
-        size += row.client_message_id.map_or(0, |id| 4 + id.len());
+pub fn open_block_kind(extent: BlockExtent, payload_zstd: &[u8]) -> Result<String, BlockError> {
+    let (expected_rows, capacity) = checked_frame(extent, payload_zstd)?;
+    let mut decoder = zstd::stream::read::Decoder::with_buffer(payload_zstd)
+        .map_err(BlockError::Decompression)?;
+    let mut header = [0_u8; LAYOUT_HEADER_BYTES + LENGTH_BYTES];
+    read_prefix(&mut decoder, &mut header)?;
+    let mut reader = LayoutReader {
+        raw: &header,
+        offset: 0,
+    };
+    let version = reader.byte()?;
+    if version != BLOCK_LAYOUT_VERSION {
+        return Err(BlockError::UnsupportedVersion(version));
     }
+    let count = reader.length()?;
+    if count != expected_rows {
+        return Err(BlockError::RowCountMismatch {
+            expected: expected_rows,
+            actual: count,
+        });
+    }
+    let length = reader.length()?;
+    if length > capacity.saturating_sub(header.len()) {
+        return Err(BlockError::Truncated);
+    }
+    let mut kind = vec![0_u8; length];
+    read_prefix(&mut decoder, &mut kind)?;
+    String::from_utf8(kind).map_err(|_| BlockError::InvalidUtf8)
+}
+
+fn read_prefix(reader: &mut impl io::Read, buffer: &mut [u8]) -> Result<(), BlockError> {
+    reader.read_exact(buffer).map_err(|error| {
+        if error.kind() == io::ErrorKind::UnexpectedEof {
+            BlockError::Truncated
+        } else {
+            BlockError::Decompression(error)
+        }
+    })
+}
+
+fn checked_frame(extent: BlockExtent, payload_zstd: &[u8]) -> Result<(usize, usize), BlockError> {
+    let expected_rows = extent.row_count()?;
+    if extent.raw_bytes > max_raw_bytes(expected_rows) {
+        return Err(BlockError::RawSizeOutOfBounds {
+            recorded: extent.raw_bytes,
+            rows: expected_rows,
+        });
+    }
+    match zstd::zstd_safe::get_frame_content_size(payload_zstd) {
+        Ok(Some(size)) if size == extent.raw_bytes => {}
+        Ok(Some(size)) => {
+            return Err(BlockError::SizeMismatch {
+                expected: extent.raw_bytes,
+                actual: size,
+            });
+        }
+        Ok(None) | Err(_) => return Err(BlockError::MissingContentSize),
+    }
+    let capacity = usize::try_from(extent.raw_bytes).map_err(|_| BlockError::SizeMismatch {
+        expected: extent.raw_bytes,
+        actual: 0,
+    })?;
+    if capacity < LAYOUT_HEADER_BYTES {
+        return Err(BlockError::SizeMismatch {
+            expected: extent.raw_bytes,
+            actual: 0,
+        });
+    }
+    Ok((expected_rows, capacity))
+}
+
+fn encode_layout(rows: &[BlockRowRef<'_>]) -> Result<Vec<u8>, BlockError> {
+    let size = rows.iter().fold(LAYOUT_HEADER_BYTES, |sum, row| {
+        sum.saturating_add(row.encoded_bytes())
+    });
     let mut raw = Vec::with_capacity(size);
     raw.push(BLOCK_LAYOUT_VERSION);
     write_length(&mut raw, rows.len())?;

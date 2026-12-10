@@ -248,7 +248,7 @@ impl Stage {
                     })
                 }
             };
-            entry.refresh_maintenance();
+            entry.refresh_freelist();
             let restored =
                 restore_checked_out_writer(&entry.db).map_err(|cause| StagedWriteError::Storage {
                     cause,

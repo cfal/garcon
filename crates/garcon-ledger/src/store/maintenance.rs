@@ -4,10 +4,13 @@ use garcon_base::{log::Logger, panic_containment::contain_sync};
 
 use crate::{
     blocking_store::OpenFailure,
-    connection_setup::{rehydrate_checked_out_connection, restore_checked_out_writer},
-    failure_fences::{ReadFence, StagedWriteError, staged_write_error},
-    ledger_v4::{maintenance_step, truncate_large_wal},
-    sqlite_operations::LedgerResult,
+    connection_entry::ConnectionEntry,
+    connection_setup::{
+        OFF_LOOP_BUSY_TIMEOUT, rehydrate_checked_out_connection, restore_checked_out_writer,
+    },
+    failure_fences::{ReadFence, StagedWriteError, compromises_storage, staged_write_error},
+    ledger_v4::{MaintenanceStep, maintenance_step, truncate_large_wal},
+    sqlite_operations::{LedgerResult, as_error},
 };
 
 use super::{LOGGER, LedgerKey, TranscriptLedgerStore};
@@ -18,6 +21,14 @@ pub(crate) enum MaintenanceWake {
     Now(LedgerKey),
     At(tokio::time::Instant),
     Idle,
+}
+
+enum StepOutcome {
+    Completed {
+        step: MaintenanceStep,
+        wal_truncated: bool,
+    },
+    RolledBack(String),
 }
 
 impl TranscriptLedgerStore {
@@ -40,37 +51,13 @@ impl TranscriptLedgerStore {
         };
         let job = tokio::task::spawn_blocking(move || {
             let mut entry = entry;
-            let view = entry.current.as_ref().map(|view| view.view_id.clone());
-            let ledger = entry.database_path();
-            let result = match contain_sync("ledger.maintenance", || -> LedgerResult<_> {
-                let (snapshot, written) = maintenance_step(&entry.db, view.as_ref())?;
-                let wal_truncated =
-                    truncate_large_wal(&entry.db, &ledger).unwrap_or_else(|error| {
-                        LOGGER.warn(&format!(
-                            "Ledger WAL truncation failed for {}: {error}",
-                            entry.chat_id
-                        ));
-                        false
-                    });
-                Ok((snapshot, written, wal_truncated))
-            }) {
-                Ok(result) => result.map_err(|error| {
-                    staged_write_error(&mut entry, error, rehydrate_checked_out_connection)
-                }),
-                Err(report) => {
-                    report.log(&*LOGGER, "Ledger maintenance panicked");
-                    Err(StagedWriteError::Storage {
-                        cause: OpenFailure::capture("Transcript maintenance panicked".into()),
-                        read: ReadFence::SameCause,
-                    })
-                }
-            };
+            let outcome = run_maintenance_step(&mut entry);
             let restored =
                 restore_checked_out_writer(&entry.db).map_err(|cause| StagedWriteError::Storage {
                     cause,
                     read: ReadFence::SameCause,
                 });
-            (entry, restored.and(result))
+            (entry, restored.and(outcome))
         });
         let store = self.clone();
         let key = key.clone();
@@ -80,18 +67,38 @@ impl TranscriptLedgerStore {
                     Ok((mut entry, result)) => {
                         let last_used = entry.memory.maintenance.last_used;
                         let mut due = None;
-                        let result = result.map(|(snapshot, written, wal_truncated)| {
-                            entry.memory.maintenance = snapshot;
-                            if wal_truncated {
-                                entry.memory.commits_since_checkpoint = 0;
-                                entry.memory.bytes_since_checkpoint = 0;
-                            } else if written > 0 {
-                                TranscriptLedgerStore::record_checkpoint_commit(&mut entry, || {
-                                    written
-                                });
-                                if store.require_staging_authority(&key).is_ok() {
-                                    due = store.take_due_checkpoint(&mut entry);
+                        let result = result.map(|outcome| match outcome {
+                            StepOutcome::Completed {
+                                step,
+                                wal_truncated,
+                            } => {
+                                entry.memory.maintenance = step.snapshot;
+                                if !step.progressed && entry.memory.maintenance.due() {
+                                    LOGGER.warn(&format!(
+                                        "Ledger maintenance for {} made no progress and is suspended until its writer reopens",
+                                        entry.chat_id
+                                    ));
+                                    entry.memory.maintenance.suspended = true;
                                 }
+                                if wal_truncated {
+                                    entry.memory.commits_since_checkpoint = 0;
+                                    entry.memory.bytes_since_checkpoint = 0;
+                                } else if step.written > 0 {
+                                    TranscriptLedgerStore::record_checkpoint_commit(
+                                        &mut entry,
+                                        || step.written,
+                                    );
+                                    if store.require_staging_authority(&key).is_ok() {
+                                        due = store.take_due_checkpoint(&mut entry);
+                                    }
+                                }
+                            }
+                            StepOutcome::RolledBack(error) => {
+                                LOGGER.warn(&format!(
+                                    "Ledger maintenance for {} failed and is suspended until its writer reopens: {error}",
+                                    entry.chat_id
+                                ));
+                                entry.memory.maintenance.suspended = true;
                             }
                         });
                         entry.memory.maintenance.last_used = last_used;
@@ -105,6 +112,52 @@ impl TranscriptLedgerStore {
             })
             .await?
     }
+}
+
+fn run_maintenance_step(entry: &mut ConnectionEntry) -> Result<StepOutcome, StagedWriteError> {
+    let view = entry.current.as_ref().map(|view| view.view_id.clone());
+    let ledger = entry.database_path();
+    let previous = entry.memory.maintenance;
+    let step = match contain_sync("ledger.maintenance", || -> LedgerResult<_> {
+        entry
+            .db
+            .busy_timeout(OFF_LOOP_BUSY_TIMEOUT)
+            .map_err(as_error)?;
+        maintenance_step(&entry.db, view.as_ref(), previous)
+    }) {
+        Ok(step) => step,
+        Err(report) => {
+            report.log(&*LOGGER, "Ledger maintenance panicked");
+            return Err(StagedWriteError::Storage {
+                cause: OpenFailure::capture("Transcript maintenance panicked".into()),
+                read: ReadFence::SameCause,
+            });
+        }
+    };
+    let step = match step {
+        Ok(step) => step,
+        Err(error) if entry.db.is_autocommit() && !compromises_storage(error.as_ref()) => {
+            return Ok(StepOutcome::RolledBack(error.to_string()));
+        }
+        Err(error) => {
+            return Err(staged_write_error(
+                entry,
+                error,
+                rehydrate_checked_out_connection,
+            ));
+        }
+    };
+    let wal_truncated = truncate_large_wal(&entry.db, &ledger).unwrap_or_else(|error| {
+        LOGGER.warn(&format!(
+            "Ledger WAL truncation failed for {}: {error}",
+            entry.chat_id
+        ));
+        false
+    });
+    Ok(StepOutcome::Completed {
+        step,
+        wal_truncated,
+    })
 }
 
 #[cfg(test)]

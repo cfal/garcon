@@ -28,17 +28,19 @@ fn cold_open_reports_the_phases_of_a_held_wal_pragma() {
     let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
     let chat = "synthetic-chat";
     let directory = crate::directories::ensure_ledger_chat_directory(&root_path, chat).unwrap();
-    let legacy_path = Path::new(&directory).join(crate::directories::LEGACY_LEDGER_FILENAME);
-    let initial = Connection::open(&legacy_path).unwrap();
+    let ledger_path = Path::new(&directory).join(crate::directories::V4_LEDGER_FILENAME);
+    let initial = Connection::open(&ledger_path).unwrap();
+    ledger_v4::schema::prepare_new_file(&initial).unwrap();
     initial.execute_batch("PRAGMA journal_mode = WAL").unwrap();
-    create_legacy_schema(&initial).unwrap();
-    initial.execute_batch(
-        "INSERT INTO transcript_views VALUES ('view', 'current', '2030-01-01T00:00:00.000Z', 1);
-        DROP INDEX transcript_session_rows;
-        PRAGMA user_version = 2;",
-    ).unwrap();
+    ledger_v4::schema::create_schema(&initial).unwrap();
+    initial
+        .execute_batch(
+            "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+             VALUES ('view', 'current', '2030-01-01T00:00:00.000Z', 1);",
+        )
+        .unwrap();
     initial.close().unwrap();
-    let holder = Connection::open(&legacy_path).unwrap();
+    let holder = Connection::open(&ledger_path).unwrap();
     holder
         .execute_batch("PRAGMA locking_mode = EXCLUSIVE")
         .unwrap();
@@ -85,7 +87,7 @@ fn cold_open_reports_the_phases_of_a_held_wal_pragma() {
     let elapsed = payload["wallMs"].as_f64().unwrap();
     assert!(elapsed >= STALL_REPORT_THRESHOLD_MS);
     let phases = payload["phasesMs"].as_object().unwrap();
-    assert_eq!(phases.len(), 11);
+    assert_eq!(phases.len(), 12);
     assert!(phases["journalMode"].as_f64().unwrap() >= STALL_REPORT_THRESHOLD_MS);
     for phase in [
         "directoryAndMetadata",
@@ -95,10 +97,11 @@ fn cold_open_reports_the_phases_of_a_held_wal_pragma() {
         "synchronous",
         "foreignKeys",
         "schema",
-        "indexMigration",
         "currentView",
+        "stagingCleanup",
         "permissions",
         "nextOrdinal",
+        "maintenance",
     ] {
         assert!(
             (0.0..=elapsed).contains(&phases[phase].as_f64().unwrap()),

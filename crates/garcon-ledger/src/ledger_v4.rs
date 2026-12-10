@@ -6,7 +6,7 @@ use crate::{
     connection_entry::LedgerMaintenance,
     contracts::TranscriptViewId,
     errors::{LedgerCodecError, LedgerError, UndecodableLedgerRowError},
-    sqlite_operations::{LedgerResult, run_query, run_transaction},
+    sqlite_operations::{LedgerResult, as_error, run_query, run_transaction},
 };
 
 mod append;
@@ -24,10 +24,10 @@ pub(crate) use queries::{
     current_session_ordinal, has_preamble_boundary, provider_activity_watermark,
     submission_ordinal, ticket_outcome_ordinal,
 };
-pub(crate) use rows::ViewRows;
+pub(crate) use rows::{EdgeRow, ViewRows};
 pub(crate) use seal::{
-    delete_view_storage_batch, freelist_pages, incremental_vacuum, seal_complete_blocks,
-    tail_stats, truncate_large_wal,
+    SealSummary, delete_view_storage_batch, freelist_pages, incremental_vacuum,
+    seal_complete_blocks, tail_stats, truncate_large_wal,
 };
 
 pub const MAX_V4_ORDINAL: u64 = 0xFFFF_FFFF;
@@ -35,6 +35,7 @@ pub const VACUUM_FREELIST_PAGES: u64 = 64;
 pub const VACUUM_PAGES_PER_STEP: u64 = 1024;
 pub const SEAL_BLOCKS_PER_STEP: usize = 8;
 pub const WAL_TRUNCATE_BYTES: u64 = 4 * 1024 * 1024;
+const AUTO_VACUUM_INCREMENTAL: i64 = 2;
 const ORDINAL_MASK: i64 = 0xFFFF_FFFF;
 const MAX_VIEW_SEQ: i64 = 0x7FFF_FFFF;
 
@@ -112,28 +113,57 @@ pub(crate) fn maintenance_snapshot(
     })
 }
 
+pub(crate) struct MaintenanceStep {
+    pub snapshot: LedgerMaintenance,
+    pub written: usize,
+    pub progressed: bool,
+}
+
 pub(crate) fn maintenance_step(
     db: &Connection,
     current: Option<&TranscriptViewId>,
-) -> LedgerResult<(LedgerMaintenance, usize)> {
-    let mut written = 0;
+    previous: LedgerMaintenance,
+) -> LedgerResult<MaintenanceStep> {
+    let mut sealed = SealSummary::default();
     if let Some(view) = current {
         let seq = require_view_seq(db, view.as_str())?;
-        let before = tail_stats(db, seq)?.1;
         let mut encoder = BlockEncoder::new()?;
-        run_transaction(db, || {
+        sealed = run_transaction(db, || {
             seal_complete_blocks(db, seq, &mut encoder, SEAL_BLOCKS_PER_STEP)
         })?;
-        written += before.saturating_sub(tail_stats(db, seq)?.1) as usize;
     }
     let free = freelist_pages(db)?;
-    if free > 0 {
+    let remaining = if free > 0 {
         incremental_vacuum(db, VACUUM_PAGES_PER_STEP)?;
-        written += free.saturating_sub(freelist_pages(db)?) as usize * 4096;
-    }
-    let mut snapshot = maintenance_snapshot(db, current)?;
+        freelist_pages(db)?
+    } else {
+        0
+    };
+    let freed = free.saturating_sub(remaining);
+    let mut snapshot = if sealed.blocks > 0 {
+        LedgerMaintenance {
+            tail_rows: previous.tail_rows.saturating_sub(sealed.rows as u64),
+            tail_bytes: previous
+                .tail_bytes
+                .saturating_sub(sealed.payload_bytes as u64),
+            freelist_pages: remaining,
+            ..LedgerMaintenance::default()
+        }
+    } else {
+        maintenance_snapshot(db, current)?
+    };
     snapshot.recheck = free > VACUUM_PAGES_PER_STEP && snapshot.freelist_pages > 0;
-    Ok((snapshot, written))
+    Ok(MaintenanceStep {
+        snapshot,
+        written: sealed.payload_bytes + freed as usize * 4096,
+        progressed: sealed.blocks > 0 || freed > 0,
+    })
+}
+
+pub(crate) fn reclaims_free_pages(db: &Connection) -> LedgerResult<bool> {
+    db.query_row("PRAGMA auto_vacuum", [], |row| row.get::<_, i64>(0))
+        .map(|mode| mode == AUTO_VACUUM_INCREMENTAL)
+        .map_err(as_error)
 }
 
 pub(crate) fn lookup_row(

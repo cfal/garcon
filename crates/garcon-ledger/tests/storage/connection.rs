@@ -80,13 +80,20 @@ fn schemas_pragmas_and_lazy_migrations_match_bun_in_both_directions() {
         )))
         .unwrap();
     fixture.close().unwrap();
+    let untouched = std::fs::read(fixture_dir.join(LEGACY_LEDGER_FILENAME)).unwrap();
     let from_bun = native(&root_path, "bun-created");
     assert_eq!(from_bun.format, LedgerFormat::Legacy);
-    assert_eq!(snapshot(&from_bun), ts);
+    let mut read_in_place = ts.clone();
+    read_in_place["journal"] = json!("delete");
+    assert_eq!(snapshot(&from_bun), read_in_place);
     assert!(matches!(
         close_connection(from_bun),
         garcon_ledger::connection_entry::ConnectionCloseAttempt::Closed { .. }
     ));
+    assert_eq!(
+        std::fs::read(fixture_dir.join(LEGACY_LEDGER_FILENAME)).unwrap(),
+        untouched
+    );
 
     let legacy_dir = ensure_ledger_chat_directory(&root_path, "legacy-created").unwrap();
     let legacy = Connection::open(Path::new(&legacy_dir).join(LEGACY_LEDGER_FILENAME)).unwrap();
@@ -104,9 +111,8 @@ fn schemas_pragmas_and_lazy_migrations_match_bun_in_both_directions() {
     legacy.close().unwrap();
     assert_eq!(snapshot(&native(&root_path, "legacy-created")), ts);
 
-    let from_legacy = native(&root_path, "legacy-created");
-    from_legacy
-        .db
+    let downgrade = Connection::open(Path::new(&legacy_dir).join(LEGACY_LEDGER_FILENAME)).unwrap();
+    downgrade
         .execute_batch(
             "
         DROP INDEX transcript_session_rows;
@@ -114,7 +120,7 @@ fn schemas_pragmas_and_lazy_migrations_match_bun_in_both_directions() {
     ",
         )
         .unwrap();
-    from_legacy.db.close().unwrap();
+    downgrade.close().unwrap();
     assert_eq!(snapshot(&native(&root_path, "legacy-created")), ts);
 
     let from_rust = native(&root_path, "rust-created");

@@ -5,7 +5,7 @@ use garcon_base::errors::DiagnosticError;
 use crate::{
     blocking_store::OpenFailure,
     connection_entry::ConnectionEntry,
-    errors::{LedgerCodecError, LedgerError},
+    errors::{LedgerCodecError, LedgerError, UndecodableLedgerRowError},
     sqlite_operations::{
         LedgerResult, SqliteError, TransactionFailure, as_error, get_transaction_rollback_failure,
         is_query_failure,
@@ -220,6 +220,12 @@ impl LedgerFailureFences {
         self.read_failures.clear();
         self.write_failures.clear();
     }
+}
+
+pub(crate) fn compromises_storage(error: &(dyn Error + 'static)) -> bool {
+    is_sqlite_corruption_failure(error)
+        || get_transaction_rollback_failure(error).is_some()
+        || error.is::<UndecodableLedgerRowError>()
 }
 
 fn is_read_unsafe_failure(error: &(dyn Error + 'static)) -> bool {
