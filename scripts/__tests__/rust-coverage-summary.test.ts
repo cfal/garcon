@@ -17,7 +17,7 @@ test('groups covered files by workspace crate and ignores files outside crates',
     file('/work/crates/garcon/crates/garcon-link/src/rpc_lane.rs', [50, 50], [5, 5], [60, 60]),
     file('/work/crates/garcon/crates/garcon-tls/src/lib.rs', [4, 2], [1, 1], [8, 4]),
     file('/work/crates/other/crates/foreign/src/lib.rs', [7, 7], [1, 1], [7, 7]),
-    file('/home/runner/.cargo/registry/src/index/crates/serde/src/lib.rs', [999, 1], [9, 1], [999, 1]),
+    file('/home/user/.cargo/registry/src/index/crates/serde/src/lib.rs', [999, 1], [9, 1], [999, 1]),
   ]), '/work/crates/garcon/');
   expect(crates.map(entry => [entry.crate, entry.files, entry.lines, entry.functions, entry.regions])).toEqual([
     ['garcon-base', 1, { count: 10, covered: 0 }, { count: 2, covered: 0 }, { count: 20, covered: 0 }],
