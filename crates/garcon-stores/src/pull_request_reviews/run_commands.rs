@@ -1,5 +1,3 @@
-use std::error::Error;
-
 use garcon_contract::{
     gh::PullRequestSummary,
     pull_request_reviews::{
@@ -16,8 +14,9 @@ use super::{
     selection::{AutoReviewDecision, ReviewEligibilityInput, decide_queued_auto_review},
     store::{PullRequestReviewStore, RunPayload, StoredRun},
 };
+use crate::error::StoreResult;
 
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
+type Result<T> = StoreResult<T>;
 const DAY_MS: i64 = 24 * 60 * 60_000;
 
 pub struct RunSettlement {

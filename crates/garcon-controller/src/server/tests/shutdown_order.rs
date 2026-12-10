@@ -159,7 +159,9 @@ fn check_lease_on_drop(
                     .and_then(Result::err),
             };
             [
-                ticket_error.and_then(code),
+                ticket_error
+                    .map(Box::<dyn std::error::Error>::from)
+                    .and_then(code),
                 reviews.check_database().err().and_then(code),
             ]
         });

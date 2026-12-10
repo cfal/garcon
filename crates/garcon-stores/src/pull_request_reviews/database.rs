@@ -1,7 +1,7 @@
-use std::{collections::HashMap, error::Error, path::Path, sync::Arc};
+use std::{collections::HashMap, path::Path, sync::Arc};
 
 use garcon_base::{
-    domain_error::{DomainError, DomainErrorKind, as_domain_error},
+    domain_error::{DomainError, DomainErrorKind},
     errors::abort_error,
 };
 use garcon_contract::error_codes::ErrorCode;
@@ -12,8 +12,9 @@ use tokio_util::sync::CancellationToken;
 use crate::private_sqlite::worker::{Class, Permit, Refused, Worker};
 
 use super::{errors::review_storage_unavailable, store::PullRequestReviewStore};
+use crate::error::{StoreError, StoreResult};
 
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
+type Result<T> = StoreResult<T>;
 
 const LARGE_KIB: u32 = 32 * 1024;
 const KIB: usize = 1024;
@@ -204,7 +205,7 @@ impl ReviewDb {
             Some(units) => Some(tokio::select! {
                 biased;
                 () = self.worker.sealed().cancelled() => return Err(review_storage_unavailable().into()),
-                () = cancel.cancelled() => return Err(abort_error()),
+                () = cancel.cancelled() => return Err(abort_error().into()),
                 result = self.large.clone().acquire_many_owned(units) => result.map_err(|_| review_storage_unavailable())?,
             }),
             None => None,
@@ -334,9 +335,9 @@ impl ReviewPermit {
     }
 }
 
-fn refusal(error: Refused) -> Box<dyn Error> {
+fn refusal(error: Refused) -> StoreError {
     match error {
-        Refused::Cancelled => abort_error(),
+        Refused::Cancelled => abort_error().into(),
         Refused::Closed => review_storage_unavailable().into(),
     }
 }
@@ -347,29 +348,30 @@ enum ReplyError {
 }
 
 impl ReplyError {
-    fn capture(error: Box<dyn Error>) -> Self {
-        match as_domain_error(error.as_ref()) {
-            Some(error) => Self::Domain(
-                error.code,
-                error.message.clone(),
-                error.status,
-                error.retryable,
-                error.kind.clone(),
+    fn capture(error: StoreError) -> Self {
+        match error.domain_error() {
+            Some(domain) => Self::Domain(
+                domain.code,
+                domain.message.clone(),
+                domain.status,
+                domain.retryable,
+                domain.kind.clone(),
             ),
             None => Self::Other(error.to_string()),
         }
     }
 
-    fn into_error(self) -> Box<dyn Error> {
+    fn into_error(self) -> StoreError {
         match self {
-            Self::Domain(code, message, status, retryable, kind) => Box::new(DomainError {
+            Self::Domain(code, message, status, retryable, kind) => DomainError {
                 code,
                 message,
                 status,
                 retryable,
                 kind,
                 cause: None,
-            }),
+            }
+            .into(),
             Self::Other(message) => message.into(),
         }
     }

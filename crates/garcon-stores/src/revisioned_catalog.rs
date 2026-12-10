@@ -13,11 +13,12 @@ use garcon_base::{
 use serde::Serialize;
 use tokio::sync::Mutex;
 
+use crate::error::{StoreError, StoreResult};
+
 pub(crate) const MAX_REVISION: u64 = (1 << 53) - 1;
 
-type BoxError = Box<dyn Error>;
-type Result<T> = std::result::Result<T, BoxError>;
-type CatalogByteLimit = (usize, fn() -> BoxError);
+type Result<T> = StoreResult<T>;
+type CatalogByteLimit = (usize, fn() -> StoreError);
 
 pub(crate) fn serialize_pretty_json_bytes(
     value: &(impl Serialize + ?Sized),
@@ -27,7 +28,7 @@ pub(crate) fn serialize_pretty_json_bytes(
     Ok(payload)
 }
 
-pub(crate) fn map_catalog_write_error<P: CatalogPolicy>(failure: AtomicWriteFailure) -> BoxError {
+pub(crate) fn map_catalog_write_error<P: CatalogPolicy>(failure: AtomicWriteFailure) -> StoreError {
     if failure.renamed {
         P::committed_unknown_error(match failure.cause.downcast::<WriteFileError>() {
             Ok(error) => match *error {
@@ -37,7 +38,7 @@ pub(crate) fn map_catalog_write_error<P: CatalogPolicy>(failure: AtomicWriteFail
             Err(cause) => cause,
         })
     } else {
-        failure.cause
+        failure.cause.into()
     }
 }
 
@@ -70,10 +71,10 @@ pub(crate) trait CatalogPolicy: 'static {
     fn byte_limit() -> Option<CatalogByteLimit> {
         None
     }
-    fn unknown_durability_error() -> BoxError;
-    fn revision_conflict_error(current: &Self::State) -> BoxError;
-    fn revision_exhausted_error() -> BoxError;
-    fn committed_unknown_error(cause: BoxError) -> BoxError;
+    fn unknown_durability_error() -> StoreError;
+    fn revision_conflict_error(current: &Self::State) -> StoreError;
+    fn revision_exhausted_error() -> StoreError;
+    fn committed_unknown_error(cause: Box<dyn Error>) -> StoreError;
 }
 
 pub(crate) struct CatalogCommit<S, T> {

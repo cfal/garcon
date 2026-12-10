@@ -245,9 +245,10 @@ fn rejects_oversized_compositions_made_entirely_of_manual_only_preambles() {
             .collect(),
     };
     assert!(default_ordered_preamble_ids(&catalog, &for_chat("claude", &[])).is_empty());
-    let error =
+    let error: Box<dyn std::error::Error> =
         resolve_new_chat_preamble_selection(&catalog, &for_chat("claude", &[]), CHAT, Some(&ids))
-            .unwrap_err();
+            .unwrap_err()
+            .into();
     assert_eq!(
         as_domain_error(error.as_ref()).unwrap().code,
         ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID,
@@ -268,13 +269,14 @@ fn rejects_an_unsafe_explicit_creation_composition_before_persistence() {
             preamble(B, "Head", "Synthetic content\n\n", Value::Null),
         ],
     };
-    let error = resolve_new_chat_preamble_selection(
+    let error: Box<dyn std::error::Error> = resolve_new_chat_preamble_selection(
         &catalog,
         &for_chat("claude", &[]),
         CHAT,
         Some(&[A.into(), B.into()]),
     )
-    .unwrap_err();
+    .unwrap_err()
+    .into();
     let domain = as_domain_error(error.as_ref()).unwrap();
     assert_eq!(
         domain.code,
@@ -329,7 +331,9 @@ fn rejects_a_reordered_pair_that_reconstructs_the_reserved_separator() {
     ];
     assert_preamble_selection_composition(CHAT, &entries).unwrap();
     let [a, b] = entries;
-    let error = assert_preamble_selection_composition(CHAT, &[b, a]).unwrap_err();
+    let error: Box<dyn std::error::Error> = assert_preamble_selection_composition(CHAT, &[b, a])
+        .unwrap_err()
+        .into();
     assert_eq!(
         as_domain_error(error.as_ref()).unwrap().code,
         ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID
@@ -406,7 +410,8 @@ fn argument<T: DeserializeOwned>(args: &[Value], index: usize) -> Result<T, Case
         .map_err(|error| CaseError::undeliverable(error.to_string()))
 }
 
-fn case_error(error: Box<dyn std::error::Error>) -> CaseError {
+fn case_error(error: impl Into<Box<dyn std::error::Error>>) -> CaseError {
+    let error: Box<dyn std::error::Error> = error.into();
     if let Some(domain) = as_domain_error(error.as_ref()) {
         return CaseError::new(domain.kind.name(), &domain.message)
             .with_property("code", domain.code.as_str())
@@ -445,7 +450,10 @@ fn selection_budget_counts_framing_expanded_tokens_and_utf16_units() {
     eligible[1].definition.content = format!("{{{{chat_id}}}}{}", "x".repeat(budget - 30_000));
     assert_preamble_selection_composition(chat_id, &eligible).unwrap();
     eligible[1].definition.content.push('x');
-    let error = assert_preamble_selection_composition(chat_id, &eligible).unwrap_err();
+    let error: Box<dyn std::error::Error> =
+        assert_preamble_selection_composition(chat_id, &eligible)
+            .unwrap_err()
+            .into();
     assert_eq!(
         as_domain_error(error.as_ref()).unwrap().code,
         ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID,

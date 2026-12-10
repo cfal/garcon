@@ -238,7 +238,7 @@ fn preserves_i_argument_and_path_backslashes_across_both_phases() {
 }
 
 fn assert_domain(error: SnippetTemplateError, code: SnippetErrorCode) {
-    let error = template_error(error);
+    let error: Box<dyn std::error::Error> = template_error(error).into();
     let error = error.downcast_ref::<SnippetDomainError>().unwrap();
     assert_eq!((error.code, error.status), (code, 422));
 }

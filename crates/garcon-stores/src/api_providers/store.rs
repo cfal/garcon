@@ -34,6 +34,7 @@ use super::reference_writes::ApiProviderReferenceWrites;
 use super::{Listener, Result, js_truthy, publish, revision};
 
 const WRITE_LOCK: &str = "profiles";
+use crate::error::StoreError;
 use crate::revisioned_catalog::MAX_REVISION;
 
 #[derive(Clone)]
@@ -201,7 +202,7 @@ impl ApiProviderStore {
         tokio::fs::create_dir_all(config_dir).await?;
         let snapshot = JsonFileStore::default()
             .read_json_state_file(&path, Snapshot::default, |raw| {
-                normalize_snapshot(&raw, &*clock)
+                Ok(normalize_snapshot(&raw, &*clock)?)
             })
             .await?;
         let store = Rc::new(Self {
@@ -443,7 +444,7 @@ impl ApiProviderStore {
                 self.unavailable.set(true);
             }
             publish(&self.listeners)?;
-            return Err(error.cause);
+            return Err(error.cause.into());
         }
         self.snapshot.replace(snapshot);
         publish(&self.listeners)
@@ -798,7 +799,7 @@ fn create_api_provider_id(label: &str) -> Result<String> {
     })
 }
 
-fn type_error(message: &str) -> super::BoxError {
+fn type_error(message: &str) -> StoreError {
     NamedError {
         name: "TypeError".into(),
         message: message.into(),

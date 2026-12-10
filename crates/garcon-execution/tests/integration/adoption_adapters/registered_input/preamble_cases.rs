@@ -46,7 +46,7 @@ impl InputPreambleSelection for Catalog {
         chat: &str,
         eligible: &[Preamble],
     ) -> ExecutionOperationResult<()> {
-        assert_preamble_selection_composition(chat, eligible)
+        Ok(assert_preamble_selection_composition(chat, eligible)?)
     }
 }
 

@@ -149,7 +149,7 @@ mod tests {
     #[tokio::test]
     async fn keeps_the_model_selection_error_diagnostic_after_erasure() {
         let (_root, resolver) = fixture().await;
-        let error = resolver
+        let error: Box<dyn std::error::Error> = resolver
             .resolve_selection(ModelSelectionInput {
                 executor_id: None,
                 agent_id: None,
@@ -157,7 +157,8 @@ mod tests {
                 api_provider_id: Some("acme"),
                 model_endpoint_id: Some("acme_openai"),
             })
-            .unwrap_err();
+            .unwrap_err()
+            .into();
         let ErrorInput::Diagnostic(diagnostic) =
             crate::types::execution_error_input(error.as_ref())
         else {

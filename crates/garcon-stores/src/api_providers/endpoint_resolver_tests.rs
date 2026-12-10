@@ -1,6 +1,6 @@
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 
-use garcon_base::errors::error_metadata;
+use garcon_base::{domain_error::as_domain_error, errors::error_metadata};
 use garcon_cases::{CaseError, markers, replay};
 use garcon_js::SystemClock;
 use serde_json::{Value, json};
@@ -86,7 +86,7 @@ fn selection_input<'a>(
 }
 
 fn domain_code(error: Result<impl Sized>) -> ErrorCode {
-    let error = error.err().unwrap();
+    let error: Box<dyn std::error::Error> = error.err().unwrap().into();
     as_domain_error(error.as_ref()).unwrap().code
 }
 
@@ -183,7 +183,7 @@ async fn blank_keys_stay_reference_only_and_protocol_errors_keep_their_class() {
         assert_eq!(endpoint["headers"], json!({}));
     }
     for agent in ["claude", "direct-anthropic-compatible"] {
-        let error = resolver
+        let error: Box<dyn std::error::Error> = resolver
             .resolve_selection(selection_input(
                 agent,
                 None,
@@ -192,7 +192,8 @@ async fn blank_keys_stay_reference_only_and_protocol_errors_keep_their_class() {
                 "acme_openai",
             ))
             .err()
-            .unwrap();
+            .unwrap()
+            .into();
         let typed = error.downcast_ref::<ModelSelectionError>().unwrap();
         assert_eq!(typed.code, ModelSelectionErrorCode::EndpointNotExposed);
         assert_eq!(typed.diagnostic_metadata().name, "ModelSelectionError");
@@ -304,7 +305,8 @@ async fn reference_resolution_rechecks_assignment_revision_and_historical_classi
         .await;
 }
 
-fn case_error(error: Box<dyn std::error::Error>) -> CaseError {
+fn case_error(error: impl Into<Box<dyn std::error::Error>>) -> CaseError {
+    let error: Box<dyn std::error::Error> = error.into();
     if let Some(error) = error.downcast_ref::<ModelSelectionError>() {
         let metadata = error.diagnostic_metadata();
         return CaseError::new(metadata.name, &error.message)

@@ -1,6 +1,8 @@
-use std::{cell::RefCell, future::poll_fn, pin::Pin, rc::Rc, task::Poll, time::Duration};
+use std::{
+    cell::RefCell, error::Error, future::poll_fn, pin::Pin, rc::Rc, task::Poll, time::Duration,
+};
 
-use garcon_base::errors::is_abort_error;
+use garcon_base::{domain_error::as_domain_error, errors::is_abort_error};
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 
 use super::*;
@@ -55,7 +57,8 @@ async fn only_the_open_given_fault_options_is_refused() {
         .await;
 }
 
-fn assert_unavailable(error: Box<dyn Error>) {
+fn assert_unavailable(error: impl Into<Box<dyn Error>>) {
+    let error: Box<dyn Error> = error.into();
     let error = as_domain_error(error.as_ref()).unwrap();
     assert_eq!(
         error.code,
@@ -146,7 +149,7 @@ async fn bytes_are_held_until_publication_even_when_the_reply_is_abandoned() {
                 .write(move |store| {
                     store.insert_repository(&repository("repo"), &pending_scan(), &[])?;
                     entered.send(()).unwrap();
-                    held.recv_timeout(BOUND)?;
+                    held.recv_timeout(BOUND).map_err(Box::<dyn Error>::from)?;
                     store.revision()
                 })
                 .unwrap();
@@ -194,14 +197,13 @@ async fn request_cancellation_and_worker_loss_wake_parked_byte_waiters() {
             let mut cancelled = Box::pin(db.reserve_public(NormalPayload::Snapshot, &signal));
             assert_pending(cancelled.as_mut()).await;
             signal.cancel();
-            assert!(is_abort_error(
-                timeout(BOUND, cancelled)
-                    .await
-                    .unwrap()
-                    .err()
-                    .unwrap()
-                    .as_ref()
-            ));
+            let cancelled: Box<dyn Error> = timeout(BOUND, cancelled)
+                .await
+                .unwrap()
+                .err()
+                .unwrap()
+                .into();
+            assert!(is_abort_error(cancelled.as_ref()));
 
             let mut sealed = Box::pin(db.reserve_settlement(NormalPayload::Snapshot));
             assert_pending(sealed.as_mut()).await;

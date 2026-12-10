@@ -71,12 +71,12 @@ async fn mutate(store: &Rc<CanvasStore>, request: HttpRequest, operation: Mutati
 
 async fn create(store: &Rc<CanvasStore>, body: &Value) -> Result<ChatCanvas> {
     let id = id(body).ok_or_else(|| invalid("Canvas ID is required"))?;
-    store.create(id.into(), content(body)?).await
+    Ok(store.create(id.into(), content(body)?).await?)
 }
 
 async fn update(store: &Rc<CanvasStore>, body: &Value) -> Result<ChatCanvas> {
     let (id, revision) = id_and_revision(body)?;
-    store.update(id.into(), revision, content(body)?).await
+    Ok(store.update(id.into(), revision, content(body)?).await?)
 }
 
 async fn remove(store: &Rc<CanvasStore>, body: &Value) -> Result<DeleteCanvasResponse> {
@@ -106,8 +106,11 @@ fn invalid(message: &'static str) -> CanvasError {
     CanvasError::new("CANVAS_INVALID", message, 400)
 }
 
-fn respond<T: Serialize>(result: Result<T>, status: StatusCode) -> RouteResult {
-    match result {
+fn respond<T: Serialize>(
+    result: std::result::Result<T, impl Into<Box<dyn Error>>>,
+    status: StatusCode,
+) -> RouteResult {
+    match result.map_err(Into::<Box<dyn Error>>::into) {
         Ok(value) => {
             let mut response = json_response(status, &value)?;
             response

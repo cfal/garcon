@@ -130,10 +130,11 @@ async fn quarantine(root: &Path, bytes: &[u8]) -> std::path::PathBuf {
         file.write_all(bytes).await.unwrap();
         file.flush().await.unwrap();
     }
-    let failure = open(root)
+    let failure: Box<dyn std::error::Error> = open(root)
         .await
         .err()
-        .expect("corrupt provider state must fail");
+        .expect("corrupt provider state must fail")
+        .into();
     let Some(ReadJsonStateError::Corrupt(error)) = failure.downcast_ref::<ReadJsonStateError>()
     else {
         panic!("expected quarantine error, got {failure}");
@@ -189,10 +190,11 @@ async fn preserves_every_profile_and_key_when_a_v_endpoint_id_is_invalid() {
                 0o600
             );
         }
-        let error = open(config.path())
+        let error: Box<dyn std::error::Error> = open(config.path())
             .await
             .err()
-            .expect("quarantine must keep restart fenced");
+            .expect("quarantine must keep restart fenced")
+            .into();
         assert!(matches!(
             error.downcast_ref::<ReadJsonStateError>(),
             Some(ReadJsonStateError::Corrupt(_))

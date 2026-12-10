@@ -59,7 +59,7 @@ impl ModelCatalog for AgentCatalogRoutes {
         &self,
         executor_id: &str,
     ) -> ExecutionOperationResult<Vec<ApiProviderCatalogEntry>> {
-        self.providers.get_catalog(executor_id)
+        Ok(self.providers.get_catalog(executor_id)?)
     }
 }
 

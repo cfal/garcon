@@ -76,7 +76,7 @@ impl CatalogEndpointResolver for ApiProviderEndpointResolver {
         &self,
         input: ModelImageSupport<'_>,
     ) -> ExecutionOperationResult<bool> {
-        ApiProviderEndpointResolver::model_supports_images(
+        Ok(ApiProviderEndpointResolver::model_supports_images(
             self,
             ModelSelectionInput {
                 executor_id: input.executor_id,
@@ -85,7 +85,7 @@ impl CatalogEndpointResolver for ApiProviderEndpointResolver {
                 api_provider_id: input.api_provider_id,
                 model_endpoint_id: input.model_endpoint_id,
             },
-        )
+        )?)
     }
 
     fn get_model_options(
@@ -93,7 +93,11 @@ impl CatalogEndpointResolver for ApiProviderEndpointResolver {
         agent_id: &str,
         executor_id: &str,
     ) -> ExecutionOperationResult<Vec<AgentModelOption>> {
-        ApiProviderEndpointResolver::get_model_options(self, agent_id, Some(executor_id))
+        Ok(ApiProviderEndpointResolver::get_model_options(
+            self,
+            agent_id,
+            Some(executor_id),
+        )?)
     }
 }
 

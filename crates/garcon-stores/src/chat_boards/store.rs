@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::fs;
 
+use crate::error::StoreError;
 use crate::revisioned_catalog::{
     CatalogPolicy, RevisionedCatalog, reordered_by_id, serialize_pretty_json_bytes,
 };
@@ -59,10 +60,10 @@ fn parse_file(value: &Value) -> Result<ChatBoardCatalog> {
 
 #[derive(Debug, thiserror::Error)]
 #[error("Failed to load {path}: {cause}")]
-struct LoadChatBoardsError {
-    path: String,
+pub struct LoadChatBoardsError {
+    pub(crate) path: String,
     #[source]
-    cause: Box<dyn Error>,
+    pub(crate) cause: Box<dyn Error>,
 }
 
 fn parse_text(raw: &str) -> Result<ChatBoardCatalog> {
@@ -92,13 +93,13 @@ impl CatalogPolicy for ChatBoardPolicy {
         })?)
     }
 
-    fn byte_limit() -> Option<(usize, fn() -> Box<dyn Error>)> {
+    fn byte_limit() -> Option<(usize, fn() -> StoreError)> {
         Some((CHAT_BOARDS_FILE_MAX_BYTES, || {
             validation_error("The chat board catalog would exceed the maximum file size").into()
         }))
     }
 
-    fn unknown_durability_error() -> Box<dyn Error> {
+    fn unknown_durability_error() -> StoreError {
         ChatBoardDomainError::new(
             CODE.catalog_save_unknown,
             "The chat board catalog has an unconfirmed save; restart the server before further changes.",
@@ -108,7 +109,7 @@ impl CatalogPolicy for ChatBoardPolicy {
         .into()
     }
 
-    fn revision_conflict_error(current: &Self::State) -> Box<dyn Error> {
+    fn revision_conflict_error(current: &Self::State) -> StoreError {
         let mut error = ChatBoardDomainError::new(
             CODE.revision_conflict,
             "Chat boards changed in another client; review the latest catalog",
@@ -119,7 +120,7 @@ impl CatalogPolicy for ChatBoardPolicy {
         error.into()
     }
 
-    fn revision_exhausted_error() -> Box<dyn Error> {
+    fn revision_exhausted_error() -> StoreError {
         ChatBoardDomainError::new(
             CODE.revision_exhausted,
             "Chat board revision limit reached",
@@ -129,7 +130,7 @@ impl CatalogPolicy for ChatBoardPolicy {
         .into()
     }
 
-    fn committed_unknown_error(cause: Box<dyn Error>) -> Box<dyn Error> {
+    fn committed_unknown_error(cause: Box<dyn Error>) -> StoreError {
         ChatBoardCatalogCommittedUnknownError(cause).into()
     }
 }
@@ -163,7 +164,7 @@ impl ChatBoardStore {
             Ok(bytes) => parse_text(&String::from_utf8_lossy(&bytes)).map_err(|cause| {
                 LoadChatBoardsError {
                     path: path.clone(),
-                    cause,
+                    cause: cause.into(),
                 }
             })?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => ChatBoardCatalog {

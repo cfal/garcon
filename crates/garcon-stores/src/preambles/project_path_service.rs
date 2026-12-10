@@ -23,7 +23,7 @@ pub trait ProjectInspector {
         project_path: ExecutorPath,
         executor_id: OptionalNullable<ExecutorId>,
         options: Option<ProjectInspectOptions>,
-    ) -> Result<ProjectResolution>;
+    ) -> Result<ProjectResolution, Box<dyn std::error::Error>>;
 }
 
 pub async fn resolve_project_path(

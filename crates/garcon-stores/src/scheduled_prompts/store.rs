@@ -1,7 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
-    error::Error,
     io,
     rc::Rc,
 };
@@ -36,8 +35,7 @@ use uuid::Uuid;
 
 use crate::revisioned_catalog::reordered_by_id;
 
-type BoxError = Box<dyn Error>;
-type Result<T> = std::result::Result<T, BoxError>;
+type Result<T> = StoreResult<T>;
 
 const FILE_NAME: &str = "scheduled-prompts.json";
 const FILE_VERSION: u64 = 4;
@@ -379,6 +377,7 @@ pub struct ScheduledPromptStoreOptions {
     pub retain_provider_references: Option<RetainReferences>,
 }
 
+use crate::error::{StoreError, StoreResult};
 pub use garcon_base::json_file_store::AtomicWriteFailure as ScheduledPromptWriteError;
 
 #[async_trait::async_trait(?Send)]
@@ -744,6 +743,7 @@ impl ScheduledPromptStore {
             .as_ref()
             .map(|retain| retain(next, previous))
             .transpose()
+            .map_err(StoreError::from)
     }
 
     pub fn retain_providers(
@@ -756,6 +756,7 @@ impl ScheduledPromptStore {
             .as_ref()
             .map(|retain| retain(next, previous))
             .transpose()
+            .map_err(StoreError::from)
     }
 
     async fn publish(

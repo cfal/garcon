@@ -172,11 +172,12 @@ async fn holds_provider_references_only_for_the_duration_of_the_write() {
             let lease = host
                 .retain_provider_references(std::slice::from_ref(&provider.id), &[])
                 .unwrap();
-            let refused = profiles
+            let refused: Box<dyn std::error::Error> = profiles
                 .delete_api_provider(provider.id.clone(), |_| Ok(false))
                 .await
                 .err()
-                .unwrap();
+                .unwrap()
+                .into();
             assert_eq!(
                 as_domain_error(refused.as_ref()).unwrap().code,
                 ErrorCode::API_PROVIDER_IN_USE

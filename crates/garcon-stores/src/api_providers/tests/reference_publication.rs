@@ -93,7 +93,7 @@ impl Fixture {
             .unwrap();
         let retain: RetainReferences = Rc::new({
             let store = store.clone();
-            move |next, current| store.retain_references(next, current)
+            move |next, current| Ok(store.retain_references(next, current)?)
         });
         let settings = SettingsStore::open(
             workspace.to_str().unwrap(),
@@ -182,7 +182,8 @@ impl Fixture {
     }
 }
 
-fn assert_error(error: Box<dyn std::error::Error>, code: ErrorCode) {
+fn assert_error(error: impl Into<Box<dyn std::error::Error>>, code: ErrorCode) {
+    let error: Box<dyn std::error::Error> = error.into();
     assert_eq!(
         as_domain_error(error.as_ref())
             .unwrap_or_else(|| panic!("{error}"))

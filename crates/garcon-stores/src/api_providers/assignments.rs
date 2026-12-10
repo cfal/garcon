@@ -137,7 +137,7 @@ impl ApiProviderAssignmentStore {
         let path = native::join(&[workspace, ASSIGNMENT_FILE]);
         let disk = JsonFileStore::default();
         let prior = disk
-            .read_json_state_file(&path, || None, |raw| parse_assignments(&raw).map(Some))
+            .read_json_state_file(&path, || None, |raw| Ok(parse_assignments(&raw).map(Some)?))
             .await?;
         let state = if let Some(prior) = prior {
             prior
@@ -152,7 +152,7 @@ impl ApiProviderAssignmentStore {
         };
         disk.write_json(&path, &state)
             .await
-            .map_err(|error| error.cause)
+            .map_err(|error| error.cause.into())
     }
 
     pub async fn open(workspace: &str) -> Result<Rc<Self>> {
@@ -165,7 +165,7 @@ impl ApiProviderAssignmentStore {
     ) -> Result<Rc<Self>> {
         let path = native::join(&[workspace, ASSIGNMENT_FILE]);
         let state = JsonFileStore::default()
-            .read_json_state_file(&path, || None, |raw| parse_assignments(&raw).map(Some))
+            .read_json_state_file(&path, || None, |raw| Ok(parse_assignments(&raw).map(Some)?))
             .await?
             .ok_or("Provider assignments are missing. Restore api-provider-assignments.json.")?;
         Ok(Rc::new(Self {
@@ -363,7 +363,7 @@ impl ApiProviderAssignmentStore {
                 self.state.replace(None);
                 publish(&self.listeners)?;
             }
-            return Err(error.cause);
+            return Err(error.cause.into());
         }
         self.state.replace(Some(candidate));
         publish(&self.listeners)

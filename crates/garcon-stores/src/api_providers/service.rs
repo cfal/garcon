@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use garcon_base::domain_error::{DomainError, as_domain_error};
+use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     agents::AgentModelOption,
     api_provider_templates::api_provider_template,
@@ -25,6 +25,7 @@ use super::store::{
     models, normalize_base_url, protocol, required_string, unsupported_template,
 };
 use super::{Result, js_truthy, renamed_write, revision};
+use crate::error::StoreError;
 
 pub enum PreparedDiscovery {
     Request(ApiProviderDiscoveryRequest),
@@ -50,7 +51,7 @@ impl ApiProviderService {
     pub fn get_catalog(&self, executor: &str) -> Result<Vec<ApiProviderCatalogEntry>> {
         match self.access.list(executor) {
             Ok(profiles) => Ok(profiles.iter().map(StoredApiProvider::redacted).collect()),
-            Err(error) if is_unavailable(error.as_ref()) => Ok(Vec::new()),
+            Err(error) if is_storage_unavailable(&error) => Ok(Vec::new()),
             Err(error) => Err(error),
         }
     }
@@ -183,7 +184,7 @@ impl ApiProviderService {
             .await;
         let (status, error) = match result {
             Ok(()) => (ApiProviderAssignmentStatus::Assigned, None),
-            Err(error) if renamed_write(error.as_ref()) || is_unavailable(error.as_ref()) => (
+            Err(error) if is_uncertain(&error) => (
                 ApiProviderAssignmentStatus::Unknown, Some("Profile saved, but executor access could not be confirmed. Reload after checking controller configuration.".into()),
             ),
             Err(_) => (ApiProviderAssignmentStatus::NotAssigned, Some("Profile saved, but executor access was not saved. Reload the profile or retry Save.".into())),
@@ -331,8 +332,16 @@ fn needs_key(action: &str) -> PreparedDiscovery {
     })
 }
 
-fn is_unavailable(error: &(dyn std::error::Error + 'static)) -> bool {
-    as_domain_error(error)
+fn is_uncertain(error: &StoreError) -> bool {
+    match error {
+        StoreError::Erased(cause) if renamed_write(cause.as_ref()) => true,
+        error => is_storage_unavailable(error),
+    }
+}
+
+fn is_storage_unavailable(error: &StoreError) -> bool {
+    error
+        .domain_error()
         .is_some_and(|error| error.code == ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE)
 }
 

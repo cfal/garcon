@@ -357,7 +357,7 @@ async fn shutdown_drains_a_detached_post_before_closing_review_storage() {
                     )?;
                     if status == "posted" && let Some(entered) = commit_entered.take() {
                         entered.send(()).unwrap();
-                        held.recv_timeout(Duration::from_secs(5))?;
+                        held.recv_timeout(Duration::from_secs(5)).map_err(Box::<dyn std::error::Error>::from)?;
                     }
                     Ok(())
                 })),

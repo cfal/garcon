@@ -29,7 +29,7 @@ impl ProjectInspector for Inspector {
         path: String,
         executor: OptionalNullable<String>,
         options: Option<ProjectInspectOptions>,
-    ) -> Result<ProjectResolution> {
+    ) -> Result<ProjectResolution, Box<dyn std::error::Error>> {
         assert!(options.is_none());
         self.0
             .borrow_mut()
@@ -118,7 +118,7 @@ impl ProjectInspector for ExactScopeProbe {
         path: String,
         executor: OptionalNullable<String>,
         options: Option<ProjectInspectOptions>,
-    ) -> Result<ProjectResolution> {
+    ) -> Result<ProjectResolution, Box<dyn std::error::Error>> {
         assert!(options.is_none());
         let selected = executor.as_deref() == Some(REMOTE);
         self.0.borrow_mut().push((path.clone(), executor));
@@ -225,9 +225,11 @@ async fn unchanged_scope_uses_effective_executor_identity_without_inspection() {
             );
             let changed_nested =
                 definition(json!([{"projectPath":"/absent","includeNested":true}]));
-            let error = validate_definition(&changed_nested, Some(&current), inspector.clone())
-                .await
-                .unwrap_err();
+            let error: Box<dyn std::error::Error> =
+                validate_definition(&changed_nested, Some(&current), inspector.clone())
+                    .await
+                    .unwrap_err()
+                    .into();
             assert_eq!(
                 error.downcast_ref::<PreambleDomainError>().unwrap().code,
                 PreambleErrorCode::PROJECT_PATH_NOT_FOUND
@@ -297,9 +299,11 @@ async fn preserves_project_error_codes_statuses_and_text() {
                 ),
             ] {
                 let request = definition(json!([{"projectPath":path,"includeNested":false}]));
-                let error = validate_definition(&request, None, inspector.clone())
-                    .await
-                    .unwrap_err();
+                let error: Box<dyn std::error::Error> =
+                    validate_definition(&request, None, inspector.clone())
+                        .await
+                        .unwrap_err()
+                        .into();
                 let error = error.downcast_ref::<PreambleDomainError>().unwrap();
                 assert_eq!(
                     (error.code, error.status, error.message.as_str()),

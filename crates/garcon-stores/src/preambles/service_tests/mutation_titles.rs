@@ -37,11 +37,12 @@ async fn preamble_update_validates_the_clock_before_revision_and_name() {
             f.events.borrow_mut().clear();
             f.clock.set(i64::MIN);
             for revision in [before.revision - 1, before.revision] {
-                let error = f
+                let error: Box<dyn std::error::Error> = f
                     .service
                     .update(revision, &id, &conflict)
                     .await
-                    .unwrap_err();
+                    .unwrap_err()
+                    .into();
                 assert!(error.is::<garcon_js::clock::InvalidTimeValue>(), "{error}");
             }
             f.clock.set(0);
@@ -165,7 +166,7 @@ impl Fixture {
     }
 
     fn error(result: Result<PreamblesSnapshot>, code: PreambleErrorCode, status: u16) {
-        let error = result.unwrap_err();
+        let error: Box<dyn std::error::Error> = result.unwrap_err().into();
         let domain = error
             .downcast_ref::<PreambleDomainError>()
             .unwrap_or_else(|| panic!("{error}"));
@@ -193,7 +194,7 @@ impl ProjectInspector for ProjectProbe {
         path: String,
         executor: OptionalNullable<String>,
         _: Option<ProjectInspectOptions>,
-    ) -> Result<ProjectResolution> {
+    ) -> Result<ProjectResolution, Box<dyn std::error::Error>> {
         self.calls
             .borrow_mut()
             .push((path.clone(), executor.as_option().cloned()));

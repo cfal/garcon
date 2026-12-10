@@ -32,7 +32,7 @@ impl ProviderConfiguration {
     }
 
     pub(crate) fn bind_executor_retention(&self, retain: RetainReferences) -> ExecutorResult<()> {
-        self.access.assignments.bind_executor_retention(retain)
+        Ok(self.access.assignments.bind_executor_retention(retain)?)
     }
 
     pub(crate) async fn open(
@@ -66,7 +66,7 @@ impl ProviderConfiguration {
         let profiles = self.access.store.clone();
         SettingsStoreOptions {
             retain_provider_references: Some(Rc::new(move |next, current| {
-                profiles.retain_references(next, current)
+                Ok(profiles.retain_references(next, current)?)
             })),
             ..Default::default()
         }

@@ -71,7 +71,8 @@ async fn seed_and_ordered_deltas_keep_shared_references_until_their_last_reposit
             let reply = slot
                 .write_references(move |store, delta| {
                     entered.send(()).unwrap();
-                    held.recv_timeout(std::time::Duration::from_secs(10))?;
+                    held.recv_timeout(std::time::Duration::from_secs(10))
+                        .map_err(Box::<dyn std::error::Error>::from)?;
                     let mut repo = store.require_repository("first")?;
                     let PullRequestReviewNewChatTarget::NewChat(target) = &mut repo.input.target;
                     target.api_provider_id = Some("new".into());

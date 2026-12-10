@@ -328,8 +328,13 @@ impl DirectInputPreparation for ContinuationPreparation {
             compensate_continuation(
                 &self.chat,
                 self.ownership.delete(&self.chat),
-                async || self.settings.remove_from_all_order_lists(&self.chat).await,
-                async || self.settings.remove_session_name(&self.chat).await,
+                async || {
+                    Ok(self
+                        .settings
+                        .remove_from_all_order_lists(&self.chat)
+                        .await?)
+                },
+                async || Ok(self.settings.remove_session_name(&self.chat).await?),
             )
             .await;
         }

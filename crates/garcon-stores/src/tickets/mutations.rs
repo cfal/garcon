@@ -185,7 +185,8 @@ fn change_comment(
         return Err(ticket_error(
             ErrorCode::TICKET_FORBIDDEN,
             "Only the comment author can change it.",
-        ));
+        )
+        .into());
     }
     let mut comment = decode_comment(&stored)?;
     if comment.revision != target.expected_revision {
@@ -194,13 +195,15 @@ fn change_comment(
             "Comment changed. Read it before retrying.",
             None,
             Some(comment),
-        ));
+        )
+        .into());
     }
     if body.is_some() && comment.deleted_at.is_some() {
         return Err(ticket_error(
             ErrorCode::TICKET_INVALID_TRANSITION,
             "Removed comments cannot be edited.",
-        ));
+        )
+        .into());
     }
     if body == comment.body {
         return Ok(TicketMutationCommit {
@@ -251,7 +254,8 @@ fn change_link(
         return Err(ticket_error(
             ErrorCode::TICKET_RELATIONSHIP_CYCLE,
             "A ticket cannot link to itself.",
-        ));
+        )
+        .into());
     }
     let (mut source_number, mut target_number) = (ticket.number, target.number);
     if patch.kind == TicketLinkKind::Related && source_number > target_number {
@@ -397,7 +401,8 @@ pub(super) fn mutate_ticket(
             if update.patch.status.is_some() && current.status == TicketStatus::Closed {
                 return Err(invalid_transition(
                     "Use reopen before changing a closed ticket status.",
-                ));
+                )
+                .into());
             }
             let mut candidate = current.clone();
             apply_patch(&mut candidate, update.patch);
@@ -413,7 +418,7 @@ pub(super) fn mutate_ticket(
         Mutation::Claim(target) => {
             let current = require_current(database, &target)?;
             if current.status == TicketStatus::Closed {
-                return Err(invalid_transition("A closed ticket cannot be claimed."));
+                return Err(invalid_transition("A closed ticket cannot be claimed.").into());
             }
             if assigned_to_other(&current) {
                 return Err(ticket_conflict(
@@ -421,7 +426,8 @@ pub(super) fn mutate_ticket(
                     "Ticket is assigned to another owner.",
                     Some(current),
                     None,
-                ));
+                )
+                .into());
             }
             let mut candidate = current.clone();
             candidate.assignee = Some(context.caller.owner.clone());
@@ -445,7 +451,8 @@ pub(super) fn mutate_ticket(
                     "Only the assigned owner can release this ticket.",
                     Some(current),
                     None,
-                ));
+                )
+                .into());
             }
             let candidate = Ticket {
                 assignee: None,
@@ -488,7 +495,8 @@ pub(super) fn mutate_ticket(
             if current.status == TicketStatus::Closed && current.resolution != Some(resolution) {
                 return Err(invalid_transition(
                     "Reopen the ticket before changing its resolution.",
-                ));
+                )
+                .into());
             }
             let candidate = Ticket {
                 status: TicketStatus::Closed,

@@ -115,7 +115,9 @@ async fn provider_storage_failure_omits_model_options_but_denies_selection_and_r
                         .resolve_endpoint_reference(&captured)
                         .err()
                         .unwrap(),
-                ] {
+                ]
+                .map(Box::<dyn std::error::Error>::from)
+                {
                     assert_eq!(
                         as_domain_error(error.as_ref()).unwrap().code,
                         ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE
@@ -137,9 +139,11 @@ async fn provider_storage_failure_omits_model_options_but_denies_selection_and_r
                 });
                 if profile_failure {
                     assert_eq!(
-                        as_domain_error(historical.err().unwrap().as_ref())
-                            .unwrap()
-                            .code,
+                        as_domain_error(
+                            Box::<dyn std::error::Error>::from(historical.err().unwrap()).as_ref()
+                        )
+                        .unwrap()
+                        .code,
                         ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE
                     );
                 } else {
@@ -317,7 +321,7 @@ async fn metadata_revision_assignment_and_provider_identity_are_checked_at_crede
         };
         let resolve = |executor, reference: &AgentCredentialReference| access.resolve_integration_credential(executor, reference, &[ApiProtocol::OpenAiCompatible]);
         assert_eq!(resolve("local", &reference).unwrap().value, "RustSyntheticKey");
-        let denied = resolve(REMOTE, &reference).err().unwrap();
+        let denied: Box<dyn std::error::Error> = resolve(REMOTE, &reference).err().unwrap().into();
         assert_eq!(denied.downcast_ref::<AgentCallError>().unwrap().code, AgentIntegrationErrorCode::API_PROVIDER_UNAVAILABLE);
         let mut wrong_endpoint = reference.clone();
         wrong_endpoint.endpoint_id = "other_openai".into();
@@ -335,7 +339,7 @@ async fn metadata_revision_assignment_and_provider_identity_are_checked_at_crede
 
         let updated = service.update(id.clone(), json!({"revision":1,"endpoint":{"clearApiKey":true}})).await.unwrap();
         assert_eq!(updated.entry.revision, 2);
-        let stale = resolve("local", &reference).err().unwrap();
+        let stale: Box<dyn std::error::Error> = resolve("local", &reference).err().unwrap().into();
         assert_eq!(stale.downcast_ref::<AgentCallError>().unwrap().code, AgentIntegrationErrorCode::API_PROVIDER_CONFIGURATION_CHANGED);
         let mut reference = reference;
         reference.revision = 2;
@@ -384,10 +388,11 @@ async fn assignments_fail_closed_until_executor_reference_retention_is_bound() {
                 .unwrap();
             let path = root.path().join("api-provider-assignments.json");
             let before = tokio::fs::read(&path).await.unwrap();
-            let error = assignments
+            let error: Box<dyn std::error::Error> = assignments
                 .assign("local".into(), "fixture_provider".into(), None)
                 .await
-                .unwrap_err();
+                .unwrap_err()
+                .into();
             assert_eq!(
                 as_domain_error(error.as_ref()).unwrap().code,
                 ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE,
@@ -441,7 +446,8 @@ async fn create_distinguishes_an_uncertain_assignment_from_a_definite_unassigned
                 );
                 assert!(service.get_catalog("local").unwrap().is_empty());
                 if renamed {
-                    let error = service.management().err().unwrap();
+                    let error: Box<dyn std::error::Error> =
+                        service.management().err().unwrap().into();
                     assert_eq!(
                         as_domain_error(error.as_ref()).unwrap().code,
                         ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE
@@ -599,7 +605,11 @@ async fn reference_writes_block_deletion_and_uncertain_profiles_are_not_publishe
             let release = store
                 .retain_references(std::slice::from_ref(&id), &[])
                 .unwrap();
-            let error = service.delete(id.clone(), |_| Ok(false)).await.unwrap_err();
+            let error: Box<dyn std::error::Error> = service
+                .delete(id.clone(), |_| Ok(false))
+                .await
+                .unwrap_err()
+                .into();
             assert_eq!(
                 as_domain_error(error.as_ref()).unwrap().code,
                 ErrorCode::API_PROVIDER_IN_USE

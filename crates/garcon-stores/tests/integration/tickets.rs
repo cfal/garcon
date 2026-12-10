@@ -94,7 +94,8 @@ fn write(service: &TicketService, number: u64, payload: Value) -> TicketWriteRes
         .unwrap()
 }
 
-fn code(error: Box<dyn std::error::Error>) -> ErrorCode {
+fn code(error: impl Into<Box<dyn std::error::Error>>) -> ErrorCode {
+    let error: Box<dyn std::error::Error> = error.into();
     error
         .downcast_ref::<TicketDomainError>()
         .unwrap()
@@ -121,7 +122,9 @@ async fn queued_writes_return_their_own_receipts_and_publish_in_commit_order() {
                     before_commit: Some(Box::new(move || {
                         if let Some(entered) = entered.take() {
                             entered.send(()).unwrap();
-                            released.recv_timeout(bound)?;
+                            released
+                                .recv_timeout(bound)
+                                .map_err(Box::<dyn std::error::Error>::from)?;
                         }
                         Ok(())
                     })),
@@ -1168,7 +1171,7 @@ fn does_not_alter_the_journal_or_contents_of_an_unrecognized_sqlite_database_at_
 fn replace_with_unrelated_database(
     path: &Path,
     moved: &Path,
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
+) -> garcon_stores::error::StoreResult<()> {
     fs::rename(path, moved)?;
     Connection::open(path)?.execute_batch(
         "CREATE TABLE unrelated(value TEXT); INSERT INTO unrelated VALUES ('Synthetic replacement');",

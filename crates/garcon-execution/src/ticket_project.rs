@@ -43,7 +43,8 @@ pub async fn resolve_ticket_project(
             Err(ticket_error(
                 ErrorCode::TICKET_PROJECT_UNAVAILABLE,
                 "Cannot resolve the project default. Check the context directory, or enter an explicit project.",
-            ))
+            )
+            .into())
         }
     }
 }

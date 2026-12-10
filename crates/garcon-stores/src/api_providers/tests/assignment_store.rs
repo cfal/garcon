@@ -129,7 +129,7 @@ async fn explicit_grants_include_local_inherit_all_endpoints_and_persist_indepen
             f.grant(REMOTE).await;
             assert_eq!(f.assignments.snapshot().unwrap().revision, revision);
             assert_eq!(f.credential(REMOTE).unwrap(), "RustSyntheticKey");
-            let denied = f.credential(OTHER).unwrap_err();
+            let denied: Box<dyn std::error::Error> = f.credential(OTHER).unwrap_err().into();
             let denied = denied.downcast_ref::<AgentCallError>().unwrap();
             assert_eq!(
                 denied.code,
@@ -181,7 +181,11 @@ async fn assignment_write_failure_never_reports_or_authorizes_a_grant_renamed_s(
                         .contains("synthetic provider disk failure")
                 );
                 if renamed {
-                    let error = f.assignments.allows(REMOTE, &f.profile.id).unwrap_err();
+                    let error: Box<dyn std::error::Error> = f
+                        .assignments
+                        .allows(REMOTE, &f.profile.id)
+                        .unwrap_err()
+                        .into();
                     assert_eq!(
                         as_domain_error(error.as_ref()).unwrap().code,
                         ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE
@@ -226,7 +230,8 @@ async fn batch_write_failure_does_not_publish_an_executor_set_renamed_s() {
                         .contains("synthetic provider disk failure")
                 );
                 if renamed {
-                    let error = f.assignments.snapshot().unwrap_err();
+                    let error: Box<dyn std::error::Error> =
+                        f.assignments.snapshot().unwrap_err().into();
                     assert_eq!(
                         as_domain_error(error.as_ref()).unwrap().code,
                         ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE
@@ -410,7 +415,7 @@ async fn rejects_malformed_or_unknown_executor_sets_before_modifying_the_profile
                     .await
                     .err()
                     .unwrap();
-                for error in [create, update] {
+                for error in [create, update].map(Box::<dyn std::error::Error>::from) {
                     let code = as_domain_error(error.as_ref()).unwrap().code;
                     assert!(
                         matches!(
@@ -522,7 +527,10 @@ async fn catalog_listing_does_not_suppress_executor_errors() {
             let resolver =
                 ApiProviderEndpointResolver::new(f.access.clone(), Rc::new(|_, _| vec![]));
             let id = "44444444-4444-4444-8444-444444444444";
-            let error = resolver.get_model_options("codex", Some(id)).unwrap_err();
+            let error: Box<dyn std::error::Error> = resolver
+                .get_model_options("codex", Some(id))
+                .unwrap_err()
+                .into();
             assert_eq!(
                 as_domain_error(error.as_ref()).unwrap().code,
                 ErrorCode::EXECUTOR_NOT_FOUND

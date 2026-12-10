@@ -145,10 +145,12 @@ async fn quarantines_corrupt_settings_without_overwriting_the_bot_token() {
     let bytes = r#"{"version":2,"telegram":{"botToken":"fixture-token"}}"#;
     tokio::fs::write(&path, bytes).await.unwrap();
     for _ in 0..2 {
-        let error = TelegramSettingsStore::open(config, Rc::new(SystemClock))
-            .await
-            .err()
-            .unwrap();
+        let error: Box<dyn std::error::Error> =
+            TelegramSettingsStore::open(config, Rc::new(SystemClock))
+                .await
+                .err()
+                .unwrap()
+                .into();
         let error = error.downcast_ref::<ReadJsonStateError>().unwrap();
         let ReadJsonStateError::Corrupt(error) = error else {
             panic!("{error}")

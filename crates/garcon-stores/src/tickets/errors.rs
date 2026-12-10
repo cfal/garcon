@@ -1,5 +1,3 @@
-use std::error::Error;
-
 use garcon_base::ticket_error::TicketDomainError;
 use garcon_contract::{
     error_codes::ErrorCode,
@@ -7,7 +5,9 @@ use garcon_contract::{
     tickets::{Ticket, TicketComment, TicketErrorCode},
 };
 
-pub(crate) type Result<T> = std::result::Result<T, Box<dyn Error>>;
+use crate::error::{StoreError, StoreResult};
+
+pub(crate) type Result<T> = StoreResult<T>;
 
 pub(super) enum TicketFault {
     Storage,
@@ -20,37 +20,38 @@ pub(super) enum TicketFault {
 }
 
 impl TicketFault {
-    pub(super) fn capture(error: Box<dyn Error>) -> Self {
-        match error.downcast::<TicketDomainError>() {
-            Ok(error) => Self::Domain {
+    pub(super) fn capture(error: StoreError) -> Self {
+        match error {
+            StoreError::Ticket(error) => Self::Domain {
                 code: error.code,
                 message: error.message.clone(),
                 ticket: error.current_ticket.map(Box::new),
                 comment: error.current_comment.map(Box::new),
             },
-            Err(_) => Self::Storage,
+            _ => Self::Storage,
         }
     }
 
-    pub(super) fn into_error(self) -> Box<dyn Error> {
+    pub(super) fn into_error(self) -> StoreError {
         match self {
-            Self::Storage => ticket_storage_unavailable(),
+            Self::Storage => ticket_storage_unavailable().into(),
             Self::Domain {
                 code,
                 message,
                 ticket,
                 comment,
-            } => Box::new(TicketDomainError::new(
+            } => TicketDomainError::new(
                 code,
                 message,
                 ticket.map(|value| *value),
                 comment.map(|value| *value),
-            )),
+            )
+            .into(),
         }
     }
 }
 
-pub fn ticket_error(code: ErrorCode, message: &str) -> Box<dyn Error> {
+pub fn ticket_error(code: ErrorCode, message: &str) -> TicketDomainError {
     ticket_conflict(code, message, None, None)
 }
 
@@ -59,12 +60,12 @@ pub(crate) fn ticket_conflict(
     message: &str,
     ticket: Option<Ticket>,
     comment: Option<TicketComment>,
-) -> Box<dyn Error> {
+) -> TicketDomainError {
     let code = TicketErrorCode::try_from(code).expect("registered ticket code");
-    Box::new(TicketDomainError::new(code, message, ticket, comment))
+    TicketDomainError::new(code, message, ticket, comment)
 }
 
-pub(super) fn ticket_storage_unavailable() -> Box<dyn Error> {
+pub(super) fn ticket_storage_unavailable() -> TicketDomainError {
     ticket_error(
         ErrorCode::TICKET_STORAGE_UNAVAILABLE,
         "Ticket storage is unavailable. Restart the server or restore a valid database.",
@@ -76,7 +77,8 @@ pub(super) fn next_ticket_counter(value: f64) -> Result<u64> {
         return Err(ticket_error(
             ErrorCode::TICKET_LIMIT_REACHED,
             "The ticket counter limit has been reached.",
-        ));
+        )
+        .into());
     }
     Ok(value as u64 + 1)
 }
@@ -99,9 +101,9 @@ mod tests {
                 match next_ticket_counter(number) {
                     Ok(value) => Ok(json!(value)),
                     Err(error) => {
-                        let error = error
-                            .downcast::<TicketDomainError>()
-                            .map_err(|_| CaseError::unhandled(function))?;
+                        let StoreError::Ticket(error) = error else {
+                            return Err(CaseError::unhandled(function));
+                        };
                         Ok(
                             json!({"$":"error","name":TicketDomainError::NAME,"message":error.message,
                         "properties":{"code":ErrorCode::from(error.code).as_str(),"status":error.status,"retryable":error.retryable,

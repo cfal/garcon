@@ -511,6 +511,7 @@ impl ScheduledPromptScheduler {
             .create(prompt.clone(), expected_revision)
             .await
         {
+            let error: Box<dyn std::error::Error> = error.into();
             if error
                 .downcast_ref::<ScheduledPromptWriteError>()
                 .is_some_and(|failure| failure.renamed)
@@ -532,7 +533,7 @@ impl ScheduledPromptScheduler {
             {
                 return Err(ScheduledPromptCreationOutcomeUnknownError {
                     schedule_id: prompt.id,
-                    cause: rollback_error,
+                    cause: rollback_error.into(),
                 }
                 .into());
             }

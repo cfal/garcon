@@ -158,7 +158,8 @@ impl ReviewRunner {
         let now = self.deps.clock.now_ms();
         let reply = slot.write(move |store| store.queue_review(&repository, number, now))?;
         let runner = self.clone();
-        self.deps
+        Ok(self
+            .deps
             .storage
             .settlements()
             .spawn_local(async move {
@@ -181,7 +182,7 @@ impl ReviewRunner {
                     })?
                     .await
             })
-            .await?
+            .await??)
     }
 
     pub async fn stop_run(
@@ -207,10 +208,11 @@ impl ReviewRunner {
                         review_conflict("The review could not be stopped. Try again.").into(),
                     );
                 }
-                db.reserve_settlement(NormalPayload::Snapshot)
+                Ok(db
+                    .reserve_settlement(NormalPayload::Snapshot)
                     .await?
                     .read(PullRequestReviewStore::snapshot_rows)?
-                    .await
+                    .await?)
             }
         }
     }

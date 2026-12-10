@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{error::Error, path::Path};
 
 use garcon_base::json_file_store::{WriteFileError, testing::fail_directory_sync};
 use garcon_contract::chat_canvas::parse_canvas_content;
@@ -17,7 +17,8 @@ fn content(title: &str) -> CanvasContent {
     parse_canvas_content(&json!({"title":title,"nodes":[],"connections":[]})).unwrap()
 }
 
-fn code(error: Box<dyn Error>) -> &'static str {
+fn code(error: impl Into<Box<dyn Error>>) -> &'static str {
+    let error: Box<dyn Error> = error.into();
     error.downcast_ref::<CanvasError>().unwrap().code
 }
 
@@ -185,7 +186,8 @@ fn open(root: &Path) -> Rc<CanvasStore> {
     CanvasStore::new(root.to_str().unwrap(), Rc::new(ManualClock::new(0)))
 }
 
-fn assert_directory_sync_failure(error: Box<dyn Error>) {
+fn assert_directory_sync_failure(error: impl Into<Box<dyn Error>>) {
+    let error: Box<dyn Error> = error.into();
     assert_eq!(
         error.downcast_ref::<std::io::Error>().unwrap().to_string(),
         "Injected directory sync failure"
@@ -209,7 +211,7 @@ async fn confirms_directory_durability_before_acknowledging_an_identical_s_retry
             let store = open(root.path());
             if update { store.create("board".into(), content("Work")).await.unwrap(); }
             let fault = fail_directory_sync(&directory);
-            let failure = write_canvas(&store, update).await.unwrap_err();
+            let failure: Box<dyn std::error::Error> = write_canvas(&store, update).await.unwrap_err().into();
             assert!(matches!(failure.downcast_ref::<WriteFileError>(), Some(WriteFileError::Atomic(error)) if error.renamed));
             let candidate = store.get("board").await.unwrap();
             assert_eq!(candidate.revision, if update { 2 } else { 1 });
@@ -241,7 +243,8 @@ async fn confirms_a_prior_unlink_is_durable_before_returning_an_accepted_deletio
             let reopened = open(root.path());
             assert_directory_sync_failure(reopened.remove("board".into(), 1).await.unwrap_err());
             drop(fault);
-            let failure = reopened.remove("board".into(), 1).await.unwrap_err();
+            let failure: Box<dyn std::error::Error> =
+                reopened.remove("board".into(), 1).await.unwrap_err().into();
             assert_eq!(failure.downcast_ref::<CanvasError>().unwrap().status, 404);
         })
         .await;
@@ -280,7 +283,7 @@ async fn classifies_s_without_masking_systemic_failures() {
                         "CANVAS_CORRUPT"
                     );
                 } else {
-                    let failure = listing.unwrap_err();
+                    let failure: Box<dyn Error> = listing.unwrap_err().into();
                     assert_eq!(
                         failure
                             .downcast_ref::<std::io::Error>()
@@ -475,7 +478,8 @@ async fn returns_deletion_404_before_any_canvas_directory_exists() {
             let root = tempfile::tempdir().unwrap();
             let store =
                 CanvasStore::new(root.path().to_str().unwrap(), Rc::new(ManualClock::new(0)));
-            let error = store.remove("absent".into(), 1).await.unwrap_err();
+            let error: Box<dyn std::error::Error> =
+                store.remove("absent".into(), 1).await.unwrap_err().into();
             let error = error.downcast_ref::<CanvasError>().unwrap();
             assert_eq!((error.status, error.code), (404, "CANVAS_NOT_FOUND"));
             assert!(
@@ -494,7 +498,8 @@ async fn refuses_path_traversal_and_never_overwrites_malformed_or_future_documen
             let root = tempfile::tempdir().unwrap();
             let store =
                 CanvasStore::new(root.path().to_str().unwrap(), Rc::new(ManualClock::new(0)));
-            let error = store.get("../outside").await.unwrap_err();
+            let error: Box<dyn std::error::Error> =
+                store.get("../outside").await.unwrap_err().into();
             let error = error.downcast_ref::<CanvasError>().unwrap();
             assert_eq!((error.status, error.code), (400, "CANVAS_INVALID"));
             store
