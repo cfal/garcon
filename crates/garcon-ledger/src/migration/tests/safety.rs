@@ -828,7 +828,7 @@ async fn inline_attachments_and_a_late_content_start_migrate_byte_for_byte() {
                 |row| row.get(0),
             )
             .unwrap();
-        let mut value: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        let mut value: serde_json::Value = garcon_js::json::from_str(&payload).unwrap();
         value["value"]["attachments"] = serde_json::to_value(&attachments).unwrap();
         let inline = serde_json::to_string(&value).unwrap();
         assert!(inline.matches(image).count() == 2);

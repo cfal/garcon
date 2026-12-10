@@ -613,9 +613,8 @@ impl LedgerMigration {
         };
         let urgent = {
             let mut state = self.state.borrow_mut();
-            let urgent = state.current.take().is_some_and(|current| current.urgent)
-                || state.waiters.contains_key(&item.chat_id);
-            urgent
+            state.current.take().is_some_and(|current| current.urgent)
+                || state.waiters.contains_key(&item.chat_id)
         };
         self.settle(Item { urgent, ..item }, result);
     }

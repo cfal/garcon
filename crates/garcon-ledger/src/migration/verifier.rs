@@ -155,7 +155,7 @@ fn verify_target(
         .map_err(&failed)?
         .ok_or_else(|| MigrationFailure::parity("Migrated ledger has no rows for its view"))?;
     let mut digest = RowDigest::new();
-    let mut expected_ordinal = 1;
+    let mut expected_ordinal: u64 = 1;
     let mut gap = None;
     let mut started = Instant::now();
     rows.ascending(0, u64::MAX, &mut |row: StoredLedgerRow| {
@@ -168,7 +168,7 @@ fn verify_target(
         }
         digest.add(&row, None)?;
         expected_ordinal += 1;
-        if expected_ordinal % PACE_EVERY_ROWS == 0 {
+        if expected_ordinal.is_multiple_of(PACE_EVERY_ROWS) {
             control.pace(started.elapsed());
             started = Instant::now();
         }
@@ -406,7 +406,7 @@ fn compare_lookups(
             || run_outcome_before(source, LedgerFormat::Legacy, view_id.as_str(), before),
             || run_outcome_before(target, LedgerFormat::V4, view_id.as_str(), before),
         )?;
-        if (index as u64 + 1) % PACE_EVERY_ROWS == 0 {
+        if (index as u64 + 1).is_multiple_of(PACE_EVERY_ROWS) {
             control.pace(started.elapsed());
             started = Instant::now();
         }
