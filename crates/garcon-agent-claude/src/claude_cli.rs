@@ -39,7 +39,7 @@ use garcon_js::{
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::time::Instant;
-use tokio_util::{sync::CancellationToken, task::TaskTracker};
+use tokio_util::task::TaskTracker;
 
 use crate::{
     active_turn::ClaudeActiveTurn,
@@ -52,9 +52,9 @@ use crate::{
         ClaudeTransportFailureKind, Retirement, spawn_claude_subprocess,
     },
     cli_protocol::{
-        ClaudeProviderSessionState, ClaudeResultCorrelation, ClaudeTurnInputEvent,
-        ClaudeTurnTerminalState, claude_result_failure_message,
-        convert_cli_message_to_chat_messages, is_claude_subagent_content,
+        ClaudeResultCorrelation, ClaudeTurnInputEvent, ClaudeTurnTerminalState,
+        claude_result_failure_message, convert_cli_message_to_chat_messages,
+        is_claude_subagent_content,
     },
     cli_session_state::{
         ClaudeProviderStateHandlers, flush_deferred_claude_provider_idle,
@@ -171,7 +171,7 @@ impl ClaudeCli {
                     let process = runtime
                         .upgrade()
                         .and_then(|runtime| runtime.session(&session_id))
-                        .and_then(|session| session.process.borrow().clone());
+                        .and_then(|session| session.process());
                     match process {
                         Some(process) => process.transport.write_line(frame, Default::default()),
                         None => Box::pin(async move {
@@ -204,15 +204,15 @@ impl ClaudeCli {
         session: &ClaudeRunningSession,
         operation: AgentRuntimeOperation,
     ) -> ExecutorResult<Rc<ClaudeActiveTurn>> {
-        if session.active_turn.borrow().is_some() {
+        if session.has_active_turn() {
             return Err(format!("Claude session {} already has an active turn", session.id).into());
         }
-        let mut turn = ClaudeActiveTurn::new(session.background_task_count.get(), operation);
+        let mut turn = ClaudeActiveTurn::new(session.background_task_count(), operation);
         turn.started_at_iso = Some(session.now_iso()?);
         let turn = Rc::new(turn);
-        session.unowned_provider_activity.set(false);
-        session.active_turn.replace(Some(turn.clone()));
-        session.last_activity_at.set(turn.started_at);
+        session.replace_unowned_provider_activity(false);
+        session.activate_turn(turn.clone());
+        session.touch(turn.started_at);
         Ok(turn)
     }
 
@@ -221,8 +221,7 @@ impl ClaudeCli {
             .borrow()
             .values()
             .filter_map(|session| {
-                let active = session.active_turn.borrow();
-                let turn = active.as_ref()?;
+                let turn = session.active_turn()?;
                 Some(AgentRunningSession {
                     agent_session_id: session.id.clone(),
                     status: Some("running".into()),
@@ -241,7 +240,7 @@ fn session_log_id(id: &str) -> String {
 }
 
 fn complete_session_initialization(session: &ClaudeRunningSession) {
-    if let Some(initialization) = session.initialization.take() {
+    if let Some(initialization) = session.take_initialization() {
         initialization.cancel();
     }
 }
