@@ -243,10 +243,11 @@ impl Drop for Tally {
 
 impl Gate {
     pub async fn entered(&mut self) {
-        if let Some(entered) = self.entered.take() {
+        if let Some(entered) = self.entered.as_mut() {
             entered
                 .await
                 .expect("an armed gate is spent only by its point");
+            self.entered = None;
         }
     }
 
