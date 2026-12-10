@@ -17,7 +17,6 @@ garcon-base.workspace = true
 garcon-contract.workspace = true
 garcon-interface.workspace = true
 garcon-js.workspace = true
-indexmap.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
@@ -28,5 +27,6 @@ garcon-interface = { workspace = true, features = ["test-support"] }
 garcon-agents-common = { workspace = true, features = ["test-support"] }
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
+indexmap.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -23,7 +23,12 @@ impl Runtime {
         let root = tempfile::tempdir().unwrap();
         let host = conformance_host("amp", root.path()).unwrap();
         let clock = Rc::new(ManualClock::new(0));
-        let amp = AmpCliRuntime::new(config(root.path()), host.logger, clock.clone(), TIMINGS);
+        let amp = AmpCliRuntime::new(
+            AmpProtocol::new(config(root.path())),
+            host.logger,
+            clock.clone(),
+            TIMINGS,
+        );
         Self {
             root,
             amp,
@@ -32,8 +37,8 @@ impl Runtime {
         }
     }
 
-    fn request(&self, prompt: &str) -> AmpResumeRequest {
-        AmpResumeRequest {
+    fn request(&self, prompt: &str) -> CliResumeRequest {
+        CliResumeRequest {
             start: request(self.root.path(), prompt, self.events.clone(), Rc::default()),
             agent_session_id: ID.to_owned(),
         }
@@ -59,7 +64,7 @@ impl Runtime {
             .count()
     }
 
-    fn begin(&self, request: AmpResumeRequest) -> tokio::task::JoinHandle<ExecutorResult<()>> {
+    fn begin(&self, request: CliResumeRequest) -> tokio::task::JoinHandle<ExecutorResult<()>> {
         let amp = self.amp.clone();
         tokio::task::spawn_local(async move { amp.run_turn(request).await })
     }
@@ -125,7 +130,7 @@ async fn public_lifecycle_purges_idle_sources_and_shuts_down_the_live_peer() {
                 let runtime = runtime.clone();
                 let peer = tokio::task::spawn_local(async move {
                     runtime
-                        .run_turn(AmpResumeRequest {
+                        .run_turn(CliResumeRequest {
                             agent_session_id: SIBLING_ID.into(),
                             start: peer,
                         })
@@ -137,7 +142,7 @@ async fn public_lifecycle_purges_idle_sources_and_shuts_down_the_live_peer() {
             })
             .await
             .unwrap();
-            let reuse = |chat| AmpResumeRequest {
+            let reuse = |chat| CliResumeRequest {
                 agent_session_id: id.clone(),
                 start: request(chat, "fence-next", Rc::default()),
             };

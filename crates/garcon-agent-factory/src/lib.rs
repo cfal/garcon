@@ -1,5 +1,4 @@
 pub mod config;
-mod execution;
 pub mod factory_auth;
 pub mod factory_cli;
 pub mod factory_env;
@@ -10,7 +9,6 @@ pub mod factory_text;
 pub mod factory_transcript_source;
 pub mod history_loader;
 pub mod native_activity;
-pub mod runtime_types;
 pub mod tool_use_converter;
 
 use std::rc::Rc;
@@ -19,6 +17,7 @@ use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_agents_common::{
     catalog::model_catalog::{ModelCatalog, static_model_options},
+    cli_turn::execution::CliTurnExecution,
     execution::admission::check_signal,
     execution::producer_adapter::create_agent_producer_adapter,
     lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
@@ -62,9 +61,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     config::{FactoryConfig, create_factory_config},
-    execution::FactoryExecution,
     factory_auth::is_factory_authenticated,
-    factory_cli::{FactoryCliRuntime, run_single_query},
+    factory_cli::{FactoryCliRuntime, factory_cli_runtime, run_single_query},
     factory_models::FactoryModelCatalogService,
     factory_transcript_source::{FactoryTranscriptReader, FactoryTranscriptReference},
     native_activity::create_factory_native_activity_probe,
@@ -91,13 +89,13 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
             config.clone(),
             clock.clone(),
         ));
-        let runtime = Rc::new(FactoryCliRuntime::new(
+        let runtime = factory_cli_runtime(
             config.clone(),
             scoped_logger.clone(),
             models.clone(),
             clock,
             Default::default(),
-        ));
+        );
         let sessions = Rc::new(PathNativeSessionCodec::new(ID));
         let settings = Rc::new(VersionedSettings::new(
             AgentSettingsEnvelope {
@@ -108,10 +106,7 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
             Vec::new(),
             None,
         ));
-        let execution = Rc::new(FactoryExecution {
-            runtime: runtime.clone(),
-            native_sessions: sessions.clone(),
-        });
+        let execution = Rc::new(CliTurnExecution::new(runtime.clone(), sessions.clone()));
         let producer = create_agent_producer_adapter(
             execution,
             host.logger.clone(),
@@ -285,7 +280,7 @@ impl AgentSingleQuery for FactorySingleQuery {
 struct FactoryNativeEvidence {
     sessions: Rc<PathNativeSessionCodec>,
     reader: FactoryTranscriptReader,
-    runtime: Rc<FactoryCliRuntime>,
+    runtime: FactoryCliRuntime,
 }
 
 impl FactoryNativeEvidence {

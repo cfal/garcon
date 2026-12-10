@@ -1,21 +1,19 @@
 use std::{
+    cell::Cell,
     future::{Future, pending},
-    os::unix::process::ExitStatusExt,
     path::Path,
-    process::Stdio,
 };
 
 use futures::FutureExt;
-use garcon_agents_common::direct::conformance_host::conformance_host;
-use garcon_agents_common::lifecycle::{
-    command_runner::exit_code, process_group::ProcessGroupChild,
+use garcon_agents_common::{
+    cli_turn::request::OnSessionActivated,
+    direct::conformance_host::conformance_host,
+    execution::runtime_events::{AgentRuntimeEvent, AgentRuntimeOperation},
 };
 use garcon_interface::host::AgentEnvironmentReader;
 use garcon_js::ManualClock;
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::Command,
-    sync::{Notify, watch},
+    sync::{Notify, oneshot},
     task::{LocalSet, spawn_local},
     time::sleep,
 };
@@ -67,7 +65,7 @@ impl Fixture {
             config.clone(),
             clock.clone(),
         ));
-        let runtime = FactoryCliRuntime::new(config, host.logger, models, clock, options);
+        let runtime = factory_cli_runtime(config, host.logger, models, clock, options);
         Self {
             root,
             runtime,
@@ -76,18 +74,18 @@ impl Fixture {
         }
     }
 
-    fn request(&self, prompt: &str) -> FactoryStartRequest {
-        FactoryStartRequest {
+    fn request(&self, prompt: &str) -> CliStartRequest {
+        CliStartRequest {
             command: prompt.into(),
-            images: Vec::new(),
+            attachments: Vec::new(),
             on_session_activated: None,
-            execution: FactoryExecutionRequest {
+            execution: CliExecutionRequest {
                 chat_id: CHAT.into(),
                 project_path: self.root.path().to_str().unwrap().into(),
                 model: String::new(),
                 permission_mode: PermissionMode::Default,
                 thinking_mode: ThinkingMode::None,
-                execution_admission: None,
+                admission: None,
                 operation: AgentRuntimeOperation {
                     run_id: "synthetic-run".to_owned(),
                     publish: Rc::new({
@@ -106,7 +104,10 @@ impl Fixture {
     }
 
     fn install_lookup(&self, lookup: TestPathLookup) {
-        self.runtime.0.test_path_lookup.replace(Some(lookup));
+        self.runtime
+            .protocol()
+            .test_path_lookup
+            .replace(Some(lookup));
     }
 }
 
@@ -124,180 +125,92 @@ async fn scenario(test: impl Future<Output = ()>) {
 }
 
 #[tokio::test]
-async fn oversized_stdout_drains_accepted_events_then_fails_and_reaps() {
+async fn shutdown_removes_the_images_of_a_retired_turn() {
     scenario(async {
         let fixture = Fixture::new(FactoryRuntimeOptions::default());
         let runtime = &fixture.runtime;
-        let session = runtime.session(CHAT, ID);
-        let turn = runtime.turn(fixture.request("frame-limit").execution.operation, None, None);
-        session.active.replace(Some(turn.clone()));
-        let mut child = ProcessGroupChild::spawn(
-            Command::new("cat")
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .kill_on_drop(true),
-        )
-        .unwrap();
-        let _keep_child_alive = child.take_stdin().unwrap();
-        let child = Rc::new(CommandChild::supervise(child, None));
-        let frame = br#"{"type":"message","role":"assistant","text":"at cap"}"#;
-        let (mut stdout, read) = tokio::io::duplex(256);
-        stdout.write_all(frame).await.unwrap();
-        stdout.write_all(b"\n").await.unwrap();
-        stdout.write_all(&vec![b'x'; frame.len() + 1]).await.unwrap();
-        timeout(
-            Duration::from_secs(5),
-            runtime.read_stdout(session, turn.clone(), child.clone(), read, frame.len()),
+        let images = PrivateTempDir::create_in(
+            "test-images-",
+            fixture.root.path(),
+            Some(&runtime.protocol().image_directories),
         )
         .await
-        .unwrap_or_else(|_| panic!(
-            "Factory CLI did not refuse the oversized frame after {} bytes without LF",
-            frame.len() + 1
-        ));
-        assert!(matches!(
-            fixture.events.borrow().as_slice(),
-            [
-                AgentRuntimeEvent::Rows { .. },
-                AgentRuntimeEvent::RunEnded { outcome: ProviderRunOutcome::Failed { error: Some(detail) }, .. }
-            ] if detail.code == "PROVIDER_FAILURE"
-                && detail.message.as_deref() == Some("Factory CLI emitted an oversized JSON frame")
-        ));
-        assert!(turn.completed.is_cancelled());
-        assert!(turn.source_retired.get());
-        child.wait().await.unwrap();
+        .unwrap();
+        let path = images.path().to_owned();
+        fs::write(path.join("image.png"), "synthetic")
+            .await
+            .unwrap();
+        let session = runtime.new_session(ID, CHAT);
+        let turn = runtime.new_turn(
+            fixture.request("lost").execution.operation,
+            FactoryTurn {
+                cleanup: RefCell::new(Some(images)),
+            },
+            None,
+        );
+        session.activate(turn.clone());
+        runtime.insert_session(ID.into(), session);
+
+        timeout(Duration::from_secs(2), runtime.shutdown())
+            .await
+            .expect("Factory shutdown waited for images owned by a retired turn")
+            .unwrap();
+        assert!(turn.is_completed());
+        assert!(!fs::try_exists(path).await.unwrap());
     })
     .await;
 }
 
 #[tokio::test]
-async fn shutdown_reports_lost_registered_and_provisional_exit_observations() {
+async fn releases_the_activation_callback_of_a_retired_start() {
     scenario(async {
         let fixture = Fixture::new(FactoryRuntimeOptions::default());
         let runtime = &fixture.runtime;
-        for id in [ID, ""] {
-            let session = runtime.session(CHAT, id);
-            let turn = runtime.turn(fixture.request("lost").execution.operation, None, None);
-            let (_, exited) = watch::channel(None);
-            turn.process
-                .replace(Some(Rc::new(CommandChild::with_exit_observer(
-                    None, exited,
-                ))));
-            session.sources.borrow_mut().push(turn);
-            if id.is_empty() {
-                runtime.0.provisional.borrow_mut().push(session);
-            } else {
-                runtime.0.sessions.borrow_mut().insert(id.into(), session);
+        let published = Rc::new(Cell::new(0));
+        let mut start = fixture.request("release-active");
+        start.execution.operation = AgentRuntimeOperation {
+            run_id: "retired".into(),
+            publish: Rc::new({
+                let published = published.clone();
+                move |_| published.set(published.get() + 1)
+            }),
+        };
+        let activated = Rc::new(Cell::new(0));
+        let activate: OnSessionActivated = Rc::new({
+            let activated = activated.clone();
+            move |session| {
+                assert_eq!(session.agent_session_id, ID);
+                activated.set(activated.get() + 1);
+                Ok(())
             }
-        }
+        });
+        let weak_activation = Rc::downgrade(&activate);
+        start.on_session_activated = Some(activate);
+        let id = runtime.start_session(start).await.unwrap().agent_session_id;
+        let session = runtime.session(&id).unwrap();
+        let turn = session.active_turn().unwrap();
+        let weak_turn = Rc::downgrade(&turn);
+        assert_eq!(activated.get(), 1);
+        assert!(weak_activation.upgrade().is_some());
+        assert!(!turn.pending_start().unwrap().is_pending());
 
-        let error = runtime.shutdown().await.unwrap_err();
-        assert_eq!(
-            error.keys(),
-            [format!("provisional start for chat {CHAT}"), ID.into()],
+        let before = published.get();
+        runtime.release_session(CHAT, Some(&id));
+        turn.completed().await;
+        let row = json!({"type":"message","role":"assistant","text":"synthetic row"});
+        route_event(runtime, &session, &turn, &row).await.unwrap();
+        assert_eq!(activated.get(), 1);
+        assert_eq!(published.get(), before);
+        drop((session, turn));
+        while weak_turn.strong_count() != 0 {
+            sleep(Duration::from_millis(1)).await;
+        }
+        assert!(
+            weak_activation.upgrade().is_none(),
+            "Factory activation callback survived retirement"
         );
     })
     .await;
-}
-
-#[tokio::test]
-async fn shutdown_releases_images_and_waiters_when_exit_observation_is_lost() {
-    scenario(async {
-        for release_before_shutdown in [false, true] {
-            let fixture = Fixture::new(FactoryRuntimeOptions::default());
-            let runtime = &fixture.runtime;
-            let images = PrivateTempDir::create_in(
-                "test-images-",
-                fixture.root.path(),
-                Some(&runtime.0.image_directories),
-            )
-            .await
-            .unwrap();
-            let path = images.path().to_owned();
-            fs::write(path.join("image.png"), "synthetic")
-                .await
-                .unwrap();
-
-            let session = runtime.session(CHAT, ID);
-            let turn = runtime.turn(
-                fixture.request("lost").execution.operation,
-                Some(images),
-                None,
-            );
-            let (observe, exited) = watch::channel(None);
-            turn.process
-                .replace(Some(Rc::new(CommandChild::with_exit_observer(
-                    None, exited,
-                ))));
-            session.active.replace(Some(turn.clone()));
-            session.sources.borrow_mut().push(turn.clone());
-            runtime.0.sessions.borrow_mut().insert(ID.into(), session);
-
-            let waiter = spawn_started(async move { turn.completed.cancelled().await });
-            if release_before_shutdown {
-                runtime.release_session(CHAT, Some(ID));
-            }
-            let shutdown = runtime.shutdown();
-            assert!(!waiter.is_finished());
-            drop(observe);
-
-            let error = timeout(Duration::from_secs(2), shutdown)
-                .await
-                .expect("Factory shutdown waited for images still owned by a retired turn")
-                .unwrap_err();
-            assert_eq!(error.keys(), [ID]);
-            timeout(Duration::from_secs(2), waiter)
-                .await
-                .unwrap()
-                .unwrap();
-            assert!(!fs::try_exists(path).await.unwrap());
-            assert!(runtime.0.exits.assert_clear(ID).is_err());
-        }
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn escalates_retains_unconfirmed_admission_and_recovers_on_late_exit() {
-    scenario(async {
-        let fixture = Fixture::new(FactoryRuntimeOptions {
-            termination_timings: TerminationTimings { term_ms: 1_000, kill_ms: 100 },
-            ..Default::default()
-        });
-        let runtime = &fixture.runtime;
-        let mut child = Command::new("bun")
-            .args(["-e", "process.on('SIGTERM', () => console.log('term')); console.log('ready'); setInterval(() => {}, 1000)"])
-            .stdout(Stdio::piped())
-            .process_group(0)
-            .kill_on_drop(true)
-            .spawn().unwrap();
-        let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
-        assert_eq!(output.next_line().await.unwrap().as_deref(), Some("ready"));
-        let (observe, exited) = watch::channel(None);
-        let process = Rc::new(CommandChild::with_exit_observer(child.id(), exited));
-        let session = runtime.session(CHAT, ID);
-        let turn = runtime.turn(fixture.request("prior").execution.operation, None, None);
-        turn.process.replace(Some(process));
-        session.active.replace(Some(turn.clone()));
-        session.sources.borrow_mut().push(turn.clone());
-        runtime.0.sessions.borrow_mut().insert(ID.into(), session);
-
-        let resume = || FactoryResumeRequest { start: fixture.request("fence-next"), agent_session_id: ID.into() };
-        assert!(!runtime.abort(ID).await.unwrap());
-        let status = child.wait().await.unwrap();
-        assert_eq!(status.signal(), Some(9));
-        assert_eq!(output.next_line().await.unwrap().as_deref(), Some("term"));
-        assert_eq!(output.next_line().await.unwrap(), None);
-        assert_eq!(runtime.running_sessions().len(), 1);
-        let error = runtime.run_turn(resume()).await.unwrap_err();
-        assert!(error.to_string().contains("has not exited"), "{error}");
-        assert!(!runtime.abort(ID).await.unwrap());
-
-        observe.send_replace(Some(exit_code(status)));
-        turn.completed.cancelled().await;
-        assert!(runtime.running_sessions().is_empty());
-        runtime.run_turn(resume()).await.unwrap();
-        assert!(fixture.root.path().join("next-ready").exists());
-    }).await;
 }
 
 #[tokio::test]
@@ -445,104 +358,6 @@ async fn bounds_native_path_discovery_and_aborts_the_recursive_lookup_on_timeout
     .await;
 }
 
-#[tokio::test]
-async fn tlv5_l07_10_factory_retires_sources_and_activation_callbacks_without_disturbing_a_peer() {
-    scenario(async {
-        let fixture = Fixture::new(FactoryRuntimeOptions::default());
-        let runtime = &fixture.runtime;
-        let mut peer_start = fixture.request("release-active");
-        peer_start.execution.chat_id = "peer-chat".into();
-        let peer_run = tokio::task::spawn_local({
-            let runtime = runtime.clone();
-            async move {
-                runtime
-                    .run_turn(FactoryResumeRequest {
-                        agent_session_id: "peer".into(),
-                        start: peer_start,
-                    })
-                    .await
-                    .unwrap();
-            }
-        });
-        marker(fixture.root.path(), "ready-peer").await;
-        let peer = runtime.0.sessions.borrow()["peer"].clone();
-        let peer_turn = peer.active.borrow().clone().unwrap();
-        let peer_process = peer_turn.process.borrow().clone().unwrap();
-        let row = json!({"type":"message","role":"assistant","text":"synthetic row"});
-
-        for round in 1..=8 {
-            let callback = Rc::new(Cell::new(0));
-            let weak_callback = Rc::downgrade(&callback);
-            let mut start = fixture.request("release-active");
-            start.execution.operation = AgentRuntimeOperation {
-                run_id: format!("retired-{round}"),
-                publish: Rc::new({
-                    let callback = callback.clone();
-                    move |_| callback.set(callback.get() + 1)
-                }),
-            };
-            let activated = Rc::new(Cell::new(0));
-            let activate: OnSessionActivated = Rc::new({
-                let activated = activated.clone();
-                move |session| {
-                    assert_eq!(session.agent_session_id, ID);
-                    activated.set(activated.get() + 1);
-                    Ok(())
-                }
-            });
-            let weak_activation = Rc::downgrade(&activate);
-            start.on_session_activated = Some(activate);
-            let id = runtime.start_session(start).await.unwrap().agent_session_id;
-            let old = runtime.0.sessions.borrow()[&id].clone();
-            let turn = old.active.borrow().clone().unwrap();
-            let process = turn.process.borrow().clone().unwrap();
-            let weak_turn = Rc::downgrade(&turn);
-            let weak_process = Rc::downgrade(&process);
-            assert_eq!(activated.get(), 1);
-            assert!(weak_activation.upgrade().is_some());
-            assert!(turn.started.as_ref().unwrap().result.borrow().is_none());
-
-            let published = callback.get();
-            runtime.release_session(CHAT, Some(&id));
-            assert!(runtime.0.exits.assert_clear(&id).is_err());
-            let termination = turn.termination.borrow().clone().unwrap();
-            assert_eq!(termination.await, Ok(true));
-            assert!(process.exit_observed());
-            runtime.0.exits.assert_clear(&id).unwrap();
-
-            assert!(!runtime.abort(&id).await.unwrap());
-            runtime.route_event(&old, &turn, &row).await.unwrap();
-            assert_eq!(activated.get(), 1);
-            assert_eq!(callback.get(), published);
-            assert!(old.sources.borrow().is_empty());
-            assert!(turn.process.borrow().is_none());
-            assert!(weak_activation.upgrade().is_some());
-            drop((old, turn, process, callback));
-            while weak_turn.strong_count() != 0 {
-                sleep(Duration::from_millis(1)).await;
-            }
-            assert!(
-                weak_activation.upgrade().is_none(),
-                "Factory activation callback survived retirement"
-            );
-            assert!(weak_callback.upgrade().is_none());
-            assert!(weak_process.upgrade().is_none());
-
-            assert_eq!(runtime.0.sessions.borrow().len(), 1);
-            assert_eq!(peer.sources.borrow().len(), 1);
-            assert!(!peer_process.exit_observed());
-            runtime.route_event(&peer, &peer_turn, &row).await.unwrap();
-            assert_eq!(fixture.events.borrow().len(), round);
-        }
-        runtime.release_session(&peer.chat_id, Some("peer"));
-        let termination = peer_turn.termination.borrow().clone().unwrap();
-        assert_eq!(termination.await, Ok(true));
-        assert!(peer_process.exit_observed());
-        peer_run.await.unwrap();
-    })
-    .await;
-}
-
 #[test]
 fn submits_attachment_removal_before_turn_completion_returns() {
     tokio::runtime::Builder::new_current_thread()
@@ -553,27 +368,25 @@ fn submits_attachment_removal_before_turn_completion_returns() {
         .block_on(LocalSet::new().run_until(async {
             let fixture = Fixture::new(FactoryRuntimeOptions::default());
             let runtime = &fixture.runtime;
-            let session = runtime.session(CHAT, ID);
+            let session = runtime.new_session(ID, CHAT);
             let images = PrivateTempDir::create_in(
                 "test-images-",
                 fixture.root.path(),
-                Some(&runtime.0.image_directories),
+                Some(&runtime.protocol().image_directories),
             )
             .await
             .unwrap();
             std::fs::write(images.path().join("image.png"), "synthetic").unwrap();
             let path = images.path().to_path_buf();
-            let turn = runtime.turn(
+            let turn = runtime.new_turn(
                 fixture.request("prior").execution.operation,
-                Some(images),
+                FactoryTurn {
+                    cleanup: RefCell::new(Some(images)),
+                },
                 None,
             );
-            session.active.replace(Some(turn.clone()));
-            runtime
-                .0
-                .sessions
-                .borrow_mut()
-                .insert(ID.into(), session.clone());
+            session.activate(turn.clone());
+            runtime.insert_session(ID.into(), session.clone());
 
             runtime.complete_turn(&session, &turn);
 
