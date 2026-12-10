@@ -17,7 +17,7 @@ use garcon_http::{
 use garcon_js::SystemClock;
 use garcon_stores::settings::SettingsStore;
 
-use crate::execution::ExecutionHandles;
+use crate::chat_surface::StartedChatSurface;
 
 pub(super) fn create_generation_routes(
     settings: Rc<SettingsStore>,
@@ -38,19 +38,19 @@ pub(super) fn create_generation_routes(
 }
 
 pub(super) fn create_git_generation_routes(
-    execution: &ExecutionHandles,
+    chats: &StartedChatSurface,
     settings: Rc<SettingsStore>,
 ) -> RouteMap<Route> {
     git::create_git_generation_routes(Rc::new(git::GitGenerationRoutes {
-        executors: execution.runtime.manager.clone(),
+        executors: chats.executors().clone(),
         settings,
         discovery: Rc::new(AgentGenerationSource {
-            directory: execution.runtime.directory.clone(),
-            catalog: execution.runtime.catalog.clone(),
+            directory: chats.agent_directory().clone(),
+            catalog: chats.agent_catalog().clone(),
         }),
         query: Rc::new(SingleQueryService {
-            directory: execution.runtime.directory.clone(),
-            endpoints: execution.runtime.endpoints.clone(),
+            directory: chats.agent_directory().clone(),
+            endpoints: chats.model_endpoints().clone(),
         }),
     }))
 }

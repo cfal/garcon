@@ -31,10 +31,10 @@ use garcon_base::shutdown_signal::ShutdownSignal;
 use garcon_base::subscription::Subscription;
 use garcon_base::timer_resolution::HighResolutionTimerGuard;
 use garcon_chats::chat_id_allocator::ChatIdAllocator;
+use garcon_contract::executors::LOCAL_EXECUTOR_ID;
 use garcon_contract::git_execution::GH_DETAIL_TIMEOUT_MS;
 use garcon_contract::server_runtime::CliContext;
 use garcon_contract::ws_revision_invalidations::TicketsInvalidatedMessage;
-use garcon_execution::scheduled_prompts::registered_commands::RegisteredScheduledPromptCommands;
 use garcon_http::app_title::resolve_public_app_title;
 use garcon_http::cli_listener::{CliListener, CliListenerOptions};
 use garcon_http::compose_routes::compose_routes;
@@ -676,9 +676,7 @@ async fn bind_controller(
         .await?,
     );
     if let Some(local) = &mut resources.local_executor {
-        local
-            .launch(&chats.execution.runtime.manager, lease)
-            .await?;
+        local.launch(chats.executors(), lease).await?;
     }
     let browser_sockets = chats.sockets.clone();
     let boards = chats.boards.clone();
@@ -688,16 +686,12 @@ async fn bind_controller(
         .insert(Rc::new(ScheduledPrompts::initialize(ScheduledPromptDeps {
             workspace: lease.workspace_dir(),
             chats: chats.registry(),
-            directory: chats.execution.runtime.directory.clone(),
-            inspect_project: chats.execution.runtime.manager.clone(),
+            directory: chats.agent_directory().clone(),
+            inspect_project: chats.executors().clone(),
             preambles: catalogs.stores.preambles.clone(),
-            commands: RegisteredScheduledPromptCommands::new(
-                chats.execution.start_commands.clone(),
-                chats.execution.queue_commands.clone(),
-                chats.execution.session_commands.clone(),
-            ),
+            commands: chats.scheduled_prompt_commands(),
             chat_ids: chat_ids.clone(),
-            retain_executor_references: chats.execution.runtime.retain_executor_references.clone(),
+            retain_executor_references: chats.retain_executor_references().clone(),
             retain_provider_references: providers.settings_options().retain_provider_references,
             clock: clock.clone(),
         })));
@@ -711,20 +705,15 @@ async fn bind_controller(
                 registry: chats.registry(),
                 chat_ids: chat_ids.clone(),
                 settings: chats.settings.clone(),
-                metadata: chats.execution.start_commands.metadata.clone(),
+                metadata: chats.chat_metadata().clone(),
                 sockets: chats.sockets.clone(),
                 telegram,
                 providers: providers.access().store.clone(),
                 clock: clock.clone(),
-                project_base_path: chats
-                    .execution
-                    .runtime
-                    .manager
-                    .local_project_base_path()
-                    .map_or_else(
-                        || to_executor_path(&config.project_base_path, None),
-                        str::to_owned,
-                    ),
+                project_base_path: chats.executors().local_project_base_path().map_or_else(
+                    || to_executor_path(&config.project_base_path, None),
+                    str::to_owned,
+                ),
                 search_settings: chats.search_settings(),
                 #[cfg(test)]
                 telegram_transport: resources.test.telegram_transport.take(),
@@ -732,7 +721,7 @@ async fn bind_controller(
     let executor_sockets = resources
         .executor_sockets
         .insert(Rc::new(ExecutorSockets::new({
-            let manager = Rc::downgrade(&chats.execution.runtime.manager);
+            let manager = Rc::downgrade(chats.executors());
             move |executor_id| manager.upgrade()?.inbound_link(executor_id)
         })?));
     let settings = chats.settings.clone();
@@ -741,7 +730,7 @@ async fn bind_controller(
     let session_name_routes = create_session_name_routes(&settings, chats.registry());
     let catalog_routes = catalogs.routes(chats, clock.clone())?;
     let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
-        &chats.execution,
+        chats,
         providers.access(),
         clock.clone(),
         config.http_idle_timeout,
@@ -749,12 +738,12 @@ async fn bind_controller(
     let generation_routes = generation_routes::create_generation_routes(
         settings.clone(),
         chats.registry(),
-        chats.execution.runtime.title_generator.clone(),
+        chats.title_generator().clone(),
         config.trust_proxy_enabled,
     )?;
     let (model_catalog_cache, model_catalog_subscriptions) =
         provider_catalog_routes::create_model_catalog_cache(
-            &chats.execution.runtime.manager,
+            chats.executors(),
             clock.clone(),
             logger.clone(),
         );
@@ -778,7 +767,7 @@ async fn bind_controller(
         }),
     );
     let provider_catalog_routes = provider_catalog_routes::create_provider_catalog_routes(
-        &chats.execution,
+        chats,
         providers.access(),
         model_catalog_cache.clone(),
         clock.clone(),
@@ -841,29 +830,26 @@ async fn bind_controller(
             config.base_path.clone(),
         ),
         &create_executor_management_routes(
-            &chats.execution.runtime.manager,
+            chats.executors(),
             config.public_url.clone(),
             config.base_path.clone(),
         ),
         &provider_utility_routes,
         &create_ticket_routes(&tickets),
-        &create_ticket_project_routes(chats.execution.runtime.manager.clone()),
+        &create_ticket_project_routes(chats.executors().clone()),
         &create_chat_ticket_source_routes(chats.registry(), chats.transcript_reader()),
         &chats.routes,
         &chats.command_routes()?,
-        &create_chat_tag_routes(&chats.execution.chat_tags),
+        &create_chat_tag_routes(chats.chat_tags()),
         &create_chat_parent_routes(chats.parents.clone()),
         &create_fork_handoff_routes(chats.fork_handoff.clone()),
         &chats.search_routes,
-        &create_files_routes(chats.registry(), chats.execution.runtime.manager.clone()),
-        &create_gh_routes(chats.execution.runtime.manager.clone(), git_budget_ms),
-        &create_git_routes(chats.execution.runtime.manager.clone(), git_budget_ms),
-        &generation_routes::create_git_generation_routes(&chats.execution, chats.settings.clone()),
+        &create_files_routes(chats.registry(), chats.executors().clone()),
+        &create_gh_routes(chats.executors().clone(), git_budget_ms),
+        &create_git_routes(chats.executors().clone(), git_budget_ms),
+        &generation_routes::create_git_generation_routes(chats, chats.settings.clone()),
         &create_terminal_routes(chats.terminals.clone()),
-        &create_project_resolution_routes(
-            chats.registry(),
-            chats.execution.runtime.manager.clone(),
-        ),
+        &create_project_resolution_routes(chats.registry(), chats.executors().clone()),
         &provider_catalog_routes,
         &provider_routes,
         &generation_routes,
@@ -910,9 +896,7 @@ async fn bind_controller(
     .with_browser_sockets(browser_sockets.clone())
     .with_executor_sockets(executor_sockets.clone());
     chats
-        .execution
-        .runtime
-        .manager
+        .executors()
         .set_cli_dispatcher(Rc::new(ControllerCliDispatcher::new(
             cli_routes.clone(),
             instance_id.clone(),
@@ -945,14 +929,14 @@ async fn bind_controller(
         Path::new(&config.config_dir),
         CliContext {
             server_instance_id: instance_id.clone(),
-            default_executor_id: "local".into(),
+            default_executor_id: LOCAL_EXECUTOR_ID.into(),
             workspace_name: config.workspace_name.clone(),
         },
         cli_options,
     )
     .await?;
     resources.executor_changes = Some(executor_routes::ExecutorChanges::observe(
-        &chats.execution.runtime.manager,
+        chats.executors(),
         &browser_sockets,
         chats.settings.clone(),
         providers.access().assignments.clone(),

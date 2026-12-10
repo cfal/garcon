@@ -141,10 +141,7 @@ impl Drop for ControllerResources {
     fn drop(&mut self) {
         self.shutting_down.set(true);
         if let Some(chats) = &self.chats {
-            chats.http_workspace_writes.close();
-            chats.execution.runtime.manager.quiesce();
-            chats.execution.handoffs.shutdown();
-            chats.artifacts.close_without_draining();
+            chats.quiesce_on_drop();
         }
         if let Some(scheduled) = &self.scheduled {
             scheduled.stop();
@@ -272,12 +269,12 @@ impl ControllerResources {
         ));
         drain!("executor change cleanup", async {
             if let Some(chats) = &self.chats {
-                chats.execution.runtime.manager.drain_mutations().await;
+                chats.executors().drain_mutations().await;
             }
             close!(executor_changes, |changes| changes.stop().await);
         });
         if let Some(chats) = &self.chats {
-            chats.execution.runtime.manager.cancel_mutation_waits();
+            chats.executors().cancel_mutation_waits();
         }
         drop(self.executor_changes.take());
         let http_workspace_writes = self

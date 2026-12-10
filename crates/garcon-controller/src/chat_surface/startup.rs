@@ -91,6 +91,7 @@ use super::{
 type BindBrowser =
     dyn FnOnce(BrowserChatServices, Rc<TerminalController>) -> ExecutorResult<Rc<BrowserSockets>>;
 
+mod handles;
 mod shutdown;
 mod store_bootstrap;
 
