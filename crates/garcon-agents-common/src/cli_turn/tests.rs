@@ -226,7 +226,7 @@ fn active_turn(
 ) -> Rc<CliTurn<Scripted>> {
     let session = runtime.new_session(id, CHAT);
     let turn = runtime.new_turn(operation(id, publish), (), None);
-    turn.process.replace(Some(process));
+    turn.attach_process(process);
     session.activate(turn.clone());
     session.sources.borrow_mut().push(turn.clone());
     runtime.insert_session(id.to_owned(), session);
@@ -335,7 +335,7 @@ async fn a_retired_turn_releases_its_waiter_while_its_unconfirmed_exit_still_fen
             let request = resume();
             async move { runtime.run_turn(request).await }
         });
-        let termination = turn.termination.borrow().clone().unwrap();
+        let termination = turn.termination().unwrap();
         assert_eq!(termination.await, Ok(false));
         assert_eq!(child.wait().await.unwrap().signal(), Some(9));
         assert_eq!(output.next_line().await.unwrap().as_deref(), Some("term"));
@@ -447,7 +447,7 @@ async fn shutdown_reports_lost_registered_retired_and_provisional_exit_observati
         active_turn(&runtime, "current", lost_process(), Rc::new(|_| {}));
         let provisional = runtime.new_session("", CHAT);
         let turn = runtime.new_turn(operation("provisional", Rc::new(|_| {})), (), None);
-        turn.process.replace(Some(lost_process()));
+        turn.attach_process(lost_process());
         provisional.sources.borrow_mut().push(turn);
         runtime.add_provisional(&provisional);
 
@@ -537,7 +537,7 @@ async fn retires_released_sources_without_disturbing_a_peer() {
         }
         let peer_session = runtime.session("peer").unwrap();
         let peer = peer_session.active_turn().unwrap();
-        let peer_process = peer.process.borrow().clone().unwrap();
+        let peer_process = peer.process().unwrap();
         let row = json!({"type":"row","text":"synthetic row"});
 
         for round in 1..=8 {
@@ -562,14 +562,14 @@ async fn retires_released_sources_without_disturbing_a_peer() {
                 .agent_session_id;
             let old = runtime.session(&id).unwrap();
             let turn = old.active_turn().unwrap();
-            let process = turn.process.borrow().clone().unwrap();
+            let process = turn.process().unwrap();
             let weak_turn = Rc::downgrade(&turn);
             let weak_process = Rc::downgrade(&process);
 
             let before = published.get();
             runtime.release_session(&chat, Some(&id));
             assert!(runtime.exits().assert_clear(&id).is_err());
-            let termination = turn.termination.borrow().clone().unwrap();
+            let termination = turn.termination().unwrap();
             assert_eq!(termination.await, Ok(true));
             assert!(process.exit_observed());
             runtime.exits().assert_clear(&id).unwrap();
@@ -595,7 +595,7 @@ async fn retires_released_sources_without_disturbing_a_peer() {
             assert_eq!(peer_rows.get(), round);
         }
         runtime.release_session("peer-chat", Some("peer"));
-        let termination = peer.termination.borrow().clone().unwrap();
+        let termination = peer.termination().unwrap();
         assert_eq!(termination.await, Ok(true));
         assert!(peer_process.exit_observed());
         peer_run.await.unwrap();
@@ -770,4 +770,43 @@ fn takes_sources_in_order_and_only_appends_an_unlisted_active_turn() {
                 .all(|(source, expected)| Rc::ptr_eq(source, expected))
         );
     }
+}
+
+struct ReadsTurnOnDrop {
+    turn: std::rc::Weak<CliTurn<Scripted>>,
+    reads: Rc<Cell<usize>>,
+}
+
+impl Drop for ReadsTurnOnDrop {
+    fn drop(&mut self) {
+        if let Some(turn) = self.turn.upgrade() {
+            turn.is_terminating();
+            turn.is_aborted();
+            self.reads.set(self.reads.get() + 1);
+        }
+    }
+}
+
+#[test]
+fn a_replaced_termination_drops_after_the_lifecycle_borrow_is_released() {
+    use futures::FutureExt;
+
+    let runtime = runtime(DEFAULT_TIMINGS);
+    let turn = runtime.new_turn(operation("terminating", Rc::new(|_| {})), (), None);
+    let reads = Rc::new(Cell::new(0));
+    let termination = || {
+        let guard = ReadsTurnOnDrop {
+            turn: Rc::downgrade(&turn),
+            reads: reads.clone(),
+        };
+        async move {
+            drop(guard);
+            Ok(true)
+        }
+        .boxed_local()
+        .shared()
+    };
+    turn.store_termination(termination());
+    turn.store_termination(termination());
+    assert_eq!(reads.get(), 1);
 }
