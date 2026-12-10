@@ -1450,6 +1450,41 @@ async fn a_fence_raised_during_admission_refuses_the_launch() {
         .await;
 }
 
+#[tokio::test]
+async fn a_start_whose_caller_leaves_during_admission_still_launches_before_shutdown() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                let host = conformance_host("amp", root.path()).unwrap();
+                let runtime = AmpCliRuntime::new(
+                    AmpProtocol::new(config(root.path())),
+                    host.logger,
+                    Rc::new(ManualClock::new(0)),
+                    DEFAULT_TIMINGS,
+                );
+                let mut start = request(root.path(), "release-idle", Rc::default(), Rc::new(Notify::new()));
+                let admission = Rc::new(Admission {
+                    hold: Some(Default::default()),
+                    ..Default::default()
+                });
+                start.execution.admission = Some(admission.clone());
+                let (entered, release) = admission.hold.as_ref().unwrap();
+                tokio::select! {
+                    _ = runtime.start_session(start) => panic!("the start finished while its admission was held"),
+                    () = entered.notified() => {}
+                }
+                release.notify_one();
+                wait_for_marker(root.path(), &format!("ready-{ID}")).await;
+                runtime.shutdown().await.unwrap();
+                assert!(root.path().join(format!("retired-{ID}")).exists());
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
 async fn fail_on_prompt_write(root: &Path, runtime: &AmpCliRuntime) {
     fs::write(root.join("close-prompt-input"), "")
         .await

@@ -330,39 +330,11 @@ impl CliTurnProtocol for AmpProtocol {
         runtime: &AmpCliRuntime,
         request: CliStartRequest,
     ) -> ExecutorResult<CliStartedSession> {
-        let execution = &request.execution;
-        execution.assert_open()?;
+        request.execution.assert_open()?;
         runtime.assert_admitting()?;
-        if execution.chat_id.is_empty() {
-            return Err("chatId is required when starting an Amp session".into());
-        }
-        let cwd = execution.project_path.clone();
-        let chat_id = execution.chat_id.clone();
-        let creating = runtime.clone();
-        let id = spawn_started(
-            runtime.track(async move { create_runtime_thread(&creating, &cwd, &chat_id).await }),
-        )
-        .await??;
-        execution.assert_open()?;
-        runtime.assert_admitting()?;
-        if runtime.bound_to_other_chat(&id, &execution.chat_id) {
-            return Err(format!("Amp thread {id} is already bound to another chat").into());
-        }
-        let session = runtime.new_session(&id, &execution.chat_id);
-        let turn = runtime.new_turn(execution.operation.clone(), AmpTurn::default(), None);
-        session.activate(turn.clone());
-        let started = CliStartedSession {
-            agent_session_id: id.clone(),
-            native_path: create_artificial_native_path(Some("amp"), Some(&id)),
-        };
-        if let Some(activate) = &request.on_session_activated {
-            activate(&started)?;
-        }
-        runtime.insert_session(id, session.clone());
-        launch_turn(runtime, &session, &turn, &request, true).await?;
-        runtime.retire_superseded(&session);
-        runtime.publish(&session, &turn, AgentRuntimeEvent::Steerable);
-        Ok(started)
+        let owner = runtime.clone();
+        spawn_started(runtime.track(async move { start_session_owned(&owner, request).await }))
+            .await?
     }
 
     async fn run_turn(runtime: &AmpCliRuntime, request: CliResumeRequest) -> ExecutorResult<()> {
@@ -467,6 +439,37 @@ impl CliTurnSteering for AmpProtocol {
         let runtime = runtime.clone();
         spawn_started(async move { steer_owned(&runtime, request).await }).await?
     }
+}
+
+async fn start_session_owned(
+    runtime: &AmpCliRuntime,
+    request: CliStartRequest,
+) -> ExecutorResult<CliStartedSession> {
+    let execution = &request.execution;
+    if execution.chat_id.is_empty() {
+        return Err("chatId is required when starting an Amp session".into());
+    }
+    let id = create_runtime_thread(runtime, &execution.project_path, &execution.chat_id).await?;
+    execution.assert_open()?;
+    runtime.assert_admitting()?;
+    if runtime.bound_to_other_chat(&id, &execution.chat_id) {
+        return Err(format!("Amp thread {id} is already bound to another chat").into());
+    }
+    let session = runtime.new_session(&id, &execution.chat_id);
+    let turn = runtime.new_turn(execution.operation.clone(), AmpTurn::default(), None);
+    session.activate(turn.clone());
+    let started = CliStartedSession {
+        agent_session_id: id.clone(),
+        native_path: create_artificial_native_path(Some("amp"), Some(&id)),
+    };
+    if let Some(activate) = &request.on_session_activated {
+        activate(&started)?;
+    }
+    runtime.insert_session(id, session.clone());
+    launch_turn(runtime, &session, &turn, &request, true).await?;
+    runtime.retire_superseded(&session);
+    runtime.publish(&session, &turn, AgentRuntimeEvent::Steerable);
+    Ok(started)
 }
 
 async fn create_runtime_thread(
