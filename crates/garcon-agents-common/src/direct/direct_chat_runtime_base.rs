@@ -3,7 +3,6 @@ use std::future::Future;
 use std::rc::Rc;
 use std::task::Poll;
 
-use async_trait::async_trait;
 use garcon_base::errors::error_metadata;
 use garcon_base::log::create_logger;
 use garcon_base::panic_containment::{contain_future, defer, test_fault};
@@ -118,7 +117,10 @@ pub struct DirectChatRuntimeBaseConfig {
     pub max_messages_per_session: Option<usize>,
 }
 
-#[async_trait(?Send)]
+#[expect(
+    async_fn_in_trait,
+    reason = "dispatch is static and the runtime is single-threaded, so callers need no Send bound"
+)]
 pub trait DirectChatProtocol {
     type Message: 'static;
 
