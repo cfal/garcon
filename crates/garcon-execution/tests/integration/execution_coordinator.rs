@@ -3392,19 +3392,37 @@ async fn an_idle_listener_may_query_and_reserve_the_chat_it_was_told_about() {
                     Ok(())
                 }
             });
+            let first_calls = Rc::new(Cell::new(0));
+            let sibling_calls = Rc::new(Cell::new(0));
+            let added_calls = Rc::new(Cell::new(0));
             let reserved = Rc::new(RefCell::new(None));
-            let _idle = execution.on_chat_idle({
-                let reserved = reserved.clone();
-                let once = Cell::new(false);
+            let added = Rc::new(RefCell::new(None));
+            let first = Rc::new(RefCell::new(None));
+            first.replace(Some(execution.on_chat_idle({
+                let (first_calls, added_calls) = (first_calls.clone(), added_calls.clone());
+                let (reserved, added, first) = (reserved.clone(), added.clone(), first.clone());
                 move |chat| {
-                    if once.replace(true) {
-                        return Ok(());
-                    }
+                    first_calls.set(first_calls.get() + 1);
                     let execution = weak.upgrade().unwrap();
                     assert!(!execution.owns_execution(chat));
                     let reservation =
                         execution.reserve_direct_turn(chat, &identity("reentrant"))?;
                     reserved.replace(Some(reservation));
+                    added.replace(Some(execution.on_chat_idle({
+                        let added_calls = added_calls.clone();
+                        move |_| {
+                            added_calls.set(added_calls.get() + 1);
+                            Ok(())
+                        }
+                    })));
+                    drop(first.borrow_mut().take());
+                    Ok(())
+                }
+            })));
+            let _sibling = execution.on_chat_idle({
+                let sibling_calls = sibling_calls.clone();
+                move |_| {
+                    sibling_calls.set(sibling_calls.get() + 1);
                     Ok(())
                 }
             });
@@ -3416,10 +3434,20 @@ async fn an_idle_listener_may_query_and_reserve_the_chat_it_was_told_about() {
                 *started.borrow(),
                 [(CHAT.to_owned(), "reentrant".to_owned(), true)]
             );
+            assert_eq!(
+                (first_calls.get(), sibling_calls.get(), added_calls.get()),
+                (1, 1, 0)
+            );
+
             let reservation = reserved.take().unwrap();
-            execution
-                .assert_direct_turn_reservation_active(&reservation)
-                .unwrap();
+            execution.release_direct_turn(&reservation).await.unwrap();
+            assert!(!execution.owns_execution(CHAT));
+            execution.check_chat_idle(CHAT).await.unwrap();
+
+            assert_eq!(
+                (first_calls.get(), sibling_calls.get(), added_calls.get()),
+                (1, 2, 1)
+            );
         })
         .await;
 }

@@ -8,6 +8,7 @@ use garcon_base::{
     domain_error::{DomainError, as_domain_error},
     event_loop_stalls::ActivityTracker,
     log::create_logger,
+    subscription::Subscription,
 };
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::{
@@ -663,33 +664,65 @@ async fn listeners_may_query_and_mutate_the_manager_while_it_announces_a_change(
         .run_until(async {
             let (_root, manager, remote) = fixture().await;
             let weak = Rc::downgrade(&manager);
-            let seen = Rc::new(RefCell::new(Vec::new()));
-            let later_changes = Rc::new(Cell::new(0));
+            let own_seen = Rc::new(RefCell::new(Vec::new()));
+            let sibling_seen = Rc::new(RefCell::new(Vec::new()));
+            let changes_seen = Rc::new(RefCell::new(Vec::new()));
+            let nested_changes = Rc::new(Cell::new(0));
+            let nested = Rc::new(RefCell::new(None::<Subscription>));
             let added = Rc::new(RefCell::new(Vec::new()));
             let own = Rc::new(RefCell::new(None));
             own.replace(Some(manager.on_availability_changed(Rc::new({
-                let (seen, later_changes) = (seen.clone(), later_changes.clone());
-                let (added, own) = (added.clone(), own.clone());
+                let (weak, own_seen, changes_seen) =
+                    (weak.clone(), own_seen.clone(), changes_seen.clone());
+                let (nested_changes, nested, added, own) = (
+                    nested_changes.clone(),
+                    nested.clone(),
+                    added.clone(),
+                    own.clone(),
+                );
                 move |id, availability| {
                     let manager = weak.upgrade().unwrap();
-                    seen.borrow_mut().push((
+                    own_seen.borrow_mut().push((
                         availability,
                         manager.is_ready(id),
                         manager.list()[1].availability,
                     ));
                     added.borrow_mut().push(manager.on_changed(Rc::new({
-                        let later_changes = later_changes.clone();
-                        move || later_changes.set(later_changes.get() + 1)
+                        let (weak, changes_seen) = (weak.clone(), changes_seen.clone());
+                        let (nested_changes, nested) = (nested_changes.clone(), nested.clone());
+                        move || {
+                            let manager = weak.upgrade().unwrap();
+                            changes_seen
+                                .borrow_mut()
+                                .push(manager.list()[1].availability);
+                            let held = nested.borrow_mut().take();
+                            if held.is_none() {
+                                nested.replace(Some(manager.on_changed(Rc::new({
+                                    let nested_changes = nested_changes.clone();
+                                    move || nested_changes.set(nested_changes.get() + 1)
+                                }))));
+                            }
+                        }
                     })));
                     manager.set_guards(ExecutorConfigGuards::default());
                     drop(own.borrow_mut().take());
                 }
             }))));
+            let _sibling = manager.on_availability_changed(Rc::new({
+                let sibling_seen = sibling_seen.clone();
+                move |id, availability| {
+                    sibling_seen
+                        .borrow_mut()
+                        .push((id.to_owned(), availability))
+                }
+            }));
 
             remote.set_availability(ExecutorAvailability::Ready);
             yield_now().await;
+            remote.set_availability(ExecutorAvailability::Offline);
+
             assert_eq!(
-                *seen.borrow(),
+                *own_seen.borrow(),
                 [(
                     ExecutorAvailability::Ready,
                     true,
@@ -697,14 +730,20 @@ async fn listeners_may_query_and_mutate_the_manager_while_it_announces_a_change(
                 )]
             );
             assert_eq!(
-                later_changes.get(),
-                1,
-                "a listener added during the announcement hears the change that follows it"
+                *sibling_seen.borrow(),
+                [
+                    (ID.to_owned(), ExecutorAvailability::Ready),
+                    (ID.to_owned(), ExecutorAvailability::Offline)
+                ]
             );
-
-            remote.set_availability(ExecutorAvailability::Offline);
-            assert_eq!(seen.borrow().len(), 1, "the listener removed itself");
-            assert_eq!(later_changes.get(), 2);
+            assert_eq!(
+                *changes_seen.borrow(),
+                [
+                    ExecutorSnapshotAvailability::Ready,
+                    ExecutorSnapshotAvailability::Offline
+                ]
+            );
+            assert_eq!(nested_changes.get(), 1);
             assert!(!manager.is_ready(ID));
             added.borrow_mut().clear();
             manager.dispose().await.unwrap();
