@@ -416,12 +416,12 @@ async fn invalid_usage_and_cli_update_replies_are_provider_failures() {
             assert_eq!(
                 calls
                     .iter()
-                    .map(|call| call.method.as_str())
+                    .map(|call| (call.lane, call.method.as_str()))
                     .collect::<Vec<_>>(),
                 [
-                    method::USAGE_HISTORY_READ,
-                    method::CLI_UPDATES_STATUS,
-                    method::CLI_UPDATES_START_UPDATE,
+                    (RpcLane::Bulk, method::USAGE_HISTORY_READ),
+                    (RpcLane::Primary, method::CLI_UPDATES_STATUS),
+                    (RpcLane::Primary, method::CLI_UPDATES_START_UPDATE),
                 ]
             );
             assert_eq!(calls[0].request["sinceDay"], "2026-07-20");

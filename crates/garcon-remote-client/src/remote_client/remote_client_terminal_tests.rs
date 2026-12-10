@@ -225,7 +225,10 @@ async fn rename_and_terminate_must_answer_for_the_terminal_they_were_sent_for() 
             assert_eq!(renamed.title.as_deref(), Some("Build"));
             {
                 let calls = worker.calls.borrow();
-                assert_eq!(calls[0].method, "terminals.rename");
+                assert_eq!(
+                    (calls[0].lane, calls[0].method.as_str()),
+                    (RpcLane::Primary, "terminals.rename")
+                );
                 assert_eq!(calls[0].request["terminalId"], json!(id));
                 assert_eq!(calls[0].request["title"], "Build");
             }
@@ -253,7 +256,10 @@ async fn rename_and_terminate_must_answer_for_the_terminal_they_were_sent_for() 
                 .terminate(authority(), id.clone(), "stop".into(), None)
                 .await
                 .unwrap();
-            assert_eq!(worker.calls.borrow()[0].method, "terminals.terminate");
+            assert_eq!(
+                worker.methods(),
+                [(RpcLane::Primary, "terminals.terminate".to_owned())]
+            );
             assert_eq!(worker.calls.borrow()[0].request["requestId"], "stop");
 
             let worker = Worker::new(reply(
