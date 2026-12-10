@@ -230,7 +230,7 @@ async fn compare_during_validation_edits(edits: &'static [&str]) {
                 };
                 assert_eq!(ready.files.len(), 1);
                 assert_eq!(ready.files[0].path, "a.txt");
-                assert_eq!(ready.files[0].additions.0, 1.0);
+                assert_eq!(ready.files[0].additions.get(), 1);
                 normalize_document(&mut snapshot);
                 include_str!("../../tests/fixtures/comparison-retry.json")
             } else {
@@ -389,12 +389,16 @@ async fn bounds_untracked_line_counting_across_the_comparison_summary() {
                 ready
                     .files
                     .iter()
-                    .map(|entry| (entry.path.as_str(), entry.additions.0, entry.stats_known))
+                    .map(|entry| (
+                        entry.path.as_str(),
+                        entry.additions.get(),
+                        entry.stats_known
+                    ))
                     .collect::<Vec<_>>(),
                 [
-                    ("one.txt", 1.0, None),
-                    ("three.txt", 1.0, None),
-                    ("two.txt", 0.0, Some(false))
+                    ("one.txt", 1, None),
+                    ("three.txt", 1, None),
+                    ("two.txt", 0, Some(false))
                 ],
             );
             normalize_document(&mut result);
@@ -478,7 +482,7 @@ async fn compares_live_revisions_working_tree_and_endpoint_freshness_with_bun() 
         let GitComparisonSnapshotResponse::Ready(working) = &got_snapshots[2] else { panic!("expected ready worktree comparison"); };
         let untracked = working.files.iter().find(|file| file.path.starts_with("unicode-")).unwrap();
         assert_eq!(untracked.raw_status, "?");
-        assert_eq!(untracked.additions.0, 2.0);
+        assert_eq!(untracked.additions.get(), 2);
         assert!(working.files.iter().any(|file| file.body_state == GitReviewBodyState::Binary));
         assert!(matches!(got_snapshots[3], GitComparisonSnapshotResponse::NoMergeBase { .. }));
         assert!(matches!(got_snapshots[4], GitComparisonSnapshotResponse::NotFound { endpoint: GitComparisonEndpointSide::To, .. }));

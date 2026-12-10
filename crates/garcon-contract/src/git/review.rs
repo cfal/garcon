@@ -91,8 +91,8 @@ pub struct GitReviewFileSummary {
     pub index_status: String,
     pub work_tree_status: String,
     pub category: GitFileReviewCategory,
-    pub additions: Number,
-    pub deletions: Number,
+    pub additions: JsSafeU64,
+    pub deletions: JsSafeU64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stats_known: Option<bool>,
     pub estimated_rows: Number,

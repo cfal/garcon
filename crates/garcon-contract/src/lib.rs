@@ -96,6 +96,7 @@ pub mod handoff_timeouts;
 pub mod hidden_bash_command_patterns;
 pub mod http_error;
 pub mod input_format;
+pub mod js_safe_u64;
 pub mod json;
 pub mod model_catalog;
 pub mod model_routing;

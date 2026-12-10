@@ -2,7 +2,6 @@ use garcon_contract::git::{
     GitChangeKind, GitReviewBodyState, GitWorkbenchSnapshotReady, GitWorkbenchTreeStatsState,
     TreeNode, TreeNodeKind,
 };
-use garcon_js::Number;
 use tokio::fs;
 
 use super::*;
@@ -41,8 +40,11 @@ async fn ready(
     ready
 }
 
-fn stats(node: &TreeNode) -> (Option<Number>, Option<Number>) {
-    (node.additions, node.deletions)
+fn stats(node: &TreeNode) -> (Option<u64>, Option<u64>) {
+    (
+        node.additions.map(|count| count.get()),
+        node.deletions.map(|count| count.get()),
+    )
 }
 
 #[tokio::test]
@@ -103,13 +105,10 @@ async fn returns_tree_and_review_summary_from_one_loaded_snapshot() {
             );
             let node = &snapshot.tree.root[0];
             assert_eq!(node.path, "a.txt");
-            assert_eq!(stats(node), (Some(Number(1.0)), Some(Number(0.0))));
+            assert_eq!(stats(node), (Some(1), Some(0)));
             let summary = &snapshot.review_summary.files[0];
             assert_eq!(summary.path, "a.txt");
-            assert_eq!(
-                (summary.additions, summary.deletions),
-                (Number(1.0), Number(0.0))
-            );
+            assert_eq!((summary.additions.get(), summary.deletions.get()), (1, 0));
             assert_eq!(summary.body_state, GitReviewBodyState::Unloaded);
             assert_eq!(snapshot.selected_file.as_deref(), Some("a.txt"));
         })
@@ -142,17 +141,13 @@ async fn aggregates_directory_stats_from_each_changed_file_entry() {
             let nested = &src.children.as_ref().unwrap()[0];
             let files = nested.children.as_ref().unwrap();
             for (node, path, additions) in [
-                (src, "src", 76.0),
-                (nested, "src/nested", 76.0),
-                (&files[0], "src/nested/large.txt", 75.0),
-                (&files[1], "src/nested/small.txt", 1.0),
+                (src, "src", 76),
+                (nested, "src/nested", 76),
+                (&files[0], "src/nested/large.txt", 75),
+                (&files[1], "src/nested/small.txt", 1),
             ] {
                 assert_eq!(node.path, path);
-                assert_eq!(
-                    stats(node),
-                    (Some(Number(additions)), Some(Number(0.0))),
-                    "{path}"
-                );
+                assert_eq!(stats(node), (Some(additions), Some(0)), "{path}");
             }
         })
         .await;
@@ -192,7 +187,7 @@ async fn loads_numstat_for_paths_containing_tabs() {
             assert_eq!(snapshot.tree.root.len(), 1);
             let node = &snapshot.tree.root[0];
             assert_eq!(node.path, file);
-            assert_eq!(stats(node), (Some(Number(1.0)), Some(Number(0.0))));
+            assert_eq!(stats(node), (Some(1), Some(0)));
             assert_eq!(snapshot.review_summary.files[0].path, file);
         })
         .await;
@@ -228,11 +223,8 @@ async fn expands_untracked_directories_to_untracked_files() {
                     assert_eq!(facet.status, "?");
                     assert_eq!(facet.change_kind, GitChangeKind::Untracked);
                     let change = &facet.stats;
-                    assert_eq!(
-                        (change.additions, change.deletions),
-                        (Number(0.0), Number(0.0))
-                    );
-                    assert_eq!(stats(node), (Some(Number(0.0)), Some(Number(0.0))));
+                    assert_eq!((change.additions.get(), change.deletions.get()), (0, 0));
+                    assert_eq!(stats(node), (Some(0), Some(0)));
                 }
             }
         })

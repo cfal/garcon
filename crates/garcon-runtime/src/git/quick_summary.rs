@@ -3,8 +3,9 @@
 use std::cell::RefCell;
 
 use garcon_contract::git::{GitQuickSummaryDiffStats, GitQuickSummaryResponse};
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{Number, trim, utf16};
+use garcon_js::{trim, utf16};
 use tokio_util::sync::CancellationToken;
 
 use super::diff_file_list::parse_numstat_z;
@@ -170,7 +171,7 @@ pub(super) async fn get_quick_summary_with(
             if has_tracked_changes {
                 collect_diff_stats(project_path, trace, signal, run).await
             } else {
-                Ok(Some(GitQuickSummaryDiffStats { additions: Number(0.0), deletions: Number(0.0) }))
+                Ok(Some(GitQuickSummaryDiffStats { additions: JsSafeU64::ZERO, deletions: JsSafeU64::ZERO }))
             }
         },
     )?;
@@ -212,16 +213,20 @@ async fn collect_diff_stats(
         return Ok(None);
     };
     let totals = |output: &str| {
-        parse_numstat_z(output)
-            .values()
-            .fold((0.0, 0.0), |(adds, deletes), entry| {
-                (adds + entry.additions.0, deletes + entry.deletions.0)
-            })
+        parse_numstat_z(output).values().fold(
+            (JsSafeU64::ZERO, JsSafeU64::ZERO),
+            |(adds, deletes), entry| {
+                (
+                    adds.saturating_add(entry.additions),
+                    deletes.saturating_add(entry.deletions),
+                )
+            },
+        )
     };
     let (working_adds, working_deletes) = totals(&working.stdout);
     let (cached_adds, cached_deletes) = totals(&cached.stdout);
     Ok(Some(GitQuickSummaryDiffStats {
-        additions: Number(working_adds + cached_adds),
-        deletions: Number(working_deletes + cached_deletes),
+        additions: working_adds.saturating_add(cached_adds),
+        deletions: working_deletes.saturating_add(cached_deletes),
     }))
 }
