@@ -7,7 +7,7 @@ use garcon_chats::chat_tag_mutation_service::{
 };
 use garcon_contract::{
     agents::AgentModelOption,
-    chat_command_contracts::{CommandStatus, parse_agent_run_command_request},
+    chat_command_contracts::{AgentRunCommandRequest, CommandStatus},
     chat_id::parse_chat_id,
     error_codes::ErrorCode,
 };
@@ -113,7 +113,7 @@ async fn retries_unpublished_admission_failure_without_dispatching_a_duplicate()
             let root = tempfile::tempdir().unwrap();
             let (queue, ports) = fixture("receipt");
             let commands = commands(root.path(), queue.clone()).await;
-            let input = parse_agent_run_command_request(&json!({
+            let input: AgentRunCommandRequest = serde_json::from_value(json!({
                 "chatId": CHAT, "transcriptViewId": "view-1", "command": "synthetic prompt",
                 "clientRequestId": "a", "clientMessageId": "message", "tagsToAdd": ["synthetic"],
             }))
@@ -170,7 +170,7 @@ async fn lock_held_http_admission_retains_the_original_scheduled_retry_policy() 
             let root = tempfile::tempdir().unwrap();
             let (queue, ports) = fixture("receipt");
             let commands = commands(root.path(), queue).await;
-            let input = parse_agent_run_command_request(&json!({
+            let input: AgentRunCommandRequest = serde_json::from_value(json!({
                 "chatId": CHAT, "transcriptViewId": "view-1", "command": "synthetic prompt",
                 "clientRequestId": "scheduled-request", "clientMessageId": "scheduled-input",
             }))

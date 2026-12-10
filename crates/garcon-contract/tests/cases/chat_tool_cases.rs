@@ -196,28 +196,78 @@ mod async_question_titles {
             "expectedAgentOwnershipEpoch": "owner-1", "questionReply": reply});
         let mut run = req.clone();
         run["command"] = json!(command);
-        assert_eq!(
-            json!(parse_agent_run_command_request(&run).unwrap())["questionReply"],
-            reply
-        );
-        run["command"] = json!("Different text");
-        assert!(parse_agent_run_command_request(&run).is_err());
+        let run_request =
+            |run: &Value| serde_json::from_value::<AgentRunCommandRequest>(run.clone());
+        let steer_request =
+            |steer: &Value| serde_json::from_value::<SteerCommandRequest>(steer.clone());
+        assert_eq!(json!(run_request(&run).unwrap())["questionReply"], reply);
+        let mut different = run.clone();
+        different["command"] = json!("Different text");
+        let unanchored = deserialize_error::<AgentRunCommandRequest>(&different).unwrap();
+        let image = json!([{"data": "data:image/png;base64,iVBORw0K", "name": "screen.png", "mimeType": "image/png"}]);
+        let handoff = json!({"target": {"agentId": "claude", "model": "fixture"}, "expectedAgentOwnershipEpoch": "owner-2"});
+        let presentation = json!({"origin": "cli", "style": "error", "title": "Blocker"});
+        for (key, value) in [
+            ("images", image),
+            ("handoff", handoff),
+            ("userMessagePresentation", presentation.clone()),
+        ] {
+            let mut invalid = run.clone();
+            invalid[key] = value;
+            assert_eq!(
+                deserialize_error::<AgentRunCommandRequest>(&invalid).as_ref(),
+                Some(&unanchored),
+                "{key}"
+            );
+        }
         let mut steer = req;
         steer["content"] = json!(command);
-        let parsed = json!(parse_steer_command_request(&steer).unwrap());
+        let parsed = json!(steer_request(&steer).unwrap());
         assert_eq!(parsed["questionReply"], reply);
         assert_eq!(parsed["expectedAgentOwnershipEpoch"], "owner-1");
         for key in ["expectedAgentId", "expectedAgentOwnershipEpoch"] {
+            let mut invalid = run.clone();
+            invalid.as_object_mut().unwrap().remove(key);
+            assert_eq!(
+                deserialize_error::<AgentRunCommandRequest>(&invalid).as_ref(),
+                Some(&unanchored),
+                "{key}"
+            );
             let mut invalid = steer.clone();
             invalid.as_object_mut().unwrap().remove(key);
-            assert!(parse_steer_command_request(&invalid).is_err());
+            assert_eq!(
+                deserialize_error::<SteerCommandRequest>(&invalid).as_ref(),
+                Some(&unanchored),
+                "{key}"
+            );
         }
-        let mut invalid = steer.clone();
-        invalid["questionReply"]["source"]["chatId"] = json!("1000000000000002");
-        assert!(parse_steer_command_request(&invalid).is_err());
-        let mut invalid = steer.clone();
-        invalid["whenTurnUnavailable"] = json!("queue");
-        assert!(parse_steer_command_request(&invalid).is_err());
+        for (key, value) in [
+            ("whenTurnUnavailable", json!("queue")),
+            ("handoff", Value::Null),
+            ("images", json!(["x"])),
+            ("userMessagePresentation", presentation),
+            ("content", json!("Different text")),
+        ] {
+            let mut invalid = steer.clone();
+            invalid[key] = value;
+            assert_eq!(
+                deserialize_error::<SteerCommandRequest>(&invalid).as_ref(),
+                Some(&unanchored),
+                "{key}"
+            );
+        }
+        for (key, value) in [
+            ("chatId", json!("1000000000000002")),
+            ("transcriptViewId", json!("view-2")),
+        ] {
+            let mut invalid = steer.clone();
+            invalid["questionReply"]["source"][key] = value;
+            assert_eq!(
+                deserialize_error::<SteerCommandRequest>(&invalid).as_ref(),
+                Some(&unanchored),
+                "{key}"
+            );
+        }
 
         let mut other = steer;
         other["command"] = json!(command);

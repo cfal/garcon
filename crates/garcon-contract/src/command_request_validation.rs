@@ -1,7 +1,7 @@
 use garcon_js::{OptionalNullable, trim};
 use serde::{
     Deserialize, Deserializer, Serialize,
-    de::{Error as _, Unexpected},
+    de::{Error as _, IgnoredAny, Unexpected},
 };
 use serde_json::{Map, Value};
 use thiserror::Error;
@@ -158,6 +158,31 @@ impl<'de> Deserialize<'de> for PositiveSafeInteger {
             ))
         }
     }
+}
+
+pub(crate) fn sorted_unique_ordinals(ordinals: Vec<PositiveSafeInteger>) -> Option<Vec<u64>> {
+    let mut ordinals: Vec<u64> = ordinals.into_iter().map(PositiveSafeInteger::get).collect();
+    ordinals.sort_unstable();
+    ordinals.dedup();
+    (!ordinals.is_empty()).then_some(ordinals)
+}
+
+pub(crate) fn absent<T>() -> OptionalNullable<T> {
+    OptionalNullable::ABSENT
+}
+
+pub(crate) struct Present;
+
+impl<'de> Deserialize<'de> for Present {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        IgnoredAny::deserialize(deserializer).map(|_| Self)
+    }
+}
+
+pub(crate) fn present<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Present>, D::Error> {
+    Present::deserialize(deserializer).map(Some)
 }
 
 pub fn request_record(value: &Value) -> Result<&Map<String, Value>, CommandRequestValidationError> {

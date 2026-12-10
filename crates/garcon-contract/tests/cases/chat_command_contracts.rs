@@ -61,9 +61,6 @@ fn main_dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
         "parseStartChatCommandRequest" => {
             wire(parse_start_chat_command_request(&input).map_err(thrown)?)
         }
-        "parseAgentRunCommandRequest" => {
-            wire(parse_agent_run_command_request(&input).map_err(thrown)?)
-        }
         "parseAgentHandoffCommandRequest" => {
             wire(parse_agent_handoff_command_request(&input).map_err(thrown)?)
         }
@@ -76,7 +73,6 @@ fn main_dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
         "parseForkRunCommandRequest" => {
             wire(parse_fork_run_command_request(&input).map_err(thrown)?)
         }
-        "parseSteerCommandRequest" => wire(parse_steer_command_request(&input).map_err(thrown)?),
         "normalizeAskUserQuestionDecisionResponse" => {
             wire(normalize_ask_user_question_decision_response(&input))
         }
@@ -180,7 +176,9 @@ fn wire_matches_bun_parser_field_order_and_permission_response_json() {
         let input = garcon_js::json::parse(request["input"].as_str().unwrap()).unwrap();
         let actual = match index {
             0 => serde_json::to_string(&parse_start_chat_command_request(&input).unwrap()),
-            1 => serde_json::to_string(&parse_agent_run_command_request(&input).unwrap()),
+            1 => serde_json::to_string(
+                &serde_json::from_value::<AgentRunCommandRequest>(input.clone()).unwrap(),
+            ),
             2 => serde_json::to_string(&parse_agent_handoff_command_request(&input).unwrap()),
             3 => serde_json::to_string(&parse_fork_chat_command_request(&input).unwrap()),
             4 => serde_json::to_string(

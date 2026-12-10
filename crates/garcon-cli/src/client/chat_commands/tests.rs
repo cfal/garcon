@@ -1,9 +1,8 @@
 use garcon_contract::{
     chat_command_contracts::{
         AgentRunCommandRequest, AgentStopCommandRequest, ForkChatCommandRequest,
-        PermissionDecisionCommandRequest, SteerCommandRequest, parse_agent_run_command_request,
-        parse_fork_run_command_request, parse_start_chat_command_request,
-        parse_steer_command_request,
+        PermissionDecisionCommandRequest, SteerCommandRequest, parse_fork_run_command_request,
+        parse_start_chat_command_request,
     },
     chat_fork_command_parsing::parse_fork_chat_command_request,
 };
@@ -26,7 +25,7 @@ const SOURCE_CHAT_ID: &str = "1785337200123400";
 const OTHER_CHAT_ID: &str = "1785337200123401";
 
 fn run_request() -> AgentRunCommandRequest {
-    parse_agent_run_command_request(&json!({
+    serde_json::from_value(json!({
         "clientRequestId": "request-1",
         "clientMessageId": "message-1",
         "chatId": CHAT_ID,
@@ -37,7 +36,7 @@ fn run_request() -> AgentRunCommandRequest {
 }
 
 fn steer_request() -> SteerCommandRequest {
-    parse_steer_command_request(&json!({
+    serde_json::from_value(json!({
         "clientRequestId": "request-1",
         "clientMessageId": "message-1",
         "chatId": CHAT_ID,

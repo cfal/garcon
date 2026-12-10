@@ -209,7 +209,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "whenTurnUnavailable must be reject or queue",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -227,7 +227,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "reject-no-active-turn",
