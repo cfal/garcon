@@ -1,8 +1,10 @@
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_cli::{
     errors::{CliErrorPhase, CliExitCode},
-    output::CliOutput,
-    terminal_receipt::{require_completed_turn_receipt, write_terminal_result},
+    output::{
+        CliOutput,
+        terminal_receipt::{require_completed_turn_receipt, write_terminal_result},
+    },
 };
 use garcon_contract::agent_turn_receipt::parse_agent_turn_receipt;
 use serde_json::{Value, json};

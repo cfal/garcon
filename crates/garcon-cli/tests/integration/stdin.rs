@@ -1,9 +1,12 @@
 use std::time::Duration;
 
 use garcon_cli::{
-    abortable_delay::abortable_delay, errors::CliExitCode,
-    executor_args::read_executor_connection_stdin,
-    schedule_definition::read_schedule_definition_stdin, ticket_stdin::read_ticket_stdin,
+    abortable_delay::abortable_delay,
+    args::{
+        executor::read_executor_connection_stdin,
+        schedule_definition::read_schedule_definition_stdin, ticket_stdin::read_ticket_stdin,
+    },
+    errors::CliExitCode,
 };
 use garcon_contract::tickets::TICKET_LIMITS;
 use tokio::io::{AsyncWriteExt, duplex};

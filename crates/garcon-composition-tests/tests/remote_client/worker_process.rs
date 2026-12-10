@@ -7,7 +7,7 @@ use garcon_base::{
     executor_connection_url::parse_connection_url, executor_disconnect::as_agent_call_error,
     log::create_logger,
 };
-use garcon_cli::discovery::{RuntimeDiscoveryOptions, discover_runtime};
+use garcon_cli::client::discovery::{RuntimeDiscoveryOptions, discover_runtime};
 use garcon_contract::cli_runtime_paths::RuntimeSelection;
 use garcon_interface::{errors::AgentDeliveryOutcome, execution_runtime::ExecutorAvailability};
 use garcon_js::json::{Opaque, parse};

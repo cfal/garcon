@@ -1,9 +1,9 @@
 use std::{error::Error, io, path::Path};
 
 use bytes::Bytes;
-use garcon_cli::{
+use garcon_cli::client::{
+    GarconClient, GarconClientError,
     discovery::{RuntimeDiscoveryOptions, discover_runtime},
-    garcon_client::{GarconClient, GarconClientError},
 };
 use garcon_contract::{
     chat_command_contracts::{parse_agent_run_command_request, parse_agent_stop_command_request},

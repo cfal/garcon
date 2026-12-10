@@ -29,13 +29,15 @@ use garcon_js::{
 use serde_json::{Value, json};
 
 use crate::{
-    catalog_selection::{RequestedModelSelection, RequestedStartSelection},
-    chat_metadata::ChatMetadataCommand,
-    chat_permission::{PermissionControl, PermissionDecision},
-    chat_row::AddRowCliCommand,
-    consultation::{ConsultationOptions, ResumeInvocation, StartInvocation},
+    args::parse_options::ParsedOptions,
+    commands::{
+        catalog_selection::{RequestedModelSelection, RequestedStartSelection},
+        chat_metadata::ChatMetadataCommand,
+        chat_permission::{PermissionControl, PermissionDecision},
+        chat_row::AddRowCliCommand,
+        consultation::{ConsultationOptions, ResumeInvocation, StartInvocation},
+    },
     errors::{CliError, argument_error},
-    parse_options::ParsedOptions,
 };
 
 use super::{CliInput, Command, control_chat_id, nonempty, one_chat, reject_except, require};

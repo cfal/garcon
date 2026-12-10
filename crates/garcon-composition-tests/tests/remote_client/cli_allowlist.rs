@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::BTreeSet, fs, path::Path, rc::Rc};
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::{StreamExt, stream};
-use garcon_cli::garcon_client::GarconClient;
+use garcon_cli::client::GarconClient;
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     chat_command_contracts::{
@@ -383,7 +383,7 @@ fn public_client_methods() -> BTreeSet<String> {
     }
     let mut methods = ClientMethods::default();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../garcon-cli/src");
-    visit(&source.join("garcon_client.rs"), &mut methods);
-    visit(&source.join("garcon_client"), &mut methods);
+    visit(&source.join("client.rs"), &mut methods);
+    visit(&source.join("client"), &mut methods);
     methods.0
 }

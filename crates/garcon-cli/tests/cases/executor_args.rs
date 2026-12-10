@@ -1,7 +1,7 @@
 use garcon_cases::{CaseError, replay, unknown};
-use garcon_cli::{
+use garcon_cli::args::{
     connection_options::CliConnectionOptions,
-    executor_args::{EXECUTOR_STRING_OPTIONS, parse_executor_cli_command},
+    executor::{EXECUTOR_STRING_OPTIONS, parse_executor_cli_command},
     parse_options::{OptionSpec, OptionType, parse_options},
     shared_options::SHARED_PARSE_OPTIONS,
 };

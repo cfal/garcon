@@ -1,8 +1,8 @@
 use garcon_cases::{CaseError, replay, unknown};
-use garcon_cli::{
+use garcon_cli::args::{
     connection_options::CliConnectionOptions,
     parse_options::{OptionSpec, OptionType, parse_options},
-    schedule_args::parse_schedule_cli_command,
+    schedule::parse_schedule_cli_command,
 };
 use garcon_contract::cli_runtime_paths::RuntimeSelection;
 use garcon_js::json;

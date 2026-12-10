@@ -1,7 +1,9 @@
 use garcon_cases::{CaseError, replay, text};
 use garcon_cli::{
-    chat_catalog::{ChatsCliCommand, build_chat_catalog_result, format_chat_catalog_result},
-    connection_options::CliConnectionOptions,
+    args::connection_options::CliConnectionOptions,
+    commands::chat_catalog::{
+        ChatsCliCommand, build_chat_catalog_result, format_chat_catalog_result,
+    },
 };
 use garcon_contract::{chat_list::parse_chat_list_response, cli_runtime_paths::RuntimeSelection};
 use serde_json::json;

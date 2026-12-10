@@ -1,5 +1,7 @@
 use garcon_cases::{CaseError, replay, unknown};
-use garcon_cli::chat_permission::{PermissionControl, permission_decision_client_request_id};
+use garcon_cli::commands::chat_permission::{
+    PermissionControl, permission_decision_client_request_id,
+};
 use garcon_contract::chat_id::parse_chat_id;
 use serde_json::json;
 

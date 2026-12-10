@@ -1,8 +1,10 @@
 use garcon_cases::{CaseError, replay, text, unknown};
 use garcon_cli::{
-    connection_options::{connection_command_prefix, connection_option_entries},
-    executor_path::is_absolute_executor_path,
-    shell_quote::shell_quote,
+    args::{
+        connection_options::{connection_command_prefix, connection_option_entries},
+        executor_path::is_absolute_executor_path,
+    },
+    output::shell_quote::shell_quote,
 };
 use serde_json::json;
 

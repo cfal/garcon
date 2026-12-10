@@ -11,11 +11,13 @@ use garcon_base::{
 };
 use garcon_chats::store::{ChatRegistry, NewChatRegistryEntry};
 use garcon_cli::{
-    connection_options::CliConnectionOptions,
+    args::{
+        connection_options::CliConnectionOptions,
+        executor::{ExecutorCliCommand, ExecutorOperation},
+    },
+    client::{GarconClient, GarconClientError},
+    commands::executor::run_executor_command,
     errors::CliErrorPhase,
-    executor_args::{ExecutorCliCommand, ExecutorOperation},
-    executor_commands::run_executor_command,
-    garcon_client::{GarconClient, GarconClientError},
     output::CliOutput,
 };
 use garcon_contract::{

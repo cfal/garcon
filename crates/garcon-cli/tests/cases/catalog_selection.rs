@@ -1,6 +1,6 @@
 use garcon_cases::{CaseError, replay, text, unknown};
 use garcon_cli::{
-    catalog_selection::{
+    commands::catalog_selection::{
         RequestedModelSelection, RequestedStartSelection, require_catalog_agent,
         require_catalog_models, require_catalog_provider, resolve_catalog_model_selection,
         resolve_handoff_selection, resolve_model_selection, resolve_start_selection,

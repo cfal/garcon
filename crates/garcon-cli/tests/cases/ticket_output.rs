@@ -1,8 +1,10 @@
 use garcon_cases::{CaseError, replay, text, unknown};
 use garcon_cli::{
-    connection_options::CliConnectionOptions,
-    terminal_output::{terminal_body, terminal_line},
-    ticket_output::{ticket_json_output, ticket_retry_diagnostic, ticket_shell_argument},
+    args::connection_options::CliConnectionOptions,
+    output::{
+        terminal::{terminal_body, terminal_line},
+        ticket::{ticket_json_output, ticket_retry_diagnostic, ticket_shell_argument},
+    },
 };
 use garcon_contract::ticket_commands::parse_http_ticket_mutation_request;
 use serde::Deserialize;
