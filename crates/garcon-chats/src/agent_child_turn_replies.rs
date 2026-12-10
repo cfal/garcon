@@ -1,7 +1,6 @@
 use std::{future::Future, rc::Rc};
 
 use futures::future::LocalBoxFuture;
-use garcon_base::event_loop::microtask_hop;
 use garcon_contract::{
     agent_turn_receipt::{
         AgentTurnInterruptionReason, AgentTurnOutput, AgentTurnOutputCompleteness,
@@ -118,13 +117,11 @@ impl AgentChildTurnReplies {
                             } else {
                                 None
                             };
-                            microtask_hop().await;
                             Ok::<_, Box<dyn std::error::Error>>(recorded)
                         },
                         None,
                     )
                     .await??;
-                microtask_hop().await;
                 if let Some(recorded) = recorded
                     && child.replies.can_deliver(&address, &signal)?
                 {

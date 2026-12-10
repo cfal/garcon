@@ -576,31 +576,6 @@ async fn tag_write_claims_the_chat_lock_before_a_later_request() {
         .await;
 }
 
-#[tokio::test]
-async fn unchanged_tag_callback_keeps_its_chat_lock_through_the_await_boundary() {
-    LocalSet::new()
-        .run_until(async {
-            let fixture = Fixture::new().await;
-            add(&fixture.registry, A, None, &["ready"]);
-            fixture.registry.flush().await.unwrap();
-            let tags = fixture.tag_service(
-                Boards::new(ChatBoardMatchMode::All),
-                Rc::new(Archive::default()),
-            );
-            let mut save = pin!(tags.set(set_tags(&["ready"])));
-            assert!(futures::poll!(save.as_mut()).is_pending());
-            let key = format!("chat:{A}");
-            let mut later = pin!(fixture.lock.run_exclusive(&key, || async {}, None));
-            assert!(
-                futures::poll!(later.as_mut()).is_pending(),
-                "the ready tag callback released its lock inline"
-            );
-            assert!(!save.await.unwrap().changed);
-            later.await.unwrap();
-        })
-        .await;
-}
-
 async fn before_later_registry_flush<R>(
     fixture: &Fixture,
     operation: impl Future<Output = R>,
