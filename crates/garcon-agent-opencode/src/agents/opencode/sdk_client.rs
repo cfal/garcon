@@ -402,8 +402,9 @@ pub(super) mod tests {
     use super::*;
     use crate::agents::opencode::sse_events::stream_global_events;
 
-    // The pinned SDK on Bun 1.4.3 reports this for interrupted text, JSON and error bodies.
-    pub(in crate::agents::opencode) const CONNECTION_CLOSED: &str = "ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()";
+    // The shared provider HTTP client reports this for interrupted text, JSON and error bodies.
+    pub(in crate::agents::opencode) const CONNECTION_CLOSED: &str =
+        "ECONNRESET: The connection closed before the response was complete.";
 
     #[derive(Clone, Copy, Debug)]
     pub(in crate::agents::opencode) enum BodyFault {
