@@ -42,7 +42,7 @@ impl WorkingDirectoryPorts for RegisteredWorkingDirectory {
             Err(error) if gone(error.as_ref()) => return Ok(None),
             Err(error) => return Err(error),
         };
-        match self.ledger.probe_existing_pinned(&key).await {
+        match self.ledger.probe_existing_writable_pinned(&key).await {
             Ok(pin) => Ok(pin.map(|pin| NoticeWriter(Some(pin)))),
             Err(error) if gone(error.as_ref()) => Ok(None),
             Err(error) => Err(error),

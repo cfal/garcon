@@ -101,7 +101,7 @@ impl LeaseWriter {
         let key = self.key.clone();
         Box::pin(async move {
             match store {
-                Some(store) => store.probe_existing_pinned(&key).await,
+                Some(store) => store.probe_existing_writable_pinned(&key).await,
                 None => Ok(None),
             }
         })
@@ -187,6 +187,13 @@ impl TranscriptLedgerService {
 
     pub async fn probe_existing_pinned(&self, key: &LedgerKey) -> LedgerResult<Option<LedgerPin>> {
         self.store.probe_existing_pinned(key).await
+    }
+
+    pub async fn probe_existing_writable_pinned(
+        &self,
+        key: &LedgerKey,
+    ) -> LedgerResult<Option<LedgerPin>> {
+        self.store.probe_existing_writable_pinned(key).await
     }
 
     pub fn pin_installed(&self, key: &LedgerKey) -> LedgerResult<LedgerPin> {

@@ -597,3 +597,55 @@ async fn dropping_clear_waiter_keeps_the_lock_and_releases_only_after_cancellati
         })
         .await;
 }
+
+#[tokio::test]
+async fn clear_on_a_legacy_chat_waits_for_its_cutover_and_matches_a_native_clear() {
+    use super::migration_races::{convert_to_legacy, gated_migration, legacy_path, settle_pending};
+    LocalSet::new()
+        .run_until(async {
+            for target in [
+                ClearChatTarget::All,
+                ClearChatTarget::BeforeMessage { ordinal: 6 },
+            ] {
+                let native_root = tempfile::tempdir().unwrap();
+                let native = fixture(native_root.path()).await;
+                let native_request = request(&native.store, target.clone()).await;
+                native
+                    .clear
+                    .clear(native_request, CancellationToken::new())
+                    .await
+                    .unwrap();
+                let expected = snapshot(&native.store).await;
+                native.ledger.drain_managed_for_shutdown().await.unwrap();
+
+                let root = tempfile::tempdir().unwrap();
+                let f = fixture(root.path()).await;
+                let request = request(&f.store, target).await;
+                convert_to_legacy(&f.store, CHAT).await;
+                let legacy = legacy_path(&f.store, CHAT);
+                let bytes = std::fs::read(&legacy).unwrap();
+                let (migration, gate) = gated_migration(&f.store);
+                let clear = {
+                    let clear = f.clear.clone();
+                    tokio::task::spawn_local(async move {
+                        clear.clear(request, CancellationToken::new()).await
+                    })
+                };
+                gate.wait_reached().await;
+                settle_pending(&[&|| clear.is_finished()]).await;
+                assert_eq!(std::fs::read(&legacy).unwrap(), bytes);
+                gate.release.notify_one();
+                let response = timeout(Duration::from_secs(20), clear)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(response.transcript_view_id, REPLACEMENT);
+                assert!(!legacy.exists());
+                assert_eq!(snapshot(&f.store).await, expected);
+                migration.close().await;
+                f.ledger.drain_managed_for_shutdown().await.unwrap();
+            }
+        })
+        .await;
+}

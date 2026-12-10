@@ -8,7 +8,7 @@ mod clear;
 mod idle_residency;
 mod input_cases;
 mod legacy_fixture;
-mod legacy_ledgers;
+mod migration_races;
 mod native_activity;
 mod presentation_views;
 mod producer_lease;
