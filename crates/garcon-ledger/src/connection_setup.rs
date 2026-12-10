@@ -8,6 +8,7 @@ use std::{
 use garcon_base::{
     event_loop_stalls::STALL_REPORT_THRESHOLD_MS,
     log::{Logger, ScopedLogger, create_logger},
+    private_file::OwnerOnly,
 };
 use garcon_js::path::native;
 use indexmap::IndexMap;
@@ -17,7 +18,7 @@ use serde::Serialize;
 use crate::{
     connection_entry::{ConnectionCloseAttempt, ConnectionEntry, ViewRecord},
     contracts::{TranscriptView, TranscriptViewId, TranscriptViewStatus, transcript_view_id},
-    directories::{chmod, ensure_ledger_chat_directory},
+    directories::ensure_ledger_chat_directory,
     errors::LedgerError,
     file_stat::stat_size_if_exists,
     input_composition::ResendCache,
@@ -217,7 +218,7 @@ fn open_connection_timed(
     timings.measure("stagingCleanup", || {
         clean_staging_views(&db, views, retained_staging_views)
     })?;
-    timings.measure("permissions", || chmod(&database_path, 0o600))?;
+    timings.measure("permissions", || OwnerOnly::File.restrict(&database_path))?;
     let ordinal = match &current {
         Some(view) => {
             timings.measure("nextOrdinal", || next_ordinal(&db, view.view_id.as_str()))?

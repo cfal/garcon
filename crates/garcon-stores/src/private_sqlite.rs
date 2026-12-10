@@ -1,10 +1,10 @@
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io;
 use std::path::Path;
 use std::time::Duration;
 
 use crate::error::StoreResult;
-use garcon_base::file_stat::stat_std_handle;
+use garcon_base::{file_stat::stat_std_handle, private_file};
 use rusqlite::{Connection, OpenFlags};
 
 #[derive(Clone, Copy)]
@@ -15,14 +15,12 @@ enum Mode {
 }
 
 fn secure_file(path: &Path, mode: Mode) -> StoreResult<Option<File>> {
-    let mut options = OpenOptions::new();
+    let mut options = private_file::file_options();
     options.read(true).write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .mode(0o600);
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     #[cfg(windows)]
     {
@@ -52,11 +50,7 @@ fn secure_file(path: &Path, mode: Mode) -> StoreResult<Option<File>> {
     if !metadata.is_file() {
         return Err("SQLite database path is not a regular file.".into());
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    }
+    private_file::restrict_open_file(&file)?;
     Ok(Some(file))
 }
 

@@ -6,9 +6,9 @@ use std::{
     rc::Rc,
 };
 
-use garcon_base::{event_loop::EventLoopSteps, log::Logger};
+use garcon_base::{event_loop::EventLoopSteps, log::Logger, private_file};
 
-use crate::{directories::private_directory_builder, sqlite_operations::LedgerResult};
+use crate::sqlite_operations::LedgerResult;
 
 use super::{
     LOGGER, LedgerKey, TranscriptLedgerStore, is_chat_directory_name,
@@ -194,7 +194,7 @@ fn rename_chat_to_trash(root: &Path, chat_id: &str) -> io::Result<Option<PathBuf
             if let Some(kind) = other {
                 ignore_missing(unlink_non_directory(&trash, kind))?;
             }
-            match private_directory_builder().create(&trash) {
+            match private_file::directory_builder().create(&trash) {
                 Err(error)
                     if error.kind() == io::ErrorKind::AlreadyExists
                         && entry_type(&trash)?.is_some_and(|kind| kind.is_dir()) => {}

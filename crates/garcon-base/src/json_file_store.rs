@@ -12,6 +12,7 @@ use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 use crate::log::{Logger, create_logger};
+use crate::private_file::{self, OwnerOnly};
 use crate::stored_json::parse_stored_json;
 
 pub const QUARANTINE_INFIX: &str = ".corrupt-";
@@ -123,9 +124,16 @@ pub trait AtomicBytesWriter {
         Self: 'async_trait;
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FileAccess {
+    #[default]
+    ProcessDefault,
+    OwnerOnly,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct JsonWriteOptions {
-    pub mode: Option<u32>,
+    pub access: FileAccess,
     pub trailing_newline: Option<bool>,
 }
 
@@ -223,7 +231,7 @@ impl<C: Clock, G: Fn() -> Uuid> JsonFileStore<C, G> {
         if options.trailing_newline != Some(false) {
             payload.push(b'\n');
         }
-        self.write_file_atomic(file_path, &payload, options.mode)
+        self.write_file_atomic(file_path, &payload, options.access)
             .await
     }
 
@@ -231,14 +239,15 @@ impl<C: Clock, G: Fn() -> Uuid> JsonFileStore<C, G> {
         &self,
         file_path: &str,
         payload: &[u8],
-        mode: Option<u32>,
+        access: FileAccess,
     ) -> Result<(), WriteFileError> {
         let dir = native::dirname(file_path);
         let base = native::basename(file_path);
         let temporary_name = format!(".{base}.{}.{}.tmp", std::process::id(), (self.uuid)());
         let temporary_path = native::join(&[&dir, &temporary_name]);
         fs::create_dir_all(&dir).await?;
-        let result = write_candidate(&temporary_path, file_path, &dir, &base, payload, mode).await;
+        let result =
+            write_candidate(&temporary_path, file_path, &dir, &base, payload, access).await;
         if result.is_err() {
             let _ = fs::remove_file(&temporary_path).await;
         }
@@ -263,7 +272,7 @@ impl<C: Clock, G: Fn() -> Uuid, T: Serialize + ?Sized> AtomicJsonWriter<T> for J
                 path,
                 value,
                 JsonWriteOptions {
-                    mode: Some(0o600),
+                    access: FileAccess::OwnerOnly,
                     trailing_newline: None,
                 },
             )
@@ -286,7 +295,7 @@ impl<C: Clock, G: Fn() -> Uuid> AtomicBytesWriter for JsonFileStore<C, G> {
         Self: 'async_trait,
     {
         Box::pin(async move {
-            self.write_file_atomic(path, payload, Some(0o600))
+            self.write_file_atomic(path, payload, FileAccess::OwnerOnly)
                 .await
                 .map_err(AtomicWriteFailure::from_write_error)
         })
@@ -299,18 +308,11 @@ pub async fn repair_private_permissions(
     prefix: &str,
     description: &str,
 ) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Err(error) = fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).await
-        {
-            logger.warn(&format!(
-                "{prefix}: failed to repair {description} permissions: {error}"
-            ));
-        }
+    if let Err(error) = OwnerOnly::File.restrict_async(path).await {
+        logger.warn(&format!(
+            "{prefix}: failed to repair {description} permissions: {error}"
+        ));
     }
-    #[cfg(not(unix))]
-    let _ = (path, logger, prefix, description);
 }
 
 async fn newest_quarantine_path(file_path: &str) -> io::Result<Option<String>> {
@@ -341,16 +343,13 @@ async fn write_candidate(
     dir: &str,
     base: &str,
     payload: &[u8],
-    mode: Option<u32>,
+    access: FileAccess,
 ) -> Result<(), WriteFileError> {
-    let mut options = fs::OpenOptions::new();
+    let mut options = match access {
+        FileAccess::ProcessDefault => fs::OpenOptions::new(),
+        FileAccess::OwnerOnly => private_file::async_file_options(),
+    };
     options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    if let Some(mode) = mode {
-        options.mode(mode);
-    }
-    #[cfg(not(unix))]
-    let _ = mode;
     let mut file = options.open(temporary_path).await?;
     file.write_all(payload).await?;
     file.flush().await?;

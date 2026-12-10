@@ -3,7 +3,7 @@ use std::rc::Rc;
 use garcon_base::persistence::{DetachedWrites, Persistence};
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, has_node_error_code},
-    json_file_store::{JsonFileStore, JsonWriteOptions, sync_directory},
+    json_file_store::{FileAccess, JsonFileStore, JsonWriteOptions, sync_directory},
     keyed_lock::KeyedLock,
 };
 use garcon_contract::chat_canvas::{
@@ -328,7 +328,7 @@ async fn write(path: &str, canvas: &ChatCanvas) -> Result<()> {
             path,
             canvas,
             JsonWriteOptions {
-                mode: Some(0o600),
+                access: FileAccess::OwnerOnly,
                 ..JsonWriteOptions::default()
             },
         )

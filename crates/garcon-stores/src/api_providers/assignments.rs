@@ -10,6 +10,7 @@ use garcon_base::{
     json_file_store::{AtomicJsonWriter, JsonFileStore, sync_directory},
     keyed_lock::KeyedLock,
     listener_set::ListenerSet,
+    private_file,
     reference_retention::RetainReferences,
     subscription::Subscription,
 };
@@ -22,7 +23,7 @@ use garcon_js::{is_safe_integer, json, path::native};
 use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::Value;
-use tokio::{fs, io::AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 
 use super::{Listener, Result, publish, revision};
 
@@ -117,11 +118,11 @@ impl ApiProviderAssignmentStore {
     }
 
     pub async fn initialize_fresh_workspace(workspace: &Path) -> io::Result<()> {
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        options.mode(0o600);
-        let mut file = options.open(workspace.join(ASSIGNMENT_FILE)).await?;
+        let mut file = private_file::async_file_options()
+            .write(true)
+            .create_new(true)
+            .open(workspace.join(ASSIGNMENT_FILE))
+            .await?;
         file.write_all(FRESH_ASSIGNMENT_SEED).await?;
         file.flush().await?;
         file.sync_all().await?;

@@ -1,10 +1,13 @@
 use std::{error::Error, fs, io};
 
-use garcon_base::errors::{ErrorInput, has_node_error_code};
+use garcon_base::{
+    errors::{ErrorInput, has_node_error_code},
+    private_file::{self, OwnerOnly},
+};
 use garcon_js::path::native;
 
 pub fn ensure_ledger_root_directory(root_directory: &str) -> io::Result<String> {
-    private_directory_builder()
+    private_file::directory_builder()
         .recursive(true)
         .create(root_directory)?;
     realpath(root_directory)
@@ -20,7 +23,7 @@ pub fn ensure_ledger_chat_directory(
         );
     }
     let directory = native::join(&[root_directory, chat_id]);
-    if let Err(error) = private_directory_builder().create(&directory)
+    if let Err(error) = private_file::directory_builder().create(&directory)
         && !has_node_error_code(ErrorInput::Error(&error), "EEXIST")
     {
         return Err(error.into());
@@ -39,21 +42,8 @@ pub fn ensure_ledger_chat_directory(
         ))
         .into());
     }
-    chmod(&canonical, 0o700)?;
+    OwnerOnly::Directory.restrict(&canonical)?;
     Ok(canonical)
-}
-
-pub(crate) fn private_directory_builder() -> fs::DirBuilder {
-    let builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    let builder = {
-        use std::os::unix::fs::DirBuilderExt;
-
-        let mut builder = builder;
-        builder.mode(0o700);
-        builder
-    };
-    builder
 }
 
 fn realpath(path: &str) -> io::Result<String> {
@@ -72,19 +62,4 @@ fn realpath(path: &str) -> io::Result<String> {
         }
     }
     Ok(canonical.into_owned())
-}
-
-pub(crate) fn chmod(path: &str, mode: u32) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-
-        fs::set_permissions(path, fs::Permissions::from_mode(mode))
-    }
-    #[cfg(not(unix))]
-    {
-        let mut permissions = fs::metadata(path)?.permissions();
-        permissions.set_readonly(mode & 0o200 == 0);
-        fs::set_permissions(path, permissions)
-    }
 }

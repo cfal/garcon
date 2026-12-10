@@ -38,7 +38,11 @@ async fn failed_candidate_write_preserves_the_target_and_discards_the_candidate(
     if let Some(dir) = file_size_limited_test_dir() {
         let path = dir.join(TARGET);
         let result = JsonFileStore::default()
-            .write_file_atomic(path.to_str().unwrap(), b"{\"value\":2}\n", None)
+            .write_file_atomic(
+                path.to_str().unwrap(),
+                b"{\"value\":2}\n",
+                FileAccess::ProcessDefault,
+            )
             .await;
         let bytes = fs::read(path).await.unwrap();
         assert!(

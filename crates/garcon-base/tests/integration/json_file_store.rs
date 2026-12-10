@@ -2,7 +2,7 @@ use std::path::Path;
 use std::{error::Error, io::ErrorKind, os::unix::fs::PermissionsExt};
 
 use garcon_base::json_file_store::{
-    JsonFileStore, JsonWriteOptions, ReadJsonStateError, WriteFileError,
+    FileAccess, JsonFileStore, JsonWriteOptions, ReadJsonStateError, WriteFileError,
 };
 use garcon_base::private_file::assert_private_file;
 use garcon_js::{ManualClock, json::Opaque};
@@ -32,7 +32,7 @@ async fn writes_and_reads_original_state_in_both_directions() {
             rust.to_str().unwrap(),
             &state,
             JsonWriteOptions {
-                mode: Some(0o600),
+                access: FileAccess::OwnerOnly,
                 trailing_newline: Some(false),
             },
         )
@@ -87,7 +87,7 @@ async fn quarantines_malformed_state_without_losing_its_bytes_or_mode() {
     });
     let bytes = br#"{"synthetic": "#;
     store
-        .write_file_atomic(file_path, bytes, Some(0o600))
+        .write_file_atomic(file_path, bytes, FileAccess::OwnerOnly)
         .await
         .unwrap();
     let error = store
@@ -282,7 +282,11 @@ async fn opens_the_same_candidate_name_as_the_original() {
         .join(format!(".state.json.{}.{uuid}.tmp", std::process::id()));
     fs::create_dir(&candidate).await.unwrap();
     let error = store
-        .write_file_atomic(file.to_str().unwrap(), b"synthetic", None)
+        .write_file_atomic(
+            file.to_str().unwrap(),
+            b"synthetic",
+            FileAccess::ProcessDefault,
+        )
         .await
         .unwrap_err();
     let WriteFileError::Io(error) = error else {

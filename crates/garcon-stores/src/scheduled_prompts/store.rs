@@ -11,6 +11,7 @@ use garcon_base::{
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
     persistence::Persistence,
+    private_file,
     reference_retention::{ReferenceLease, RetainReferences},
     stored_json::parse_stored_json,
 };
@@ -332,11 +333,11 @@ async fn backup_file(
         "{file_path}.v{version}-backup-{timestamp}-{}",
         &uuid.simple().to_string()[..8]
     );
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    options.mode(0o600);
-    let mut candidate = options.open(&path).await?;
+    let mut candidate = private_file::async_file_options()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .await?;
     let written = async {
         candidate.write_all(source).await?;
         candidate.flush().await?;
