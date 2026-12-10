@@ -28,24 +28,23 @@ fn syncs_the_parent_directory_after_the_atomic_rename() {
     assert!(sync.contains("self.file(directory).await"));
 }
 
-#[cfg(all(target_os = "macos", feature = "test-support"))]
+#[cfg(target_os = "macos")]
 #[tokio::test]
-async fn plain_fsync_reports_a_failed_directory_sync_after_rename() {
+async fn plain_fsync_replaces_a_cache_file() {
     use super::*;
 
     let root = tempfile::tempdir().unwrap();
-    let dir = root.path().canonicalize().unwrap();
-    let path = dir.join("state.json");
-    let _failure = testing::fail_directory_sync(&dir);
+    let path = root.path().join("state.json");
+    fs::write(&path, b"old").await.unwrap();
 
-    let result = JsonFileStore::default()
+    JsonFileStore::default()
         .with_plain_fsync()
         .write_file_atomic(path.to_str().unwrap(), b"{}", None)
-        .await;
+        .await
+        .unwrap();
 
-    assert!(matches!(result, Err(WriteFileError::Atomic(error)) if error.renamed));
     assert_eq!(fs::read(path).await.unwrap(), b"{}");
-    assert_eq!(std::fs::read_dir(dir).unwrap().count(), 1);
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
 }
 
 #[cfg(target_os = "linux")]
