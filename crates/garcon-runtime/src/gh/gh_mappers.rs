@@ -243,10 +243,11 @@ pub(super) fn actor(raw: &Value) -> Option<GhActorIdentity> {
     })
 }
 
-static CANONICAL_MARKER: LazyLock<regress::Regex> = LazyLock::new(|| {
-    regress::Regex::new(
-        r"<!-- garcon-review [^\s#]+/[^\s#]+#[1-9]\d* (?:[a-f0-9]{40}|[a-f0-9]{64}) -->\s*$",
-    )
+static CANONICAL_MARKER: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(concat!(
+        r"<!-- garcon-review [^[\s\x{FEFF}--\x{85}]#]+/[^[\s\x{FEFF}--\x{85}]#]+",
+        r"#[1-9][0-9]* (?:[a-f0-9]{40}|[a-f0-9]{64}) -->[\s\x{FEFF}--\x{85}]*$",
+    ))
     .expect("valid review marker")
 });
 
@@ -261,7 +262,7 @@ pub fn build_review_target(raw: &Value, marker_prefix: &str) -> Option<PullReque
         .filter_map(|comment| {
             let id = nonempty(&comment["id"])?;
             let body = text(comment, "body");
-            let marker = trim_end(&body[CANONICAL_MARKER.find(body)?.range()]);
+            let marker = trim_end(CANONICAL_MARKER.find(body)?.as_str());
             if !marker.to_lowercase().starts_with(&prefix) {
                 return None;
             }
@@ -452,4 +453,19 @@ pub fn build_detail(
         file_bodies,
         threads,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_review_marker_allows_only_ecmascript_white_space_after_it() {
+        let marker =
+            "<!-- garcon-review owner/repo#12 0123456789abcdef0123456789abcdef01234567 -->";
+        assert!(CANONICAL_MARKER.is_match(&format!("{marker}\u{FEFF}\u{2028} ")));
+        assert!(!CANONICAL_MARKER.is_match(&format!("{marker}\u{85}")));
+        assert!(!CANONICAL_MARKER.is_match(&marker.replace("#12", "#1\u{663}")));
+        assert!(!CANONICAL_MARKER.is_match(&marker.replace("owner/", "own\u{FEFF}er/")));
+    }
 }

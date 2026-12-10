@@ -16,7 +16,7 @@ use garcon_js::{
     json::{Opaque, as_number},
     trim,
 };
-use regress::Regex;
+use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
@@ -250,11 +250,16 @@ fn nonempty_string(value: &Value) -> Option<&str> {
 
 fn rfc3339(value: &Value) -> Option<&str> {
     static FORMAT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$")
-            .expect("Codex RFC 3339 metadata shape")
+        Regex::new(concat!(
+            r"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?",
+            r"(?:[Zz]|[+-][0-9]{2}:[0-9]{2})$",
+        ))
+        .expect("Codex RFC 3339 metadata shape")
     });
     let value = nonempty_string(value)?;
-    FORMAT.find(value)?;
+    if !FORMAT.is_match(value) {
+        return None;
+    }
     date_parse(value).map(|_| value)
 }
 
@@ -279,4 +284,18 @@ pub(super) fn check_aborted(signal: &CancellationToken) -> ExecutorResult<()> {
         return Err(abort_error());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_rfc_3339_metadata_with_ascii_digits_only() {
+        assert_eq!(
+            rfc3339(&json!("2026-01-02T03:04:05.678Z")),
+            Some("2026-01-02T03:04:05.678Z")
+        );
+        assert_eq!(rfc3339(&json!("2026-01-0\u{663}T03:04:05Z")), None);
+    }
 }

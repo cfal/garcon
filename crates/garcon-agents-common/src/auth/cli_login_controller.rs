@@ -23,7 +23,7 @@ use garcon_interface::{
 };
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
-use regress::Regex;
+use regex::Regex;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     process::Command,
@@ -736,9 +736,13 @@ impl garcon_base::errors::DiagnosticError for CliLoginSessionError {
 static ANSI: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("ANSI sequence"));
 static LOGIN_URL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"https://\S+").expect("HTTPS address"));
+    LazyLock::new(|| Regex::new(r"https://[^\s\x{FEFF}--\x{85}]+").expect("HTTPS address"));
 static DEVICE_CODE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::with_flags(r"^\s+([A-Z0-9]+-[A-Z0-9]+)\s*$", "m").expect("device authorization code")
+    Regex::new(concat!(
+        r"(?:\A|[\n\r\x{2028}\x{2029}])[\s\x{FEFF}--\x{85}]+([A-Z0-9]+-[A-Z0-9]+)",
+        r"[\s\x{FEFF}--\x{85}]*(?:\z|[\n\r\x{2028}\x{2029}])",
+    ))
+    .expect("device authorization code")
 });
 
 fn strip_ansi(raw: &str) -> String {
@@ -755,19 +759,19 @@ fn strip_ansi(raw: &str) -> String {
 
 pub fn parse_device_auth(raw: &str) -> Option<AgentDeviceAuthInfo> {
     let output = strip_ansi(raw);
-    let url = LOGIN_URL.find(&output)?.range();
-    let code = DEVICE_CODE.find(&output)?.group(1)?;
+    let url = LOGIN_URL.find(&output)?.as_str();
+    let code = DEVICE_CODE.captures(&output)?.get(1)?.as_str();
     Some(AgentDeviceAuthInfo {
-        url: output[url].to_owned(),
-        code: Some(output[code].to_owned()),
+        url: url.to_owned(),
+        code: Some(code.to_owned()),
         needs_code: None,
     })
 }
 
 fn browser_auth_from_stripped(output: &str) -> Option<AgentDeviceAuthInfo> {
-    let url = LOGIN_URL.find(output)?.range();
+    let url = LOGIN_URL.find(output)?.as_str();
     Some(AgentDeviceAuthInfo {
-        url: output[url].to_owned(),
+        url: url.to_owned(),
         code: None,
         needs_code: Some(true),
     })

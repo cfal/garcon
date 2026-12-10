@@ -21,7 +21,7 @@ use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, collation::Collation, number_to_string, parse_int, path::native, trim};
 use indexmap::{IndexMap, IndexSet};
-use regress::Regex;
+use regex::Regex;
 use sha2::{Digest, Sha256};
 use tokio::fs::File;
 use tokio::io::AsyncReadExt;
@@ -882,7 +882,8 @@ fn transform_hunk_lines<'a>(
 }
 
 static HUNK_HEADER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$").expect("valid hunk-header pattern")
+    Regex::new(r"^@@ -([0-9]+)(?:,[0-9]+)? \+([0-9]+)(?:,[0-9]+)? @@([^\n\r\x{2028}\x{2029}]*)$")
+        .expect("valid hunk-header pattern")
 });
 
 fn build_hunk_header(
@@ -890,16 +891,16 @@ fn build_hunk_header(
     lines: &[std::borrow::Cow<'_, str>],
     start_offset: &mut f64,
 ) -> String {
-    let Some(matched) = HUNK_HEADER.find(raw) else {
+    let Some(captures) = HUNK_HEADER.captures(raw) else {
         return raw.into();
     };
-    let Some(old_start) = matched
-        .group(1)
-        .and_then(|range| parse_int(&raw[range], 10))
+    let Some(old_start) = captures
+        .get(1)
+        .and_then(|start| parse_int(start.as_str(), 10))
     else {
         return raw.into();
     };
-    let trailing = matched.group(3).map_or("", |range| &raw[range]);
+    let trailing = captures.get(3).map_or("", |trailing| trailing.as_str());
     let (mut old, mut new) = (0, 0);
     for line in lines {
         if line.starts_with('\\') {
@@ -1015,4 +1016,20 @@ async fn apply_patch(
         remote_branch: None,
         worktree_path: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_hunk_headers_with_ascii_digits_on_one_ecmascript_line() {
+        let header = HUNK_HEADER.captures("@@ -1,2 +3 @@ fn main()").unwrap();
+        assert_eq!(
+            (&header[1], &header[2], &header[3]),
+            ("1", "3", " fn main()")
+        );
+        assert!(!HUNK_HEADER.is_match("@@ -1 +1 @@ x\u{2028}"));
+        assert!(!HUNK_HEADER.is_match("@@ -\u{663} +1 @@"));
+    }
 }

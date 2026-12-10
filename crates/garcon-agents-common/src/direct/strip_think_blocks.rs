@@ -1,17 +1,19 @@
 use std::sync::LazyLock;
 
-use regress::Regex;
+use regex::Regex;
 
 static THINK_TAG_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::with_flags(r"<(/?)think\b[^>]*>", "i").expect("valid reasoning block expression")
+    Regex::new(r"<(/?)(?i-u:think)(?-u:\b)[^>]*>").expect("valid reasoning block expression")
 });
 
 pub fn strip_think_blocks(text: &str) -> String {
     let mut visible = String::new();
     let mut depth = 0;
     let mut flush_from = 0;
-    for tag in THINK_TAG_PATTERN.find_iter(text) {
-        if tag.group(1).is_some_and(|group| &text[group] == "/") {
+    for tag in THINK_TAG_PATTERN.captures_iter(text) {
+        let closing = tag.get(1).is_some_and(|group| group.as_str() == "/");
+        let tag = tag.get_match();
+        if closing {
             if depth > 0 {
                 depth -= 1;
             } else {
@@ -31,4 +33,17 @@ pub fn strip_think_blocks(text: &str) -> String {
         visible.push_str(&text[flush_from..]);
     }
     garcon_js::trim(&visible).to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_tags_with_ascii_case_folding_and_ascii_word_boundaries() {
+        assert_eq!(strip_think_blocks("a<THINK>r</think>b"), "ab");
+        assert_eq!(strip_think_blocks("a<think\u{e9}>r</think>b"), "ab");
+        assert_eq!(strip_think_blocks("a<thinking>b"), "a<thinking>b");
+        assert_eq!(strip_think_blocks("a<th\u{131}nk>r</think>b"), "b");
+    }
 }
