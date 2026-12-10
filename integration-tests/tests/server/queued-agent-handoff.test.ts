@@ -245,11 +245,14 @@ describe('native queued agent handoff', () => {
         });
         const before = (await client.getExecutionControl(chatId)).queue;
         expect(before.entries.map(entry => entry.owner?.agentId)).toEqual(['shell', directAgents.openAi.agentId]);
-        expect(await rejectionOf(client.moveQueued({
+        const move = {
           chatId, clientRequestId: crypto.randomUUID(), entryId: switching.entryId, targetEntryId: literal.entryId,
-          placement: 'before', expectedReorderRevision: before.reorderRevision,
+          placement: 'before' as const, expectedReorderRevision: before.reorderRevision,
           expectedSourceRevision: 1, expectedTargetRevision: 1,
-        }))).toMatchObject({ status: 409, body: { errorCode: 'OPERATION_UNSUPPORTED' } });
+        };
+        const denied = { status: 409, body: { errorCode: 'OPERATION_UNSUPPORTED' } };
+        expect(await rejectionOf(client.moveQueued(move))).toMatchObject(denied);
+        expect(await rejectionOf(client.moveQueued(move))).toMatchObject(denied);
         expect((await client.getExecutionControl(chatId)).queue).toEqual(before);
       } finally {
         await Bun.write(release, '');
