@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::error::Error;
 use std::rc::Rc;
 
-use garcon_agents_common::acp::{
+use garcon_agents_acp::{
     errors::{
         AcpRpcError, is_invalid_params_error, is_method_not_found_error,
         is_recoverable_load_failure, is_session_not_found_error,

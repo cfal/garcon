@@ -13,6 +13,7 @@ workspace = true
 async-trait.workspace = true
 futures.workspace = true
 garcon-base.workspace = true
+garcon-agents-acp.workspace = true
 garcon-agents-common.workspace = true
 garcon-contract.workspace = true
 garcon-interface.workspace = true

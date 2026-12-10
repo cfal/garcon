@@ -5,10 +5,10 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::task::LocalSet;
 
 use super::*;
-use crate::acp::protocol::garcon_initialize_params;
-use crate::acp::reconnect_policy::reconnect_acp_session;
-use crate::acp::testing::{FakeAcpControl, FakeAcpProcess};
-use crate::acp::transport::AcpTransportOptions;
+use crate::protocol::garcon_initialize_params;
+use crate::reconnect_policy::reconnect_acp_session;
+use crate::testing::{FakeAcpControl, FakeAcpProcess};
+use crate::transport::AcpTransportOptions;
 
 fn client(method: Option<&str>) -> (AcpClient, FakeAcpControl, UnboundedReceiver<String>) {
     let (process, control) = FakeAcpProcess::create();
@@ -258,8 +258,7 @@ async fn matches_the_original_client_and_reconnect_wire_bytes() {
     use std::time::Duration;
 
     let expected: Value =
-        garcon_js::json::parse(include_str!("../../../tests/fixtures/acp-client-wire.json"))
-            .unwrap();
+        garcon_js::json::parse(include_str!("../../tests/fixtures/acp-client-wire.json")).unwrap();
 
     LocalSet::new().run_until(tokio::time::timeout(Duration::from_secs(5), async {
         let (client, control, mut received) = client(Some("oauth-personal"));

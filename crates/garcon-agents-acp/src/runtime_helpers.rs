@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::task::{JoinHandle, spawn_local};
 
-use crate::shared::normalize_util::normalize_tool_input;
+use garcon_agents_common::shared::normalize_util::normalize_tool_input;
 
 use super::event_converter::as_string;
 use super::runtime_types::AcpExecutionRequest;

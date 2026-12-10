@@ -1,11 +1,9 @@
 use super::*;
-use garcon_agents_common::{
-    acp::{
-        testing::{Deferred, FakeAcpControl, FakeAcpProcess},
-        transport::{AcpTransport, AcpTransportOptions},
-    },
-    execution::runtime_events::runtime_event_type,
+use garcon_agents_acp::{
+    testing::{Deferred, FakeAcpControl, FakeAcpProcess},
+    transport::{AcpTransport, AcpTransportOptions},
 };
+use garcon_agents_common::execution::runtime_events::runtime_event_type;
 use garcon_interface::{
     host::AgentLogger,
     producer::{AgentFinalResponse, AgentTerminalPermission},
@@ -54,9 +52,8 @@ impl Cursor {
     fn start(
         &self,
         request: AcpExecutionRequest,
-    ) -> tokio::task::JoinHandle<
-        ExecutorResult<garcon_agents_common::acp::runtime_types::AcpStartedSession>,
-    > {
+    ) -> tokio::task::JoinHandle<ExecutorResult<garcon_agents_acp::runtime_types::AcpStartedSession>>
+    {
         let runtime = self.runtime.clone();
         tokio::task::spawn_local(async move { runtime.start_session(start(request)).await })
     }

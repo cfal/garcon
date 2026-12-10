@@ -24,7 +24,9 @@ fn role(package: &str) -> Option<Role> {
         | "garcon-outbound"
         | "garcon-test-doubles"
         | "garcon-tls" => Some(Role::Shared),
-        "garcon-executor" | "garcon-runtime" | "garcon-agents-common" => Some(Role::Executor),
+        "garcon-executor" | "garcon-runtime" | "garcon-agents-common" | "garcon-agents-acp" => {
+            Some(Role::Executor)
+        }
         "garcon-controller"
         | "garcon-stores"
         | "garcon-ledger"
@@ -51,7 +53,8 @@ fn may_depend_on(from: Role, to: Role) -> bool {
 }
 
 fn integration_may_depend_on(dependency: &str) -> bool {
-    role(dependency) == Some(Role::Shared) || dependency == "garcon-agents-common"
+    role(dependency) == Some(Role::Shared)
+        || matches!(dependency, "garcon-agents-common" | "garcon-agents-acp")
 }
 
 const SHARED_ORDER: [&str; 10] = [
@@ -107,8 +110,11 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
             let dependency = name_of(dependency_id).expect("dependency is a package");
             if matches!(
                 (name, dependency),
-                ("garcon-runtime", "garcon-agents-common")
-                    | ("garcon-agents-common", "reqwest")
+                (
+                    "garcon-runtime",
+                    "garcon-agents-common" | "garcon-agents-acp"
+                ) | ("garcon-agents-common" | "garcon-agents-acp", "reqwest")
+                    | ("garcon-agents-common", "garcon-agents-acp")
                     | ("garcon-contract", "async-trait" | "tokio-util")
                     | ("garcon-stores", "garcon-link")
                     | ("garcon-execution", "garcon-link")

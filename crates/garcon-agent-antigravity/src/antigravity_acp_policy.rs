@@ -1,19 +1,20 @@
 use std::rc::Rc;
 
 use garcon_agents_common::{
-    acp::{
-        client::AcpClient,
-        config_options::{config_option_choices, config_option_value, find_config_option},
-        errors::AcpRpcError,
-        policy::{
-            AcpAgentPolicy, AcpPrompt, AcpSessionConfigurationContext, AcpSessionStatePatch,
-            AcpSteeringProtocol, explicit_acp_model,
-        },
-        protocol::AcpSessionPromptResult,
-        runtime_types::AcpExecutionRequest,
-    },
     chats::artificial_native_path::create_artificial_native_path,
     shared::attachments::parse_attachment_data_url,
+};
+
+use garcon_agents_acp::{
+    client::AcpClient,
+    config_options::{config_option_choices, config_option_value, find_config_option},
+    errors::AcpRpcError,
+    policy::{
+        AcpAgentPolicy, AcpPrompt, AcpSessionConfigurationContext, AcpSessionStatePatch,
+        AcpSteeringProtocol, explicit_acp_model,
+    },
+    protocol::AcpSessionPromptResult,
+    runtime_types::AcpExecutionRequest,
 };
 use garcon_contract::{
     agent_execution::AgentAttachment,

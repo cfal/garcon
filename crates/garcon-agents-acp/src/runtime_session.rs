@@ -11,7 +11,7 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::execution::runtime_events::AgentRuntimeOperation;
+use garcon_agents_common::execution::runtime_events::AgentRuntimeOperation;
 
 use super::client::AcpClient;
 use super::event_converter::AcpRetireReason;

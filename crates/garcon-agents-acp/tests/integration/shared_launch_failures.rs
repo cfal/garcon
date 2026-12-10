@@ -3,7 +3,7 @@
 use garcon_cases::fixtures::write_executable;
 use std::{collections::BTreeMap, env, fs, io, path::Path, rc::Rc, time::Duration};
 
-use garcon_agents_common::acp::{
+use garcon_agents_acp::{
     client::{AcpClient, AcpClientOptions},
     protocol::garcon_initialize_params,
     transport::{AcpSpawnSpec, AcpTransport, AcpTransportOptions},

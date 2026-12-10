@@ -12,7 +12,7 @@ use serde_json::Value;
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio::sync::oneshot;
 
-use crate::acp::transport::{
+use crate::transport::{
     AcpProcess, AcpSignal, AcpStdin, AcpStdinHandle, ExitedFuture, StdinReport,
 };
 

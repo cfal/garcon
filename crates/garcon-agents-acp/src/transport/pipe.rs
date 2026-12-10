@@ -20,11 +20,11 @@ use tokio_util::sync::CancellationToken;
 use super::{
     AcpProcess, AcpSignal, AcpSpawnSpec, AcpStdin, AcpStdinHandle, ExitedFuture, StdinReport,
 };
-use crate::acp::errors::boxed;
+use crate::errors::boxed;
 #[cfg(unix)]
-use crate::lifecycle::process_group::signal_unreaped_tree;
-use crate::lifecycle::process_group::{ProcessGroupChild, warn_sweep_failure};
-use crate::spawn_failure::spawn_failure_in_async;
+use garcon_agents_common::lifecycle::process_group::signal_unreaped_tree;
+use garcon_agents_common::lifecycle::process_group::{ProcessGroupChild, warn_sweep_failure};
+use garcon_agents_common::spawn_failure::spawn_failure_in_async;
 
 type Waited = Shared<LocalBoxFuture<'static, Result<i32, Rc<io::Error>>>>;
 const BUN_STDIN_CHUNK: usize = 4096;
@@ -444,7 +444,10 @@ mod tests {
 
         let closed = timeout(Duration::from_secs(3), stdout.read_u8()).await;
         if closed.is_err() {
-            let _ = crate::lifecycle::process_control::signal_process(pid, AcpSignal::Sigkill);
+            let _ = garcon_agents_common::lifecycle::process_control::signal_process(
+                pid,
+                AcpSignal::Sigkill,
+            );
         }
         assert_eq!(
             closed.unwrap().unwrap_err().kind(),
@@ -551,11 +554,11 @@ mod tests {
         use tokio::{process::Command, task::LocalSet, time::timeout};
 
         use super::*;
-        use crate::acp::{
+        use crate::{
             shutdown::AcpShutdown,
             transport::{AcpCommand, AcpTransport, AcpTransportOptions},
         };
-        use crate::test_support::{GrandchildTerm, OwnedGrandchild};
+        use garcon_agents_common::test_support::{GrandchildTerm, OwnedGrandchild};
 
         const LIMIT: Duration = Duration::from_secs(10);
 
