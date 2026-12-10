@@ -326,7 +326,7 @@ async fn shutdown_disposes_local_when_producer_recovery_stalls() {
                     .await
                     .expect("producer recovery did not start");
                 let orders = controller.chats().order_tasks().clone();
-                let closed = controller.resources.test.closed.clone();
+                let closed = controller.closed();
                 let listener = controller.listener.task.abort_handle();
                 let started = Instant::now();
                 let mut shutdown = std::pin::pin!(controller.shutdown());

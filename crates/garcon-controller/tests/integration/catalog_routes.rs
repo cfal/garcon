@@ -9,7 +9,7 @@ use garcon_contract::{
 };
 use garcon_controller::{
     config::{ConfigEnvironment, ServerConfig, parse_server_config},
-    server::Controller,
+    server::{Controller, ControllerOptions},
 };
 use garcon_ledger::{
     contracts::transcript_view_id,
@@ -105,7 +105,7 @@ async fn start_controller(
 ) -> Controller {
     let mut config = catalog_config(root);
     config.auth_disabled = true;
-    Controller::start_with_test_local(config, local)
+    Controller::start_with(ControllerOptions::with_local_runtime(config, local))
         .await
         .unwrap()
 }

@@ -15,7 +15,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use super::{EXECUTOR_FILE_NAME, LocalExecutorTestHooks, SUPERVISION, SupervisionTimings};
+use super::{EXECUTOR_FILE_NAME, SUPERVISION, SupervisionTimings};
 use crate::{
     config::ServerConfig,
     server::{Controller, ControllerTestHooks, TEST_SHUTDOWN_TIMEOUT, tests::config},
@@ -69,11 +69,9 @@ impl Spawned {
     fn hooks(timings: Option<SupervisionTimings>, hold_reap: bool) -> (Self, ControllerTestHooks) {
         let (sender, receiver) = unbounded_channel();
         let hooks = ControllerTestHooks {
-            local_executor: LocalExecutorTestHooks {
-                timings,
-                hold_reap,
-                spawned: Some(sender),
-            },
+            local_hold_reap: hold_reap,
+            local_timings: timings,
+            local_spawned: Some(sender),
             shutdown_timeout: Some(TEST_SHUTDOWN_TIMEOUT),
             ..Default::default()
         };

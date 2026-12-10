@@ -28,7 +28,7 @@ async fn refuses_bad_state_at_startup(file_name: &str, in_workspace: bool) {
             fs::write(&file, b"{synthetic-malformed").await.unwrap();
         }
 
-        let error = match Controller::start_without_local(config).await {
+        let error = match Controller::start_for_test(config).await {
             Ok(controller) => {
                 controller.shutdown().await.unwrap();
                 panic!("controller accepted an unreadable {file_name}");
@@ -80,7 +80,7 @@ async fn startup_repair_gate_belongs_to_the_controller_being_started() {
             let mut resources = ControllerResources::default();
             resources.test.metadata_repair_gate = Some(hold);
 
-            let other = Controller::start_without_local(config(other_root.path()))
+            let other = Controller::start_for_test(config(other_root.path()))
                 .await
                 .unwrap();
             tokio::time::timeout(Duration::from_secs(10), other.shutdown())

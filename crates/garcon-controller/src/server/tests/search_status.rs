@@ -147,7 +147,7 @@ async fn broadcasts_initial_disabled_transcript_search_status_to_browser_sockets
             let socket = tokio::task::spawn_blocking(move || {
                 open_browser_socket(target.blocking_recv().unwrap())
             });
-            let controller = Controller::start_without_local(config).await.unwrap();
+            let controller = Controller::start_for_test(config).await.unwrap();
             address
                 .send(SocketAddr::from((
                     [127, 0, 0, 1],
@@ -250,7 +250,7 @@ async fn assert_startup_status_order(held_database: Option<HeldDatabase>) {
             let (controller, mut before) = if let Some(database) = held_database {
                 start_with_held_database_open(config, database).await
             } else {
-                let controller = Controller::start_without_local(config).await.unwrap();
+                let controller = Controller::start_for_test(config).await.unwrap();
                 let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
                 (controller, attach(address).await)
             };

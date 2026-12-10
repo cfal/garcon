@@ -81,7 +81,7 @@ async fn shutdown_keeps_the_lease_for_a_revoke_held_past_chat_disposal() {
                 .unwrap();
             wait_for_held_rename(&mut client, &mut rename).await;
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
-            let closed = controller.resources.test.closed.clone();
+            let closed = controller.closed();
             let order = controller.chats().order_tasks().clone();
             let mut shutdown = Box::pin(controller.shutdown());
             tokio::time::pause();
@@ -168,7 +168,7 @@ async fn shutdown_keeps_the_lease_for_a_registry_triggered_share_revoke() {
                 } => panic!("registry revocation finished before entering its held rename"),
             }
 
-            let closed = controller.resources.test.closed.clone();
+            let closed = controller.closed();
             let controller = controller.with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
             let mut shutdown = Box::pin(controller.shutdown());
             tokio::time::pause();
@@ -308,7 +308,7 @@ async fn shutdown_bounds_a_parked_share_creation() {
         .run_until(async {
             let (_root, workspace, _, controller) = start_with_chats(&[CHAT]).await;
             let controller = controller.with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
-            let closed = controller.resources.test.closed.clone();
+            let closed = controller.closed();
             let (shares, writes) = controller.chats().share_test_handles()();
             let (release, creation) = park_share_creation(&controller).await;
 

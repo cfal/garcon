@@ -7,7 +7,7 @@ use std::{
 use async_trait::async_trait;
 use tokio::{sync::oneshot, time::Instant};
 
-use super::{Reply, Result, ScriptedTransport, Transport, Value};
+use super::{Reply, Result, TelegramTransport, Transport, Value};
 
 type Held = (oneshot::Sender<()>, oneshot::Receiver<()>);
 
@@ -64,8 +64,8 @@ impl TelegramHold {
     }
 }
 
-pub(crate) fn scripted(script: Rc<TelegramScript>) -> ScriptedTransport {
-    ScriptedTransport(script)
+pub(crate) fn scripted(script: Rc<TelegramScript>) -> TelegramTransport {
+    TelegramTransport(script)
 }
 
 fn method_of(url: &str) -> &'static str {

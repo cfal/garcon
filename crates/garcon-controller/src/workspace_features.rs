@@ -58,8 +58,7 @@ pub struct WorkspaceFeaturesOptions<'a> {
     pub clock: Rc<dyn Clock>,
     pub project_base_path: String,
     pub search_settings: Rc<TranscriptSearchSettingsCoordinator>,
-    #[cfg(test)]
-    pub telegram_transport: Option<crate::telegram::ScriptedTransport>,
+    pub telegram_transport: Option<crate::telegram::TelegramTransport>,
 }
 
 pub struct WorkspaceFeatures {
@@ -93,7 +92,6 @@ pub fn compose_workspace_features(
         clock,
         project_base_path,
         search_settings,
-        #[cfg(test)]
         telegram_transport,
     } = options;
     let reviews = Rc::new(PullRequestReviewsRuntime::bind(
@@ -139,13 +137,8 @@ pub fn compose_workspace_features(
                 ListenerWork::Synchronous(Ok(()))
             }
         }));
-    #[cfg(not(test))]
-    let notifier = TelegramNotifier::new(telegram.bot_token());
-    #[cfg(test)]
     let notifier = match telegram_transport {
-        Some(transport) => {
-            TelegramNotifier::with_scripted_transport(telegram.bot_token(), transport)
-        }
+        Some(transport) => TelegramNotifier::with_transport(telegram.bot_token(), transport),
         None => TelegramNotifier::new(telegram.bot_token()),
     };
     let notifier = Rc::new(notifier);

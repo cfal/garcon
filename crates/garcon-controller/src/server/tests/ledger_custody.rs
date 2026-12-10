@@ -38,7 +38,7 @@ const PAGE_ROWS: usize = 256;
 const NOT_DRAINED: &str = "Managed ledger is not physically drained";
 
 async fn start(root: &Path) -> Controller {
-    Controller::start_without_local(config(root)).await.unwrap()
+    Controller::start_for_test(config(root)).await.unwrap()
 }
 
 struct Ledger {
@@ -104,7 +104,7 @@ async fn cancelled_reader(name: &str) {
 
             let mut queued = Box::pin(read_outcome());
             assert!(futures::poll!(queued.as_mut()).is_pending());
-            let closed = controller.resources.test.closed.clone();
+            let closed = controller.closed();
             let mut shutdown = tokio::task::spawn_local(controller.shutdown());
             let retired = timeout(WAIT, queued)
                 .await

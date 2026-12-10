@@ -30,6 +30,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+use super::options::LocalExecutorOptions;
 use crate::{config::ServerConfig, workspace_lease::ControllerLease};
 
 const EXECUTOR_FILE_NAME: &str = if cfg!(windows) {
@@ -60,14 +61,6 @@ pub(crate) const SUPERVISION: SupervisionTimings = SupervisionTimings {
     kill_grace: Duration::from_secs(2),
 };
 
-#[cfg(test)]
-#[derive(Default)]
-pub(crate) struct LocalExecutorTestHooks {
-    pub timings: Option<SupervisionTimings>,
-    pub hold_reap: bool,
-    pub spawned: Option<tokio::sync::mpsc::UnboundedSender<u32>>,
-}
-
 #[derive(Debug, thiserror::Error)]
 #[error("The Local executor's exit could not be confirmed{}; the workspace lease is kept", .pid.map(|pid| format!(" (process {pid})")).unwrap_or_default())]
 pub(super) struct LocalExecutorNotReaped {
@@ -97,7 +90,7 @@ impl Drop for LocalExecutorSupervisor {
 impl LocalExecutorSupervisor {
     pub(super) async fn bind(
         config: &ServerConfig,
-        #[cfg(test)] hooks: LocalExecutorTestHooks,
+        local: LocalExecutorOptions,
     ) -> Result<Self, Box<dyn Error>> {
         let program = executor_binary(config)?;
         match tokio::fs::metadata(&program).await {
@@ -114,10 +107,6 @@ impl LocalExecutorSupervisor {
             .listen(0, "127.0.0.1", None)
             .await
             .map_err(|error| format!("Cannot listen for the Local executor: {error}"))?;
-        #[cfg(not(test))]
-        let timings = SUPERVISION;
-        #[cfg(test)]
-        let timings = hooks.timings.unwrap_or(SUPERVISION);
         Ok(Self {
             launcher: Rc::new(Launcher {
                 program,
@@ -134,12 +123,11 @@ impl LocalExecutorSupervisor {
                 ],
                 url,
                 secret,
-                timings,
+                timings: local.timings,
                 logger: Rc::new(create_logger("executors")),
+                on_spawned: local.on_spawned,
                 #[cfg(test)]
-                hold_reap: hooks.hold_reap,
-                #[cfg(test)]
-                spawned: hooks.spawned,
+                hold_reap: local.hold_reap,
             }),
             link,
             starting: None,
@@ -210,10 +198,9 @@ struct Launcher {
     secret: String,
     timings: SupervisionTimings,
     logger: Rc<dyn Logger>,
+    on_spawned: Option<tokio::sync::mpsc::UnboundedSender<u32>>,
     #[cfg(test)]
     hold_reap: bool,
-    #[cfg(test)]
-    spawned: Option<tokio::sync::mpsc::UnboundedSender<u32>>,
 }
 
 impl Launcher {
@@ -232,8 +219,7 @@ impl Launcher {
             )
         })?;
         let stdin = child.stdin.take();
-        #[cfg(test)]
-        if let (Some(spawned), Some(pid)) = (&self.spawned, child.id()) {
+        if let (Some(spawned), Some(pid)) = (&self.on_spawned, child.id()) {
             let _ = spawned.send(pid);
         }
         let mut worker = WorkerProcess {

@@ -140,7 +140,7 @@ impl Fixture {
         let routes = create_telegram_routes(TelegramRouteServices {
             delivery: Rc::new(TelegramNotifier::with_transport(
                 telegram.bot_token(),
-                script.clone(),
+                super::TelegramTransport(script.clone()),
             )),
             telegram: Rc::clone(&telegram),
             settings,

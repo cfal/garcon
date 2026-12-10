@@ -50,7 +50,7 @@ async fn returns_earlier_failures_after_running_later_drain_phases() {
                 () = std::future::ready(()) => {}
             }
 
-            let closed = controller.resources.test.closed.clone();
+            let closed = controller.closed();
             let error = timeout(Duration::from_secs(30), controller.shutdown())
                 .await
                 .expect("the bounded drain ends the wait")
