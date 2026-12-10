@@ -329,12 +329,7 @@ fn tlv5_l09_03_native_activity_can_only_be_scheduled_by_history_activation() {
 
     let surface = Source::at("garcon-controller/src/chat_surface.rs");
     let surface = surface.production();
-    let constructions = surface
-        .called_paths()
-        .into_iter()
-        .filter(|called| called == "NativeTranscriptActivity::new")
-        .count();
-    assert_eq!(constructions, 1);
+    assert_eq!(surface.calls_to("NativeTranscriptActivity::new").len(), 1);
     assert!(
         surface
             .field_values("native_activity")
@@ -356,7 +351,7 @@ fn keeps_ledger_conversation_projection_out_of_the_universal_execution_contract(
     ]);
     for path in roots.flat_map(|root| rust_sources(&root)) {
         assert!(
-            !Source::read(&path).whole().mentions("prior_context"),
+            !Source::read(&path).whole().mentions_part("prior_context"),
             "{path:?}"
         );
     }

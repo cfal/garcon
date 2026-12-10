@@ -37,13 +37,7 @@ fn keeps_json_persistence_modules_on_the_shared_atomic_writer() {
                 "{path}"
             );
         }
-        assert!(
-            !production
-                .called_paths()
-                .iter()
-                .any(|called| called == "fs::write" || called.ends_with("::fs::write")),
-            "{path}"
-        );
+        assert!(production.calls_to("fs::write").is_empty(), "{path}");
     }
 }
 

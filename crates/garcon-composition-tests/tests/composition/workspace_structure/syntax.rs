@@ -140,22 +140,43 @@ impl Source {
             .any(|trait_name| trait_name == name)
     }
 
-    /// The named fields of the struct with this name.
+    /// The named fields of the one production struct with this name, which
+    /// may sit in a nested module.
     pub(super) fn struct_fields(&self, name: &str) -> Vec<String> {
-        let mut fields = None;
-        for item in &self.file.items {
-            if let syn::Item::Struct(item) = item
-                && item.ident == name
-            {
-                fields = Some(
-                    item.fields
-                        .iter()
-                        .filter_map(|field| field.ident.as_ref().map(ToString::to_string))
-                        .collect(),
-                );
+        #[derive(Default)]
+        struct Structs<'a> {
+            name: String,
+            found: Vec<&'a syn::ItemStruct>,
+        }
+        impl<'a> Visit<'a> for Structs<'a> {
+            fn visit_item(&mut self, item: &'a syn::Item) {
+                if !test_code(item_attrs(item)) {
+                    syn::visit::visit_item(self, item);
+                }
+            }
+            fn visit_item_struct(&mut self, item: &'a syn::ItemStruct) {
+                if item.ident == self.name {
+                    self.found.push(item);
+                }
             }
         }
-        fields.unwrap_or_else(|| panic!("{} declares no struct {name}", self.path))
+        let mut structs = Structs {
+            name: name.to_owned(),
+            ..Structs::default()
+        };
+        structs.visit_file(&self.file);
+        let [declaration] = structs.found[..] else {
+            panic!(
+                "{} declares {} production structs named {name}",
+                self.path,
+                structs.found.len()
+            );
+        };
+        declaration
+            .fields
+            .iter()
+            .filter_map(|field| field.ident.as_ref().map(ToString::to_string))
+            .collect()
     }
 
     /// Whether the file declares a module with this name.
@@ -247,46 +268,29 @@ impl<'a> Scope<'a> {
     }
 
     /// Where each call of a function path ending in this name starts:
-    /// `name(...)`, or, when `qualified`, only `owner::name(...)`.
+    /// `name(...)`, or, when `qualified`, only `owner::name(...)` and
+    /// `<Owner>::name(...)`.
     pub(super) fn function_calls(&self, name: &str, qualified: bool) -> Vec<Position> {
         self.exprs
             .iter()
-            .filter_map(|(position, expr)| match expr {
-                syn::Expr::Call(call) => match &*call.func {
-                    syn::Expr::Path(path)
-                        if path
-                            .path
-                            .segments
-                            .last()
-                            .is_some_and(|last| last.ident == name)
-                            && (!qualified || path.path.segments.len() > 1) =>
-                    {
-                        Some(*position)
-                    }
-                    _ => None,
-                },
-                _ => None,
+            .filter_map(|(position, expr)| {
+                let (segments, is_qualified) = called_path(expr)?;
+                (segments.last().is_some_and(|last| last == name) && (!qualified || is_qualified))
+                    .then_some(*position)
             })
             .collect()
     }
 
-    /// The paths of the functions the scope calls, such as `std::fs::write`.
-    pub(super) fn called_paths(&self) -> Vec<String> {
+    /// Where each call of a function whose path is `path`, or ends with it,
+    /// starts: `fs::write` matches `std::fs::write(...)`, and `T::new` matches
+    /// `module::T::new(...)` and `<T>::new(...)`.
+    pub(super) fn calls_to(&self, path: &str) -> Vec<Position> {
+        let suffix = format!("::{path}");
         self.exprs
             .iter()
-            .filter_map(|(_, expr)| match expr {
-                syn::Expr::Call(call) => match &*call.func {
-                    syn::Expr::Path(path) => Some(
-                        path.path
-                            .segments
-                            .iter()
-                            .map(|segment| segment.ident.to_string())
-                            .collect::<Vec<_>>()
-                            .join("::"),
-                    ),
-                    _ => None,
-                },
-                _ => None,
+            .filter_map(|(position, expr)| {
+                let called = called_path(expr)?.0.join("::");
+                (called == path || called.ends_with(&suffix)).then_some(*position)
             })
             .collect()
     }
@@ -352,7 +356,7 @@ impl<'a> Scope<'a> {
     /// Whether an expression equal to the pattern occurs anywhere inside `expr`,
     /// one of the scope's expressions.
     pub(super) fn contains_within(&self, expr: &'a syn::Expr, pattern: &str) -> bool {
-        let mut scope = Scope::new(false, self.macro_bodies);
+        let mut scope = Scope::new(self.production, self.macro_bodies);
         scope.visit_expr(expr);
         scope.contains(pattern)
     }
@@ -361,6 +365,49 @@ impl<'a> Scope<'a> {
     pub(super) fn mentions(&self, ident: &str) -> bool {
         self.idents.iter().any(|name| name == ident)
     }
+
+    /// Whether an identifier in the scope contains `part`, such as
+    /// `with_prior_context` for `prior_context`.
+    pub(super) fn mentions_part(&self, part: &str) -> bool {
+        self.idents.iter().any(|name| name.contains(part))
+    }
+}
+
+/// The segments of the function path a call names, with a qualified self type
+/// first, so that `<T>::new(...)` and `<T as Trait>::new(...)` read as
+/// `T::new`, and whether the path names an owner.
+fn called_path(expr: &syn::Expr) -> Option<(Vec<String>, bool)> {
+    let syn::Expr::Call(call) = expr else {
+        return None;
+    };
+    let syn::Expr::Path(path) = &*call.func else {
+        return None;
+    };
+    let mut segments = Vec::new();
+    let mut trait_segments = 0;
+    if let Some(qself) = &path.qself {
+        if let syn::Type::Path(owner) = &*qself.ty {
+            segments.extend(
+                owner
+                    .path
+                    .segments
+                    .iter()
+                    .map(|segment| segment.ident.to_string()),
+            );
+        }
+        trait_segments = qself.position;
+    }
+    segments.extend(
+        path.path
+            .segments
+            .iter()
+            .skip(trait_segments)
+            .map(|segment| segment.ident.to_string()),
+    );
+    Some((
+        segments,
+        path.qself.is_some() || path.path.segments.len() > 1,
+    ))
 }
 
 /// The last field or variable an expression reads, such as `coordinator` in
@@ -404,8 +451,10 @@ fn call_with_first_argument(expr: &syn::Expr, function: &syn::Expr, argument: &s
 }
 
 /// The expressions a macro body holds, read leniently so that formatting
-/// arguments and `select!` branches are audited like other code: a token that
-/// starts no expression, such as a separator or a `select!` pattern, is skipped.
+/// arguments, `select!` branches, and `macro_rules!` templates are audited like
+/// other code: a token that starts no expression, such as a separator or a
+/// `select!` pattern, is skipped, and a group that is no expression, such as a
+/// `json!` object or a template with metavariables, is read the same way.
 fn macro_body(tokens: proc_macro2::TokenStream) -> Vec<syn::Expr> {
     fn read(input: syn::parse::ParseStream<'_>) -> syn::Result<Vec<syn::Expr>> {
         let mut exprs = Vec::new();
@@ -414,8 +463,8 @@ fn macro_body(tokens: proc_macro2::TokenStream) -> Vec<syn::Expr> {
             if let Ok(expr) = fork.parse::<syn::Expr>() {
                 input.advance_to(&fork);
                 exprs.push(expr);
-            } else {
-                input.parse::<proc_macro2::TokenTree>()?;
+            } else if let proc_macro2::TokenTree::Group(group) = input.parse()? {
+                exprs.extend(macro_body(group.stream()));
             }
         }
         Ok(exprs)
@@ -640,4 +689,123 @@ fn the_syntax_scopes_skip_test_code_and_compare_by_structure() {
     assert!(quiesced.position("StartedChatSurface::quiesce_execution") < abort);
     assert!(abort < quiesced.awaits()[0]);
     assert!(abort < quiesced.macro_position("drain", "browser socket drain"));
+}
+
+#[test]
+fn macro_bodies_are_read_inside_groups_that_are_not_expressions() {
+    let source = Source::parse(
+        "fixture.rs",
+        "fn f() {
+             serde_json::json!({ \"ok\": std::fs::write(\"a\", \"b\").is_ok() });
+             m!(foo($x, probe.last_activity(key)));
+         }
+         macro_rules! m { ($x:expr) => { let _ = $x; std::fs::write(\"a\", \"b\"); }; }",
+    );
+    let production = source.production();
+    assert_eq!(production.calls_to("fs::write").len(), 2);
+    assert_eq!(
+        production
+            .method_calls(Some("probe"), "last_activity")
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn calls_to_reads_module_paths_and_qualified_self_types() {
+    let source = Source::parse(
+        "fixture.rs",
+        "fn f() {
+             native_activity::NativeTranscriptActivity::new(a);
+             garcon_chats::native_activity::NativeTranscriptActivity::new(b);
+             <NativeTranscriptActivity>::new(c);
+             NativeTranscriptActivity::new_with_defaults(d);
+         }",
+    );
+    assert_eq!(
+        source
+            .production()
+            .calls_to("NativeTranscriptActivity::new")
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn qualified_function_calls_include_qualified_self_types() {
+    let source = Source::parse(
+        "fixture.rs",
+        "fn f() {
+             <Probe>::last_activity(&probe, session, cancel);
+             <NativeTranscriptActivity as Activity>::request_activation_check(&activity, chat_id);
+             last_activity(session);
+         }",
+    );
+    let production = source.production();
+    assert_eq!(production.function_calls("last_activity", true).len(), 1);
+    assert_eq!(production.function_calls("last_activity", false).len(), 2);
+    assert_eq!(
+        production
+            .function_calls("request_activation_check", true)
+            .len(),
+        1
+    );
+    assert_eq!(
+        production
+            .calls_to("NativeTranscriptActivity::request_activation_check")
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn mentions_part_finds_identifiers_that_contain_a_name() {
+    let source = Source::parse(
+        "fixture.rs",
+        "fn with_prior_context() { let prior_context_text = 1; }",
+    );
+    let whole = source.whole();
+    assert!(!whole.mentions("prior_context"));
+    assert!(whole.mentions_part("prior_context"));
+}
+
+#[test]
+fn struct_fields_read_the_one_production_declaration() {
+    let source = Source::parse(
+        "fixture.rs",
+        "mod inner { pub struct Request { pub id: u32 } }
+         #[cfg(test)]
+         struct Request { carried_context: u32 }",
+    );
+    assert_eq!(source.struct_fields("Request"), ["id"]);
+}
+
+#[test]
+#[should_panic(expected = "declares 2 production structs named Request")]
+fn struct_fields_refuse_duplicate_production_declarations() {
+    Source::parse(
+        "fixture.rs",
+        "struct Request { a: u8 } mod other { struct Request { b: u8 } }",
+    )
+    .struct_fields("Request");
+}
+
+#[test]
+fn contains_within_keeps_the_production_filter() {
+    let source = Source::parse(
+        "fixture.rs",
+        "fn f() {
+             let options = Options { timeout_ms: { #[cfg(test)] let t = request.timeout_ms; fallback } };
+         }",
+    );
+    let production = source.production();
+    let whole = source.whole();
+    let [in_production] = production.field_values("timeout_ms")[..] else {
+        panic!("one timeout_ms field");
+    };
+    let [in_whole] = whole.field_values("timeout_ms")[..] else {
+        panic!("one timeout_ms field");
+    };
+    assert!(!production.contains_within(in_production, "request.timeout_ms"));
+    assert!(whole.contains_within(in_whole, "request.timeout_ms"));
 }
