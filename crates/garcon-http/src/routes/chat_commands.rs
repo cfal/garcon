@@ -6,15 +6,17 @@ use garcon_base::{
 };
 use garcon_chats::{chat_list_projector::ProjectedChatListEntry, store::ChatRegistry};
 use garcon_contract::{
-    chat_clear::parse_clear_chat_request,
+    chat_clear::{ClearChatRequest, ClearChatTarget},
     chat_command_contracts::{
         AgentRunCommandRequest, AgentTurnAcknowledgement, PartialChatRelationships,
         QueueEntryCreateCommandRequest, parse_agent_run_command_request,
         parse_queue_entry_create_command_request, parse_queue_entry_delete_command_request,
         parse_queue_entry_move_command_request, parse_queue_entry_replace_command_request,
-        parse_queue_mutation_request, parse_queue_resume_request,
     },
+    command_request_validation::CommandChatId,
     error_codes::ErrorCode,
+    js_safe_u64::JsSafeU64,
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_execution::{
     command_project_path::StartProjectUnavailableError,
@@ -30,17 +32,20 @@ use garcon_execution::{
     },
 };
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
-use garcon_js::OptionalNullable;
+use garcon_js::{OptionalNullable, json::drop_value};
 use garcon_ledger::clear::TranscriptClearService;
 use http::{HeaderValue, Method, Request, StatusCode, header::LOCATION};
-use serde::Serialize;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{
+        deserialize_request, json_response, read_json_body, read_json_request,
+        unknown_error_response,
+    },
 };
 
 mod attachments;
@@ -115,12 +120,14 @@ fn queue_write_route(write: impl AsyncFn(&Value) -> RouteResult + 'static) -> Ro
         let write = write.clone();
         async move {
             let body = read_json_body(request).await?;
-            if let Err(error) = context.assert_current() {
-                return command_error(&error);
-            }
-            write(&body)
-                .await
-                .or_else(|error| queue_error(error.as_ref()))
+            let reply = match context.assert_current() {
+                Ok(()) => write(&body)
+                    .await
+                    .or_else(|error| queue_error(error.as_ref())),
+                Err(error) => command_error(&error),
+            };
+            drop_value(body);
+            reply
         }
     })
     .workspace_mutation()
@@ -223,7 +230,7 @@ async fn write_queue(
             )?)
         }
         Clear | Pause => {
-            let input = parse_queue_mutation_request(body).map_err(validation)?;
+            let input: QueueMutationBody = typed(body)?;
             let action = if matches!(command, Clear) {
                 QueueAction::Clear
             } else {
@@ -231,18 +238,20 @@ async fn write_queue(
             };
             Ok(json_response(
                 StatusCode::OK,
-                &commands.mutate(input.chat_id, action).await?,
+                &commands
+                    .mutate(input.chat_id.into_chat_id(), action)
+                    .await?,
             )?)
         }
         Resume => {
-            let input = parse_queue_resume_request(body).map_err(validation)?;
+            let input: QueueResumeBody = typed(body)?;
             Ok(json_response(
                 StatusCode::OK,
                 &commands
                     .mutate(
-                        input.chat_id,
+                        input.chat_id.into_chat_id(),
                         QueueAction::Resume {
-                            pause_id: input.pause_id,
+                            pause_id: input.pause_id.into_string(),
                         },
                     )
                     .await?,
@@ -388,9 +397,10 @@ fn clear_routes(
         let clear = clear.clone();
         async move {
             let signal = request.body().cancellation().clone();
-            let body = read_json_body(request).await?;
+            let body: ClearBody =
+                read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
             let outcome = async {
-                let input = parse_clear_chat_request(&body).map_err(validation)?;
+                let input = clear_request(body)?;
                 Ok(json_response(StatusCode::OK, &clear(input, signal).await?)?)
             }
             .await;
@@ -410,6 +420,73 @@ fn validation(
     error: garcon_contract::command_request_validation::CommandRequestValidationError,
 ) -> DomainError {
     DomainError::new_validation(error.to_string())
+}
+
+fn typed<T: DeserializeOwned>(body: &Value) -> Result<T, DomainError> {
+    deserialize_request(body, ErrorCode::VALIDATION_FAILED.as_str())
+        .map_err(|invalid| DomainError::new_validation(invalid.message().to_owned()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QueueMutationBody {
+    chat_id: CommandChatId,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QueueResumeBody {
+    chat_id: CommandChatId,
+    pause_id: NonEmptyTrimmedString,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClearBody {
+    chat_id: CommandChatId,
+    transcript_view_id: NonEmptyTrimmedString,
+    last_ordinal: JsSafeU64,
+    target: ClearTargetBody,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ClearTargetBody {
+    kind: ClearTargetKind,
+    #[serde(default)]
+    ordinal: OptionalNullable<JsSafeU64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum ClearTargetKind {
+    All,
+    BeforeMessage,
+}
+
+fn clear_request(body: ClearBody) -> Result<ClearChatRequest, DomainError> {
+    let last_ordinal = body.last_ordinal.get();
+    let invalid = || DomainError::new_validation("A valid clear target is required".to_owned());
+    let target = match body.target.kind {
+        ClearTargetKind::All if body.target.ordinal.is_absent() => ClearChatTarget::All,
+        ClearTargetKind::All => return Err(invalid()),
+        ClearTargetKind::BeforeMessage => {
+            let ordinal = body
+                .target
+                .ordinal
+                .as_option()
+                .map(|ordinal| ordinal.get())
+                .filter(|&ordinal| ordinal >= 1 && ordinal <= last_ordinal)
+                .ok_or_else(invalid)?;
+            ClearChatTarget::BeforeMessage { ordinal }
+        }
+    };
+    Ok(ClearChatRequest {
+        chat_id: body.chat_id.into_chat_id(),
+        transcript_view_id: body.transcript_view_id.into_string(),
+        last_ordinal,
+        target,
+    })
 }
 
 fn command_error(error: &(dyn Error + 'static)) -> RouteResult {

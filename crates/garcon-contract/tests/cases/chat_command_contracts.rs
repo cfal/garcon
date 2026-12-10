@@ -92,19 +92,11 @@ fn main_dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
             wire(parse_queue_entry_steer_command_request(&input).map_err(thrown)?)
         }
         "parseSteerCommandRequest" => wire(parse_steer_command_request(&input).map_err(thrown)?),
-        "parseQueueMutationRequest" => wire(parse_queue_mutation_request(&input).map_err(thrown)?),
-        "parseQueueResumeRequest" => wire(parse_queue_resume_request(&input).map_err(thrown)?),
         "parsePermissionDecisionCommandRequest" => {
             wire(parse_permission_decision_command_request(&input).map_err(thrown)?)
         }
         "parseAgentStopCommandRequest" => {
             wire(parse_agent_stop_command_request(&input).map_err(thrown)?)
-        }
-        "parseAgentInterruptAndSendCommandRequest" => {
-            wire(parse_agent_interrupt_and_send_command_request(&input).map_err(thrown)?)
-        }
-        "parseCompactCommandRequest" => {
-            wire(parse_compact_command_request(&input).map_err(thrown)?)
         }
         "parseProjectPathPatchRequest" => {
             wire(parse_project_path_patch_request(&input).map_err(thrown)?)

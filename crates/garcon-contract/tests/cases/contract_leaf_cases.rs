@@ -83,9 +83,6 @@ fn chat_clear_cases_match() {
     run("chat-clear", |function, args| {
         let value = unknown(function, args.first())?;
         match function {
-            "parseClearChatRequest" => chat_clear::parse_clear_chat_request(&value)
-                .map(json_value)
-                .map_err(command_error),
             "parseClearChatResponse" => chat_clear::parse_clear_chat_response(&value)
                 .map(json_value)
                 .map_err(|error| CaseError::new(error.name(), error.to_string())),
@@ -263,62 +260,8 @@ mod clear_titles {
     use garcon_contract::chat_clear::*;
     use serde_json::{Value, json};
 
-    fn clear_request() -> Value {
-        json!({"chatId": "1780000000000001", "transcriptViewId": "view-1", "lastOrdinal": 9, "target": {"kind": "all"}})
-    }
-
     fn clear_response() -> Value {
         json!({"success": true, "chatId": "1780000000000001", "transcriptViewId": "view-2"})
-    }
-
-    #[test]
-    fn requires_an_explicit_bounded_target_without_full_clear_fallbacks() {
-        let mut input = clear_request();
-        input["target"] = json!({"kind": "before-message", "ordinal": 4});
-        assert_eq!(
-            json!(parse_clear_chat_request(&input).unwrap())["target"],
-            input["target"]
-        );
-        for target in [Value::Null, json!({}), json!({"kind": "all", "ordinal": 4})] {
-            input["target"] = target;
-            assert!(parse_clear_chat_request(&input).is_err());
-        }
-        for ordinal in [json!(0), json!(10), json!(-1), json!(1.5), json!("4")] {
-            input["target"] = json!({"kind": "before-message", "ordinal": ordinal});
-            assert!(parse_clear_chat_request(&input).is_err());
-        }
-        input.as_object_mut().unwrap().remove("target");
-        assert!(parse_clear_chat_request(&input).is_err());
-    }
-
-    #[test]
-    fn requires_a_captured_view_and_watermark() {
-        let mut input = clear_request();
-        assert_eq!(json!(parse_clear_chat_request(&input).unwrap()), input);
-        input["lastOrdinal"] = json!(0);
-        assert_eq!(parse_clear_chat_request(&input).unwrap().last_ordinal, 0);
-    }
-
-    #[test]
-    fn rejects_malformed_input() {
-        for input in [Value::Null, json!({})] {
-            assert!(parse_clear_chat_request(&input).is_err());
-        }
-        for (key, replacement) in [
-            ("chatId", json!("bad")),
-            ("transcriptViewId", json!("")),
-            ("lastOrdinal", json!(-1)),
-            ("lastOrdinal", json!(0.5)),
-            ("lastOrdinal", json!(f64::INFINITY)),
-            ("lastOrdinal", json!("9")),
-        ] {
-            let mut input = clear_request();
-            input[key] = replacement;
-            assert!(parse_clear_chat_request(&input).is_err(), "{input}");
-        }
-        let mut input = clear_request();
-        input.as_object_mut().unwrap().remove("lastOrdinal");
-        assert!(parse_clear_chat_request(&input).is_err());
     }
 
     #[test]

@@ -1,8 +1,9 @@
 use garcon_js::{OptionalNullable, trim};
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
-use crate::chat_id::ChatId;
+use crate::{chat_id::ChatId, trimmed_string::NonEmptyTrimmedString};
 
 pub const COMMAND_CORRELATION_ID_MAX_BYTES: usize = 256;
 pub const QUEUE_ENTRY_ID_MAX_BYTES: usize = 128;
@@ -27,6 +28,65 @@ pub fn is_command_correlation_id_within_limit(value: &str) -> bool {
 
 pub fn is_queue_entry_id_within_limit(value: &str) -> bool {
     value.len() <= QUEUE_ENTRY_ID_MAX_BYTES
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct TrimmedString(String);
+
+impl TrimmedString {
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for TrimmedString {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Ok(Self(trim(&text).to_owned()))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct CommandCorrelationId(String);
+
+impl CommandCorrelationId {
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for CommandCorrelationId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let id = NonEmptyTrimmedString::deserialize(deserializer)?;
+        if is_command_correlation_id_within_limit(&id) {
+            Ok(Self(id.into_string()))
+        } else {
+            Err(D::Error::custom(format!(
+                "expected at most {COMMAND_CORRELATION_ID_MAX_BYTES} bytes"
+            )))
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct CommandChatId(ChatId);
+
+impl CommandChatId {
+    pub fn into_chat_id(self) -> ChatId {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for CommandChatId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let id = NonEmptyTrimmedString::deserialize(deserializer)?;
+        ChatId::parse_str(&id)
+            .map(Self)
+            .map_err(|_| D::Error::custom("expected a valid 16-digit Unix-microsecond timestamp"))
+    }
 }
 
 pub fn request_record(value: &Value) -> Result<&Map<String, Value>, CommandRequestValidationError> {
@@ -165,8 +225,52 @@ pub fn optional_record<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn command_newtypes_trim_validate_and_round_trip() {
+        let chat: CommandChatId = serde_json::from_value(json!(" 1000000000000001 ")).unwrap();
+        assert_eq!(
+            serde_json::to_value(&chat).unwrap(),
+            json!("1000000000000001")
+        );
+        assert_eq!(
+            serde_json::from_value::<CommandChatId>(serde_json::to_value(&chat).unwrap()).unwrap(),
+            chat
+        );
+        for value in [
+            json!(""),
+            json!("  "),
+            json!("chat"),
+            json!(1000000000000001_u64),
+        ] {
+            assert!(
+                serde_json::from_value::<CommandChatId>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+        let id: CommandCorrelationId = serde_json::from_value(json!(" request ")).unwrap();
+        assert_eq!(serde_json::to_value(&id).unwrap(), json!("request"));
+        assert_eq!(
+            serde_json::from_value::<CommandCorrelationId>(serde_json::to_value(&id).unwrap())
+                .unwrap(),
+            id
+        );
+        let longest = "x".repeat(COMMAND_CORRELATION_ID_MAX_BYTES);
+        assert!(serde_json::from_value::<CommandCorrelationId>(json!(longest)).is_ok());
+        for value in [json!(" "), json!(format!("{longest}x")), json!(7)] {
+            assert!(serde_json::from_value::<CommandCorrelationId>(value.clone()).is_err());
+        }
+        let text: TrimmedString = serde_json::from_value(json!("  ")).unwrap();
+        assert_eq!(serde_json::to_value(&text).unwrap(), json!(""));
+        assert_eq!(
+            serde_json::from_value::<TrimmedString>(serde_json::to_value(&text).unwrap()).unwrap(),
+            text
+        );
+        assert!(serde_json::from_value::<TrimmedString>(json!(7)).is_err());
+    }
 
     #[test]
     fn applies_distinct_trim_and_empty_content_rules() {

@@ -49,6 +49,21 @@ async fn post(
 }
 
 #[tokio::test]
+async fn refuses_the_object_form_of_a_clear_target_kind_before_dispatch() {
+    let routes = clear_routes(async |_, _| panic!("an object-form target reached the mutation"));
+    for target in [
+        serde_json::json!({"kind": {"all": null}}),
+        serde_json::json!({"kind": {"before-message": null}, "ordinal": 2}),
+    ] {
+        let mut input = body(4);
+        input["target"] = target.clone();
+        let (status, error) = post(&routes, input, CancellationToken::new()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{target}");
+        assert_eq!(error["errorCode"], "VALIDATION_FAILED", "{target}");
+    }
+}
+
+#[tokio::test]
 async fn validates_before_dispatch_and_passes_the_captured_target_and_cancellation_signal() {
     let invalid = clear_routes(async |_, _| panic!("invalid target reached the mutation"));
     let (status, error) = post(&invalid, body(-1), CancellationToken::new()).await;
@@ -102,4 +117,72 @@ async fn preserves_typed_conflict_errors() {
             serde_json::json!({"success":false,"error":"Busy","errorCode":"CHAT_RUNNING","retryable":true})
         )
     );
+}
+
+fn clear_request(input: &Value) -> Result<ClearChatRequest, DomainError> {
+    super::clear_request(typed(input)?)
+}
+
+fn clear_body() -> Value {
+    serde_json::json!({"chatId": CHAT, "transcriptViewId": "view-1", "lastOrdinal": 9, "target": {"kind": "all"}})
+}
+
+#[test]
+fn requires_an_explicit_bounded_target_without_full_clear_fallbacks() {
+    let mut input = clear_body();
+    input["target"] = serde_json::json!({"kind": "before-message", "ordinal": 4});
+    assert_eq!(
+        serde_json::json!(clear_request(&input).unwrap())["target"],
+        input["target"]
+    );
+    for target in [
+        Value::Null,
+        serde_json::json!({}),
+        serde_json::json!({"kind": "all", "ordinal": 4}),
+    ] {
+        input["target"] = target;
+        assert!(clear_request(&input).is_err());
+    }
+    for ordinal in [
+        serde_json::json!(0),
+        serde_json::json!(10),
+        serde_json::json!(-1),
+        serde_json::json!(1.5),
+        serde_json::json!("4"),
+    ] {
+        input["target"] = serde_json::json!({"kind": "before-message", "ordinal": ordinal});
+        assert!(clear_request(&input).is_err());
+    }
+    input.as_object_mut().unwrap().remove("target");
+    assert!(clear_request(&input).is_err());
+}
+
+#[test]
+fn requires_a_captured_view_and_watermark() {
+    let mut input = clear_body();
+    assert_eq!(serde_json::json!(clear_request(&input).unwrap()), input);
+    input["lastOrdinal"] = serde_json::json!(0);
+    assert_eq!(clear_request(&input).unwrap().last_ordinal, 0);
+}
+
+#[test]
+fn rejects_malformed_input() {
+    for input in [Value::Null, serde_json::json!({})] {
+        assert!(clear_request(&input).is_err());
+    }
+    for (key, replacement) in [
+        ("chatId", serde_json::json!("bad")),
+        ("transcriptViewId", serde_json::json!("")),
+        ("lastOrdinal", serde_json::json!(-1)),
+        ("lastOrdinal", serde_json::json!(0.5)),
+        ("lastOrdinal", serde_json::json!(f64::INFINITY)),
+        ("lastOrdinal", serde_json::json!("9")),
+    ] {
+        let mut input = clear_body();
+        input[key] = replacement;
+        assert!(clear_request(&input).is_err(), "{input}");
+    }
+    let mut input = clear_body();
+    input.as_object_mut().unwrap().remove("lastOrdinal");
+    assert!(clear_request(&input).is_err());
 }

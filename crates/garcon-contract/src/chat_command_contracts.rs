@@ -809,22 +809,6 @@ pub fn parse_queue_entry_steer_command_request(
     })
 }
 
-pub fn parse_queue_mutation_request(
-    value: &Value,
-) -> Result<QueueMutationRequest, ValidationError> {
-    Ok(QueueMutationRequest {
-        chat_id: required_chat_id(request_record(value)?, "chatId")?,
-    })
-}
-
-pub fn parse_queue_resume_request(value: &Value) -> Result<QueueResumeRequest, ValidationError> {
-    let body = request_record(value)?;
-    Ok(QueueResumeRequest {
-        chat_id: required_chat_id(body, "chatId")?,
-        pause_id: required_string(body, "pauseId")?.to_owned(),
-    })
-}
-
 pub fn parse_permission_decision_command_request(
     value: &Value,
 ) -> Result<PermissionDecisionCommandRequest, ValidationError> {
@@ -880,24 +864,6 @@ pub fn parse_agent_stop_command_request(
         client_request_id: required_command_correlation_id(body, "clientRequestId")?.to_owned(),
         chat_id: required_chat_id(body, "chatId")?,
         agent_id,
-    })
-}
-
-pub fn parse_agent_interrupt_and_send_command_request(
-    value: &Value,
-) -> Result<AgentInterruptAndSendCommandRequest, ValidationError> {
-    parse_agent_stop_command_request(value)
-}
-
-pub fn parse_compact_command_request(
-    value: &Value,
-) -> Result<CompactCommandRequest, ValidationError> {
-    let body = request_record(value)?;
-    let instructions = optional_string(body, "instructions", false)?.map(str::to_owned);
-    Ok(CompactCommandRequest {
-        client_request_id: required_command_correlation_id(body, "clientRequestId")?.to_owned(),
-        chat_id: required_chat_id(body, "chatId")?,
-        instructions,
     })
 }
 
