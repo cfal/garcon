@@ -144,7 +144,7 @@ async fn run_script(script: SettingsScript) -> Value {
 }
 
 #[tokio::test]
-async fn a_ready_durability_check_does_not_disable_search_inline() {
+async fn a_ready_durability_check_rebuilds_the_index_after_confirming() {
     let state = Rc::new(Harness {
         enabled: Cell::new(true),
         events: RefCell::default(),
@@ -152,10 +152,7 @@ async fn a_ready_durability_check_does_not_disable_search_inline() {
         defer: false,
     });
     let coordinator = TranscriptSearchSettingsCoordinator::new(state.clone(), state.clone());
-    let mut rebuild = std::pin::pin!(coordinator.rebuild());
-    assert!(futures::poll!(&mut rebuild).is_pending());
-    assert_eq!(*state.events.borrow(), [json!("confirm")]);
-    rebuild.await.unwrap();
+    coordinator.rebuild().await.unwrap();
     assert_eq!(
         *state.events.borrow(),
         [json!("confirm"), json!("delete"), json!("start")]

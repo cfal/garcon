@@ -1,6 +1,6 @@
 use std::{cell::Cell, sync::Arc};
 
-use garcon_base::{errors::abort_error, event_loop::microtask_hop};
+use garcon_base::errors::abort_error;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
 use garcon_stores::pull_request_reviews::{
@@ -78,7 +78,6 @@ impl RunDispatch {
                 Ok(chat) => chat,
                 Err(error) => {
                     self.pending.set(true);
-                    microtask_hop().await;
                     return Err(error);
                 }
             };
