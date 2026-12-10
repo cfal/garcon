@@ -293,7 +293,10 @@ async fn disables_exactly_the_entries_whose_loaded_prompt_held_a_lone_surrogate(
             raw_entry("earlier-key", r#""prompt":"B \ud800","prompt":"B""#),
             raw_entry("later-key", r#""prompt":"C","prompt":"C \udc00""#),
             raw_entry("unknown-key", r#""x\udc00":"y\ud800","prompt":"D""#),
-            raw_entry("literal", "\"prompt\":\"G \\ufffd \\uffff \u{fffd} \u{ffff}\""),
+            raw_entry(
+                "literal",
+                "\"prompt\":\"G \\ufffd \\uffff \u{fffd} \u{ffff}\"",
+            ),
             raw_entry(
                 "literal-altered",
                 "\"prompt\":\"H \\ufffd \\uffff \u{fffd} \u{ffff} \\ud800\"",
@@ -316,7 +319,11 @@ async fn disables_exactly_the_entries_whose_loaded_prompt_held_a_lone_surrogate(
         ("later-key", false, "C \u{fffd}"),
         ("unknown-key", true, "D"),
         ("literal", true, "G \u{fffd} \u{ffff} \u{fffd} \u{ffff}"),
-        ("literal-altered", false, "H \u{fffd} \u{ffff} \u{fffd} \u{ffff} \u{fffd}"),
+        (
+            "literal-altered",
+            false,
+            "H \u{fffd} \u{ffff} \u{fffd} \u{ffff} \u{fffd}",
+        ),
         ("duplicate", true, "E"),
     ]
     .map(|(id, enabled, prompt)| (id.to_owned(), enabled, prompt.to_owned()));
