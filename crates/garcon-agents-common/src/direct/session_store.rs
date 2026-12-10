@@ -18,8 +18,8 @@ use garcon_interface::transcript::AgentNativeSessionRef;
 use garcon_js::clock::{Clock, SystemClock};
 use garcon_js::path::native;
 use garcon_js::{json, parse_iso_timestamp, to_iso_string, trim};
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, value::RawValue};
+use serde::Serialize;
+use serde_json::Value;
 use tokio::fs::{self, File, OpenOptions};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, SeekFrom};
 use tokio::sync::OnceCell;
@@ -565,23 +565,14 @@ fn is_lower_hex(byte: u8) -> bool {
     byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
 }
 
-fn require_string<'a>(
-    value: &'a Value,
-    raw: Option<&RawValue>,
-    field: &str,
-) -> ExecutorResult<&'a str> {
+fn require_string<'a>(value: &'a Value, field: &str) -> ExecutorResult<&'a str> {
     value
         .as_str()
-        .filter(|_| !malformed_unicode(raw))
         .ok_or_else(|| type_error(format!("Direct session {field} is invalid")))
 }
 
-fn require_non_empty_string<'a>(
-    value: &'a Value,
-    raw: Option<&RawValue>,
-    field: &str,
-) -> ExecutorResult<&'a str> {
-    non_empty_string(require_string(value, raw, field)?, field)
+fn require_non_empty_string<'a>(value: &'a Value, field: &str) -> ExecutorResult<&'a str> {
+    non_empty_string(require_string(value, field)?, field)
 }
 
 fn non_empty_string<'a>(value: &'a str, field: &str) -> ExecutorResult<&'a str> {
@@ -591,12 +582,8 @@ fn non_empty_string<'a>(value: &'a str, field: &str) -> ExecutorResult<&'a str> 
     Ok(value)
 }
 
-fn require_timestamp<'a>(
-    value: &'a Value,
-    raw: Option<&RawValue>,
-    field: &str,
-) -> ExecutorResult<&'a str> {
-    require_timestamp_str(require_non_empty_string(value, raw, field)?, field)
+fn require_timestamp<'a>(value: &'a Value, field: &str) -> ExecutorResult<&'a str> {
+    require_timestamp_str(require_non_empty_string(value, field)?, field)
 }
 
 fn require_timestamp_str<'a>(value: &'a str, field: &str) -> ExecutorResult<&'a str> {
@@ -616,8 +603,7 @@ fn has_exact_keys(value: &Value, expected: &[&str]) -> bool {
     })
 }
 
-fn parse_header(line: &ParsedLine<'_>) -> ExecutorResult<DirectSessionHeaderV1> {
-    let value = &line.value;
+fn parse_header(value: &Value) -> ExecutorResult<DirectSessionHeaderV1> {
     if !has_exact_keys(
         value,
         &["type", "schemaVersion", "ownerId", "sessionId", "createdAt"],
@@ -629,92 +615,63 @@ fn parse_header(line: &ParsedLine<'_>) -> ExecutorResult<DirectSessionHeaderV1> 
     {
         return Err(type_error("Direct session header schema is unsupported"));
     }
-    let fields = raw_fields(line.raw);
     Ok(DirectSessionHeaderV1 {
         schema_version: DIRECT_SESSION_SCHEMA_VERSION,
-        owner_id: require_non_empty_string(
-            &value["ownerId"],
-            fields.get("ownerId").copied(),
-            "ownerId",
-        )?
-        .to_owned(),
+        owner_id: require_non_empty_string(&value["ownerId"], "ownerId")?.to_owned(),
         session_id: require_session_id(value["sessionId"].as_str())?.to_owned(),
-        created_at: require_timestamp(
-            &value["createdAt"],
-            fields.get("createdAt").copied(),
-            "createdAt",
-        )?
-        .to_owned(),
+        created_at: require_timestamp(&value["createdAt"], "createdAt")?.to_owned(),
     })
 }
 
-fn parse_session_record(line: &ParsedLine<'_>) -> ExecutorResult<DirectSessionRecordV1> {
-    let value = &line.value;
+fn parse_session_record(value: &Value) -> ExecutorResult<DirectSessionRecordV1> {
     if !value.is_object() {
         return Err(type_error("Direct session record is invalid"));
     }
     match value["type"].as_str() {
-        Some("user") => parse_user_record(value, line.raw).map(DirectSessionRecordV1::User),
-        Some("assistant") => {
-            parse_assistant_record(value, line.raw).map(DirectSessionRecordV1::Assistant)
-        }
+        Some("user") => parse_user_record(value).map(DirectSessionRecordV1::User),
+        Some("assistant") => parse_assistant_record(value).map(DirectSessionRecordV1::Assistant),
         _ => Err(type_error("Direct session record type is unsupported")),
     }
 }
 
-fn parse_user_record(value: &Value, raw: Option<&str>) -> ExecutorResult<DirectUserRecordV1> {
+fn parse_user_record(value: &Value) -> ExecutorResult<DirectUserRecordV1> {
     if !has_exact_keys(value, &["type", "at", "runId", "content", "attachments"]) {
         return Err(type_error("Direct user record is invalid"));
     }
-    let fields = raw_fields(raw);
-    let content = require_string(&value["content"], fields.get("content").copied(), "content")?;
-    let attachments = parse_attachments(&value["attachments"], fields.get("attachments").copied())?;
+    let content = require_string(&value["content"], "content")?;
+    let attachments = parse_attachments(&value["attachments"])?;
     if content.is_empty() && attachments.is_empty() {
         return Err(type_error(
             "Direct user record requires content or attachments",
         ));
     }
     Ok(DirectUserRecordV1 {
-        at: require_timestamp(&value["at"], fields.get("at").copied(), "at")?.to_owned(),
-        run_id: require_non_empty_string(&value["runId"], fields.get("runId").copied(), "runId")?
-            .to_owned(),
+        at: require_timestamp(&value["at"], "at")?.to_owned(),
+        run_id: require_non_empty_string(&value["runId"], "runId")?.to_owned(),
         content: content.to_owned(),
         attachments,
     })
 }
 
-fn parse_assistant_record(
-    value: &Value,
-    raw: Option<&str>,
-) -> ExecutorResult<DirectAssistantRecordV1> {
+fn parse_assistant_record(value: &Value) -> ExecutorResult<DirectAssistantRecordV1> {
     if !has_exact_keys(value, &["type", "at", "runId", "content", "checkpoint"]) {
         return Err(type_error("Direct assistant record is invalid"));
     }
-    let fields = raw_fields(raw);
-    let content = require_string(&value["content"], fields.get("content").copied(), "content")?;
+    let content = require_string(&value["content"], "content")?;
     if trim(content).is_empty() {
         return Err(type_error("Direct assistant record content is empty"));
     }
     Ok(DirectAssistantRecordV1 {
-        at: require_timestamp(&value["at"], fields.get("at").copied(), "at")?.to_owned(),
-        run_id: require_non_empty_string(&value["runId"], fields.get("runId").copied(), "runId")?
-            .to_owned(),
+        at: require_timestamp(&value["at"], "at")?.to_owned(),
+        run_id: require_non_empty_string(&value["runId"], "runId")?.to_owned(),
         content: content.to_owned(),
         checkpoint: (!value["checkpoint"].is_null())
-            .then(|| {
-                parse_checkpoint(
-                    &value["checkpoint"],
-                    fields.get("checkpoint").map(|raw| raw.get()),
-                )
-            })
+            .then(|| parse_checkpoint(&value["checkpoint"]))
             .transpose()?,
     })
 }
 
-fn parse_checkpoint(
-    value: &Value,
-    raw: Option<&str>,
-) -> ExecutorResult<DirectResponsesCheckpointV1> {
+fn parse_checkpoint(value: &Value) -> ExecutorResult<DirectResponsesCheckpointV1> {
     if !has_exact_keys(
         value,
         &[
@@ -727,8 +684,7 @@ fn parse_checkpoint(
     ) {
         return Err(type_error("Direct Responses checkpoint is invalid"));
     }
-    let fields = raw_fields(raw);
-    let field = |key| require_non_empty_string(&value[key], fields.get(key).copied(), key);
+    let field = |key| require_non_empty_string(&value[key], key);
     let fingerprint = field("endpointFingerprint")?;
     if fingerprint.len() != 64 || !fingerprint.bytes().all(is_lower_hex) {
         return Err(type_error(
@@ -746,46 +702,29 @@ fn parse_checkpoint(
     })
 }
 
-fn parse_attachments(
-    value: &Value,
-    raw: Option<&RawValue>,
-) -> ExecutorResult<Vec<AgentAttachment>> {
+fn parse_attachments(value: &Value) -> ExecutorResult<Vec<AgentAttachment>> {
     let list = value
         .as_array()
         .ok_or_else(|| type_error("Direct user attachments are invalid"))?;
-    let raw_attachments = parse_raw::<Vec<&RawValue>>(raw.map(RawValue::get)).unwrap_or_default();
     list.iter()
-        .enumerate()
-        .map(|(index, attachment)| {
+        .map(|attachment| {
             if !has_exact_keys(attachment, &["kind", "data", "name", "mimeType"]) {
                 return Err(type_error("Direct user attachment is invalid"));
             }
             if attachment["kind"].as_str() != Some("image") {
                 return Err(type_error("Direct user attachment kind is invalid"));
             }
-            let fields = raw_fields(raw_attachments.get(index).map(|raw| raw.get()));
             let name = match &attachment["name"] {
                 Value::Null => None,
-                Value::String(_) if malformed_unicode(fields.get("name").copied()) => {
-                    return Err(type_error(
-                        "Direct user attachment name contains malformed Unicode",
-                    ));
-                }
                 Value::String(name) => Some(name.clone()),
                 _ => return Err(type_error("Direct user attachment name is invalid")),
             };
             Ok(AgentAttachment {
                 kind: AgentAttachmentKind::Image,
-                data: require_non_empty_string(
-                    &attachment["data"],
-                    fields.get("data").copied(),
-                    "attachment data",
-                )?
-                .to_owned(),
+                data: require_non_empty_string(&attachment["data"], "attachment data")?.to_owned(),
                 name,
                 mime_type: require_non_empty_string(
                     &attachment["mimeType"],
-                    fields.get("mimeType").copied(),
                     "attachment MIME type",
                 )?
                 .to_owned(),
@@ -828,24 +767,7 @@ impl DirectSessionRuns {
     }
 }
 
-struct ParsedLine<'a> {
-    value: Value,
-    raw: Option<&'a str>,
-}
-
-fn malformed_unicode(raw: Option<&RawValue>) -> bool {
-    raw.is_some_and(|raw| json::contains_unpaired_surrogate_escape(raw.get().as_bytes()))
-}
-
-fn raw_fields(raw: Option<&str>) -> HashMap<String, &RawValue> {
-    parse_raw(raw).unwrap_or_default()
-}
-
-fn parse_raw<'a, T: Deserialize<'a>>(raw: Option<&'a str>) -> Option<T> {
-    json::from_raw_str(raw?).ok()
-}
-
-fn parse_json_line(bytes: &[u8], line_number: usize) -> ExecutorResult<ParsedLine<'_>> {
+fn parse_json_line(bytes: &[u8], line_number: usize) -> ExecutorResult<Value> {
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     let line = std::str::from_utf8(bytes)
         .map_err(|_| type_error("Direct session contains invalid UTF-8"))?;
@@ -854,10 +776,8 @@ fn parse_json_line(bytes: &[u8], line_number: usize) -> ExecutorResult<ParsedLin
             "Direct session record {line_number} is empty"
         )));
     }
-    let value = json::parse(line)
-        .map_err(|_| type_error(format!("Direct session record {line_number} is malformed")))?;
-    let raw = json::contains_unpaired_surrogate_escape(bytes).then_some(line);
-    Ok(ParsedLine { value, raw })
+    json::parse_well_formed(line)
+        .map_err(|_| type_error(format!("Direct session record {line_number} is malformed")))
 }
 
 fn validate_session_header(

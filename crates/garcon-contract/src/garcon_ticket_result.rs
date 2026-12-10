@@ -1,5 +1,3 @@
-mod text_sources;
-
 use garcon_js::{
     json::{self, Opaque},
     trim,
@@ -465,10 +463,7 @@ pub fn parse_garcon_ticket_result(content: &str) -> Option<GarconTicketResult> {
         }
         let ordinal = positive_decimal(raw["requestOrdinal"].as_str()?)?;
         raw["requestOrdinal"] = json!(ordinal);
-        let body = json::parse(&envelope.body).ok()?;
-        if text_sources::contains_unpaired(&body, &envelope.body, command).ok()? {
-            return None;
-        }
+        let body = json::parse_well_formed(&envelope.body).ok()?;
         let keys: &[&str] = if raw["status"] == "error" {
             &["errorCode", "message", "context"]
         } else {

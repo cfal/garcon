@@ -112,7 +112,7 @@ impl PreamblesFile {
     }
 }
 
-fn parse_file(value: &Value, source: &str) -> Result<(PreamblesFile, bool)> {
+fn parse_file(value: &Value) -> Result<(PreamblesFile, bool)> {
     let raw = value
         .as_object()
         .ok_or("preambles.json must contain an object")?;
@@ -135,7 +135,7 @@ fn parse_file(value: &Value, source: &str) -> Result<(PreamblesFile, bool)> {
         .and_then(JsSafeU64::from_f64)
         .ok_or("preambles.json is invalid")?
         .get();
-    let preambles = parse_active(&value["preambles"], source)?;
+    let preambles = parse_active(&value["preambles"])?;
     let retired_preamble_ids = if migrated {
         Vec::new()
     } else {
@@ -153,7 +153,7 @@ fn parse_file(value: &Value, source: &str) -> Result<(PreamblesFile, bool)> {
     Ok((file, migrated))
 }
 
-fn parse_active(raw: &Value, source: &str) -> Result<Vec<Preamble>> {
+fn parse_active(raw: &Value) -> Result<Vec<Preamble>> {
     const INVALID_PATH: &str = "preambles.json contains a non-canonical project path";
     let items = raw
         .as_array()
@@ -161,8 +161,7 @@ fn parse_active(raw: &Value, source: &str) -> Result<Vec<Preamble>> {
         .ok_or("preambles.json is invalid")?;
     let mut ids = HashSet::new();
     let mut preambles = Vec::with_capacity(items.len());
-    let mut marked = None;
-    for (preamble_index, item) in items.iter().enumerate() {
+    for item in items {
         let preamble = normalize_preamble(item)
             .filter(|preamble| !ids.contains(&preamble.id))
             .ok_or("preambles.json contains an invalid preamble")?;
@@ -173,19 +172,6 @@ fn parse_active(raw: &Value, source: &str) -> Result<Vec<Preamble>> {
                     || !is_canonical_executor_path(&rule.project_path)
                 {
                     return Err(INVALID_PATH.into());
-                }
-                if rule.project_path.contains('\u{fffd}') {
-                    if marked.is_none() {
-                        marked = Some(json::parse_replacing_unpaired_surrogate_values(
-                            source, false,
-                        )?);
-                    }
-                    if let Some(probe) = &marked
-                        && probe["preambles"][preamble_index]["scope"]["rules"][index]["projectPath"]
-                            == Value::Bool(false)
-                    {
-                        return Err(INVALID_PATH.into());
-                    }
                 }
             }
         }
@@ -331,7 +317,7 @@ impl PreambleStore {
                     return Err("preambles.json exceeds the maximum file size".into());
                 }
                 let value = parse_stored_json(&raw, "preambles.json")?;
-                let (file, migrated) = parse_file(&value, &raw)?;
+                let (file, migrated) = parse_file(&value)?;
                 if composition_violation(&file.preambles)?.is_some() {
                     return Err(
                         "preambles.json contains an invalid combined preamble composition".into(),
