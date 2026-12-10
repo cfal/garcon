@@ -124,7 +124,7 @@ export class ChatActionController {
 				lastActivityAt: details.lastActivityAt,
 				agentSessionId: details.agentSessionId,
 				transcriptSource: details.transcriptSource,
-				carryOverSegments: details.carryOver.segments,
+				carryOverSegments: details.carryOver?.segments ?? [],
 			});
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);

@@ -7,7 +7,8 @@ use crate::{
     http_route_types::{HttpRouteContext, RouteBody},
     listener::RequestBody,
     routes::chat_details::{
-        ChatDetailsRoutes, DescribeTranscriptSource, create_chat_details_routes,
+        ChatDetailsRoutes, DescribeTranscriptSource, TranscriptViewPresence,
+        create_chat_details_routes,
     },
 };
 
@@ -182,6 +183,17 @@ impl DescribeTranscriptSource for NativeSource {
     }
 }
 
+#[derive(Default)]
+struct Views(std::cell::Cell<bool>);
+
+#[async_trait::async_trait(?Send)]
+impl TranscriptViewPresence for Views {
+    async fn has_current_view(&self, chat_id: &str) -> ExecutorResult<bool> {
+        assert_eq!(chat_id, A);
+        Ok(self.0.get())
+    }
+}
+
 #[tokio::test]
 async fn returns_provider_neutral_chat_metadata_as_a_flat_response() {
     LocalSet::new()
@@ -209,21 +221,26 @@ async fn returns_provider_neutral_chat_metadata_as_a_flat_response() {
                 Default::default(),
             ).await;
             metadata.repair().await;
+            let views = Rc::new(Views::default());
             let routes = create_chat_details_routes(&Rc::new(ChatDetailsRoutes {
                 registry,
                 metadata,
                 sources: Rc::new(NativeSource),
+                views: views.clone(),
             }));
             let path = "/api/v1/chats/details";
-            let url = url::Url::parse(&format!("http://localhost{path}?chatId={A}&executorId=local")).unwrap();
-            let request = http::Request::get(url.as_str())
-                .body(RequestBody::buffered(Default::default(), Default::default()))
-                .unwrap();
-            let reply = invoke_raw_route(&routes[path][&Method::GET], request, url,
-                HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into())).await.unwrap();
-            assert_eq!(reply.status(), StatusCode::OK);
-            let RouteBody::Buffered(Some(body)) = reply.body() else { panic!("expected JSON"); };
-            let actual: Value = garcon_js::json::from_slice(body).unwrap();
+            let details = async || {
+                let url = url::Url::parse(&format!("http://localhost{path}?chatId={A}&executorId=local")).unwrap();
+                let request = http::Request::get(url.as_str())
+                    .body(RequestBody::buffered(Default::default(), Default::default()))
+                    .unwrap();
+                let reply = invoke_raw_route(&routes[path][&Method::GET], request, url,
+                    HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into())).await.unwrap();
+                assert_eq!(reply.status(), StatusCode::OK);
+                let RouteBody::Buffered(Some(body)) = reply.body() else { panic!("expected JSON"); };
+                garcon_js::json::from_slice::<Value>(body).unwrap()
+            };
+            let actual = details().await;
             let revision = actual["carryOver"]["revision"].as_str().unwrap();
             assert!(revision.starts_with("carry-v5:"));
             assert_eq!(actual, json!({
@@ -239,5 +256,10 @@ async fn returns_provider_neutral_chat_metadata_as_a_flat_response() {
                     }],
                 },
             }));
+
+            views.0.set(true);
+            let imported = details().await;
+            assert_eq!(imported["carryOver"], Value::Null, "{imported}");
+            assert_eq!(imported["agentSessionId"], "native-session");
         }).await;
 }

@@ -406,11 +406,7 @@ describe('ChatActionController', () => {
 			lastActivityAt: null,
 			agentSessionId: 'session-1',
 			transcriptSource: null,
-			carryOver: {
-				revision: 'carry-v1:0',
-				archivedMessageCount: 0,
-				segments: [],
-			},
+			carryOver: null,
 		});
 
 		await controller.loadDetails('chat-1', dialogs);
@@ -418,9 +414,33 @@ describe('ChatActionController', () => {
 		expect(dialogs.chatDetailsDialog).toMatchObject({
 			firstMessage: 'hello',
 			agentSessionId: 'session-1',
+			carryOverSegments: [],
 			isLoading: false,
 			error: null,
 		});
+
+		const segment = {
+			id: 'segment-1',
+			agentId: 'codex',
+			model: 'model',
+			capturedAt: '2026-07-14T00:00:00.000Z',
+			storedMessageCount: 2,
+			visibleMessageCount: 2,
+			truncated: false,
+			trailingHandoff: null,
+		};
+		dialogs.requestDetails(makeChat(), 'New chat');
+		vi.mocked(chatsApi.getChatDetails).mockResolvedValueOnce({
+			chatId: 'chat-1',
+			firstMessage: 'hello',
+			createdAt: null,
+			lastActivityAt: null,
+			agentSessionId: 'session-1',
+			transcriptSource: null,
+			carryOver: { revision: 'carry-v5:segment-1', archivedMessageCount: 2, segments: [segment] },
+		});
+		await controller.loadDetails('chat-1', dialogs);
+		expect(dialogs.chatDetailsDialog).toMatchObject({ carryOverSegments: [segment] });
 
 		dialogs.requestDetails(makeChat(), 'New chat');
 		vi.mocked(chatsApi.getChatDetails).mockRejectedValueOnce(new Error('details unavailable'));

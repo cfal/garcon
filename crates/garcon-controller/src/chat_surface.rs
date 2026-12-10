@@ -52,7 +52,10 @@ use garcon_http::{
     compose_routes::{RouteMap, compose_routes},
     http_route_types::Route,
     routes::{
-        chat_details::{ChatDetailsRoutes, DescribeTranscriptSource, create_chat_details_routes},
+        chat_details::{
+            ChatDetailsRoutes, DescribeTranscriptSource, TranscriptViewPresence,
+            create_chat_details_routes,
+        },
         chat_messages::{ChatMessagesRoutes, create_chat_messages_routes},
         chat_rows::create_chat_row_routes,
         chat_snapshot::{ChatSnapshotRoutes, create_chat_snapshot_routes},
@@ -441,6 +444,7 @@ impl ChatReadStartup {
                 registry: self.registry.clone(),
                 metadata: metadata.clone(),
                 sources: Rc::new(RegistrySources(self.ports.agents)),
+                views: Rc::new(LedgerViews(self.transcript.store.clone())),
             })),
             &create_chat_snapshot_routes(&Rc::new(ChatSnapshotRoutes {
                 summaries: projector.clone(),
@@ -564,6 +568,19 @@ impl DescribeTranscriptSource for RegistrySources {
         chat_id: &str,
     ) -> ExecutorResult<Option<AgentTranscriptSourceLocation>> {
         Ok(self.0.describe_transcript_source(session, chat_id).await)
+    }
+}
+
+struct LedgerViews(Rc<TranscriptLedgerStore>);
+
+#[async_trait(?Send)]
+impl TranscriptViewPresence for LedgerViews {
+    async fn has_current_view(&self, chat_id: &str) -> ExecutorResult<bool> {
+        let key = self.0.capture_chat_key(chat_id)?;
+        let Some(pin) = self.0.probe_existing_pinned(&key).await? else {
+            return Ok(false);
+        };
+        Ok(self.0.current_view_for_pin(&key, &pin)?.is_some())
     }
 }
 

@@ -44,5 +44,5 @@ pub struct ChatDetailsResponse {
     pub last_activity_at: Option<String>,
     pub agent_session_id: Option<String>,
     pub transcript_source: Option<ChatTranscriptSourceDto>,
-    pub carry_over: ChatCarryOverDetailsDto,
+    pub carry_over: Option<ChatCarryOverDetailsDto>,
 }

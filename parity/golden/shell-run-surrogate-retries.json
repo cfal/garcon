@@ -581,11 +581,7 @@
           "kind": "json",
           "value": {
             "agentSessionId": "{{uuid1}}",
-            "carryOver": {
-              "archivedMessageCount": 0,
-              "revision": "carry-v1:0",
-              "segments": []
-            },
+            "carryOver": null,
             "chatId": "1000000000000001",
             "createdAt": "{{timestamp}}",
             "firstMessage": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done",
@@ -617,11 +613,7 @@
           "kind": "json",
           "value": {
             "agentSessionId": "{{uuid1}}",
-            "carryOver": {
-              "archivedMessageCount": 0,
-              "revision": "carry-v1:0",
-              "segments": []
-            },
+            "carryOver": null,
             "chatId": "1000000000000003",
             "createdAt": "{{timestamp}}",
             "firstMessage": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done",

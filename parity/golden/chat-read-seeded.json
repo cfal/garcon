@@ -205,11 +205,7 @@
           "kind": "json",
           "value": {
             "agentSessionId": null,
-            "carryOver": {
-              "archivedMessageCount": 0,
-              "revision": "carry-v1:0",
-              "segments": []
-            },
+            "carryOver": null,
             "chatId": "1000000000000002",
             "createdAt": null,
             "firstMessage": "",
