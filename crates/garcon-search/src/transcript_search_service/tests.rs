@@ -41,6 +41,34 @@ const CHAT: &str = "0000000000000001";
 const OTHER: &str = "0000000000000002";
 const VIEW: &str = "synthetic-view";
 
+#[derive(Default)]
+pub(super) struct Logs(
+    RefCell<Vec<String>>,
+    RefCell<Vec<(String, IndexMap<String, Opaque>)>>,
+);
+
+impl Logs {
+    pub(super) fn has_code(&self, code: &str) -> bool {
+        self.0.borrow().iter().any(|logged| logged == code)
+    }
+}
+
+impl AgentLogger for Logs {
+    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+        if let Some(fields) = fields
+            && let Some(code) = fields.get("code").and_then(|code| code.as_str())
+        {
+            self.0.borrow_mut().push(code.into());
+            if code == "SEARCH_TIMEOUT" {
+                self.1.borrow_mut().push((message.into(), fields.clone()));
+            }
+        }
+    }
+}
+
 pub(super) fn directory() -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix("search-service-")

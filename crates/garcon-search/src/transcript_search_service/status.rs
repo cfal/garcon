@@ -199,7 +199,10 @@ impl TranscriptSearchService {
     }
 
     pub(super) fn forget_index_counts(&self) {
-        self.status.borrow_mut().counts = empty_counts();
+        let mut status = self.status.borrow_mut();
+        status.counts = empty_counts();
+        status.counts_dirty = false;
+        status.counts_revision = status.counts_revision.wrapping_add(1);
     }
 
     pub(super) fn clear_counts_retry(&self) {
@@ -227,6 +230,11 @@ impl TranscriptSearchService {
     }
 
     pub(super) fn note_status(self: &Rc<Self>) {
+        if self.recreation_pending.get().is_some() {
+            self.status.borrow_mut().dirty = false;
+            self.publish_status();
+            return;
+        }
         let refresh = {
             let mut status = self.status.borrow_mut();
             status.dirty = true;
@@ -292,6 +300,15 @@ impl TranscriptSearchService {
                 }
                 return;
             }
+            if self.recreation_pending.get().is_some() {
+                {
+                    let mut status = self.status.borrow_mut();
+                    status.active = false;
+                    status.dirty = false;
+                }
+                self.publish_status();
+                return;
+            }
             let snapshot = {
                 let mut status = self.status.borrow_mut();
                 if !self.running() {
@@ -309,6 +326,9 @@ impl TranscriptSearchService {
                     reply = self.read_status_snapshot() => reply,
                 };
                 test_fault::maybe_panic("search.status_refresh");
+                if self.recreation_pending.get().is_some() {
+                    continue;
+                }
                 let Ok(IndexerEvent::Status { counts }) = event else {
                     self.status.borrow_mut().active = false;
                     self.schedule_retry();

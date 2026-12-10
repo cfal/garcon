@@ -1,6 +1,9 @@
-use std::{future::Future, io::ErrorKind, pin::Pin, rc::Rc, time::Duration};
+use std::{cell::RefCell, future::Future, io::ErrorKind, pin::Pin, rc::Rc, time::Duration};
 
-use garcon_base::panic_containment::{contain_future, contain_sync, defer};
+use garcon_base::{
+    event_loop::spawn_started,
+    panic_containment::{contain_future, contain_sync, defer},
+};
 use garcon_contract::chat_search::TranscriptSearchPhase;
 use serde_json::json;
 use tokio::time::{Instant, sleep};
@@ -44,6 +47,36 @@ impl Role {
 
 type WorkerExit = Pin<Box<dyn Future<Output = ()>>>;
 
+pub(super) struct Completion<T> {
+    done: CancellationToken,
+    outcome: RefCell<Option<T>>,
+}
+
+impl<T> Completion<T> {
+    fn new() -> Rc<Self> {
+        Rc::new(Self {
+            done: CancellationToken::new(),
+            outcome: RefCell::new(None),
+        })
+    }
+
+    fn finish(&self, outcome: T) {
+        if !self.done.is_cancelled() {
+            self.outcome.replace(Some(outcome));
+            self.done.cancel();
+        }
+    }
+}
+
+impl Completion<SearchResult<()>> {
+    async fn outcome(&self) -> SearchResult<()> {
+        self.done.cancelled().await;
+        self.outcome
+            .take()
+            .unwrap_or(Err(SearchServiceError::Unavailable))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum IndexRecreation {
     SchemaInvalid,
@@ -79,6 +112,68 @@ impl TranscriptSearchService {
         self.removals.reopen();
     }
 
+    async fn settle_recreations(&self) {
+        self.recreations.close();
+        self.recreations.wait().await;
+        self.recreations.reopen();
+    }
+
+    fn spawn_operation(
+        &self,
+        done: CancellationToken,
+        operation: impl Future<Output = ()> + 'static,
+    ) {
+        let logger = self.logger.clone();
+        spawn_started(self.operations.track_future(async move {
+            let _settled = done.drop_guard();
+            if let Err(report) = contain_future("search.lifecycle", operation).await {
+                report.log_agent(
+                    &*logger,
+                    "Transcript search lifecycle operation failed.",
+                    &[],
+                );
+            }
+        }));
+    }
+
+    pub async fn disable_and_delete(
+        self: &Rc<Self>,
+        signal: &CancellationToken,
+    ) -> SearchResult<()> {
+        let completion = Completion::new();
+        let service = self.clone();
+        let signal = signal.clone();
+        let finished = completion.clone();
+        self.spawn_operation(completion.done.clone(), async move {
+            finished.finish(service.delete_index(&signal).await);
+        });
+        completion.outcome().await
+    }
+
+    pub async fn close(self: &Rc<Self>) {
+        let existing = self.closing.borrow().clone();
+        let completion = existing.unwrap_or_else(|| {
+            let completion = Completion::new();
+            self.closing.replace(Some(completion.clone()));
+            let service = self.clone();
+            let finished = completion.clone();
+            self.spawn_operation(completion.done.clone(), async move {
+                service.close_index().await;
+                finished.finish(());
+            });
+            completion
+        });
+        completion.done.cancelled().await;
+    }
+
+    fn abandon_opening(&self) {
+        self.indexer.retire();
+        for slot in &self.readers.slots {
+            slot.worker.retire();
+        }
+        self.phase_override.set(None);
+    }
+
     pub async fn enable(self: &Rc<Self>, signal: &CancellationToken) -> SearchResult<()> {
         let _lifecycle = self.lifecycle.lock().await;
         self.settle_removals().await;
@@ -88,6 +183,7 @@ impl TranscriptSearchService {
         if self.enabled.get() {
             return Ok(());
         }
+        self.settle_recreations().await;
         cancelled(signal)?;
         let started = Instant::now();
         private_file::async_directory_builder()
@@ -98,6 +194,7 @@ impl TranscriptSearchService {
         self.phase_override
             .set(Some(TranscriptSearchPhase::Opening));
         self.note_status();
+        let abandoned = defer(|| self.abandon_opening());
         let opened = async {
             let recreated = match self.admit_unless_sealed(Role::Indexer, signal).await {
                 Err(error) if error.failure_code() == Some(SEARCH_SCHEMA_INVALID) => {
@@ -124,6 +221,7 @@ impl TranscriptSearchService {
                 for index in 0..self.readers.slots.len() {
                     self.watch(Role::Reader(index));
                 }
+                abandoned.disarm();
                 self.note_durable();
                 self.logger.info(
                     "Transcript search enabled",
@@ -144,16 +242,14 @@ impl TranscriptSearchService {
                 self.phase_override.set(Some(TranscriptSearchPhase::Failed));
                 self.set_last_error(Some("SEARCH_INDEX_ADMISSION_FAILED".into()));
                 self.stop_workers().await;
+                abandoned.disarm();
                 self.note_status();
                 Err(error)
             }
         }
     }
 
-    pub async fn disable_and_delete(
-        self: &Rc<Self>,
-        signal: &CancellationToken,
-    ) -> SearchResult<()> {
+    async fn delete_index(self: &Rc<Self>, signal: &CancellationToken) -> SearchResult<()> {
         if self.closed.get() {
             return Err(SearchServiceError::Closed);
         }
@@ -170,9 +266,7 @@ impl TranscriptSearchService {
         self.reject_ingest();
         self.reject_readers();
         self.stop_workers().await;
-        self.recreations.close();
-        self.recreations.wait().await;
-        self.recreations.reopen();
+        self.settle_recreations().await;
         cancelled(signal)?;
         let directory = self.search_directory.clone();
         let removed = self
@@ -189,17 +283,14 @@ impl TranscriptSearchService {
         Ok(())
     }
 
-    pub async fn close(self: &Rc<Self>) {
-        let closed = self.closed.replace(true);
+    async fn close_index(self: &Rc<Self>) {
+        self.closed.set(true);
         self.enabled.set(false);
         self.sealed.cancel();
         self.lifecycle_token().cancel();
         let _lifecycle = self.lifecycle.lock().await;
         self.removals.close();
         self.removals.wait().await;
-        if closed {
-            return;
-        }
         self.lifecycle_token().cancel();
         self.reject_ingest();
         self.reject_readers();
@@ -411,6 +502,7 @@ impl TranscriptSearchService {
                 };
                 if let Some(life) = life {
                     service.finish_recreation(id);
+                    service.note_durable();
                     service.resync(&life).await;
                     return;
                 }
@@ -478,7 +570,6 @@ impl TranscriptSearchService {
         for index in 0..self.readers.slots.len() {
             self.watch(Role::Reader(index));
         }
-        self.note_durable();
         Ok(Some(life))
     }
 

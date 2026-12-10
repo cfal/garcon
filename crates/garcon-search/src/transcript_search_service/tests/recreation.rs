@@ -7,6 +7,50 @@ use crate::{
 };
 
 const THIRD: &str = "0000000000000003";
+const MAX_DROP_POINTS: usize = 64;
+
+async fn poll_then_drop<F: std::future::Future>(future: F, polls: usize) -> bool {
+    let mut future = std::pin::pin!(future);
+    for _ in 0..polls {
+        let ready = std::future::poll_fn(|context| {
+            std::task::Poll::Ready(future.as_mut().poll(context).is_ready())
+        })
+        .await;
+        if ready {
+            return true;
+        }
+        sleep(Duration::from_millis(2)).await;
+    }
+    false
+}
+
+async fn settle(service: &TranscriptSearchService) {
+    eventually(|| {
+        service.operations.is_empty()
+            && service.removals.is_empty()
+            && service.recreations.is_empty()
+            && service.recreation_pending.get().is_none()
+    })
+    .await;
+}
+
+fn nothing_runs(service: &TranscriptSearchService) -> bool {
+    service.indexer.current_worker().is_none()
+        && service
+            .readers
+            .slots
+            .iter()
+            .all(|slot| slot.worker.current_worker().is_none())
+}
+
+fn everything_runs(service: &TranscriptSearchService) -> bool {
+    service.indexer.worker().is_some()
+        && service
+            .readers
+            .slots
+            .iter()
+            .all(|slot| slot.worker.worker().is_some())
+}
 
 use super::*;
 
@@ -683,6 +727,10 @@ async fn a_partially_admitted_replacement_acknowledges_no_ingest_and_serves_no_q
                 .search(search_request(OTHER, 1, &index.signal))
                 .await;
             assert!(matches!(searched, Err(SearchServiceError::Unavailable)));
+            assert!(matches!(
+                index.service.chat_states().await,
+                Err(SearchServiceError::Unavailable)
+            ));
             assert_eq!(
                 index.service.status().phase,
                 TranscriptSearchPhase::Degraded
@@ -796,6 +844,260 @@ async fn a_dropped_enable_cannot_remove_index_files_after_close_returns() {
             std::fs::write(&service.db_path, b"replacement").unwrap();
             sleep(Duration::from_millis(200)).await;
             assert_eq!(std::fs::read(&service.db_path).unwrap(), b"replacement");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn an_aborted_disable_during_a_recreation_backoff_still_drains_the_recreation() {
+    LocalSet::new()
+        .run_until(async {
+            let index = corrupt_index(false, Readers::FailingSecondOpen).await;
+            let error = index.service.delete_chat(CHAT.into()).await.unwrap_err();
+            assert_eq!(error.to_string(), SEARCH_INDEX_CORRUPT);
+            eventually(|| index.recreation_failed()).await;
+            index.assert_nothing_runs();
+            assert!(!index.service.recreations.is_empty());
+            let aborted = CancellationToken::new();
+            aborted.cancel();
+            assert!(matches!(
+                index.service.disable_and_delete(&aborted).await,
+                Err(SearchServiceError::Aborted)
+            ));
+            assert!(index.service.recreations.is_empty());
+            assert_eq!(index.service.recreation_pending.get(), None);
+            index.service.enable(&index.signal).await.unwrap();
+            assert!(index.service.indexer.worker().is_some());
+            index.service.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_close_dropped_at_any_point_still_joins_every_worker() {
+    LocalSet::new()
+        .run_until(async {
+            for polls in 0..=MAX_DROP_POINTS {
+                assert!(polls < MAX_DROP_POINTS, "close never completed");
+                let index = corrupt_index(false, Readers::Production).await;
+                let completed = poll_then_drop(index.service.close(), polls).await;
+                timeout(Duration::from_secs(10), index.service.close())
+                    .await
+                    .unwrap();
+                assert!(nothing_runs(&index.service), "dropped after {polls} polls");
+                settle(&index.service).await;
+                assert!(matches!(
+                    index.service.enable(&index.signal).await,
+                    Err(SearchServiceError::Closed)
+                ));
+                if completed {
+                    break;
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_disable_dropped_at_any_point_still_removes_the_index() {
+    LocalSet::new()
+        .run_until(async {
+            for polls in 0..=MAX_DROP_POINTS {
+                assert!(polls < MAX_DROP_POINTS, "disable never completed");
+                let index = corrupt_index(false, Readers::Production).await;
+                let service = &index.service;
+                let completed =
+                    poll_then_drop(service.disable_and_delete(&index.signal), polls).await;
+                settle(service).await;
+                if polls > 0 {
+                    assert!(!service.search_directory.exists(), "after {polls} polls");
+                    assert!(nothing_runs(service));
+                    assert_eq!(service.status().phase, TranscriptSearchPhase::Disabled);
+                }
+                service.disable_and_delete(&index.signal).await.unwrap();
+                assert!(!service.search_directory.exists());
+                service.enable(&index.signal).await.unwrap();
+                assert!(everything_runs(service));
+                assert!(service.chat_states().await.unwrap().is_empty());
+                service.close().await;
+                if completed {
+                    break;
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn an_enable_dropped_at_any_point_leaves_no_unsupervised_worker() {
+    LocalSet::new()
+        .run_until(async {
+            for invalid_file in [false, true] {
+                for polls in 0..=MAX_DROP_POINTS {
+                    assert!(polls < MAX_DROP_POINTS, "enable never completed");
+                    let dir = directory();
+                    let service = service(dir.path(), Rc::new(Logs::default()));
+                    let garbage: &[u8] = b"not a search index";
+                    if invalid_file {
+                        std::fs::create_dir_all(&service.search_directory).unwrap();
+                        std::fs::write(&service.db_path, garbage).unwrap();
+                    }
+                    let signal = CancellationToken::new();
+                    let completed = poll_then_drop(service.enable(&signal), polls).await;
+                    settle(&service).await;
+                    if service.enabled.get() {
+                        assert!(everything_runs(&service), "after {polls} polls");
+                    } else {
+                        assert!(service.indexer.worker().is_none(), "after {polls} polls");
+                        assert!(
+                            service
+                                .readers
+                                .slots
+                                .iter()
+                                .all(|slot| slot.worker.worker().is_none())
+                        );
+                        let leftovers = service
+                            .readers
+                            .slots
+                            .iter()
+                            .filter_map(|slot| slot.worker.current_worker())
+                            .collect::<Vec<_>>();
+                        for reader in leftovers {
+                            timeout(Duration::from_secs(5), reader.wait_closed())
+                                .await
+                                .unwrap()
+                                .unwrap();
+                        }
+                        if let Some(indexer) = service.indexer.current_worker() {
+                            timeout(Duration::from_secs(5), indexer.wait_closed())
+                                .await
+                                .unwrap()
+                                .unwrap();
+                        }
+                        assert_eq!(service.phase_override.get(), None);
+                        if invalid_file {
+                            assert!(std::fs::read(&service.db_path).map_or(true, |bytes| {
+                                bytes == garbage
+                                    || open_search_read_database(&service.db_path).is_ok()
+                            }));
+                        }
+                    }
+                    service.enable(&signal).await.unwrap();
+                    assert!(everything_runs(&service));
+                    open_search_read_database(&service.db_path).unwrap();
+                    service
+                        .sync_chat(sync_request(OTHER, 1, marker_frames("Synthetic #731.")))
+                        .await
+                        .unwrap();
+                    assert_eq!(
+                        service
+                            .search(search_request(OTHER, 1, &signal))
+                            .await
+                            .unwrap()
+                            .page
+                            .total,
+                        1
+                    );
+                    service.disable_and_delete(&signal).await.unwrap();
+                    assert!(!service.search_directory.exists());
+                    assert!(nothing_runs(&service));
+                    service.close().await;
+                    if completed {
+                        break;
+                    }
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_recreation_whose_requester_is_dropped_at_any_point_still_completes_under_supervision() {
+    LocalSet::new()
+        .run_until(async {
+            for polls in 0..=MAX_DROP_POINTS {
+                assert!(
+                    polls < MAX_DROP_POINTS,
+                    "the corrupt delete never completed"
+                );
+                let index = corrupt_index(false, Readers::Production).await;
+                let service = &index.service;
+                let completed = poll_then_drop(service.delete_chat(CHAT.into()), polls).await;
+                settle(service).await;
+                let _ = service.delete_chat(CHAT.into()).await;
+                settle(service).await;
+                assert!(everything_runs(service), "after {polls} polls");
+                assert_eq!(
+                    rusqlite::Connection::open(&service.db_path)
+                        .unwrap()
+                        .query_row(
+                            "SELECT COUNT(*) FROM search_chunks WHERE body_zstd = X'00'",
+                            [],
+                            |row| row.get::<_, i64>(0),
+                        )
+                        .unwrap(),
+                    0
+                );
+                service.delete_chat(CHAT.into()).await.unwrap();
+                let recreated = service.indexer.worker().unwrap().epoch();
+                service.indexer.retire();
+                eventually(|| {
+                    service
+                        .indexer
+                        .worker()
+                        .is_some_and(|worker| worker.epoch() > recreated)
+                })
+                .await;
+                service.close().await;
+                if completed {
+                    break;
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_second_close_waits_for_a_dropped_first_close_to_join_every_worker() {
+    LocalSet::new()
+        .run_until(async {
+            let index = corrupt_index(false, Readers::Production).await;
+            let service = &index.service;
+            let lifecycle = service.lifecycle.lock().await;
+            assert!(!poll_then_drop(service.close(), 1).await);
+            drop(lifecycle);
+            timeout(Duration::from_secs(10), service.close())
+                .await
+                .unwrap();
+            assert!(nothing_runs(service));
+            assert!(service.recreations.is_empty());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_disable_dropped_behind_a_failing_recreation_still_removes_the_index() {
+    LocalSet::new()
+        .run_until(async {
+            let index =
+                corrupt_index_removing_with(false, Readers::Production, controlled_removal).await;
+            let service = &index.service;
+            let blocked = removal_marker(&service.db_path, "removal-blocked");
+            let started = removal_marker(&service.db_path, "removal-started");
+            std::fs::write(&blocked, b"").unwrap();
+            let error = service.delete_chat(CHAT.into()).await.unwrap_err();
+            assert_eq!(error.to_string(), SEARCH_INDEX_CORRUPT);
+            eventually(|| started.exists()).await;
+            assert!(!poll_then_drop(service.disable_and_delete(&index.signal), 1).await);
+            std::fs::write(removal_marker(&service.db_path, "removal-refused"), b"").unwrap();
+            std::fs::remove_file(&blocked).unwrap();
+            settle(service).await;
+            assert!(!service.search_directory.exists());
+            assert!(nothing_runs(service));
+            assert_eq!(service.status().phase, TranscriptSearchPhase::Disabled);
+            service.enable(&index.signal).await.unwrap();
+            assert!(service.chat_states().await.unwrap().is_empty());
+            service.close().await;
         })
         .await;
 }

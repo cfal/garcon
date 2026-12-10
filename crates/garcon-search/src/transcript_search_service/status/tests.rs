@@ -23,7 +23,7 @@ use crate::{
     transcript_search_service::{
         SearchFrameSource, TranscriptSearchServiceOptions, TranscriptSearchSyncFrame,
         TranscriptSearchSyncRequest,
-        tests::{directory, eventually, row, service, sync_request},
+        tests::{Logs, directory, eventually, row, search_request, service, sync_request},
     },
     worker_protocol::WorkerFailure,
     worker_supervisor::{Command, SearchWorker, WorkerSlot},
@@ -992,4 +992,97 @@ async fn a_dropped_status_refresh_releases_active() {
     drop(first);
     assert!(!service.status.borrow().active);
     LocalSet::new().run_until(service.close()).await;
+}
+
+const CORRUPT_CHAT: &str = "0000000000000001";
+
+fn refuse_removal(_: &std::path::Path) -> io::Result<()> {
+    Err(io::ErrorKind::PermissionDenied.into())
+}
+
+fn marker_frames(body: &str) -> Vec<TranscriptSearchSyncFrame> {
+    vec![TranscriptSearchSyncFrame {
+        rows: vec![row(1, body)],
+        advance_to: 1,
+    }]
+}
+
+async fn ready_corrupt_service(
+    dir: &tempfile::TempDir,
+    logs: Rc<Logs>,
+) -> Rc<TranscriptSearchService> {
+    let mut service = service(dir.path(), logs);
+    Rc::get_mut(&mut service).unwrap().index_removal = refuse_removal;
+    service.enable(&CancellationToken::new()).await.unwrap();
+    service
+        .sync_chat(sync_request(
+            CORRUPT_CHAT,
+            1,
+            marker_frames("Synthetic #731."),
+        ))
+        .await
+        .unwrap();
+    let scope = service.begin_resync(1).unwrap();
+    scope.chat_settled().unwrap();
+    scope.complete().unwrap();
+    eventually(|| service.status().phase == TranscriptSearchPhase::Ready).await;
+    rusqlite::Connection::open(&service.db_path)
+        .unwrap()
+        .execute("UPDATE search_chunks SET body_zstd = X'00'", [])
+        .unwrap();
+    service
+}
+
+async fn assert_degraded_across_failed_recreations(
+    service: &Rc<TranscriptSearchService>,
+    logs: &Logs,
+) {
+    eventually(|| logs.has_code("SEARCH_INDEX_RECREATE_FAILED")).await;
+    for _ in 0..6 {
+        let status = service.status();
+        assert_eq!(status.phase, TranscriptSearchPhase::Degraded);
+        assert_eq!(status.queued_jobs, 0);
+        assert_eq!(status.active_chat, None);
+        assert!(service.indexer.current_worker().is_none());
+        sleep(Duration::from_millis(250)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_corrupt_query_during_a_count_retry_publishes_degraded_across_failed_recreations() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let logs = Rc::new(Logs::default());
+            let service = ready_corrupt_service(&dir, logs.clone()).await;
+            service.status.borrow_mut().counts_dirty = true;
+            service.schedule_retry();
+            assert!(service.status.borrow().retry.is_some());
+            let error = service
+                .search(search_request(CORRUPT_CHAT, 1, &CancellationToken::new()))
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), crate::schema::SEARCH_INDEX_CORRUPT);
+            assert_degraded_across_failed_recreations(&service, &logs).await;
+            service.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_corrupt_view_replacement_publishes_degraded_without_its_job_across_failed_recreations() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let logs = Rc::new(Logs::default());
+            let service = ready_corrupt_service(&dir, logs.clone()).await;
+            let mut replacement =
+                sync_request(CORRUPT_CHAT, 1, marker_frames("Synthetic replacement."));
+            replacement.transcript_view_id = "synthetic-replacement-view".into();
+            let error = service.sync_chat(replacement).await.unwrap_err();
+            assert_eq!(error.to_string(), crate::schema::SEARCH_INDEX_CORRUPT);
+            assert_degraded_across_failed_recreations(&service, &logs).await;
+            service.close().await;
+        })
+        .await;
 }
