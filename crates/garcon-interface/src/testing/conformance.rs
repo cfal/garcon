@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    errors::{AgentCallError, AgentDeliveryOutcome},
+    errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
     execution::{AgentExecutionAdmission, AgentRunningSession},
     execution_v5::{AgentExecutionContextV5, AgentStartRequestV5},
     integration::AgentIntegration,
@@ -210,9 +210,11 @@ async fn assert_cancelled_admission_refused(
             .into());
         }
     };
-    let not_dispatched = error
-        .downcast_ref::<AgentCallError>()
-        .is_some_and(|call| call.outcome == AgentDeliveryOutcome::NotDispatched);
+    // The remote facet refuses a cancelled call before dispatch as unavailable.
+    let not_dispatched = error.downcast_ref::<AgentCallError>().is_some_and(|call| {
+        call.outcome == AgentDeliveryOutcome::NotDispatched
+            && call.code == AgentIntegrationErrorCode::UNAVAILABLE
+    });
     if error.to_string() != CANCELLED_ADMISSION_REASON && !not_dispatched {
         return Err(format!(
             "Agent integration {agent_id} refused a cancelled admission for another reason: {error}"

@@ -4,6 +4,7 @@ use std::{
 };
 
 use crate::{
+    errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
     execution::{AgentExecutionAdmission, AgentRunningSession},
     execution_v5::{
         AgentExecutionHandle, AgentExecutionKind, AgentExecutionV5, AgentResumeRequestV5,
@@ -12,7 +13,8 @@ use crate::{
     integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration},
     producer::{
         AgentPermissionRespondRequest, AgentPermissions, AgentProducerBindRequest,
-        AgentProducerNotification, AgentProducers,
+        AgentProducerControlEvent, AgentProducerNotification, AgentProducerNotificationEvent,
+        AgentProducers,
     },
     resources::{
         AgentProducerBinding, AgentResourceRef, AgentResourceScope, ExecutorCallOptions,
@@ -52,13 +54,20 @@ struct TestAgent {
     second_migration_values: Option<Opaque>,
     patch_values: Option<Opaque>,
     admission: AdmissionHandling,
+    listener: RefCell<Option<Listener>>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+type Listener = Rc<dyn Fn(AgentProducerNotification) -> ExecutorResult<()>>;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum AdmissionHandling {
     Honours,
     Ignores,
     FailsForAnotherReason,
+    MarksStarted,
+    Publishes,
+    NotDispatched,
+    NotDispatchedForAnotherReason,
 }
 
 impl TestAgent {
@@ -117,18 +126,60 @@ impl AgentExecutionV5 for TestAgent {
         admission: Option<Rc<dyn AgentExecutionAdmission>>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         self.calls.borrow_mut().push("execute");
+        let reason = || {
+            admission
+                .as_ref()
+                .and_then(|admission| admission.abort_reason())
+                .unwrap_or_default()
+        };
         match self.admission {
             AdmissionHandling::FailsForAnotherReason => {
                 return Err("Synthetic launch failure".into());
             }
             AdmissionHandling::Honours => {
-                if let Some(admission) =
-                    admission.filter(|admission| admission.signal().is_cancelled())
+                if admission
+                    .as_ref()
+                    .is_some_and(|admission| admission.signal().is_cancelled())
                 {
-                    return Err(admission.abort_reason().unwrap_or_default().into());
+                    return Err(reason().into());
                 }
             }
             AdmissionHandling::Ignores => {}
+            AdmissionHandling::MarksStarted => {
+                if let Some(admission) = &admission {
+                    let _ = admission.mark_started().await;
+                }
+                return Err(reason().into());
+            }
+            AdmissionHandling::Publishes => {
+                let listener = self.listener.borrow().clone();
+                if let Some(listener) = listener {
+                    listener(AgentProducerNotification {
+                        binding: request.context.producer_binding.clone(),
+                        event: AgentProducerNotificationEvent::Control(
+                            AgentProducerControlEvent::Started {
+                                run_id: request.context.run_id.clone(),
+                            },
+                        ),
+                    })?;
+                }
+                return Err(reason().into());
+            }
+            AdmissionHandling::NotDispatched => {
+                return Err(AgentCallError::new(
+                    AgentDeliveryOutcome::NotDispatched,
+                    "Synthetic connection unavailable",
+                )
+                .into());
+            }
+            AdmissionHandling::NotDispatchedForAnotherReason => {
+                return Err(AgentCallError::with_code(
+                    AgentDeliveryOutcome::NotDispatched,
+                    "Synthetic busy executor",
+                    AgentIntegrationErrorCode::EXECUTOR_BUSY,
+                )
+                .into());
+            }
         }
         AgentExecutionV5::start(self, request, options).await
     }
@@ -182,8 +233,9 @@ impl AgentProducers for TestAgent {
     fn detach(&self, _binding: AgentProducerBinding) {}
     fn subscribe(
         &self,
-        _listener: Rc<dyn Fn(AgentProducerNotification) -> ExecutorResult<()>>,
+        listener: Rc<dyn Fn(AgentProducerNotification) -> ExecutorResult<()>>,
     ) -> Box<dyn Fn()> {
+        self.listener.replace(Some(listener));
         Box::new(|| {})
     }
 }
@@ -293,6 +345,7 @@ fn fixture(
         second_migration_values: None,
         patch_values: None,
         admission: AdmissionHandling::Honours,
+        listener: RefCell::default(),
     };
     configure(&mut agent);
     let agent = Rc::new(agent);
@@ -519,6 +572,33 @@ fn rejects_an_integration_that_refuses_a_cancelled_admission_for_another_reason(
         error.to_string(),
         "Agent integration other refused a cancelled admission for another reason: Synthetic launch failure"
     );
+}
+
+#[test]
+fn judges_how_an_integration_answers_a_cancelled_admission() {
+    const STARTED: &str =
+        "Agent integration other started an execution whose admission was cancelled";
+    for (handling, expected) in [
+        (AdmissionHandling::MarksStarted, Some(STARTED)),
+        (AdmissionHandling::Publishes, Some(STARTED)),
+        (AdmissionHandling::NotDispatched, None),
+        (
+            AdmissionHandling::NotDispatchedForAnotherReason,
+            Some(
+                "Agent integration other refused a cancelled admission for another reason: Synthetic busy executor",
+            ),
+        ),
+    ] {
+        let (integration, _) = fixture(Snapshot::Ready(Vec::new()), |agent| {
+            agent.admission = handling;
+        });
+        let result = block_on(run_agent_integration_conformance(options(&integration)));
+        assert_eq!(
+            result.err().map(|error| error.to_string()).as_deref(),
+            expected,
+            "{handling:?}"
+        );
+    }
 }
 
 #[test]
