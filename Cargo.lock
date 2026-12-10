@@ -1302,6 +1302,7 @@ dependencies = [
  "garcon-js",
  "garcon-ledger",
  "garcon-stores",
+ "garcon-test-doubles",
  "indexmap",
  "regex",
  "serde",
@@ -1371,6 +1372,7 @@ dependencies = [
  "garcon-remote-client",
  "garcon-runtime",
  "garcon-stores",
+ "garcon-test-doubles",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -1809,6 +1811,7 @@ name = "garcon-test-doubles"
 version = "0.4.2"
 dependencies = [
  "async-trait",
+ "garcon-base",
  "garcon-interface",
  "garcon-js",
  "indexmap",

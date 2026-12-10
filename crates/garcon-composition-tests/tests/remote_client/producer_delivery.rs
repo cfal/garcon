@@ -7,7 +7,7 @@ use std::{
 };
 
 use garcon_agents_common::execution::runtime_events::{AgentRuntimeEvent, ProviderRunOutcome};
-use garcon_base::{log::Logger, subscription::Subscription};
+use garcon_base::subscription::Subscription;
 use garcon_contract::{chat_types::ChatMessage, command_output::CommandWorkingDirectory};
 use garcon_interface::{
     execution_runtime::ExecutorAvailability,
@@ -23,6 +23,7 @@ use garcon_interface::{
     resources::AgentProducerBinding,
 };
 use garcon_remote_client::remote_producer_budget::{Credit, RemoteProducerBudget};
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 use remote_faults::{
     Fixture, NativeProvider, assistant_row, context, context_for_chat,
     in_both_directions_with_logger, in_both_directions_with_provider, start,
@@ -31,23 +32,6 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, oneshot};
 
 const RUN: &str = "synthetic-run";
-
-#[derive(Default)]
-struct Log {
-    warnings: RefCell<Vec<String>>,
-    errors: RefCell<Vec<String>>,
-}
-
-impl Logger for Log {
-    fn debug(&self, _: &str) {}
-    fn info(&self, _: &str) {}
-    fn warn(&self, message: &str) {
-        self.warnings.borrow_mut().push(message.into());
-    }
-    fn error(&self, message: &str) {
-        self.errors.borrow_mut().push(message.into());
-    }
-}
 
 async fn running(fixture: &Fixture) -> Rc<AgentIntegration> {
     let integration = fixture.integration().await;
@@ -261,7 +245,7 @@ async fn ack_and_resume_do_not_release_an_admitted_but_unsettled_suffix() {
 
 remote_fault_test! {
 async fn remote_budget_refusal_keeps_other_bindings_and_the_authenticated_link_live() {
-        let log = Rc::new(Log::default());
+        let log = Rc::new(RecordingLogger::default());
         in_both_directions_with_logger(log.clone(), NativeProvider::install, async |fixture, native| {
             let integration = fixture.integration().await;
             let consumer = Rc::new(BoundedReceipts::default());
@@ -286,7 +270,7 @@ async fn remote_budget_refusal_keeps_other_bindings_and_the_authenticated_link_l
             assert_eq!(close.body["request"]["id"], format!("binding-{RUN}"));
             assert_eq!(close.session.id, session.id);
             assert_eq!(consumer.failures.borrow().as_slice(), [format!("binding-{RUN}")]);
-            assert_eq!(log.warnings.take().iter().filter(|warning| warning.contains("Remote producer intake limit exceeded")).count(), 1);
+            assert_eq!(log.take_messages(LogLevel::Warn).iter().filter(|warning| warning.contains("Remote producer intake limit exceeded")).count(), 1);
             assert_eq!(consumer.held.borrow().len(), held_count);
             assert!(consumer.held.borrow().iter().all(|(_, receipt, _)| receipt.can_settle()));
             assert!(consumer.reported.borrow().is_empty());
@@ -345,7 +329,7 @@ async fn remote_budget_refusal_keeps_other_bindings_and_the_authenticated_link_l
 remote_fault_test! {
 async fn closed_producer_admission_drains_the_prefix_without_reporting_binding_loss() {
   for no_consumer in [false, true] {
-    let log = Rc::new(Log::default());
+    let log = Rc::new(RecordingLogger::default());
     in_both_directions_with_logger(log.clone(), NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;
         let consumer = Rc::new(BoundedReceipts::default());
@@ -407,7 +391,7 @@ async fn closed_producer_admission_drains_the_prefix_without_reporting_binding_l
         assert!(matches!(closes.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty)));
         assert!(consumer.failures.borrow().is_empty(), "closed ingress must not report binding loss");
         assert_eq!(deliveries(&events.borrow()), ["rows:admitted first", "rows:admitted second"]);
-        assert!(log.warnings.borrow().iter().all(|warning| !warning.contains("Remote producer intake limit exceeded")));
+        assert!(log.messages(LogLevel::Warn).iter().all(|warning| !warning.contains("Remote producer intake limit exceeded")));
         assert_eq!(fixture.controller.current().unwrap().id, session.id);
 
         let healthy = context_for_chat(&integration, &fixture.project, "2222222222222222", "healthy").await;
@@ -677,13 +661,13 @@ async fn a_steerable_run_reaches_the_controller_with_its_run_id() {
 
 remote_fault_test! {
 async fn unreadable_row_batches_deliver_one_gap_per_streak_and_keep_the_session() {
-    let log = Rc::new(Log::default());
+    let log = Rc::new(RecordingLogger::default());
     in_both_directions_with_logger(log.clone(), NativeProvider::install, async |fixture, native| {
         let integration = running(fixture).await;
         let (events, _sub) = collect(&integration);
         let (sessions, _sessions) = watch_sessions(fixture);
         let mut held = fixture.from_worker.hold("producer", "rows");
-        log.warnings.borrow_mut().clear();
+        log.clear(LogLevel::Warn);
         for (index, content) in ["unreadable", "unreadable", "after", "unreadable"].into_iter().enumerate() {
             row(&native, content);
             let frame = held.recv().await.unwrap();
@@ -699,7 +683,7 @@ async fn unreadable_row_batches_deliver_one_gap_per_streak_and_keep_the_session(
         assert_eq!(deliveries(&events.borrow()), ["gap", "rows:after", "gap"]);
         assert_eq!(sessions.get(), 1);
         assert_eq!(fixture.client.availability(), ExecutorAvailability::Ready);
-        let warnings = log.warnings.borrow();
+        let warnings = log.messages(LogLevel::Warn);
         assert_eq!(warnings.len(), 3);
         for warning in warnings.iter() {
             assert!(warning.contains("Executor producer event could not be decoded (fixture, binding=binding-synthetic-run, seq="), "{warning}");
@@ -813,19 +797,19 @@ async fn failed_and_owner_closed_bindings_close_through_the_installing_session()
 
 remote_fault_test! {
 async fn a_listener_error_neither_retires_the_session_nor_starves_later_listeners() {
-    let log = Rc::new(Log::default());
+    let log = Rc::new(RecordingLogger::default());
     in_both_directions_with_logger(log.clone(), NativeProvider::install, async |fixture, native| {
         let integration = running(fixture).await;
         let (sessions, _sessions) = watch_sessions(fixture);
         let _broken = Subscription::new(integration.producers.subscribe(Rc::new(|_| Err("Synthetic listener failure".into()))));
         let (events, _sub) = collect(&integration);
-        log.errors.borrow_mut().clear();
+        log.clear(LogLevel::Error);
         row(&native, "one");
         row(&native, "two");
         fixture.round_trip().await;
         assert_eq!(deliveries(&events.borrow()), ["rows:one", "rows:two"]);
         assert_eq!(sessions.get(), 1);
-        assert_eq!(*log.errors.borrow(), [
+        assert_eq!(log.messages(LogLevel::Error), [
             "Executor producer listener failed (fixture, binding=binding-synthetic-run): Synthetic listener failure";
             2
         ]);

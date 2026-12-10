@@ -9,9 +9,7 @@ use std::{
 use async_trait::async_trait;
 use futures::{StreamExt, poll};
 use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
-use garcon_base::{
-    executor_disconnect::as_agent_call_error, log::Logger, subscription::Subscription,
-};
+use garcon_base::{executor_disconnect::as_agent_call_error, subscription::Subscription};
 use garcon_contract::chat_types::ChatMessage;
 use garcon_executor::testing::WorkerFixtureRelayOptions;
 use garcon_interface::{
@@ -31,6 +29,7 @@ use garcon_interface::{
     services::AgentLifecycle,
 };
 use garcon_js::json::parse;
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 use remote_faults::{
     Fixture, FixtureLimits, NativeProvider, StartPause, assert_unknown, assistant_row, cancelled,
     chat, context, in_both_directions, in_both_directions_with_limits,
@@ -472,31 +471,19 @@ async fn a_cancelled_start_that_fails_on_the_live_session_has_no_late_settlement
 }
 }
 
-#[derive(Default)]
-struct Warnings(RefCell<Vec<String>>);
-
-impl Logger for Warnings {
-    fn debug(&self, _: &str) {}
-    fn info(&self, _: &str) {}
-    fn warn(&self, message: &str) {
-        self.0.borrow_mut().push(message.to_owned());
-    }
-    fn error(&self, _: &str) {}
-}
-
 remote_fault_test! {
 async fn a_replacement_lost_while_resuming_logs_its_own_reason() {
-    let log = Rc::new(Warnings::default());
+    let log = Rc::new(RecordingLogger::default());
     in_both_directions_with_logger(log.clone(), |_, _| (), async |fixture, ()| {
         let _integration = start_turn(fixture).await;
-        log.0.borrow_mut().clear();
+        log.clear(LogLevel::Warn);
         let mut resumes = fixture.from_controller.hold("request", "producers.resume");
         fixture.controller.current().unwrap().close(None);
         let failed = resumes.recv().await.unwrap();
         drop(resumes);
         failed.session.close(Some(Rc::new(std::io::Error::other("Synthetic replacement connection loss"))));
         fixture.ready_after(Some(&failed.session.id)).await;
-        let logs = log.0.borrow();
+        let logs = log.messages(LogLevel::Warn);
         let [warning] = logs.as_slice() else { panic!("expected a setup warning, got {logs:?}"); };
         assert!(warning.contains(&format!("stage=resume-bindings, lane=primary, session={}): Synthetic replacement connection loss", failed.session.id)), "{warning}");
     }).await;
@@ -519,7 +506,7 @@ impl AgentLifecycle for LifecycleFailure {
 remote_fault_test! {
 async fn a_replacement_that_cannot_start_integrations_logs_the_stage_and_safe_reason() {
     for parse_error in [false, true] {
-        let log = Rc::new(Warnings::default());
+        let log = Rc::new(RecordingLogger::default());
         in_both_directions_with_logger(
             log.clone(),
             |_, integration| {
@@ -545,13 +532,13 @@ async fn a_replacement_that_cannot_start_integrations_logs_the_stage_and_safe_re
                     ));
                     "Synthetic provider start failure"
                 };
-                log.0.borrow_mut().clear();
+                log.clear(LogLevel::Warn);
                 let mut failures = fixture.from_worker.observe("error", "lifecycle.start");
                 fixture.controller.current().unwrap().close(None);
                 let failed = failures.recv().await.unwrap();
                 assert_eq!(failed.body["error"]["message"], expected);
                 fixture.ready_after(Some(&failed.session.id)).await;
-                let logs = log.0.borrow();
+                let logs = log.messages(LogLevel::Warn);
                 let [warning] = logs.as_slice() else {
                     panic!("expected a setup warning, got {logs:?}");
                 };
@@ -572,7 +559,7 @@ async fn a_replacement_that_cannot_start_integrations_logs_the_stage_and_safe_re
 
 remote_fault_test! {
 async fn an_unreadable_resume_report_fails_its_binding_without_retiring_the_session() {
-    let log = Rc::new(Warnings::default());
+    let log = Rc::new(RecordingLogger::default());
     in_both_directions_with_logger(log.clone(), NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;
         let ctx = context(&integration, &fixture.project, RUN).await;
@@ -583,7 +570,7 @@ async fn an_unreadable_resume_report_fails_its_binding_without_retiring_the_sess
         let mut resumed = fixture.from_worker.hold("result", "producers.resume");
         let mut closes = fixture.from_controller.observe("request", "producers.close");
         let old = fixture.controller.current().unwrap();
-        log.0.borrow_mut().clear();
+        log.clear(LogLevel::Warn);
         old.close(None);
         let report = resumed.recv().await.unwrap();
         let replacement = report.session.id.clone();
@@ -607,7 +594,7 @@ async fn an_unreadable_resume_report_fails_its_binding_without_retiring_the_sess
         assert_eq!(native.aborts.get(), 1);
         assert_eq!(fixture.controller.current().unwrap().id, replacement);
         assert!(notes.try_recv().is_err());
-        let logs = log.0.borrow();
+        let logs = log.messages(LogLevel::Warn);
         let [warning] = logs.as_slice() else { panic!("expected a resume warning, got {logs:?}"); };
         assert!(warning.contains(&format!("Executor producer resume report could not be read (fixture, binding=Some(\"{}\"))", binding.id)), "{warning}");
     }).await;

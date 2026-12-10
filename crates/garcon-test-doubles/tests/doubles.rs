@@ -81,3 +81,26 @@ async fn the_conformance_host_keeps_storage_under_its_root_and_reads_no_environm
     assert_eq!(host.environment.get("PATH").unwrap(), None);
     host.logger.warn("ignored", None);
 }
+
+#[test]
+fn the_recording_logger_records_server_log_calls_and_reads_them_by_level() {
+    let logger = RecordingLogger::default();
+    garcon_base::log::Logger::warn(&logger, "first warning");
+    garcon_base::log::Logger::error(&logger, "failure");
+    garcon_base::log::Logger::warn(&logger, "second warning");
+    garcon_base::log::Logger::info(&logger, "note");
+    assert_eq!(
+        logger.calls()[0],
+        (LogLevel::Warn, "first warning".to_owned(), json!(null))
+    );
+    assert_eq!(
+        logger.messages(LogLevel::Warn),
+        ["first warning", "second warning"]
+    );
+    assert_eq!(logger.take_messages(LogLevel::Warn).len(), 2);
+    assert!(logger.messages(LogLevel::Warn).is_empty());
+    assert_eq!(logger.messages(LogLevel::Error), ["failure"]);
+    logger.clear(LogLevel::Error);
+    assert!(logger.messages(LogLevel::Error).is_empty());
+    assert_eq!(logger.messages(LogLevel::Info), ["note"]);
+}
