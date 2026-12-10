@@ -3,12 +3,28 @@ use std::path::PathBuf;
 
 use syn::visit::Visit;
 
+use super::crates_root;
 use super::panic_sites::{crate_panic_sites, item_attrs, shipping_crate_roots, test_code};
 
 const RESOLVERS: [(&str, &str, &str); 2] = [
     ("garcon-base", "garcon-base", "error_metadata"),
     ("garcon-interface", "garcon-base", "error_metadata"),
 ];
+
+type ResolverTable = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, Option<&'static str>)],
+);
+
+const RESOLVER_TABLES: [ResolverTable; 1] = [(
+    "garcon-base",
+    "error_metadata",
+    &[
+        ("garcon-base/tests/integration/erased_metadata.rs", None),
+        ("garcon-http/src/json_route.rs", Some("envelope_status")),
+    ],
+)];
 
 const EXEMPT: [(&str, &[&str], &str); 2] = [
     (
@@ -42,12 +58,7 @@ const PENDING: [(&str, &[&str]); 9] = [
     ),
     (
         "garcon-chats",
-        &[
-            "CarryOverPageIntegrityError",
-            "CarryOverTranscriptCollision",
-            "RegistryError",
-            "TransientControlActionError",
-        ],
+        &["RegistryError", "TransientControlActionError"],
     ),
     ("garcon-controller", &["TranscriptSearchSettingsError"]),
     (
@@ -105,8 +116,33 @@ const PENDING: [(&str, &[&str]); 9] = [
     ),
 ];
 
+fn token_idents(stream: proc_macro2::TokenStream, idents: &mut Vec<String>) {
+    for tree in stream {
+        match tree {
+            proc_macro2::TokenTree::Ident(ident) => idents.push(ident.to_string()),
+            proc_macro2::TokenTree::Group(group) => token_idents(group.stream(), idents),
+            _ => {}
+        }
+    }
+}
+
+fn idents_of(stream: proc_macro2::TokenStream) -> Vec<String> {
+    let mut idents = Vec::new();
+    token_idents(stream, &mut idents);
+    idents
+}
+
+fn generates_diagnostic_impl(stream: proc_macro2::TokenStream) -> bool {
+    idents_of(stream)
+        .windows(2)
+        .any(|pair| pair[0] == "DiagnosticError" && pair[1] == "for")
+}
+
 #[derive(Default)]
-struct DiagnosticImpls(BTreeSet<String>);
+struct DiagnosticImpls {
+    implementors: BTreeSet<String>,
+    problems: Vec<String>,
+}
 
 impl<'ast> Visit<'ast> for DiagnosticImpls {
     fn visit_item(&mut self, item: &'ast syn::Item) {
@@ -121,48 +157,36 @@ impl<'ast> Visit<'ast> for DiagnosticImpls {
                 .last()
                 .is_some_and(|segment| segment.ident == "DiagnosticError")
         });
-        if implements && let syn::Type::Path(implementor) = item.self_ty.as_ref() {
-            let name = implementor.path.segments.last().unwrap().ident.to_string();
-            self.0.insert(name);
+        if implements {
+            match item.self_ty.as_ref() {
+                syn::Type::Path(implementor) if implementor.qself.is_none() => {
+                    let name = implementor.path.segments.last().unwrap().ident.to_string();
+                    self.implementors.insert(name);
+                }
+                _ => self
+                    .problems
+                    .push("a DiagnosticError impl names its implementor by a non-path type".into()),
+            }
         }
         syn::visit::visit_item_impl(self, item);
     }
-}
-
-#[derive(Default)]
-struct Names(BTreeSet<String>);
-
-impl Names {
-    fn tokens(&mut self, stream: proc_macro2::TokenStream) {
-        for tree in stream {
-            match tree {
-                proc_macro2::TokenTree::Ident(ident) => {
-                    self.0.insert(ident.to_string());
-                }
-                proc_macro2::TokenTree::Group(group) => self.tokens(group.stream()),
-                _ => {}
-            }
-        }
-    }
-}
-
-impl<'ast> Visit<'ast> for Names {
-    fn visit_ident(&mut self, ident: &'ast proc_macro2::Ident) {
-        self.0.insert(ident.to_string());
-    }
 
     fn visit_macro(&mut self, item: &'ast syn::Macro) {
-        self.tokens(item.tokens.clone());
+        if generates_diagnostic_impl(item.tokens.clone()) {
+            self.problems
+                .push("a macro generates a DiagnosticError impl the guard cannot read".into());
+        }
         syn::visit::visit_macro(self, item);
     }
 }
 
-struct Resolver<'a> {
+#[derive(Default)]
+struct ResolverFunctions<'a> {
     function: &'a str,
-    names: Option<BTreeSet<String>>,
+    found: Vec<syn::ItemFn>,
 }
 
-impl<'ast> Visit<'ast> for Resolver<'_> {
+impl<'ast> Visit<'ast> for ResolverFunctions<'_> {
     fn visit_item(&mut self, item: &'ast syn::Item) {
         if !test_code(item_attrs(item)) {
             syn::visit::visit_item(self, item);
@@ -171,11 +195,132 @@ impl<'ast> Visit<'ast> for Resolver<'_> {
 
     fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
         if function.sig.ident == self.function {
-            let mut names = Names::default();
-            names.visit_block(&function.block);
-            self.names.get_or_insert_default().extend(names.0);
+            self.found.push(function.clone());
         }
         syn::visit::visit_item_fn(self, function);
+    }
+}
+
+#[derive(Default)]
+struct MacroUses {
+    definitions: BTreeMap<String, Vec<String>>,
+    invocations: Vec<(String, proc_macro2::TokenStream)>,
+}
+
+impl<'ast> Visit<'ast> for MacroUses {
+    fn visit_item_macro(&mut self, item: &'ast syn::ItemMacro) {
+        match &item.ident {
+            Some(name) if item.mac.path.is_ident("macro_rules") => {
+                self.definitions
+                    .insert(name.to_string(), idents_of(item.mac.tokens.clone()));
+            }
+            _ => syn::visit::visit_item_macro(self, item),
+        }
+    }
+
+    fn visit_macro(&mut self, item: &'ast syn::Macro) {
+        if let Some(name) = item.path.get_ident() {
+            self.invocations
+                .push((name.to_string(), item.tokens.clone()));
+        }
+        syn::visit::visit_macro(self, item);
+    }
+}
+
+#[derive(Default)]
+struct Idents(BTreeSet<String>);
+
+impl<'ast> Visit<'ast> for Idents {
+    fn visit_ident(&mut self, ident: &'ast proc_macro2::Ident) {
+        self.0.insert(ident.to_string());
+    }
+
+    fn visit_item_use(&mut self, _: &'ast syn::ItemUse) {}
+
+    fn visit_macro(&mut self, item: &'ast syn::Macro) {
+        self.0.extend(idents_of(item.tokens.clone()));
+        syn::visit::visit_macro(self, item);
+    }
+}
+
+fn returns_diagnostic(function: &syn::ItemFn) -> bool {
+    let mut idents = Idents::default();
+    idents.visit_return_type(&function.sig.output);
+    idents.0.contains("DiagnosticError")
+}
+
+fn resolved_by(files: &[syn::File], function: &str) -> Result<BTreeSet<String>, String> {
+    let mut resolvers = ResolverFunctions {
+        function,
+        found: Vec::new(),
+    };
+    files.iter().for_each(|file| resolvers.visit_file(file));
+    let [resolver] = resolvers.found.as_slice() else {
+        return Err(format!(
+            "{} production functions are named {function}; the resolver must be unique",
+            resolvers.found.len()
+        ));
+    };
+    let mut uses = MacroUses::default();
+    uses.visit_block(&resolver.block);
+    let delegates = |idents: &[String]| {
+        idents.iter().any(|ident| ident == "downcast_ref")
+            && (idents.iter().any(|ident| ident == "diagnostic_metadata")
+                || returns_diagnostic(resolver))
+    };
+    let mut resolved = BTreeSet::new();
+    for (name, tokens) in &uses.invocations {
+        if !uses
+            .definitions
+            .get(name)
+            .is_some_and(|idents| delegates(idents))
+        {
+            continue;
+        }
+        let types = syn::parse::Parser::parse2(
+            syn::punctuated::Punctuated::<syn::Type, syn::Token![,]>::parse_terminated,
+            tokens.clone(),
+        )
+        .map_err(|error| format!("{function}: {name}! does not list types: {error}"))?;
+        for ty in types {
+            let syn::Type::Path(path) = ty else {
+                return Err(format!("{function}: {name}! lists a non-path type"));
+            };
+            resolved.insert(path.path.segments.last().unwrap().ident.to_string());
+        }
+    }
+    Ok(resolved)
+}
+
+fn table_idents(file: &syn::File, module: Option<&str>) -> BTreeSet<String> {
+    struct Module<'a> {
+        name: &'a str,
+        idents: Option<Idents>,
+    }
+    impl<'ast> Visit<'ast> for Module<'_> {
+        fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+            if module.ident == self.name {
+                let mut idents = Idents::default();
+                idents.visit_item_mod(module);
+                self.idents.get_or_insert_default().0.extend(idents.0);
+            }
+            syn::visit::visit_item_mod(self, module);
+        }
+    }
+    match module {
+        Some(name) => {
+            let mut found = Module { name, idents: None };
+            found.visit_file(file);
+            found
+                .idents
+                .unwrap_or_else(|| panic!("no module {name} holds the resolver table"))
+                .0
+        }
+        None => {
+            let mut idents = Idents::default();
+            idents.visit_file(file);
+            idents.0
+        }
     }
 }
 
@@ -183,16 +328,24 @@ fn production_files(roots: &[PathBuf]) -> Vec<syn::File> {
     crate_panic_sites(roots)
         .0
         .into_keys()
-        .map(|path| {
-            let source = std::fs::read_to_string(&path)
-                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-            syn::parse_file(&source).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
-        })
+        .map(|path| parse(&path))
         .collect()
+}
+
+fn parse(path: &std::path::Path) -> syn::File {
+    let source =
+        std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    syn::parse_file(&source).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
 fn listed(types: &[&str]) -> BTreeSet<String> {
     types.iter().map(|name| (*name).to_owned()).collect()
+}
+
+fn implementors(files: &[syn::File]) -> (BTreeSet<String>, Vec<String>) {
+    let mut impls = DiagnosticImpls::default();
+    files.iter().for_each(|file| impls.visit_file(file));
+    (impls.implementors, impls.problems)
 }
 
 #[test]
@@ -202,31 +355,38 @@ fn every_diagnostic_error_is_resolved_by_its_crate_or_explicitly_listed() {
         .iter()
         .map(|(name, roots)| (name.as_str(), production_files(roots)))
         .collect();
+    let mut problems = Vec::new();
     let mut implemented: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for (name, files) in &files {
-        let mut impls = DiagnosticImpls::default();
-        files.iter().for_each(|file| impls.visit_file(file));
-        if !impls.0.is_empty() {
-            implemented.insert(name, impls.0);
+        let (types, malformed) = implementors(files);
+        problems.extend(
+            malformed
+                .into_iter()
+                .map(|problem| format!("{name}: {problem}")),
+        );
+        if !types.is_empty() {
+            implemented.insert(name, types);
         }
     }
 
-    let mut problems = Vec::new();
     for (owner, resolver_crate, function) in RESOLVERS {
-        let mut resolver = Resolver {
-            function,
-            names: None,
+        let resolved = match resolved_by(&files[resolver_crate], function) {
+            Ok(resolved) => resolved,
+            Err(problem) => {
+                problems.push(format!("{resolver_crate}: {problem}"));
+                continue;
+            }
         };
-        files[resolver_crate]
-            .iter()
-            .for_each(|file| resolver.visit_file(file));
-        let names = resolver
-            .names
-            .unwrap_or_else(|| panic!("{resolver_crate} has no function {function}"));
-        for implementor in implemented.remove(owner).unwrap_or_default() {
-            if !names.contains(&implementor) {
+        let Some(types) = implemented.remove(owner) else {
+            problems.push(format!(
+                "{owner}: listed with a resolver but implements no DiagnosticError"
+            ));
+            continue;
+        };
+        for implementor in types {
+            if !resolved.contains(&implementor) {
                 problems.push(format!(
-                    "{owner}: {resolver_crate}'s {function} does not resolve {implementor}"
+                    "{owner}: {resolver_crate}'s {function} does not delegate {implementor} to its DiagnosticError impl"
                 ));
             }
         }
@@ -253,5 +413,69 @@ fn every_diagnostic_error_is_resolved_by_its_crate_or_explicitly_listed() {
             "{owner}: {types:?} implement DiagnosticError but no resolver handles them"
         ));
     }
+    for (resolver_crate, function, tables) in RESOLVER_TABLES {
+        let Ok(resolved) = resolved_by(&files[resolver_crate], function) else {
+            continue;
+        };
+        for (table, module) in tables {
+            let idents = table_idents(&parse(&crates_root().join(table)), *module);
+            for implementor in resolved.difference(&idents) {
+                problems.push(format!(
+                    "{table}: no case for {implementor}, which {function} resolves"
+                ));
+            }
+        }
+    }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+fn parse_source(source: &str) -> syn::File {
+    syn::parse_file(source).unwrap()
+}
+
+#[test]
+fn the_resolver_check_counts_only_types_delegated_to_their_impl() {
+    let source = r#"
+        fn error_metadata(error: &E) -> ErrorMetadata<'_> {
+            macro_rules! diagnostic {
+                ($($ty:ty),*) => {
+                    $(if let Some(error) = error.downcast_ref::<$ty>() {
+                        return error.diagnostic_metadata();
+                    })*
+                };
+            }
+            macro_rules! named {
+                ($($ty:ty => $name:expr),*) => {
+                    $(if error.is::<$ty>() { return ErrorMetadata::named($name); })*
+                };
+            }
+            diagnostic!(Delegated, path::Qualified);
+            named!(NamedOnly => "NamedOnly");
+            let _ = Mentioned;
+            ErrorMetadata::named("Error")
+        }
+    "#;
+    let resolved = resolved_by(&[parse_source(source)], "error_metadata").unwrap();
+    assert_eq!(resolved, listed(&["Delegated", "Qualified"]));
+}
+
+#[test]
+fn the_resolver_check_refuses_an_ambiguous_or_missing_resolver() {
+    let twice = parse_source("fn resolve() {} mod nested { fn resolve() {} }");
+    assert!(resolved_by(&[twice], "resolve").is_err());
+    assert!(resolved_by(&[parse_source("fn other() {}")], "resolve").is_err());
+}
+
+#[test]
+fn the_impl_scan_refuses_impls_it_cannot_attribute() {
+    let source = r#"
+        impl DiagnosticError for Wired {}
+        impl<T> DiagnosticError for &T {}
+        macro_rules! generated { ($ty:ty) => { impl DiagnosticError for $ty {} }; }
+        #[cfg(test)]
+        impl DiagnosticError for TestOnly {}
+    "#;
+    let (types, problems) = implementors(&[parse_source(source)]);
+    assert_eq!(types, listed(&["Wired"]));
+    assert_eq!(problems.len(), 2, "{problems:?}");
 }

@@ -1,18 +1,29 @@
 use std::error::Error;
+use std::path::Path;
 
 use garcon_base::{
     chat_board_error::ChatBoardDomainError,
     domain_error::{DomainError, TranscriptHistoryUnavailableError},
-    errors::{NamedError, abort_error, error_metadata, share_error, timeout_error},
+    errors::{
+        NamedError, SharedDiagnosticError, abort_error, error_metadata, share_error, timeout_error,
+    },
     executor_disconnect::ExecutorSessionLostError,
     http_body::MalformedJsonError,
-    json_file_store::ReadJsonStateError,
+    json_file_store::{
+        AtomicJsonWriteError, CorruptStateFileError, JsonFileStore, JsonWriteOptions,
+        ReadJsonStateError, WriteFileError,
+    },
     keyed_lock::LockAborted,
     path_boundary::{ProjectBoundaryError, ProjectPathError},
+    stored_json::{MalformedStoredJsonError, parse_stored_json},
     ticket_error::TicketDomainError,
-    workspace_lease::{LockHeldError, WorkspaceLeaseCompromised},
+    workspace_lease::{
+        AcquireWorkspaceLeaseError, LockHeldError, WorkspaceInUseError, WorkspaceLeaseCompromised,
+        WorkspaceLeaseOptions, acquire_workspace_lease,
+    },
 };
 use garcon_contract::{
+    chat_id::{InvalidChatIdError, parse_chat_id},
     error_codes::ErrorCode,
     git_error::{GitServiceError, GitServiceErrorCode},
     project_resolution::ProjectUnavailableReason,
@@ -29,6 +40,8 @@ use garcon_interface::{
     model_discovery_error::ModelDiscoveryUnavailableError,
 };
 use garcon_js::InvalidTimeValue;
+use serde_json::json;
+use tokio::task::LocalSet;
 
 type Case = (
     &'static str,
@@ -43,7 +56,30 @@ fn missing_file() -> std::io::Error {
 
 fn constructed() -> Vec<Case> {
     let ticket_not_found = TicketErrorCode::try_from(ErrorCode::TICKET_NOT_FOUND).unwrap();
+    let shared: SharedDiagnosticError = share_error(Box::new(LockHeldError));
+    let malformed: MalformedStoredJsonError = parse_stored_json("{", "fixture.json").unwrap_err();
+    let invalid_chat: InvalidChatIdError = parse_chat_id(&json!(1)).unwrap_err();
+    let serialize =
+        serde_json::to_vec(&std::collections::HashMap::from([(vec![0u8], 0)])).unwrap_err();
     vec![
+        (
+            "MalformedStoredJsonError",
+            Box::new(malformed),
+            "MalformedStoredJsonError",
+            None,
+        ),
+        (
+            "InvalidChatIdError",
+            Box::new(invalid_chat),
+            "InvalidChatIdError",
+            None,
+        ),
+        (
+            "WriteFileError::Json",
+            Box::new(WriteFileError::from(serialize)),
+            "TypeError",
+            None,
+        ),
         (
             "DomainError",
             Box::new(DomainError::new(
@@ -75,12 +111,6 @@ fn constructed() -> Vec<Case> {
             Box::new(DomainError::new_ownership_transfer_pending()),
             "OwnershipTransferPendingError",
             Some("OWNERSHIP_TRANSFER_PENDING"),
-        ),
-        (
-            "DomainError carryover history unavailable",
-            Box::new(DomainError::new_carry_over_history_unavailable()),
-            "CarryOverHistoryUnavailableError",
-            Some("CARRYOVER_HISTORY_UNAVAILABLE"),
         ),
         (
             "TicketDomainError",
@@ -182,7 +212,7 @@ fn constructed() -> Vec<Case> {
         ),
         (
             "SharedDiagnosticError",
-            Box::new(share_error(Box::new(LockHeldError))),
+            Box::new(shared),
             "Error",
             Some("ELOCKED"),
         ),
@@ -277,185 +307,156 @@ fn assert_resolves(cases: &[Case]) {
     }
 }
 
-#[test]
-fn every_constructed_error_garcon_base_resolves_keeps_its_name_and_code_once_erased() {
-    assert_resolves(&constructed());
+fn lease_options() -> WorkspaceLeaseOptions {
+    WorkspaceLeaseOptions {
+        retries: Some(0),
+        stale_ms: Some(2_000),
+        update_ms: Some(1_000),
+        ..Default::default()
+    }
 }
 
-#[cfg(unix)]
-mod real_failures {
-    use std::path::Path;
+async fn read_corrupt(root: &Path) -> ReadJsonStateError {
+    let path = root.join("corrupt.json");
+    std::fs::write(&path, "{").unwrap();
+    JsonFileStore::default()
+        .read_json_state_file(path.to_str().unwrap(), || (), |_| Ok(()))
+        .await
+        .unwrap_err()
+}
 
-    use garcon_base::{
-        json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
-        stored_json::parse_stored_json,
-        workspace_lease::{
-            AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease,
-        },
-    };
-    use garcon_contract::chat_id::parse_chat_id;
-    use serde_json::json;
-    use tokio::task::LocalSet;
+async fn write_onto_directory(root: &Path) -> WriteFileError {
+    let target = root.join("occupied");
+    std::fs::create_dir_all(target.join("child")).unwrap();
+    JsonFileStore::default()
+        .write_json_file_atomic(
+            target.to_str().unwrap(),
+            &json!({}),
+            JsonWriteOptions::default(),
+        )
+        .await
+        .unwrap_err()
+}
 
-    use super::*;
-
-    fn lease_options() -> WorkspaceLeaseOptions {
-        WorkspaceLeaseOptions {
-            retries: Some(0),
-            stale_ms: Some(2_000),
-            update_ms: Some(1_000),
-            ..Default::default()
-        }
-    }
-
-    async fn failed_reads(root: &Path) -> (ReadJsonStateError, ReadJsonStateError) {
-        let corrupt = root.join("corrupt.json");
-        std::fs::write(&corrupt, "{").unwrap();
-        let corrupt = JsonFileStore::default()
-            .read_json_state_file(corrupt.to_str().unwrap(), || (), |_| Ok(()))
-            .await
-            .unwrap_err();
-        (ReadJsonStateError::from(missing_file()), corrupt)
-    }
-
-    async fn failed_atomic_write(root: &Path) -> WriteFileError {
-        let target = root.join("occupied");
-        std::fs::create_dir_all(target.join("child")).unwrap();
-        JsonFileStore::default()
-            .write_json_file_atomic(
-                target.to_str().unwrap(),
-                &json!({}),
-                JsonWriteOptions::default(),
-            )
-            .await
-            .unwrap_err()
-    }
-
-    async fn real_failures(root: &Path) -> Vec<Case> {
-        let workspace = root.join("workspace");
-        let held = acquire_workspace_lease(&workspace, lease_options())
-            .await
-            .unwrap();
-        let in_use = acquire_workspace_lease(&workspace, lease_options())
+async fn failures(root: &Path) -> Vec<Case> {
+    let workspace = root.join("workspace");
+    let held = acquire_workspace_lease(&workspace, lease_options())
+        .await
+        .unwrap();
+    let acquire_in_use: AcquireWorkspaceLeaseError =
+        acquire_workspace_lease(&workspace, lease_options())
             .await
             .err()
             .unwrap();
-        let second_in_use = match acquire_workspace_lease(&workspace, lease_options()).await {
+    let in_use: WorkspaceInUseError =
+        match acquire_workspace_lease(&workspace, lease_options()).await {
             Err(AcquireWorkspaceLeaseError::InUse(error)) => error,
             _ => panic!("a held workspace refuses a second lease"),
         };
-        held.release().await.unwrap();
-        let blocked = root.join("file");
-        std::fs::write(&blocked, "").unwrap();
-        let lease_io = acquire_workspace_lease(blocked.join("child"), lease_options())
+    held.release().await.unwrap();
+    let read_state_corrupt = read_corrupt(root).await;
+    let ReadJsonStateError::Corrupt(corrupt) = read_corrupt(root).await else {
+        panic!("invalid JSON reads as a corrupt state file");
+    };
+    let corrupt: CorruptStateFileError = corrupt;
+    let write_atomic = write_onto_directory(root).await;
+    let WriteFileError::Atomic(atomic) = write_onto_directory(root).await else {
+        panic!("an occupied directory fails the atomic rename");
+    };
+    let atomic: AtomicJsonWriteError = atomic;
+    vec![
+        (
+            "AcquireWorkspaceLeaseError::InUse",
+            Box::new(acquire_in_use),
+            "WorkspaceInUseError",
+            Some("WORKSPACE_IN_USE"),
+        ),
+        (
+            "WorkspaceInUseError",
+            Box::new(in_use),
+            "WorkspaceInUseError",
+            Some("WORKSPACE_IN_USE"),
+        ),
+        (
+            "ReadJsonStateError::Corrupt",
+            Box::new(read_state_corrupt),
+            "CorruptStateFileError",
+            None,
+        ),
+        (
+            "CorruptStateFileError",
+            Box::new(corrupt),
+            "CorruptStateFileError",
+            None,
+        ),
+        (
+            "WriteFileError::Atomic",
+            Box::new(write_atomic),
+            "AtomicJsonWriteError",
+            None,
+        ),
+        (
+            "AtomicJsonWriteError",
+            Box::new(atomic),
+            "AtomicJsonWriteError",
+            None,
+        ),
+    ]
+}
+
+#[cfg(unix)]
+async fn operating_system_failures(root: &Path) -> Vec<Case> {
+    let blocked = root.join("file");
+    std::fs::write(&blocked, "").unwrap();
+    let acquire_io: AcquireWorkspaceLeaseError =
+        acquire_workspace_lease(blocked.join("child"), lease_options())
             .await
             .err()
             .unwrap();
-        let (read_io, corrupt) = failed_reads(root).await;
-        let ReadJsonStateError::Corrupt(corrupt_file) = failed_reads(root).await.1 else {
-            panic!("invalid JSON reads as a corrupt state file");
-        };
-        let atomic = failed_atomic_write(root).await;
-        let WriteFileError::Atomic(atomic_error) = failed_atomic_write(root).await else {
-            panic!("a missing directory fails the atomic write");
-        };
-        let serialize =
-            serde_json::to_vec(&std::collections::HashMap::from([(vec![0u8], 0)])).unwrap_err();
-        vec![
-            (
-                "io::Error",
-                Box::new(missing_file()),
-                "Error",
-                Some("ENOENT"),
-            ),
-            (
-                "AcquireWorkspaceLeaseError::InUse",
-                Box::new(in_use),
-                "WorkspaceInUseError",
-                Some("WORKSPACE_IN_USE"),
-            ),
-            (
-                "AcquireWorkspaceLeaseError::Io",
-                Box::new(lease_io),
-                "Error",
-                Some("ENOTDIR"),
-            ),
-            (
-                "WorkspaceInUseError",
-                Box::new(second_in_use),
-                "WorkspaceInUseError",
-                Some("WORKSPACE_IN_USE"),
-            ),
-            (
-                "ReadJsonStateError::Io",
-                Box::new(read_io),
-                "Error",
-                Some("ENOENT"),
-            ),
-            (
-                "ReadJsonStateError::Corrupt",
-                Box::new(corrupt),
-                "CorruptStateFileError",
-                None,
-            ),
-            (
-                "CorruptStateFileError",
-                Box::new(corrupt_file),
-                "CorruptStateFileError",
-                None,
-            ),
-            (
-                "WriteFileError::Atomic",
-                Box::new(atomic),
-                "AtomicJsonWriteError",
-                None,
-            ),
-            (
-                "AtomicJsonWriteError",
-                Box::new(atomic_error),
-                "AtomicJsonWriteError",
-                None,
-            ),
-            (
-                "WriteFileError::Io",
-                Box::new(WriteFileError::from(missing_file())),
-                "Error",
-                Some("ENOENT"),
-            ),
-            (
-                "ProjectPathError::Io",
-                Box::new(ProjectPathError::from(missing_file())),
-                "Error",
-                Some("ENOENT"),
-            ),
-            (
-                "WriteFileError::Json",
-                Box::new(WriteFileError::from(serialize)),
-                "TypeError",
-                None,
-            ),
-            (
-                "MalformedStoredJsonError",
-                Box::new(parse_stored_json("{", "fixture.json").unwrap_err()),
-                "MalformedStoredJsonError",
-                None,
-            ),
-            (
-                "InvalidChatIdError",
-                Box::new(parse_chat_id(&json!(1)).unwrap_err()),
-                "InvalidChatIdError",
-                None,
-            ),
-        ]
-    }
+    vec![
+        (
+            "io::Error",
+            Box::new(missing_file()),
+            "Error",
+            Some("ENOENT"),
+        ),
+        (
+            "AcquireWorkspaceLeaseError::Io",
+            Box::new(acquire_io),
+            "Error",
+            Some("ENOTDIR"),
+        ),
+        (
+            "ReadJsonStateError::Io",
+            Box::new(ReadJsonStateError::from(missing_file())),
+            "Error",
+            Some("ENOENT"),
+        ),
+        (
+            "WriteFileError::Io",
+            Box::new(WriteFileError::from(missing_file())),
+            "Error",
+            Some("ENOENT"),
+        ),
+        (
+            "ProjectPathError::Io",
+            Box::new(ProjectPathError::from(missing_file())),
+            "Error",
+            Some("ENOENT"),
+        ),
+    ]
+}
 
-    #[tokio::test]
-    async fn errors_from_real_failing_calls_keep_their_name_and_code_once_erased() {
-        LocalSet::new()
-            .run_until(async {
-                let root = tempfile::tempdir().unwrap();
-                assert_resolves(&real_failures(root.path()).await);
-            })
-            .await;
-    }
+#[tokio::test]
+async fn every_error_garcon_base_resolves_keeps_its_name_and_code_once_erased() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let mut cases = constructed();
+            cases.extend(failures(root.path()).await);
+            #[cfg(unix)]
+            cases.extend(operating_system_failures(root.path()).await);
+            assert_resolves(&cases);
+        })
+        .await;
 }
