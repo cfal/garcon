@@ -1,4 +1,8 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+
+use syn::spanned::Spanned;
+use syn::visit::Visit;
 
 use super::crates_root;
 
@@ -6,6 +10,8 @@ const LEGAL_HEADERS: [&str; 2] = [
     "garcon-agent-opencode/src/agents/opencode/jsonc.rs",
     "garcon-js/src/date_parse/parser.rs",
 ];
+
+const LEGAL_MARKERS: [&str; 3] = ["Copyright", "License", "SPDX-License-Identifier"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -18,6 +24,7 @@ enum Kind {
 #[derive(Debug, PartialEq, Eq)]
 struct Comment<'a> {
     line: usize,
+    standalone: bool,
     kind: Kind,
     text: &'a str,
 }
@@ -30,6 +37,15 @@ struct Lexer<'a> {
 }
 
 impl<'a> Lexer<'a> {
+    fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            index: 0,
+            line: 1,
+            found: Vec::new(),
+        }
+    }
+
     fn rest(&self) -> &'a str {
         &self.source[self.index..]
     }
@@ -54,9 +70,23 @@ impl<'a> Lexer<'a> {
     }
 
     fn skip_shebang(&mut self) {
-        if self.source.starts_with("#!") && !self.source.starts_with("#![") {
+        if let Some(after) = self.source.strip_prefix("#!")
+            && !starts_inner_attribute(after)
+        {
             self.skip_until('\n');
         }
+    }
+
+    fn push(&mut self, start: usize, line: usize, kind: Kind) {
+        let line_start = self.source[..start]
+            .rfind('\n')
+            .map_or(0, |index| index + 1);
+        self.found.push(Comment {
+            line,
+            standalone: self.source[line_start..start].trim().is_empty(),
+            kind,
+            text: &self.source[start..self.index],
+        });
     }
 
     fn line_comment(&mut self) {
@@ -70,7 +100,7 @@ impl<'a> Lexer<'a> {
         } else {
             Kind::Line
         };
-        self.found.push(Comment { line, kind, text });
+        self.push(start, line, kind);
     }
 
     fn block_comment(&mut self) {
@@ -98,7 +128,7 @@ impl<'a> Lexer<'a> {
         } else {
             Kind::Block
         };
-        self.found.push(Comment { line, kind, text });
+        self.push(start, line, kind);
     }
 
     fn string(&mut self) {
@@ -155,54 +185,62 @@ impl<'a> Lexer<'a> {
             }
         }
     }
+
+    fn step(&mut self) {
+        match self.peek() {
+            Some('/') if self.rest().starts_with("//") => self.line_comment(),
+            Some('/') if self.rest().starts_with("/*") => self.block_comment(),
+            Some('"') => self.string(),
+            Some('\'') => self.quote(),
+            Some(next) if next == '_' || next.is_alphabetic() => self.word(),
+            _ => {
+                self.advance();
+            }
+        }
+    }
+}
+
+fn starts_inner_attribute(after_bang: &str) -> bool {
+    let mut probe = Lexer::new(after_bang);
+    loop {
+        match probe.peek() {
+            Some(next) if next.is_whitespace() => {
+                probe.advance();
+            }
+            Some('/') if probe.rest().starts_with("//") || probe.rest().starts_with("/*") => {
+                probe.step();
+                if probe
+                    .found
+                    .last()
+                    .is_some_and(|comment| !matches!(comment.kind, Kind::Line | Kind::Block))
+                {
+                    return false;
+                }
+            }
+            next => return next == Some('['),
+        }
+    }
 }
 
 fn comments(source: &str) -> Vec<Comment<'_>> {
-    let mut lexer = Lexer {
-        source,
-        index: 0,
-        line: 1,
-        found: Vec::new(),
-    };
+    let mut lexer = Lexer::new(source);
     lexer.skip_shebang();
-    while let Some(next) = lexer.peek() {
-        match next {
-            '/' if lexer.rest().starts_with("//") => lexer.line_comment(),
-            '/' if lexer.rest().starts_with("/*") => lexer.block_comment(),
-            '"' => lexer.string(),
-            '\'' => lexer.quote(),
-            '_' => lexer.word(),
-            letter if letter.is_alphabetic() => lexer.word(),
-            _ => {
-                lexer.advance();
-            }
-        }
+    while lexer.peek().is_some() {
+        lexer.step();
     }
     lexer.found
 }
 
-fn allowed(block: &[Comment<'_>], legal_header: bool) -> bool {
-    let first = &block[0];
-    match first.kind {
-        Kind::Line => {
-            first.text.starts_with("// SAFETY:")
-                || (legal_header && first.line == 1)
-                || block
-                    .iter()
-                    .any(|comment| comment.text.contains("https://"))
-        }
-        Kind::OuterDoc => first.text.starts_with("/// # Safety"),
-        Kind::Block | Kind::InnerDoc => false,
-    }
-}
-
-fn disallowed(source: &str, legal_header: bool) -> Vec<Comment<'_>> {
+fn blocks(comments: Vec<Comment<'_>>) -> Vec<Vec<Comment<'_>>> {
     let mut blocks: Vec<Vec<Comment<'_>>> = Vec::new();
-    for comment in comments(source) {
+    for comment in comments {
         match blocks.last_mut() {
             Some(block)
                 if block.last().is_some_and(|last| {
-                    last.kind == comment.kind && last.line + 1 == comment.line
+                    last.standalone
+                        && comment.standalone
+                        && last.kind == comment.kind
+                        && last.line + 1 == comment.line
                 }) =>
             {
                 block.push(comment);
@@ -211,9 +249,131 @@ fn disallowed(source: &str, legal_header: bool) -> Vec<Comment<'_>> {
         }
     }
     blocks
+}
+
+fn is_legal_header(block: &[Comment<'_>]) -> bool {
+    block[0].line == 1
+        && block[0].kind == Kind::Line
+        && block[0].standalone
+        && block.iter().any(|comment| {
+            LEGAL_MARKERS
+                .iter()
+                .any(|marker| comment.text.contains(marker))
+        })
+}
+
+fn explicit(attribute: &syn::Attribute) -> bool {
+    attribute.pound_token.span.source_text().as_deref() == Some("#")
+}
+
+fn carries_doc(meta: &syn::Meta) -> bool {
+    match meta {
+        syn::Meta::NameValue(value) => value.path.is_ident("doc"),
+        syn::Meta::List(list) if list.path.is_ident("cfg_attr") => list
+            .parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            )
+            .is_ok_and(|metas| metas.iter().skip(1).any(carries_doc)),
+        syn::Meta::Path(_) | syn::Meta::List(_) => false,
+    }
+}
+
+#[derive(Default)]
+struct Attributes {
+    prose: Vec<usize>,
+    safety_sections: BTreeSet<usize>,
+}
+
+impl Attributes {
+    fn safety(&mut self, attrs: &[syn::Attribute], unsafe_item: bool) {
+        for attribute in attrs {
+            if unsafe_item
+                && !explicit(attribute)
+                && let syn::Meta::NameValue(doc) = &attribute.meta
+                && doc.path.is_ident("doc")
+                && let syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(text),
+                    ..
+                }) = &doc.value
+                && text.value().trim() == "# Safety"
+            {
+                self.safety_sections.insert(attribute.span().start().line);
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for Attributes {
+    fn visit_attribute(&mut self, attribute: &'ast syn::Attribute) {
+        if explicit(attribute) && carries_doc(&attribute.meta) {
+            self.prose.push(attribute.span().start().line);
+        }
+        syn::visit::visit_attribute(self, attribute);
+    }
+
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        self.safety(&item.attrs, item.sig.unsafety.is_some());
+        syn::visit::visit_item_fn(self, item);
+    }
+
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        self.safety(&item.attrs, item.sig.unsafety.is_some());
+        syn::visit::visit_impl_item_fn(self, item);
+    }
+
+    fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
+        self.safety(&item.attrs, item.sig.unsafety.is_some());
+        syn::visit::visit_trait_item_fn(self, item);
+    }
+
+    fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
+        self.safety(&item.attrs, item.unsafety.is_some());
+        syn::visit::visit_item_trait(self, item);
+    }
+}
+
+fn violations(source: &str, legal_header: bool) -> Result<Vec<(usize, String)>, syn::Error> {
+    let mut attributes = Attributes::default();
+    attributes.visit_file(&syn::parse_file(source)?);
+    let mut found: Vec<(usize, String)> = attributes
+        .prose
+        .iter()
+        .map(|line| (*line, "a #[doc = ...] attribute".to_owned()))
+        .collect();
+    for block in blocks(comments(source)) {
+        let first = &block[0];
+        let allowed = match first.kind {
+            Kind::Line => {
+                first.text.starts_with("// SAFETY:")
+                    || (legal_header && is_legal_header(&block))
+                    || block
+                        .iter()
+                        .any(|comment| comment.text.contains("https://"))
+            }
+            Kind::OuterDoc => {
+                first.text.trim_end() == "/// # Safety"
+                    && attributes.safety_sections.contains(&first.line)
+            }
+            Kind::Block | Kind::InnerDoc => false,
+        };
+        if !allowed {
+            found.extend(block.iter().map(|comment| {
+                (
+                    comment.line,
+                    comment.text.lines().next().unwrap_or_default().to_owned(),
+                )
+            }));
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+fn refused_lines(source: &str, legal_header: bool) -> Vec<usize> {
+    violations(source, legal_header)
+        .unwrap()
         .into_iter()
-        .filter(|block| !allowed(block, legal_header))
-        .flatten()
+        .map(|(line, _)| line)
         .collect()
 }
 
@@ -253,12 +413,11 @@ fn rust_sources_carry_no_comments_beyond_the_allowed_forms() {
     for path in files {
         let path_name = relative(&path);
         let source = std::fs::read_to_string(&path).unwrap();
-        for comment in disallowed(&source, LEGAL_HEADERS.contains(&path_name.as_str())) {
-            found.push(format!(
-                "{path_name}:{}: {}",
-                comment.line,
-                comment.text.lines().next().unwrap_or_default()
-            ));
+        let legal_header = LEGAL_HEADERS.contains(&path_name.as_str());
+        for (line, text) in violations(&source, legal_header)
+            .unwrap_or_else(|error| panic!("{path_name} does not parse: {error}"))
+        {
+            found.push(format!("{path_name}:{line}: {text}"));
         }
     }
     assert!(
@@ -274,9 +433,9 @@ fn every_listed_legal_header_is_still_present() {
     for path in LEGAL_HEADERS {
         let source = std::fs::read_to_string(crates_root().join(path)).unwrap();
         assert!(
-            comments(&source)
+            blocks(comments(&source))
                 .first()
-                .is_some_and(|comment| comment.line == 1 && comment.kind == Kind::Line),
+                .is_some_and(|block| is_legal_header(block)),
             "{path} no longer starts with a legal header; remove it from LEGAL_HEADERS"
         );
     }
@@ -326,49 +485,93 @@ line // string";
 }
 
 #[test]
-fn the_scanner_skips_a_shebang_but_not_an_inner_attribute() {
-    assert!(comments("#!/usr/bin/env rust-script\nfn main() {}\n").is_empty());
-    assert_eq!(
-        comments("#![doc = \"x\"]\n// note\n")[0].line,
-        2,
-        "an inner attribute is not a shebang"
-    );
+fn a_shebang_is_skipped_but_an_inner_attribute_after_whitespace_or_comments_is_read() {
+    assert!(comments("#!/usr/bin/env rust-script // not a comment\nfn main() {}\n").is_empty());
+    for source in [
+        "#! [allow(dead_code)] // disallowed",
+        "#! /* disallowed */ [allow(dead_code)]",
+        "#! // disallowed\n[allow(dead_code)]",
+    ] {
+        let found = comments(source);
+        assert_eq!(found.len(), 1, "{source:?}");
+        assert_eq!(found[0].line, 1, "{source:?}");
+        assert!(found[0].text.contains("disallowed"), "{source:?}");
+    }
 }
 
 #[test]
 fn safety_blocks_safety_sections_legal_headers_and_linked_notes_are_allowed() {
-    let source = "// Copyright 2026 Example\n// Licensed under the MIT License.\n\nfn f() {\n    // SAFETY: the pointer is valid.\n    // It stays valid for the call.\n    unsafe {}\n}\n/// # Safety\n///\n/// The caller owns `fd`.\npub unsafe fn g() {}\n// The vendor closes early: https://github.com/example/vendor/issues/1\n// so the read retries.\nfn h() {}\n";
-    assert!(disallowed(source, true).is_empty());
-    let unlisted: Vec<_> = disallowed(source, false)
-        .into_iter()
-        .map(|comment| comment.line)
-        .collect();
+    let source = "// Copyright 2026 Example\n// Licensed under the MIT License.\n\nfn f() {\n    // SAFETY: the pointer is valid.\n    // It stays valid for the call.\n    unsafe {}\n}\n/// # Safety\n///\n/// The caller owns `fd`.\npub unsafe fn g() {}\n/// # Safety\n/// Implementors uphold the contract.\npub unsafe trait T {}\n// The vendor closes early: https://github.com/example/vendor/issues/1\n// so the read retries.\nfn h() {}\n";
+    assert!(refused_lines(source, true).is_empty());
     assert_eq!(
-        unlisted,
+        refused_lines(source, false),
         [1, 2],
         "a legal header is allowed only where listed"
     );
 }
 
 #[test]
-fn doc_comments_block_comments_and_plain_notes_are_refused() {
-    let source = "//! Module doc.\n/// Item doc.\nfn f() {}\n/* block */\n// A plain note.\nlet x = 1; // trailing\n/// Summary.\n/// # Safety\n/// SAFETY: in a doc comment.\nfn g() {}\n/* SAFETY: in a block comment. */\n";
-    let refused: Vec<_> = disallowed(source, true)
-        .into_iter()
-        .map(|comment| (comment.line, comment.kind))
-        .collect();
+fn trailing_comments_never_join_an_allowed_block() {
     assert_eq!(
-        refused,
-        [
-            (1, Kind::InnerDoc),
-            (2, Kind::OuterDoc),
-            (4, Kind::Block),
-            (5, Kind::Line),
-            (6, Kind::Line),
-            (7, Kind::OuterDoc),
-            (8, Kind::OuterDoc),
-            (9, Kind::OuterDoc),
-            (11, Kind::Block),
-        ]
+        refused_lines(
+            "fn f(p: *const u8) {\n    // SAFETY: p is valid.\n    let v = unsafe { *p }; // arbitrary note\n    let w = v + 1; // another note\n}\n",
+            false
+        ),
+        [3, 4]
     );
+    assert_eq!(
+        refused_lines(
+            "fn f() {\n    let a = 1; // arbitrary note\n    let b = 2; // another note\n    // https://example.com\n}\n",
+            false
+        ),
+        [2, 3]
+    );
+    assert_eq!(refused_lines("use foo; // arbitrary note\n", true), [1]);
+    assert_eq!(
+        refused_lines(
+            "// Copyright 2026 Example\n// Licensed under the MIT License.\nuse foo; // arbitrary note\n",
+            true
+        ),
+        [3]
+    );
+}
+
+#[test]
+fn doc_attributes_are_refused_like_doc_comments() {
+    let source = "#![doc = \"Module prose\"]\n#[doc = \"Arbitrary prose\"]\nfn a() {}\n#[cfg_attr(test, doc = \"Prose\")]\nfn b() {}\n#[doc(hidden)]\nfn c() {}\n";
+    assert_eq!(refused_lines(source, false), [1, 2, 4]);
+    assert_eq!(refused_lines("/// sugared\nfn d() {}\n", false), [1]);
+}
+
+#[test]
+fn a_safety_section_must_be_an_exact_heading_on_an_unsafe_item() {
+    assert_eq!(
+        refused_lines("/// # Safety-note\npub unsafe fn f() {}\n", false),
+        [1]
+    );
+    assert_eq!(
+        refused_lines("/// # Safety\n/// None needed.\npub fn g() {}\n", false),
+        [1, 2]
+    );
+    assert!(
+        refused_lines(
+            "impl S {\n    /// # Safety\n    pub unsafe fn h() {}\n}\n",
+            false
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn a_listed_file_needs_a_legal_marker_in_its_header() {
+    assert_eq!(
+        refused_lines("// Just a note.\n// More of it.\nfn f() {}\n", true),
+        [1, 2]
+    );
+}
+
+#[test]
+fn doc_comments_block_comments_and_plain_notes_are_refused() {
+    let source = "//! Module doc.\n/// Item doc.\nfn f() {}\n/* block */\n// A plain note.\nconst X: u8 = 1; // trailing\n/// Summary.\n/// # Safety\n/// SAFETY: in a doc comment.\nunsafe fn g() {}\n/* SAFETY: in a block comment. */\n";
+    assert_eq!(refused_lines(source, true), [1, 2, 4, 5, 6, 7, 8, 9, 11]);
 }
