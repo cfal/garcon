@@ -1,16 +1,21 @@
 use std::{cell::Cell, error::Error, future::Future, rc::Rc, time::Duration};
 
+use garcon_base::persistence::Persistence;
 use garcon_base::{
     event_loop_stalls::ActivityTracker, log::Logger, subscription::Subscription,
     timer_resolution::HighResolutionTimerGuard,
 };
 use garcon_http::{cli_listener::CloseError, routes::auth::AuthRoutes, ws::ExecutorSockets};
+use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::service::TranscriptLedgerService;
 use garcon_stores::{
     chat_canvas::store::CanvasStore, executors::config_store::ExecutorConfigStore,
     tickets::setup::TicketRuntimeOwner,
 };
-use tokio::{sync::oneshot, task::JoinHandle};
+use tokio::{
+    sync::oneshot,
+    task::{JoinError, JoinHandle},
+};
 use tokio_util::sync::CancellationToken;
 
 use super::{
@@ -18,8 +23,10 @@ use super::{
     local_executor::{LocalExecutorNotReaped, LocalExecutorSupervisor},
 };
 use crate::{
-    chat_surface::StartedChatSurface, scheduled_prompts::ScheduledPrompts,
-    workspace_features::WorkspaceFeatures, workspace_lease::ControllerLease,
+    chat_surface::{QuiescedChatSurface, StartedChatSurface},
+    scheduled_prompts::ScheduledPrompts,
+    workspace_features::WorkspaceFeatures,
+    workspace_lease::ControllerLease,
 };
 
 pub(super) struct RunningListener<T = ()> {
@@ -156,15 +163,7 @@ impl ControllerResources {
         tokio::task::spawn_local(async move {
             let _timer_resolution = self.timer_resolution.take();
             let result = self.close(listener, cli_listener, logger.as_ref()).await;
-            if result.as_ref().is_err_and(|error| {
-                error.is::<LedgerNotDrained>() || error.is::<LocalExecutorNotReaped>()
-            }) {
-                return result;
-            }
-            let released = lease.release().await;
-            result?;
-            released?;
-            Ok(())
+            release(result, lease).await
         })
         .await?
     }
@@ -179,89 +178,98 @@ impl ControllerResources {
             (Some(_), Some(timeout)) => timeout,
             _ => SHUTDOWN_TIMEOUT,
         };
-
-        macro_rules! closed {
-            ($name:expr) => {
-                if let Some(phases) = &self.shutdown_phases {
-                    phases.borrow_mut().push($name);
-                }
-            };
-        }
-        macro_rules! close {
-            ($field:ident, |$resource:ident| $operation:expr) => {
-                if let Some($resource) = self.$field.take() {
-                    $operation;
-                    closed!(stringify!($field));
-                }
-            };
-        }
-        let mut drain_error = None;
-        let mut persistence = Vec::new();
-        let mut flushes = Vec::new();
-        macro_rules! drain {
-            ($name:literal, $work:expr) => {
-                if let Err(error) = drain_phase(logger, $name, timeout, $work).await {
-                    drain_error.get_or_insert(error);
-                }
-            };
-        }
-        macro_rules! drain_writes {
-            ($name:literal, $work:expr, $owners:expr) => {{
-                drain!($name, $work);
-                for owner in $owners {
-                    owner.seal();
-                    persistence.push(owner);
-                }
-            }};
-        }
-
+        let mut sequence = ShutdownSequence {
+            closed: ClosedPhases(self.shutdown_phases.clone()),
+            timeout,
+            logger,
+            error: None,
+            persistence: Vec::new(),
+            flushes: Vec::new(),
+        };
         if listener.is_some() {
             logger.info("server: shutting down...");
         }
+        let quiesced = self.quiesce(&mut sequence).await;
+        let drained = self
+            .drain(&mut sequence, quiesced, listener, cli_listener)
+            .await;
+        self.retire().await?;
+        drained.local_executor?;
+        drained.listener?;
+        if let Some(error) = sequence.error {
+            return Err(error);
+        }
+        drained.chats?;
+        drained.cli??;
+        Ok(())
+    }
+
+    async fn quiesce(
+        &mut self,
+        sequence: &mut ShutdownSequence<'_>,
+    ) -> Option<QuiescedChatSurface> {
         drop(self.event_loop_reporting.take());
-        let quiesced = {
-            let browser_drain = self.chats.as_ref().map(|chats| chats.sockets.shutdown());
-            let mut quiesced = self
-                .chats
-                .as_ref()
-                .map(StartedChatSurface::quiesce_execution);
-            if let Some(providers) = &self.providers {
-                providers.stop_observing();
-                closed!("provider observers");
-            }
-            close!(model_catalog_subscriptions, |subscriptions| drop(
-                subscriptions
-            ));
-            if let Some(scheduled) = &self.scheduled {
-                scheduled.stop();
-                closed!("scheduled");
-            }
-            if let Some(features) = &mut self.features {
-                features.stop();
-            }
-            if let (Some(chats), Some(quiesced)) = (&self.chats, &mut quiesced)
-                && let Err(error) = chats.abort_for_shutdown(quiesced, timeout).await
-            {
-                logger.warn(&format!("server: shutdown cleanup error: {error}"));
-                drain_error.get_or_insert(error);
-            }
-            if let Some(browser_drain) = browser_drain {
-                drain!("browser socket drain", browser_drain);
-                closed!("browser sockets");
-            }
-            quiesced
-        };
-        close!(executors, |executors| drain_writes!(
-            "executor config drain",
-            executors.drain(),
-            [executors.persistence()]
-        ));
-        drain!("executor change cleanup", async {
-            if let Some(chats) = &self.chats {
-                chats.executors().drain_mutations().await;
-            }
-            close!(executor_changes, |changes| changes.stop().await);
-        });
+        let browser_drain = self.chats.as_ref().map(|chats| chats.sockets.shutdown());
+        let mut quiesced = self
+            .chats
+            .as_ref()
+            .map(StartedChatSurface::quiesce_execution);
+        if let Some(providers) = &self.providers {
+            providers.stop_observing();
+            sequence.closed("provider observers");
+        }
+        if let Some(subscriptions) = self.model_catalog_subscriptions.take() {
+            drop(subscriptions);
+            sequence.closed("model_catalog_subscriptions");
+        }
+        if let Some(scheduled) = &self.scheduled {
+            scheduled.stop();
+            sequence.closed("scheduled");
+        }
+        if let Some(features) = &mut self.features {
+            features.stop();
+        }
+        if let (Some(chats), Some(quiesced)) = (&self.chats, &mut quiesced)
+            && let Err(error) = chats.abort_for_shutdown(quiesced, sequence.timeout).await
+        {
+            sequence.fail(error);
+        }
+        if let Some(browser_drain) = browser_drain {
+            sequence.drain("browser socket drain", browser_drain).await;
+            sequence.closed("browser sockets");
+        }
+        quiesced
+    }
+
+    async fn drain(
+        &mut self,
+        sequence: &mut ShutdownSequence<'_>,
+        quiesced: Option<QuiescedChatSurface>,
+        listener: Option<RunningListener>,
+        cli_listener: Option<RunningListener<Result<(), CloseError>>>,
+    ) -> DrainedResources {
+        if let Some(executors) = self.executors.take() {
+            sequence
+                .drain_writes(
+                    "executor config drain",
+                    executors.drain(),
+                    [executors.persistence()],
+                )
+                .await;
+            sequence.closed("executors");
+        }
+        let closed = sequence.closed.clone();
+        sequence
+            .drain("executor change cleanup", async {
+                if let Some(chats) = &self.chats {
+                    chats.executors().drain_mutations().await;
+                }
+                if let Some(changes) = self.executor_changes.take() {
+                    changes.stop().await;
+                    closed.record("executor_changes");
+                }
+            })
+            .await;
         if let Some(chats) = &self.chats {
             chats.executors().cancel_mutation_waits();
         }
@@ -277,11 +285,11 @@ impl ControllerResources {
                     chats.settings.clone(),
                     chats.artifacts.clone(),
                 );
-                persistence.extend(chats.persistence());
+                sequence.persistence.extend(chats.persistence());
                 let result = chats
-                    .dispose_with_flushes(quiesced, &mut flushes, timeout)
+                    .dispose_with_flushes(quiesced, &mut sequence.flushes, sequence.timeout)
                     .await;
-                closed!("chats");
+                sequence.closed("chats");
                 (result, Some(retained))
             }
             None => (Ok(()), None),
@@ -289,106 +297,210 @@ impl ControllerResources {
         let local_executor_result = match self.local_executor.take() {
             Some(local) => {
                 let result = local.stop().await;
-                closed!("local executor");
+                sequence.closed("local executor");
                 result
             }
             None => Ok(()),
         };
-        close!(executor_sockets, |sockets| sockets.close());
+        if let Some(sockets) = self.executor_sockets.take() {
+            sockets.close();
+            sequence.closed("executor_sockets");
+        }
         let listener_result = match listener {
             Some(mut listener) => {
                 listener.stop.cancel();
                 let result = (&mut listener.task).await;
-                closed!("listener");
+                sequence.closed("listener");
                 result
             }
             None => Ok(()),
         };
         let cli_result = match cli_listener {
             Some(mut listener) => {
-                closed!("cli listener drain");
+                sequence.closed("cli listener drain");
                 let result = (&mut listener.task).await;
-                closed!("cli listener");
+                sequence.closed("cli listener");
                 result
             }
             None => Ok(Ok(())),
         };
         if let Some((_, _, artifacts)) = &chat_resources {
             artifacts.close_rendering().await;
-            closed!("transcript rendering");
+            sequence.closed("transcript rendering");
         }
         if let Some(scheduled) = self.scheduled.take() {
-            drain_writes!(
-                "scheduled prompt drain",
-                scheduled.drain(),
-                [scheduled.persistence()]
-            );
+            sequence
+                .drain_writes(
+                    "scheduled prompt drain",
+                    scheduled.drain(),
+                    [scheduled.persistence()],
+                )
+                .await;
         }
-        close!(auth_routes, |auth| drain_writes!(
-            "auth drain",
-            auth.drain(),
-            [auth.persistence()]
-        ));
+        if let Some(auth) = self.auth_routes.take() {
+            sequence
+                .drain_writes("auth drain", auth.drain(), [auth.persistence()])
+                .await;
+            sequence.closed("auth_routes");
+        }
         if let Some(features) = &self.features {
-            drain_writes!(
-                "Telegram settings drain",
-                features.drain_telegram_routes(),
-                [features.telegram_persistence()]
-            );
+            sequence
+                .drain_writes(
+                    "Telegram settings drain",
+                    features.drain_telegram_routes(),
+                    [features.telegram_persistence()],
+                )
+                .await;
         }
         if let Some((_, settings, _)) = &chat_resources {
-            drain_writes!(
-                "chat settings drain",
-                settings.drain_catalog_mutations(),
-                [settings.persistence()]
-            );
-            closed!("chat settings");
+            sequence
+                .drain_writes(
+                    "chat settings drain",
+                    settings.drain_catalog_mutations(),
+                    [settings.persistence()],
+                )
+                .await;
+            sequence.closed("chat settings");
         }
-        close!(providers, |providers| drain_writes!(
-            "provider config drain",
-            providers.drain(),
-            providers.persistence()
-        ));
-        close!(catalogs, |catalogs| drain_writes!(
-            "catalog drain",
-            catalogs.drain(),
-            catalogs.persistence()
-        ));
+        if let Some(providers) = self.providers.take() {
+            sequence
+                .drain_writes(
+                    "provider config drain",
+                    providers.drain(),
+                    providers.persistence(),
+                )
+                .await;
+            sequence.closed("providers");
+        }
+        if let Some(catalogs) = self.catalogs.take() {
+            sequence
+                .drain_writes("catalog drain", catalogs.drain(), catalogs.persistence())
+                .await;
+            sequence.closed("catalogs");
+        }
         if let Some((boards, _, _)) = &chat_resources {
-            drain_writes!("board drain", boards.drain(), [boards.persistence()]);
-            closed!("boards");
+            sequence
+                .drain_writes("board drain", boards.drain(), [boards.persistence()])
+                .await;
+            sequence.closed("boards");
         }
-        close!(canvases, |canvases| drain_writes!(
-            "canvas drain",
-            canvases.drain(),
-            [canvases.persistence()]
-        ));
+        if let Some(canvases) = self.canvases.take() {
+            sequence
+                .drain_writes("canvas drain", canvases.drain(), [canvases.persistence()])
+                .await;
+            sequence.closed("canvases");
+        }
         if let Some(writes) = http_workspace_writes {
-            closed!("workspace writes drain");
+            sequence.closed("workspace writes drain");
             writes.wait().await;
         }
-        close!(features, |features| features.close().await);
-        close!(tickets, |tickets| tickets.close().await);
-        for owner in persistence {
-            owner.wait().await;
+        if let Some(features) = self.features.take() {
+            features.close().await;
+            sequence.closed("features");
         }
-        for flush in flushes {
-            if let Err(error) = flush.await.map_err(Into::into).and_then(|result| result) {
-                logger.warn(&format!("server: shutdown cleanup error: {error}"));
-                drain_error.get_or_insert(error);
-            }
+        if let Some(tickets) = self.tickets.take() {
+            tickets.close().await;
+            sequence.closed("tickets");
         }
+        sequence.settle().await;
+        DrainedResources {
+            chats: chats_result,
+            local_executor: local_executor_result,
+            listener: listener_result,
+            cli: cli_result,
+        }
+    }
+
+    async fn retire(&mut self) -> Result<(), Box<dyn Error>> {
         if let Some(retirement) = self.ledger_retirement.take() {
             retirement.finish().await?;
         }
-        local_executor_result?;
-        listener_result?;
-        if let Some(error) = drain_error {
-            return Err(error);
-        }
-        chats_result?;
-        cli_result??;
         Ok(())
+    }
+}
+
+async fn release(
+    result: Result<(), Box<dyn Error>>,
+    lease: Rc<ControllerLease>,
+) -> Result<(), Box<dyn Error>> {
+    if result
+        .as_ref()
+        .is_err_and(|error| error.is::<LedgerNotDrained>() || error.is::<LocalExecutorNotReaped>())
+    {
+        return result;
+    }
+    let released = lease.release().await;
+    result?;
+    released?;
+    Ok(())
+}
+
+struct DrainedResources {
+    chats: ExecutorResult<()>,
+    local_executor: Result<(), Box<dyn Error>>,
+    listener: Result<(), JoinError>,
+    cli: Result<Result<(), CloseError>, JoinError>,
+}
+
+#[derive(Clone)]
+struct ClosedPhases(Option<super::ShutdownPhases>);
+
+impl ClosedPhases {
+    fn record(&self, name: &'static str) {
+        if let Some(phases) = &self.0 {
+            phases.borrow_mut().push(name);
+        }
+    }
+}
+
+struct ShutdownSequence<'a> {
+    closed: ClosedPhases,
+    timeout: Duration,
+    logger: &'a dyn Logger,
+    error: Option<Box<dyn Error>>,
+    persistence: Vec<Persistence>,
+    flushes: Vec<JoinHandle<ExecutorResult<()>>>,
+}
+
+impl ShutdownSequence<'_> {
+    fn closed(&self, name: &'static str) {
+        self.closed.record(name);
+    }
+
+    fn fail(&mut self, error: Box<dyn Error>) {
+        self.logger
+            .warn(&format!("server: shutdown cleanup error: {error}"));
+        self.error.get_or_insert(error);
+    }
+
+    async fn drain(&mut self, name: &str, work: impl Future<Output = ()>) {
+        if let Err(error) = drain_phase(self.logger, name, self.timeout, work).await {
+            self.error.get_or_insert(error);
+        }
+    }
+
+    async fn drain_writes(
+        &mut self,
+        name: &str,
+        work: impl Future<Output = ()>,
+        owners: impl IntoIterator<Item = Persistence>,
+    ) {
+        self.drain(name, work).await;
+        for owner in owners {
+            owner.seal();
+            self.persistence.push(owner);
+        }
+    }
+
+    async fn settle(&mut self) {
+        for owner in std::mem::take(&mut self.persistence) {
+            owner.wait().await;
+        }
+        for flush in std::mem::take(&mut self.flushes) {
+            if let Err(error) = flush.await.map_err(Into::into).and_then(|result| result) {
+                self.fail(error);
+            }
+        }
     }
 }
 
