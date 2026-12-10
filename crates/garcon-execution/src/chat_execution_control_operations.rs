@@ -29,7 +29,7 @@ use crate::{
         StoredControlInputEntry, StoredQueueEntry, StoredQueueEntryStatus,
         StoredQueueSubmissionIdentity, clone_stored_chat_execution_control, next_queued_turn,
     },
-    queued_handoffs::{assert_queue_destination, queued_tail_owner, returns_to_source},
+    queued_handoffs::{assert_queue_destination, returns_to_source},
     types::{
         ControlTransitionError, ExecutionOperationResult, ProjectAdmissionPort,
         QueueCommandMutationResult, QueueEntryMutationCode, QueueEntryMutationError,
@@ -298,17 +298,14 @@ impl ChatExecutionControlOperations {
                     .as_ref()
                     .and_then(|id| id.expected_queue_destination.as_ref())
                 {
-                    let durable = self.host.current_queue_owner(chat_id);
-                    let actual = queued_tail_owner(&current)
-                        .or(durable.as_ref())
-                        .ok_or_else(|| {
-                            crate::command_support::validation(
-                                ErrorCode::SESSION_NOT_FOUND,
-                                "Session not found",
-                                404,
-                            )
-                        })?;
-                    assert_queue_destination(expected, actual).map_err(|error| {
+                    let durable = self.host.current_queue_owner(chat_id).ok_or_else(|| {
+                        crate::command_support::validation(
+                            ErrorCode::SESSION_NOT_FOUND,
+                            "Session not found",
+                            404,
+                        )
+                    })?;
+                    assert_queue_destination(expected, &current, &durable).map_err(|error| {
                         QueueEntryMutationError::new(
                             QueueEntryMutationCode::StaleDestination,
                             error.to_string(),

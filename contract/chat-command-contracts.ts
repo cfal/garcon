@@ -306,6 +306,8 @@ export interface QueueDestination {
   executorId: string;
   agentId: string;
   projectPath: string;
+  // Null when the composer follows the durable owner rather than a pinned entry.
+  tailEntryId: string | null;
 }
 
 export interface QueueEntryCreateCommandRequest {
@@ -735,6 +737,7 @@ function optionalQueueDestination(value: unknown): QueueDestination | undefined 
     executorId,
     agentId: requiredString(body, 'agentId'),
     projectPath: requiredContent(body, 'projectPath'),
+    tailEntryId: body.tailEntryId === null ? null : requiredQueueEntryId(body, 'tailEntryId'),
   };
 }
 

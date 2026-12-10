@@ -86,11 +86,6 @@ function parseQueueEntryAttachment(value: unknown): QueueEntryAttachment | null 
   return { name: item.name, mimeType: item.mimeType };
 }
 
-// The owner a turn appended after these entries inherits, or null when it follows the chat's.
-export function lastQueuedOwner<Owner>(entries: readonly { owner?: Owner }[]): Owner | null {
-  return entries.findLast((entry) => entry.owner)?.owner ?? null;
-}
-
 function parseQueueEntryOwner(value: unknown): QueueEntryOwner | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const item = value as Record<string, unknown>;

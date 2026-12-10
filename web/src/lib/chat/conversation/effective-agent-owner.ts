@@ -1,7 +1,7 @@
 import { isSameAgentOwner, type AgentOwnerIdentity } from '$shared/agent-owner';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
 import { effectiveExecutorId } from '$shared/executors';
-import { lastQueuedOwner, type QueueEntry, type QueueEntryOwner } from '$shared/queue-state';
+import type { QueueEntry, QueueEntryOwner } from '$shared/queue-state';
 import * as m from '$lib/paraglide/messages.js';
 
 export interface AgentOwnerLocation extends AgentOwnerIdentity {
@@ -22,8 +22,12 @@ type QueueControl = Pick<ChatExecutionControlState, 'queue'> | null | undefined;
 
 // Each queued turn is pinned to an owner at enqueue, so the last pinned entry decides the
 // owner a new message inherits; the server applies the same rule.
+export function queuedTailEntry(control: QueueControl): QueueEntry | undefined {
+	return control?.queue.entries.findLast((entry) => entry.owner);
+}
+
 export function queuedTailOwner(control: QueueControl): QueueEntryOwner | null {
-	return lastQueuedOwner(control?.queue.entries ?? []);
+	return queuedTailEntry(control)?.owner ?? null;
 }
 
 export function effectiveTailOwner(

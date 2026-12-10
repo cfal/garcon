@@ -690,6 +690,7 @@ pub struct QueueDestination {
     pub agent_id: String,
     pub executor_id: String,
     pub project_path: String,
+    pub tail_entry_id: Option<String>,
 }
 
 pub fn parse_queue_entry_create_command_request(
@@ -722,6 +723,11 @@ pub fn parse_queue_entry_create_command_request(
                 executor_id: executor_id.to_owned(),
                 agent_id: required_string(destination, "agentId")?.to_owned(),
                 project_path: required_content(destination, "projectPath")?.to_owned(),
+                tail_entry_id: if destination.get("tailEntryId") == Some(&Value::Null) {
+                    None
+                } else {
+                    Some(required_queue_entry_id(destination, "tailEntryId")?.to_owned())
+                },
             })
         })
         .transpose()?;

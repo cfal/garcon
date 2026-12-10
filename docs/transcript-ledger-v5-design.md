@@ -2460,8 +2460,9 @@ Accepting the first queued switch pins existing
 entries to the durable owner and pins the new entry to the destination. Further
 entries inherit the queue tail, so deleting or reordering entries cannot
 retarget their integration, executor or folder. The browser submits the
-destination it composed for, and queue admission rejects a changed
-destination under the queue-control lock. Browser queue projections correlate
+destination and the pinned tail it composed for. Under the queue-control
+lock, admission rejects a changed destination or an unprovable match to the
+displayed tail's settings. Browser queue projections correlate
 handoff acceptance by the original message identity, including in the recent
 dispatch markers, rather than by destination. A queued handoff returning to
 the current integration and executor still moves to its pinned folder if that
