@@ -1,4 +1,5 @@
 use std::{
+    cell::RefCell,
     collections::HashSet,
     fs,
     io::ErrorKind,
@@ -8,19 +9,26 @@ use std::{
 use garcon_base::private_file::{self, OwnerOnly};
 use garcon_contract::chat_message_coercion::as_optional_number;
 use garcon_js::{trim, trim_end};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::Value as SqlValue};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, functions::FunctionFlags, params,
+    types::Value as SqlValue,
+};
 use serde::Serialize;
 
 use super::{
-    SEARCH_FTS_AUTOMERGE, SEARCH_FTS_CRISISMERGE, SEARCH_FTS_RANK, SEARCH_TIMESTAMP_MAX_BYTES,
-    SearchDatabase, SearchSchemaError, SearchSchemaResult, TRANSCRIPT_SEARCH_SCHEMA_VERSION,
+    ChunkBodyDecoder, SEARCH_FTS_AUTOMERGE, SEARCH_FTS_CRISISMERGE, SEARCH_FTS_RANK,
+    SEARCH_TIMESTAMP_MAX_BYTES, SearchDatabase, SearchSchemaError, SearchSchemaResult,
+    TRANSCRIPT_SEARCH_SCHEMA_VERSION,
 };
 
 pub const SEARCH_FTS_SHADOW_TABLES: &[&str] = &[
     "search_chunks_fts_data",
     "search_chunks_fts_idx",
+    "search_chunks_fts_docsize",
     "search_chunks_fts_config",
 ];
+
+pub const SEARCH_CHUNK_BODY_FUNCTION: &str = "search_chunk_body";
 
 const SEARCH_SCHEMA_OBJECTS: &[(&str, &str, &str)] = &[
     (
@@ -53,7 +61,7 @@ const SEARCH_SCHEMA_OBJECTS: &[(&str, &str, &str)] = &[
             "256",
             "
   ),
-  body               TEXT NOT NULL,
+  body_zstd          BLOB NOT NULL,
   UNIQUE(chat_id, transcript_view_id, ordinal)
 ) STRICT"
         ),
@@ -63,36 +71,16 @@ const SEARCH_SCHEMA_OBJECTS: &[(&str, &str, &str)] = &[
         "table",
         "CREATE VIRTUAL TABLE search_chunks_fts USING fts5(
   body,
-  content='search_chunks',
-  content_rowid='id',
-  columnsize=0,
+  content='',
   tokenize='unicode61 remove_diacritics 2'
 )",
-    ),
-    (
-        "search_chunks_ai",
-        "trigger",
-        "CREATE TRIGGER search_chunks_ai AFTER INSERT ON search_chunks BEGIN
-  INSERT INTO search_chunks_fts(rowid, body)
-  VALUES (new.id, new.body);
-END",
     ),
     (
         "search_chunks_ad",
         "trigger",
         "CREATE TRIGGER search_chunks_ad AFTER DELETE ON search_chunks BEGIN
   INSERT INTO search_chunks_fts(search_chunks_fts, rowid, body)
-  VALUES ('delete', old.id, old.body);
-END",
-    ),
-    (
-        "search_chunks_au",
-        "trigger",
-        "CREATE TRIGGER search_chunks_au AFTER UPDATE OF body ON search_chunks BEGIN
-  INSERT INTO search_chunks_fts(search_chunks_fts, rowid, body)
-  VALUES ('delete', old.id, old.body);
-  INSERT INTO search_chunks_fts(rowid, body)
-  VALUES (new.id, new.body);
+  VALUES ('delete', old.id, search_chunk_body(old.body_zstd));
 END",
     ),
 ];
@@ -127,6 +115,31 @@ pub fn configure_connection(db: &Connection) -> SearchSchemaResult<()> {
          PRAGMA secure_delete = ON;
          PRAGMA busy_timeout = 5000;",
     )?;
+    register_chunk_body_function(db)
+}
+
+fn register_chunk_body_function(db: &Connection) -> SearchSchemaResult<()> {
+    let decoder = RefCell::new(ChunkBodyDecoder::new()?);
+    db.create_scalar_function(
+        SEARCH_CHUNK_BODY_FUNCTION,
+        1,
+        FunctionFlags::SQLITE_UTF8
+            | FunctionFlags::SQLITE_DETERMINISTIC
+            | FunctionFlags::SQLITE_INNOCUOUS,
+        move |context| {
+            let mut decoder = decoder
+                .try_borrow_mut()
+                .map_err(|error| rusqlite::Error::UserFunctionError(Box::new(error)))?;
+            decoder
+                .decode_value(context.get_raw(0))
+                .map_err(|error| rusqlite::Error::UserFunctionError(Box::new(error)))
+        },
+    )?;
+    Ok(())
+}
+
+pub fn invalidate_search_database(db: &Connection) -> SearchSchemaResult<()> {
+    db.pragma_update(None, "user_version", 0)?;
     Ok(())
 }
 

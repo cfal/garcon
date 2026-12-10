@@ -178,9 +178,10 @@ impl Reader {
                     },
                 )
                 .map_err(|error| match error {
-                    SearchError::Sql(_) | SearchError::Json(_) => {
-                        WorkerFailure::new("READER_INTERNAL", true)
-                    }
+                    SearchError::Sql(_)
+                    | SearchError::Json(_)
+                    | SearchError::ChunkBody(_)
+                    | SearchError::Io(_) => WorkerFailure::new("READER_INTERNAL", true),
                     _ => WorkerFailure::new("INVALID_SEARCH_REQUEST", false),
                 })?;
                 Ok(Some(ReaderEvent::SearchResult(result)))

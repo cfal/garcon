@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 use crate::rows::HistoricalSearchMessageRow;
 
 use super::{
-    MAX_SAFE_ORDINAL, SEARCH_DELETE_BATCH_MAX_ROWS, SEARCH_FTS_MERGE_PAGES_PER_TXN,
-    SEARCH_INGEST_ROW_MAX_BYTES, SEARCH_INGEST_TXN_MAX_BYTES, SEARCH_INGEST_TXN_MAX_ROWS,
-    SEARCH_TIMESTAMP_MAX_BYTES, SearchSchemaError, SearchSchemaResult, read_counter,
-    require_identifier, transaction,
+    CHUNK_BODY_INVALID, ChunkBodyEncoder, MAX_SAFE_ORDINAL, SEARCH_DELETE_BATCH_MAX_ROWS,
+    SEARCH_FTS_MERGE_PAGES_PER_TXN, SEARCH_INGEST_ROW_MAX_BYTES, SEARCH_INGEST_TXN_MAX_BYTES,
+    SEARCH_INGEST_TXN_MAX_ROWS, SEARCH_TIMESTAMP_MAX_BYTES, SearchSchemaError, SearchSchemaResult,
+    read_counter, require_identifier, transaction,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -272,6 +272,7 @@ pub fn delete_stale_rows_batch(
             limit as i64
         ])?)
     })
+    .map_err(corrupt_chunk_body)
 }
 
 pub fn insert_rows_batch(
@@ -300,6 +301,7 @@ pub fn insert_rows_batch(
         return Err(SearchSchemaError::BatchTooLarge);
     }
 
+    let mut encoder = ChunkBodyEncoder::new()?;
     transaction(db, || {
         let state = get_chat_state(db, input.chat_id)?
             .filter(|state| state.transcript_view_id == input.transcript_view_id)
@@ -314,10 +316,12 @@ pub fn insert_rows_batch(
         let mut previous = state.indexed_through;
         let mut insert = db.prepare_cached(
             "
-          INSERT INTO search_chunks(chat_id, transcript_view_id, ordinal, role, timestamp, body)
+          INSERT INTO search_chunks(chat_id, transcript_view_id, ordinal, role, timestamp, body_zstd)
           VALUES (?, ?, ?, ?, ?, ?)
         ",
         )?;
+        let mut index =
+            db.prepare_cached("INSERT INTO search_chunks_fts(rowid, body) VALUES (?, ?)")?;
         for row in input.rows {
             let role = role_code(&row.row.role);
             if row.ordinal > MAX_SAFE_ORDINAL
@@ -328,14 +332,15 @@ pub fn insert_rows_batch(
             {
                 return Err(SearchSchemaError::InvalidRow);
             }
-            insert.execute(params![
+            let id = insert.insert(params![
                 input.chat_id,
                 input.transcript_view_id,
                 row.ordinal as i64,
                 role,
                 row.row.timestamp,
-                row.row.body,
+                encoder.encode(&row.row.body)?,
             ])?;
+            index.execute(params![id, row.row.body])?;
             previous = row.ordinal;
         }
         db.prepare_cached(
@@ -464,6 +469,18 @@ pub fn delete_chat_batch(
         }
         Ok(DeleteChatProgress { done, deleted_rows })
     })
+    .map_err(corrupt_chunk_body)
+}
+
+fn corrupt_chunk_body(error: SearchSchemaError) -> SearchSchemaError {
+    match error {
+        SearchSchemaError::Sql(rusqlite::Error::SqliteFailure(_, Some(message)))
+            if message == CHUNK_BODY_INVALID =>
+        {
+            SearchSchemaError::IndexCorrupt
+        }
+        error => error,
+    }
 }
 
 fn required_state(db: &Connection, chat_id: &str) -> SearchSchemaResult<SearchChatState> {

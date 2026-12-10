@@ -25,10 +25,11 @@ use rusqlite::{Connection, types::ValueRef};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use zstd::bulk::decompress;
 
-const CLOCK_MS: i64 = 1_767_225_600_000;
+pub(super) const CLOCK_MS: i64 = 1_767_225_600_000;
 
-fn directory() -> TempDir {
+pub(super) fn directory() -> TempDir {
     let parent = std::path::PathBuf::from(std::env::var_os("HOME").unwrap())
         .join("tmp")
         .join("interface");
@@ -345,7 +346,7 @@ async fn write_with_indexer(path: &Path) {
     worker.wait_closed().await.unwrap();
 }
 
-fn rows(db: &Connection, sql: &str) -> Vec<Vec<Value>> {
+pub(super) fn rows(db: &Connection, sql: &str) -> Vec<Vec<Value>> {
     let mut statement = db.prepare(sql).unwrap();
     let columns = statement.column_count();
     statement
@@ -357,7 +358,7 @@ fn rows(db: &Connection, sql: &str) -> Vec<Vec<Value>> {
                         ValueRef::Integer(value) => json!(value),
                         ValueRef::Real(value) => json!(value),
                         ValueRef::Text(value) => json!(std::str::from_utf8(value).unwrap()),
-                        ValueRef::Blob(_) => panic!("fixture query returned binary data"),
+                        ValueRef::Blob(value) => json!(chunk_body(value)),
                     };
                     Ok(value)
                 })
@@ -366,6 +367,11 @@ fn rows(db: &Connection, sql: &str) -> Vec<Vec<Value>> {
         .unwrap()
         .collect::<rusqlite::Result<Vec<_>>>()
         .unwrap()
+}
+
+pub(super) fn chunk_body(blob: &[u8]) -> String {
+    let body = decompress(blob, SEARCH_INGEST_ROW_MAX_BYTES).unwrap();
+    String::from_utf8(body).unwrap()
 }
 
 fn inspect_with_rust(path: &Path) -> Value {
@@ -381,7 +387,7 @@ fn inspect_with_rust(path: &Path) -> Value {
         "shadows": rows(&db, "SELECT name FROM pragma_table_list WHERE schema='main' AND type='shadow' ORDER BY name"),
         "config": rows(&db, "SELECT k, v FROM search_chunks_fts_config ORDER BY k"),
         "states": rows(&db, "SELECT chat_id, transcript_view_id, status, indexed_through, target_through, last_error_code FROM search_chat_state ORDER BY chat_id"),
-        "rows": rows(&db, "SELECT id, chat_id, transcript_view_id, ordinal, role, timestamp, body FROM search_chunks ORDER BY id"),
+        "rows": rows(&db, "SELECT id, chat_id, transcript_view_id, ordinal, role, timestamp, body_zstd FROM search_chunks ORDER BY id"),
         "vocab": rows(&db, "SELECT term, doc, cnt FROM temp.fixture_vocab ORDER BY term"),
         "rank": rows(&db, "SELECT rowid, rank FROM search_chunks_fts WHERE search_chunks_fts MATCH 'quartz' ORDER BY rank, rowid"),
     })
@@ -392,13 +398,8 @@ fn wire(value: Value) -> String {
 }
 
 #[test]
-fn bun_and_rust_read_each_others_derived_indexes() {
+fn the_native_writer_produces_the_pinned_derived_index_layout() {
     let directory = directory();
-    let fixture = directory.path().join("fixture.sqlite");
-    let db = Connection::open(&fixture).unwrap();
-    db.execute_batch(include_str!("../fixtures/schema-v11.sql"))
-        .unwrap();
-    db.close().unwrap();
     let native = directory.path().join("native.sqlite");
     write_with_rust(&native);
     let expected = include_str!(concat!(
@@ -407,7 +408,6 @@ fn bun_and_rust_read_each_others_derived_indexes() {
     ))
     .trim_end();
     assert_eq!(wire(inspect_with_rust(&native)), expected);
-    assert_eq!(wire(inspect_with_rust(&fixture)), expected);
 }
 
 #[derive(Deserialize)]
@@ -548,7 +548,7 @@ fn recreates_a_stale_or_malformed_derived_file() {
             .db
             .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        11
+        TRANSCRIPT_SEARCH_SCHEMA_VERSION
     );
     assert!(
         rows(
@@ -620,7 +620,7 @@ fn validates_the_complete_shadow_set_and_enables_bundled_fts5() {
     ));
 }
 
-fn row(ordinal: u64, body: &str) -> HistoricalSearchMessageRow {
+pub(super) fn row(ordinal: u64, body: &str) -> HistoricalSearchMessageRow {
     HistoricalSearchMessageRow {
         ordinal,
         row: SearchMessageRowInput {
@@ -631,7 +631,7 @@ fn row(ordinal: u64, body: &str) -> HistoricalSearchMessageRow {
     }
 }
 
-fn build(
+pub(super) fn build(
     db: &Connection,
     target_through: u64,
     clock: &dyn garcon_js::Clock,
@@ -647,7 +647,7 @@ fn build(
     plan
 }
 
-fn search_options<'a>(
+pub(super) fn search_options<'a>(
     query: &'a ChatSearchQueryV1,
     allowed_chats: &'a [TranscriptSearchAllowedChat],
 ) -> SearchIndexOptions<'a> {
@@ -838,8 +838,8 @@ fn timestamp_bytes_are_bounded_in_code_and_storage() {
     assert!(matches!(insert(&first), Err(SearchSchemaError::InvalidRow)));
     assert_eq!(db.total_changes(), changes);
     assert!(db.execute(
-        "INSERT INTO search_chunks (chat_id, transcript_view_id, ordinal, role, timestamp, body)
-         VALUES (?, ?, 1, 0, ?, 'body')",
+        "INSERT INTO search_chunks (chat_id, transcript_view_id, ordinal, role, timestamp, body_zstd)
+         VALUES (?, ?, 1, 0, ?, X'00')",
         rusqlite::params![plan.chat_id, plan.transcript_view_id, oversized],
     ).is_err());
     first.row.timestamp = Some("\u{e9}".repeat(SEARCH_TIMESTAMP_MAX_BYTES / 2));

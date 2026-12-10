@@ -1,3 +1,4 @@
+mod chunk_body;
 mod database;
 mod sync;
 
@@ -7,12 +8,15 @@ use garcon_js::clock::InvalidTimeValue;
 use rusqlite::{Connection, Row, types::Type};
 use thiserror::Error;
 
+pub use chunk_body::ChunkBodyError;
 pub use database::*;
 pub use sync::*;
 
 pub use crate::rows::SEARCH_TIMESTAMP_MAX_BYTES;
 
-pub(crate) const TRANSCRIPT_SEARCH_SCHEMA_VERSION: u32 = 11;
+pub(crate) use chunk_body::{CHUNK_BODY_INVALID, ChunkBodyDecoder, ChunkBodyEncoder};
+
+pub const TRANSCRIPT_SEARCH_SCHEMA_VERSION: u32 = 12;
 pub const SEARCH_INGEST_TXN_MAX_ROWS: usize = 256;
 pub const SEARCH_INGEST_TXN_MAX_BYTES: usize = 1_048_576;
 pub const SEARCH_INGEST_ROW_MAX_BYTES: usize = 1_048_576;
@@ -59,6 +63,8 @@ pub enum SearchSchemaError {
     InvalidRow,
     #[error("INVALID_SEARCH_ERROR_CODE")]
     InvalidErrorCode,
+    #[error("SEARCH_INDEX_CORRUPT")]
+    IndexCorrupt,
     #[error(transparent)]
     Sql(#[from] rusqlite::Error),
     #[error(transparent)]
