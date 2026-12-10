@@ -140,7 +140,7 @@ impl SnippetService {
                     (service.on_invalidated)(reason);
                     Ok(service.snapshot())
                 }
-                Err(StoreError::SnippetCommittedUnknown(_)) => {
+                Err(error) if error.snippet_committed_unknown() => {
                     (service.on_invalidated)(reason);
                     Err(SnippetDomainError::new(
                         SnippetErrorCode::CATALOG_SAVE_UNKNOWN,

@@ -112,7 +112,11 @@ impl CanvasStore {
             match self.get_with(&id, &read).await {
                 Ok(canvas) => catalog.canvases.push(canvas_summary(&canvas)),
                 Err(error) if is_not_found(&error) => continue,
-                Err(StoreError::Canvas(error)) if error.code == "CANVAS_CORRUPT" => {
+                Err(error)
+                    if error
+                        .canvas_error()
+                        .is_some_and(|error| error.code == "CANVAS_CORRUPT") =>
+                {
                     catalog.unavailable_ids.push(id)
                 }
                 Err(error) => return Err(error),
@@ -304,7 +308,9 @@ impl CanvasStore {
 }
 
 fn is_not_found(error: &StoreError) -> bool {
-    matches!(error, StoreError::Canvas(error) if error.status == 404)
+    error
+        .canvas_error()
+        .is_some_and(|error| error.status == 404)
 }
 
 fn unreadable_canvas() -> CanvasError {
