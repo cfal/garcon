@@ -1,5 +1,5 @@
 use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
-use garcon_js::json::Opaque;
+use garcon_js::{json::Opaque, trim, trim_end, trim_start};
 use serde_json::{Map, Value};
 
 const UNREAD_METADATA_FIELDS: [&str; 4] = [
@@ -54,20 +54,28 @@ fn metadata_beyond_content(
 fn carried_command_stream(metadata: &Map<String, Value>, raw: &str) -> Option<&'static str> {
     let stdout = metadata.get("stdout")?.as_str()?;
     let stderr = metadata.get("stderr")?.as_str()?;
-    let composed = match (stdout.is_empty(), stderr.is_empty()) {
-        (_, true) => raw == stdout,
-        (true, false) => raw == stderr,
+    let (output, errors) = (cli_stdout_text(stdout), trim(stderr));
+    let composed = match (output.is_empty(), errors.is_empty()) {
+        (_, true) => raw == output,
+        (true, false) => raw == errors,
         (false, false) => {
-            raw.strip_prefix(stdout)
+            raw.strip_prefix(output)
                 .and_then(|rest| rest.strip_prefix('\n'))
-                == Some(stderr)
+                == Some(errors)
         }
     };
-    composed.then_some(if stdout.len() >= stderr.len() {
-        "stdout"
+    let (longer, verbatim) = if stdout.len() >= stderr.len() {
+        ("stdout", output == stdout)
     } else {
-        "stderr"
-    })
+        ("stderr", errors == stderr)
+    };
+    (composed && verbatim).then_some(longer)
+}
+
+fn cli_stdout_text(stdout: &str) -> &str {
+    let blank = &stdout[..stdout.len() - trim_start(stdout).len()];
+    let blank_lines = blank.rfind('\n').map_or(0, |newline| newline + 1);
+    trim_end(&stdout[blank_lines..])
 }
 
 fn file_beyond_content(file: &Map<String, Value>, content: &Map<String, Value>) -> Option<Value> {
