@@ -370,6 +370,8 @@ fn scan_run_outcome(
     }
     if format == LedgerFormat::V4 {
         let outcome = read_marked_run_outcome(db, view_id, before_ordinal)?;
+        #[cfg(feature = "test-support")]
+        between_pages(db);
         test_fault::reach_blocking(fault_points::ACTIVITY_BETWEEN_PAGES, path);
         if token.is_cancelled() {
             return Err(ReadOutcomeError::Replaced);
