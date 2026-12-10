@@ -6,28 +6,34 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::json_file_store::JsonFileStore;
+use garcon_base::{
+    json_file_store::JsonFileStore,
+    reference_retention::{ReferenceLease, RetainReferences},
+};
 use garcon_chats::{
     chat_id_allocator::{AllocationError, ChatIdAllocator},
     registry_contracts::{ChatRegistryEntry, ChatRegistrySnapshot},
     registry_entry_codec::normalize_chat_registry_entry,
     store::{
         ChatMutationDurability, ChatRegistry, ChatRegistryOptions, ChatRegistryPatch,
-        ChatRemovalReason, NativeSessionLookupResult, NewChatRegistryEntry, PreparedRemoval,
-        ReconciledDurability, RegistryDurability, RegistryError, RegistryEvent,
-        RegistryWriteFailure, RegistryWriter,
+        ChatRegistryProjectPathUpdate, ChatRemovalReason, NativeSessionLookupResult,
+        NewChatRegistryEntry, PreparedRemoval, ReconciledDurability, RegistryDurability,
+        RegistryError, RegistryEvent, RegistryWriteFailure, RegistryWriter,
     },
 };
 use garcon_contract::{
+    agent_integration::AgentSettingsEnvelope,
     chat_id::{ChatId, parse_chat_id},
     error_codes::ErrorCode,
     ws_events::ChatProjectPathUpdatedPayload,
 };
+use garcon_interface::transcript::AgentNativeSessionRef;
 use garcon_js::{
     OptionalNullable,
     clock::ManualClock,
     json::{Opaque, from_str},
 };
+use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tokio::task::LocalSet;
@@ -37,6 +43,7 @@ const REMOTE: &str = "1783725900000201";
 const THIRD: &str = "1783725900000202";
 const EXECUTOR: &str = "3502b645-222b-49d2-ac39-1c91f9fb1174";
 const TIME: &str = "2026-01-01T00:00:00.000Z";
+const REFUSED_EXECUTOR: &str = "7d0c2a51-5b7e-4c3a-9f1e-2b6d8c4a0e93";
 
 #[tokio::test]
 async fn prepared_removal_rechecks_incarnation_without_treating_an_edit_as_replacement() {
@@ -597,4 +604,458 @@ async fn malformed_or_legacy_registry_files_are_not_rewritten() {
         assert_eq!(error.to_string(), message);
         assert_eq!(tokio::fs::read_to_string(&file).await.unwrap(), bytes);
     }
+}
+
+async fn on_disk(registry: &ChatRegistry) -> Value {
+    from_str(&tokio::fs::read_to_string(registry.path()).await.unwrap()).unwrap()
+}
+
+fn invalid_message(error: RegistryError) -> String {
+    match error {
+        RegistryError::Invalid(message) => message,
+        other => panic!("expected an invalid-entry error, got {other}"),
+    }
+}
+
+#[tokio::test]
+async fn new_chats_with_missing_or_inconsistent_fields_are_refused() {
+    LocalSet::new()
+        .run_until(async {
+            let root = directory();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            add(&registry, LOCAL);
+            let refused = |chat: &str, change: &dyn Fn(&mut ChatRegistryEntry)| {
+                let mut entry = fixture(chat);
+                change(&mut entry);
+                invalid_message(
+                    registry
+                        .add_chat(NewChatRegistryEntry {
+                            id: id(chat),
+                            entry,
+                        })
+                        .unwrap_err(),
+                )
+            };
+            assert_eq!(
+                refused(THIRD, &|entry| entry.agent_id.clear()),
+                "Agent not specified"
+            );
+            assert_eq!(
+                refused(THIRD, &|entry| entry.executor_id =
+                    OptionalNullable::some("not-an-executor".into())),
+                "Invalid executor ID"
+            );
+            assert_eq!(
+                refused(THIRD, &|entry| entry.model.clear()),
+                "Model not specified"
+            );
+            assert_eq!(
+                refused(THIRD, &|entry| entry.project_path.clear()),
+                "Project path not specified"
+            );
+            assert_eq!(
+                refused(LOCAL, &|_| {}),
+                format!("Chat with ID {LOCAL} already exists")
+            );
+            assert_eq!(
+                refused(REMOTE, &|entry| entry.agent_id = "claude".into()),
+                format!("Native session owner mismatch for {REMOTE}")
+            );
+            assert_eq!(
+                refused(THIRD, &|entry| entry.parent_chat_id = Some(id(THIRD))),
+                format!("Chat {THIRD} cannot be its own parent")
+            );
+            assert!(!registry.has_chat(THIRD));
+            assert!(!registry.has_chat(REMOTE));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn patches_with_a_foreign_native_session_or_malformed_settings_are_refused() {
+    LocalSet::new()
+        .run_until(async {
+            let root = directory();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            add(&registry, LOCAL);
+            add(&registry, REMOTE);
+            let foreign = ChatRegistryPatch {
+                native_session: Some(Some(AgentNativeSessionRef {
+                    owner_id: "claude".into(),
+                    schema_version: 1,
+                    value: Opaque::from_value(json!({})),
+                })),
+                ..Default::default()
+            };
+            assert_eq!(
+                invalid_message(registry.update_chat(REMOTE, foreign).unwrap_err()),
+                format!("Native session owner mismatch for {REMOTE}")
+            );
+            for (owner, schema_version, values) in [
+                ("claude", 1, json!({})),
+                ("codex", 0, json!({})),
+                ("codex", 1, json!([])),
+            ] {
+                let settings = ChatRegistryPatch {
+                    agent_settings_by_id: Some(IndexMap::from([(
+                        "codex".to_owned(),
+                        AgentSettingsEnvelope {
+                            owner_id: owner.into(),
+                            schema_version,
+                            values: Opaque::from_value(values),
+                        },
+                    )])),
+                    ..Default::default()
+                };
+                assert_eq!(
+                    invalid_message(registry.update_chat(LOCAL, settings).unwrap_err()),
+                    format!("Invalid agent settings for {LOCAL}")
+                );
+            }
+            assert_eq!(
+                registry
+                    .get_chat(REMOTE)
+                    .unwrap()
+                    .native_session
+                    .unwrap()
+                    .owner_id,
+                "codex"
+            );
+            assert_eq!(
+                registry.get_chat(LOCAL).unwrap().agent_settings_by_id["codex"].schema_version,
+                1
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn an_execution_target_needs_an_executor_id_and_a_project_path() {
+    LocalSet::new()
+        .run_until(async {
+            let root = directory();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            add(&registry, LOCAL);
+            for (executor, project) in [
+                (Some("not-an-executor".to_owned()), "/workspace/next"),
+                (None, "   "),
+            ] {
+                let error = registry
+                    .install_agent_ownership(
+                        LOCAL,
+                        executor,
+                        project.into(),
+                        ChatRegistryPatch::default(),
+                    )
+                    .await
+                    .unwrap_err();
+                assert_eq!(invalid_message(error), "Invalid execution target");
+            }
+            assert_eq!(
+                registry.get_chat(LOCAL).unwrap().project_path,
+                "/workspace/project"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn project_path_updates_must_name_their_chat_and_are_saved_before_they_return() {
+    LocalSet::new()
+        .run_until(async {
+            let root = directory();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            add(&registry, LOCAL);
+            let payload = |chat: &str| ChatProjectPathUpdatedPayload {
+                chat_id: chat.into(),
+                project_path: "/workspace/next".into(),
+                effective_project_key: "/workspace/next".into(),
+                previous_project_path: "/workspace/project".into(),
+            };
+            let update = |chat: &str| ChatRegistryProjectPathUpdate {
+                path: payload(chat),
+                native_session: OptionalNullable::ABSENT,
+            };
+            assert!(
+                registry
+                    .update_project_path(THIRD, update(THIRD))
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(
+                invalid_message(
+                    registry
+                        .update_project_path(LOCAL, update(REMOTE))
+                        .await
+                        .unwrap_err()
+                ),
+                format!("Project path update identity mismatch: {LOCAL}")
+            );
+            assert_eq!(
+                invalid_message(
+                    registry
+                        .update_observed_project_path(LOCAL, payload(REMOTE))
+                        .await
+                        .unwrap_err()
+                ),
+                format!("Project path update identity mismatch: {LOCAL}")
+            );
+            assert_eq!(
+                registry.get_chat(LOCAL).unwrap().project_path,
+                "/workspace/project"
+            );
+
+            let updated = registry
+                .update_project_path(LOCAL, update(LOCAL))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(updated.entry.project_path, "/workspace/next");
+            let disk: Value =
+                from_str(&tokio::fs::read_to_string(registry.path()).await.unwrap()).unwrap();
+            assert_eq!(disk["sessions"][LOCAL]["projectPath"], "/workspace/next");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_flushed_update_that_cannot_be_written_restores_the_previous_entry() {
+    LocalSet::new()
+        .run_until(async {
+            let root = directory();
+            let writer = Rc::new(FaultWriter(Cell::new(Fault::None)));
+            let options = ChatRegistryOptions {
+                writer: writer.clone(),
+                ..Default::default()
+            };
+            let registry = ChatRegistry::open_with_options(root.path(), options)
+                .await
+                .unwrap();
+            add(&registry, LOCAL);
+            registry.flush().await.unwrap();
+            writer.0.set(Fault::BeforeRename);
+            let error = registry
+                .update_chat_flushed(
+                    LOCAL,
+                    ChatRegistryPatch {
+                        model: Some("next-model".into()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert!(matches!(error, RegistryError::Write(ref failure) if !failure.renamed));
+            assert_eq!(registry.get_chat(LOCAL).unwrap().model, "fixture-model");
+            assert_eq!(
+                registry.chat_mutation_durability(LOCAL),
+                ChatMutationDurability::Confirmed
+            );
+            assert_eq!(
+                on_disk(&registry).await["sessions"][LOCAL]["model"],
+                "fixture-model"
+            );
+            registry.flush().await.unwrap();
+            assert_eq!(registry.get_chat(LOCAL).unwrap().model, "fixture-model");
+            assert_eq!(
+                on_disk(&registry).await["sessions"][LOCAL]["model"],
+                "fixture-model"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn an_unknown_save_stays_unknown_until_a_later_save_succeeds() {
+    LocalSet::new()
+        .run_until(async {
+            let root = directory();
+            let writer = Rc::new(FaultWriter(Cell::new(Fault::None)));
+            let options = ChatRegistryOptions {
+                writer: writer.clone(),
+                ..Default::default()
+            };
+            let registry = ChatRegistry::open_with_options(root.path(), options)
+                .await
+                .unwrap();
+            assert_eq!(
+                registry.chat_mutation_durability(THIRD),
+                ChatMutationDurability::Unavailable
+            );
+            assert_eq!(
+                registry.reconcile_unknown_durability(THIRD).await,
+                ReconciledDurability::Unavailable
+            );
+            add(&registry, LOCAL);
+            registry.flush().await.unwrap();
+            writer.0.set(Fault::AfterRename);
+            let patch = ChatRegistryPatch {
+                tags: Some(vec!["unconfirmed".into()]),
+                ..Default::default()
+            };
+            assert_eq!(
+                registry
+                    .update_chat_phased(LOCAL, patch)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .durability,
+                RegistryDurability::Unknown
+            );
+            writer.0.set(Fault::BeforeRename);
+            assert_eq!(
+                registry.reconcile_unknown_durability(LOCAL).await,
+                ReconciledDurability::StillUnknown
+            );
+            assert_eq!(
+                registry.chat_mutation_durability(LOCAL),
+                ChatMutationDurability::Unknown
+            );
+            assert_eq!(
+                registry.reconcile_unknown_durability(LOCAL).await,
+                ReconciledDurability::Confirmed
+            );
+            assert_eq!(
+                registry.chat_mutation_durability(LOCAL),
+                ChatMutationDurability::Confirmed
+            );
+            assert_eq!(registry.get_chat(LOCAL).unwrap().tags, ["unconfirmed"]);
+            assert_eq!(
+                on_disk(&registry).await["sessions"][LOCAL]["tags"],
+                json!(["unconfirmed"])
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_removed_remote_chat_keeps_its_executor_referenced_until_the_removal_is_saved() {
+    LocalSet::new()
+        .run_until(async {
+            let root = directory();
+            let requests = Rc::new(RefCell::new(Vec::new()));
+            let released = Rc::new(RefCell::new(Vec::new()));
+            let retain: RetainReferences = Rc::new({
+                let requests = requests.clone();
+                let released = released.clone();
+                move |next: &[String], previous: &[String]| {
+                    if next.iter().any(|executor| executor == REFUSED_EXECUTOR) {
+                        return Err("the executor is being deleted".into());
+                    }
+                    let request = (next.to_vec(), previous.to_vec());
+                    requests.borrow_mut().push(request.clone());
+                    let released = released.clone();
+                    Ok(ReferenceLease::new(move || {
+                        released.borrow_mut().push(request);
+                    }))
+                }
+            });
+            let writer = Rc::new(FaultWriter(Cell::new(Fault::None)));
+            let options = ChatRegistryOptions {
+                writer: writer.clone(),
+                retain_executor_references: Some(retain),
+                ..Default::default()
+            };
+            let registry = ChatRegistry::open_with_options(root.path(), options)
+                .await
+                .unwrap();
+            add(&registry, LOCAL);
+            add(&registry, REMOTE);
+            registry.flush().await.unwrap();
+            assert!(on_disk(&registry).await["sessions"].get(REMOTE).is_some());
+            let executor = vec![EXECUTOR.to_owned()];
+            assert_eq!(
+                *requests.borrow(),
+                [
+                    (Vec::<String>::new(), Vec::new()),
+                    (executor.clone(), Vec::new())
+                ]
+            );
+            assert_eq!(released.borrow().len(), 2, "an added chat releases at once");
+
+            assert!(
+                registry
+                    .remove_chat(REMOTE, ChatRemovalReason::UserDeletion)
+                    .unwrap()
+            );
+            assert_eq!(
+                requests.borrow().last(),
+                Some(&(Vec::new(), executor.clone()))
+            );
+            assert_eq!(released.borrow().len(), 2, "the removal holds its executor");
+            assert!(on_disk(&registry).await["sessions"].get(REMOTE).is_some());
+
+            writer.0.set(Fault::BeforeRename);
+            assert!(matches!(
+                registry.flush().await,
+                Err(RegistryError::Write(ref failure)) if !failure.renamed
+            ));
+            assert_eq!(
+                released.borrow().len(),
+                2,
+                "a refused save keeps the executor"
+            );
+            assert!(on_disk(&registry).await["sessions"].get(REMOTE).is_some());
+
+            writer.0.set(Fault::AfterRename);
+            assert!(matches!(
+                registry.flush().await,
+                Err(RegistryError::Write(ref failure)) if failure.renamed
+            ));
+            assert_eq!(
+                released.borrow().len(),
+                2,
+                "an unconfirmed save keeps the executor"
+            );
+
+            registry.flush().await.unwrap();
+            assert_eq!(released.borrow().len(), 3);
+            assert_eq!(released.borrow().last(), Some(&(Vec::new(), executor)));
+            assert!(on_disk(&registry).await["sessions"].get(REMOTE).is_none());
+
+            let mut refused = fixture(REMOTE);
+            refused.executor_id = OptionalNullable::some(REFUSED_EXECUTOR.into());
+            assert!(matches!(
+                registry.add_chat(NewChatRegistryEntry {
+                    id: id(REMOTE),
+                    entry: refused,
+                }),
+                Err(RegistryError::Reference(_))
+            ));
+            assert!(!registry.has_chat(REMOTE));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_prepared_removal_of_an_absent_chat_changes_nothing() {
+    LocalSet::new()
+        .run_until(async {
+            let root = directory();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            add(&registry, LOCAL);
+            assert!(
+                !registry
+                    .remove_chat_prepared(THIRD, ChatRemovalReason::UserDeletion)
+                    .await
+                    .unwrap()
+            );
+            let prepared = Rc::new(Cell::new(false));
+            registry.set_removal_preparer(Rc::new({
+                let prepared = prepared.clone();
+                move |_| {
+                    prepared.set(true);
+                    Box::pin(async { None })
+                }
+            }));
+            assert!(
+                !registry
+                    .remove_chat_prepared(THIRD, ChatRemovalReason::UserDeletion)
+                    .await
+                    .unwrap()
+            );
+            assert!(!prepared.get(), "an absent chat is never prepared");
+            assert!(registry.has_chat(LOCAL));
+        })
+        .await;
 }
