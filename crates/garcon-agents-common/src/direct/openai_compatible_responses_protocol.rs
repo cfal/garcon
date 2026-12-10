@@ -1,6 +1,5 @@
 use std::error::Error;
 
-use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{json, trim};
 use garcon_outbound::provider_http::{
@@ -46,15 +45,6 @@ pub struct ResponsesRequestError {
     pub message: String,
     pub response_code: Option<String>,
     pub output_accepted: bool,
-}
-
-impl DiagnosticError for ResponsesRequestError {
-    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
-        ErrorMetadata {
-            name: "ResponsesRequestError",
-            code: None,
-        }
-    }
 }
 
 fn output_text_parts(data: &Value) -> impl Iterator<Item = &str> {

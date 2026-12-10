@@ -1,10 +1,7 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::{
-    errors::{DiagnosticError, ErrorMetadata},
-    keyed_lock::KeyedLock,
-};
+use garcon_base::keyed_lock::KeyedLock;
 use garcon_contract::{error_codes::ErrorCode, settings::TranscriptSearchFeatureSettings};
 use garcon_interface::resources::ExecutorResult;
 use garcon_stores::settings::{SettingsFeaturePatch, SettingsStore};
@@ -33,15 +30,6 @@ impl TranscriptSearchSettingsErrorCode {
 pub struct TranscriptSearchSettingsError {
     pub code: TranscriptSearchSettingsErrorCode,
     pub message: String,
-}
-
-impl DiagnosticError for TranscriptSearchSettingsError {
-    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
-        ErrorMetadata {
-            name: "TranscriptSearchSettingsError",
-            code: Some(self.code.as_str()),
-        }
-    }
 }
 
 #[async_trait(?Send)]

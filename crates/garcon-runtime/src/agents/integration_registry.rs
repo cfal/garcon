@@ -17,6 +17,7 @@ use indexmap::IndexMap;
 use tokio::{sync::oneshot, task::JoinHandle};
 
 use super::integration_host::{IntegrationHostFactory, valid_agent_id};
+use crate::diagnostics::runtime_diagnostic;
 
 type LifecycleTask = Shared<LocalBoxFuture<'static, Result<(), Rc<dyn Error>>>>;
 type LifecycleStart = oneshot::Sender<JoinHandle<ExecutorResult<()>>>;
@@ -211,12 +212,10 @@ impl IntegrationRegistry {
 }
 
 fn share_lifecycle_error(error: Rc<dyn Error>) -> Box<dyn Error> {
-    let metadata = error
-        .downcast_ref::<IntegrationLifecycleErrors>()
-        .map_or_else(
-            || error_metadata(error.as_ref()),
-            DiagnosticError::diagnostic_metadata,
-        );
+    let metadata = runtime_diagnostic(error.as_ref()).map_or_else(
+        || error_metadata(error.as_ref()),
+        DiagnosticError::diagnostic_metadata,
+    );
     SharedDiagnosticError::new(error.clone(), metadata).into()
 }
 

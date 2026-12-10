@@ -6,7 +6,7 @@ use std::{
 
 use garcon_base::{
     domain_error::as_domain_error,
-    errors::error_metadata,
+    errors::{ErrorInput, error_metadata},
     log::{Logger, create_logger},
     subscription::Subscription,
 };
@@ -26,6 +26,7 @@ use garcon_ledger::{
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::agent_command_replies::{AgentCommandNotice, AgentCommandNotices};
+use crate::diagnostics::chat_error_input;
 
 pub struct AgentStartProgress {
     notices: Rc<dyn AgentCommandNotices>,
@@ -178,7 +179,10 @@ impl AgentStartProgress {
 
     fn finish_failure(&self, phase: AgentStartProgressPhase, explanation: Option<&str>) {
         if let Err(error) = self.report(phase, explanation) {
-            let name = error_metadata(error.as_ref()).name;
+            let name = match chat_error_input(error.as_ref()) {
+                ErrorInput::Diagnostic(diagnostic) => diagnostic.diagnostic_metadata().name,
+                _ => error_metadata(error.as_ref()).name,
+            };
             create_logger("agent-start-progress").warn(&format!(
                 "Startup outcome notice could not be recorded: chatId={} errorType={name}",
                 self.chat_id

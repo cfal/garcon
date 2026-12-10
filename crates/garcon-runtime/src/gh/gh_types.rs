@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 
-use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
@@ -19,15 +18,6 @@ impl GhDomainError {
         Self {
             code,
             message: message.into(),
-        }
-    }
-}
-
-impl DiagnosticError for GhDomainError {
-    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
-        ErrorMetadata {
-            name: "GhDomainError",
-            code: Some(self.code),
         }
     }
 }
@@ -67,13 +57,4 @@ pub struct GhProcessError {
     pub stderr: String,
     pub timed_out: bool,
     pub aborted: bool,
-}
-
-impl DiagnosticError for GhProcessError {
-    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
-        ErrorMetadata {
-            name: "Error",
-            code: None,
-        }
-    }
 }

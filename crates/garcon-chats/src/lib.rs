@@ -28,6 +28,7 @@ pub mod chat_transient_feed;
 mod debounced_save;
 #[cfg(test)]
 mod deep_transcript_tests;
+mod diagnostics;
 pub mod handoff_artifact;
 mod inter_agent_message_composition;
 pub mod inter_agent_message_controller;
