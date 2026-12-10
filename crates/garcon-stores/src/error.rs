@@ -50,6 +50,16 @@ macro_rules! store_error {
             }
         }
 
+        impl StoreError {
+            fn as_dyn(&self) -> Option<&(dyn Error + 'static)> {
+                match self {
+                    $(Self::$variant(error) => Some(error.as_ref()),)*
+                    Self::Message(_) => None,
+                    Self::Erased(error) => Some(error.as_ref()),
+                }
+            }
+        }
+
         impl From<StoreError> for Box<dyn Error> {
             fn from(error: StoreError) -> Self {
                 match error {
@@ -109,6 +119,32 @@ macro_rules! store_error_variants {
 store_error_variants!(store_error);
 
 impl StoreError {
+    fn find<T: Error + 'static>(&self) -> Option<&T> {
+        self.as_dyn()?.downcast_ref()
+    }
+
+    pub fn auth_snapshot_changed(&self) -> bool {
+        self.find::<AuthSnapshotChangedError>().is_some()
+    }
+
+    pub fn chat_board_committed_unknown(&self) -> bool {
+        self.find::<ChatBoardCatalogCommittedUnknownError>()
+            .is_some()
+    }
+
+    pub fn snippet_committed_unknown(&self) -> bool {
+        self.find::<SnippetCatalogCommittedUnknownError>().is_some()
+    }
+
+    pub fn preamble_committed_unknown(&self) -> bool {
+        self.find::<PreambleCatalogCommittedUnknownError>()
+            .is_some()
+    }
+
+    pub fn canvas_error(&self) -> Option<&CanvasError> {
+        self.find()
+    }
+
     pub fn domain_error(&self) -> Option<&DomainError> {
         match self {
             Self::Domain(error) => Some(error),
@@ -248,6 +284,55 @@ mod tests {
 
     fn io_failure() -> io::Error {
         std::fs::read("/nonexistent-garcon-store-error-fixture").unwrap_err()
+    }
+
+    type Classified = (&'static str, fn() -> StoreError, fn(&StoreError) -> bool);
+
+    #[test]
+    fn each_classification_holds_for_the_typed_and_the_erased_form() {
+        let classified: Vec<Classified> = vec![
+            (
+                "AuthSnapshotChanged",
+                || AuthSnapshotChangedError.into(),
+                StoreError::auth_snapshot_changed,
+            ),
+            (
+                "ChatBoardCommittedUnknown",
+                || ChatBoardCatalogCommittedUnknownError(Box::new(io_failure())).into(),
+                StoreError::chat_board_committed_unknown,
+            ),
+            (
+                "SnippetCommittedUnknown",
+                || SnippetCatalogCommittedUnknownError(Box::new(io_failure())).into(),
+                StoreError::snippet_committed_unknown,
+            ),
+            (
+                "PreambleCommittedUnknown",
+                || PreambleCatalogCommittedUnknownError(Box::new(io_failure())).into(),
+                StoreError::preamble_committed_unknown,
+            ),
+            (
+                "Canvas",
+                || CanvasError::new("CANVAS_CORRUPT", "Unreadable canvas", 422).into(),
+                |error| {
+                    error
+                        .canvas_error()
+                        .is_some_and(|error| (error.code, error.status) == ("CANVAS_CORRUPT", 422))
+                },
+            ),
+        ];
+        for (label, make, classify) in classified {
+            let typed = make();
+            assert!(!matches!(typed, StoreError::Erased(_)), "{label}");
+            assert!(classify(&typed), "{label} typed");
+            let erased = StoreError::Erased(make().into());
+            assert!(classify(&erased), "{label} erased");
+            assert!(!classify(&io_failure().into()), "{label} unrelated");
+            assert!(
+                !classify(&"Stored file is invalid".into()),
+                "{label} message"
+            );
+        }
     }
 
     #[test]

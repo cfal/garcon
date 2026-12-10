@@ -20,7 +20,6 @@ use super::{
     Result,
     store::{CatalogRevisionLease, ChatBoardMutationCommit, ChatBoardStore, validation_error},
 };
-use crate::error::StoreError;
 
 pub type InvalidationListener =
     Rc<dyn Fn(ChatBoardsInvalidatedMessage) -> std::result::Result<(), Box<dyn Error>>>;
@@ -157,7 +156,7 @@ impl ChatBoardService {
                     service.emit_invalidation(commit.catalog.revision, reason);
                     Ok(commit)
                 }
-                Err(StoreError::ChatBoardCommittedUnknown(_)) => {
+                Err(error) if error.chat_board_committed_unknown() => {
                     service.emit_invalidation(service.snapshot().revision, reason);
                     Err(ChatBoardDomainError::new(CODE.catalog_save_unknown,
                         "The chat board catalog was saved, but its durability could not be confirmed.",

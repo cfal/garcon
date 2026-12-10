@@ -176,7 +176,7 @@ impl AuthService {
                 })
                 .await
                 .map_err(|error| {
-                    if matches!(error, StoreError::AuthSnapshotChanged(_)) {
+                    if error.auth_snapshot_changed() {
                         invalid_login().into()
                     } else {
                         error
@@ -218,7 +218,7 @@ impl AuthService {
             })
             .await
             .map_err(|error| {
-                if matches!(error, StoreError::AuthSnapshotChanged(_)) {
+                if error.auth_snapshot_changed() {
                     account_already_configured().into()
                 } else {
                     error
@@ -333,7 +333,7 @@ impl AuthService {
             })
             .await
             .map_err(|error| {
-                if matches!(error, StoreError::AuthSnapshotChanged(_)) {
+                if error.auth_snapshot_changed() {
                     StoreError::from(invalid_principal())
                 } else {
                     error
