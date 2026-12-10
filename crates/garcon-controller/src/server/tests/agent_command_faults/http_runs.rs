@@ -1094,6 +1094,7 @@ async fn a_handoff_on_a_legacy_only_chat_migrates_it_first_and_then_proceeds() {
 
             let (status, reply) = hand_off_legacy_chat(&f).await;
             assert_eq!(status, 200, "{reply}");
+            assert_eq!(reply["success"], true);
             assert_eq!(reply["chat"]["agentId"], "codex");
             assert!(directory.join("ledger-v4.sqlite").is_file());
             assert!(!directory.join("ledger.sqlite").exists());
@@ -1143,8 +1144,7 @@ async fn a_handoff_on_a_legacy_only_chat_that_cannot_migrate_keeps_reads_and_dec
             drop(pin);
             std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
 
-            assert_ne!(status, 200, "{reply}");
-            assert_eq!(reply["success"], false, "{reply}");
+            assert_transcript_unavailable(status, &reply);
             assert_eq!(rows.unwrap().len(), 1);
             assert!(!f.controller.chats().ownership.has_pending(LEGACY_CHAT));
             let chat = f
@@ -1157,6 +1157,52 @@ async fn a_handoff_on_a_legacy_only_chat_that_cannot_migrate_keeps_reads_and_dec
             assert_eq!(chat.agent_ownership_epoch, "synthetic-epoch");
             assert_eq!(std::fs::read(&legacy).unwrap(), before);
             assert!(!directory.join("ledger-v4.sqlite").exists());
+            f.close().await;
+        })
+        .await;
+}
+
+fn assert_transcript_unavailable(status: u16, reply: &Value) {
+    assert_eq!(status, 422, "{reply}");
+    assert_eq!(reply["success"], false, "{reply}");
+    assert_eq!(reply["errorCode"], "TRANSCRIPT_UNAVAILABLE", "{reply}");
+    assert_eq!(reply["retryable"], false, "{reply}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_send_to_a_legacy_only_chat_that_cannot_migrate_reports_the_transcript_unavailable() {
+    use std::os::unix::fs::PermissionsExt;
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(true).await;
+            let directory = add_legacy_only_chat(&f).await;
+            let legacy = directory.join("ledger.sqlite");
+            let before = std::fs::read(&legacy).unwrap();
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+            let (status, _, reply) = f
+                .http(
+                    "POST",
+                    "run",
+                    json!({
+                        "chatId": LEGACY_CHAT, "transcriptViewId": "legacy-view",
+                        "command": PROMPT, "clientRequestId": REQUEST,
+                        "clientMessageId": MESSAGE,
+                    }),
+                )
+                .await;
+            let pin = probe_fixture_writer(&f.store, LEGACY_CHAT).await;
+            let rows = f.store.current_rows(LEGACY_CHAT);
+            drop(pin);
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+            assert_transcript_unavailable(status, &reply);
+            assert_eq!(rows.unwrap().len(), 1);
+            assert_eq!(std::fs::read(&legacy).unwrap(), before);
+            assert!(!directory.join("ledger-v4.sqlite").exists());
+            assert_eq!(f.provider.start_count.get(), 0);
+            assert!(f.provider.resumed.borrow().is_empty());
             f.close().await;
         })
         .await;

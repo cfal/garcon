@@ -12,7 +12,6 @@ use crate::{
     connection_setup::LedgerSynchronous,
     contracts::TranscriptView,
     directories::LedgerFormat,
-    errors::LedgerError,
     failure_fences::SharedLedgerFailure,
     sqlite_operations::LedgerResult,
     staging_views::StagingViews,
@@ -458,10 +457,7 @@ impl TranscriptLedgerStore {
         if self.ledger_format_for_pin(key, &pin)? == LedgerFormat::V4 {
             return Ok(pin);
         }
-        Err(LedgerError::LegacyLedgerReadOnly {
-            chat_id: key.chat_id().into(),
-        }
-        .into())
+        Err(super::legacy_upgrade::legacy_ledger_unavailable(key))
     }
 
     async fn acquire_created_pinned(self: &Rc<Self>, key: &LedgerKey) -> LedgerResult<LedgerPin> {

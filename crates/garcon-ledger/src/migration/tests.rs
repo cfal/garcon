@@ -760,8 +760,13 @@ async fn a_parity_mismatch_halts_all_migration_and_leaves_every_legacy_file_unto
         assert_eq!(migration.progress().migrated, 0);
         let key = store.capture_chat_key("second").unwrap();
         let refused = store.ensure_open_pinned(&key).await.err().unwrap();
+        let domain = garcon_base::domain_error::as_domain_error(refused.as_ref()).unwrap();
+        assert_eq!(
+            domain.code,
+            garcon_contract::error_codes::ErrorCode::TRANSCRIPT_UNAVAILABLE
+        );
         assert!(matches!(
-            refused.downcast_ref(),
+            refused.source().and_then(|cause| cause.downcast_ref()),
             Some(LedgerError::LegacyLedgerReadOnly { .. })
         ));
         assert_eq!(migration.worker_starts(), 1);

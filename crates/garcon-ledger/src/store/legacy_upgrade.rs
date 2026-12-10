@@ -1,6 +1,8 @@
-use std::rc::Rc;
+use std::{error::Error, rc::Rc};
 
 use futures::future::LocalBoxFuture;
+use garcon_base::domain_error::{DomainError, TRANSCRIPT_UNAVAILABLE_MESSAGE};
+use garcon_contract::error_codes::ErrorCode;
 
 use crate::{directories::LedgerFormat, errors::LedgerError, sqlite_operations::LedgerResult};
 
@@ -31,11 +33,17 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<()> {
         let upgrade = self.legacy_upgrade.borrow().clone();
         match upgrade {
-            Some(upgrade) => upgrade.upgrade(self, key).await,
-            None => Err(LedgerError::LegacyLedgerReadOnly {
-                chat_id: key.chat_id().into(),
-            }
-            .into()),
+            Some(upgrade) => upgrade.upgrade(self, key).await.map_err(|error| {
+                if matches!(
+                    error.downcast_ref(),
+                    Some(LedgerError::LegacyLedgerReadOnly { .. })
+                ) {
+                    legacy_ledger_unavailable(key)
+                } else {
+                    error
+                }
+            }),
+            None => Err(legacy_ledger_unavailable(key)),
         }
     }
 
@@ -74,9 +82,22 @@ impl TranscriptLedgerStore {
         if self.ledger_format_for_pin(key, &pin)? == LedgerFormat::V4 {
             return Ok(Some(pin));
         }
-        Err(LedgerError::LegacyLedgerReadOnly {
+        Err(legacy_ledger_unavailable(key))
+    }
+}
+
+pub(super) fn legacy_ledger_unavailable(key: &LedgerKey) -> Box<dyn Error> {
+    DomainError::new(
+        ErrorCode::TRANSCRIPT_UNAVAILABLE,
+        TRANSCRIPT_UNAVAILABLE_MESSAGE,
+        422,
+        false,
+    )
+    .with_cause(
+        LedgerError::LegacyLedgerReadOnly {
             chat_id: key.chat_id().into(),
         }
-        .into())
-    }
+        .into(),
+    )
+    .into()
 }

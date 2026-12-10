@@ -10,7 +10,9 @@ use crate::{
     store::{TranscriptLedgerStore, TranscriptLedgerStoreOptions},
 };
 
-use super::legacy_fixture::{LEGACY_AT, probe_pin, write_legacy_ledger};
+use super::legacy_fixture::{
+    LEGACY_AT, assert_legacy_ledger_unavailable, probe_pin, write_legacy_ledger,
+};
 
 const CHAT: &str = "legacy-chat";
 const VIEW: &str = "legacy-view";
@@ -288,13 +290,7 @@ async fn a_handoff_refuses_a_legacy_ledger_before_checkpointing_it() {
                     .await
                     .err()
                     .unwrap();
-                assert!(
-                    matches!(
-                        refused.downcast_ref::<LedgerError>(),
-                        Some(LedgerError::LegacyLedgerReadOnly { .. })
-                    ),
-                    "{refused}"
-                );
+                assert_legacy_ledger_unavailable(refused.as_ref());
                 let pin = probe_pin(&store, CHAT).await;
                 let watermark = store.high_watermark(CHAT).unwrap();
                 drop(pin);

@@ -696,10 +696,7 @@ async fn a_bun_created_legacy_ledger_stays_read_only_until_an_upgrade_rewrites_i
             );
             drop(pin);
             let refused = rust.ensure_open_pinned(&key).await.err().unwrap();
-            assert!(matches!(
-                refused.downcast_ref::<LedgerError>(),
-                Some(LedgerError::LegacyLedgerReadOnly { .. })
-            ));
+            super::legacy_fixture::assert_legacy_ledger_unavailable(refused.as_ref());
             assert!(!dir.join(V4_LEDGER_FILENAME).exists());
             rust.close_for_test().await.unwrap();
             assert_eq!(std::fs::read(&legacy).unwrap(), legacy_bytes);

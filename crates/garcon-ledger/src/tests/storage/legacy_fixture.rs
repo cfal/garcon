@@ -55,3 +55,17 @@ pub(super) async fn probe_pin(store: &Rc<TranscriptLedgerStore>, chat_id: &str) 
     let key = store.register_chat_key(chat_id).unwrap();
     store.probe_existing_pinned(&key).await.unwrap().unwrap()
 }
+
+pub(super) fn assert_legacy_ledger_unavailable(error: &(dyn std::error::Error + 'static)) {
+    let domain = garcon_base::domain_error::as_domain_error(error)
+        .unwrap_or_else(|| panic!("not a domain error: {error}"));
+    assert_eq!(
+        domain.code,
+        garcon_contract::error_codes::ErrorCode::TRANSCRIPT_UNAVAILABLE
+    );
+    assert_eq!((domain.status, domain.retryable), (422, false));
+    assert!(matches!(
+        error.source().and_then(|cause| cause.downcast_ref()),
+        Some(crate::errors::LedgerError::LegacyLedgerReadOnly { .. })
+    ));
+}
