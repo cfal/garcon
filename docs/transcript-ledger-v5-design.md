@@ -1142,8 +1142,11 @@ open, through a short writable connection; rows and views are never written.
 Every other legacy connection is opened read-only: the open changes neither
 the journal mode nor any setting stored in the file, and close runs no
 staging cleanup and no checkpoint, so a version 3 file, including one with
-uncheckpointed WAL frames, stays byte-identical. Nothing is ever written to
-both files.
+uncheckpointed WAL frames, stays byte-identical, and its directory and file
+keep their permissions. A handoff, like every writer, is admitted through the
+upgrade seam before its producer closes; without an installed upgrade it fails
+with `LegacyLedgerReadOnly` and leaves reads unfenced. Nothing is ever written
+to both files.
 
 Per-chat databases align corruption and fencing with the chat boundary
 (L11), avoid cross-chat writer contention (`bun:sqlite` is a
@@ -1227,7 +1230,14 @@ CREATE TRIGGER transcript_view_storage_cleanup AFTER DELETE ON transcript_views 
   (512 KiB plus the layout header for several rows, SQLite's 1 GB value limit
   for one). A damaged block, a size or range mismatch, and any gap or overlap
   between blocks, between blocks and the tail, or inside the tail fail as an
-  undecodable row and fence reads, in either scan direction.
+  undecodable row and fence reads, in either scan direction, including a
+  bounded scan whose range ends before rows that exist above it. The head is
+  computed only after checking that the first tail row continues the last
+  sealed block, at cold open and wherever the tail figures are recomputed, so
+  a tail row inside the sealed range fails the open instead of becoming the
+  append head. Block reads select extent metadata first and fetch a block's
+  payload only when the request needs its rows; a skipped single-row block's
+  kind is read through an incremental blob read of at most one zstd block.
 - The lookup tables are written in the transaction that appends the row:
   every client message ID (submission idempotency, with the same
   `SQLITE_CONSTRAINT_UNIQUE` on a duplicate), every `session` row, every
@@ -1336,7 +1346,9 @@ activity worker. It is never appended to.
   chat's exclusive checkout.
 - Discarding a staged or replaced view deletes its tail rows, blocks and
   lookup facts in bounded batches (2,000 rows, 32 blocks and 2,000 facts per
-  transaction) before the view row, so the final delete cascades nothing.
+  transaction) before the view row, so the final delete cascades nothing. The
+  same bounded drain runs for abandoned staging views at cold open and on a
+  discarding close.
 - A read on the loop decodes only the blocks its range overlaps: a point lookup
   decodes at most one block, and a page of up to 1,000 rows decodes its own
   rows plus at most one partial block (63 rows or 512 KiB) at each end. An

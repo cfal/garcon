@@ -187,7 +187,9 @@ suspended maintenance. One predicate decides this for the maintenance
 candidate, the checkout and idle eviction. Every idle writer counts toward the
 cache size; eviction takes the oldest idle writer without due maintenance first
 and falls back to the oldest due one, whose figures a later cold open
-recomputes. A step that rolls back cleanly, or that seals and frees nothing
+recomputes. The idle-trim loop rechecks cache pressure before every bounded
+maintenance step, so a maintenance backlog never postpones eviction, and a
+writer-returning checkout keeps the time the chat's last pin dropped. A step that rolls back cleanly, or that seals and frees nothing
 while still due, suspends maintenance for that writer instead of fencing the
 chat or retrying.
 
@@ -208,8 +210,12 @@ chat or retrying.
   `HandoffFull`, `StageBatch` and `Maintain` all call
   `restore_checked_out_writer` before the writer returns, whatever the outcome.
 - A legacy `ledger.sqlite` opens read-only, without the journal-mode, warm-writer
-  or staging-cleanup steps, and its close runs no checkpoint; only schema
-  versions 1 and 2 open a short writable connection for the index upgrade.
+  or staging-cleanup steps, without creating or changing the permissions of its
+  directory or file, and its close runs no checkpoint; only schema versions 1
+  and 2 open a short writable connection for the index upgrade. A handoff pins
+  its chat through the same upgrade admission as other writers, so a legacy
+  ledger is refused with `LegacyLedgerReadOnly` before its producer closes or
+  any checkpoint runs.
 
 Never raise the warm `busy_timeout` and never re-enable `wal_autocheckpoint` on
 an installed writer. Zero busy timeout bounds lock waits only, not disk I/O.
