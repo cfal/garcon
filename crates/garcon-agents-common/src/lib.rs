@@ -11,7 +11,6 @@ pub mod forking;
 pub mod jsonl;
 pub mod lifecycle;
 pub mod logging;
-pub mod migration;
 pub mod native_session;
 pub mod shared;
 pub mod spawn_failure;

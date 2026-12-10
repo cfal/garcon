@@ -21,8 +21,6 @@ use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::integration_migration_store::FileAgentMigrationStore;
-
 pub struct ResolveIntegrationCredentialRequest {
     pub executor_id: String,
     pub agent_id: String,
@@ -149,10 +147,6 @@ impl IntegrationHostFactory {
         });
         let host = AgentHost {
             agent_id: agent_id.into(),
-            migrations: Rc::new(FileAgentMigrationStore::new(
-                &options.workspace_dir,
-                agent_id,
-            )),
             storage: Rc::new(ScopedStorage::new(workspace_dir, agent_id)),
             logger: options.logger_factory.as_ref().map_or_else(
                 || create_agent_logger(&format!("agent-integration:{agent_id}")),
@@ -191,7 +185,6 @@ fn clone_host(host: &AgentHost) -> AgentHost {
     AgentHost {
         agent_id: host.agent_id.clone(),
         scope: host.scope.clone(),
-        migrations: host.migrations.clone(),
         logger: host.logger.clone(),
         storage: host.storage.clone(),
         environment: host.environment.clone(),

@@ -32,7 +32,6 @@ use garcon_agents_common::{
         process_exit_fence::UnconfirmedProcessExit,
     },
     logging::scoped_agent_logger::create_scoped_agent_logger,
-    migration::version_1_record_migration::Version1RecordMigration,
     native_session::path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
 };
 use garcon_contract::{
@@ -162,7 +161,6 @@ impl AgentIntegrationClass for AntigravityAgentIntegration {
                     })
                 }
             })),
-            migrate_owned_storage: None,
         });
         AgentIntegration {
             descriptor: antigravity_descriptor(),
@@ -172,13 +170,8 @@ impl AgentIntegrationClass for AntigravityAgentIntegration {
             producers: producer.clone(),
             permissions: producer.clone(),
             catalog: account.catalog.clone(),
-            settings: settings.clone(),
+            settings,
             lifecycle: Rc::new(lifecycle),
-            migration: Rc::new(Version1RecordMigration {
-                settings,
-                native_sessions: Some(PathNativeSessionCodec::new(ANTIGRAVITY_AGENT_ID)),
-                translate_model: None,
-            }),
             readiness: None,
             auth: Some(account.auth.clone()),
             commands: None,

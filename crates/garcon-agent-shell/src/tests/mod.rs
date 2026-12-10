@@ -65,7 +65,6 @@ fn clone_host(host: &AgentHost) -> AgentHost {
     AgentHost {
         agent_id: host.agent_id.clone(),
         scope: host.scope.clone(),
-        migrations: host.migrations.clone(),
         logger: host.logger.clone(),
         storage: host.storage.clone(),
         environment: host.environment.clone(),

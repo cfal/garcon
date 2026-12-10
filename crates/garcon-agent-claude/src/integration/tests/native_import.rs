@@ -1,6 +1,4 @@
-use garcon_interface::{
-    integration::AgentIntegration, services::AgentTranslateLegacyNativeSessionRequest,
-};
+use garcon_interface::integration::AgentIntegration;
 
 use super::*;
 
@@ -183,7 +181,7 @@ async fn tlv5_adopt_11_claude_legacy_import_rejects_ambiguity_and_retries_the_sa
 }
 
 #[tokio::test]
-async fn preserves_version_1_settings_and_native_session_migration_envelopes() {
+async fn preserves_version_1_settings_envelopes() {
     let root = tempfile::tempdir().unwrap();
     let (integration, _) = configured(root.path());
     let settings = integration.settings.defaults().unwrap();
@@ -192,34 +190,6 @@ async fn preserves_version_1_settings_and_native_session_migration_envelopes() {
         json!({
             "ownerId": "claude", "schemaVersion": 1,
             "values": {"claudeThinkingMode": "auto"},
-        })
-    );
-    let native = integration
-        .migration
-        .translate_legacy_native_session(AgentTranslateLegacyNativeSessionRequest {
-            chat_id: "synthetic-chat".into(),
-            project_path: "/synthetic/repo".into(),
-            model: "sonnet".into(),
-            agent_session_id: Some("synthetic-session".into()),
-            legacy_native_path: Some("/synthetic/claude-session.jsonl".into()),
-            legacy_values: IndexMap::from([(
-                "modelEndpointId".into(),
-                json!("synthetic-endpoint").into(),
-            )]),
-            signal: CancellationToken::new(),
-        })
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        garcon_js::json::from_slice::<serde_json::Value>(&serde_json::to_vec(&native).unwrap())
-            .unwrap(),
-        json!({
-            "ownerId": "claude", "schemaVersion": 1,
-            "value": {
-                "path": "/synthetic/claude-session.jsonl",
-                "agentSessionId": "synthetic-session", "modelEndpointId": "synthetic-endpoint",
-            }
         })
     );
 }

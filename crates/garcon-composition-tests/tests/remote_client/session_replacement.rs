@@ -516,9 +516,6 @@ impl AgentLifecycle for LifecycleFailure {
     async fn stop(&self) -> ExecutorResult<()> {
         Ok(())
     }
-    async fn migrate_owned_storage(&self) -> ExecutorResult<()> {
-        Ok(())
-    }
 }
 
 remote_fault_test! {

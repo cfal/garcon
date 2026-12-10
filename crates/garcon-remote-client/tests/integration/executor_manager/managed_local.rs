@@ -128,10 +128,7 @@ async fn serve(
     received.arrived.notify_one();
     match method {
         "executor.describe" => Ok(Some(Opaque::from_value(description(instance)))),
-        "lifecycle.migrateOwnedStorage"
-        | "lifecycle.start"
-        | "producers.bind"
-        | "terminals.attach" => Ok(None),
+        "lifecycle.start" | "producers.bind" | "terminals.attach" => Ok(None),
         method if HELD.contains(&method) => {
             if hold {
                 received.release.notified().await;

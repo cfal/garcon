@@ -244,12 +244,9 @@ async fn start_shell_turn(
         }
         Ok(())
     }));
-    for method in [
-        method::LIFECYCLE_MIGRATE_OWNED_STORAGE,
-        method::LIFECYCLE_START,
-    ] {
-        call(rpc, "shell", method, Value::Null).await.unwrap();
-    }
+    call(rpc, "shell", method::LIFECYCLE_START, Value::Null)
+        .await
+        .unwrap();
     let manifest = description
         .integrations
         .iter()

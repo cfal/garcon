@@ -28,7 +28,6 @@ use garcon_agents_common::{
         process_exit_fence::DEFAULT_TIMINGS,
     },
     logging::scoped_agent_logger::create_scoped_agent_logger,
-    migration::version_1_record_migration::Version1RecordMigration,
     native_session::{
         evidence_source::{AgentNativeEvidenceSnapshot, AgentNativeEvidenceSource},
         native_history_import::{create_history_import, create_native_history_import},
@@ -162,19 +161,7 @@ impl AgentIntegrationClass for AmpAgentIntegration {
                 }
                 .boxed_local()
             })),
-            migrate_owned_storage: None,
         });
-        let migration = Version1RecordMigration {
-            settings: settings.clone(),
-            native_sessions: Some(PathNativeSessionCodec::new(ID)),
-            translate_model: Some(Box::new(|model| {
-                match model {
-                    "smart" | "deep" => AMP_MODELS.default,
-                    _ => model,
-                }
-                .to_owned()
-            })),
-        };
         AgentIntegration {
             descriptor: AgentDescriptor {
                 id: ID.to_owned(),
@@ -207,7 +194,6 @@ impl AgentIntegrationClass for AmpAgentIntegration {
             catalog: Rc::new(catalog),
             settings,
             lifecycle: Rc::new(lifecycle),
-            migration: Rc::new(migration),
             readiness: None,
             auth: Some(Rc::new(AmpAuth(config.clone()))),
             commands: None,

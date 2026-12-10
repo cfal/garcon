@@ -282,7 +282,7 @@ load executor config -> construct Local + offline remote objects -> install rout
 independently for each enabled remote:
 wait for inbound connection OR dial immediately
 -> authenticate -> finish replay fence -> describe/validate candidate
--> migrateOwnedStorage/start for that executor's integrations
+-> start that executor's integrations
 -> install candidate and publish ready
 ```
 

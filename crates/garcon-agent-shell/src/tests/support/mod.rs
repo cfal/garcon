@@ -1,6 +1,6 @@
 //! The host of the shell integration tests: private storage below a temporary
-//! root, the process environment, and migration and credential readers that
-//! must stay unused.
+//! root, the process environment, and a credential reader that must stay
+//! unused.
 
 use std::{
     cell::{Cell, RefCell},
@@ -14,12 +14,11 @@ use garcon_interface::{
     errors::AgentIntegrationError,
     host::{
         AgentApiProviderReader, AgentEnvironmentReader, AgentHost, AgentLegacyDirectoryClaim,
-        AgentLogger, AgentMigrationCommit, AgentMigrationStore, AgentResolveCredentialRequest,
-        AgentResolvedCredential, AgentScopedStorage,
+        AgentLogger, AgentResolveCredentialRequest, AgentResolvedCredential, AgentScopedStorage,
     },
     resources::ExecutorResult,
 };
-use garcon_js::{Number, SystemClock, json::Opaque};
+use garcon_js::{SystemClock, json::Opaque};
 use indexmap::IndexMap;
 
 pub struct Host {
@@ -87,21 +86,6 @@ impl AgentScopedStorage for Host {
 }
 
 #[async_trait(?Send)]
-impl AgentMigrationStore for Host {
-    async fn get_version(&self) -> ExecutorResult<Number> {
-        Ok(Number(1.0))
-    }
-
-    async fn read(&self, _: &str) -> ExecutorResult<Option<Opaque>> {
-        Ok(None)
-    }
-
-    async fn commit(&self, _: AgentMigrationCommit) -> ExecutorResult<()> {
-        Ok(())
-    }
-}
-
-#[async_trait(?Send)]
 impl AgentApiProviderReader for Host {
     async fn resolve_credential(
         &self,
@@ -128,7 +112,6 @@ pub fn host(root: &Path) -> (AgentHost, Rc<Host>) {
                 instance_id: "test-instance".into(),
                 integration_id: "shell".into(),
             },
-            migrations: host.clone(),
             logger: host.clone(),
             storage: host.clone(),
             environment: host.clone(),

@@ -87,7 +87,7 @@ The [native executor API](../../crates/garcon-executor/src/worker.rs) returns th
 
 ## Provider Contract And Resources
 
-[integration.rs](../../crates/garcon-interface/src/integration.rs) remains the complete provider contract. [rpc_protocol.rs](../../crates/garcon-link/src/rpc_protocol.rs) maps concrete typed request/result pairs for execution, producers, permissions, catalog, lifecycle, migration, auth, commands, compaction, fork, steering, endpoints, single queries, history readers, native sessions/activity, configuration, and project-path updates. Nullable facets stay nullable; there is no public untyped `invoke()` escape hatch or provider-specific remote implementation.
+[integration.rs](../../crates/garcon-interface/src/integration.rs) remains the complete provider contract. [rpc_protocol.rs](../../crates/garcon-link/src/rpc_protocol.rs) maps concrete typed request/result pairs for execution, producers, permissions, catalog, lifecycle, auth, commands, compaction, fork, steering, endpoints, single queries, history readers, native sessions/activity, configuration, and project-path updates. Nullable facets stay nullable; there is no public untyped `invoke()` escape hatch or provider-specific remote implementation.
 
 Static manifests contain descriptors, attachment metadata, settings descriptors/defaults, scope, and capability flags. Pure settings helpers remain local; operations needing provider state cross the boundary. JSON messages are decoded with the shared message parser so normalized message classes do not lose their behavior at serialization.
 
@@ -213,7 +213,7 @@ retire old transport and RPC
 
 Runs must fail before leases close: closing a producer removes its active run and would otherwise suppress the failure event and ownership release. The existing committed terminal path releases coordinator ownership; no new busy predicate or goal-specific owner is added. The current [availability wiring](../../crates/garcon-execution/src/executor_availability_wiring.rs) calls [`execution_session_lost`](../../crates/garcon-execution/src/runtime_router/session_lifecycle.rs#L284) when the affected executor loses continuity.
 
-Replacement requires the same executor ID, integration inventory/static manifests, and configured project base. The previously successful `migrateOwnedStorage()` and `start()` lifecycle calls run against the candidate before promotion. These are lifecycle setup, never execution resume or redelivery. Capability/root changes require controller restart; hot plugin inventory and rolling-version negotiation are out of scope.
+Replacement requires the same executor ID, integration inventory/static manifests, and configured project base. A previously successful `start()` lifecycle call runs against the candidate before promotion. It is lifecycle setup, never execution resume or redelivery. Capability/root changes require controller restart; hot plugin inventory and rolling-version negotiation are out of scope.
 
 | Observation | Controller action |
 | --- | --- |

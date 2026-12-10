@@ -435,7 +435,6 @@ async fn reverse_credential_policy(controller_dials: bool) {
     };
     let wire = Wire::new(&link);
     let mut descriptions = wire.hold("result", "executor.describe");
-    let mut synthetic_migration = wire.hold("error", method::LIFECYCLE_MIGRATE_OWNED_STORAGE);
     let mut synthetic_start = wire.hold("error", method::LIFECYCLE_START);
     let mut credential_requests = wire.hold("request", method::CREDENTIALS_RESOLVE);
     let mut reader = None;
@@ -477,11 +476,13 @@ async fn reverse_credential_policy(controller_dials: bool) {
             .push(json!(OTHER));
     });
     // The advertised integration needs no storage or startup beyond this credential probe.
-    for response in [&mut synthetic_migration, &mut synthetic_start] {
-        response.recv().await.unwrap().release_edited(|body| {
+    synthetic_start
+        .recv()
+        .await
+        .unwrap()
+        .release_edited(|body| {
             *body = json!({"type":"result", "id":body["id"], "value":null});
         });
-    }
     let request = async |verb: &str, path: &str, body: Value, status: StatusCode| {
         use http_body_util::BodyExt;
         let stream = TcpStream::connect(address).await.unwrap();

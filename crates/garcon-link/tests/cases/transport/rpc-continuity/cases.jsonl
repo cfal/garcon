@@ -16,10 +16,6 @@
 {"id":"rpcContinuity#15","fn":"rpcContinuity","args":["settings.migrate"],"result":"journaled","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:16"}
 {"id":"rpcContinuity#16","fn":"rpcContinuity","args":["lifecycle.start"],"result":"session","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:17"}
 {"id":"rpcContinuity#17","fn":"rpcContinuity","args":["lifecycle.stop"],"result":"session","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:18"}
-{"id":"rpcContinuity#18","fn":"rpcContinuity","args":["lifecycle.migrateOwnedStorage"],"result":"session","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:19"}
-{"id":"rpcContinuity#19","fn":"rpcContinuity","args":["migration.translateLegacyModel"],"result":"journaled","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:20"}
-{"id":"rpcContinuity#20","fn":"rpcContinuity","args":["migration.translateLegacyNativeSession"],"result":"journaled","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:21"}
-{"id":"rpcContinuity#21","fn":"rpcContinuity","args":["migration.translateLegacySettings"],"result":"journaled","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:22"}
 {"id":"rpcContinuity#22","fn":"rpcContinuity","args":["auth.status"],"result":"journaled","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:23"}
 {"id":"rpcContinuity#23","fn":"rpcContinuity","args":["readiness.status"],"result":"journaled","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:24"}
 {"id":"rpcContinuity#24","fn":"rpcContinuity","args":["auth.launchLogin"],"result":"journaled","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:25"}
