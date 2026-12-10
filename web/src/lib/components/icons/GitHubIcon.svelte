@@ -1,6 +1,8 @@
 <script lang="ts">
 	let { size = 24 }: { size?: number } = $props();
 
+	// Source: https://github.com/lucide-icons/lucide/blob/f12b0de177fbc2a6795e99be065887e72b237123/icons/github.svg
+	// License: web/static/licenses/LucideGithub.txt
 </script>
 
 <svg
