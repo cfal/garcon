@@ -13,18 +13,38 @@ fn candidate_writer() -> &'static str {
 #[test]
 fn syncs_the_temp_file_before_the_atomic_rename() {
     let writer = candidate_writer();
-    assert!(writer.find("file.sync_all().await").unwrap() < writer.find("fs::rename(").unwrap());
+    assert!(writer.find("sync.file(file).await").unwrap() < writer.find("fs::rename(").unwrap());
 }
 
 #[test]
 fn syncs_the_parent_directory_after_the_atomic_rename() {
     let writer = candidate_writer();
     assert!(
-        writer.find("fs::rename(").unwrap() < writer.find("sync_directory(dir).await").unwrap()
+        writer.find("fs::rename(").unwrap() < writer.find("sync.directory(dir).await").unwrap()
     );
     let sync = SOURCE.split_once("pub async fn sync_directory(").unwrap().1;
     let sync = sync.split_once("#[cfg(test)]").unwrap().0;
-    assert!(sync.contains("directory.sync_all().await"));
+    assert!(sync.contains("self.file(directory).await"));
+}
+
+#[cfg(all(target_os = "macos", feature = "test-support"))]
+#[tokio::test]
+async fn plain_fsync_reports_a_failed_directory_sync_after_rename() {
+    use super::*;
+
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().canonicalize().unwrap();
+    let path = dir.join("state.json");
+    let _failure = testing::fail_directory_sync(&dir);
+
+    let result = JsonFileStore::default()
+        .with_plain_fsync()
+        .write_file_atomic(path.to_str().unwrap(), b"{}", None)
+        .await;
+
+    assert!(matches!(result, Err(WriteFileError::Atomic(error)) if error.renamed));
+    assert_eq!(fs::read(path).await.unwrap(), b"{}");
+    assert_eq!(std::fs::read_dir(dir).unwrap().count(), 1);
 }
 
 #[cfg(target_os = "linux")]

@@ -101,7 +101,12 @@ impl SettingsStore {
         workspace_dir: &str,
         options: SettingsStoreOptions,
     ) -> Result<Rc<Self>, BoxError> {
-        Self::open_with_writer(workspace_dir, options, Rc::new(JsonFileStore::default())).await
+        Self::open_with_writer(
+            workspace_dir,
+            options,
+            Rc::new(JsonFileStore::default().with_plain_fsync()),
+        )
+        .await
     }
 
     async fn open_with_writer(
