@@ -12,7 +12,7 @@ use garcon_interface::{
     },
     resources::ExecutorResult,
 };
-use garcon_ledger::contracts::{LedgerNoticeDetail, LedgerRowData, RunOutcome};
+use garcon_ledger::contracts::{LedgerNoticeDetail, LedgerRowData, RunOrigin, RunOutcome};
 use garcon_ledger::{storage_gate::Recorder, store::LedgerAdmissionError};
 use serde_json::json;
 
@@ -262,6 +262,41 @@ async fn tlv5_l07_02_a_core_sink_closed_during_disconnect_cannot_publish_to_its_
             "Synthetic committed by the original source",
             "Synthetic committed by the replacement source",
         ]);
+        turns.drain_commits().await;
+    }).await;
+}
+}
+
+remote_fault_test! {
+async fn an_interrupted_runs_late_row_commits_after_the_core_terminal_and_a_later_row() {
+    in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
+        let turns = Turns::new(fixture).await;
+        turns.start(start_options()).await.unwrap();
+        let run = turns.run_id();
+        let mut held = fixture.from_worker.hold("producer", "rows");
+        output(&native, 0, "Synthetic output in flight at the interrupt");
+        let late = held.recv().await.unwrap();
+        drop(held);
+        turns.interrupt();
+        let sentinel = turns.append_notice("Synthetic row after the interrupt").await;
+        late.release();
+        fixture.round_trip().await;
+        native.end(0, run);
+        fixture.round_trip().await;
+
+        let rows = turns.ledger_rows().await;
+        assert!(rows.iter().map(|row| row.ordinal).eq(1..=rows.len() as u64));
+        let [terminal, notice, output] = &rows[rows.len() - 3..] else {
+            unreachable!("the ledger holds at least the three rows under test")
+        };
+        assert!(matches!(
+            terminal.data,
+            LedgerRowData::RunEnded { outcome: RunOutcome::Interrupted, origin: RunOrigin::Core, .. }
+        ));
+        assert_eq!(notice.ordinal, sentinel.ordinal);
+        assert_eq!(output.ordinal, sentinel.ordinal + 1);
+        assert_eq!(text(&output.data), Some("Synthetic output in flight at the interrupt"));
+        assert_eq!(turns.ends().await.len(), 1, "the provider's own terminal is stale");
         turns.drain_commits().await;
     }).await;
 }

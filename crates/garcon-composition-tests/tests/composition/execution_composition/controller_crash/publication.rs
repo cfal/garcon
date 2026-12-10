@@ -1,5 +1,9 @@
 use futures::FutureExt;
-use garcon_ledger::{contracts::LedgerRowData, presentation::ledger_rows_to_transcript_messages};
+use garcon_contract::chat_types::ChatMessage;
+use garcon_ledger::{
+    contracts::{LedgerRow, LedgerRowData, RunOutcome},
+    presentation::ledger_rows_to_transcript_messages,
+};
 use tokio::io::AsyncReadExt;
 
 use super::{browser::Browser, model::Model, *};
@@ -7,6 +11,7 @@ use super::{browser::Browser, model::Model, *};
 const FIRST: &str = "publication-row-n";
 const SECOND: &str = "publication-row-contender";
 const SENTINEL: &str = "publication-sentinel";
+const COMPLETION: &str = "Synthetic completion offered while row N is held";
 const STOP: &str = "/api/v1/chats/stop";
 
 #[tokio::test]
@@ -68,11 +73,10 @@ async fn check_publication(phase: &'static str, committed: bool) {
     assert_eq!(accepted["clientRequestId"], "publication-run");
     assert!(held.request.to_string().contains("Synthetic active input"));
 
-    let row = |id: &str| {
-        json!({"chatId": CHAT, "transcriptViewId": view_id,
-            "clientRequestId": id, "clientMessageId": id, "content": id,
-            "presentation": {"style": "notice"}, "format": "plain", "disclosure": "expanded"})
-    };
+    let row = |id: &str| row_input(view_id, id);
+    // The gate holds the next commit to the ledger, so it is armed only once the
+    // run's session row, which arrives independently of the model request, is in.
+    session_committed(&read).await;
     let listener = UnixListener::bind(&gate.socket).unwrap();
     let first = offer_post(&controller, ROWS, &row(FIRST)).await;
     let (blocked, _) = timeout(Duration::from_secs(10), listener.accept())
@@ -91,7 +95,7 @@ async fn check_publication(phase: &'static str, committed: bool) {
     // The synchronous gate blocks today's serving thread. These are transport
     // offers, not admissions; contenders can run only after release today.
     let second = offer_post(&controller, ROWS, &row(SECOND)).await;
-    held.finish("Synthetic completion offered while row N is held");
+    held.finish(COMPLETION);
     let stop = offer_post(
         &controller,
         STOP,
@@ -146,7 +150,18 @@ async fn check_publication(phase: &'static str, committed: bool) {
     }
     let sentinel = controller.json("POST", ROWS, Some(row(SENTINEL))).await;
     let sentinel_ordinal = sentinel["ordinal"].as_u64().unwrap();
+    for (browser, events) in browsers.iter_mut().zip(&mut streams) {
+        capture_until(browser, events, |event| {
+            is_chat(event, "chat-messages")
+                && event["messages"].as_array().unwrap().iter().any(|row| {
+                    row["ordinal"] == sentinel_ordinal && row["message"]["content"] == SENTINEL
+                })
+        })
+        .await;
+    }
+    // A row commits before it is published, so this read covers every captured event.
     let rows = read();
+    let last = rows.last().map_or(0, |row| row.ordinal);
     let contender = ledger
         .find_submission_row(CHAT, &view, SECOND)
         .unwrap()
@@ -164,9 +179,15 @@ async fn check_publication(phase: &'static str, committed: bool) {
             "missing SQLite row {id}"
         );
     }
+    let kinds = |rows: &[LedgerRow]| {
+        rows.iter()
+            .map(|row| (row.ordinal, row.data.kind()))
+            .collect::<Vec<_>>()
+    };
     assert!(
-        rows.iter().map(|row| row.ordinal).eq(1..=sentinel_ordinal),
-        "sparse SQLite ledger through sentinel {sentinel_ordinal}"
+        last >= sentinel_ordinal && rows.iter().map(|row| row.ordinal).eq(1..=last),
+        "sparse SQLite ledger through sentinel {sentinel_ordinal}: {:?}",
+        kinds(&rows)
     );
     let terminals = rows
         .iter()
@@ -178,14 +199,23 @@ async fn check_publication(phase: &'static str, committed: bool) {
     assert_eq!(terminals.len(), 1);
     let (terminal, outcome) = terminals[0];
     assert!(terminal > ordinal);
-    for (index, (browser, events)) in browsers.iter_mut().zip(&mut streams).enumerate() {
-        capture_until(browser, events, |event| {
-            is_chat(event, "chat-messages")
-                && event["messages"].as_array().unwrap().iter().any(|row| {
-                    row["ordinal"] == sentinel_ordinal && row["message"]["content"] == SENTINEL
-                })
-        })
-        .await;
+    // A Stop ends the run at once, so the completion it raced can still commit,
+    // in observed order, after the sentinel. A finished run's output cannot.
+    let trailing = &rows[sentinel_ordinal as usize..];
+    let late_completion = |row: &LedgerRow| {
+        matches!(&row.data, LedgerRowData::ProviderRow {
+            message: ChatMessage::Assistant(message),
+        } if message.content == COMPLETION)
+    };
+    assert!(
+        match outcome {
+            RunOutcome::Interrupted => trailing.len() <= 1 && trailing.iter().all(late_completion),
+            _ => trailing.is_empty(),
+        },
+        "{outcome:?} run left rows after sentinel {sentinel_ordinal}: {:?}",
+        kinds(&rows)
+    );
+    for (index, events) in streams.iter().enumerate() {
         let label = format!("{phase}, browser {}", index + 1);
         let mut frontier = baseline;
         let mut finished = 0;
@@ -281,15 +311,107 @@ async fn check_publication(phase: &'static str, committed: bool) {
                 _ => {}
             }
         }
-        assert_eq!(
-            frontier, sentinel_ordinal,
-            "{label}: missing published suffix"
+        assert!(
+            frontier >= sentinel_ordinal,
+            "{label}: missing published suffix through {sentinel_ordinal}"
         );
         assert_eq!(finished, 1, "{label}: terminal multiplicity");
         assert_eq!(stopped, 1, "{label}: Stop notice multiplicity");
         assert!(idle, "{label}: missing terminal idle projection");
     }
     controller.kill().await;
+}
+
+/// Reproduces the interleaving behind the flaky publication checks: the run's
+/// session row commits after the model has its request, so a gate armed at that
+/// point holds the session row and row N takes the ordinal after it.
+#[tokio::test]
+async fn a_session_row_can_commit_after_the_model_request_and_ahead_of_row_n() {
+    timeout(
+        LIMIT,
+        tokio::task::LocalSet::new().run_until(async {
+            let workspace = Workspace::new().await;
+            let mut model = Model::start().await;
+            model.configure(&workspace, CHAT, "local").await;
+            let gate = CrashGate::new(
+                &workspace,
+                &format!("workspace/transcript-ledgers/{CHAT}/ledger.sqlite"),
+                "before-commit",
+            );
+            let mut controller = workspace.start(Some(&gate)).await;
+            let target = controller.get(&format!("{ROWS}?chatId={CHAT}")).await;
+            let view_id = &target["transcriptViewId"];
+            let ledger = workspace.ledger_store();
+            let _pin = ledger.pin_chat_for_test(CHAT).await.unwrap();
+            let view = ledger.current_view(CHAT).unwrap().unwrap().view_id;
+            let read = || ledger.rows_after(CHAT, &view, 0, None).unwrap();
+            let kinds = || read().iter().map(|row| row.data.kind()).collect::<Vec<_>>();
+
+            // Holding the input commit blocks the controller, so the gate can be
+            // armed again before the session row can reach the ledger.
+            let input_gate = UnixListener::bind(&gate.socket).unwrap();
+            let run = run_input(view_id, "late-session-run", "Synthetic late session input");
+            let accepted = offer_post(&controller, RUN, &run).await;
+            let (held_input, _) = timeout(Duration::from_secs(10), input_gate.accept())
+                .await
+                .expect("the run input never reached the gate")
+                .unwrap();
+            fs::remove_file(&gate.socket).await.unwrap();
+            let session_gate = UnixListener::bind(&gate.socket).unwrap();
+            drop(input_gate);
+            drop(held_input);
+            let (held_session, request) = tokio::join!(
+                timeout(Duration::from_secs(10), session_gate.accept()),
+                model.next()
+            );
+            let (held_session, _) = held_session
+                .expect("the session row never reached the gate")
+                .unwrap();
+            assert!(
+                request
+                    .request
+                    .to_string()
+                    .contains("Synthetic late session input")
+            );
+            assert_eq!(kinds(), ["user-input"]);
+
+            // What the publication checks assumed about the held commit.
+            let assumed = read().last().map_or(0, |row| row.ordinal) + 1;
+            let first = offer_post(&controller, ROWS, &row_input(view_id, FIRST)).await;
+            fs::remove_file(&gate.socket).await.unwrap();
+            drop(session_gate);
+            drop(held_session);
+            let first = post_reply(first).await;
+            assert_eq!(assumed, 2);
+            assert_eq!(first["ordinal"], 3, "row N follows the late session row");
+            assert_eq!(post_reply(accepted).await["status"], "accepted");
+            session_committed(&read).await;
+            assert_eq!(kinds()[..3], ["user-input", "session", "notice"]);
+            request.finish("Synthetic completion after the late session row");
+            controller.kill().await;
+        }),
+    )
+    .await
+    .expect("late session row interleaving");
+}
+
+fn row_input(view_id: &Value, id: &str) -> Value {
+    json!({"chatId": CHAT, "transcriptViewId": view_id,
+        "clientRequestId": id, "clientMessageId": id, "content": id,
+        "presentation": {"style": "notice"}, "format": "plain", "disclosure": "expanded"})
+}
+
+async fn session_committed(read: &impl Fn() -> Vec<LedgerRow>) {
+    timeout(Duration::from_secs(10), async {
+        while !read()
+            .iter()
+            .any(|row| matches!(row.data, LedgerRowData::Session { .. }))
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the run's session row never committed");
 }
 
 fn is_chat(event: &Value, kind: &str) -> bool {
