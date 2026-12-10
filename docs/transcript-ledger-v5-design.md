@@ -1231,13 +1231,21 @@ CREATE TRIGGER transcript_view_storage_cleanup AFTER DELETE ON transcript_views 
   for one). A damaged block, a size or range mismatch, and any gap or overlap
   between blocks, between blocks and the tail, or inside the tail fail as an
   undecodable row and fence reads, in either scan direction, including a
-  bounded scan whose range ends before rows that exist above it. The head is
-  computed only after checking that the first tail row continues the last
-  sealed block, at cold open and wherever the tail figures are recomputed, so
-  a tail row inside the sealed range fails the open instead of becoming the
-  append head. Block reads select extent metadata first and fetch a block's
+  bounded scan whose range ends before rows that exist above it. A cold open,
+  and the end of every staging pass before its view can be promoted, validate
+  the layout once off the loop: one ordered pass over the view's block extents
+  (metadata only, so its cost grows with the number of blocks, never with
+  payloads) rejects any gap or overlap, the final block's frame must hold
+  exactly the rows its extent claims, and the first tail row must continue
+  the last sealed block. A layout that fails is refused before any page or
+  point read and before the append head is seeded, so a sealed ordinal is
+  never reissued. Warm reads and appends keep the cheap head check and never
+  decompress for it. Block reads select extent metadata first and fetch a block's
   payload only when the request needs its rows; a skipped single-row block's
-  kind is read through an incremental blob read of at most one zstd block.
+  kind is read through an incremental blob read capped at one zstd block of
+  compressed input (128 KiB plus the frame and block headers) with the
+  writer's 2 MiB window limit, and fails closed when the kind is not within
+  that budget.
 - The lookup tables are written in the transaction that appends the row:
   every client message ID (submission idempotency, with the same
   `SQLITE_CONSTRAINT_UNIQUE` on a duplicate), every `session` row, every
