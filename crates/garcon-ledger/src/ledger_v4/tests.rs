@@ -1239,8 +1239,14 @@ fn a_tail_row_inside_the_sealed_range_never_becomes_the_head() {
     assert!(next_ordinal(v4(&db), VIEW).is_err());
 }
 
+#[cfg(target_os = "linux")]
 fn incompressible(length: usize) -> String {
-    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    incompressible_from(0x2545_f491_4f6c_dd1d, length)
+}
+
+#[cfg(target_os = "linux")]
+fn incompressible_from(seed: u64, length: usize) -> String {
+    let mut state = seed | 1;
     (0..length)
         .map(|_| {
             state ^= state << 13;
@@ -1254,6 +1260,7 @@ fn incompressible(length: usize) -> String {
         .collect()
 }
 
+#[cfg(target_os = "linux")]
 fn thread_read_bytes() -> u64 {
     std::fs::read_to_string("/proc/thread-self/io")
         .unwrap()
@@ -1329,4 +1336,80 @@ fn reads_that_skip_a_large_sealed_row_never_load_its_block() {
         );
     });
     assert!(lookup < 512 * 1024, "{lookup} bytes read for a tail lookup");
+}
+
+#[test]
+fn the_validated_head_checks_block_coverage_and_the_final_frame() {
+    let db = v4_ledger();
+    append(&db, &notices(64), 1);
+    assert_eq!(seal(&db), 64);
+    let rows = ViewRows::open(&db, VIEW).unwrap().unwrap();
+    assert_eq!(rows.validated_last_ordinal().unwrap(), 64);
+    db.execute("UPDATE transcript_blocks SET end_ordinal = 63", [])
+        .unwrap();
+    assert_eq!(rows.last_ordinal().unwrap(), 63);
+    let error = rows.validated_last_ordinal().unwrap_err();
+    assert!(undecodable(error.as_ref()), "{error}");
+    assert!(validated_next_ordinal(&db, VIEW).is_err());
+
+    let db = v4_ledger();
+    append(&db, &notices(132), 1);
+    seal(&db);
+    db.execute(
+        "INSERT INTO transcript_blocks(id, end_ordinal, raw_bytes, max_row_bytes, payload_zstd)
+         SELECT id - 5, end_ordinal - 5, raw_bytes, max_row_bytes, payload_zstd
+         FROM transcript_blocks WHERE id & 4294967295 = 65",
+        [],
+    )
+    .unwrap();
+    let rows = ViewRows::open(&db, VIEW).unwrap().unwrap();
+    assert_eq!(rows.last_ordinal().unwrap(), 132);
+    let error = rows.validated_last_ordinal().unwrap_err();
+    assert!(undecodable(error.as_ref()), "{error}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "measures the cold-open layout validation of a long chat on an otherwise idle host"]
+fn measure_layout_validation_for_a_long_chat() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ledger-v4.sqlite");
+    let rows = 200_000;
+    {
+        let db = Connection::open(&path).unwrap();
+        schema::prepare_new_file(&db).unwrap();
+        schema::create_schema(&db).unwrap();
+        db.execute(
+            "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+             VALUES (?, 'current', ?, 1)",
+            params![VIEW, AT],
+        )
+        .unwrap();
+        for start in (0..rows).step_by(10_000) {
+            let drafts: Vec<_> = (start..start + 10_000)
+                .map(|index| notice(json!({"text": incompressible_from(index as u64 + 1, 1_200)})))
+                .collect();
+            append(&db, &drafts, start as u64 + 1);
+            seal(&db);
+        }
+    }
+    let db = Connection::open(&path).unwrap();
+    let blocks = block_count(&db);
+    let file_bytes = std::fs::metadata(&path).unwrap().len();
+    let before = thread_read_bytes();
+    let started = std::time::Instant::now();
+    let last = ViewRows::open(&db, VIEW)
+        .unwrap()
+        .unwrap()
+        .validated_last_ordinal()
+        .unwrap();
+    let elapsed = started.elapsed();
+    let read = thread_read_bytes() - before;
+    assert_eq!(last, rows as u64);
+    println!(
+        "layout validation: {rows} rows in {blocks} blocks, file {:.2} MiB; cold pass {:.2} ms, {:.2} MiB read",
+        file_bytes as f64 / 1_048_576.0,
+        elapsed.as_secs_f64() * 1000.0,
+        read as f64 / 1_048_576.0
+    );
 }

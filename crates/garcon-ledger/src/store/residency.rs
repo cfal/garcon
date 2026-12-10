@@ -499,7 +499,7 @@ impl TranscriptLedgerStore {
         let Some(pin) = self.probe_existing_pinned(key).await? else {
             return Ok(None);
         };
-        if self.ledger_format_for_pin(key, &pin)? == LedgerFormat::V4 {
+        if self.installed_format(key) != Some(LedgerFormat::Legacy) {
             return Ok(Some(pin));
         }
         drop(pin);
@@ -507,13 +507,20 @@ impl TranscriptLedgerStore {
         let Some(pin) = self.probe_existing_pinned(key).await? else {
             return Ok(None);
         };
-        if self.ledger_format_for_pin(key, &pin)? == LedgerFormat::V4 {
+        if self.installed_format(key) != Some(LedgerFormat::Legacy) {
             return Ok(Some(pin));
         }
         Err(LedgerError::LegacyLedgerReadOnly {
             chat_id: key.chat_id().into(),
         }
         .into())
+    }
+
+    fn installed_format(&self, key: &LedgerKey) -> Option<LedgerFormat> {
+        let state = self.state.borrow();
+        let cache = &state.connections;
+        cache.residency.slot(key).ok()?;
+        cache.entries.get(key.chat_id()).map(|entry| entry.format)
     }
 
     async fn acquire_pinned(

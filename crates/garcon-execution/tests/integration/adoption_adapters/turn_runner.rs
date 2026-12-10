@@ -2312,7 +2312,13 @@ async fn fails_the_begun_run_with_the_carryover_domain_code_before_provider_star
 
 #[tokio::test]
 async fn fails_closed_when_the_transcript_view_changes_during_carryover_planning() {
-    let result = LocalSet::new().run_until(trace("seed-stale-view")).await;
+    let result = LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(std::time::Duration::from_secs(60), trace("seed-stale-view"))
+                .await
+                .expect("a view replaced during carryover planning did not settle")
+        })
+        .await;
     assert!(result["error"]["message"].as_str().is_some(), "{result}");
     assert_eq!(
         operations(&result),

@@ -264,8 +264,9 @@ fn open_connection_timed(
         format: file.format,
     };
     let ordinal = match &current {
-        Some(view) => timings.measure("nextOrdinal", || {
-            next_ordinal(database, view.view_id.as_str())
+        Some(view) => timings.measure("nextOrdinal", || match file.format {
+            LedgerFormat::V4 => ledger_v4::validated_next_ordinal(&db, view.view_id.as_str()),
+            LedgerFormat::Legacy => next_ordinal(database, view.view_id.as_str()),
         })?,
         None => 1,
     };

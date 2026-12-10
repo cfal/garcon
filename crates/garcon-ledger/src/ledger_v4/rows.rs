@@ -76,6 +76,39 @@ impl<'a> ViewRows<'a> {
         Ok(self.tail_edge(TAIL_LAST_SQL)?.map_or(sealed, ordinal_of_id))
     }
 
+    pub(crate) fn validated_last_ordinal(&self) -> LedgerResult<u64> {
+        let mut sealed = 0;
+        let mut last_block = None;
+        {
+            let mut statement = self
+                .db
+                .prepare_cached(BLOCK_ASCENDING_SQL)
+                .map_err(as_error)?;
+            let mut blocks = statement
+                .query(params![self.seq.first_id(), self.seq.last_id()])
+                .map_err(as_error)?;
+            while let Some(block) = blocks.next().map_err(as_error)? {
+                let block = block_meta(block)?;
+                block.extent.row_count().map_err(undecodable)?;
+                if block.extent.start_ordinal != sealed + 1 {
+                    return Err(corrupt_storage(NONCONTIGUOUS_ROWS));
+                }
+                sealed = block.extent.end_ordinal;
+                last_block = Some(block);
+            }
+        }
+        if let Some(block) = last_block {
+            self.open_block_kind(block)?;
+        }
+        let Some(first) = self.tail_edge(TAIL_FIRST_SQL)? else {
+            return Ok(sealed);
+        };
+        if ordinal_of_id(first) != sealed + 1 {
+            return Err(corrupt_storage(NONCONTIGUOUS_ROWS));
+        }
+        Ok(self.tail_edge(TAIL_LAST_SQL)?.map_or(sealed, ordinal_of_id))
+    }
+
     fn tail_edge(&self, sql: &str) -> LedgerResult<Option<i64>> {
         self.db
             .prepare_cached(sql)

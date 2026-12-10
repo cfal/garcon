@@ -97,6 +97,15 @@ pub(crate) fn require_view_seq(db: &Connection, view_id: &str) -> LedgerResult<V
         .ok_or_else(|| LedgerError::Schema("Transcript view is missing".into()).into())
 }
 
+pub(crate) fn validated_next_ordinal(db: &Connection, view_id: &str) -> LedgerResult<u64> {
+    run_query(|| -> LedgerResult<u64> {
+        match ViewRows::open(db, view_id)? {
+            Some(rows) => Ok(rows.validated_last_ordinal()? + 1),
+            None => Ok(1),
+        }
+    })
+}
+
 pub(crate) fn maintenance_snapshot(
     db: &Connection,
     current: Option<&TranscriptViewId>,

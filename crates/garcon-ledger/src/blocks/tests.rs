@@ -480,3 +480,40 @@ fn a_row_kind_longer_than_any_kind_is_refused_before_allocating_it() {
         "notice"
     );
 }
+
+#[test]
+fn a_kind_peek_reads_no_more_than_one_zstd_block_of_input() {
+    let raw = layout(
+        BLOCK_LAYOUT_VERSION,
+        1,
+        &[
+            &text_field(b"notice"),
+            &text_field(b"2026-01-01T00:00:00.000Z"),
+            &[ABSENT],
+            &text_field(b"{}"),
+        ],
+    );
+    let frame = |empty_blocks: usize| {
+        let mut frame = 0xFD2F_B528_u32.to_le_bytes().to_vec();
+        frame.push(0xC0);
+        frame.push(10 << 3);
+        frame.extend_from_slice(&(raw.len() as u64).to_le_bytes());
+        for _ in 0..empty_blocks {
+            frame.extend_from_slice(&[0, 0, 0]);
+        }
+        let last_block = ((raw.len() as u32) << 3) | 1;
+        frame.extend_from_slice(&last_block.to_le_bytes()[..3]);
+        frame.extend_from_slice(&raw);
+        frame
+    };
+    let extent = BlockExtent {
+        start_ordinal: 1,
+        end_ordinal: 1,
+        raw_bytes: raw.len() as u64,
+    };
+    assert_eq!(open_block_kind(extent, &frame(1)).unwrap(), "notice");
+    let padded = frame(60_000);
+    assert!(padded.len() > 128 * 1024);
+    assert!(open_block(extent, &padded).is_ok());
+    assert!(open_block_kind(extent, &padded).is_err());
+}

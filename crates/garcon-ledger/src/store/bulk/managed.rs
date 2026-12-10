@@ -10,7 +10,7 @@ use crate::{
     connection_entry::LedgerDatabase,
     connection_setup::{rehydrate_checked_out_connection, restore_checked_out_writer},
     failure_fences::{ReadFence, StagedWriteError, staged_write_error},
-    fault_points,
+    ledger_v4::validated_next_ordinal,
     sqlite_operations::{run_transaction, with_warm_writer_io},
     staging_views::{Batch, delete_staging_batch, warn_staging_cleanup_deferred},
 };
@@ -172,9 +172,14 @@ impl Stage {
         while cursor < rows.len() {
             check_work(signal, check)?;
             let batch = Batch::encode(&self.view.view_id, rows, &mut cursor, &mut client_ids)?;
+            let last = cursor >= rows.len();
             resend = self
-                .run_batch(signal, check, move |entry, view| {
-                    batch.insert(&entry.db, view, resend)
+                .run_batch(signal, check, move |database, view| {
+                    let inserted = batch.insert(database, view, resend)?;
+                    if last {
+                        validated_next_ordinal(database.db, view.as_str())?;
+                    }
+                    Ok(inserted)
                 })
                 .await?
                 .ok_or_else(|| self.abandoned())?;

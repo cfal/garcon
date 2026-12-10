@@ -13,6 +13,11 @@ const LENGTH_BYTES: usize = 4;
 const SQLITE_MAX_VALUE_BYTES: u64 = 1_000_000_000;
 const BLOCK_MAX_KIND_BYTES: usize = 1024;
 const FRAME_HEADER_MAX_BYTES: usize = 18;
+const ZSTD_BLOCK_HEADER_BYTES: u64 = 3;
+const ZSTD_BLOCK_MAX_BYTES: u64 = 128 * 1024;
+const PEEK_INPUT_BUDGET: u64 =
+    FRAME_HEADER_MAX_BYTES as u64 + ZSTD_BLOCK_HEADER_BYTES + ZSTD_BLOCK_MAX_BYTES;
+const BLOCK_WINDOW_LOG_MAX: u32 = 21;
 
 thread_local! {
     static DECOMPRESSOR: RefCell<Option<Decompressor<'static>>> = const { RefCell::new(None) };
@@ -287,13 +292,17 @@ pub fn open_block_kind(extent: BlockExtent, payload_zstd: &[u8]) -> Result<Strin
 
 pub fn open_block_kind_from(
     extent: BlockExtent,
-    mut payload_zstd: impl io::Read,
+    payload_zstd: impl io::Read,
 ) -> Result<String, BlockError> {
+    let mut payload_zstd = io::Read::take(payload_zstd, PEEK_INPUT_BUDGET);
     let mut frame_header = [0_u8; FRAME_HEADER_MAX_BYTES];
     let filled = read_available(&mut payload_zstd, &mut frame_header)?;
     let frame_header = frame_header.get(..filled).ok_or(BlockError::Truncated)?;
     let (expected_rows, capacity) = checked_frame(extent, frame_header)?;
     let mut decoder = zstd::stream::read::Decoder::new(io::Read::chain(frame_header, payload_zstd))
+        .map_err(BlockError::Decompression)?;
+    decoder
+        .window_log_max(BLOCK_WINDOW_LOG_MAX)
         .map_err(BlockError::Decompression)?;
     let mut header = [0_u8; LAYOUT_HEADER_BYTES + LENGTH_BYTES];
     read_prefix(&mut decoder, &mut header)?;

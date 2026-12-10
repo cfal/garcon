@@ -965,3 +965,93 @@ async fn a_cold_open_refuses_a_tail_row_inside_the_sealed_range() {
         })
         .await;
 }
+
+async fn sealed_then_corrupted(root: &Path, rows_count: usize, corruption: &str) {
+    {
+        let store = managed(root);
+        let key = store.register_chat_key(CHAT).unwrap();
+        seed_chat(&store, CHAT, &rows(97, rows_count)).await;
+        assert!(store.maintain_if_idle(&key).await.unwrap());
+        store.close_for_test().await.unwrap();
+    }
+    Connection::open(ledger_path(root, CHAT))
+        .unwrap()
+        .execute(corruption, [])
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_cold_open_refuses_a_final_block_whose_frame_holds_more_rows_than_its_extent() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            sealed_then_corrupted(
+                root.path(),
+                64,
+                "UPDATE transcript_blocks SET end_ordinal = 63",
+            )
+            .await;
+            assert_eq!(layout(root.path()), (0, 1));
+            let store = managed(root.path());
+            let key = store.register_chat_key(CHAT).unwrap();
+            assert!(store.probe_existing_pinned(&key).await.is_err());
+            assert!(store.ensure_open_pinned(&key).await.is_err());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_cold_open_refuses_overlapping_blocks_before_any_page_or_lookup() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            sealed_then_corrupted(
+                root.path(),
+                132,
+                "INSERT INTO transcript_blocks(id, end_ordinal, raw_bytes, max_row_bytes, payload_zstd)
+                 SELECT id - 5, end_ordinal - 5, raw_bytes, max_row_bytes, payload_zstd
+                 FROM transcript_blocks WHERE id & 4294967295 = 65",
+            )
+            .await;
+            let store = managed(root.path());
+            let key = store.register_chat_key(CHAT).unwrap();
+            assert!(store.probe_existing_pinned(&key).await.is_err());
+            assert!(
+                store
+                    .with_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+                    .await
+                    .is_err()
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn replacing_a_view_with_no_rows_while_a_pin_is_held_settles() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = managed(root.path());
+            let key = store.register_chat_key(CHAT).unwrap();
+            seed_chat(&store, CHAT, &rows(99, 3)).await;
+            let pin = store.pin_installed(&key).unwrap();
+            let replaced = tokio::time::timeout(
+                Duration::from_secs(10),
+                store.replace_view_for_test(
+                    CHAT,
+                    StageViewInput {
+                        view_id: transcript_view_id("view-2").unwrap(),
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                ),
+            )
+            .await
+            .expect("an empty replacement waited for the held pin")
+            .unwrap();
+            assert_eq!(replaced.view_id.as_str(), "view-2");
+            drop(pin);
+            store.close_for_test().await.unwrap();
+        })
+        .await;
+}
