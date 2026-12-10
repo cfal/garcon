@@ -3220,10 +3220,14 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Project path not found: {{projectDir}}/C:\\",
-            "errorCode": "SNIPPET_PROJECT_PATH_NOT_FOUND",
-            "retryable": false,
-            "success": false
+            "contextExecutorId": "local",
+            "contextProjectPath": "{{projectDir}}/C:\\",
+            "expandedText": "{{projectDir}}/C:\\{{today}}",
+            "shortName": "join-path",
+            "source": "snippet",
+            "sourceId": "{{uuid1}}",
+            "sourceUpdatedAt": "{{timestamp}}",
+            "success": true
           }
         },
         "headers": {
@@ -3236,7 +3240,7 @@
           "method": "POST",
           "path": "/api/v1/snippets/expand"
         },
-        "status": 404
+        "status": 200
       },
       "noise": []
     },
@@ -3660,8 +3664,8 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Project path not found: {{projectDir}}/C:\\",
-            "errorCode": "SNIPPET_PROJECT_PATH_NOT_FOUND",
+            "error": "Scheduled snippet replacements must not create or escape adjacent template variables. Add a separator.",
+            "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
           }
@@ -3676,7 +3680,7 @@
           "method": "POST",
           "path": "/api/v1/snippets/expand"
         },
-        "status": 404
+        "status": 422
       },
       "noise": []
     },
