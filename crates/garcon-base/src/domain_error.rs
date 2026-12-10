@@ -213,6 +213,12 @@ pub fn as_domain_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a Domai
         })
 }
 
+impl DiagnosticError for DomainError {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        ErrorMetadata::coded(self.kind.name(), self.code.as_str())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

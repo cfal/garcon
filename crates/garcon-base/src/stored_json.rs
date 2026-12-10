@@ -1,3 +1,4 @@
+use crate::errors::{DiagnosticError, ErrorMetadata};
 use garcon_js::json::Opaque;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -10,6 +11,12 @@ pub fn parse_stored_json(text: &str, subject: &str) -> Result<Opaque, MalformedS
     Opaque::parse(text).map_err(|_| MalformedStoredJsonError {
         subject: subject.into(),
     })
+}
+
+impl DiagnosticError for MalformedStoredJsonError {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        ErrorMetadata::named("MalformedStoredJsonError")
+    }
 }
 
 #[cfg(test)]

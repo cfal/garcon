@@ -11,6 +11,7 @@ use tokio::fs;
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
+use crate::errors::{DiagnosticError, ErrorMetadata, INVALID_TIME_VALUE_NAME, io_error_metadata};
 use crate::log::{Logger, create_logger};
 use crate::private_file::{self, OwnerOnly};
 use crate::stored_json::parse_stored_json;
@@ -388,6 +389,38 @@ pub async fn sync_directory(dir: impl AsRef<Path>) -> io::Result<()> {
     match result {
         Err(error) if is_unsupported_directory_sync_error(&error) => Ok(()),
         result => result,
+    }
+}
+
+impl DiagnosticError for CorruptStateFileError {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        ErrorMetadata::named("CorruptStateFileError")
+    }
+}
+
+impl DiagnosticError for AtomicJsonWriteError {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        ErrorMetadata::named("AtomicJsonWriteError")
+    }
+}
+
+impl DiagnosticError for ReadJsonStateError {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        match self {
+            Self::Io(error) => io_error_metadata(error),
+            Self::Corrupt(error) => error.diagnostic_metadata(),
+            Self::Clock(_) => ErrorMetadata::named(INVALID_TIME_VALUE_NAME),
+        }
+    }
+}
+
+impl DiagnosticError for WriteFileError {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        match self {
+            Self::Io(error) => io_error_metadata(error),
+            Self::Atomic(error) => error.diagnostic_metadata(),
+            Self::Json(_) => ErrorMetadata::named("TypeError"),
+        }
     }
 }
 

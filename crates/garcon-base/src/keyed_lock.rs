@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::future::{Future, pending};
 use std::sync::{Arc, Mutex as RegistryMutex, MutexGuard, PoisonError};
 
+use crate::errors::{DiagnosticError, ErrorMetadata};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio_util::sync::CancellationToken;
 
@@ -157,6 +158,12 @@ struct Entries<'a>(Vec<(OwnedMutexGuard<()>, Entry<'a>)>);
 impl Drop for Entries<'_> {
     fn drop(&mut self) {
         while self.0.pop().is_some() {}
+    }
+}
+
+impl DiagnosticError for LockAborted {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        ErrorMetadata::named(Self::NAME)
     }
 }
 
