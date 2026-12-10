@@ -15,6 +15,7 @@ use garcon_base::{
     reference_retention::{ReferenceLease, RetainReferences},
     stored_json::parse_stored_json,
 };
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::{
     executors::effective_executor_id,
     garcon_schedule::scheduled_prompt_label,
@@ -25,7 +26,6 @@ use garcon_contract::{
 };
 use garcon_js::{
     clock::{Clock, InvalidTimeValue, SystemClock, parse_iso_timestamp, to_iso_string},
-    is_safe_integer,
     json::{UnpairedSurrogateSources, as_number},
     path::native,
 };
@@ -151,8 +151,8 @@ impl DiagnosticError for ScheduledPromptDomainError {
 
 fn normalize_revision(value: &Value) -> Option<u64> {
     as_number(value)
-        .filter(|&value| value >= 0.0 && is_safe_integer(value))
-        .map(|value| value as u64)
+        .and_then(JsSafeU64::from_f64)
+        .map(JsSafeU64::get)
 }
 
 fn with_legacy_preamble_choice(value: &Value) -> Value {
