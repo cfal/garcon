@@ -5,7 +5,7 @@ use futures::channel::oneshot;
 use garcon_base::domain_error::DomainError;
 use garcon_contract::terminal_error::TerminalError;
 use garcon_interface::errors::{AgentCallError, AgentIntegrationErrorCode};
-use garcon_js::json::{contains_unpaired_surrogate_escape, parse};
+use garcon_js::json::parse;
 use serde_json::json;
 
 use crate::failure_reason::MALFORMED_DATA;
@@ -660,7 +660,7 @@ async fn setting_a_session_handler_releases_the_replaced_handler() {
 }
 
 #[tokio::test]
-async fn launch_prompt_surrogate_metadata_comes_only_from_the_raw_prompt() {
+async fn incoming_frames_decode_a_lone_surrogate_escape_as_the_replacement_character() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (_controller, worker) = pair(
@@ -674,18 +674,17 @@ async fn launch_prompt_surrogate_metadata_comes_only_from_the_raw_prompt() {
                 send.send(request).unwrap();
                 Box::pin(async { Ok(None) })
             }));
-            for (index, (method, prompt, other, expected)) in [
-                (RpcMethod::ExecutionStart, r#""\ud800""#, r#""plain""#, true),
-                (RpcMethod::ExecutionResume, r#""\udfff""#, r#""plain""#, true),
-                (RpcMethod::ExecutionStart, r#""\ufffd""#, r#""plain""#, false),
-                (RpcMethod::ExecutionResume, r#""\ufffd""#, r#""\ud800""#, false),
+            for (index, (method, prompt)) in [
+                (RpcMethod::ExecutionStart, r#""\ud800""#),
+                (RpcMethod::ExecutionResume, r#""\udfff""#),
+                (RpcMethod::ExecutionStart, r#""\ufffd""#),
             ]
             .into_iter()
             .enumerate()
             {
                 let seq = index + 1;
                 let raw = format!(
-                    r#"{{"type":"request","id":"call-{seq}","seq":{seq},"integrationId":"shell","method":"{method}","request":{{"prompt":{prompt},"other":{other}}}}}"#
+                    r#"{{"type":"request","id":"call-{seq}","seq":{seq},"integrationId":"shell","method":"{method}","request":{{"prompt":{prompt}}}}}"#
                 );
                 worker.receive(&raw).unwrap();
                 let request = tokio::time::timeout(Duration::from_secs(2), requests.recv())
@@ -693,65 +692,6 @@ async fn launch_prompt_surrogate_metadata_comes_only_from_the_raw_prompt() {
                     .unwrap()
                     .unwrap();
                 assert_eq!(request.request["prompt"], "\u{fffd}");
-                assert_eq!(request.prompt_had_unpaired_surrogate, expected);
-                assert!(!serialize(request.as_ref()).unwrap().contains("promptHadUnpairedSurrogate"));
-            }
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn reverse_cli_retains_only_the_body_token_with_an_unpaired_surrogate() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let (_worker, controller) = pair(
-                "cli-body-scope",
-                RpcLane::Bulk,
-                ExecutorRpcContinuity::default(),
-                ExecutorRpcContinuity::default(),
-            );
-            let (send, mut requests) = tokio::sync::mpsc::unbounded_channel();
-            controller.handle(Rc::new(move |request, _, _, _| {
-                send.send(request).unwrap();
-                Box::pin(async { Ok(None) })
-            }));
-            for (index, (route, body, prior, retained)) in [
-                (
-                    "tickets/mutate",
-                    r#"{ "payload": {"title":"ticket\uD800"} }"#,
-                    "",
-                    true,
-                ),
-                (
-                    "chats/rows",
-                    r#"{"rows":[{"text":"row\udfff"}]}"#,
-                    "",
-                    true,
-                ),
-                ("chats/rows", r#"{"rows":[{"text":"\ufffd"}]}"#, "", false),
-                (
-                    "tickets/mutate",
-                    r#"{"payload":{"title":"clean"}}"#,
-                    r#""body":{"payload":{"title":"discarded\ud800"}},"#,
-                    false,
-                ),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let seq = index + 1;
-                let raw = format!(
-                    r#"{{"type":"request","id":"cli-{seq}","seq":{seq},"integrationId":"","method":"controllerCli.request","request":{{"expectedServerInstanceId":"controller","http":{{"operation":"POST /api/v1/{route}","query":[],{prior}"body":{body}}}}}}}"#
-                );
-                controller.receive(&raw).unwrap();
-                let request = tokio::time::timeout(Duration::from_secs(2), requests.recv())
-                    .await
-                    .unwrap()
-                    .unwrap();
-                assert_eq!(request.controller_cli_raw_body.as_deref(), retained.then_some(body));
-                let wire = serialize(request.as_ref()).unwrap();
-                assert!(!contains_unpaired_surrogate_escape(wire.as_bytes()));
-                assert!(!wire.contains("controllerCliRawBody"));
             }
         })
         .await;

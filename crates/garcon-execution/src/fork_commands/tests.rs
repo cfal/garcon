@@ -30,7 +30,7 @@ fn fork_command_identities_match_bun_without_handoff_consent() {
                 }
                 Some("fork-run") => {
                     let request = parse_fork_run_command_request(&input).unwrap();
-                    fork_run_payload(&request, &request.client_message_id, None).unwrap()
+                    fork_run_payload(&request, &request.client_message_id).unwrap()
                 }
                 _ => return Err(CaseError::undeliverable("unknown fork request")),
             };
@@ -39,23 +39,6 @@ fn fork_command_identities_match_bun_without_handoff_consent() {
             )
         },
     );
-}
-
-#[test]
-fn fork_run_identity_preserves_lone_surrogates_without_hashing_escape_spelling() {
-    let request = parse_fork_run_command_request(&json!({
-        "sourceChatId": "1000000000000001", "chatId": "1000000000000002",
-        "clientRequestId": "request", "clientMessageId": "input", "command": "# \u{fffd}",
-    }))
-    .unwrap();
-    let hash = |raw| {
-        let payload = fork_run_payload(&request, &request.client_message_id, raw).unwrap();
-        crate::command_ledger::command_payload_hash(&payload)
-    };
-    let lone = hash(Some(r##""# \udC01""##));
-    assert_eq!(lone, hash(Some(r#""\u0023 \uDC01""#)));
-    assert_ne!(lone, hash(Some(r##""# \udc02""##)));
-    assert_ne!(lone, hash(None));
 }
 
 #[tokio::test]

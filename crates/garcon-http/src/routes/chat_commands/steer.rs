@@ -62,7 +62,7 @@ pub fn create_chat_steer_routes(
                 Err(error) => return command_error(&validation(error)),
             };
             let chat_id = input.chat_id.clone();
-            let response = match commands.submit(input, None).await {
+            let response = match commands.submit(input).await {
                 Ok(response) => response,
                 Err(error) => return inline_steer_error(error.as_ref()),
             };
@@ -201,7 +201,6 @@ mod tests {
                 control.reorder_revision = 7;
                 control.updated_at = Some(AT.into());
                 control.entries.push(StoredQueueEntry {
-                    raw_content: None,
                     id: ENTRY.into(),
                     content: "Synthetic authorized guidance".into(),
                     kind: QueueEntryKind::Turn,

@@ -176,8 +176,6 @@ async fn assert_cancelled_admission_refused(
             submission: None,
         },
         prompt: "Synthetic conformance prompt".to_owned(),
-        prompt_had_unpaired_surrogate: false,
-        raw_prompt: None,
         attachments: Vec::new(),
         carried_context: None,
     };

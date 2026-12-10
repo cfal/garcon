@@ -79,14 +79,14 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
                             body.disable_idle_timeout();
                             validate_attachments(&mut input.images)?;
                             context.assert_current()?;
-                            accepted(commands.fork.submit_fork_run(input, None).await?)
+                            accepted(commands.fork.submit_fork_run(input).await?)
                         }
                         Command::Continue => {
                             let mut input = parse_self_handoff_run_command_request(&value)
                                 .map_err(validation)?;
                             validate_attachments(&mut input.images)?;
                             context.assert_current()?;
-                            accepted(commands.continuation.submit(input, None).await?)
+                            accepted(commands.continuation.submit(input).await?)
                         }
                         Command::Handoff => {
                             let input =

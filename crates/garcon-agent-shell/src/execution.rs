@@ -107,7 +107,6 @@ pub struct ShellExecution(Rc<State>);
 struct Request {
     context: AgentExecutionContextV5,
     prompt: String,
-    prompt_had_unpaired_surrogate: bool,
     resume: bool,
 }
 
@@ -197,8 +196,7 @@ impl ShellExecution {
         let command = if is_notes_mode(&request.context.model) {
             None
         } else {
-            let Submission { source, format } =
-                parse_submission(&request.prompt, request.prompt_had_unpaired_surrogate)?;
+            let Submission { source, format } = parse_submission(&request.prompt)?;
             Some(Command {
                 source: source.to_owned(),
                 format,
@@ -752,7 +750,6 @@ impl AgentExecutionV5 for ShellExecution {
             Request {
                 context: request.context,
                 prompt: request.prompt,
-                prompt_had_unpaired_surrogate: request.prompt_had_unpaired_surrogate,
                 resume: false,
             },
             || Ok((self.0.new_id)()),
@@ -782,7 +779,6 @@ impl AgentExecutionV5 for ShellExecution {
             Request {
                 context: request.context,
                 prompt: request.prompt,
-                prompt_had_unpaired_surrogate: request.prompt_had_unpaired_surrogate,
                 resume: true,
             },
             || {

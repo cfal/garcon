@@ -16,16 +16,11 @@ fn recorded_shell_source_matches() {
             };
             match function {
                 "parseSubmission" => {
-                    let has_unpaired_surrogate = args
-                        .first()
-                        .and_then(|raw| raw.get("$"))
-                        .is_some_and(|marker| marker == "utf16");
-                    let submission =
-                        parse_submission(string(0)?, has_unpaired_surrogate).map_err(|error| {
-                            CaseError::new("AgentIntegrationError", error.to_string())
-                                .with_property("code", error.code.as_str())
-                                .with_property("retryable", error.retryable)
-                        })?;
+                    let submission = parse_submission(string(0)?).map_err(|error| {
+                        CaseError::new("AgentIntegrationError", error.to_string())
+                            .with_property("code", error.code.as_str())
+                            .with_property("retryable", error.retryable)
+                    })?;
                     Ok(json!({ "source": submission.source, "format": submission.format }))
                 }
                 "shellInvocation" => {

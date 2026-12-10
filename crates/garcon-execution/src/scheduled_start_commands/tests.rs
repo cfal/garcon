@@ -18,7 +18,6 @@ use super::*;
 #[serde(rename_all = "camelCase")]
 struct Overrides {
     title: Option<String>,
-    raw_command: Option<String>,
     #[serde(default)]
     executor_id: OptionalNullable<ExecutorId>,
     agent_id: Option<String>,
@@ -31,9 +30,7 @@ struct Overrides {
 }
 
 fn replay_case(overrides: Overrides) -> Value {
-    let raw = overrides.raw_command.clone();
     let input = scheduled_start_input(ScheduledChatStartInput {
-        raw_command: overrides.raw_command,
         chat_id: parse_chat_id(&json!("1000000000000001")).unwrap(),
         client_request_id: "scheduled-request".into(),
         client_message_id: "scheduled-message".into(),
@@ -56,7 +53,6 @@ fn replay_case(overrides: Overrides) -> Value {
         tags: overrides.tags.unwrap_or_else(|| vec!["synthetic".into()]),
         ordered_preamble_ids: overrides.ordered_preamble_ids,
     });
-    assert_eq!(input.raw_command, raw);
     json!({
         "calls": [{
             "origin": input.origin,
@@ -82,11 +78,6 @@ fn replay_case(overrides: Overrides) -> Value {
         }],
         "chatId": input.chat_id,
     })
-}
-
-#[test]
-fn scheduled_start_forwards_the_surrogate_source_to_admission() {
-    replay_case(serde_json::from_value(json!({"rawCommand": r#""synthetic \ud800""#})).unwrap());
 }
 
 #[test]

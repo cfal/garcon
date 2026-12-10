@@ -33,8 +33,8 @@ mod outgoing;
 
 pub use codec::own_rpc_error;
 use codec::{
-    lost, opaque_field, parse_producer_ack, positive_sequence, prompt_had_unpaired_surrogate,
-    protocol_error, raw_object, raw_string, serialize,
+    lost, opaque_field, parse_producer_ack, positive_sequence, protocol_error, raw_object,
+    raw_string, serialize,
 };
 use incoming::IncomingCall;
 pub use outgoing::ParkedRpcCalls;
@@ -594,10 +594,6 @@ impl ExecutorRpc {
                         integration_id: integration_id.to_owned(),
                         method,
                         request: opaque_field(&frame, "request"),
-                        prompt_had_unpaired_surrogate: prompt_had_unpaired_surrogate(
-                            method, payload, &frame,
-                        ),
-                        controller_cli_raw_body: None,
                     },
                     payload,
                 )

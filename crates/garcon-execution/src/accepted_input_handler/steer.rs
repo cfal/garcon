@@ -39,7 +39,6 @@ impl AcceptedInputHandler {
                 .create_steer(
                     &command.chat_id,
                     &input.content,
-                    input.raw_content.as_deref(),
                     &queue_identity(&input.command),
                     &StoredQueueSubmissionIdentity {
                         client_message_id: input.client_message_id,

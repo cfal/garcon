@@ -1863,7 +1863,6 @@ async fn queue_fixture_steer(execution: &ChatExecutionCoordinator) {
                 entry_id: "steer-1".into(),
             },
             content: "early guidance".into(),
-            raw_content: None,
             client_message_id: "message-steer".into(),
             transcript_view_id: VIEW.into(),
             settlement: Rc::new(ChatCommandSettlement::new(receipts)),

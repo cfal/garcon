@@ -316,8 +316,6 @@ async fn reverse_credentials_require_the_current_primary_endpoint() {
             request: Opaque::from_value(json!({"reference":{
                 "kind":"api-provider-endpoint", "apiProviderId":"synthetic_provider", "endpointId":"synthetic_endpoint", "revision":1,
             }})),
-            prompt_had_unpaired_surrogate: false,
-            controller_cli_raw_body: None,
         }), CancellationToken::new(), Rc::new(|_| {}), Rc::new(|_| {}));
         let assert_denied = |error: garcon_link::message_session::SessionError| {
             let error = error.downcast_ref::<AgentCallError>().unwrap();

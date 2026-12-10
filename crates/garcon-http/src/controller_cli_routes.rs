@@ -92,7 +92,6 @@ impl HttpControllerCliRoutes {
     async fn dispatch(
         &self,
         request: CliHttpRequest,
-        raw_body: Option<&str>,
         context: HttpRouteContext,
         signal: CancellationToken,
     ) -> Result<Option<RouteResponse>, Box<dyn Error>> {
@@ -121,8 +120,6 @@ impl HttpControllerCliRoutes {
         }
         let body = if request.body.is_null() {
             Bytes::new()
-        } else if let Some(raw_body) = raw_body {
-            Bytes::copy_from_slice(raw_body.as_bytes())
         } else {
             Bytes::from(garcon_js::json::to_vec(&request.body)?)
         };
@@ -153,7 +150,6 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
     ) -> Option<CliRouteResponse> {
         let signal = context.signal().clone();
         let origin = context.executor_id().to_owned();
-        let raw_body = context.raw_http_body();
         let route_context =
             HttpRouteContext::delegated(origin, SocketAddr::from(([127, 0, 0, 1], 0)), {
                 let context = context.clone();
@@ -162,7 +158,7 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
             .with_workspace_writes(self.workspace_writes.clone());
         let dispatched = contain_future(
             "http.cli_route",
-            self.dispatch(request, raw_body, route_context, signal),
+            self.dispatch(request, route_context, signal),
         );
         let response = match dispatched.await {
             Ok(Ok(response)) => response?,
@@ -285,7 +281,6 @@ mod tests {
                     Value::Null,
                     Some(TARGET),
                 ),
-                None,
                 context(),
                 CancellationToken::new(),
             )
@@ -302,7 +297,6 @@ mod tests {
                     Value::Null,
                     None,
                 ),
-                None,
                 context(),
                 CancellationToken::new(),
             )
@@ -317,7 +311,6 @@ mod tests {
         let response = router
             .dispatch(
                 request("POST /api/v1/chats/stop", json!([]), json!({}), None),
-                None,
                 context(),
                 CancellationToken::new(),
             )
@@ -339,7 +332,8 @@ mod tests {
                 clock: Rc::new(SystemClock),
             },
         ).await);
-        let router = HttpControllerCliRoutes::new(&create_ticket_routes(&tickets));
+        let routes = create_ticket_routes(&tickets);
+        let router = HttpControllerCliRoutes::new(&routes);
         let response = router
             .dispatch(
                 request(
@@ -348,7 +342,6 @@ mod tests {
                     Value::Null,
                     None,
                 ),
-                None,
                 context(),
                 CancellationToken::new(),
             )
@@ -357,44 +350,59 @@ mod tests {
             .unwrap();
         let object: Value = json::from_slice(&response.into_body().unwrap()).unwrap();
         let store = object["storeId"].as_str().unwrap();
-        for (title, expected) in [
-            (r"bad \ud800", StatusCode::BAD_REQUEST),
-            (r"real \ufffd", StatusCode::CREATED),
-        ] {
-            let raw = format!(
+        let raw = |title: &str| {
+            format!(
                 r#"{{"requestId":"33333333-3333-4333-8333-333333333333","expectedStoreId":"{store}","payload":{{"action":"create","input":{{"project":"fixture","title":"{title}"}}}}}}"#
-            );
-            let request = request(
-                "POST /api/v1/tickets/mutate",
-                json!([]),
-                json::from_str(&raw).unwrap(),
-                None,
-            );
-            let response = router
-                .dispatch(request, Some(&raw), context(), CancellationToken::new())
-                .await
-                .unwrap()
-                .unwrap();
-            let status = response.status();
-            let object: Value = json::from_slice(&response.into_body().unwrap()).unwrap();
-            assert_eq!(status, expected, "{object}");
-            if status == StatusCode::CREATED {
-                assert_eq!(
-                    object["ticket"]["createdBy"],
-                    json!({"kind":"executor", "executorId":ORIGIN, "declaredChatId":null})
-                );
-                assert_eq!(object["ticket"]["title"], "real \u{fffd}");
-            } else {
-                let refusal = garcon_base::http_error::json_error(
-                    MalformedJsonError::LoneSurrogate.message(),
-                    StatusCode::BAD_REQUEST,
-                    None,
-                    None,
-                    None,
-                );
-                assert_eq!(object, json::from_slice::<Value>(refusal.body()).unwrap());
-            }
-        }
+            )
+        };
+        let forwarded = request(
+            "POST /api/v1/tickets/mutate",
+            json!([]),
+            json::from_str(&raw(r"real \ufffd")).unwrap(),
+            None,
+        );
+        let response = router
+            .dispatch(forwarded, context(), CancellationToken::new())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let object: Value = json::from_slice(&response.into_body().unwrap()).unwrap();
+        assert_eq!(
+            object["ticket"]["createdBy"],
+            json!({"kind":"executor", "executorId":ORIGIN, "declaredChatId":null})
+        );
+        assert_eq!(object["ticket"]["title"], "real \u{fffd}");
+        let url = Url::parse("http://controller.invalid/api/v1/tickets/mutate").unwrap();
+        let direct = Request::builder()
+            .method(Method::POST)
+            .uri(url.as_str())
+            .header(CONTENT_TYPE, "application/json")
+            .body(RequestBody::buffered(Bytes::from(raw(r"bad \ud800")), Default::default()))
+            .unwrap();
+        let route = routes
+            .get("/api/v1/tickets/mutate")
+            .and_then(|methods| methods.get(&Method::POST))
+            .unwrap();
+        let (parts, body) = invoke_raw_route(route, direct, url, context())
+            .await
+            .unwrap()
+            .into_parts();
+        let RouteBody::Buffered(Some(body)) = body else {
+            panic!("expected a buffered refusal");
+        };
+        let refusal = garcon_base::http_error::json_error(
+            MalformedJsonError::LoneSurrogate.message(),
+            StatusCode::BAD_REQUEST,
+            None,
+            None,
+            None,
+        );
+        assert_eq!(parts.status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            json::from_slice::<Value>(&body).unwrap(),
+            json::from_slice::<Value>(refusal.body()).unwrap()
+        );
         tickets.close().await;
         }).await;
     }
@@ -425,7 +433,6 @@ mod tests {
                 json!({"a": "one"}),
                 None
             ),
-            None,
             context(),
             CancellationToken::new(),
         ));

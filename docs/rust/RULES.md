@@ -78,9 +78,12 @@ to maintain a second implementation or to keep unobservable JS quirks.
   downstream learns that a replacement happened. Never carry the original
   token past the boundary, never make a validator reject a genuine U+FFFD,
   and never add a lossless string type to carry surrogates. Functions that
-  work on UTF-16 code units are tested on those units. Where slicing by code
-  units leaves an unpaired surrogate, the result contains U+FFFD in its
-  place.
+  work on UTF-16 code units are tested on those units. `garcon_js::utf16`
+  slicing drops the half of a surrogate pair that a boundary splits, so the
+  result keeps whole characters and is never longer than the JavaScript
+  result. Where the original's lone half reached output through a JSON
+  boundary (a truncated title, preview, or seed), the caller writes U+FFFD
+  in its place, as that boundary would.
 - Object key order (standing decision). JSON that Garcon writes lists
   array-index keys first, in numeric order, as JavaScript does: `Opaque`,
   `garcon_js::json::parse`, and `stringify` keep that order, and recorded

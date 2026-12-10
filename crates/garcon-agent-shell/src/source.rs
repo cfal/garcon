@@ -9,10 +9,7 @@ pub struct Submission<'a> {
     pub format: CommandOutputFormat,
 }
 
-pub fn parse_submission(
-    submission: &str,
-    has_unpaired_surrogate: bool,
-) -> Result<Submission<'_>, AgentIntegrationError> {
+pub fn parse_submission(submission: &str) -> Result<Submission<'_>, AgentIntegrationError> {
     let markdown = ["/markdown", "/md"].into_iter().find_map(|prefix| {
         let rest = submission.strip_prefix(prefix)?;
         if rest.is_empty() {
@@ -26,7 +23,7 @@ pub fn parse_submission(
     let (source, format) = markdown.map_or((submission, CommandOutputFormat::Plain), |source| {
         (source, CommandOutputFormat::Markdown)
     });
-    if trim(source).is_empty() || source.contains('\0') || has_unpaired_surrogate {
+    if trim(source).is_empty() || source.contains('\0') {
         return Err(AgentIntegrationError::new(
             AgentIntegrationErrorCode::INVALID_SETTINGS,
             "A non-empty, well-formed Unicode shell command without NUL bytes is required.",

@@ -316,7 +316,6 @@ impl<'a> ProjectSteering<'a> {
                     entry_id: "steer-entry".into(),
                 },
                 content: "Synthetic guidance".into(),
-                raw_content: None,
                 client_message_id: "steer-input".into(),
                 transcript_view_id: self.fixture.view.to_string(),
                 settlement: Rc::new(ChatCommandSettlement::new(ledger.clone())),

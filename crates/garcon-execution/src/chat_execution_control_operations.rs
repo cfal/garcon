@@ -292,7 +292,6 @@ impl ChatExecutionControlOperations {
         &self,
         chat_id: &str,
         content: &str,
-        raw_content: Option<&str>,
         command: &QueueCommandIdentity,
         submission: &StoredQueueSubmissionIdentity,
     ) -> ExecutionOperationResult<QueueCommandMutationResult> {
@@ -300,7 +299,6 @@ impl ChatExecutionControlOperations {
             let current = self.repository.load(chat_id);
             let input = QueuedSteerInput {
                 content: content.to_owned(),
-                raw_content: raw_content.map(str::to_owned),
                 command: Some(command.clone()),
                 submission: Some(submission.clone()),
             };

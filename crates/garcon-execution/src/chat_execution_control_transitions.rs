@@ -141,7 +141,6 @@ pub struct ObservedQueueEntry {
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueueEntryInput {
     pub content: String,
-    pub raw_content: Option<String>,
     pub images: Vec<AgentCommandImage>,
     pub command: Option<QueueCommandIdentity>,
     pub submission: Option<StoredQueueSubmissionIdentity>,
@@ -150,7 +149,6 @@ pub struct QueueEntryInput {
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueuedSteerInput {
     pub content: String,
-    pub raw_content: Option<String>,
     pub command: Option<QueueCommandIdentity>,
     pub submission: Option<StoredQueueSubmissionIdentity>,
 }
@@ -159,7 +157,6 @@ pub struct QueuedSteerInput {
 pub struct ReplaceQueueEntryInput {
     pub entry_id: String,
     pub content: String,
-    pub raw_content: Option<String>,
     pub expected_revision: u64,
     pub command: Option<QueueCommandIdentity>,
 }
@@ -340,7 +337,7 @@ pub fn create_queue_entry(
 ) -> ControlTransition<QueueMutationValue> {
     insert_queue_entry(
         current,
-        (&input.content, input.raw_content.as_deref()),
+        &input.content,
         &input.images,
         input.command.as_ref(),
         input.submission.as_ref(),
@@ -356,7 +353,7 @@ pub fn create_queued_steer(
 ) -> ControlTransition<QueueMutationValue> {
     insert_queue_entry(
         current,
-        (&input.content, input.raw_content.as_deref()),
+        &input.content,
         &[],
         input.command.as_ref(),
         input.submission.as_ref(),
@@ -367,14 +364,13 @@ pub fn create_queued_steer(
 
 fn insert_queue_entry(
     current: &StoredChatExecutionControlState,
-    source: (&str, Option<&str>),
+    content: &str,
     images: &[AgentCommandImage],
     command: Option<&QueueCommandIdentity>,
     submission: Option<&StoredQueueSubmissionIdentity>,
     kind: QueueEntryKind,
     context: &TransitionContext<'_>,
 ) -> ControlTransition<QueueMutationValue> {
-    let (content, raw_content) = source;
     let mut next = clone_stored_chat_execution_control(current);
     if let Some(identity) = submission
         && let Some(submitted) = next.entries.iter().find(|entry| {
@@ -384,10 +380,7 @@ fn insert_queue_entry(
             })
         })
     {
-        if submitted.content != content
-            || submitted.raw_content.as_deref() != raw_content
-            || submitted.images != images
-        {
+        if submitted.content != content || submitted.images != images {
             return rejected(
                 current,
                 TransitionRejection::IdempotencyConflict {
@@ -416,7 +409,6 @@ fn insert_queue_entry(
     let entry = StoredQueueEntry {
         id: command.map_or_else(context.new_id, |command| command.entry_id.clone()),
         content: content.to_owned(),
-        raw_content: raw_content.map(str::to_owned),
         kind,
         images: images.to_vec(),
         revision: 1,
@@ -502,7 +494,6 @@ pub fn replace_queue_entry(
         return rejected(current, TransitionRejection::ValidationFailed);
     }
     entry.content.clone_from(&input.content);
-    entry.raw_content.clone_from(&input.raw_content);
     entry.revision += 1;
     entry.updated_at = context.now.to_owned();
     let value = mutation(entry, false);

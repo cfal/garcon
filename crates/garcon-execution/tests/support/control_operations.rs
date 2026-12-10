@@ -247,7 +247,6 @@ async fn trace(steps: &Value) -> Result<Value, CaseError> {
                 ops.create(
                     chat,
                     &QueueEntryInput {
-                        raw_content: None,
                         content: typed(&arg["content"])?,
                         images: images(&arg["images"])?,
                         command: typed(&arg["command"])?,
@@ -261,7 +260,6 @@ async fn trace(steps: &Value) -> Result<Value, CaseError> {
                 ops.create_steer(
                     chat,
                     &typed::<String>(arg)?,
-                    None,
                     &typed(&step[3])?,
                     &submission(&step[4])?,
                 )
@@ -291,7 +289,6 @@ async fn trace(steps: &Value) -> Result<Value, CaseError> {
                 ops.replace(
                     chat,
                     &ReplaceQueueEntryInput {
-                        raw_content: None,
                         entry_id: typed(arg)?,
                         content: typed(&step[3])?,
                         expected_revision: typed(&step[4])?,
@@ -403,7 +400,6 @@ fn control_operations_recordings() {
 
 fn create_input(entry: &str, images: Vec<AgentCommandImage>) -> QueueEntryInput {
     QueueEntryInput {
-        raw_content: None,
         content: "queued work".into(),
         images,
         submission: None,
@@ -697,7 +693,6 @@ async fn control_operations_rejections_keep_concrete_error_types_after_erasure()
         .replace(
             "chat",
             &ReplaceQueueEntryInput {
-                raw_content: None,
                 entry_id: "entry".into(),
                 content: String::new(),
                 expected_revision: 1,
@@ -716,7 +711,6 @@ async fn control_operations_rejections_keep_concrete_error_types_after_erasure()
         .replace(
             "chat",
             &ReplaceQueueEntryInput {
-                raw_content: None,
                 entry_id: "entry".into(),
                 content: "stale".into(),
                 expected_revision: 9,
@@ -914,11 +908,11 @@ async fn queues_a_steer_ahead_of_queued_turns_and_publishes_it_once() {
         excluded_resend_ordinals: None,
     };
     let first = ops
-        .create_steer("chat", "guidance", None, &command, &submission)
+        .create_steer("chat", "guidance", &command, &submission)
         .await
         .unwrap();
     let duplicate = ops
-        .create_steer("chat", "guidance", None, &command, &submission)
+        .create_steer("chat", "guidance", &command, &submission)
         .await
         .unwrap();
     assert!(!first.duplicate);
