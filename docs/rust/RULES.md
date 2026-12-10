@@ -273,10 +273,10 @@ to maintain a second implementation or to keep unobservable JS quirks.
 - Formats on disk are contract.
   Keep file names, modes (0600 files, 0700 directories), the temporary-name
   and rename sequence of atomic writes, and the JSON layout.
-- On macOS, `chat-metadata.json` and `project-settings.json` use plain
-  `fsync` for the candidate and its parent directory after rename. Sudden
-  power loss can lose or reorder these writes. The chat registry and ownership
-  journal require a full drive flush.
+- On macOS, the rebuildable chat metadata cache uses plain `fsync` for the
+  candidate and its parent directory after rename. An OS crash or power loss
+  can lose or reorder these writes. The chat registry, ownership journal and
+  project settings use full drive flushes.
 - The current workspace version is 10 (`workspace/workspace-version.json`,
   `{"version": 10}`), the only one the native server opens (ADR-014). A seeded
   test workspace carries that file and `workspace/api-provider-assignments.json`.

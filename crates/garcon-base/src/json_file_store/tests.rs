@@ -24,6 +24,7 @@ fn syncs_the_parent_directory_after_the_atomic_rename() {
     );
     let sync = SOURCE.split_once("pub async fn sync_directory(").unwrap().1;
     let sync = sync.split_once("#[cfg(test)]").unwrap().0;
+    assert!(sync.contains("FileSync::Full.directory(dir).await"));
     assert!(sync.contains("self.file(directory).await"));
 }
 
