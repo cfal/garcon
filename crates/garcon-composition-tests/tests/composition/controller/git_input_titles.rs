@@ -76,7 +76,8 @@ impl Fixture {
 async fn accepts_a_6000_path_s_without_dropping_any_paths() {
     LocalSet::new()
         .run_until(async {
-            let f = Fixture::start_with_idle("none", true, 35.0).await;
+            let f =
+                Fixture::start_with_idle("none", true, std::time::Duration::from_secs(35)).await;
             f.author().await;
             let tail = "x".repeat(29);
             let files: Vec<_> = (0..6000)

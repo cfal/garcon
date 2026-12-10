@@ -324,7 +324,7 @@ async fn build_execution(
                 launch_context: fixture,
                 settings,
                 on_settings_committed: None,
-                max_sessions: 50.0,
+                max_sessions: 50,
             },
         )
         .unwrap()

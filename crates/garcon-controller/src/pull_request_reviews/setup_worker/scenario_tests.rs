@@ -846,7 +846,7 @@ async fn original_review_scenario_matches_the_injected_native_http_handlers() {
         let (reviews, _, gh) = worker_fixture(root.path(), false).await;
         let reviews = Rc::new(reviews);
         let routes = Rc::new(create_pull_request_review_routes(reviews.clone()));
-        let listener = Listener::bind("0.0.0.0", 0, 64 * 1024, 5).await.unwrap();
+        let listener = Listener::bind("0.0.0.0", 0, 64 * 1024, std::time::Duration::from_secs(5)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let shutdown = CancellationToken::new();
         let task = spawn_local(listener.serve(move |request, peer| {

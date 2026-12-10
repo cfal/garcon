@@ -30,7 +30,7 @@ pub use garcon_ipc::Error as CloseError;
 pub struct CliListenerOptions {
     pub web_origin: Url,
     pub body_limit: usize,
-    pub idle_seconds: u8,
+    pub idle_timeout: Duration,
     pub quiescing: Rc<Cell<bool>>,
     pub routes: Rc<HttpControllerCliRoutes>,
     pub activities: Rc<ActivityTracker>,
@@ -86,7 +86,7 @@ impl CliListener {
                             connections.spawn_local(contain_http_connection(serve_private_cli(
                                 stream,
                                 context.options.body_limit,
-                                context.options.idle_seconds,
+                                context.options.idle_timeout,
                                 move |request| {
                                     let context = context.clone();
                                     async move { context.respond(request).await }

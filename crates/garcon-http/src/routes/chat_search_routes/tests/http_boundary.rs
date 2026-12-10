@@ -620,7 +620,7 @@ async fn completes_beyond_a_short_bun_idle_timeout() {
             auth_disabled:true,compression_enabled:false,base_path:String::new(),
             shutting_down:Rc::new(Cell::new(false)),server_instance_id:None,
         },Rc::new(NoAuth)));
-        let listener = Listener::bind("0.0.0.0",0,4096,1).await.unwrap();
+        let listener = Listener::bind("0.0.0.0", 0, 4096, std::time::Duration::from_secs(1)).await.unwrap();
         let address = SocketAddr::from(([127,0,0,1],listener.local_addr().unwrap().port()));
         let shutdown = CancellationToken::new();
         let listener = tokio::task::spawn_local(listener.serve(move |request,peer| {

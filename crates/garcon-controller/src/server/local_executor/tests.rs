@@ -54,10 +54,10 @@ fn managed_config(root: &Path) -> ServerConfig {
     config
 }
 
-fn shim(root: &Path, name: &str, body: &str) -> String {
+fn shim(root: &Path, name: &str, body: &str) -> PathBuf {
     let path = root.join(name);
     garcon_cases::fixtures::write_executable(&path, format!("#!/bin/sh\n{body}\n"), 0o700).unwrap();
-    path.to_str().unwrap().into()
+    path
 }
 
 fn fast(timings: impl FnOnce(&mut SupervisionTimings)) -> SupervisionTimings {
@@ -121,8 +121,8 @@ struct Leased {
 impl Leased {
     fn of(config: &ServerConfig) -> Self {
         Self {
-            config: config.config_dir.clone().into(),
-            workspace: config.workspace_dir.clone().into(),
+            config: config.config_dir.clone(),
+            workspace: config.workspace_dir.clone(),
         }
     }
 

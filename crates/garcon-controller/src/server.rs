@@ -16,7 +16,7 @@ mod test_hooks;
 use std::cell::Cell;
 use std::error::Error;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
 
@@ -561,7 +561,8 @@ async fn bind_controller(
     let clock: Rc<dyn garcon_js::Clock> = Rc::new(SystemClock);
     #[cfg(test)]
     let clock = resources.test.clock.take().unwrap_or(clock);
-    let store = AuthAccountStore::open(&config.config_dir, clock.clone()).await?;
+    let config_dir = config.config_dir.to_string_lossy();
+    let store = AuthAccountStore::open(&config_dir, clock.clone()).await?;
     let auth = Rc::new(AuthService::new(
         store,
         AuthTokens::new(config.jwt_token_expiry.clone(), clock.clone()),
@@ -573,7 +574,7 @@ async fn bind_controller(
         config.auth_disabled,
         config.trust_proxy_enabled,
     )?);
-    let profiles = ProviderProfiles::open(&config.config_dir, clock.clone()).await?;
+    let profiles = ProviderProfiles::open(&config_dir, clock.clone()).await?;
     let executors = resources
         .executors
         .insert(ExecutorConfigStore::open(&lease.workspace_dir().to_string_lossy()).await?);
@@ -581,18 +582,18 @@ async fn bind_controller(
         .providers
         .insert(ProviderConfiguration::open(profiles, lease.workspace_dir(), executors).await?);
     #[cfg(not(test))]
-    let telegram = TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?;
+    let telegram = TelegramSettingsStore::open(&config_dir, clock.clone()).await?;
     #[cfg(test)]
     let telegram = match resources.test.telegram_settings_writes.take() {
         Some(gate) => {
             garcon_stores::telegram_settings_store::testing::open_gated(
-                &config.config_dir,
+                &config_dir,
                 clock.clone(),
                 gate,
             )
             .await?
         }
-        None => TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?,
+        None => TelegramSettingsStore::open(&config_dir, clock.clone()).await?,
     };
     let telegram = Rc::new(telegram);
     let canvases = resources.canvases.insert(CanvasStore::new(
@@ -603,19 +604,13 @@ async fn bind_controller(
         CatalogConfiguration::open(&lease.workspace_dir().to_string_lossy(), clock.as_ref())
             .await?,
     );
-    if !garcon_js::is_integer(config.max_ws_clients.0) || config.max_ws_clients.0 < 1.0 {
-        return Err("WebSocket maximum must be a positive integer".into());
-    }
-    if config.http_idle_timeout_seconds.0 > f64::from(u8::MAX) {
-        return Err("HTTP idle timeout must be at most 255 seconds".into());
-    }
     let socket_options = BrowserSocketOptions {
-        max_clients: config.max_ws_clients.0 as usize,
-        limits: BrowserSocketLimits::from_config(
+        max_clients: config.max_ws_clients,
+        limits: BrowserSocketLimits::new(
             config.ws_max_payload_length,
-            config.ws_idle_timeout_seconds,
+            config.ws_idle_timeout,
             config.ws_backpressure_limit,
-        )?,
+        ),
         auth_disabled: config.auth_disabled,
         shutting_down: Rc::clone(&shutting_down),
     };
@@ -657,14 +652,14 @@ async fn bind_controller(
             base_path: config.base_path.clone(),
             trust_proxy: config.trust_proxy_enabled,
             shared_page: garcon_http::routes::shares::SharedPageOptions {
-                web_build_dir: PathBuf::from(&config.web_build_dir),
+                web_build_dir: config.web_build_dir.clone(),
                 public_url: config.public_url.clone(),
             },
             instance_id: instance_id.clone(),
             local,
             config: executors.clone(),
             preambles: catalogs.stores.preambles.clone(),
-            max_sessions: config.max_sessions.0,
+            max_sessions: config.max_sessions,
             providers,
             logger: logger.clone(),
             activities: activities.clone(),
@@ -771,7 +766,7 @@ async fn bind_controller(
         &chats.execution,
         providers.access(),
         clock.clone(),
-        config.http_idle_timeout_seconds.0,
+        config.http_idle_timeout,
     )?;
     let generation_routes = generation_routes::create_generation_routes(
         settings.clone(),
@@ -813,7 +808,7 @@ async fn bind_controller(
     let title_settings = settings.clone();
     let edge_routes = create_edge_routes(
         StaticRoutes {
-            web_build_dir: PathBuf::from(&config.web_build_dir),
+            web_build_dir: config.web_build_dir.clone(),
             base_path: config.base_path.clone(),
             app_title: Rc::new(move || {
                 let current = title_settings.snapshot();
@@ -854,11 +849,12 @@ async fn bind_controller(
     )?;
     // A due schedule can start a turn as soon as the scheduler starts.
     scheduled.start().await?;
-    let idle = config.http_idle_timeout_seconds.0;
-    let git_budget_ms = if idle > 0.0 {
-        (idle * 1000.0 - 2000.0).max(1000.0)
-    } else {
+    let idle = config.http_idle_timeout;
+    let git_budget_ms = if idle.is_zero() {
         GH_DETAIL_TIMEOUT_MS as f64
+    } else {
+        let budget = idle.saturating_sub(std::time::Duration::from_secs(2));
+        budget.max(std::time::Duration::from_secs(1)).as_secs_f64() * 1000.0
     };
     let routes = compose_routes([
         &edge_routes,
@@ -964,8 +960,8 @@ async fn bind_controller(
     let (listener, address) = bind(config).await?;
     let cli_options = CliListenerOptions {
         web_origin: cli_web_origin(address)?,
-        body_limit: config.max_request_body_size.0 as usize,
-        idle_seconds: config.http_idle_timeout_seconds.0 as u8,
+        body_limit: config.max_request_body_size,
+        idle_timeout: config.http_idle_timeout,
         quiescing: shutting_down,
         routes: cli_routes,
         activities: activities.clone(),
@@ -1008,8 +1004,8 @@ async fn bind_listener(config: &ServerConfig) -> ListenerBinding {
     let listener = Listener::bind(
         &config.bind_address,
         config.port,
-        config.max_request_body_size.0 as usize,
-        config.http_idle_timeout_seconds.0 as u8,
+        config.max_request_body_size,
+        config.http_idle_timeout,
     )
     .await?;
     let address = listener.local_addr()?;
@@ -1032,6 +1028,7 @@ mod tests {
     mod workspace_write_shutdown;
 
     use std::collections::BTreeMap;
+    use std::path::PathBuf;
     use std::time::Duration;
 
     use super::*;
@@ -2064,7 +2061,7 @@ mod tests {
                     false,
                 )
                 .unwrap();
-                let listener = Listener::bind("127.0.0.1", 0, 1024, 0).await.unwrap();
+                let listener = Listener::bind("127.0.0.1", 0, 1024, Duration::ZERO).await.unwrap();
                 let address = SocketAddr::from((
                     [127, 0, 0, 1],
                     listener.local_addr().unwrap().port(),
@@ -2236,11 +2233,11 @@ mod tests {
             fs::create_dir(&build).await.unwrap();
             fs::write(build.join("index.html"), r#"<html><head><title>Default</title><link href="__GARCON_RUNTIME_BASE_PATH__/site.webmanifest"></head><body></body></html>"#).await.unwrap();
             fs::write(build.join("site.webmanifest"), r#"{"name":"Default","short_name":"Default"}"#).await.unwrap();
-            config.web_build_dir = build.to_string_lossy().into_owned();
+            config.web_build_dir = build.clone();
 
             fs::create_dir_all(&config.workspace_dir).await.unwrap();
             open_workspace(Path::new(&config.workspace_dir)).await.unwrap();
-            let settings = SettingsStore::open(&config.workspace_dir, SettingsStoreOptions::default()).await.unwrap();
+            let settings = SettingsStore::open(&config.workspace_dir.to_string_lossy(), SettingsStoreOptions::default()).await.unwrap();
             settings.save_settings(&serde_json::json!({
                 "ui":{"appIdentity":{"title":"  Tool & <Team>  "}},
                 "remoteSettingsVersion": 19,
@@ -2291,7 +2288,7 @@ mod tests {
                 let workspace = PathBuf::from(&config.workspace_dir);
                 fs::create_dir_all(&workspace).await.unwrap();
                 open_workspace(&workspace).await.unwrap();
-                let store = ExecutorConfigStore::open(&config.workspace_dir)
+                let store = ExecutorConfigStore::open(&config.workspace_dir.to_string_lossy())
                     .await
                     .unwrap();
                 let stored = store
@@ -2515,18 +2512,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn edge_review_validates_the_http_idle_limit_before_websocket_options() {
+    async fn starts_with_idle_timeouts_beyond_the_retired_runtime_limits() {
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let mut config = config(root.path());
-                config.http_idle_timeout_seconds = garcon_js::Number(256.0);
-                config.ws_idle_timeout_seconds = garcon_js::Number(961.0);
-                let error = Controller::start_without_local(config).await.err().unwrap();
-                assert_eq!(
-                    error.to_string(),
-                    "HTTP idle timeout must be at most 255 seconds"
-                );
+                config.http_idle_timeout = Duration::from_secs(256);
+                config.ws_idle_timeout = Duration::from_secs(961);
+                let controller = Controller::start_without_local(config).await.unwrap();
+                controller.shutdown().await.unwrap();
             })
             .await;
     }

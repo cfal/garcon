@@ -27,7 +27,7 @@ pub(super) struct RuntimeBindingOptions<'a> {
     pub chat_mutation_lock: Rc<KeyedLock>,
     pub notify_operational_notice: Rc<OperationalNotice>,
     pub on_settings_committed: Rc<SettingsCommitCallback>,
-    pub max_sessions: f64,
+    pub max_sessions: usize,
 }
 
 pub(super) fn runtime_bindings(

@@ -142,7 +142,7 @@ async fn both_cli_transports(mutation: Mutation) {
                 CliListenerOptions {
                     web_origin: "http://127.0.0.1".parse().unwrap(),
                     body_limit: 32 * 1024,
-                    idle_seconds: 10,
+                    idle_timeout: std::time::Duration::from_secs(10),
                     quiescing: Rc::default(),
                     routes: Rc::new(HttpControllerCliRoutes::new(&stores.routes())),
                     activities: Rc::new(ActivityTracker::default()),

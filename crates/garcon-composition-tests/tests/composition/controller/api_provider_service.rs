@@ -28,7 +28,9 @@ struct ModelEndpoint {
 
 impl ModelEndpoint {
     async fn respond(body: Value) -> Self {
-        let listener = Listener::bind("0.0.0.0", 0, 16 * 1024, 0).await.unwrap();
+        let listener = Listener::bind("0.0.0.0", 0, 16 * 1024, std::time::Duration::ZERO)
+            .await
+            .unwrap();
         let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         let calls = Rc::new(RefCell::new(Vec::new()));
         let shutdown = CancellationToken::new();

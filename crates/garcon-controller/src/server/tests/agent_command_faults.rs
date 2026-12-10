@@ -218,7 +218,7 @@ impl Fixture {
         config.bind_address = "127.0.0.1".into();
         config.auth_disabled = true;
         if !(provider.fork_delay.get().is_zero() && provider.project_delay.get().is_zero()) {
-            config.http_idle_timeout_seconds = garcon_js::Number(1.0);
+            config.http_idle_timeout = std::time::Duration::from_secs(1);
         }
         let base = root.path().to_str().unwrap().to_owned();
         config.project_base_path = base.clone();
