@@ -138,6 +138,7 @@ fn path_operations_match_the_javascript_path_helpers_for_joined_state_files() {
         "C:\\workspace\\\\nested",
         "C:\\workspace\\.\\nested",
         "C:\\workspace\\a\\..\\nested",
+        "\\\\server\\share",
         "\\\\server\\share\\dir",
         "relative\\nested",
         ".\\relative",
