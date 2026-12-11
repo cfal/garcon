@@ -2,7 +2,16 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkflowRunDetail } from '$shared/workflow-types';
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
-import { WorkflowRunSession, type WorkflowRunApi } from '$lib/workflows/runs/workflow-run-session.svelte.js';
+import {
+	WorkflowRunSession,
+	type WorkflowRunApi,
+	type WorkflowRunSessionOptions,
+} from '$lib/workflows/runs/workflow-run-session.svelte.js';
+import {
+	memoryRunReceiptStorage,
+	WORKFLOW_RUN_RECEIPT_LIMIT,
+	WorkflowRunReceipts,
+} from '$lib/workflows/runs/workflow-run-receipts.js';
 import { outstanding, pendingDecision, reviewLoopTrace } from '$lib/workflows/__tests__/workflow-fixtures.js';
 import WorkflowRunSurfaceTestHost from './WorkflowRunSurfaceTestHost.svelte';
 
@@ -49,7 +58,11 @@ function runApi(response: WorkflowRunDetail, overrides: Partial<WorkflowRunApi>)
 	};
 }
 
-function mount(response: WorkflowRunDetail, overrides: Partial<WorkflowRunApi> = {}) {
+function mount(
+	response: WorkflowRunDetail,
+	overrides: Partial<WorkflowRunApi> = {},
+	options: WorkflowRunSessionOptions = {},
+) {
 	const session = new WorkflowRunSession(
 		'run-synthetic',
 		runApi(response, overrides),
@@ -63,6 +76,7 @@ function mount(response: WorkflowRunDetail, overrides: Partial<WorkflowRunApi> =
 				fontSize: 12,
 			}),
 		},
+		options,
 	);
 	const rendered = render(WorkflowRunSurfaceTestHost, {
 		workflows: { ownerReady: true, run: () => session },
@@ -306,6 +320,32 @@ describe('WorkflowRunSurface', () => {
 		await waitFor(() => expect(screen.queryByText('Showing operations from page 11.')).toBeNull());
 		expect(session.model.nodes).toHaveLength(10);
 		expect(screen.getByRole('button', { name: 'Later operations' })).toBeTruthy();
+		session.dispose();
+	});
+
+	it('keeps Stop available when the browser receipt store is full', async () => {
+		const storage = memoryRunReceiptStorage();
+		for (let index = 0; index < WORKFLOW_RUN_RECEIPT_LIMIT; index += 1) {
+			storage.write(`run-other/${index}`, JSON.stringify({ owner: 'owner-a', requestId: `r-${index}` }));
+		}
+		const stop = vi.fn<WorkflowRunApi['stop']>(async () => ({ run: { ...detail().run, status: 'stopped', journalVersion: 3 } }));
+		const session = mount(
+			detail({ run: { ...detail().run, status: 'running' } }),
+			{ stop },
+			{ receipts: new WorkflowRunReceipts(storage, () => 'owner-a') },
+		);
+		const button = (await waitFor(() => {
+			const element = document.querySelector<HTMLButtonElement>('[data-workflow-stop]');
+			if (!element) throw new Error('Stop is not rendered');
+			return element;
+		}));
+		expect(button.disabled).toBe(false);
+		await fireEvent.click(button);
+		const dialog = await screen.findByRole('dialog');
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Stop' }));
+		await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+		expect(stop.mock.calls[0][0]).toMatchObject({ runId: 'run-synthetic' });
+		expect(storage.keys()).toHaveLength(WORKFLOW_RUN_RECEIPT_LIMIT);
 		session.dispose();
 	});
 

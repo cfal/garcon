@@ -96,8 +96,12 @@ function live(operation: WorkflowTraceOperation): WorkflowTraceOperation {
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((done) => (resolve = done));
-	return { promise, resolve };
+	let reject!: (error: unknown) => void;
+	const promise = new Promise<T>((done, fail) => {
+		resolve = done;
+		reject = fail;
+	});
+	return { promise, resolve, reject };
 }
 
 function harness(
@@ -644,15 +648,110 @@ describe('workflow run session', () => {
 		expect(storage.keys()).toHaveLength(WORKFLOW_RUN_RECEIPT_LIMIT - 1);
 	});
 
-	it('sends nothing when the receipt cannot be recorded', async () => {
+	it('keeps other actions fail-closed but sends Stop when a receipt cannot be recorded', async () => {
 		const storage = { ...memoryRunReceiptStorage(), write: () => undefined };
-		const stop = vi.fn<WorkflowRunApi['stop']>();
-		const { session } = harness({ stop }, undefined, new WorkflowRunReceipts(storage, () => 'owner-a'));
+		const stop = vi.fn<WorkflowRunApi['stop']>().mockRejectedValueOnce(new TypeError('network'));
+		stop.mockResolvedValue({ run: run({ status: 'stopped', journalVersion: 4 }) });
+		const addOperation = vi.fn<WorkflowRunApi['addOperation']>();
+		const { session } = harness({ stop, addOperation }, undefined, new WorkflowRunReceipts(storage, () => 'owner-a'));
 		sessions.push(session);
 		await session.refresh();
+		expect(await session.addOperation('op-write', 'fix', {})).toBe(false);
+		expect(session.actionError).toMatchObject({ action: 'add-operation', refusal: 'receipt-unrecorded' });
+		expect(addOperation).not.toHaveBeenCalled();
 		expect(await session.stop()).toBe(false);
-		expect(session.actionError).toMatchObject({ action: 'stop', refusal: 'receipt-unrecorded' });
-		expect(stop).not.toHaveBeenCalled();
+		expect(session.actionError).toMatchObject({ action: 'stop', outcomeUnknown: true, refusal: null });
+		expect(await session.stop()).toBe(true);
+		expect(stop).toHaveBeenCalledTimes(2);
+		expect(stop.mock.calls[1][0].requestId).toBe(stop.mock.calls[0][0].requestId);
+		expect(storage.keys()).toEqual([]);
+	});
+
+	it('sends Stop under one stable per-run identity when the receipt store is full, without growing it', async () => {
+		const storage = memoryRunReceiptStorage();
+		for (let index = 0; index < WORKFLOW_RUN_RECEIPT_LIMIT; index += 1) {
+			storage.write(`run-other/${workflowIntentDigest(String(index))}`, JSON.stringify({ owner: 'owner-a', requestId: `r-${index}` }));
+		}
+		const before = storage.keys().map((entry) => [entry, storage.read(entry)]);
+		const receipts = new WorkflowRunReceipts(storage, () => 'owner-a');
+		const first = harness({}, undefined, receipts);
+		const reloaded = harness({}, undefined, receipts);
+		sessions.push(first.session, reloaded.session);
+		await first.session.refresh();
+		await reloaded.session.refresh();
+		expect(await first.session.decide('op-review-1', 'approved', {})).toBe(false);
+		expect(first.session.actionError).toMatchObject({ refusal: 'receipts-full' });
+		expect(await first.session.stop()).toBe(true);
+		expect(await reloaded.session.stop()).toBe(true);
+		const [stopA, stopB] = [first.api.stop, reloaded.api.stop].map((stop) => vi.mocked(stop).mock.calls[0][0]);
+		expect(stopB.requestId).toBe(stopA.requestId);
+		expect(storage.keys().map((entry) => [entry, storage.read(entry)])).toEqual(before);
+	});
+
+	it.each([
+		['a late acknowledgement', (reply: ReturnType<typeof deferred<WorkflowRunResponse>>) =>
+			reply.resolve({ run: run({ journalVersion: 4, status: 'running' }) })],
+		['a late definite rejection', (reply: ReturnType<typeof deferred<WorkflowRunResponse>>) =>
+			reply.reject(new ApiError(409, 'This replay position is already recorded.', 'WORKFLOW_CONFLICT'))],
+	])('never lets %s for request A release replacement request B', async (_label, settleA) => {
+		const storage = memoryRunReceiptStorage();
+		const receipts = new WorkflowRunReceipts(storage, () => 'owner-a');
+		const replies: ReturnType<typeof deferred<WorkflowRunResponse>>[] = [];
+		const addOperation = vi.fn<WorkflowRunApi['addOperation']>(() => {
+			const reply = deferred<WorkflowRunResponse>();
+			replies.push(reply);
+			return reply.promise;
+		});
+		const stale = harness({ addOperation }, undefined, receipts);
+		const current = harness({ addOperation }, undefined, receipts);
+		sessions.push(stale.session, current.session);
+		await stale.session.refresh();
+		await current.session.refresh();
+		const lateA = stale.session.addOperation('op-write', 'fix', { note: 'Synthetic' });
+		const resentA = current.session.addOperation('op-write', 'fix', { note: 'Synthetic' });
+		replies[1].resolve({ run: run({ journalVersion: 4, status: 'running' }) });
+		expect(await resentA).toBe(true);
+		expect(storage.keys()).toEqual([]);
+		const repeatB = current.session.addOperation('op-write', 'fix', { note: 'Synthetic' });
+		const [requestA, , requestB] = addOperation.mock.calls.map(([request]) => request.requestId);
+		expect(requestB).not.toBe(requestA);
+		expect(storage.keys()).toHaveLength(1);
+		settleA(replies[0]);
+		await lateA;
+		const [key] = storage.keys();
+		expect(JSON.parse(storage.read(key) ?? '{}')).toMatchObject({ requestId: requestB });
+		replies[2].reject(new TypeError('network'));
+		expect(await repeatB).toBe(false);
+		expect(current.session.addOperation('op-write', 'fix', { note: 'Synthetic' })).toBeInstanceOf(Promise);
+		expect(addOperation.mock.calls[3][0].requestId).toBe(requestB);
+	});
+
+	it('never lets a disposed view release a replacement owner receipt or resurrect its state', async () => {
+		const storage = memoryRunReceiptStorage();
+		let owner = 'owner-a';
+		const receipts = new WorkflowRunReceipts(storage, () => owner);
+		const reply = deferred<WorkflowRunResponse>();
+		const onRunCommitted = vi.fn();
+		const addOperation = vi.fn<WorkflowRunApi['addOperation']>(() => reply.promise);
+		const stale = harness({ addOperation }, onRunCommitted, receipts);
+		await stale.session.refresh();
+		const lateA = stale.session.addOperation('op-write', 'fix', {});
+		stale.session.dispose();
+		storage.removeAll();
+		owner = 'owner-b';
+		const replacement = harness({ addOperation: vi.fn(() => new Promise<never>(() => undefined)) }, undefined, receipts);
+		sessions.push(replacement.session);
+		await replacement.session.refresh();
+		void replacement.session.addOperation('op-write', 'fix', {});
+		const replacementKeys = storage.keys().map((entry) => [entry, storage.read(entry)]);
+		expect(replacementKeys).toHaveLength(1);
+		const detailBefore = stale.session.detail;
+		reply.resolve({ run: run({ journalVersion: 9, status: 'stopped', archived: true }) });
+		expect(await lateA).toBe(true);
+		expect(storage.keys().map((entry) => [entry, storage.read(entry)])).toEqual(replacementKeys);
+		expect(stale.session.detail).toBe(detailBefore);
+		expect(stale.session.pendingAction).toBeNull();
+		expect(onRunCommitted).not.toHaveBeenCalled();
 	});
 
 	it('forgets the receipts of a run once it is archived', async () => {

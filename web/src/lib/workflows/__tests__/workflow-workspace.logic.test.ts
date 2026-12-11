@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { WorkflowRun, WorkflowRunDetail, WorkflowRunResponse } from '$shared/workflow-types';
+import type {
+	WorkflowRun,
+	WorkflowRunDetail,
+	WorkflowRunResponse,
+	WorkflowRunsResponse,
+} from '$shared/workflow-types';
 import { ApiError } from '$lib/api/client.js';
 import {
 	parsePersistedWorkflowDraft,
@@ -124,7 +129,7 @@ function listedRun(runId: string, overrides: Partial<WorkflowRun> = {}): Workflo
 describe('workflow workspace run list', () => {
 	it('applies committed run lifecycle mutations to the listed runs without polling', async () => {
 		const { workspace, deps } = harness();
-		const listRuns = vi.fn(async () => [listedRun('run-a'), listedRun('run-b')]);
+		const listRuns = vi.fn(async () => ({ runs: [listedRun('run-a'), listedRun('run-b')] }));
 		deps.listRuns = listRuns;
 		deps.runApi.getRun = async (runId): Promise<WorkflowRunDetail> => ({
 			run: listedRun(runId),
@@ -150,6 +155,126 @@ describe('workflow workspace run list', () => {
 		expect(await session.archive()).toBe(true);
 		expect(workspace.runList.map((run) => run.runId)).toEqual(['run-b']);
 		expect(listRuns).toHaveBeenCalledTimes(1);
+		workspace.destroy();
+	});
+});
+
+function runListServer(total: number, activeIndex: number) {
+	const state = {
+		runs: Array.from({ length: total }, (_, index) =>
+			listedRun(`run-${String(index).padStart(3, '0')}`, {
+				status: index === activeIndex ? 'running' : 'completed',
+			}),
+		),
+	};
+	const listRuns = vi.fn(async (cursor: string | undefined, _signal: AbortSignal): Promise<WorkflowRunsResponse> => {
+		const after = cursor === undefined ? -1 : state.runs.findIndex((run) => run.runId === cursor);
+		const older = state.runs.filter((run, index) => index > after && !run.archived);
+		const page = older.slice(0, 100);
+		return { runs: page, ...(older.length > 100 ? { nextCursor: page[99].runId } : {}) };
+	});
+	return { state, listRuns };
+}
+
+describe('workflow workspace run list pages', () => {
+	it('reaches an older active run one bounded page at a time and returns to the latest page', async () => {
+		const { workspace, deps } = harness();
+		const server = runListServer(150, 120);
+		deps.listRuns = server.listRuns;
+		workspace.setOwner('owner-a');
+		await workspace.refreshRunList();
+		expect(workspace.runList).toHaveLength(100);
+		expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(false);
+		expect(workspace.hasOlderRuns).toBe(true);
+		expect(workspace.hasNewerRuns).toBe(false);
+
+		await workspace.showOlderRuns();
+		expect(workspace.runList.map((run) => run.runId)).toContain('run-120');
+		expect(workspace.runList).toHaveLength(50);
+		expect(workspace.hasOlderRuns).toBe(false);
+		expect(workspace.hasNewerRuns).toBe(true);
+		const pageCursor = server.listRuns.mock.calls.at(-1)?.[0];
+		expect(pageCursor).toBe('run-099');
+
+		await workspace.refreshRunList();
+		expect(server.listRuns.mock.calls.at(-1)?.[0]).toBe(pageCursor);
+		expect(workspace.runList.map((run) => run.runId)).toContain('run-120');
+
+		await workspace.showNewerRuns();
+		expect(server.listRuns.mock.calls.at(-1)?.[0]).toBeUndefined();
+		expect(workspace.runList[0].runId).toBe('run-000');
+		expect(workspace.hasNewerRuns).toBe(false);
+
+		await workspace.showOlderRuns();
+		await workspace.showLatestRuns();
+		expect(workspace.runList[0].runId).toBe('run-000');
+		expect(workspace.hasNewerRuns).toBe(false);
+		expect(server.listRuns.mock.calls.every(([, signal]) => signal instanceof AbortSignal)).toBe(true);
+		workspace.destroy();
+	});
+
+	it('never publishes a page reply that a later navigation or refresh superseded', async () => {
+		const { workspace, deps } = harness();
+		const server = runListServer(150, 120);
+		const held: { cursor: string | undefined; release: () => void }[] = [];
+		let holding = false;
+		deps.listRuns = (cursor, signal) =>
+			holding
+				? new Promise((resolve) => held.push({ cursor, release: () => void server.listRuns(cursor, signal).then(resolve) }))
+				: server.listRuns(cursor, signal);
+		workspace.setOwner('owner-a');
+		await workspace.refreshRunList();
+		await workspace.showOlderRuns();
+		holding = true;
+		void workspace.refreshRunList();
+		void workspace.showNewerRuns();
+		expect(workspace.hasOlderRuns).toBe(false);
+		expect(workspace.hasNewerRuns).toBe(false);
+		expect(held.map((entry) => entry.cursor)).toEqual(['run-099', undefined]);
+		held[1].release();
+		await vi.waitFor(() => expect(workspace.runList[0].runId).toBe('run-000'));
+		held[0].release();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(workspace.runList[0].runId).toBe('run-000');
+		expect(workspace.hasOlderRuns).toBe(true);
+		workspace.destroy();
+	});
+
+	it('keeps an older page navigable after its last run is archived and shows the latest page after a start', async () => {
+		const { workspace, deps } = harness();
+		const server = runListServer(101, 100);
+		deps.listRuns = server.listRuns;
+		deps.runApi.getRun = async (runId): Promise<WorkflowRunDetail> => ({
+			run: server.state.runs.find((run) => run.runId === runId) ?? listedRun(runId),
+			inputs: {},
+			budget: { launchesUsed: 0, maxLaunches: 3 },
+			trace: [],
+			pending: [],
+			outstanding: outstanding({ canArchive: true }),
+		});
+		deps.runApi.archive = async (request) => {
+			server.state.runs = server.state.runs.map((run) =>
+				run.runId === request.runId ? { ...run, archived: true, journalVersion: 4 } : run,
+			);
+			return { run: listedRun(request.runId, { status: 'completed', archived: true, journalVersion: 4 }) };
+		};
+		workspace.setOwner('owner-a');
+		await workspace.refreshRunList();
+		await workspace.showOlderRuns();
+		expect(workspace.runList.map((run) => run.runId)).toEqual(['run-100']);
+		const session = workspace.openRun('run-100');
+		await session.refresh();
+		expect(await session.archive()).toBe(true);
+		expect(workspace.runList).toEqual([]);
+		expect(workspace.hasNewerRuns).toBe(true);
+		await workspace.refreshRunList();
+		expect(workspace.runList).toEqual([]);
+		expect(workspace.hasNewerRuns).toBe(true);
+
+		server.state.runs = [listedRun('run-new', { status: 'running' }), ...server.state.runs];
+		await workspace.showLatestRuns();
+		expect(workspace.runList[0].runId).toBe('run-new');
+		expect(workspace.hasNewerRuns).toBe(false);
 		workspace.destroy();
 	});
 });
@@ -276,20 +401,20 @@ describe('workflow workspace run receipts', () => {
 			outstanding: outstanding(),
 		});
 		const requestIds: string[] = [];
-		deps.runApi.stop = async (request) => {
+		deps.runApi.addOperation = async (request) => {
 			requestIds.push(request.requestId);
 			throw new TypeError('network');
 		};
 		workspace.setOwner('owner-a');
 		const session = workspace.openRun('run-a');
 		await session.refresh();
-		await session.stop();
+		await session.addOperation('op-write', 'fix', {});
 		expect(deps.runReceiptStorage.keys()).toHaveLength(1);
 		workspace.setOwner('owner-b');
 		expect(deps.runReceiptStorage.keys()).toEqual([]);
 		const other = workspace.openRun('run-a');
 		await other.refresh();
-		await other.stop();
+		await other.addOperation('op-write', 'fix', {});
 		expect(requestIds[1]).not.toBe(requestIds[0]);
 		workspace.destroy();
 	});

@@ -1,4 +1,9 @@
-import type { WorkflowBundle, WorkflowDefinition, WorkflowRun } from '$shared/workflow-types';
+import type {
+	WorkflowBundle,
+	WorkflowDefinition,
+	WorkflowRun,
+	WorkflowRunsResponse,
+} from '$shared/workflow-types';
 import type { EditorPresentationSettings } from '$lib/files/editor/code-editor-controller.svelte.js';
 import {
 	rendererThemeIdFor,
@@ -41,7 +46,7 @@ export interface WorkflowWorkspaceDeps
 	startReceiptStorage: WorkflowIntentReceiptStorage;
 	runReceiptStorage: WorkflowRunReceiptStorage;
 	runApi: WorkflowRunApi;
-	listRuns(signal: AbortSignal): Promise<readonly WorkflowRun[]>;
+	listRuns(cursor: string | undefined, signal: AbortSignal): Promise<WorkflowRunsResponse>;
 	editorSettings(): Omit<EditorPresentationSettings, 'editorThemeId'>;
 }
 
@@ -56,6 +61,9 @@ export class WorkflowWorkspace {
 	#pendingRestore: WorkflowSurfaceDescriptor[] = [];
 	#editorThemeId = $state<RendererThemeId>('standard-light');
 	#runListController: AbortController | null = null;
+	#runPageStarts = $state.raw<readonly (string | undefined)[]>([undefined]);
+	#shownRunPageStarts = $state.raw<readonly (string | undefined)[] | null>(null);
+	#olderRunsCursor = $state<string | null>(null);
 	readonly #receipts: WorkflowRunReceipts;
 
 	readonly #publishedStartReceipts = new Map<string, WorkflowIntentReceipt>();
@@ -253,15 +261,48 @@ export class WorkflowWorkspace {
 		for (const session of Object.values(this.runs)) session.sourceView?.editor?.reconfigure();
 	}
 
+	get hasOlderRuns(): boolean {
+		return this.#runListSettled && this.#olderRunsCursor !== null;
+	}
+
+	get hasNewerRuns(): boolean {
+		return this.#runListSettled && this.#runPageStarts.length > 1;
+	}
+
+	get #runListSettled(): boolean {
+		return this.#shownRunPageStarts === this.#runPageStarts;
+	}
+
+	showOlderRuns(): Promise<void> {
+		const cursor = this.#olderRunsCursor;
+		if (!this.hasOlderRuns || cursor === null) return Promise.resolve();
+		this.#runPageStarts = [...this.#runPageStarts, cursor];
+		return this.refreshRunList();
+	}
+
+	showNewerRuns(): Promise<void> {
+		if (!this.hasNewerRuns) return Promise.resolve();
+		this.#runPageStarts = this.#runPageStarts.slice(0, -1);
+		return this.refreshRunList();
+	}
+
+	showLatestRuns(): Promise<void> {
+		if (this.#runPageStarts.length > 1) this.#runPageStarts = [undefined];
+		return this.refreshRunList();
+	}
+
 	async refreshRunList(): Promise<void> {
 		this.#runListController?.abort();
 		const controller = new AbortController();
 		this.#runListController = controller;
+		const starts = this.#runPageStarts;
 		this.runListLoading = true;
 		try {
-			const runs = await this.deps.listRuns(controller.signal);
-			if (controller.signal.aborted) return;
-			this.runList = runs.filter((run) => !run.archived);
+			const page = await this.deps.listRuns(starts.at(-1), controller.signal);
+			if (controller.signal.aborted || starts !== this.#runPageStarts) return;
+			this.runList = page.runs.filter((run) => !run.archived);
+			this.#olderRunsCursor = page.nextCursor ?? null;
+			this.#shownRunPageStarts = starts;
 			this.runListError = null;
 		} catch (error) {
 			if (controller.signal.aborted || isAbortError(error)) return;
@@ -280,6 +321,9 @@ export class WorkflowWorkspace {
 		this.drafts = {};
 		this.runs = {};
 		this.runList = [];
+		this.#runPageStarts = [undefined];
+		this.#shownRunPageStarts = null;
+		this.#olderRunsCursor = null;
 		this.#pendingRestore = [];
 		this.deps.draftStorage.removeAll();
 		this.deps.runViewStorage.removeAll();

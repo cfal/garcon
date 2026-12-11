@@ -71,7 +71,7 @@
 	function startedPublished(run: WorkflowRun): void {
 		launching = null;
 		workflows.openRun(run.runId);
-		void workflows.refreshRunList();
+		void workflows.showLatestRuns();
 		void workspace.openWorkflowSurface(workflowRunSurface(run.runId)).catch(reportFailure);
 	}
 
@@ -203,7 +203,13 @@
 				<p class="px-1 text-destructive" role="alert">{workflows.runListError}</p>
 			{:else if workflows.runList.length === 0}
 				<p class="px-1 text-muted-foreground">
-					{workflows.runListLoading ? m.workflow_loading() : m.workflow_runs_empty()}
+					{#if workflows.runListLoading}
+						{m.workflow_loading()}
+					{:else if workflows.hasNewerRuns}
+						{m.workflow_runs_page_empty()}
+					{:else}
+						{m.workflow_runs_empty()}
+					{/if}
 				</p>
 			{/if}
 			<ul>
@@ -222,6 +228,20 @@
 					</li>
 				{/each}
 			</ul>
+			{#if workflows.hasNewerRuns || workflows.hasOlderRuns}
+				<div class="flex gap-1 px-1 pt-1" data-workflow-run-pages>
+					{#if workflows.hasNewerRuns}
+						<button type="button" class="workflow-button" onclick={() => void workflows.showNewerRuns()}
+							>{m.workflow_runs_newer()}</button
+						>
+					{/if}
+					{#if workflows.hasOlderRuns}
+						<button type="button" class="workflow-button" onclick={() => void workflows.showOlderRuns()}
+							>{m.workflow_runs_older()}</button
+						>
+					{/if}
+				</div>
+			{/if}
 		</div>
 	{/if}
 </section>
