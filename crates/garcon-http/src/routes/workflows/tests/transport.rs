@@ -261,3 +261,112 @@ async fn a_reply_over_its_encoded_limit_is_refused() {
         Some(1024)
     );
 }
+
+struct Held(std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<()>>>);
+
+impl Serialize for Held {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Ok(receiver) = self.0.lock() {
+            let _ = receiver.recv_timeout(Duration::from_secs(10));
+        }
+        serializer.serialize_unit()
+    }
+}
+
+#[tokio::test]
+async fn a_committed_mutation_reply_survives_a_saturated_codec() {
+    LocalSet::new()
+        .run_until(async {
+            let gate = Rc::new(Notify::new());
+            let recorder = Rc::new(Recorder::default());
+            *recorder.gate.borrow_mut() = Some(gate.clone());
+            let codec = Rc::new(JsonCodec::new());
+            let routes = create_workflow_run_routes(recorder.clone(), codec.clone());
+            let fence = WorkspaceWriteFence::default();
+            let url = Url::parse("http://localhost/api/v1/workflows/runs/decide").unwrap();
+            let route = &routes[url.path()][&Method::POST];
+            let mut decision = Box::pin(invoke_raw_route(
+                route,
+                decide_request(),
+                url.clone(),
+                browser().with_workspace_writes(Some(fence.clone())),
+            ));
+            let entered = recorder.entered.clone();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                tokio::select! {
+                    biased;
+                    () = entered.notified() => {}
+                    _ = &mut decision => panic!("the route finished before the mutation started"),
+                }
+            })
+            .await
+            .expect("the mutation starts");
+
+            let (release, receiver) = std::sync::mpsc::channel::<()>();
+            let receiver = std::sync::Arc::new(std::sync::Mutex::new(receiver));
+            let signal = CancellationToken::new();
+            let mut held: Vec<_> = (0..9)
+                .map(|_| Box::pin(codec.encode(Held(receiver.clone()), REPLY_LIMIT, &signal)))
+                .collect();
+            for future in &mut held {
+                assert!(futures::poll!(future.as_mut()).is_pending());
+            }
+            let probe = codec
+                .encode("probe".to_owned(), REPLY_LIMIT, &signal)
+                .await
+                .expect_err("the codec is saturated");
+            assert_eq!(
+                probe.downcast_ref::<DomainError>().map(|error| error.code),
+                Some(ErrorCode::TRANSCRIPT_WORK_BUSY)
+            );
+
+            let (status, body) = call(
+                &routes,
+                Method::GET,
+                "/api/v1/workflows/definitions",
+                None,
+                browser(),
+            )
+            .await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(body["errorCode"], "WORKFLOW_EVALUATION_BUSY");
+            assert_eq!(body["retryable"], true);
+
+            let refused = invoke_raw_route(
+                route,
+                decide_request(),
+                url,
+                browser().with_workspace_writes(Some(fence.clone())),
+            )
+            .await
+            .unwrap();
+            assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(
+                recorder
+                    .calls
+                    .borrow()
+                    .iter()
+                    .filter(|call| call.starts_with("decide:"))
+                    .count(),
+                1
+            );
+
+            gate.notify_one();
+            let reply = tokio::time::timeout(Duration::from_secs(10), decision)
+                .await
+                .expect("the committed mutation replies")
+                .unwrap();
+            assert_eq!(reply.status(), StatusCode::OK);
+            let RouteBody::Buffered(Some(bytes)) = reply.into_body() else {
+                panic!("a buffered reply");
+            };
+            let body: Value = garcon_js::json::from_slice(&bytes).unwrap();
+            assert_eq!(body["run"]["runId"], "run-a");
+            assert_eq!(*recorder.completed.borrow(), ["decide:operation-a"]);
+
+            drop(release);
+            drop(held);
+            codec.close_and_join().await;
+        })
+        .await;
+}
