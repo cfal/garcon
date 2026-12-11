@@ -591,11 +591,11 @@ async fn handoff_details_expose_ledger_metadata_only_after_startup_repair() {
             config.auth_disabled = true;
             let base = root.path().to_str().unwrap().to_owned();
             config.project_base_path = base.clone();
-            let (release, hold) = oneshot::channel();
-            let restarted = start_with_repair_gate(
+            let repair = hold_metadata_repair(root.path()).await;
+            let restarted = start_with_hooks(
                 config,
                 Rc::new(Local::new(base, &provider).with_agent(&target, "codex")),
-                Some(hold),
+                ControllerTestHooks::default(),
             )
             .await;
             let details = async || {
@@ -617,7 +617,7 @@ async fn handoff_details_expose_ledger_metadata_only_after_startup_repair() {
                 assert_eq!(cold["firstMessage"], "");
                 assert_eq!(cold["lastActivityAt"], Value::Null);
 
-                release.send(()).unwrap();
+                repair.release();
                 let frame = browser
                     .next_matching(&["chat-list-refresh-requested"])
                     .await;

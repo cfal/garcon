@@ -11,8 +11,6 @@ mod startup;
 mod startup_events;
 
 pub(crate) use startup::{ChatSurfaceOptions, StartedChatSurface, start_chat_surface};
-#[cfg(test)]
-pub(crate) use startup::{ChatSurfaceTestHooks, StartupMetadataCloseGate};
 
 use std::{collections::HashSet, path::Path, rc::Rc};
 
@@ -96,10 +94,6 @@ pub(crate) struct ChatReadStorage {
     pub transcript: TranscriptStorage,
 }
 
-#[cfg(test)]
-pub(crate) type TranscriptStoreConstructor =
-    Box<dyn FnOnce(&str, TranscriptLedgerStoreOptions) -> ExecutorResult<TranscriptLedgerStore>>;
-
 impl ChatReadStorage {
     pub(crate) async fn open(
         workspace: &Path,
@@ -107,17 +101,12 @@ impl ChatReadStorage {
         settings_options: SettingsStoreOptions,
         ledger_options: TranscriptLedgerServiceOptions,
         activities: Rc<ActivityTracker>,
-        #[cfg(test)] store_constructor: Option<TranscriptStoreConstructor>,
+        connection_cache_size: Option<usize>,
     ) -> ExecutorResult<Self> {
         let registry = ChatRegistry::open_with_options(workspace, registry_options).await?;
         let settings = SettingsStore::open(&workspace.to_string_lossy(), settings_options).await?;
-        let transcript = TranscriptStorage::open(
-            workspace,
-            ledger_options,
-            activities,
-            #[cfg(test)]
-            store_constructor,
-        )?;
+        let transcript =
+            TranscriptStorage::open(workspace, ledger_options, activities, connection_cache_size)?;
         Ok(Self {
             registry,
             settings,
@@ -226,21 +215,16 @@ impl TranscriptStorage {
         workspace: &Path,
         options: TranscriptLedgerServiceOptions,
         activities: Rc<ActivityTracker>,
-        #[cfg(test)] store_constructor: Option<TranscriptStoreConstructor>,
+        connection_cache_size: Option<usize>,
     ) -> ExecutorResult<Self> {
         let root = workspace.join("transcript-ledgers");
         let root = root.to_string_lossy();
         let store_options = TranscriptLedgerStoreOptions {
             activity_tracker: Some(activities),
+            connection_cache_size,
             ..Default::default()
         };
-        let construct = TranscriptLedgerStore::new_managed;
-        #[cfg(test)]
-        let construct = |root: &str, options| match store_constructor {
-            Some(constructor) => constructor(root, options),
-            None => construct(root, options),
-        };
-        let store = Rc::new(construct(&root, store_options)?);
+        let store = Rc::new(TranscriptLedgerStore::new_managed(&root, store_options)?);
         let service = Rc::new(TranscriptLedgerService::new(store.clone(), options));
         Ok(Self { store, service })
     }

@@ -15,6 +15,7 @@ use garcon_base::{
     event_loop::spawn_started,
     event_loop_stalls::ActivityTracker,
     log::{Logger, create_agent_logger},
+    panic_containment::test_fault,
     subscription::Subscription,
 };
 use garcon_chats::{
@@ -69,6 +70,7 @@ use garcon_stores::{
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
+use crate::fault_points::METADATA_REPAIR;
 use crate::scheduled_prompts::ScheduledPrompts;
 
 #[cfg(test)]
@@ -102,19 +104,6 @@ use store_bootstrap::{
     OpenChatStores, close_startup_metadata, drain_startup_ownership, open_chat_stores,
 };
 
-#[cfg(test)]
-#[derive(Default)]
-pub(crate) struct ChatSurfaceTestHooks {
-    pub metadata_close: Option<StartupMetadataCloseGate>,
-    pub store_constructor: Option<super::TranscriptStoreConstructor>,
-}
-
-#[cfg(test)]
-pub(crate) struct StartupMetadataCloseGate {
-    pub resume: tokio::sync::oneshot::Receiver<()>,
-    pub closed: tokio::sync::oneshot::Sender<()>,
-}
-
 pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) workspace: &'a Path,
     pub(crate) base_path: String,
@@ -131,8 +120,7 @@ pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) clock: Rc<dyn Clock>,
     pub(crate) ledger_opened: Box<dyn FnOnce(Rc<TranscriptLedgerService>) + 'a>,
     pub(crate) bind_browser: Box<BindBrowser>,
-    #[cfg(test)]
-    pub(crate) test: ChatSurfaceTestHooks,
+    pub(crate) ledger_connection_cache_size: Option<usize>,
 }
 
 pub(crate) struct StartedChatSurface {
@@ -196,12 +184,7 @@ pub(crate) async fn start_chat_surface(
         clock,
         ledger_opened,
         bind_browser,
-        #[cfg(test)]
-            test:
-            ChatSurfaceTestHooks {
-                metadata_close: metadata_close_gate,
-                store_constructor,
-            },
+        ledger_connection_cache_size,
     } = options;
     let artifacts = Rc::new(
         TranscriptArtifactRoutes::open(
@@ -254,7 +237,7 @@ pub(crate) async fn start_chat_surface(
             return Err(error);
         }
     };
-    let agent_commands = Rc::new(AgentCommandRuntime::default());
+    let agent_commands = Rc::new(AgentCommandRuntime::new(workspace));
     let opened = open_chat_stores(
         &foundation,
         OpenChatStores {
@@ -268,8 +251,7 @@ pub(crate) async fn start_chat_surface(
             events: events.clone(),
             command_sink: agent_commands.sink(),
             ledger_opened,
-            #[cfg(test)]
-            store_constructor,
+            connection_cache_size: ledger_connection_cache_size,
         },
     )
     .await;
@@ -325,12 +307,7 @@ pub(crate) async fn start_chat_surface(
             foundation.dispose_after_failed_start().await;
             artifacts.close().await;
             opened.carryover.close();
-            close_startup_metadata(
-                &opened.metadata,
-                #[cfg(test)]
-                metadata_close_gate,
-            )
-            .await;
+            close_startup_metadata(&opened.metadata, workspace).await;
             return Err(error);
         }
     };
@@ -465,12 +442,7 @@ pub(crate) async fn start_chat_surface(
                 execution.manager.dispose().await,
                 logger.as_ref(),
             );
-            close_startup_metadata(
-                &opened.metadata,
-                #[cfg(test)]
-                metadata_close_gate,
-            )
-            .await;
+            close_startup_metadata(&opened.metadata, workspace).await;
             return Err(error);
         }
     };
@@ -723,36 +695,16 @@ impl StartedChatSurface {
         self.metadata.clone()
     }
 
-    #[cfg(test)]
-    pub(crate) fn agent_command_request_count(&self) -> usize {
-        self.agent_commands.requests.get()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn agent_command_terminal_waits(&self) -> Rc<std::cell::Cell<usize>> {
-        self.agent_commands.terminal_waits.clone()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn capture_agent_command_requests(&self) {
-        self.agent_commands.capture_requests.set(true);
-    }
-
     pub(crate) fn transcript_reader(&self) -> Rc<TranscriptViewReader> {
         self.reader.clone()
     }
 
-    pub(crate) fn repair_metadata(
-        &self,
-        #[cfg(test)] gate: Option<tokio::sync::oneshot::Receiver<()>>,
-    ) {
+    pub(crate) fn repair_metadata(&self, workspace: &Path) {
         let wiring = self.wiring.clone();
         let logger = self.logger.clone();
+        let workspace = workspace.to_owned();
         self.startup_tasks.spawn_local(async move {
-            #[cfg(test)]
-            if let Some(gate) = gate {
-                let _ = gate.await;
-            }
+            test_fault::reach(METADATA_REPAIR, &workspace).await;
             if let Err(error) = wiring.repair_chat_metadata().await {
                 logger.warn(&format!("Metadata repair failed: {error}"));
             }

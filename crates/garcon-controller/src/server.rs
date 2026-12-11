@@ -95,7 +95,8 @@ use super::workspace_version::open_workspace;
 
 pub use garcon_base::panic_containment::install_panic_hook;
 pub use garcon_base::runtime_thread::run_on_server_thread;
-pub use options::{ControllerOptions, ShutdownPhases};
+pub use options::ControllerOptions;
+use options::ShutdownPhases;
 pub use runtime_environment::{ControllerStartup, install as install_runtime_environment};
 #[cfg(test)]
 pub(crate) use test_hooks::ControllerTestHooks;
@@ -202,6 +203,7 @@ impl Controller {
             clock,
             logger,
             telegram_transport,
+            ledger_connection_cache_size,
             mut resources,
         } = options;
         if std::env::var_os("GARCON_AGENT_EXECUTOR_CONFIG").is_some_and(|value| !value.is_empty()) {
@@ -237,6 +239,7 @@ impl Controller {
                 logger: logger.clone(),
                 shutting_down: Rc::clone(&shutting_down),
                 telegram_transport,
+                ledger_connection_cache_size,
             },
             start_local,
             &mut startup.resources,
@@ -337,10 +340,7 @@ impl Controller {
             },
         );
         if let Some(chats) = &startup.resources.chats {
-            chats.repair_metadata(
-                #[cfg(test)]
-                startup.resources.test.metadata_repair_gate.take(),
-            );
+            chats.repair_metadata(startup.lease.workspace_dir());
         }
         Ok(Self {
             address,
@@ -391,6 +391,7 @@ struct StartupCollaborators {
     logger: Rc<dyn Logger>,
     shutting_down: Rc<Cell<bool>>,
     telegram_transport: Option<crate::telegram::TelegramTransport>,
+    ledger_connection_cache_size: Option<usize>,
 }
 
 struct BoundController {
@@ -444,6 +445,7 @@ async fn bind_controller(
         logger,
         shutting_down,
         telegram_transport,
+        ledger_connection_cache_size,
     } = collaborators;
     let logger = &logger;
     let activities = &resources.activities;
@@ -565,8 +567,7 @@ async fn bind_controller(
                     ));
                 }
             }),
-            #[cfg(test)]
-            test: std::mem::take(&mut resources.test.chat_surface),
+            ledger_connection_cache_size,
             bind_browser: Box::new({
                 let instance_id = instance_id.clone();
                 let activities = activities.clone();
@@ -902,7 +903,8 @@ mod tests {
 
     use super::*;
     use crate::config::{ConfigEnvironment, parse_server_config};
-    use garcon_base::workspace_lease::WORKSPACE_LOCK_NAME;
+    use crate::fault_points::METADATA_REPAIR;
+    use garcon_base::{path_boundary::realpath, workspace_lease::WORKSPACE_LOCK_NAME};
     use garcon_interface::{execution_runtime::ExecutionRuntimeApi, resources::ExecutorResult};
     use garcon_ipc::{Endpoint, RuntimeKind};
     use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
@@ -931,6 +933,10 @@ mod tests {
         .unwrap()
     }
 
+    pub(super) async fn hold_metadata_repair(root: &Path) -> test_fault::Gate {
+        test_fault::hold(METADATA_REPAIR, &realpath(root).await.unwrap())
+    }
+
     async fn cli_endpoint(config_dir: &Path) -> Endpoint {
         Endpoint::resolve(config_dir, RuntimeKind::Controller)
             .await
@@ -943,6 +949,7 @@ mod tests {
             options.clock = clock;
         }
         options.telegram_transport = hooks.telegram_transport.take();
+        options.ledger_connection_cache_size = hooks.ledger_connection_cache_size.take();
         if let LocalExecutorStart::Managed(local) = &mut options.local {
             if let Some(timings) = hooks.local_timings.take() {
                 local.timings = timings;

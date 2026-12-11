@@ -9,7 +9,6 @@ use garcon_stores::{
 
 use super::{ShutdownPhases, local_executor::SupervisionTimings};
 use crate::{
-    chat_surface::ChatSurfaceTestHooks,
     pull_request_reviews::setup_worker::PullRequestReviewsRuntime, telegram::TelegramTransport,
 };
 
@@ -23,9 +22,8 @@ pub(crate) struct ControllerTestHooks {
     pub telegram_transport: Option<TelegramTransport>,
     pub local_timings: Option<SupervisionTimings>,
     pub local_spawned: Option<tokio::sync::mpsc::UnboundedSender<u32>>,
+    pub ledger_connection_cache_size: Option<usize>,
     pub workspace_route_inventory: Vec<(String, bool)>,
-    pub metadata_repair_gate: Option<tokio::sync::oneshot::Receiver<()>>,
-    pub chat_surface: ChatSurfaceTestHooks,
     pub before_listener_bind: Option<ObserveStores>,
     pub review_store: ReviewStoreTestOptions,
     pub ticket_store: TicketStoreOptions,

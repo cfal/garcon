@@ -182,3 +182,59 @@ async fn a_cancellable_hold_ends_when_its_token_is_cancelled() {
         Some(Reached::Proceed)
     );
 }
+
+#[tokio::test]
+async fn a_counting_tally_lets_every_point_proceed_and_counts_each_one() {
+    let tally = count(SITE, "counted");
+    assert_eq!(tally.count(), 0);
+    assert_eq!(reach_blocking(SITE, "counted"), Reached::Proceed);
+    assert_eq!(reach(SITE, "counted/beneath").await, Reached::Proceed);
+    assert_eq!(reach_blocking(SITE, "counted"), Reached::Proceed);
+    assert_eq!(tally.count(), 3);
+}
+
+#[test]
+fn a_failing_tally_fails_every_point_and_counts_each_one() {
+    let tally = fail_all(SITE, "failed-all");
+    assert_eq!(reach_blocking(SITE, "failed-all"), Reached::Fail);
+    assert_eq!(reach_blocking(SITE, "failed-all"), Reached::Fail);
+    assert_eq!(tally.count(), 2);
+}
+
+#[test]
+fn a_tally_counts_only_its_own_site_and_scope() {
+    let tally = fail_all(SITE, "tallied");
+    let _other = count(SITE, "tallied.other");
+    assert_eq!(reach_blocking(SITE, "tallied.other"), Reached::Proceed);
+    assert_eq!(
+        reach_blocking("test_fault.other", "tallied"),
+        Reached::Proceed
+    );
+    assert_eq!(reach_blocking(SITE, "untallied"), Reached::Proceed);
+    assert_eq!(tally.count(), 0);
+}
+
+#[test]
+fn dropping_a_tally_disarms_it_and_frees_its_scope() {
+    let tally = fail_all(SITE, "dropped-tally");
+    assert_eq!(reach_blocking(SITE, "dropped-tally"), Reached::Fail);
+    drop(tally);
+    assert_eq!(reach_blocking(SITE, "dropped-tally"), Reached::Proceed);
+    let mut gate = fail(SITE, "dropped-tally");
+    assert_eq!(reach_blocking(SITE, "dropped-tally"), Reached::Fail);
+    gate.entered_blocking();
+}
+
+#[test]
+#[should_panic(expected = "already armed")]
+fn a_tally_is_refused_around_an_armed_gate() {
+    let _gate = hold(SITE, "tally-around/inner");
+    let _tally = count(SITE, "tally-around");
+}
+
+#[test]
+#[should_panic(expected = "already armed")]
+fn a_gate_is_refused_beneath_an_armed_tally() {
+    let _tally = fail_all(SITE, "tally-beneath");
+    let _gate = pass(SITE, "tally-beneath/inner");
+}

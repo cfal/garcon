@@ -197,7 +197,13 @@ fn telegram_hooks(script: &Rc<RecordingTelegram>) -> ControllerTestHooks {
 }
 
 async fn project_fault_fixture(hooks: ControllerTestHooks) -> (Fixture, Rc<ProjectFaults>) {
-    let root = tempfile::tempdir().unwrap();
+    project_fault_fixture_in(tempfile::tempdir().unwrap(), hooks).await
+}
+
+async fn project_fault_fixture_in(
+    root: tempfile::TempDir,
+    hooks: ControllerTestHooks,
+) -> (Fixture, Rc<ProjectFaults>) {
     let mut config = config(root.path());
     config.auth_disabled = true;
     let base = root.path().to_string_lossy().into_owned();
@@ -807,12 +813,10 @@ async fn publishes_pre_run_failures_through_list_snapshot_and_websocket_while_st
     LocalSet::new()
         .run_until(async {
             for from_agent in [true, false] {
-                let (release, held) = oneshot::channel();
-                let hooks = ControllerTestHooks {
-                    metadata_repair_gate: Some(held),
-                    ..Default::default()
-                };
-                let (fixture, project) = project_fault_fixture(hooks).await;
+                let root = tempfile::tempdir().unwrap();
+                let release = hold_metadata_repair(root.path()).await;
+                let (fixture, project) =
+                    project_fault_fixture_in(root, ControllerTestHooks::default()).await;
                 timeout(WAIT, async {
                     let mut browser = browser(&fixture).await;
                     let repair = fixture.controller.chats().startup_tasks();
@@ -874,7 +878,7 @@ async fn publishes_pre_run_failures_through_list_snapshot_and_websocket_while_st
                     );
                     assert_error_in_list_and_snapshot(&fixture).await;
                     assert!(!repair.is_empty());
-                    release.send(()).unwrap();
+                    release.release();
                     while !repair.is_empty() {
                         tokio::task::yield_now().await;
                     }

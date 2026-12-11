@@ -1,11 +1,13 @@
 use garcon_base::{
     json_file_store::{ReadJsonStateError, testing::hold_rename},
+    panic_containment::test_fault,
+    path_boundary::realpath,
     workspace_lease::{AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease},
 };
 use tokio::sync::oneshot;
 
 use super::*;
-use crate::chat_surface::StartupMetadataCloseGate;
+use crate::fault_points::{STARTUP_METADATA_CLOSE, STARTUP_METADATA_CLOSED};
 
 async fn refuses_bad_state_at_startup(file_name: &str, in_workspace: bool) {
     for is_directory in [false, true] {
@@ -76,9 +78,7 @@ async fn startup_repair_gate_belongs_to_the_controller_being_started() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let other_root = tempfile::tempdir().unwrap();
-            let (release, hold) = oneshot::channel();
-            let mut resources = ControllerResources::default();
-            resources.test.metadata_repair_gate = Some(hold);
+            let mut repair = hold_metadata_repair(root.path()).await;
 
             let other = Controller::start_for_test(config(other_root.path()))
                 .await
@@ -88,17 +88,14 @@ async fn startup_repair_gate_belongs_to_the_controller_being_started() {
                 .expect("the other controller took the repair gate")
                 .unwrap();
 
-            let controller = Controller::start_with_resources(
-                config(root.path()),
-                async |_| Ok(None),
-                resources,
-                Rc::new(create_logger("server")),
-                bind_listener,
-            )
-            .await
-            .unwrap();
+            let controller = Controller::start_for_test(config(root.path()))
+                .await
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(10), repair.entered())
+                .await
+                .expect("the started controller did not reach its repair gate");
             assert!(!controller.chats().startup_tasks().is_empty());
-            release.send(()).unwrap();
+            repair.release();
             controller.shutdown().await.unwrap();
         })
         .await;
@@ -110,13 +107,10 @@ async fn failed_chat_surface_start_drains_metadata_before_releasing_the_lease() 
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let (arm, armed) = oneshot::channel();
-            let (resume, wait) = oneshot::channel();
-            let (closed, reached) = oneshot::channel();
-            let mut resources = ControllerResources::default();
-            resources.test.chat_surface.metadata_close = Some(StartupMetadataCloseGate {
-                resume: wait,
-                closed,
-            });
+            let scope = realpath(root.path()).await.unwrap();
+            let close = test_fault::hold(STARTUP_METADATA_CLOSE, &scope);
+            let mut closed = test_fault::pass(STARTUP_METADATA_CLOSED, &scope);
+            let resources = ControllerResources::default();
             let outer_cleanup = resources.test.closed.clone();
 
             let other_root = tempfile::tempdir().unwrap();
@@ -157,8 +151,10 @@ async fn failed_chat_surface_start_drains_metadata_before_releasing_the_lease() 
                 result = tokio::time::timeout(Duration::from_secs(30), &mut rename.entered) =>
                     result.expect("metadata debounce must reach its rename").unwrap(),
             }
-            resume.send(()).unwrap();
-            reached.await.unwrap();
+            close.release();
+            tokio::time::timeout(Duration::from_secs(30), closed.entered())
+                .await
+                .expect("startup metadata must close while its rename is held");
             assert!(
                 outer_cleanup.borrow().is_empty(),
                 "failed startup left chat cleanup with the metadata rename still held"
@@ -187,24 +183,18 @@ async fn failed_chat_surface_start_drains_metadata_before_releasing_the_lease() 
 }
 
 #[tokio::test]
-async fn dropped_or_failed_setup_drops_both_startup_gates() {
+async fn dropped_or_failed_setup_never_reaches_either_startup_gate() {
     LocalSet::new()
         .run_until(async {
             for run_setup in [false, true] {
                 let root = tempfile::tempdir().unwrap();
-                let (release, repair) = oneshot::channel();
-                let (resume, wait) = oneshot::channel();
-                let (closed, mut reached) = oneshot::channel();
-                let mut resources = ControllerResources::default();
-                resources.test.metadata_repair_gate = Some(repair);
-                resources.test.chat_surface.metadata_close = Some(StartupMetadataCloseGate {
-                    resume: wait,
-                    closed,
-                });
+                let scope = realpath(root.path()).await.unwrap();
+                let mut repair = hold_metadata_repair(root.path()).await;
+                let mut close = test_fault::hold(STARTUP_METADATA_CLOSE, &scope);
                 let setup = Controller::start_with_resources(
                     config(root.path()),
                     async |_| Err("Synthetic Local setup failure".into()),
-                    resources,
+                    ControllerResources::default(),
                     Rc::new(create_logger("server")),
                     async |_| panic!("listener bound after setup failed"),
                 );
@@ -214,11 +204,17 @@ async fn dropped_or_failed_setup_drops_both_startup_gates() {
                 } else {
                     drop(setup);
                 }
-                assert!(release.is_closed(), "setup left the repair gate armed");
-                assert!(resume.is_closed(), "setup left the close gate armed");
-                assert_eq!(
-                    reached.try_recv(),
-                    Err(oneshot::error::TryRecvError::Closed)
+                assert!(
+                    tokio::time::timeout(Duration::ZERO, repair.entered())
+                        .await
+                        .is_err(),
+                    "setup reached the repair gate"
+                );
+                assert!(
+                    tokio::time::timeout(Duration::ZERO, close.entered())
+                        .await
+                        .is_err(),
+                    "setup reached the close gate"
                 );
             }
         })
