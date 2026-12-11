@@ -32,14 +32,14 @@ const ENVIRONMENT_SOURCES: [&str; 2] = ["AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN
 const OAUTH_SOURCE: &str = "fx login";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FxStatus {
+pub(crate) struct FxStatus {
     pub auth: String,
     pub auth_help: Option<String>,
     pub settings_error: Option<String>,
     pub build_revision: Option<String>,
 }
 
-pub fn parse_fx_status(stdout: &str) -> ExecutorResult<FxStatus> {
+pub(crate) fn parse_fx_status(stdout: &str) -> ExecutorResult<FxStatus> {
     let value = parse_object(stdout).ok_or_else(|| unreadable(STATUS_COMMAND))?;
     let text = |key: &str| {
         value
@@ -62,7 +62,7 @@ pub fn parse_fx_status(stdout: &str) -> ExecutorResult<FxStatus> {
     })
 }
 
-pub fn parse_fx_version(stdout: &str) -> Option<&str> {
+pub(crate) fn parse_fx_version(stdout: &str) -> Option<&str> {
     let line = stdout
         .lines()
         .map(str::trim)
@@ -105,7 +105,7 @@ fn signed_out(detail: String) -> AgentAuthStatus {
     }
 }
 
-pub fn auth_status(status: &FxStatus) -> AgentAuthStatus {
+pub(crate) fn auth_status(status: &FxStatus) -> AgentAuthStatus {
     if status.auth == SIGNED_OUT_AUTH || status.settings_error.is_some() {
         let detail = status
             .settings_error
@@ -129,7 +129,7 @@ pub fn auth_status(status: &FxStatus) -> AgentAuthStatus {
     }
 }
 
-pub struct FxProbes {
+pub(crate) struct FxProbes {
     pub config: FxConfig,
     identity: InFlightProbes<String>,
     status: InFlightProbes<FxStatus>,
@@ -137,7 +137,7 @@ pub struct FxProbes {
 }
 
 impl FxProbes {
-    pub fn new(config: FxConfig) -> Self {
+    pub(crate) fn new(config: FxConfig) -> Self {
         Self {
             config,
             identity: Rc::default(),
@@ -146,11 +146,14 @@ impl FxProbes {
         }
     }
 
-    pub fn attach(&self, shutdown: AcpShutdown) {
+    pub(crate) fn attach(&self, shutdown: AcpShutdown) {
         self.config.attach(shutdown);
     }
 
-    pub async fn binary(&self, signal: Option<&CancellationToken>) -> ExecutorResult<String> {
+    pub(crate) async fn binary(
+        &self,
+        signal: Option<&CancellationToken>,
+    ) -> ExecutorResult<String> {
         let binary = wait_unless_aborted(self.config.binary_async(), signal).await?;
         let verified = self.verified.borrow().as_deref() == Some(binary.as_str());
         if !verified {
@@ -166,7 +169,10 @@ impl FxProbes {
         Ok(binary)
     }
 
-    pub async fn status(&self, signal: Option<&CancellationToken>) -> ExecutorResult<FxStatus> {
+    pub(crate) async fn status(
+        &self,
+        signal: Option<&CancellationToken>,
+    ) -> ExecutorResult<FxStatus> {
         let binary = self.binary(signal).await?;
         let config = self.config.clone();
         let probe = shared_probe(&self.status, &binary, move || {
@@ -216,7 +222,7 @@ async fn read_status(config: &FxConfig) -> ExecutorResult<FxStatus> {
     parse_fx_status(&result.stdout)
 }
 
-pub struct FxAuth(pub Rc<FxProbes>);
+pub(crate) struct FxAuth(pub Rc<FxProbes>);
 
 #[async_trait(?Send)]
 impl AgentAuth for FxAuth {

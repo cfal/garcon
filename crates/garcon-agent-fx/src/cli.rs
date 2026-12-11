@@ -13,25 +13,25 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::{FxConfig, child_environment, integration_error, launch_error};
 
-pub const VERSION_COMMAND: &str = "--version";
-pub const STATUS_COMMAND: &str = "status --json";
-pub const MODELS_COMMAND: &str = "models --json";
+pub(crate) const VERSION_COMMAND: &str = "--version";
+pub(crate) const STATUS_COMMAND: &str = "status --json";
+pub(crate) const MODELS_COMMAND: &str = "models --json";
 
-pub const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
-pub const MODELS_TIMEOUT: Duration = Duration::from_secs(20);
+pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const MODELS_TIMEOUT: Duration = Duration::from_secs(20);
 
 const MAX_DETAIL_CHARS: usize = 300;
 const READ_CHUNK: usize = 16 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FxCliResult {
+pub(crate) struct FxCliResult {
     pub stdout: String,
     pub stderr: String,
     pub exit_code: Option<i32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FxCliTimeout {
+pub(crate) struct FxCliTimeout {
     pub command: &'static str,
     pub limit: Duration,
 }

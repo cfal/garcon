@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 use crate::config::{FX_AGENT_ID, child_environment, integration_error};
 use crate::status::{FxProbes, parse_fx_version};
 
-pub const FX_THINKING_MODES: &[ThinkingMode] = &[
+pub(crate) const FX_THINKING_MODES: &[ThinkingMode] = &[
     ThinkingMode::None,
     ThinkingMode::Low,
     ThinkingMode::Medium,
@@ -46,7 +46,7 @@ const MODEL_OPTION: &str = "model";
 const EFFORT_OPTION: &str = "effort";
 const UNNAMED_MODEL: &str = "the current model";
 
-pub struct FxTerminalStatus;
+pub(crate) struct FxTerminalStatus;
 
 impl AcpTerminalStatus for FxTerminalStatus {
     fn failure_reason(&self, result: &Value) -> Option<String> {
@@ -66,7 +66,7 @@ impl AcpTerminalStatus for FxTerminalStatus {
     }
 }
 
-pub fn fx_session_permission_mode(options: &Value) -> Option<&str> {
+pub(crate) fn fx_session_permission_mode(options: &Value) -> Option<&str> {
     let mode = find_config_option(options, MODE_OPTION)?;
     let current = config_option_value(mode)?;
     let choice = mode
@@ -248,7 +248,7 @@ fn require_default_permission_mode(mode: PermissionMode) -> ExecutorResult<()> {
     Ok(())
 }
 
-pub struct FxSessionConfiguration;
+pub(crate) struct FxSessionConfiguration;
 
 #[async_trait(?Send)]
 impl AgentConfigurationValidation for FxSessionConfiguration {
@@ -318,7 +318,7 @@ async fn configure_session(context: AcpSessionConfigurationContext<'_>) -> Execu
     Ok(())
 }
 
-pub fn fx_prompt(command: &str, images: &[AgentAttachment]) -> ExecutorResult<AcpPrompt> {
+pub(crate) fn fx_prompt(command: &str, images: &[AgentAttachment]) -> ExecutorResult<AcpPrompt> {
     if !images.is_empty() {
         return Err(integration_error(
             Code::OPERATION_UNSUPPORTED,
@@ -335,11 +335,11 @@ pub fn fx_prompt(command: &str, images: &[AgentAttachment]) -> ExecutorResult<Ac
     Ok(vec![json!({"type": "text", "text": text})])
 }
 
-pub fn create_fx_native_path(id: &str) -> Option<String> {
+pub(crate) fn create_fx_native_path(id: &str) -> Option<String> {
     create_artificial_native_path(Some(FX_AGENT_ID), Some(id))
 }
 
-pub fn create_fx_acp_policy(probes: Rc<FxProbes>) -> AcpAgentPolicy {
+pub(crate) fn create_fx_acp_policy(probes: Rc<FxProbes>) -> AcpAgentPolicy {
     let mut policy = AcpAgentPolicy::new(FX_AGENT_ID, FX_AGENT_NAME);
     policy.proxy = Rc::clone(&probes.config.proxy);
     policy.command = Rc::new(move || {

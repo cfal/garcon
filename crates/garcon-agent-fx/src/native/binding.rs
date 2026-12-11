@@ -17,12 +17,12 @@ const LIVE_KEYS: [&str; 3] = ["path", "agentSessionId", "modelEndpointId"];
 const SESSION_ID: &str = "sessionId";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FxNativeBinding {
+pub(crate) struct FxNativeBinding {
     pub session_id: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FxBindingProblem {
+pub(crate) enum FxBindingProblem {
     Absent,
     Foreign,
     InvalidSessionId,
@@ -49,7 +49,7 @@ impl FxBindingProblem {
     }
 }
 
-pub fn binding_failure(problem: FxBindingProblem) -> Box<dyn Error> {
+pub(crate) fn binding_failure(problem: FxBindingProblem) -> Box<dyn Error> {
     let (message, reason) = problem.describe();
     AgentIntegrationError::new(
         AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
@@ -60,14 +60,14 @@ pub fn binding_failure(problem: FxBindingProblem) -> Box<dyn Error> {
     .into()
 }
 
-pub fn history_reason(reason: &str) -> Map<String, Value> {
+pub(crate) fn history_reason(reason: &str) -> Map<String, Value> {
     Map::from_iter([(
         "nativeHistoryReason".to_owned(),
         Value::String(reason.to_owned()),
     )])
 }
 
-pub fn is_root_session_id(id: &str) -> bool {
+pub(crate) fn is_root_session_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_SESSION_ID_BYTES
         && !id.starts_with('-')
@@ -81,23 +81,25 @@ pub fn is_root_session_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-pub fn source_location(binding: &FxNativeBinding) -> AgentTranscriptSourceLocation {
+pub(crate) fn source_location(binding: &FxNativeBinding) -> AgentTranscriptSourceLocation {
     AgentTranscriptSourceLocation::ProviderReference {
         value: binding.session_id.clone(),
     }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub struct FxNativeSessionCodec;
+pub(crate) struct FxNativeSessionCodec;
 
 impl FxNativeSessionCodec {
-    pub fn is_opaque(reference: &AgentNativeSessionRef) -> bool {
+    pub(crate) fn is_opaque(reference: &AgentNativeSessionRef) -> bool {
         reference.owner_id == FX_AGENT_ID
             && reference.schema_version == SCHEMA_VERSION
             && reference.value.get(SESSION_ID).is_some()
     }
 
-    pub fn reference(binding: &FxNativeBinding) -> Result<AgentNativeSessionRef, FxBindingProblem> {
+    pub(crate) fn reference(
+        binding: &FxNativeBinding,
+    ) -> Result<AgentNativeSessionRef, FxBindingProblem> {
         if !is_root_session_id(&binding.session_id) {
             return Err(FxBindingProblem::InvalidSessionId);
         }
@@ -111,7 +113,7 @@ impl FxNativeSessionCodec {
         })
     }
 
-    pub fn decode(
+    pub(crate) fn decode(
         reference: Option<&AgentNativeSessionRef>,
     ) -> Result<FxNativeBinding, FxBindingProblem> {
         let Some(reference) = reference else {
@@ -153,7 +155,9 @@ impl FxNativeSessionCodec {
         Err(FxBindingProblem::Foreign)
     }
 
-    pub fn resolve(chat: &AgentChatReference) -> Result<Option<FxNativeBinding>, FxBindingProblem> {
+    pub(crate) fn resolve(
+        chat: &AgentChatReference,
+    ) -> Result<Option<FxNativeBinding>, FxBindingProblem> {
         let selected = chat.agent_session_id.as_deref().filter(|id| !id.is_empty());
         if let Some(reference) = chat.native_session.as_ref() {
             let binding = Self::decode(Some(reference))?;

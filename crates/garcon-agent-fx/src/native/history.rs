@@ -8,8 +8,8 @@ use crate::cli::clip;
 
 use super::binding::history_reason;
 
-pub const HISTORY_PAGE_METHOD: &str = "_fx/session/history";
-pub const FX_PAGE_UPDATES: usize = 256;
+pub(crate) const HISTORY_PAGE_METHOD: &str = "_fx/session/history";
+pub(crate) const FX_PAGE_UPDATES: usize = 256;
 const PAGE_KEYS: [&str; 4] = ["continues", "cursor", "damaged", "updates"];
 const SPOOLED_PAGE_KEYS: [&str; 2] = ["continues", "updates"];
 const MARKER_KEYS: [&str; 3] = ["_meta", "sessionId", "update"];
@@ -22,7 +22,7 @@ const MISSING_MESSAGES: [&str; 3] = [
 ];
 const DAMAGED_PREFIX: &str = "Session could not be loaded";
 
-pub fn history_pages_meta() -> Map<String, Value> {
+pub(crate) fn history_pages_meta() -> Map<String, Value> {
     Map::from_iter([(
         "fx".to_owned(),
         Value::Object(Map::from_iter([(
@@ -33,7 +33,7 @@ pub fn history_pages_meta() -> Map<String, Value> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FxHistoryCursor {
+pub(crate) struct FxHistoryCursor {
     pub offset: u64,
     pub seq: u64,
     pub part: u64,
@@ -42,7 +42,7 @@ pub struct FxHistoryCursor {
 }
 
 impl FxHistoryCursor {
-    pub fn parse(value: &Value) -> Option<Self> {
+    pub(crate) fn parse(value: &Value) -> Option<Self> {
         let Value::Object(fields) = value else {
             return None;
         };
@@ -61,7 +61,7 @@ impl FxHistoryCursor {
             .then_some(cursor)
     }
 
-    pub fn to_value(self) -> Value {
+    pub(crate) fn to_value(self) -> Value {
         Value::Object(Map::from_iter([
             ("offset".to_owned(), self.offset.into()),
             ("seq".to_owned(), self.seq.into()),
@@ -71,7 +71,7 @@ impl FxHistoryCursor {
         ]))
     }
 
-    pub fn opens_older_page(self, next: Self) -> bool {
+    pub(crate) fn opens_older_page(self, next: Self) -> bool {
         self.end == next.end
             && self.end_seq == next.end_seq
             && (next.seq, next.part) < (self.seq, self.part)
@@ -84,14 +84,14 @@ fn non_negative_integer(value: &Value) -> Option<u64> {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct FxHistoryPage {
+pub(crate) struct FxHistoryPage {
     pub updates: Vec<Map<String, Value>>,
     pub cursor: Option<FxHistoryCursor>,
     pub continues: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct FxNewestPage {
+pub(crate) struct FxNewestPage {
     pub page: FxHistoryPage,
     pub damaged: bool,
 }
@@ -197,14 +197,14 @@ impl From<FxHistoryProblem> for Box<dyn Error> {
     }
 }
 
-pub fn load_problem(error: Box<dyn Error>) -> Box<dyn Error> {
+pub(crate) fn load_problem(error: Box<dyn Error>) -> Box<dyn Error> {
     match as_rpc_error(error.as_ref()) {
         Some(rpc) => load_refusal(rpc).into(),
         None => error,
     }
 }
 
-pub fn page_problem(error: Box<dyn Error>) -> Box<dyn Error> {
+pub(crate) fn page_problem(error: Box<dyn Error>) -> Box<dyn Error> {
     match as_rpc_error(error.as_ref()) {
         Some(rpc) => page_refusal(rpc).into(),
         None => error,
@@ -237,7 +237,7 @@ fn page_refusal(rpc: &AcpRpcError) -> FxHistoryProblem {
     }
 }
 
-pub fn decode_newest_page(
+pub(crate) fn decode_newest_page(
     notifications: Vec<Map<String, Value>>,
     load_result: &Value,
     session_id: &str,
@@ -330,7 +330,7 @@ pub fn decode_newest_page(
     })
 }
 
-pub fn decode_older_page(
+pub(crate) fn decode_older_page(
     result: Value,
     session_id: &str,
     above: FxHistoryCursor,
@@ -386,7 +386,7 @@ pub fn decode_older_page(
     })
 }
 
-pub fn decode_spooled_page(
+pub(crate) fn decode_spooled_page(
     value: Value,
     session_id: &str,
 ) -> Result<FxHistoryPage, FxHistoryProblem> {
@@ -428,7 +428,7 @@ pub fn decode_spooled_page(
     })
 }
 
-pub fn carries_message_id(params: &Map<String, Value>) -> bool {
+pub(crate) fn carries_message_id(params: &Map<String, Value>) -> bool {
     params
         .get("update")
         .and_then(Value::as_object)

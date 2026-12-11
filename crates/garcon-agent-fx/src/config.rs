@@ -8,8 +8,8 @@ use garcon_interface::{
     resources::ExecutorResult,
 };
 
-pub const FX_AGENT_ID: &str = "fx";
-pub const FX_BINARY_VARIABLE: &str = "GARCON_FX_BINARY";
+pub(crate) const FX_AGENT_ID: &str = "fx";
+pub(crate) const FX_BINARY_VARIABLE: &str = "GARCON_FX_BINARY";
 const DEFAULT_BINARY: &str = "fx";
 const AUTO_UPGRADE_VARIABLE: &str = "FX_AUTO_UPGRADE";
 
@@ -63,7 +63,9 @@ impl FxConfig {
     }
 }
 
-pub fn child_environment(overrides: &BTreeMap<String, String>) -> ExecutorResult<AcpChildEnv> {
+pub(crate) fn child_environment(
+    overrides: &BTreeMap<String, String>,
+) -> ExecutorResult<AcpChildEnv> {
     let mut env: AcpChildEnv = std::env::vars_os()
         .filter_map(|(name, value)| {
             Some((name.into_string().ok()?, Some(value.into_string().ok()?)))

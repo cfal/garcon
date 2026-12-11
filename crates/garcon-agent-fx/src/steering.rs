@@ -9,9 +9,9 @@ use serde_json::{Map, Value, json};
 const NOT_DELIVERED: &str =
     "Steering prompt was not delivered because the turn ended first; send it as a new prompt";
 
-pub struct FxSteering;
+pub(crate) struct FxSteering;
 
-pub fn fx_steering() -> Rc<dyn AcpTurnSteering> {
+pub(crate) fn fx_steering() -> Rc<dyn AcpTurnSteering> {
     Rc::new(FxSteering)
 }
 

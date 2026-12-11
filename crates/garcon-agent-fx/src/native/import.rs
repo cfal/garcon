@@ -22,12 +22,12 @@ use crate::{
 
 use super::{history::FxHistoryProblem, reader::FxHistoryReader, spool::FxHistorySpool};
 
-pub struct FxHistoryImport {
+pub(crate) struct FxHistoryImport {
     context: FxNativeContext,
 }
 
 impl FxHistoryImport {
-    pub fn new(context: FxNativeContext) -> Self {
+    pub(crate) fn new(context: FxNativeContext) -> Self {
         Self { context }
     }
 }

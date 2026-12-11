@@ -263,7 +263,7 @@ fn vision(
     })
 }
 
-pub fn fx_tool_use(
+pub(crate) fn fx_tool_use(
     id: &str,
     update: &Map<String, Value>,
     timestamp: &str,

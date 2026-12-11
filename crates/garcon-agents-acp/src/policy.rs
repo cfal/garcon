@@ -58,7 +58,7 @@ pub struct AcpSessionStatePatch {
     pub models: Option<Value>,
 }
 
-pub(crate) type ApplySessionState = Rc<dyn Fn(AcpSessionStatePatch)>;
+pub type ApplySessionState = Rc<dyn Fn(AcpSessionStatePatch)>;
 
 pub struct AcpSessionConfigurationContext<'a> {
     pub client: Rc<AcpClient>,

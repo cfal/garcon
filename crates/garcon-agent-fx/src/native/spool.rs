@@ -10,17 +10,17 @@ use crate::cli::clip;
 
 use super::history::{FX_PAGE_UPDATES, FxHistoryPage, FxHistoryProblem, decode_spooled_page};
 
-pub const MAX_PAGE_BYTES: usize = 16 * 1024 * 1024;
-pub const MAX_HISTORY_PAGES: usize = 4096;
+pub(crate) const MAX_PAGE_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_HISTORY_PAGES: usize = 4096;
 const MAX_HISTORY_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
-pub struct FxSpooledPage {
+pub(crate) struct FxSpooledPage {
     path: PathBuf,
     pub continues: bool,
 }
 
-pub struct FxHistorySpool {
+pub(crate) struct FxHistorySpool {
     directory: Option<PrivateTempDir>,
     pub(super) cleanup: Rc<TaskTracker>,
     pages: Vec<FxSpooledPage>,
@@ -28,7 +28,7 @@ pub struct FxHistorySpool {
 }
 
 impl FxHistorySpool {
-    pub async fn create(storage: &dyn AgentScopedStorage) -> ExecutorResult<Self> {
+    pub(crate) async fn create(storage: &dyn AgentScopedStorage) -> ExecutorResult<Self> {
         let root = storage.directory("fx-history-spool").await?;
         let cleanup = Rc::new(TaskTracker::new());
         let directory = PrivateTempDir::create_in("import-", root, Some(cleanup.as_ref()))
@@ -42,11 +42,11 @@ impl FxHistorySpool {
         })
     }
 
-    pub fn page_count(&self) -> usize {
+    pub(crate) fn page_count(&self) -> usize {
         self.pages.len()
     }
 
-    pub fn page_from_oldest(&self, index: usize) -> Option<FxSpooledPage> {
+    pub(crate) fn page_from_oldest(&self, index: usize) -> Option<FxSpooledPage> {
         self.pages
             .len()
             .checked_sub(index + 1)
@@ -54,7 +54,7 @@ impl FxHistorySpool {
             .cloned()
     }
 
-    pub async fn append(&mut self, page: FxHistoryPage) -> ExecutorResult<()> {
+    pub(crate) async fn append(&mut self, page: FxHistoryPage) -> ExecutorResult<()> {
         if self.pages.len() >= MAX_HISTORY_PAGES {
             return Err(FxHistoryProblem::Limit("pages").into());
         }
@@ -99,7 +99,7 @@ impl FxHistorySpool {
         Ok(())
     }
 
-    pub async fn read(
+    pub(crate) async fn read(
         &self,
         page: &FxSpooledPage,
         session_id: &str,
@@ -130,7 +130,7 @@ impl FxHistorySpool {
         decoded.map_err(Into::into)
     }
 
-    pub async fn close(mut self) -> ExecutorResult<()> {
+    pub(crate) async fn close(mut self) -> ExecutorResult<()> {
         self.pages.clear();
         let result = match self.directory.take() {
             Some(directory) => directory

@@ -40,7 +40,7 @@ const LADDER: [ThinkingMode; 5] = [
     ThinkingMode::Max,
 ];
 
-pub fn thinking_mode(effort: &str) -> Option<ThinkingMode> {
+pub(crate) fn thinking_mode(effort: &str) -> Option<ThinkingMode> {
     LADDER.into_iter().find(|mode| mode.as_str() == effort)
 }
 
@@ -68,7 +68,7 @@ fn model(value: &str, label: &str, thinking_modes: Option<Vec<ThinkingMode>>) ->
     }
 }
 
-pub fn parse_fx_models(stdout: &str) -> ExecutorResult<Vec<AgentModelOption>> {
+pub(crate) fn parse_fx_models(stdout: &str) -> ExecutorResult<Vec<AgentModelOption>> {
     let value = parse_object(stdout).ok_or_else(|| unreadable(MODELS_COMMAND))?;
     let complete = value.get("more_count").is_none_or(|more| {
         garcon_js::json::as_number(more)
@@ -259,7 +259,7 @@ async fn get_models(
     Ok(models)
 }
 
-pub fn create_fx_catalog(probes: Rc<FxProbes>, logger: Rc<dyn AgentLogger>) -> ModelCatalog {
+pub(crate) fn create_fx_catalog(probes: Rc<FxProbes>, logger: Rc<dyn AgentLogger>) -> ModelCatalog {
     let listings = Rc::new(ModelListings::new(probes));
     ModelCatalog {
         logger,

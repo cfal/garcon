@@ -25,12 +25,12 @@ use super::{
 
 const MAX_NEWEST_NOTIFICATIONS: usize = FX_PAGE_UPDATES * 2 + 16;
 
-pub struct FxHistoryReader {
+pub(crate) struct FxHistoryReader {
     client: Rc<AcpClient>,
 }
 
 impl FxHistoryReader {
-    pub async fn connect(
+    pub(crate) async fn connect(
         context: &FxNativeContext,
         project_path: &str,
         signal: &CancellationToken,
@@ -64,7 +64,7 @@ impl FxHistoryReader {
         Self { client }
     }
 
-    pub async fn read_and_close(
+    pub(crate) async fn read_and_close(
         self,
         session_id: &str,
         project_path: &str,
