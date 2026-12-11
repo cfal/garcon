@@ -25,6 +25,13 @@ describe('fx tool contracts', () => {
     }
   });
 
+  it('pins FxVision shared serialization key order', () => {
+    const parsed = parseChatMessage(JSON.parse(JSON.stringify(calls()[3])));
+    expect(JSON.stringify(parsed)).toBe(
+      '{"timestamp":"","toolId":"vision","imageIds":[1,2],"paths":["images/a.png"],"focus":"Compare images","type":"fx-vision-tool-use"}',
+    );
+  });
+
   it.each([
     { type: 'fx-shell-tool-use', action: 'interact' },
     { type: 'fx-shell-tool-use', action: 'run', sessionId: 'shell-1' },

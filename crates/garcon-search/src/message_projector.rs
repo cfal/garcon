@@ -408,9 +408,7 @@ mod tests {
     #[test]
     fn fx_vision_stringifies_only_the_ids_that_fit_the_search_budget() {
         let mut stringified = 0;
-        let ids = std::iter::repeat(Number(1.0))
-            .take(100_000)
-            .inspect(|_| stringified += 1);
+        let ids = std::iter::repeat_n(Number(1.0), 100_000).inspect(|_| stringified += 1);
         let mut budget = ExtractionBudget::new(MAX_TOOL_INPUT_CHARS, MAX_RECURSIVE_NODES);
         let text = fx_vision_text(ids, &None, "focus", &mut budget);
         let expected = std::iter::repeat_n("1", 8_000)

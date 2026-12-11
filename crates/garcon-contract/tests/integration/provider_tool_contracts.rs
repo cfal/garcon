@@ -152,7 +152,7 @@ mod fx {
     #[test]
     fn round_trips_every_explicit_variant_and_nested_permission_requests() {
         for call in calls() {
-            let kind = call["type"].as_str().unwrap();
+            let kind = call["type"].as_str().unwrap().to_owned();
             let parsed = round_trip(call);
             assert!(is_tool_use_message(&parsed));
             assert_eq!(tool(&parsed).message_type(), kind);
@@ -202,11 +202,11 @@ mod fx {
         }
         for (call, expected) in [
             (
-                json!({"type":"fx-monitor-tool-use","action":"list"}),
+                json!({"type":"fx-monitor-tool-use","timestamp":"","toolId":"monitor","action":"list"}),
                 "list",
             ),
             (
-                json!({"type":"fx-subagent-tool-use","action":"wait"}),
+                json!({"type":"fx-subagent-tool-use","timestamp":"","toolId":"subagent","action":"wait"}),
                 "wait",
             ),
         ] {
