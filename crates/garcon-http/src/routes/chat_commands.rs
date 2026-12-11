@@ -9,9 +9,9 @@ use garcon_contract::{
     chat_clear::{ClearChatRequest, ClearChatTarget},
     chat_command_contracts::{
         AgentRunCommandRequest, AgentTurnAcknowledgement, PartialChatRelationships,
-        QueueEntryCreateCommandRequest, parse_agent_run_command_request,
-        parse_queue_entry_create_command_request, parse_queue_entry_delete_command_request,
-        parse_queue_entry_move_command_request, parse_queue_entry_replace_command_request,
+        QueueEntryCreateCommandRequest, QueueEntryDeleteCommandRequest,
+        QueueEntryMoveCommandRequest, QueueEntryReplaceCommandRequest,
+        parse_agent_run_command_request,
     },
     command_request_validation::CommandChatId,
     error_codes::ErrorCode,
@@ -138,7 +138,7 @@ fn queue_entry_create_route(
     + 'static,
 ) -> Route {
     queue_write_route(async move |body| {
-        let mut input = parse_queue_entry_create_command_request(body).map_err(validation)?;
+        let mut input: QueueEntryCreateCommandRequest = typed(body)?;
         validate_attachments(&mut input.images)?;
         Ok(json_response(StatusCode::ACCEPTED, &create(input).await?)?)
     })
@@ -209,21 +209,21 @@ async fn write_queue(
     use QueueCommand::*;
     match command {
         Replace => {
-            let input = parse_queue_entry_replace_command_request(body).map_err(validation)?;
+            let input: QueueEntryReplaceCommandRequest = typed(body)?;
             Ok(json_response(
                 StatusCode::OK,
                 &commands.replace(input).await?,
             )?)
         }
         Delete => {
-            let input = parse_queue_entry_delete_command_request(body).map_err(validation)?;
+            let input: QueueEntryDeleteCommandRequest = typed(body)?;
             Ok(json_response(
                 StatusCode::OK,
                 &commands.delete(input).await?,
             )?)
         }
         Move => {
-            let input = parse_queue_entry_move_command_request(body).map_err(validation)?;
+            let input: QueueEntryMoveCommandRequest = typed(body)?;
             Ok(json_response(
                 StatusCode::OK,
                 &commands.move_entry(input).await?,

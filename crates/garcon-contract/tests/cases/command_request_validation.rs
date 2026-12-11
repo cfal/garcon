@@ -52,11 +52,9 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
         "requiredCommandCorrelationId" => Ok(json!(
             required_command_correlation_id(body, name).map_err(outcome)?
         )),
-        "requiredQueueEntryId" => Ok(json!(required_queue_entry_id(body, name).map_err(outcome)?)),
         "requiredChatId" => Ok(json!(required_chat_id(body, name).map_err(outcome)?)),
         "optionalChatId" => Ok(optional(optional_chat_id(body, name).map_err(outcome)?)),
         "requiredContent" => Ok(json!(required_content(body, name).map_err(outcome)?)),
-        "requiredStringContent" => Ok(json!(required_string_content(body, name).map_err(outcome)?)),
         "optionalString" => {
             let trim = match round_tripped(function, args.get(2))?.as_deref() {
                 None => true,

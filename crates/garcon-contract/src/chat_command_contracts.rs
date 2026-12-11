@@ -1,3 +1,4 @@
+mod queue_entry_requests;
 mod responses;
 pub use responses::*;
 
@@ -19,8 +20,7 @@ use crate::chat_execution_command_parsing::{
 use crate::chat_fork_command_parsing::parse_handoff_fork_consent;
 use crate::command_request_validation::{
     optional_chat_id, optional_non_empty_string, optional_record, optional_string, request_record,
-    required_chat_id, required_command_correlation_id, required_content, required_queue_entry_id,
-    required_string, required_string_content,
+    required_chat_id, required_command_correlation_id, required_content, required_string,
 };
 use crate::{
     agent_integration::AgentSettingsEnvelope,
@@ -254,8 +254,11 @@ pub struct ForkRunCommandRequest {
     pub routing: CommandRoutingOverrides,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    rename_all = "camelCase",
+    try_from = "queue_entry_requests::QueueEntryCreateBody"
+)]
 pub struct QueueEntryCreateCommandRequest {
     pub client_request_id: String,
     pub client_message_id: String,
@@ -274,8 +277,11 @@ pub struct QueueEntryCreateCommandRequest {
     pub expected_agent_ownership_epoch: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    rename_all = "camelCase",
+    from = "queue_entry_requests::QueueEntryReplaceBody"
+)]
 pub struct QueueEntryReplaceCommandRequest {
     pub client_request_id: String,
     pub chat_id: ChatId,
@@ -284,8 +290,11 @@ pub struct QueueEntryReplaceCommandRequest {
     pub expected_revision: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    rename_all = "camelCase",
+    from = "queue_entry_requests::QueueEntryDeleteBody"
+)]
 pub struct QueueEntryDeleteCommandRequest {
     pub client_request_id: String,
     pub chat_id: ChatId,
@@ -299,8 +308,11 @@ pub enum QueueEntryPlacement {
     After,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    rename_all = "camelCase",
+    try_from = "queue_entry_requests::QueueEntryMoveBody"
+)]
 pub struct QueueEntryMoveCommandRequest {
     pub client_request_id: String,
     pub chat_id: ChatId,
@@ -339,8 +351,11 @@ pub struct SteerCommandRequest {
     pub when_turn_unavailable: Option<SteerUnavailableTurnPolicy>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    rename_all = "camelCase",
+    from = "queue_entry_requests::QueueEntrySteerBody"
+)]
 pub struct QueueEntrySteerCommandRequest {
     pub client_request_id: String,
     pub chat_id: ChatId,
@@ -640,34 +655,6 @@ pub fn parse_fork_run_command_request(
     })
 }
 
-pub fn parse_queue_entry_create_command_request(
-    value: &Value,
-) -> Result<QueueEntryCreateCommandRequest, ValidationError> {
-    let body = request_record(value)?;
-    reject_question_reply(body)?;
-    let images = optional_images(body.get("images"))?;
-    let content = required_string_content(body, "content")?;
-    let expected_model = optional_string(body, "expectedModel", true)?.map(str::to_owned);
-    let expected_agent_id = optional_non_empty_string(body, "expectedAgentId")?.map(str::to_owned);
-    let expected_agent_ownership_epoch =
-        optional_non_empty_string(body, "expectedAgentOwnershipEpoch")?.map(str::to_owned);
-    if trim(content).is_empty() && images.as_ref().is_none_or(Vec::is_empty) {
-        return Err(ValidationError::new("content or images are required"));
-    }
-    Ok(QueueEntryCreateCommandRequest {
-        client_request_id: required_command_correlation_id(body, "clientRequestId")?.to_owned(),
-        client_message_id: required_command_correlation_id(body, "clientMessageId")?.to_owned(),
-        chat_id: required_chat_id(body, "chatId")?,
-        transcript_view_id: required_string(body, "transcriptViewId")?.to_owned(),
-        excluded_resend_ordinals: optional_resend_ordinals(body.get("excludedResendOrdinals"))?,
-        content: content.to_owned(),
-        images,
-        expected_model,
-        expected_agent_id,
-        expected_agent_ownership_epoch,
-    })
-}
-
 fn optional_resend_ordinals(value: Option<&Value>) -> Result<Option<Vec<u64>>, ValidationError> {
     let values = match value {
         None | Some(Value::Null) => return Ok(None),
@@ -689,67 +676,6 @@ fn optional_resend_ordinals(value: Option<&Value>) -> Result<Option<Vec<u64>>, V
     ordinals.sort();
     ordinals.dedup();
     Ok((!ordinals.is_empty()).then_some(ordinals))
-}
-
-pub fn parse_queue_entry_replace_command_request(
-    value: &Value,
-) -> Result<QueueEntryReplaceCommandRequest, ValidationError> {
-    let body = request_record(value)?;
-    reject_question_reply(body)?;
-    let expected_revision = expected_entry_revision(body)?;
-    Ok(QueueEntryReplaceCommandRequest {
-        client_request_id: required_command_correlation_id(body, "clientRequestId")?.to_owned(),
-        chat_id: required_chat_id(body, "chatId")?,
-        entry_id: required_queue_entry_id(body, "entryId")?.to_owned(),
-        content: required_string_content(body, "content")?.to_owned(),
-        expected_revision,
-    })
-}
-
-pub fn parse_queue_entry_delete_command_request(
-    value: &Value,
-) -> Result<QueueEntryDeleteCommandRequest, ValidationError> {
-    let body = request_record(value)?;
-    Ok(QueueEntryDeleteCommandRequest {
-        client_request_id: required_command_correlation_id(body, "clientRequestId")?.to_owned(),
-        chat_id: required_chat_id(body, "chatId")?,
-        entry_id: required_queue_entry_id(body, "entryId")?.to_owned(),
-    })
-}
-
-pub fn parse_queue_entry_move_command_request(
-    value: &Value,
-) -> Result<QueueEntryMoveCommandRequest, ValidationError> {
-    let body = request_record(value)?;
-    let entry_id = required_queue_entry_id(body, "entryId")?;
-    let target_entry_id = required_queue_entry_id(body, "targetEntryId")?;
-    if entry_id == target_entry_id {
-        return Err(ValidationError::new(
-            "entryId and targetEntryId must differ",
-        ));
-    }
-    let placement = match body.get("placement").and_then(Value::as_str) {
-        Some("before") => QueueEntryPlacement::Before,
-        Some("after") => QueueEntryPlacement::After,
-        _ => return Err(ValidationError::new("placement must be before or after")),
-    };
-    let expected_reorder_revision = expected_reorder_revision(body)?;
-    let revisions_invalid =
-        || ValidationError::new("expected source and target revisions must be positive integers");
-    let expected_source_revision =
-        safe_integer(body.get("expectedSourceRevision"), 1).ok_or_else(revisions_invalid)?;
-    let expected_target_revision =
-        safe_integer(body.get("expectedTargetRevision"), 1).ok_or_else(revisions_invalid)?;
-    Ok(QueueEntryMoveCommandRequest {
-        client_request_id: required_command_correlation_id(body, "clientRequestId")?.to_owned(),
-        chat_id: required_chat_id(body, "chatId")?,
-        entry_id: entry_id.to_owned(),
-        target_entry_id: target_entry_id.to_owned(),
-        placement,
-        expected_reorder_revision,
-        expected_source_revision,
-        expected_target_revision,
-    })
 }
 
 pub fn parse_steer_command_request(value: &Value) -> Result<SteerCommandRequest, ValidationError> {
@@ -789,23 +715,6 @@ pub fn parse_steer_command_request(value: &Value) -> Result<SteerCommandRequest,
         .map(str::to_owned),
         user_message_presentation,
         when_turn_unavailable,
-    })
-}
-
-pub fn parse_queue_entry_steer_command_request(
-    value: &Value,
-) -> Result<QueueEntrySteerCommandRequest, ValidationError> {
-    let body = request_record(value)?;
-    reject_question_reply(body)?;
-    let expected_revision = expected_entry_revision(body)?;
-    let expected_reorder_revision = expected_reorder_revision(body)?;
-    Ok(QueueEntrySteerCommandRequest {
-        client_request_id: required_command_correlation_id(body, "clientRequestId")?.to_owned(),
-        chat_id: required_chat_id(body, "chatId")?,
-        transcript_view_id: required_string(body, "transcriptViewId")?.to_owned(),
-        entry_id: required_queue_entry_id(body, "entryId")?.to_owned(),
-        expected_revision,
-        expected_reorder_revision,
     })
 }
 
@@ -902,17 +811,6 @@ fn property<'a>(body: &'a Map<String, Value>, name: &str) -> &'a Value {
 pub(crate) fn safe_integer(value: Option<&Value>, min: u64) -> Option<u64> {
     let number = value.and_then(as_number)?;
     (is_safe_integer(number) && number >= min as f64).then_some(number as u64)
-}
-
-fn expected_entry_revision(body: &Map<String, Value>) -> Result<u64, ValidationError> {
-    safe_integer(body.get("expectedRevision"), 1)
-        .ok_or_else(|| ValidationError::new("expectedRevision must be a positive integer"))
-}
-
-fn expected_reorder_revision(body: &Map<String, Value>) -> Result<u64, ValidationError> {
-    safe_integer(body.get("expectedReorderRevision"), 0).ok_or_else(|| {
-        ValidationError::new("expectedReorderRevision must be a non-negative integer")
-    })
 }
 
 fn content_or_images<'a>(
@@ -1016,34 +914,6 @@ mod tests {
         assert!(request["apiProviderId"].is_null());
         assert!(request["modelEndpointId"].is_null());
         assert!(request.get("modelProtocol").is_none());
-    }
-
-    #[test]
-    fn checks_queue_revisions_before_identity_and_keeps_blank_replacement_text() {
-        let mut input = json!({"clientRequestId":false,"expectedRevision":0});
-        assert_eq!(
-            parse_queue_entry_replace_command_request(&input)
-                .unwrap_err()
-                .message,
-            "expectedRevision must be a positive integer"
-        );
-        input["expectedRevision"] = json!(1);
-        assert_eq!(
-            parse_queue_entry_replace_command_request(&input)
-                .unwrap_err()
-                .message,
-            "clientRequestId is required"
-        );
-        input["clientRequestId"] = json!("request");
-        input["chatId"] = json!("1783725900000000");
-        input["entryId"] = json!("entry");
-        input["content"] = json!("");
-        assert_eq!(
-            parse_queue_entry_replace_command_request(&input)
-                .unwrap()
-                .content,
-            ""
-        );
     }
 
     #[test]
