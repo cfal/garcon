@@ -9,7 +9,7 @@
 {"id":"isAgentId#8","fn":"isAgentId","args":["a_"],"result":true,"origin":"rust/garcon-contract/tests/inputs/common/agents.jsonl:9"}
 {"id":"isAgentId#9","fn":"isAgentId","args":["a-b-c-d-e-f"],"result":true,"origin":"rust/garcon-contract/tests/inputs/common/agents.jsonl:10"}
 {"id":"isAgentId#10","fn":"isAgentId","args":["abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],"result":true,"origin":"rust/garcon-contract/tests/inputs/common/agents.jsonl:11"}
-{"id":"isAgentId#11","fn":"isAgentId","args":["abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/agents.jsonl:12"}
+{"id":"isAgentId#11","fn":"isAgentId","args":[{"$":"repeat","value":["a",["b",64]]}],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/agents.jsonl:12"}
 {"id":"isAgentId#12","fn":"isAgentId","args":["a"],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/agents.jsonl:13"}
 {"id":"isAgentId#13","fn":"isAgentId","args":[""],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/agents.jsonl:14"}
 {"id":"isAgentId#14","fn":"isAgentId","args":["A"],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/agents.jsonl:15"}
