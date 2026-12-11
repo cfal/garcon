@@ -14,8 +14,10 @@ import {
 } from '$lib/api/workflows.js';
 import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import {
+	LOCAL_STORAGE_PREFIXES,
 	getLocalStorageItem,
 	removeLocalStorageItem,
+	removeLocalStorageItemsWithPrefix,
 	setLocalStorageItem,
 	workflowRunViewStorageKey,
 } from '$lib/utils/local-persistence.js';
@@ -41,6 +43,9 @@ const browserRunViewStorage: WorkflowRunViewStorage = {
 	},
 	remove(runId) {
 		removeLocalStorageItem(workflowRunViewStorageKey(runId));
+	},
+	removeAll() {
+		removeLocalStorageItemsWithPrefix(LOCAL_STORAGE_PREFIXES.workflowRunView);
 	},
 };
 

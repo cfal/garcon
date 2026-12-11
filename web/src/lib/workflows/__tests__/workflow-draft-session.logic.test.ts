@@ -21,6 +21,7 @@ function memoryStorage(): WorkflowDraftStorage & { records: Map<string, string> 
 		read: (draftId) => parsePersistedWorkflowDraft(draftId, records.get(draftId) ?? null),
 		write: (draft) => records.set(draft.draftId, JSON.stringify(draft)),
 		remove: (draftId) => records.delete(draftId),
+		removeAll: () => records.clear(),
 	};
 }
 
@@ -29,6 +30,7 @@ function record(overrides: Partial<PersistedWorkflowDraft> = {}): PersistedWorkf
 	return {
 		version: 1,
 		draftId: 'draft-synthetic',
+		ownerKey: 'owner-synthetic',
 		title: '',
 		entry: 'workflow.lua',
 		helpers: {},

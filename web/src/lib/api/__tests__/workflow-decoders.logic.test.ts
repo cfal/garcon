@@ -88,4 +88,41 @@ describe('workflow boundary decoders', () => {
 		expect(decodeRunDetail(detail)).toEqual(detail);
 		expect(() => decodeRunDetail({ ...detail, budget: undefined })).toThrow(WorkflowDecodeError);
 	});
+
+	it('decodes operator explanations on run detail and attempts', () => {
+		const explained = {
+			run: {
+				runId: 'run-synthetic',
+				name: 'Synthetic run',
+				status: 'needs-attention',
+				archived: false,
+				bundleDigest: 'sha256:synthetic',
+				journalVersion: 1,
+				isDraftTest: false,
+				createdAt: '2026-12-11T00:00:00Z',
+				updatedAt: '2026-12-11T00:00:00Z',
+			},
+			diagnostic: { severity: 'error', code: 'SYNTHETIC', message: 'Synthetic explanation' },
+			inputs: {},
+			budget: { launchesUsed: 0, maxLaunches: 1 },
+			trace: [
+				{
+					...simulateResponse().trace[0],
+					status: 'unknown',
+					attempts: [{ number: 1, status: 'unknown', reason: 'Synthetic attempt reason' }],
+				},
+			],
+			pending: [],
+		};
+		expect(decodeRunDetail(explained)).toEqual(explained);
+		expect(() =>
+			decodeRunDetail({ ...explained, diagnostic: { severity: 'fatal', code: 'X', message: 'Y' } }),
+		).toThrow(WorkflowDecodeError);
+		expect(() =>
+			decodeRunDetail({
+				...explained,
+				trace: [{ ...explained.trace[0], attempts: [{ number: 1, status: 'unknown', reason: 4 }] }],
+			}),
+		).toThrow(WorkflowDecodeError);
+	});
 });

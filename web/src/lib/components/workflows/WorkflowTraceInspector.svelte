@@ -167,9 +167,14 @@
 				<h4 class="mb-1 font-medium">{m.workflow_inspector_attempts()}</h4>
 				<ul class="space-y-1">
 					{#each node.operation.attempts as attempt (attempt.number)}
-						<li class="flex items-center gap-2">
+						<li class="flex flex-wrap items-center gap-x-2">
 							<span>{m.workflow_attempt_label({ number: attempt.number })}</span>
 							<span class="text-muted-foreground">{operationStatusLabel(attempt.status)}</span>
+							{#if attempt.reason}
+								<span class="min-w-0 basis-full break-words" data-workflow-attempt-reason
+									>{attempt.reason}</span
+								>
+							{/if}
 							{#if attempt.chatId && onOpenChat}
 								{@const chatId = attempt.chatId}
 								<button
