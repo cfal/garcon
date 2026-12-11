@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use garcon_js::performance_now_ms;
+use garcon_base::performance_clock::performance_now_ms;
 
 const SESSION_REFRESH_INTERVAL_MS: f64 = 30_000.0;
 const GLOBAL_REFRESH_INTERVAL_MS: f64 = 1_000.0;

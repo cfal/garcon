@@ -7,12 +7,13 @@ use std::{
 };
 
 use garcon_base::executor_disconnect::{ExecutorSessionLostError, reconnect_timed_out};
+use garcon_base::performance_clock::performance_now_ms;
 use garcon_interface::{
     errors::{AgentCallError, AgentDeliveryOutcome},
     execution_runtime::{ExecutorAvailability, ExecutorInfo},
     resources::{AgentResourceScope, ExecutorCallOptions, ExecutorResult},
 };
-use garcon_js::{json::Opaque, performance_now_ms};
+use garcon_js::json::Opaque;
 use garcon_link::{
     limits::BULK_ACQUIRE_TIMEOUT_MS,
     rpc::{DEFAULT_RPC_TIMEOUT_MS, ExecutorRpc, RpcCallOptions, RpcTimeout},

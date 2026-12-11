@@ -4,11 +4,12 @@ use std::{
     sync::LazyLock,
 };
 
+use garcon_base::performance_clock::performance_now_ms;
 use garcon_base::{
     event_loop_stalls::ActivityTracker,
     log::{Logger, ScopedLogger, create_logger},
 };
-use garcon_js::{Number, performance_now_ms};
+use garcon_js::Number;
 use indexmap::IndexMap;
 use serde::Serialize;
 

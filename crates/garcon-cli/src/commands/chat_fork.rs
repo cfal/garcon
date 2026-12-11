@@ -7,7 +7,6 @@ use garcon_contract::{
         ForkRunCommandResponse,
     },
     chat_id::{ChatId, InvalidChatIdError},
-    client_chat_id::create_client_chat_id,
 };
 use garcon_js::{OptionalNullable, trim};
 use tokio_util::sync::CancellationToken;
@@ -15,6 +14,7 @@ use uuid::Uuid;
 
 use crate::{
     client::{GarconClient, GarconClientError},
+    client_chat_id::create_client_chat_id,
     commands::receipt_poller::{
         ReceiptPollerDependencies, SystemReceiptPollerDependencies, poll_turn_receipt,
     },

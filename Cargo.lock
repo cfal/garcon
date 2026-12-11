@@ -1336,6 +1336,7 @@ version = "0.4.2"
 dependencies = [
  "async-trait",
  "bytes",
+ "garcon-base",
  "garcon-cases",
  "garcon-contract",
  "garcon-ipc",
@@ -1619,7 +1620,6 @@ dependencies = [
  "serde",
  "serde_json",
  "stacker",
- "tokio",
  "tz-rs",
  "tzdb",
 ]

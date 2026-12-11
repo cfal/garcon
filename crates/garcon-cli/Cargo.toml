@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 async-trait.workspace = true
 bytes.workspace = true
+garcon-base.workspace = true
 garcon-contract.workspace = true
 garcon-ipc.workspace = true
 garcon-js.workspace = true

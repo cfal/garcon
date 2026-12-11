@@ -4,6 +4,7 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use futures::poll;
 use garcon_base::executor_disconnect::as_agent_call_error;
+use garcon_base::performance_clock::performance_now_ms;
 use garcon_contract::{
     gh::GetPullRequestRequest,
     git::{
@@ -28,7 +29,6 @@ use garcon_interface::{
     errors::AgentDeliveryOutcome, execution_runtime::ExecutorAvailability,
     git::ExecutionGitService, resources::ExecutorCallOptions,
 };
-use garcon_js::performance_now_ms;
 use garcon_link::rpc::{ExecutorRpc, RpcTimeout};
 use remote_faults::{
     Fixture, FrozenTime, cancelled, in_both_directions, in_both_directions_with_reverse_requests,

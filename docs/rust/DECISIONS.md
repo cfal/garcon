@@ -540,7 +540,11 @@ A module's path is its package's crate plus its file name in snake case.
 Consequences: Supersedes the part of ADR-018 that placed the agent interface
 in `garcon-contract`; the CLI depends on `garcon-contract` and `garcon-js`,
 and may use `garcon-base`. No `legacy/server/common` module is split from its
-directory.
+directory. `garcon-js` depends on no async runtime: the tokio-backed
+performance clock lives in `garcon-base`. ICU collation and the JavaScript
+date parser stay in `garcon-js`, because `garcon-contract` calls both and
+every other crate depends on `garcon-contract`, so moving them out would
+remove them from no binary.
 
 <a id="adr-025-each-session-works-in-its-own-worktree"></a>
 

@@ -2,8 +2,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use garcon_base::performance_clock::performance_now_ms;
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
-use garcon_js::{math_round, performance_now_ms};
+use garcon_js::math_round;
 use serde::Serialize;
 use tokio::task::spawn_local;
 

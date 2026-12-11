@@ -1,5 +1,5 @@
+use crate::performance_clock::performance_now_ms;
 use garcon_interface::resources::ExecutorCallOptions;
-use garcon_js::performance_now_ms;
 use tokio_util::sync::CancellationToken;
 
 pub const INTERACTIVE_EXECUTOR_WAIT_MS: f64 = 20_000.0;

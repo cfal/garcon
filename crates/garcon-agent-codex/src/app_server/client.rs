@@ -26,6 +26,7 @@ use garcon_base::{
     listener_set::ListenerSet,
     log::create_logger,
     panic_containment::{PanicReport, contain_future, contain_sync, defer, test_fault},
+    performance_clock::performance_now_ms,
     subscription::Subscription,
 };
 use garcon_interface::{
@@ -35,7 +36,7 @@ use garcon_interface::{
 use garcon_js::{
     Number,
     json::{Opaque, as_number, from_str, stringify},
-    math_round, performance_now_ms, trim,
+    math_round, trim,
 };
 use indexmap::IndexMap;
 use serde::Serialize;

@@ -9,6 +9,7 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::executor_disconnect::{ExecutorSessionLostError, as_agent_call_error};
+use garcon_base::performance_clock::performance_now_ms;
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 use garcon_execution::{
@@ -29,7 +30,6 @@ use garcon_interface::{
     },
     resources::{AgentProducerBinding, AgentResourceScope, ExecutorCallOptions, ExecutorResult},
 };
-use garcon_js::performance_now_ms;
 use garcon_ledger::{
     contracts::{LedgerRowData, transcript_view_id},
     producer_lease::{ProducerLease, WriterReadiness},

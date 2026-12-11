@@ -12,8 +12,7 @@ pub mod utf16;
 mod properties;
 
 pub use clock::{
-    Clock, InvalidTimeValue, ManualClock, SystemClock, parse_iso_timestamp, performance_now_ms,
-    performance_time_origin_ms, to_iso_string,
+    Clock, InvalidTimeValue, ManualClock, SystemClock, parse_iso_timestamp, to_iso_string,
 };
 pub use js::{
     Number, array_index, encode_uri_component, is_finite_number, is_integer, is_safe_integer,

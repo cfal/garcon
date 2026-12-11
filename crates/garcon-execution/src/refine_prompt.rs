@@ -1,5 +1,6 @@
 use std::{borrow::Cow, error::Error};
 
+use garcon_base::performance_clock::performance_now_ms;
 use garcon_base::{
     domain_error::DomainError,
     executor_disconnect::as_agent_integration_error,
@@ -25,7 +26,7 @@ use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::errors::{
     AgentIntegrationErrorCode, is_unsupported_single_query_thinking_mode,
 };
-use garcon_js::{Number, math_round, performance_now_ms, trim, utf16};
+use garcon_js::{Number, math_round, trim, utf16};
 use serde_json::{Value, json};
 
 use crate::{

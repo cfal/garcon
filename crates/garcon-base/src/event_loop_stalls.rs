@@ -5,7 +5,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use garcon_js::{math_round, performance_now_ms};
+use garcon_js::math_round;
+
+use crate::performance_clock::performance_now_ms;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
