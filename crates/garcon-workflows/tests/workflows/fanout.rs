@@ -279,6 +279,10 @@ fn a_failed_producer_is_not_an_empty_collection() {
     let response = &run.response;
     assert_status(response, WorkflowSimulationStatus::Failed);
     assert_eq!(
+        operation(response, "sim/1").attempts[0].reason.as_deref(),
+        Some("The synthetic producer failed.")
+    );
+    assert_eq!(
         operation(response, "sim/1").status,
         WorkflowOperationStatus::Failed
     );
@@ -393,4 +397,47 @@ return workflow {
     assert_status(&run.response, WorkflowSimulationStatus::Completed);
     assert_eq!(ids(&run.response), ["sim/1:a/1", "sim/2:a/1"]);
     assert_eq!(run.response.result, Some(json!(["one", "two"])));
+}
+
+#[test]
+fn check_signal_applies_the_same_item_validation_as_replay() {
+    let response = garcon_workflows::validate(
+        &garcon_contract::workflows::WorkflowValidateRequest {
+            draft_revision: 1,
+            bundle: request(FAN_OUT, json!({}), json!([])).bundle,
+        },
+        &garcon_workflows::Interrupt::new(),
+    );
+    let program = response.program.expect("the fan-out program loads");
+    let data = |value: serde_json::Value| -> garcon_contract::workflows::WorkflowData {
+        serde_json::from_value(value).expect("a record")
+    };
+    assert_eq!(
+        garcon_workflows::check_signal(&program, "research", "finding", "F-7", &data(finding("c"))),
+        Ok(())
+    );
+    for (action, signal_id, key, item) in [
+        ("research", "other", "F-7", finding("c")),
+        ("verify", "finding", "F-7", finding("c")),
+        ("research", "finding", "", finding("c")),
+        ("research", "finding", "F-7", json!({})),
+        ("research", "finding", "F-7", json!({ "claim": 7 })),
+        (
+            "research",
+            "finding",
+            "F-7",
+            json!({ "claim": "c", "extra": true }),
+        ),
+        (
+            "research",
+            "finding",
+            "F-7",
+            finding(&"x".repeat(300 << 10)),
+        ),
+    ] {
+        assert!(
+            garcon_workflows::check_signal(&program, action, signal_id, key, &data(item)).is_err(),
+            "{action} {signal_id} {key:?}"
+        );
+    }
 }

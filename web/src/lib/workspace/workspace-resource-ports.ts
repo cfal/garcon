@@ -5,6 +5,7 @@ import type { TerminalClientSession } from '$lib/terminal/sessions/terminal-regi
 import type { SingletonSurfaceRegistry } from './singleton-surfaces.svelte.js';
 import type { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
 import type { CanvasController } from '$lib/chat-canvas/canvas-controller.svelte.js';
+import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 
 type PlacedTerminalSession = Pick<TerminalClientSession, 'metadata' | 'attachmentState'>;
 export type WorkspaceTerminals = Pick<TerminalRegistry,
@@ -29,4 +30,10 @@ export type WorkspaceSingletons = Pick<SingletonSurfaceRegistry,
 > & {
 	commitIfPresent(): Pick<CommitController, 'canClose' | 'retainedDraftCount' | 'discardDrafts'> | null;
 	chatCanvasIfPresent(): Pick<CanvasController, 'prepareClose'> | null;
+};
+
+export type WorkspaceWorkflows = Pick<WorkflowWorkspace, 'needsCloseConfirmation' | 'disposeSurface'> & {
+	draft(draftId: string): {
+		readonly editor: Pick<NonNullable<FileViewSession['editor']>, 'prepareRendererTransfer'> | null;
+	} | null;
 };

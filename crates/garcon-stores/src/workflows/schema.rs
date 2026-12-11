@@ -6,7 +6,6 @@ pub(super) const WORKFLOW_SCHEMA_V1: &[&str] = &[
 ) STRICT",
     "CREATE TABLE workflow_bundles (
   digest TEXT PRIMARY KEY,
-  content_sha256 TEXT NOT NULL,
   bundle_json TEXT NOT NULL,
   byte_size INTEGER NOT NULL,
   created_at TEXT NOT NULL
@@ -133,7 +132,7 @@ pub(super) const WORKFLOW_SCHEMA_V1: &[&str] = &[
   ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
   source_turn_id TEXT NOT NULL,
   anchor_ordinal INTEGER NOT NULL CHECK (anchor_ordinal >= 0),
-  agent_ownership_epoch INTEGER NOT NULL CHECK (agent_ownership_epoch >= 0),
+  agent_ownership_epoch TEXT NOT NULL,
   PRIMARY KEY (run_id, id),
   FOREIGN KEY (run_id, operation_id, attempt) REFERENCES workflow_attempts(run_id, operation_id, number)
 ) WITHOUT ROWID, STRICT",

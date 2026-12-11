@@ -11,6 +11,7 @@ use mlua::{Function, Lua, Table, Value as LuaValue};
 
 use crate::canonical::digest_of;
 use crate::diagnostics::{DiagnosticCode, error};
+use crate::keys::{EntriesError, sorted_entries};
 use crate::sandbox::{ActionHandle, Host, Phase, WorkflowHandle};
 
 pub(crate) struct ActionDeclaration {
@@ -54,6 +55,8 @@ const SHELL_FIELDS: [&str; 4] = ["id", "script", "executor_id", "project_path"];
 const DECISION_FIELDS: [&str; 3] = ["id", "prompt", "choices"];
 const WORKFLOW_FIELDS: [&str; 3] = ["name", "inputs", "run"];
 const MAX_NAME_BYTES: usize = 64;
+const MAX_DECLARATIONS: usize = 256;
+const MAX_DECLARATION_ENTRIES: usize = 256;
 
 pub(crate) fn is_action_id(text: &str) -> bool {
     let mut characters = text.chars();
@@ -92,8 +95,7 @@ impl<'a> Spec<'a> {
             return Err(host.located(lua, format!("{subject} needs a table of settings")));
         };
         let mut unknown = BTreeSet::new();
-        for pair in table.pairs::<LuaValue, LuaValue>() {
-            let (key, _) = pair?;
+        for (key, _) in entries(lua, host, &table, subject)? {
             match &key {
                 LuaValue::String(name)
                     if allowed
@@ -125,17 +127,17 @@ impl<'a> Spec<'a> {
         match self.table.raw_get::<LuaValue>(field)? {
             LuaValue::Nil => Ok(None),
             LuaValue::String(text) => {
-                let text = text
-                    .to_str()
-                    .map_err(|_| self.fail(format!("{field} must be valid UTF-8")))?
-                    .to_owned();
-                if text.is_empty() {
+                let bytes = text.as_bytes();
+                if bytes.is_empty() {
                     return Err(self.fail(format!("{field} must not be empty")));
                 }
-                if text.len() > self.host.limits.max_value_bytes {
+                if bytes.len() > self.host.limits.max_value_bytes {
                     return Err(self.fail(format!("{field} is too long")));
                 }
-                Ok(Some(text))
+                self.host.charge_program(self.lua, bytes.len())?;
+                let text = std::str::from_utf8(&bytes)
+                    .map_err(|_| self.fail(format!("{field} must be valid UTF-8")))?;
+                Ok(Some(text.to_owned()))
             }
             other => Err(self.fail(format!("{field} must be text, got {}", other.type_name()))),
         }
@@ -166,16 +168,35 @@ impl<'a> Spec<'a> {
     }
 }
 
+fn entries(
+    lua: &Lua,
+    host: &Host,
+    table: &Table,
+    subject: &str,
+) -> mlua::Result<Vec<(LuaValue, LuaValue)>> {
+    sorted_entries(table, MAX_DECLARATION_ENTRIES).map_err(|failure| match failure {
+        EntriesError::TooMany => host.located(
+            lua,
+            format!("{subject} has more than {MAX_DECLARATION_ENTRIES} entries"),
+        ),
+        EntriesError::Lua(failure) => failure,
+    })
+}
+
+fn charged_name(lua: &Lua, host: &Host, name: &mlua::LuaString) -> mlua::Result<String> {
+    let bytes = name.as_bytes();
+    host.charge_program(lua, bytes.len())?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 fn sequence(lua: &Lua, host: &Host, table: &Table) -> mlua::Result<Vec<LuaValue>> {
     let mut items: Vec<(i64, LuaValue)> = Vec::new();
-    for pair in table.pairs::<LuaValue, LuaValue>() {
-        let (key, item) = pair?;
+    for (key, item) in entries(lua, host, table, "a list")? {
         let LuaValue::Integer(index) = key else {
             return Err(host.located(lua, "expected a list"));
         };
         items.push((index, item));
     }
-    items.sort_by_key(|(index, _)| *index);
     if !items
         .iter()
         .enumerate()
@@ -201,10 +222,9 @@ fn schema(lua: &Lua, host: &Host, value: LuaValue, subject: &str) -> mlua::Resul
         }
     };
     let mut out = WorkflowSchema::new();
-    for pair in table.pairs::<LuaValue, LuaValue>() {
-        let (key, kind) = pair?;
+    for (key, kind) in entries(lua, host, &table, subject)? {
         let name = match &key {
-            LuaValue::String(name) => name.to_string_lossy(),
+            LuaValue::String(name) => charged_name(lua, host, name)?,
             _ => return Err(host.located(lua, format!("{subject} field names must be text"))),
         };
         if !is_field_name(&name) {
@@ -276,6 +296,12 @@ fn settings(spec: &Spec<'_>, kind: WorkflowActionKind) -> mlua::Result<WorkflowS
 
 fn declare(lua: &Lua, host: &Host, action: WorkflowAction) -> mlua::Result<ActionHandle> {
     let mut declarations = host.declarations.borrow_mut();
+    if declarations.actions.len() >= MAX_DECLARATIONS {
+        return Err(host.located(
+            lua,
+            format!("a workflow declares at most {MAX_DECLARATIONS} actions"),
+        ));
+    }
     if declarations
         .actions
         .iter()
@@ -305,7 +331,7 @@ fn agent(lua: &Lua, host: &Host, value: LuaValue) -> mlua::Result<ActionHandle> 
     let mut fork_sources = Vec::new();
     for item in spec.sequence("fork_sources")? {
         match item {
-            LuaValue::String(text) => fork_sources.push(text.to_string_lossy()),
+            LuaValue::String(text) => fork_sources.push(charged_name(lua, host, &text)?),
             _ => return Err(spec.fail("fork_sources must list action ids")),
         }
     }
@@ -313,12 +339,11 @@ fn agent(lua: &Lua, host: &Host, value: LuaValue) -> mlua::Result<ActionHandle> 
     match spec.table.raw_get::<LuaValue>("signals")? {
         LuaValue::Nil => {}
         LuaValue::Table(table) => {
-            for pair in table.pairs::<LuaValue, LuaValue>() {
-                let (key, fields) = pair?;
+            for (key, fields) in entries(lua, host, &table, "agent signals")? {
                 let LuaValue::String(name) = key else {
                     return Err(spec.fail("signals must map signal names to field types"));
                 };
-                let name = name.to_string_lossy();
+                let name = charged_name(lua, host, &name)?;
                 if !is_field_name(&name) {
                     return Err(spec.fail(format!("signal {name:?} must be a name")));
                 }

@@ -1,0 +1,170 @@
+# Workflow engine
+
+**Status: accepted design for the Rust port; not yet a shipped feature.** Write workflows in **Lua**, simulate one scenario without side effects, and inspect the graph of a real run. Rust owns permissions, scheduling, durable evidence and executor dispatch. The graph is an output, not a second way to edit the program. There is no workflow YAML dialect, Wasm guest toolchain or same-chat continuation in this release.
+
+A workflow connects ordinary Garcon chats, literal Shell commands and user decisions. It does not require Git, a PR, a particular AI provider or a shared checkout. A script says what may happen. A scenario says which inputs and outcomes to assume. A run records what did happen.
+
+## An example
+
+This is the proposed host API, illustrated with a complete entry file. The Lua control flow is ordinary Lua; the named constructors and methods are supplied by Garcon. Declarations are evaluated without performing work. Defaults, including executor and permission mode, are resolved and shown before launch.
+
+```lua
+local writer = agent {
+  id = "write", prompt = "Draft a release note about the supplied topic."
+}
+local fixer = agent {
+  id = "fix", fork_sources = { "write", "fix" },
+  prompt = "Revise the draft using the supplied feedback."
+}
+local review = user_decision {
+  id = "review", prompt = "Approve the note or request edits.",
+  choices = {
+    { id = "approved" },
+    { id = "changes_requested", fields = { feedback = "text" } }
+  }
+}
+
+return workflow {
+  name = "Review a release note",
+  inputs = { topic = "text" },
+  run = function(wf, inputs)
+    local draft = writer:run { topic = inputs.topic }
+    while true do
+      local verdict = review:ask { text = draft.text }
+      if verdict.choice == "approved" then return draft end
+      draft = fixer:fork(draft.checkpoint, { feedback = verdict.feedback })
+    end
+  end
+}
+```
+
+**Read the trace:** first approval creates one chat and no fix. Reject twice, then approve: Write creates A; the first Fix forks A into B; the second Fix forks B into C. The result is C. The feedback is the human decision's text, not part of A's checkpoint. A later human message in A never enters B. To fork a particular earlier draft instead, keep its completion in a separate Lua variable and pass *that* checkpoint. Two parallel draft chains do not share a mutable "latest draft."
+
+The choice array is also the display order. An accepted answer contains `choice` plus only the validated fields of that choice. A complete text-producing agent result contains `text` and a host-minted `checkpoint`; a command result instead exposes its exit and bounded output. The declared prompt is the instruction. The argument record is supplied separately as named input data (canonical JSON, sorted keys), never evaluated as Lua, re-interpolated into another prompt or substituted into Shell code. The intent digest covers both.
+
+A review can have any number of passes without the author guessing a number in advance. That is not permission to run forever: a finite launch budget limits new work. At exhaustion retain the pending operation, feedback and checkpoint, report **needs attention**, and issue no further effect. Approving a final draft is different from exhausting a budget. An unknown, failed or stopped turn is not a verdict the script can accidentally treat as approval.
+
+### Choosing exactly what to fork
+
+`fork_sources` is an allowlist of *declarations*, not an instruction to pick their latest chat. The first argument of `:fork` selects one *completion*. These two fixes are siblings. Neither includes the other fix or a human message sent after the saved checkpoint:
+
+```lua
+local first = writer:run { topic = inputs.topic }
+local revised = fixer:fork(first.checkpoint, { feedback = "Add an example." })
+local simpler = fixer:fork(revised.checkpoint, { feedback = "Shorten it." })
+local fuller = fixer:fork(revised.checkpoint, { feedback = "Explain the example." })
+return { short = simpler.text, long = fuller.text }
+```
+
+For another pass on the shorter draft, pass `simpler.checkpoint`. For a return to the original, pass `first.checkpoint`. No lookup depends on names like "latest", on the selected browser tab, or on what happened to finish last.
+
+### Source reference
+
+| Form | Meaning |
+| --- | --- |
+| `agent { id, prompt, ... }` | Declare a prompt and allowed settings. `:run(data)` starts a fresh chat; `:fork(checkpoint, data)` starts a new native chat at that exact point. A successful result has `text` and `checkpoint`. |
+| `shell { id, script, ... }` | Declare literal Shell source. `:run(data)` supplies one JSON record in `GARCON_WORKFLOW_INPUT_JSON`, not one variable per key. A confirmed result has `exit_code`, `output` (standard output) and `complete`. |
+| `user_decision { id, prompt, choices }` | `:ask(data)` waits for one human choice. Each ordered choice declares its own required fields. A field cannot shadow `choice`. |
+| `wf:parallel { name = function() ... end, ... }` | Start named sibling branches. Return a table indexed by branch name after all finish. The name identifies a branch within *this invocation*, not all calls to that function. |
+| `wf:each { producer, data, signal, consumers }` | Register named consumers before starting a producer. Each occurrence has its own item key; collection preserves intake order within each subscriber. |
+| `require("lib.review")`, `bundled_text("prompts/review.txt")` | During load only, read `lib/review.lua` or exact prompt text from the captured file manifest. No search path, host filesystem or dependency downloads. |
+
+Declare workflow inputs, choice fields and signal payload fields using `text`, `number`, `boolean` or `json`. Agent declarations may name `executor_id`, `project_path`, `agent_id`, `model`, `permission_mode`, `thinking_mode`, `api_provider_id` and `model_endpoint_id`. These settings are not arguments to an invocation. In particular, putting a field called `permission_mode` in the data record cannot change permissions.
+
+A source bundle names one entry and contains at most 64 UTF-8 files, with 1 MiB total across paths and file contents. Paths are slash-separated, relative to the selected root, and at most 512 UTF-8 bytes. Include helpers and prompt files explicitly. The digest covers the entry path and each path's exact contents: even a line-ending edit changes the snapshot. Opening the same relative path on a different executor does not authorize a switch to that executor.
+
+## What the graph means
+
+| Term | Definition |
+| --- | --- |
+| Declaration | A stable ID and the allowed settings for an agent, command or user decision. Display names, source line numbers and canvas positions are not identities. |
+| Operation | One invocation in one run: a branch path plus its sequence number. The same Fix declaration may have many operations. A retry is a distinct attempt at the same operation after definite failure, not a new review pass. |
+| Trigger | The accepted event or prerequisite results that made an operation eligible. Eligibility is not proof of dispatch. A join waits for its specified group, not all work in the workspace. |
+| Signal occurrence | Typed evidence from one exact managed attempt. One occurrence can independently feed multiple consumers. It is not an edge name or an instruction parsed out of old history. |
+| Checkpoint | An opaque, run-scoped reference to the successful source attempt, chat, transcript view and inclusive ordinal. A simulated checkpoint cannot be used in a real run. |
+| Point fork | A new chat inheriting one checkpoint. The source gets no turn. It copies neither files, authority nor future messages. A user decision and a Shell command cannot supply an agent checkpoint. |
+
+```mermaid
+flowchart LR
+    A[Write A] --> R1{Review 1}
+    R1 -->|changes requested| B[Fix B]
+    A -. fork source .-> B
+    B --> R2{Review 2}
+    R2 -->|changes requested| C[Fix C]
+    B -. fork source .-> C
+    C --> R3{Review 3}
+    R3 -->|approved| End([Return C])
+```
+
+A solid link is a cause; a dashed link is chat lineage. A prompt consumes only explicit inputs plus the chosen conversation. A run is an acyclic history of activations even when the program contains loops. Results can arrive in any order; the journal records which occurrence was accepted. A join combines results, not transcripts. Source location is navigation metadata: ten passes may all point to the same line.
+
+## The web experience
+
+**Workflow editor** means a source editor, not the graph builder formerly called Studio. New Workflow opens a Lua starter; Open selects a definition or file on its owning executor. The editor provides Lua highlighting, indentation, undo, find, keyboard save, line/column diagnostics and a list of errors that jumps to the relevant file and range. Keep the draft, selection, scroll and dirty state across tab switches. A diagnostic or background refresh must not move focus. Syntax highlighting is not validation; Rust validates the exact bundle. Conflicting saves preserve the local draft and expose comparison/reload/save-as choices. Source export contains authored files, never run inputs, grants or transcripts; literal secrets in source are still exported.
+
+| Action | What the user gets | Can it do real work? |
+| --- | --- | --- |
+| Validate | Diagnostics and declared actions for this draft revision. No prediction of which path will run. | No |
+| Simulate | Inputs plus synthetic responses for one scenario; a graph, chronological list, source locations and result, all marked **Simulation**. | No |
+| Publish | An immutable definition revision available for future launches. Never changes an existing run. | No |
+| Start / Test draft | A launch preview, then a separately identified **live run** of the published revision or exact draft. Test draft is not a simulation. | Yes, after authorization |
+
+**From text to simulation.** Start with a preset such as "approve immediately" or "request changes twice." Supply the initial input; the fake writer and fixer return scenario text and synthetic checkpoints. At a missing agent response, command exit, signal or decision, show the partial trace and request that specific value. Never invent success or ask a real provider. Allow changing a response and rerunning from the pinned draft; do not splice new answers into a previous trace. Show validation, running, awaiting fixture, complete, budget-limited, error and cancelled states separately. A new edit marks the previous trace stale; a slow response cannot overwrite a newer one or move a user's current selection. Simulation does not require a ready executor once the complete source bundle is available.
+
+**Desktop and touch.** On a wide pane keep source and simulation side by side when space permits; on a narrow pane use Source / Simulation views. The result has Graph and List views with a shared selection and a detail inspector. The inspector shows inputs, decision or signal, result, cause, fork source and source line. Selecting a node can reveal its source; only an explicit navigation action moves the caret. The graph supports pan, zoom and fit, not dragging connections to rewrite Lua. Use the list for keyboard and screen-reader access and when a large graph exceeds the rendering budget. Distinguish simulation and live status by text and shape as well as color. Opening a live node may open its confirmed chat; a simulated node has no such link and no Stop, Retry or live-decision controls.
+
+**A live run is a separate workspace surface.** Sidebar run links open the viewer, not an editable definition. Inspect past passes even while another branch is waiting. Show the pinned read-only source, not today's draft. Opening a chat and going Back restores the selected operation and viewport. Background runs continue when hidden. Simulation results must never appear in the live sidebar, transcript, run store or action endpoints.
+
+**Tab visibility is per pane, not global focus.** On leaving a simulation or live graph, no nodes, controls, overlays, keyboard handlers or pointer targets may remain on the replacement tab. Another pane actually displaying a graph stays visible. Returning restores the draft or graph selection and camera without a focus jump. Moving, hiding or closing the view never stops a real run.
+
+## Execution contract
+
+**Load, then run.** The load phase may construct action declarations and use bundled helpers; it cannot start work or inspect live resources. The run phase may call only those declarations. Inputs, prompts and keyed items can vary; action settings cannot smuggle in a different executor, folder, model route, permissions or literal Shell script. Pass command inputs as environment data, not script interpolation. Lua has no ambient filesystem, network, process, dynamic code loading, real clock or randomness. Use ordered iteration and bounded memory, instructions, results and branch expansion. A tight loop with no host call must still be interruptible outside the controller event loop. Failure/unknown/Stop cannot be caught in Lua and turned into success.
+
+**Freeze source, not the world.** Capture the entry script, explicitly bundled helpers and prompt files from the selected executor or draft into one immutable content-addressed bundle. Pin its digest, versioned Lua/host semantics, inputs, resolved declarations and budgets. Edits, file moves or deletion of a published definition do not alter a run. An unsupported runtime version blocks rather than reinterpreting old code. This freezes neither the checkout, chat history, current grants nor external effects. Never read a remote path on Local, fetch an unapproved dependency at re-evaluation, or expose credentials through the bundle.
+
+**Consent.** Preview shows every possible declared action, target and folder, applicable model/provider and effective permission mode (including inherited defaults), literal commands and allowed counts. It is not the simulated path. One explicit browser confirmation covers all displayed bypass actions and their limits; no per-step workaround or CLI flag. Bind consent to the run intent and exact bundle, inputs, targets, settings and limits. A wider budget or changed privileged settings requires fresh consent; revocation is respected at each admission. Private CLI and delegated executor principals cannot act as the human. A permission request from an agent is not a workflow decision.
+
+**Journaled control flow.** Re-evaluate the pinned program from recorded immutable inputs and accepted results. Return matching recorded values to Lua without performing their effects. Suspend where evidence ends. For newly eligible operations, compare-and-commit the triggering evidence, branch identities, input digests and intents before dispatch. A mismatch on a previously recorded operation blocks the run; do not repair history by issuing a different call. Stable keyed branch paths, not sibling completion order, distinguish two parallel calls at the same source line. Persist externally observed order when the order is an input. Re-evaluation reconstructs control flow, not processes, chat turns or the process-local command ledger.
+
+**Fan-out and joins.** Named parallel branches may consume the same input independently. The live-signal API also needs a named producer handle, declared signal schema/key, one consumer identity per subscription and an explicit close/collect boundary. Example: Research emits F-7 and F-9. Verify and Audit each receive both, giving four child operations. The same key and payload from that producer instance is a duplicate, including across retries; changed content is a conflict. Consumers can start before Research settles. Summary waits for confirmed close and all accepted keys, including queued or human-added keys. Zero items after confirmed close is a valid empty collection. A failed item, missing required text, lost output or unknown producer is not success. Only admitted live assistant envelopes from the exact managed turn or confirmed structured Shell outcomes count; copied history, quoted examples, tool results and late callbacks never emit work.
+
+For example, declare `research = agent { id = "research", prompt = "Find issues.", signals = { finding = { text = "text" } } }` during load. Declare the verifier, auditor and summarizer as agents too. Inside `run`, `each` registers both callbacks before the host may launch Research; it returns only after intake closes and both groups settle. Results are grouped by subscriber and retain item keys in intake order.
+
+```lua
+local checked = wf:each {
+  producer = research, data = { topic = inputs.topic }, signal = "finding",
+  consumers = {
+    verify = function(item) return verifier:run({ finding = item.data }).text end,
+    audit = function(item) return auditor:run({ finding = item.data }).text end
+  }
+}
+return summary:run { verified = checked.verify, audited = checked.audit }
+```
+
+A producer emits a signal at the end of a live assistant message, on its own line outside code fences. For the declaration above:
+
+```xml
+<garcon-workflow-signal signal="finding" key="F-7">{"text":"Missing example."}</garcon-workflow-signal>
+```
+
+The payload must match the declaration. Consumers receive the item key and data; the collection for each consumer is an array of `{key, value}` records. In a simulation, submit a `signal` observation for the producer, not a real chat message. To finish intake, supply its successful final response and then a `close` observation. A temporarily empty list is not a close.
+
+**Point forks.** At trusted successful settlement capture the exact view and ordinal before a later human turn. The [existing prompted fork](https://github.com/cfal/garcon/blob/f7a98f7586f7773106ba517ffcfd8eba5bd4d6c8/crates/garcon-execution/src/fork_commands.rs#L201-L210) currently selects the tip. The workflow operation must carry both point fields through first-turn admission and require a materialized native point on the source executor. The [ordinary fork contract](transcript-ledger-v5-design.md#123-fork) supports native forks for specific providers and can otherwise create a sessionless child. Do not silently downgrade, append to the source or choose another provider. A stale view, missing source, unsupported mode or unproved checkpoint blocks. Source authorization and the child's approved settings both apply. Independent forked writers sharing a checkout still see each other's writes.
+
+**Operating a run.** Record a user's choice exactly once. Run-only additions reference declared capabilities, current authority and an explicit causal occurrence; they cannot change Lua, retroactively subscribe to old events or grant new privileges. Accept new item keys only before intake closes. Retry is explicit and requires definite failure; a lost browser reply is read back under the same operation ID. Stop first fences further admissions, then requests cancellation of the captured attempt(s); it is not proof of remote termination. Archive a settled run without deleting its source or evidence. If dispatch may have occurred, retain the identity and show **outcome unknown**: inspect the original executor/chat, do not automatically send another prompt. A reservation is not a confirmed chat link.
+
+**Recovery has two exits from unknown.** If the existing execution protocol supplies trusted settlement for the exact reserved turn and checkpoint, record it once. A confirmed success resumes the blocked call; a proved failure follows the normal failure path without returning a Lua value. Otherwise an authorized user can abandon the run: preserve the unknown attempt and references, fence future work and terminate orchestration without certifying what happened remotely. A fresh run is a separate launch with a duplicate-effects warning. A human assertion, missing transcript row or matching prose is not proof of non-dispatch and cannot turn unknown into retryable failure.
+
+Live Preview checks each declared `fork_sources` pair against the resolved agent, source executor, route and known capability before starting the writer. A fork may not change the inherited agent or widen permissions. Some native anchors can be verified only at settlement; simulation always labels native fidelity unverified. Show whether Preview used the same bundle digest as the last simulation; changed bytes require a new preview, not a silent substitution. Each admitted effect attempt, including explicit retries, counts against the confirmed budget.
+
+The controller owns bundles, workflow operations and accepted evidence in private workspace storage, separate from [per-chat ledgers](transcript-ledger-v5-design.md) and search. Executors own provider sessions, files and Shell. Local is a managed worker and both remote dial directions use the [same link](executor/transport.md). A database transaction cannot atomically perform a remote effect. A workflow-store failure must fence workflow mutation and reference deletion without preventing ordinary chats. Simulation has no access to that dispatch path.
+
+## Design evidence
+
+- The [pre-Rust operator guide](https://github.com/cfal/garcon/blob/d01025aa8a65693f69accada93fdc5eda52b9ee7/docs/workflows.md) and [research recipe](https://github.com/cfal/garcon/blob/d01025aa8a65693f69accada93fdc5eda52b9ee7/common/workflow-definition/fixtures/research.workflow.yaml) establish fan-out, evidence, execution certainty and intake closure. Port the behavior, not the YAML or the retired server. The [earlier PR delivery engine](https://github.com/cfal/garcon/pull/984) is not the product being ported.
+- [Obelisk](https://github.com/obeli-sk/obelisk/blob/a74189035ed837cc81584d90262010bf66d59549/README.md#L65-L97) separates deterministic workflow logic from effectful activities; its [history matcher](https://github.com/obeli-sk/obelisk/blob/a74189035ed837cc81584d90262010bf66d59549/crates/wasm-workers/src/workflow/event_history.rs#L1475-L1509) refuses a different operation at a recorded position. Borrow that separation, structured child work and the distinction between the dependency graph and an [individual trace](https://github.com/obeli-sk/obelisk/blob/a74189035ed837cc81584d90262010bf66d59549/README.md#L24-L53). Do not copy automatic activity retries: Obelisk requires idempotent activities. Garcon prompts and Shell effects are not generally idempotent.
+- [n8n](https://github.com/n8n-io/n8n-docs/blob/1646ebd08ef07df7f85a02635e4bd96b5d0c3c95/docs/build/flow-logic/loop.md#L39-L57) distinguishes conditional back-edges from processing an item list. [ADK](https://google.github.io/adk-docs/agents/workflow-agents/loop-agents/) has an explicit loop body and exit; [Argo](https://argo-workflows.readthedocs.io/en/latest/walk-through/recursion/) can recursively instantiate a template. Lua expresses the same unknown depth with ordinary control flow. [Dagster map/collect](https://docs.dagster.io/api/dagster/dynamic) is the better precedent for keyed *width*, not review depth.
+- [Graphviz DOT](https://graphviz.org/doc/info/lang.html) supplies useful visual direction, not authority to implicitly create a step. [Claude sessions](https://platform.claude.com/docs/en/agent-sdk/sessions) distinguish fork from resume; [LangGraph checkpoints](https://docs.langchain.com/oss/python/langgraph/use-time-travel) illustrate why replaying a workflow and copying conversation history are different operations.
+
+**Implementation gates, not open product choices:** prove deterministic suspension, bounded long-run cost, the script API for streaming fan-out, supported native-point provider/mode pairs, exact fork-and-first-turn evidence, and detached graph/editor lifecycle under rapid tab switches. Do not reopen the choice between Lua and YAML to solve these engineering problems.

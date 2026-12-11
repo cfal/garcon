@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import type { FileIdentityResponse, FileRevisionResponse } from '../../../contract/file-contracts.js';
 import type { WorkflowCaptureFile, WorkflowCaptureRequest, WorkflowCaptureResponse } from '../../../contract/workflow-capture.js';
 import { WORKFLOW_CAPTURE_PATH } from '../../../contract/workflow-capture.js';
+import type { WorkflowSimulateResponse, WorkflowValidateResponse } from '../../../contract/workflow-types.js';
 import { WORKFLOW_MAX_BUNDLE_BYTES } from '../../../contract/workflow-types.js';
-import type { GarconClient } from '../../support/garcon-client.js';
+import type { GarconTestClient } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
@@ -29,11 +30,11 @@ function manifest(executorId: string, projectPath: string, files: WorkflowCaptur
 
 const FLOW_FILES: WorkflowCaptureFile[] = [{ path: 'main.lua' }, { path: 'lib/helper.lua' }, { path: 'prompts/draft.md' }];
 
-function capture(client: GarconClient, request: WorkflowCaptureRequest): Promise<WorkflowCaptureResponse> {
+function capture(client: GarconTestClient, request: WorkflowCaptureRequest): Promise<WorkflowCaptureResponse> {
   return client.post<WorkflowCaptureResponse>(WORKFLOW_CAPTURE_PATH, request);
 }
 
-async function refusal(client: GarconClient, request: unknown): Promise<unknown> {
+async function refusal(client: GarconTestClient, request: unknown): Promise<unknown> {
   return rejectionOf(client.post(WORKFLOW_CAPTURE_PATH, request));
 }
 
@@ -77,7 +78,12 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
       const pinned = structuredClone(worker.bundle);
       const entryRevision = worker.files[0]!.revision;
       await writeFile(join(workerRoot, 'main.lua'), 'return workflow { name = "Edited after capture" }\n');
-      expect(worker.bundle).toEqual(pinned);
+      const validated = await client.post<WorkflowValidateResponse>('/api/v1/workflows/validate', { draftRevision: 1, bundle: pinned });
+      expect(validated.bundleDigest).toBe(worker.bundleDigest);
+      const simulated = await client.post<WorkflowSimulateResponse>('/api/v1/workflows/simulate', {
+        draftRevision: 1, bundle: pinned, inputs: {}, scenario: [], limits: { maxOperations: 1 },
+      });
+      expect(simulated.bundleDigest).toBe(worker.bundleDigest);
       expect(await refusal(client, manifest(executorId, workerRoot, [{ path: 'main.lua', expectedRevision: entryRevision }])))
         .toMatchObject({ status: 409, body: { errorCode: 'FILE_REVISION_CONFLICT' } });
       const recaptured = await capture(client, manifest(executorId, workerRoot, FLOW_FILES));

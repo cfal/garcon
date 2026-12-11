@@ -1,11 +1,13 @@
-use garcon_contract::workflows::WorkflowData;
+use garcon_contract::workflows::{
+    WORKFLOW_MAX_BUNDLE_BYTES, WORKFLOW_MAX_BUNDLE_FILES, WorkflowData,
+    validate_workflow_relative_path,
+};
 use serde::Serialize;
 
 use super::{
     errors::{FaultResult, invalid, limit_reached},
     limits::{
-        MAX_BUNDLE_BYTES, MAX_BUNDLE_FILES, MAX_BUNDLE_PATH_BYTES, MAX_ID_BYTES, MAX_NAME_BYTES,
-        MAX_PAYLOAD_BYTES, MAX_REASON_BYTES, MAX_RUN_JOURNAL_BYTES,
+        MAX_ID_BYTES, MAX_NAME_BYTES, MAX_PAYLOAD_BYTES, MAX_REASON_BYTES, MAX_RUN_JOURNAL_BYTES,
     },
     records::{PinnedBundle, Receipt},
 };
@@ -76,35 +78,26 @@ pub(crate) fn journal_bytes(total: u64) -> FaultResult<()> {
 pub(crate) fn bundle(pinned: &PinnedBundle) -> FaultResult<u64> {
     id("bundleDigest", &pinned.digest)?;
     let bundle = &pinned.bundle;
-    if bundle.files.is_empty() || bundle.files.len() > MAX_BUNDLE_FILES {
+    if bundle.files.is_empty() || bundle.files.len() > WORKFLOW_MAX_BUNDLE_FILES {
         return Err(limit_reached(format!(
-            "A bundle holds 1 to {MAX_BUNDLE_FILES} files."
+            "A bundle holds 1 to {WORKFLOW_MAX_BUNDLE_FILES} files."
         )));
     }
     if !bundle.files.contains_key(&bundle.entry) {
         return Err(invalid("The bundle entry file is missing."));
     }
-    let mut total = 0usize;
-    for (path, content) in &bundle.files {
-        if path.is_empty()
-            || path.len() > MAX_BUNDLE_PATH_BYTES
-            || path.starts_with('/')
-            || path.contains('\\')
-            || path.chars().any(char::is_control)
-            || path
-                .split('/')
-                .any(|part| part.is_empty() || part == "." || part == "..")
-        {
-            return Err(invalid("Bundle paths must be relative and normalized."));
-        }
-        total = total
-            .saturating_add(path.len())
-            .saturating_add(content.len());
+    for path in bundle.files.keys() {
+        validate_workflow_relative_path(path)
+            .map_err(|reason| invalid(format!("A bundle path {reason}.")))?;
     }
-    if total > MAX_BUNDLE_BYTES {
+    let size = bundle.byte_len();
+    if size > WORKFLOW_MAX_BUNDLE_BYTES {
         return Err(limit_reached(format!(
-            "A bundle is limited to {MAX_BUNDLE_BYTES} bytes."
+            "A bundle is limited to {WORKFLOW_MAX_BUNDLE_BYTES} bytes."
         )));
     }
-    Ok(total as u64)
+    if bundle.digest() != pinned.digest {
+        return Err(invalid("The bundle digest does not match its content."));
+    }
+    Ok(size as u64)
 }

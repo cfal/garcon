@@ -210,6 +210,7 @@ impl WorkflowRuns for Recorder {
         self.record(request, format!("detail:{run_id}:{cursor:?}"))?;
         Ok(WorkflowRunDetail {
             run: run(&run_id),
+            diagnostic: None,
             budget: WorkflowBudgetUsage {
                 launches_used: 1,
                 max_launches: 4,
