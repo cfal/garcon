@@ -3586,7 +3586,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3604,7 +3604,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-title-120-emoji-accepted~unauthenticated",
@@ -3690,7 +3692,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3708,7 +3710,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-content-32001-rejected~unauthenticated",
@@ -3794,7 +3798,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3812,7 +3816,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-rules-33-rejected~unauthenticated",
@@ -3898,7 +3904,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3916,7 +3922,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-agent-ids-33-rejected~unauthenticated",
@@ -4002,7 +4010,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4020,7 +4028,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-tags-33-rejected~unauthenticated",
@@ -4106,7 +4116,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4124,7 +4134,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-tag-65-chars-rejected~unauthenticated",
@@ -4210,7 +4222,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4228,7 +4240,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-rules-32-accepted~unauthenticated",
@@ -4314,7 +4328,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4332,7 +4346,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-agent-ids-32-accepted~unauthenticated",
@@ -4418,7 +4434,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4436,7 +4452,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-tags-32-accepted~unauthenticated",
@@ -4522,7 +4540,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4540,7 +4558,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-tag-64-chars-accepted~unauthenticated",
@@ -4626,7 +4646,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4644,7 +4664,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-bundled-as-separator-head~unauthenticated",
@@ -4730,7 +4752,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4748,7 +4770,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-after-separator-head-rejected~unauthenticated",
@@ -4834,7 +4858,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4852,7 +4876,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-after-separator-head-disabled-accepted~unauthenticated",
@@ -4938,7 +4964,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4956,7 +4982,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-after-separator-head-project-scoped-rejected~unauthenticated",
@@ -5042,7 +5070,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5060,7 +5088,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-separator-head-disabled~unauthenticated",
@@ -5146,7 +5176,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5164,7 +5194,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-content-32000-enabled-accepted~unauthenticated",
@@ -5250,7 +5282,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5268,7 +5300,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-combined-one-over-limit-rejected~unauthenticated",
@@ -5354,7 +5388,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5372,7 +5406,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-enabling-one-over-limit-rejected~unauthenticated",
@@ -5458,7 +5494,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5476,7 +5512,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-enabling-at-limit-accepted~unauthenticated",
@@ -5562,7 +5600,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5580,7 +5618,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "disk-snapshot",

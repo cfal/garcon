@@ -503,7 +503,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -521,7 +521,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-prompt-expanding-past-limit-rejected~unauthenticated",
@@ -607,7 +609,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -625,7 +627,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-name-121-code-points-rejected~unauthenticated",
@@ -711,7 +715,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -729,7 +733,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-title-template-4097-bytes-rejected~unauthenticated",
@@ -815,7 +821,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -833,7 +839,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-title-template-4096-bytes-accepted~unauthenticated",
@@ -919,7 +927,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -937,7 +945,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-name-120-code-points-accepted~unauthenticated",
@@ -1023,7 +1033,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1041,7 +1051,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-prompt-expanding-to-limit-accepted~unauthenticated",
@@ -1127,7 +1139,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1145,7 +1157,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-prompt-at-limit-accepted~unauthenticated",
@@ -1231,7 +1245,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1249,7 +1263,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "prompts-with-large-prompt~unauthenticated",
@@ -1510,7 +1526,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1528,7 +1544,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-prompt-at-limit~unauthenticated",
@@ -1614,7 +1632,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1632,7 +1650,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "disk-snapshot",

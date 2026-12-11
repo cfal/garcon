@@ -5,7 +5,7 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::domain_error::DomainError;
-use garcon_base::event_loop::{microtask_hop, spawn_started};
+use garcon_base::event_loop::spawn_started;
 use garcon_base::executor_path::{to_executor_path, to_native_path};
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::path_boundary::{
@@ -187,9 +187,7 @@ impl FilesService {
         let operation = operation(self.clone());
         spawn_started(async move {
             let _permit = permit;
-            let result = operation.await;
-            microtask_hop().await;
-            result.map_err(file_operation_error)
+            operation.await.map_err(file_operation_error)
         })
         .await?
     }
@@ -489,31 +487,28 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn save_validation_enters_inline_but_retains_its_permit_through_the_await_boundary() {
+    async fn save_validation_runs_while_holding_its_content_permit() {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let service = FilesService::new(FilesServiceOptions::default());
-                let validated = Rc::new(Cell::new(false));
-                let mut saving = std::pin::pin!(service.save_with(
+                let active = Rc::new(Cell::new(None));
+                let saving = service.save_with(
                     ExecutionFileTarget {
                         project_path: "project".into(),
-                        file_path: "file".into()
+                        file_path: "file".into(),
                     },
                     {
-                        let validated = validated.clone();
+                        let active = active.clone();
                         move || {
-                            validated.set(true);
+                            active.set(Some(ACTIVE_CONTENT_OPERATIONS.with(Cell::get)));
                             None
                         }
                     },
                     None,
-                ));
-
-                assert!(futures::poll!(saving.as_mut()).is_pending());
-                assert!(validated.get(), "validation belongs to the inline prefix");
-                assert_eq!(ACTIVE_CONTENT_OPERATIONS.with(Cell::get), 1);
+                );
 
                 assert!(saving.await.is_err());
+                assert_eq!(active.get(), Some(1));
                 assert_eq!(ACTIVE_CONTENT_OPERATIONS.with(Cell::get), 0);
             })
             .await;

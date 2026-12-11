@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    cmp::Ordering,
     collections::HashMap,
     error::Error,
     rc::Rc,
@@ -13,7 +14,7 @@ use futures::{
 };
 use garcon_base::{
     errors::{ErrorMetadata, SharedDiagnosticError, error_metadata},
-    event_loop::{microtask_hop, spawn_started},
+    event_loop::spawn_started,
     keyed_lock::LockAborted,
     panic_containment::{PanicReport, contain_future, contain_sync, defer, test_fault},
 };
@@ -234,9 +235,7 @@ impl CliUpdateService {
             .expect("update installation paths");
         let snapshot = self
             .inspect_installation(&installation, paths, &env, true)
-            .await;
-        microtask_hop().await;
-        let snapshot = snapshot?;
+            .await?;
         let generation = {
             let mut state = self.0.state.borrow_mut();
             state.run_snapshot = Some(snapshot.clone());
@@ -261,7 +260,7 @@ impl CliUpdateService {
         );
         test_fault::maybe_panic(STARTED_SITE);
         if let (Some(before), Some(latest)) = (&snapshot.current_version, &snapshot.latest_version)
-            && compare_cli_versions(before, latest).is_some_and(|order| order >= 0.0)
+            && compare_cli_versions(before, latest).is_some_and(Ordering::is_ge)
         {
             return self.finish(
                 State::Succeeded,
@@ -330,7 +329,7 @@ impl CliUpdateService {
                     self.progress(line);
                 }
             };
-            let work = run_bounded_command(
+            run_bounded_command(
                 &action.executable,
                 &action.args,
                 BoundedCommandOptions {
@@ -340,9 +339,7 @@ impl CliUpdateService {
                     on_line: Some(&publish),
                 },
             )
-            .await;
-            microtask_hop().await;
-            work
+            .await
         };
         let result = result?;
         test_fault::maybe_panic(EXECUTE_SITE);
@@ -381,7 +378,9 @@ impl CliUpdateService {
             ),
             Some(after)
                 if match &snapshot.latest_version {
-                    Some(latest) => compare_cli_versions(&after, latest).unwrap_or(-1.0) < 0.0,
+                    Some(latest) => {
+                        compare_cli_versions(&after, latest).is_none_or(Ordering::is_lt)
+                    }
                     None => snapshot.current_version.as_deref() == Some(&after),
                 } =>
             {
@@ -442,7 +441,7 @@ impl CliUpdateService {
             .and_then(|(current, latest)| compare_cli_versions(current, latest))
         {
             None => Advisory::Unknown,
-            Some(order) if order < 0.0 => Advisory::BehindLatest,
+            Some(Ordering::Less) => Advisory::BehindLatest,
             Some(_) => Advisory::Current,
         };
         let message = if installation.method == Method::Bundled {

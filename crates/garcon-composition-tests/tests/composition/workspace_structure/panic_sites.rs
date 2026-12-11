@@ -33,7 +33,7 @@ const PANIC_SITE_KINDS: [&str; 6] = [
     "unreachable!",
 ];
 
-const PANIC_SITES: [(&str, [usize; 6]); 32] = [
+const PANIC_SITES: [(&str, [usize; 6]); 33] = [
     ("garcon-agent-amp", [0, 0, 0, 0, 0, 0]),
     ("garcon-agent-antigravity", [0, 0, 2, 0, 0, 0]),
     ("garcon-agent-claude", [0, 0, 5, 0, 0, 0]),
@@ -60,7 +60,7 @@ const PANIC_SITES: [(&str, [usize; 6]); 32] = [
     ("garcon-controller", [0, 0, 3, 0, 0, 0]),
     ("garcon-execution", [0, 0, 18, 0, 0, 0]),
     ("garcon-executor", [0, 0, 0, 0, 0, 0]),
-    ("garcon-http", [0, 0, 18, 0, 0, 2]),
+    ("garcon-http", [0, 0, 18, 0, 0, 1]),
     ("garcon-interface", [0, 0, 0, 0, 0, 0]),
     ("garcon-ipc", [0, 0, 0, 0, 0, 0]),
     ("garcon-js", [0, 0, 9, 0, 0, 1]),
@@ -72,6 +72,7 @@ const PANIC_SITES: [(&str, [usize; 6]); 32] = [
     ("garcon-search", [0, 0, 3, 0, 0, 0]),
     ("garcon-stores", [0, 0, 6, 0, 0, 2]),
     ("garcon-tls", [0, 0, 0, 0, 0, 0]),
+    ("garcon-workflows", [0, 0, 0, 0, 0, 0]),
 ];
 
 type PanicSiteCounts = [usize; 6];

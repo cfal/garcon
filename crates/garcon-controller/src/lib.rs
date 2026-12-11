@@ -13,6 +13,7 @@ pub mod server;
 mod telegram;
 #[cfg(test)]
 mod test_support;
+mod workflows;
 mod workspace_features;
 pub mod workspace_lease;
 pub mod workspace_version;

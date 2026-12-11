@@ -31,7 +31,7 @@ function recorded(which: string = mode) {
   if (!row) throw new Error(`Missing policy fixture: ${which}`);
   return row;
 }
-const root = await mkdtemp(join(await realpath(tmpdir()), 'gcp-'));
+const root = await mkdtemp(join(await realpath(process.platform === 'win32' ? tmpdir() : '/tmp'), 'gcp-'));
 const instanceId = 'synthetic-controller';
 const capability = `garcon_local_${'a'.repeat(43)}`;
 const startedAt = '2026-01-01T00:00:00.000Z';
