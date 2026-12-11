@@ -400,6 +400,48 @@ fn assert_counts_add_up(migration: &LedgerMigration) {
 }
 
 #[tokio::test]
+async fn a_directory_at_the_v4_name_blocks_writes_but_preserves_legacy_reads() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let (directory, legacy, before) = legacy_chat(root.path());
+        let target = directory.join(V4_LEDGER_FILENAME);
+        fs::create_dir(&target).unwrap();
+        let marker = target.join("synthetic");
+        fs::write(&marker, b"untouched").unwrap();
+        let store = new_store(root.path());
+        registered(&store, &[CHAT]);
+        let migration = LedgerMigration::start(&store, Default::default(), quick_options());
+        until("migration to report the occupied final name", || {
+            migration.is_idle()
+        })
+        .await;
+        assert_eq!(migration.progress().failed, 1);
+        assert!(!migration.is_exhausted(CHAT));
+        let key = store.capture_chat_key(CHAT).unwrap();
+        let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+        assert_eq!(
+            store.ledger_format_for_pin(&key, &pin).unwrap(),
+            LedgerFormat::Legacy
+        );
+        assert!(!store.current_rows(CHAT).unwrap().is_empty());
+        drop(pin);
+
+        let error = store
+            .probe_existing_writable_pinned(&key)
+            .await
+            .err()
+            .unwrap();
+        let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
+        assert_eq!((domain.status, domain.retryable), (422, false));
+        assert_eq!(fs::read(&legacy).unwrap(), before);
+        assert_eq!(fs::read(&marker).unwrap(), b"untouched");
+        migration.close().await;
+        store.close_for_test().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn unexplained_sidecars_at_the_final_name_keep_the_legacy_ledger_and_report_the_chat() {
     run_local(async {
         for suffix in ["-wal", "-shm", "-journal"] {
