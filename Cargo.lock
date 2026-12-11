@@ -1439,6 +1439,7 @@ dependencies = [
  "garcon-remote-client",
  "garcon-search",
  "garcon-stores",
+ "garcon-workflows",
  "indexmap",
  "libc",
  "mimalloc",

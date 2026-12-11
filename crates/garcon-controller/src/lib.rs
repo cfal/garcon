@@ -13,10 +13,6 @@ pub mod server;
 mod telegram;
 #[cfg(test)]
 mod test_support;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "composed once the Lua evaluator and journal land")
-)]
 mod workflows;
 mod workspace_features;
 pub mod workspace_lease;

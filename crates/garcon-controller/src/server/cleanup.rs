@@ -19,7 +19,8 @@ use super::{
 };
 use crate::{
     chat_surface::StartedChatSurface, scheduled_prompts::ScheduledPrompts,
-    workspace_features::WorkspaceFeatures, workspace_lease::ControllerLease,
+    workflows::WorkflowFeatures, workspace_features::WorkspaceFeatures,
+    workspace_lease::ControllerLease,
 };
 
 pub(super) struct RunningListener<T = ()> {
@@ -46,6 +47,7 @@ pub(super) struct ControllerResources {
     pub chats: Option<StartedChatSurface>,
     pub scheduled: Option<Rc<ScheduledPrompts>>,
     pub features: Option<WorkspaceFeatures>,
+    pub workflows: Option<WorkflowFeatures>,
     pub executor_sockets: Option<Rc<ExecutorSockets>>,
     pub model_catalog_subscriptions: Option<[Subscription; 2]>,
     pub executor_changes: Option<executor_routes::ExecutorChanges>,
@@ -368,6 +370,7 @@ impl ControllerResources {
             writes.wait().await;
         }
         close!(features, |features| features.close().await);
+        close!(workflows, |workflows| workflows.close().await);
         close!(tickets, |tickets| tickets.close().await);
         for owner in persistence {
             owner.wait().await;

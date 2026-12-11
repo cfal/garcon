@@ -15,7 +15,7 @@ use garcon_http::routes::workflows::WorkflowPrincipal;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-use crate::workflows::evaluation_worker::EvaluationInterrupt;
+use garcon_workflows::Interrupt;
 
 #[derive(Default)]
 struct RecordingEvaluator {
@@ -26,7 +26,7 @@ impl WorkflowEvaluator for RecordingEvaluator {
     fn validate(
         &self,
         request: &WorkflowValidateRequest,
-        _: &EvaluationInterrupt<'_>,
+        _: &Interrupt,
     ) -> WorkflowValidateResponse {
         self.seen
             .lock()
@@ -43,7 +43,7 @@ impl WorkflowEvaluator for RecordingEvaluator {
     fn simulate(
         &self,
         request: &WorkflowSimulateRequest,
-        _: &EvaluationInterrupt<'_>,
+        _: &Interrupt,
     ) -> WorkflowSimulateResponse {
         self.seen.lock().unwrap().push(format!(
             "simulate:{}:{}",

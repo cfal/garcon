@@ -1,7 +1,10 @@
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-    mpsc,
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::Instant,
 };
 
 use garcon_base::errors::is_abort_error;
@@ -47,7 +50,7 @@ async fn interrupts_a_pure_loop_at_its_deadline_and_keeps_its_result() {
         budget(30, 5_000, 2),
         |(), interrupt| {
             let mut spins = 0u64;
-            while !interrupt.is_interrupted() {
+            while !interrupt.is_cancelled() {
                 spins = spins.wrapping_add(1);
                 std::hint::spin_loop();
             }
@@ -132,10 +135,10 @@ async fn a_cancelled_caller_interrupts_its_running_evaluation() {
         move |(), interrupt| {
             entered.lock().unwrap().send(()).unwrap();
             let started = Instant::now();
-            while !interrupt.is_interrupted() && started.elapsed() < LIMIT {
+            while !interrupt.is_cancelled() && started.elapsed() < LIMIT {
                 std::thread::yield_now();
             }
-            observed.store(interrupt.is_interrupted(), Ordering::SeqCst);
+            observed.store(interrupt.is_cancelled(), Ordering::SeqCst);
         }
     });
     let signal = CancellationToken::new();
