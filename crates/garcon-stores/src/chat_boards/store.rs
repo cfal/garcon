@@ -8,7 +8,8 @@ use garcon_base::{
 };
 use garcon_contract::chat_boards::{
     CHAT_BOARD_ERROR_CODES as CODE, CHAT_BOARD_MAX_COUNT, CHAT_BOARDS_FILE_MAX_BYTES, ChatBoard,
-    ChatBoardCatalog, is_chat_board_id, normalize_chat_board, normalize_chat_board_catalog,
+    ChatBoardCatalog, ChatBoardId, is_chat_board_id, normalize_chat_board,
+    normalize_chat_board_catalog,
 };
 use garcon_js::{json, path::native};
 use serde::Serialize;
@@ -203,7 +204,7 @@ impl ChatBoardStore {
         name: String,
         expected_revision: u64,
         generate: impl FnOnce() -> String + 'static,
-    ) -> Result<ChatBoardMutationCommit<String>> {
+    ) -> Result<ChatBoardMutationCommit<ChatBoardId>> {
         self.mutate(expected_revision, move |draft| {
             if draft.boards.len() >= CHAT_BOARD_MAX_COUNT {
                 return Err(ChatBoardDomainError::new(
@@ -216,7 +217,7 @@ impl ChatBoardStore {
             }
             let id = generate();
             if !is_chat_board_id(&Value::String(id.clone()))
-                || draft.boards.iter().any(|board| board.id == id)
+                || draft.boards.iter().any(|board| board.id.as_str() == id)
             {
                 return Err(ChatBoardDomainError::new(
                     CODE.validation_failed,
@@ -228,8 +229,9 @@ impl ChatBoardStore {
             }
             let board = normalize_chat_board(&json!({"id":id, "name":name, "columns":[]}))
                 .ok_or_else(|| validation_error("Chat board is invalid"))?;
+            let created = board.id.clone();
             draft.boards.push(board);
-            Ok(id)
+            Ok(created)
         })
         .await
     }
@@ -254,7 +256,7 @@ impl ChatBoardStore {
 
     pub async fn remove(
         self: &Rc<Self>,
-        id: String,
+        id: ChatBoardId,
         expected_revision: u64,
     ) -> Result<ChatBoardMutationCommit<()>> {
         self.mutate(expected_revision, move |draft| {
@@ -271,7 +273,7 @@ impl ChatBoardStore {
 
     pub async fn reorder(
         self: &Rc<Self>,
-        ordered_ids: Vec<String>,
+        ordered_ids: Vec<ChatBoardId>,
         expected_revision: u64,
     ) -> Result<ChatBoardMutationCommit<()>> {
         self.mutate(expected_revision, move |draft| {

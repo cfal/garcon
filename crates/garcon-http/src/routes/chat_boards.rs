@@ -3,9 +3,10 @@ use std::{error::Error, rc::Rc};
 use garcon_base::chat_board_error::as_chat_board_error;
 use garcon_contract::{
     chat_boards::{
-        CHAT_BOARD_ERROR_CODES, ChatBoard, ChatBoardCatalog, ChatBoardMutationResponse,
-        ChatBoardUuid, CreateChatBoardRequest, CreateChatBoardResponse, DeleteChatBoardRequest,
-        ReorderChatBoardsRequest, UpdateChatBoardRequest, normalize_chat_board,
+        CHAT_BOARD_ERROR_CODES, ChatBoard, ChatBoardCatalog, ChatBoardId,
+        ChatBoardMutationResponse, ChatBoardUuid, CreateChatBoardRequest, CreateChatBoardResponse,
+        DeleteChatBoardRequest, ReorderChatBoardsRequest, UpdateChatBoardRequest,
+        normalize_chat_board,
     },
     js_safe_u64::JsSafeU64,
     request_json::RequestJson,
@@ -97,7 +98,7 @@ impl BoardRequest {
                 let body: RemoveBoardBody = read_json_request(request, code).await?;
                 Self::Remove(DeleteChatBoardRequest {
                     expected_revision: body.expected_revision.get(),
-                    board_id: body.board_id.into_string(),
+                    board_id: ChatBoardId::from(body.board_id),
                 })
             }
             Mutation::Reorder => {
@@ -107,7 +108,7 @@ impl BoardRequest {
                     ordered_board_ids: body
                         .ordered_board_ids
                         .into_iter()
-                        .map(ChatBoardUuid::into_string)
+                        .map(ChatBoardId::from)
                         .collect(),
                 })
             }

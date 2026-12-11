@@ -3,7 +3,7 @@ use std::{error::Error, rc::Rc};
 use garcon_base::chat_board_error::as_chat_board_error;
 use garcon_chats::chat_tag_mutation_service::ChatTagMutationService;
 use garcon_contract::{
-    chat_boards::{ChatBoardCatalog, ChatBoardUuid},
+    chat_boards::{ChatBoardCatalog, ChatBoardColumnId, ChatBoardId, ChatBoardUuid},
     chat_tag_mutations::{
         ApplyChatTagDeltaRequest, CHAT_TAG_ERROR_CODES, ChatTagTransitionTarget,
         ReplaceChatTagsRequest, TransitionChatTagsRequest,
@@ -257,16 +257,16 @@ impl TryFrom<TransitionBody> for TransitionChatTagsRequest {
                 column_id: column_id
                     .as_option()
                     .cloned()
-                    .ok_or("A column target requires columnId")?
-                    .into_string(),
+                    .map(ChatBoardColumnId::from)
+                    .ok_or("A column target requires columnId")?,
                 selected_target_tags: present_tags(selected_target_tags)
                     .ok_or("selectedTargetTags must be a tag list")?,
             },
         };
         Ok(Self {
             chat_id: body.chat_id.into_string(),
-            board_id: body.board_id.into_string(),
-            source_column_id: body.source_column_id.into_string(),
+            board_id: ChatBoardId::from(body.board_id),
+            source_column_id: ChatBoardColumnId::from(body.source_column_id),
             target,
             expected_catalog_revision: body.expected_catalog_revision.get(),
             expected_tags: body.expected_tags.into_vec(),
