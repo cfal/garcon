@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { PermissionMode } from '$shared/chat-modes';
 	import type { WorkflowActionKind, WorkflowPreviewResponse } from '$shared/workflow-types';
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowProblems from './WorkflowProblems.svelte';
@@ -16,16 +17,38 @@
 	function inherited(field: string, inheritedFields: readonly string[]): string {
 		return inheritedFields.includes(field) ? ` ${m.workflow_preview_inherited()}` : '';
 	}
+
+	function permissionLabel(mode: PermissionMode): string {
+		switch (mode) {
+			case 'bypassPermissions':
+				return m.workflow_permission_full_bypass();
+			case 'manualBypass':
+				return m.workflow_permission_manual_bypass();
+			case 'acceptEdits':
+				return m.workflow_permission_accept_edits();
+			case 'plan':
+				return m.workflow_permission_plan();
+			case 'default':
+				return m.workflow_permission_default();
+		}
+	}
+
+	function isBypass(mode: PermissionMode | undefined): boolean {
+		return mode === 'bypassPermissions' || mode === 'manualBypass';
+	}
 </script>
 
 <div class="space-y-2" data-workflow-preview-summary>
 	<p class="text-muted-foreground">
 		{m.workflow_preview_budget({ count: preview.budget.maxLaunches })}
+		· <span data-workflow-preview-digest>{m.workflow_preview_digest({ digest: preview.bundleDigest })}</span>
 		{#if lastSimulationDigest}
 			·
-			{preview.bundleDigest === lastSimulationDigest
+			<span data-workflow-preview-simulation-match={preview.bundleDigest === lastSimulationDigest}
+			>{preview.bundleDigest === lastSimulationDigest
 				? m.workflow_preview_matches_simulation()
-				: m.workflow_preview_differs_simulation()}
+				: m.workflow_preview_differs_simulation()}</span
+			>
 		{/if}
 	</p>
 	<div class="overflow-auto">
@@ -59,11 +82,41 @@
 						<td class="py-1 pr-2">
 							{action.agentId ?? ''}{inherited('agentId', action.inherited)}
 							{#if action.model}<span class="block text-muted-foreground"
-									>{action.model}{inherited('model', action.inherited)}</span
+									>{m.workflow_preview_model({ model: action.model })}{inherited(
+										'model',
+										action.inherited,
+									)}</span
+								>{/if}
+							{#if action.apiProviderId}<span class="block text-muted-foreground"
+									>{m.workflow_preview_provider({ provider: action.apiProviderId })}{inherited(
+										'apiProviderId',
+										action.inherited,
+									)}</span
+								>{/if}
+							{#if action.modelEndpointId}<span class="block text-muted-foreground"
+									>{m.workflow_preview_endpoint({ endpoint: action.modelEndpointId })}{inherited(
+										'modelEndpointId',
+										action.inherited,
+									)}</span
+								>{/if}
+							{#if action.thinkingMode}<span class="block text-muted-foreground"
+									>{m.workflow_preview_thinking({ mode: action.thinkingMode })}{inherited(
+										'thinkingMode',
+										action.inherited,
+									)}</span
 								>{/if}
 						</td>
-						<td class="py-1 pr-2" class:font-semibold={action.permissionMode === 'bypassPermissions'}>
-							{action.permissionMode ?? ''}{inherited('permissionMode', action.inherited)}
+						<td class="py-1 pr-2" data-workflow-preview-permission={action.permissionMode ?? ''}>
+							{#if action.permissionMode}
+								{#if isBypass(action.permissionMode)}
+									<span class="workflow-badge border-status-warning-border bg-status-warning text-status-warning-foreground"
+										>{permissionLabel(action.permissionMode)}</span
+									>
+								{:else}
+									{permissionLabel(action.permissionMode)}
+								{/if}
+								{inherited('permissionMode', action.inherited)}
+							{/if}
 						</td>
 						<td class="py-1 tabular-nums">{action.maxActivations}</td>
 					</tr>

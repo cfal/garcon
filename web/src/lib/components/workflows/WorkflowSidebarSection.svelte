@@ -1,5 +1,6 @@
 <script lang="ts">
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import FileCode from '@lucide/svelte/icons/file-code';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import Plus from '@lucide/svelte/icons/plus';
 	import type { WorkflowBundle, WorkflowDefinition } from '$shared/workflow-types';
@@ -10,6 +11,7 @@
 		workflowRunSurface,
 	} from '$lib/workspace/surface-types.js';
 	import * as m from '$lib/paraglide/messages.js';
+	import WorkflowFromFilesDialog from './WorkflowFromFilesDialog.svelte';
 	import WorkflowOpenDialog from './WorkflowOpenDialog.svelte';
 	import { runStatusLabel, statusTone } from './workflow-labels.js';
 	import './workflows.css';
@@ -21,6 +23,7 @@
 	const notifications = getNotifications();
 	let expanded = $state(false);
 	let opening = $state(false);
+	let fromFiles = $state(false);
 
 	$effect(() => {
 		if (!expanded) return;
@@ -43,6 +46,17 @@
 	function openDefinition(definition: WorkflowDefinition, bundle: WorkflowBundle): void {
 		opening = false;
 		const session = workflows.createDraftFromDefinition(definition, bundle);
+		void workspace.openWorkflowSurface(workflowEditorSurface(session.id)).catch(reportFailure);
+	}
+
+	function createFromFiles(manifest: {
+		executorId: string;
+		projectPath: string;
+		entry: string;
+		helpers: string[];
+	}): void {
+		fromFiles = false;
+		const session = workflows.createManifestDraft(manifest);
 		void workspace.openWorkflowSurface(workflowEditorSurface(session.id)).catch(reportFailure);
 	}
 
@@ -73,6 +87,17 @@
 			data-workflow-new
 		>
 			<Plus class="h-3.5 w-3.5" aria-hidden="true" />
+		</button>
+		<button
+			type="button"
+			class="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			aria-label={m.workflow_from_files_title()}
+			title={m.workflow_from_files_title()}
+			disabled={!workflows.ownerReady}
+			onclick={() => (fromFiles = true)}
+			data-workflow-from-files-open
+		>
+			<FileCode class="h-3.5 w-3.5" aria-hidden="true" />
 		</button>
 		<button
 			type="button"
@@ -117,4 +142,6 @@
 
 {#if opening}
 	<WorkflowOpenDialog onopen={openDefinition} onclose={() => (opening = false)} />
+{:else if fromFiles}
+	<WorkflowFromFilesDialog oncreate={createFromFiles} onclose={() => (fromFiles = false)} />
 {/if}
