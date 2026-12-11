@@ -11,6 +11,7 @@ export type WorkflowFieldsResult =
 
 export function isWorkflowData(value: JsonValue, depth = 0): boolean {
 	if (value === null) return false;
+	if (typeof value === 'number') return Number.isFinite(value);
 	if (typeof value !== 'object') return true;
 	if (depth >= WORKFLOW_DATA_MAX_DEPTH) return false;
 	const items = Array.isArray(value) ? value : Object.values(value);

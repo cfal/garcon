@@ -39,6 +39,16 @@ describe('workflow field values', () => {
 		}
 	});
 
+	it('rejects JSON numbers that overflow, which would reach the server as null', () => {
+		for (const raw of ['1e999', '{"a":-1e999}', '[1,[1e999]]']) {
+			expect(convertFields({ payload: 'json' }, { payload: raw })).toEqual({ ok: false, field: 'payload' });
+		}
+		expect(convertFields({ payload: 'json' }, { payload: '{"a":1e308}' })).toEqual({
+			ok: true,
+			value: { payload: { a: 1e308 } },
+		});
+	});
+
 	it('accepts the server nesting limit and rejects one level more', () => {
 		expect(isWorkflowData(nested(WORKFLOW_DATA_MAX_DEPTH))).toBe(true);
 		expect(isWorkflowData(nested(WORKFLOW_DATA_MAX_DEPTH + 1))).toBe(false);
