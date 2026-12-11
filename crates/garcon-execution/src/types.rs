@@ -806,7 +806,7 @@ pub fn transition_error(
 
 #[cfg(test)]
 mod diagnostic_tests {
-    use garcon_base::{chat_board_error::ChatBoardDomainError, errors::error_metadata};
+    use garcon_base::errors::error_metadata;
     use garcon_contract::{
         chat_command_contracts::CommandErrorCode, project_resolution::ProjectUnavailableReason,
     };
@@ -814,6 +814,7 @@ mod diagnostic_tests {
     use garcon_stores::api_providers::endpoint_resolver::{
         ModelSelectionError, ModelSelectionErrorCode,
     };
+    use garcon_stores::chat_boards::errors::ChatBoardDomainError;
 
     use super::*;
     use crate::{

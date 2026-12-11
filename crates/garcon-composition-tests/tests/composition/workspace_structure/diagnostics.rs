@@ -23,7 +23,11 @@ const RESOLVERS: [(&str, &str, &[&str]); 5] = [
 ];
 
 const COMPOSITIONS: [(&str, &str, &[&str]); 3] = [
-    ("garcon-chats", "chat_error_input", &["chat_diagnostic"]),
+    (
+        "garcon-chats",
+        "chat_error_input",
+        &["chat_diagnostic", "store_diagnostic"],
+    ),
     (
         "garcon-execution",
         "execution_error_input",

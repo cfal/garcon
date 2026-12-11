@@ -4,6 +4,7 @@ use garcon_base::errors::DiagnosticError;
 
 use crate::{
     api_providers::endpoint_resolver::ModelSelectionError,
+    chat_boards::errors::ChatBoardDomainError,
     chat_canvas::store::CanvasError,
     preambles::{errors::PreambleDomainError, store::PreambleCatalogCommittedUnknownError},
     scheduled_prompts::store::ScheduledPromptDomainError,
@@ -20,6 +21,7 @@ pub fn store_diagnostic<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a dyn 
     }
     diagnostic!(
         CanvasError,
+        ChatBoardDomainError,
         ModelSelectionError,
         PreambleCatalogCommittedUnknownError,
         PreambleDomainError,
@@ -56,6 +58,16 @@ mod tests {
                 erased(CanvasError::new("CANVAS_INVALID", "Invalid canvas ID", 400)),
                 "CanvasError",
                 Some("CANVAS_INVALID"),
+            ),
+            (
+                erased(ChatBoardDomainError::new(
+                    "CHAT_BOARD_NOT_FOUND",
+                    "Missing",
+                    404,
+                    false,
+                )),
+                "ChatBoardDomainError",
+                Some("CHAT_BOARD_NOT_FOUND"),
             ),
             (
                 erased(ModelSelectionError::new(

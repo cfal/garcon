@@ -1,6 +1,7 @@
 use std::error::Error;
 
 use garcon_base::errors::{DiagnosticError, ErrorInput};
+use garcon_stores::{chat_boards::errors::ChatBoardDomainError, diagnostics::store_diagnostic};
 
 use crate::{chat_transient_feed::TransientControlActionError, store::RegistryError};
 
@@ -19,7 +20,12 @@ pub(crate) fn chat_diagnostic<'a>(
 }
 
 pub(crate) fn chat_error_input<'a>(error: &'a (dyn Error + 'static)) -> ErrorInput<'a> {
-    match chat_diagnostic(error) {
+    let diagnostic = if error.is::<ChatBoardDomainError>() {
+        store_diagnostic(error)
+    } else {
+        chat_diagnostic(error)
+    };
+    match diagnostic {
         Some(diagnostic) => ErrorInput::Diagnostic(diagnostic),
         None => ErrorInput::Error(error),
     }
@@ -28,13 +34,15 @@ pub(crate) fn chat_error_input<'a>(error: &'a (dyn Error + 'static)) -> ErrorInp
 #[cfg(test)]
 mod tests {
     use garcon_base::{
-        chat_board_error::ChatBoardDomainError,
         domain_error::DomainError,
         errors::{diagnostic_error_code, error_metadata},
     };
     use garcon_contract::{
         chat_id::{ChatId, InvalidChatIdError, InvalidChatIdValue},
         error_codes::ErrorCode,
+    };
+    use garcon_stores::api_providers::endpoint_resolver::{
+        ModelSelectionError, ModelSelectionErrorCode,
     };
 
     use super::*;
@@ -131,5 +139,13 @@ mod tests {
         };
         assert_eq!(metadata.name, "ChatBoardDomainError");
         assert_eq!(diagnostic_error_code(input), "CHAT_BOARD_REVISION_CONFLICT");
+        let unrelated: Box<dyn Error> = Box::new(ModelSelectionError::new(
+            "No model",
+            ModelSelectionErrorCode::ModelNotFound,
+        ));
+        assert_eq!(
+            diagnostic_error_code(chat_error_input(unrelated.as_ref())),
+            "Error"
+        );
     }
 }

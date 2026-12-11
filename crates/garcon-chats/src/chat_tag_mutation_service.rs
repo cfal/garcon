@@ -1,7 +1,6 @@
 use std::{collections::HashSet, error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;
-pub use garcon_base::chat_board_error::ChatBoardDomainError;
 use garcon_base::{event_loop::spawn_started, keyed_lock::KeyedLock};
 use garcon_contract::{
     chat_boards::{
@@ -15,6 +14,7 @@ use garcon_contract::{
     chat_tags_contracts::{SetChatTagsRequest, SetChatTagsResponse},
     tags::normalize_tags,
 };
+use garcon_stores::chat_boards::errors::ChatBoardDomainError;
 use serde_json::Value;
 use tokio_util::task::TaskTracker;
 

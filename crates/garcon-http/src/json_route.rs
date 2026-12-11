@@ -181,7 +181,6 @@ mod tests {
         use std::path::Path;
 
         use garcon_base::{
-            chat_board_error::ChatBoardDomainError,
             domain_error::{DomainError, TranscriptHistoryUnavailableError},
             errors::{NamedError, SharedDiagnosticError, abort_error, share_error, timeout_error},
             executor_disconnect::ExecutorSessionLostError,
@@ -218,6 +217,7 @@ mod tests {
             model_discovery_error::ModelDiscoveryUnavailableError,
         };
         use garcon_js::{InvalidTimeValue, json::from_slice};
+        use garcon_stores::chat_boards::errors::ChatBoardDomainError;
         use serde_json::{Value, json};
         use tokio::task::LocalSet;
 

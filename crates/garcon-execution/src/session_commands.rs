@@ -15,8 +15,7 @@ use garcon_base::{
     errors::{DiagnosticError, ErrorMetadata},
 };
 use garcon_chats::{
-    chat_tag_mutation_service::{ChatBoardDomainError, ChatTagMutationService},
-    registry_contracts::ChatRegistryEntry,
+    chat_tag_mutation_service::ChatTagMutationService, registry_contracts::ChatRegistryEntry,
 };
 use garcon_contract::{
     chat_command_contracts::{
@@ -35,6 +34,7 @@ use garcon_contract::{
 };
 use garcon_js::{OptionalNullable, json::Opaque};
 use garcon_ledger::store::TranscriptLedgerStore;
+use garcon_stores::chat_boards::errors::ChatBoardDomainError;
 
 use crate::{
     agent_run_command_input::{agent_run_command_payload, run_exclusions, run_options_for_command},
