@@ -576,6 +576,60 @@ pub fn resolve_start_selection(
     defaults: Option<&RemoteExecutionDefaults>,
     requested: &RequestedStartSelection,
 ) -> Result<ResolvedStartSelection, StartSelectionError> {
+    resolve_selection(
+        catalog,
+        defaults,
+        requested,
+        PermissionReview::ExplicitOverride,
+    )
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreviewStartSelection {
+    pub effective: ResolvedStartSelection,
+    pub permission_mode_inherited: bool,
+}
+
+impl PreviewStartSelection {
+    pub fn requires_bypass_confirmation(&self) -> bool {
+        is_bypass(self.effective.permission_mode)
+    }
+}
+
+pub fn preview_start_selection(
+    catalog: &Value,
+    defaults: Option<&RemoteExecutionDefaults>,
+    requested: &RequestedStartSelection,
+) -> Result<PreviewStartSelection, StartSelectionError> {
+    Ok(PreviewStartSelection {
+        effective: resolve_selection(
+            catalog,
+            defaults,
+            requested,
+            PermissionReview::LaunchPreview,
+        )?,
+        permission_mode_inherited: requested.modes.permission_mode.is_none(),
+    })
+}
+
+enum PermissionReview {
+    ExplicitOverride,
+    LaunchPreview,
+}
+
+fn is_bypass(mode: PermissionMode) -> bool {
+    matches!(
+        mode,
+        PermissionMode::ManualBypass | PermissionMode::BypassPermissions
+    )
+}
+
+fn resolve_selection(
+    catalog: &Value,
+    defaults: Option<&RemoteExecutionDefaults>,
+    requested: &RequestedStartSelection,
+    review: PermissionReview,
+) -> Result<ResolvedStartSelection, StartSelectionError> {
     let agent_id = &requested.agent_id;
     let agent = require_catalog_agent(catalog, agent_id)?;
     let defaults = execution_defaults_for_agent(defaults, agent_id);
@@ -585,11 +639,9 @@ pub fn resolve_start_selection(
         agent_id,
         defaults.permission_mode,
     )?;
-    if requested.modes.permission_mode.is_none()
-        && matches!(
-            permission_mode,
-            PermissionMode::ManualBypass | PermissionMode::BypassPermissions
-        )
+    if matches!(review, PermissionReview::ExplicitOverride)
+        && requested.modes.permission_mode.is_none()
+        && is_bypass(permission_mode)
     {
         let mode = permission_mode.as_str();
         return Err(StartSelectionError::new(
@@ -916,5 +968,40 @@ mod tests {
                 .permission_mode,
             PermissionMode::BypassPermissions
         );
+    }
+
+    #[test]
+    fn launch_preview_reports_inherited_and_explicit_bypass_without_changing_cli_policy() {
+        let mut catalog = catalog();
+        catalog["catalog"]["agents"][0]["supportedPermissionModes"] =
+            json!(["default", "manualBypass", "bypassPermissions"]);
+        for mode in [
+            PermissionMode::ManualBypass,
+            PermissionMode::BypassPermissions,
+        ] {
+            let defaults = defaults(mode);
+            let mut request = start_request();
+            let inherited = preview_start_selection(&catalog, Some(&defaults), &request).unwrap();
+            assert!(inherited.requires_bypass_confirmation());
+            assert!(inherited.permission_mode_inherited);
+            assert_eq!(inherited.effective.permission_mode, mode);
+            assert_eq!(
+                resolve_start_selection(&catalog, Some(&defaults), &request)
+                    .unwrap_err()
+                    .code,
+                PermissionOverrideRequired
+            );
+            request.modes.permission_mode = Some(mode);
+            let explicit = preview_start_selection(&catalog, Some(&defaults), &request).unwrap();
+            assert!(!explicit.permission_mode_inherited);
+            assert!(explicit.requires_bypass_confirmation());
+            assert_eq!(explicit.effective, inherited.effective);
+            request.modes.permission_mode = Some(PermissionMode::Default);
+            assert!(
+                !preview_start_selection(&catalog, Some(&defaults), &request)
+                    .unwrap()
+                    .requires_bypass_confirmation()
+            );
+        }
     }
 }
