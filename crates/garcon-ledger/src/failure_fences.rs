@@ -16,11 +16,11 @@ use crate::{
 pub(crate) struct SharedLedgerFailure(Rc<Box<dyn Error>>);
 
 impl SharedLedgerFailure {
-    pub fn new(error: Box<dyn Error>) -> Self {
+    pub(crate) fn new(error: Box<dyn Error>) -> Self {
         Self(Rc::new(error))
     }
 
-    pub fn fenced(&self, chat_id: &str) -> Box<dyn Error> {
+    pub(crate) fn fenced(&self, chat_id: &str) -> Box<dyn Error> {
         Box::new(LedgerError::Fenced {
             chat_id: chat_id.into(),
             cause: Box::new(self.clone()),

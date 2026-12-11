@@ -26,14 +26,14 @@ use garcon_ledger::{
 };
 use garcon_stores::settings::SettingsStore;
 
-pub struct CarryoverLaunchContext {
+pub(crate) struct CarryoverLaunchContext {
     ledger: Rc<TranscriptLedgerService>,
     prepared: Rc<PreparedCarryoverStore>,
     compaction: Rc<CarryOverCompactionService>,
 }
 
 impl CarryoverLaunchContext {
-    pub fn new(
+    pub(crate) fn new(
         ledger: Rc<TranscriptLedgerService>,
         settings: Rc<SettingsStore>,
         prepared: Rc<PreparedCarryoverStore>,

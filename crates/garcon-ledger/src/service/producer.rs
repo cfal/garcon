@@ -41,10 +41,10 @@ use super::{
 };
 
 pub type GarconCommandSink = dyn for<'a> Fn(GarconCommandDispatch<'a>) -> LedgerResult<()>;
-pub type LedgerSyncListener<T> = dyn Fn(&T) -> LedgerResult<()>;
-pub type SessionCommitListener =
+pub(crate) type LedgerSyncListener<T> = dyn Fn(&T) -> LedgerResult<()>;
+pub(crate) type SessionCommitListener =
     dyn for<'a> Fn(TranscriptSessionCommitEvent<'a>) -> LedgerResult<()>;
-pub type RunAbandonedListener = dyn Fn(Rc<TranscriptRunRef>) -> TranscriptCommitWork;
+pub(crate) type RunAbandonedListener = dyn Fn(Rc<TranscriptRunRef>) -> TranscriptCommitWork;
 
 pub struct TranscriptSessionCommitEvent<'a> {
     pub chat_id: &'a str,

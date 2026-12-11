@@ -34,9 +34,9 @@ pub struct NativeActivityBinding {
     pub provider_at: String,
 }
 
-pub type NativeActivityBindingReader =
+pub(crate) type NativeActivityBindingReader =
     dyn Fn(&str) -> ExecutorResult<Option<NativeActivityBinding>>;
-pub type NativeActivityProbeLookup =
+pub(crate) type NativeActivityProbeLookup =
     dyn Fn(&str, Option<&str>) -> Option<Rc<dyn AgentNativeActivityProbe>>;
 pub type OperationalNotice = dyn Fn(
     &str,

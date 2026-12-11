@@ -568,7 +568,7 @@ pub(crate) fn tail_scan(chat_id: &str, path: &Path) -> Option<TailScanObserver> 
     lock(&by_path(path)?.tail_scan).take_if(|probe| probe.chat_id == chat_id)
 }
 
-pub struct IoOperation {
+pub(crate) struct IoOperation {
     state: Option<Arc<State>>,
     kind: IoKind,
     started: Instant,

@@ -30,13 +30,13 @@ use super::{
 };
 use crate::error::StoreError;
 
-pub type InspectSnippetProject = dyn Fn(
+pub(crate) type InspectSnippetProject = dyn Fn(
     String,
     Option<ExecutorId>,
 ) -> Pin<
     Box<dyn Future<Output = Result<ProjectResolution, Box<dyn std::error::Error>>>>,
 >;
-pub type GetSnippetChat = dyn Fn(&str) -> Option<SnippetChat>;
+pub(crate) type GetSnippetChat = dyn Fn(&str) -> Option<SnippetChat>;
 
 pub struct SnippetChat {
     pub project_path: String,

@@ -5,7 +5,7 @@ mod transcript_source;
 
 pub use adoption::AdoptionChatRegistry;
 pub(crate) use adoption::registered_transcript_chat;
-pub use transcript_commits::RegistryTranscriptListener;
+pub(crate) use transcript_commits::RegistryTranscriptListener;
 
 use std::rc::Rc;
 

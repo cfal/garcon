@@ -97,7 +97,7 @@ pub struct ScheduledPromptDispatcher {
     template_values: ScheduledTemplateValues,
 }
 
-pub type ScheduledTemplateValues =
+pub(crate) type ScheduledTemplateValues =
     Rc<dyn Fn(&str, i64) -> Result<RuntimeTemplateValues, InvalidTimeValue>>;
 
 fn render_command(

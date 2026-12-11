@@ -102,8 +102,8 @@ pub struct InterAgentMessageErrorContext<'a> {
     pub phase: &'static str,
 }
 
-pub type OnDisposition = dyn Fn(&str, &DeliveryResult);
-pub type OnRoutingError = dyn Fn(&(dyn Error + 'static), InterAgentMessageErrorContext<'_>);
+pub(crate) type OnDisposition = dyn Fn(&str, &DeliveryResult);
+pub(crate) type OnRoutingError = dyn Fn(&(dyn Error + 'static), InterAgentMessageErrorContext<'_>);
 
 pub struct InterAgentMessageControllerOptions {
     pub chat_exists: Rc<dyn Fn(&str) -> bool>,

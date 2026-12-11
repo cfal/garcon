@@ -22,8 +22,8 @@ use crate::{
 
 use super::{ShareApiRoutes, no_store, public_share_route, rate_limited, share_storage_errors};
 
-pub const SHARED_PAGE_PATH: &str = "/shared/:token";
-pub const SHARED_TEXT_PATH: &str = "/shared/llm/:token";
+pub(crate) const SHARED_PAGE_PATH: &str = "/shared/:token";
+pub(crate) const SHARED_TEXT_PATH: &str = "/shared/llm/:token";
 
 #[derive(Clone)]
 pub struct SharedPageOptions {

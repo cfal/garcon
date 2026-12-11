@@ -65,7 +65,7 @@ use frames::LedgerFrames;
 use query::{elapsed_ms, fenced, is_abort, safe_code};
 
 #[async_trait(?Send)]
-pub trait TranscriptSearchAdoption {
+pub(crate) trait TranscriptSearchAdoption {
     async fn ensure(
         &self,
         key: &LedgerKey,
@@ -85,7 +85,7 @@ impl TranscriptSearchAdoption for TranscriptAdoptionService {
     }
 }
 
-pub struct TranscriptSearchControllerDeps {
+pub(crate) struct TranscriptSearchControllerDeps {
     pub list_chat_ids: Rc<dyn Fn() -> Vec<String>>,
     pub has_chat: Rc<dyn Fn(&str) -> bool>,
     pub store: Rc<TranscriptLedgerStore>,
@@ -97,7 +97,7 @@ pub struct TranscriptSearchControllerDeps {
     pub timeout: Option<Duration>,
 }
 
-pub struct TranscriptSearchOptions<'a> {
+pub(crate) struct TranscriptSearchOptions<'a> {
     pub query: &'a str,
     pub text_tokens: Option<&'a [String]>,
     pub allowed_chat_ids: &'a [String],
@@ -141,7 +141,7 @@ impl Tail {
     }
 }
 
-pub struct TranscriptSearchController {
+pub(crate) struct TranscriptSearchController {
     deps: TranscriptSearchControllerDeps,
     weak: Weak<Self>,
     lifecycle_abort: CancellationToken,
@@ -160,7 +160,7 @@ pub struct TranscriptSearchController {
 }
 
 impl TranscriptSearchController {
-    pub fn new(deps: TranscriptSearchControllerDeps) -> Rc<Self> {
+    pub(crate) fn new(deps: TranscriptSearchControllerDeps) -> Rc<Self> {
         let controller = Rc::new_cyclic(|weak| Self {
             deps,
             weak: weak.clone(),
@@ -227,7 +227,7 @@ impl TranscriptSearchController {
         Ok(())
     }
 
-    pub async fn initialize(&self, enabled: bool) -> ExecutorResult<()> {
+    pub(crate) async fn initialize(&self, enabled: bool) -> ExecutorResult<()> {
         if enabled {
             self.start().await
         } else {
@@ -235,15 +235,15 @@ impl TranscriptSearchController {
         }
     }
 
-    pub fn status(&self) -> TranscriptSearchStatusV1 {
+    pub(crate) fn status(&self) -> TranscriptSearchStatusV1 {
         self.deps.service.status()
     }
 
-    pub fn query_stats(&self) -> TranscriptSearchQueryStatsV1 {
+    pub(crate) fn query_stats(&self) -> TranscriptSearchQueryStatsV1 {
         self.deps.service.query_stats()
     }
 
-    pub fn on_status_changed(&self, listener: SearchStatusListener) -> Subscription {
+    pub(crate) fn on_status_changed(&self, listener: SearchStatusListener) -> Subscription {
         self.deps.service.on_status_changed(listener)
     }
 
@@ -266,7 +266,7 @@ impl TranscriptSearchController {
         self.admissions.replace(Admissions::default());
     }
 
-    pub async fn disable_and_delete(&self) -> ExecutorResult<()> {
+    pub(crate) async fn disable_and_delete(&self) -> ExecutorResult<()> {
         if self.closed.get() {
             return Err("Transcript search controller is closed".into());
         }

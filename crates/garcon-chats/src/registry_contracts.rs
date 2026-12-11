@@ -15,7 +15,7 @@ use garcon_js::OptionalNullable;
 use indexmap::IndexMap;
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
-pub const CHAT_REGISTRY_VERSION: u64 = 6;
+pub(crate) const CHAT_REGISTRY_VERSION: u64 = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

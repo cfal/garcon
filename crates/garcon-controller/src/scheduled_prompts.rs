@@ -52,7 +52,7 @@ use garcon_stores::{
 #[cfg(test)]
 mod tests;
 
-pub struct ScheduledPromptDeps<'a> {
+pub(crate) struct ScheduledPromptDeps<'a> {
     pub workspace: &'a Path,
     pub chats: Rc<ChatRegistry>,
     pub directory: Rc<AgentDirectory>,
@@ -65,7 +65,7 @@ pub struct ScheduledPromptDeps<'a> {
     pub clock: Rc<dyn Clock>,
 }
 
-pub struct ScheduledPrompts {
+pub(crate) struct ScheduledPrompts {
     store: Rc<ScheduledPromptStore>,
     scheduler: Rc<ScheduledPromptScheduler>,
     clock: Rc<dyn Clock>,
@@ -73,7 +73,7 @@ pub struct ScheduledPrompts {
 }
 
 impl ScheduledPrompts {
-    pub fn initialize(deps: ScheduledPromptDeps<'_>) -> Self {
+    pub(crate) fn initialize(deps: ScheduledPromptDeps<'_>) -> Self {
         let store = Rc::new(ScheduledPromptStore::new(
             &deps.workspace.to_string_lossy(),
             ScheduledPromptStoreOptions {
@@ -111,16 +111,16 @@ impl ScheduledPrompts {
         }
     }
 
-    pub async fn start(self: &Rc<Self>) -> ExecutorResult<()> {
+    pub(crate) async fn start(self: &Rc<Self>) -> ExecutorResult<()> {
         self.scheduler.start(self.clock.now_ms()).await
     }
 
-    pub fn stop(&self) {
+    pub(crate) fn stop(&self) {
         self.subscriptions.borrow_mut().clear();
         self.scheduler.stop();
     }
 
-    pub async fn drain(&self) {
+    pub(crate) async fn drain(&self) {
         self.scheduler.drain().await;
     }
 
@@ -136,15 +136,15 @@ impl ScheduledPrompts {
         self.scheduler.spawn_tracked(work)
     }
 
-    pub fn routes(&self) -> RouteMap<Route> {
+    pub(crate) fn routes(&self) -> RouteMap<Route> {
         create_scheduled_prompt_routes(&self.scheduler)
     }
 
-    pub fn references_api_provider(&self, id: &str) -> bool {
+    pub(crate) fn references_api_provider(&self, id: &str) -> bool {
         self.store.references_api_provider(id)
     }
 
-    pub fn on_invalidated(&self, sockets: &Rc<BrowserSockets>) {
+    pub(crate) fn on_invalidated(&self, sockets: &Rc<BrowserSockets>) {
         let sockets = Rc::downgrade(sockets);
         let subscription = self.scheduler.on_invalidated(Rc::new(move |reason| {
             let payload = serde_json::to_vec(&ScheduledPromptsInvalidatedMessage::new(reason));
@@ -155,7 +155,7 @@ impl ScheduledPrompts {
         self.subscriptions.borrow_mut().push(subscription);
     }
 
-    pub fn agent_scheduler(self: &Rc<Self>) -> Rc<dyn AgentCommandScheduler> {
+    pub(crate) fn agent_scheduler(self: &Rc<Self>) -> Rc<dyn AgentCommandScheduler> {
         Rc::new(ScheduledAgentCommands(self.scheduler.clone()))
     }
 }

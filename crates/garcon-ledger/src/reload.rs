@@ -62,8 +62,8 @@ pub trait TranscriptReloadIntegrations {
     ) -> LedgerResult<NativeHistoryIntegration>;
 }
 
-pub type ReloadProgress = dyn Fn(ChatReloadProgress) -> LedgerResult<()>;
-pub type ReloadCutover = dyn FnOnce(&TranscriptView);
+pub(crate) type ReloadProgress = dyn Fn(ChatReloadProgress) -> LedgerResult<()>;
+pub(crate) type ReloadCutover = dyn FnOnce(&TranscriptView);
 
 pub struct TranscriptReloadServiceOptions {
     pub ledger: Rc<TranscriptLedgerService>,

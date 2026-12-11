@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 pub const STEER_NOT_DELIVERED_MESSAGE: &str = "Steering input was not delivered.";
 pub const STEER_OUTCOME_UNKNOWN_MESSAGE: &str =
     "Steering delivery could not be confirmed. Check the chat before sending it again.";
-pub const QUEUE_STEER_FINALIZATION_FAILED_MESSAGE: &str = "Steering was accepted, but the queued message could not be finalized. The queue was paused for review.";
-pub const QUEUE_STEER_RECOVERY_FAILED_MESSAGE: &str = "Steering was not delivered, and the queued message could not be restored safely. Refresh before continuing.";
+pub(crate) const QUEUE_STEER_FINALIZATION_FAILED_MESSAGE: &str = "Steering was accepted, but the queued message could not be finalized. The queue was paused for review.";
+pub(crate) const QUEUE_STEER_RECOVERY_FAILED_MESSAGE: &str = "Steering was not delivered, and the queued message could not be restored safely. Refresh before continuing.";
 
 pub fn steering_unsupported_error() -> DomainError {
     DomainError::new(

@@ -7,7 +7,7 @@ use garcon_stores::api_providers::endpoint_resolver::{
 
 use crate::types::ExecutionOperationResult;
 
-pub fn to_agent_endpoint_selection(
+pub(crate) fn to_agent_endpoint_selection(
     resolver: &ApiProviderEndpointResolver,
     selection: &ResolvedModelSelection,
 ) -> ExecutionOperationResult<Option<AgentEndpointSelection>> {

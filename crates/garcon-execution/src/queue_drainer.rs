@@ -39,7 +39,8 @@ pub type QueueDequeueAdmission<'a> =
     Box<dyn FnOnce(&DequeuedTurnInput) -> ExecutionOperationResult<DequeuedTurnAdmission> + 'a>;
 pub type SelectionAdmissionOperation<'a> =
     Box<dyn FnOnce() -> LocalExecutionFuture<'a, Option<DequeuedTurn>> + 'a>;
-pub type QueueDrainOptionsResolver = dyn Fn(&str) -> ExecutionOperationResult<RunAgentTurnOptions>;
+pub(crate) type QueueDrainOptionsResolver =
+    dyn Fn(&str) -> ExecutionOperationResult<RunAgentTurnOptions>;
 
 #[async_trait(?Send)]
 pub trait QueueSelectionAdmission {

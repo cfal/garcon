@@ -45,7 +45,7 @@ pub use mutations::{
 
 type RegistryCallback = dyn Fn(&RegistryEvent) -> Result<(), Box<dyn Error>>;
 type RemovalPreparation = Pin<Box<dyn Future<Output = Option<PreparedRemoval>>>>;
-pub type RemovalPreparer = dyn Fn(ChatId) -> RemovalPreparation;
+pub(crate) type RemovalPreparer = dyn Fn(ChatId) -> RemovalPreparation;
 
 pub struct PreparedRemoval(Box<dyn FnOnce()>);
 
@@ -54,7 +54,7 @@ impl PreparedRemoval {
         Self(Box::new(removed))
     }
 }
-pub type RegistryListener = Rc<RegistryCallback>;
+pub(crate) type RegistryListener = Rc<RegistryCallback>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatRemovalReason {

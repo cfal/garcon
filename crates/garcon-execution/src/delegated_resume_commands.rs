@@ -28,7 +28,7 @@ use crate::{
 
 #[derive(Debug, thiserror::Error)]
 #[error("Delegated child transcript could not be prepared before admission")]
-pub struct AgentResumePreparationError {
+pub(crate) struct AgentResumePreparationError {
     #[source]
     pub cause: Box<dyn Error>,
 }

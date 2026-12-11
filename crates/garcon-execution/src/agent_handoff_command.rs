@@ -73,7 +73,7 @@ pub fn assert_agent_handoff_idle(
     })
 }
 
-pub struct PrepareHandoffCommand<'a> {
+pub(crate) struct PrepareHandoffCommand<'a> {
     pub chat_id: &'a ChatId,
     pub client_request_id: &'a str,
     pub handoff: &'a AgentHandoffRequest,
@@ -83,13 +83,13 @@ pub struct PrepareHandoffCommand<'a> {
     pub deadline: f64,
 }
 
-pub struct PreparedHandoffCommand {
+pub(crate) struct PreparedHandoffCommand {
     pub target: ResolvedAgentHandoffTarget,
     pub options: RunAgentTurnOptions,
     pub preparation: Rc<dyn DirectInputPreparation>,
 }
 
-pub async fn prepare_agent_handoff_command(
+pub(crate) async fn prepare_agent_handoff_command(
     input: PrepareHandoffCommand<'_>,
     service: &Rc<AgentHandoffService>,
     execution: &dyn ChatExecutionCommands,

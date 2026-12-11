@@ -57,7 +57,7 @@ pub(super) struct UnavailableProject {
 }
 
 impl UnavailableProject {
-    pub fn response(self) -> RouteResult {
+    pub(crate) fn response(self) -> RouteResult {
         let path = self.path;
         let (message, status, code) = match self.reason {
             ProjectUnavailableReason::NotFound => (

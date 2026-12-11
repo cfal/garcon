@@ -115,6 +115,6 @@ pub fn filter_transcript_export_entries(
     FilteredTranscriptExportEntries { entries, omitted }
 }
 
-pub fn export_category_for_message(message: &ChatMessage) -> TranscriptEntryCategory {
+pub(crate) fn export_category_for_message(message: &ChatMessage) -> TranscriptEntryCategory {
     transcript_entry_category_for_message(message)
 }

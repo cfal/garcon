@@ -21,7 +21,7 @@ use crate::{
 
 use super::AgentRegistry;
 
-pub type RegistryTranscriptListener =
+pub(crate) type RegistryTranscriptListener =
     dyn for<'a> Fn(&'a Rc<TranscriptCommitEvent>) -> ListenerWork<'a>;
 
 type TerminalEnqueue = Shared<LocalBoxFuture<'static, ()>>;

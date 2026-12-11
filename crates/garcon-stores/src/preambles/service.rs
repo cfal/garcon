@@ -207,7 +207,7 @@ fn preamble_id(value: &Value) -> Result<&str, PreambleDomainError> {
         .ok_or_else(validation_error)
 }
 
-pub fn validate_order(value: &Value) -> Result<Vec<String>, PreambleDomainError> {
+pub(crate) fn validate_order(value: &Value) -> Result<Vec<String>, PreambleDomainError> {
     normalize_ordered_preamble_ids(value).ok_or_else(validation_error)
 }
 

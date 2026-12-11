@@ -28,11 +28,15 @@ pub(super) struct TerminalOutputQueue {
 }
 
 impl TerminalOutputQueue {
-    pub fn should_enqueue(&self) -> bool {
+    pub(crate) fn should_enqueue(&self) -> bool {
         self.backpressured || self.messages > 0
     }
 
-    pub fn enqueue(&mut self, message: &TerminalStreamServerMessage, payload: Bytes) -> bool {
+    pub(crate) fn enqueue(
+        &mut self,
+        message: &TerminalStreamServerMessage,
+        payload: Bytes,
+    ) -> bool {
         if self.messages >= MAX_MESSAGES || self.bytes + payload.len() > MAX_BYTES {
             return false;
         }
@@ -64,7 +68,7 @@ impl TerminalOutputQueue {
         true
     }
 
-    pub fn next(&mut self) -> Option<Bytes> {
+    pub(crate) fn next(&mut self) -> Option<Bytes> {
         let mut queue = self.queues.pop_front()?;
         let message = queue.messages.pop_front()?;
         queue.bytes -= message.len();
@@ -76,7 +80,7 @@ impl TerminalOutputQueue {
         Some(message)
     }
 
-    pub fn clear_attachment(&mut self, terminal_id: &str, attachment_id: Option<&str>) {
+    pub(crate) fn clear_attachment(&mut self, terminal_id: &str, attachment_id: Option<&str>) {
         if let Some(index) = self.queues.iter().position(|queue| {
             queue.key.terminal_id.as_deref() == Some(terminal_id)
                 && queue.key.attachment_id.as_deref() == attachment_id

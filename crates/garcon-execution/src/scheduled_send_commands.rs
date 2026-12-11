@@ -1,7 +1,7 @@
 mod registered;
 #[cfg(test)]
 mod tests;
-pub use registered::ScheduledSendCommands;
+pub(crate) use registered::ScheduledSendCommands;
 
 use std::rc::Rc;
 

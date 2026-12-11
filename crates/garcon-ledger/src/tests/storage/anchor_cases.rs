@@ -1,12 +1,17 @@
 use crate::{
-    anchor_page::{AnchorScanInput, AnchorScanProgress, read_anchor_batch, read_anchor_page},
+    anchor_page::{
+        AnchorScanInput, AnchorScanProgress, read_anchor_batch, read_anchor_page_in_steps,
+    },
     connection_setup::create_schema,
     contracts::{LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, transcript_view_id},
     errors::{LedgerCodecError, LedgerError},
     sqlite_operations::bind_ordinal,
     staging_views::{encode_drafts, insert_encoded_rows},
 };
-use garcon_base::errors::{DiagnosticError, error_metadata};
+use garcon_base::{
+    errors::{DiagnosticError, error_metadata},
+    event_loop::EventLoopSteps,
+};
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage},
@@ -135,11 +140,15 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
                 .build()
                 .unwrap();
             let page = runtime
-                .block_on(read_anchor_page(
-                    &input,
-                    |progress, due| read_anchor_batch(&db, &view, &input, progress, due),
-                    || Ok(()),
-                ))
+                .block_on(async {
+                    read_anchor_page_in_steps(
+                        &input,
+                        |progress, due| read_anchor_batch(&db, &view, &input, progress, due),
+                        || Ok(()),
+                        EventLoopSteps::new("ledger anchor page"),
+                    )
+                    .await
+                })
                 .map_err(error_case)?;
             serialize(page)
         }

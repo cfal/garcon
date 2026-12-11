@@ -108,7 +108,7 @@ async fn before_deadline<T>(
     }
 }
 
-pub struct TelegramNotifier {
+pub(crate) struct TelegramNotifier {
     bot_token: RefCell<String>,
     transport: Rc<dyn Transport>,
     logger: Rc<dyn Logger>,
@@ -117,7 +117,7 @@ pub struct TelegramNotifier {
 pub(crate) struct TelegramTransport(Rc<dyn Transport>);
 
 impl TelegramNotifier {
-    pub fn new(bot_token: String) -> Self {
+    pub(crate) fn new(bot_token: String) -> Self {
         Self::with_transport(bot_token, TelegramTransport(Rc::new(Http)))
     }
 
@@ -129,15 +129,15 @@ impl TelegramNotifier {
         }
     }
 
-    pub fn set_bot_token(&self, bot_token: String) {
+    pub(crate) fn set_bot_token(&self, bot_token: String) {
         self.bot_token.replace(bot_token);
     }
 
-    pub fn is_configured(&self) -> bool {
+    pub(crate) fn is_configured(&self) -> bool {
         !self.bot_token.borrow().is_empty()
     }
 
-    pub async fn get_bot_identity(
+    pub(crate) async fn get_bot_identity(
         &self,
         override_token: Option<&str>,
     ) -> Result<TelegramBotIdentity> {
@@ -178,7 +178,7 @@ impl TelegramNotifier {
         })
     }
 
-    pub async fn resolve_recipient_link(
+    pub(crate) async fn resolve_recipient_link(
         &self,
         link_code: &str,
         offset: Option<Number>,
@@ -208,7 +208,7 @@ impl TelegramNotifier {
         resolve_updates(&updates, code, offset)
     }
 
-    pub fn send(
+    pub(crate) fn send(
         &self,
         chat_id: &str,
         message: &str,

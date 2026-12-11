@@ -165,7 +165,7 @@ pub fn fit_compaction_prompt(
     })
 }
 
-pub fn spine_start(messages: &[ChatMessage]) -> usize {
+pub(crate) fn spine_start(messages: &[ChatMessage]) -> usize {
     messages
         .iter()
         .enumerate()

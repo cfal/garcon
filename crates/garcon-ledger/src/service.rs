@@ -27,7 +27,8 @@ mod notices;
 mod permissions;
 mod producer;
 use commit_notifications::CommitNotifications;
-pub use commit_notifications::{TranscriptCommitListener, TranscriptCommitWork};
+pub(crate) use commit_notifications::TranscriptCommitListener;
+pub use commit_notifications::TranscriptCommitWork;
 pub use input::AppendInput;
 pub use notices::TranscriptNoticeInput;
 pub use permissions::{
@@ -36,10 +37,7 @@ pub use permissions::{
 };
 pub(crate) use producer::LeaseWriter;
 use producer::ProducerState;
-pub use producer::{
-    GarconCommandSink, LedgerSyncListener, RunAbandonedListener, SessionCommitListener,
-    TranscriptRunRef, TranscriptSessionCommitEvent,
-};
+pub use producer::{GarconCommandSink, TranscriptRunRef, TranscriptSessionCommitEvent};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TranscriptCommitEvent {
@@ -85,8 +83,8 @@ pub struct AppendChatRowInput<'a> {
     pub content: &'a str,
 }
 
-pub type LedgerListenerErrorHandler = dyn Fn(Box<dyn Error>);
-pub type InputCommitListener = dyn Fn(&str, &TranscriptViewId);
+pub(crate) type LedgerListenerErrorHandler = dyn Fn(Box<dyn Error>);
+pub(crate) type InputCommitListener = dyn Fn(&str, &TranscriptViewId);
 
 #[derive(Default)]
 pub struct TranscriptLedgerServiceOptions {

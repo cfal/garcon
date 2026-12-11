@@ -71,7 +71,7 @@ fn render_prompt(input: RenderScheduledPromptRequest, clock: &dyn Clock) -> Rout
     )?)
 }
 
-pub fn create_scheduled_prompt_render_routes(clock: Rc<dyn Clock>) -> RouteMap<Route> {
+pub(crate) fn create_scheduled_prompt_render_routes(clock: Rc<dyn Clock>) -> RouteMap<Route> {
     let render = Route::new(Default::default(), move |request, _, _| {
         let clock = Rc::clone(&clock);
         async move {

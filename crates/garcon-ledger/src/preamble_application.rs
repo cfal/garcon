@@ -15,13 +15,13 @@ use crate::{
 };
 
 #[derive(Debug)]
-pub struct PreparedPreambleInput {
+pub(crate) struct PreparedPreambleInput {
     pub detail: LedgerUserInputDetail,
     pub drafts: Vec<LedgerRowDraft>,
     pub provider_prefix: String,
 }
 
-pub fn has_preamble_boundary_proof(
+pub(crate) fn has_preamble_boundary_proof(
     db: &Connection,
     view_id: &TranscriptViewId,
     boundary: &PendingPreambleBoundary,
@@ -86,7 +86,7 @@ pub fn has_preamble_boundary_proof(
     Ok(found.is_some())
 }
 
-pub fn prepare_preamble_input(
+pub(crate) fn prepare_preamble_input(
     chat_id: &str,
     at: &str,
     detail: &LedgerUserInputDetail,

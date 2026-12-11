@@ -34,7 +34,7 @@ use crate::token_fitting::{
 use super::{check_signal, outcome::CarryOverOutcome};
 use crate::generation_limits::{GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal};
 
-pub const CARRYOVER_COMPACTION_TIMEOUT_MS: u64 = 15 * 60_000;
+pub(crate) const CARRYOVER_COMPACTION_TIMEOUT_MS: u64 = 15 * 60_000;
 pub const CARRYOVER_COMPACTION_STARTED_NOTICE: &str =
     "Compacting earlier chat history. This could take a while depending on the agent and model.";
 
@@ -75,7 +75,7 @@ pub trait CarryOverCompactionAgents {
 type CompactionSettings =
     dyn Fn() -> Result<Option<AgentSwitchCompactionUiSettings>, Box<dyn Error>>;
 type CompactionStarted = dyn Fn(&str) -> Result<(), Box<dyn Error>>;
-pub type CompactionStartedObserver<'a> = dyn Fn() -> Result<(), Box<dyn Error>> + 'a;
+pub(crate) type CompactionStartedObserver<'a> = dyn Fn() -> Result<(), Box<dyn Error>> + 'a;
 
 pub struct CarryOverCompactionDeps {
     pub agents: Rc<dyn CarryOverCompactionAgents>,

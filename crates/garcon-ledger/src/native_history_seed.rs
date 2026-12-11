@@ -19,7 +19,7 @@ use crate::{
     store::TranscriptReadSignal,
 };
 
-pub type NativeHistoryProgress<'a> = dyn Fn(usize) -> LedgerResult<()> + 'a;
+pub(crate) type NativeHistoryProgress<'a> = dyn Fn(usize) -> LedgerResult<()> + 'a;
 
 pub struct NativeHistorySeedInput<'a> {
     pub chat: AgentChatReference,

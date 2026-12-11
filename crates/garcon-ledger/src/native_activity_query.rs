@@ -5,7 +5,7 @@ use crate::{
     sqlite_operations::{LedgerResult, bind_ordinal, non_negative_integer, run_query},
 };
 
-pub fn read_provider_activity_watermark(
+pub(crate) fn read_provider_activity_watermark(
     db: &Connection,
     view_id: &TranscriptViewId,
     content_start_ordinal: u64,

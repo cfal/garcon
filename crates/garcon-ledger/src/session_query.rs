@@ -6,19 +6,19 @@ use crate::{
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
 };
 
-pub const SESSION_INDEX_SQL: &str = "
+pub(crate) const SESSION_INDEX_SQL: &str = "
   CREATE INDEX transcript_session_rows ON transcript_rows (view_id, ordinal)
   WHERE kind = 'session'
 ";
 
-pub const CURRENT_SESSION_QUERY_SQL: &str = "
+pub(crate) const CURRENT_SESSION_QUERY_SQL: &str = "
   SELECT view_id, ordinal, kind, at, client_message_id, payload_json
   FROM transcript_rows INDEXED BY transcript_session_rows
   WHERE view_id = ? AND ordinal >= ? AND kind = 'session'
   ORDER BY ordinal DESC LIMIT 1
 ";
 
-pub fn find_current_session(
+pub(crate) fn find_current_session(
     db: &Connection,
     view: &TranscriptView,
 ) -> LedgerResult<Option<LedgerRow>> {

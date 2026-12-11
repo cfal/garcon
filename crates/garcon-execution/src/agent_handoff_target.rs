@@ -31,7 +31,7 @@ use crate::{
 };
 use garcon_remote_client::directory::AgentDirectory;
 
-pub type InspectHandoffProject =
+pub(crate) type InspectHandoffProject =
     dyn Fn(
         String,
         String,

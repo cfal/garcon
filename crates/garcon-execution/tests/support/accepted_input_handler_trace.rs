@@ -537,7 +537,7 @@ fn dispatch(fake: &Rc<HandlerFake>) -> DirectDispatch {
     Box::new(move |_| Box::pin(async move { fake.record("dispatch", Vec::new()) }))
 }
 
-pub async fn trace(spec: &Value) -> Value {
+pub(crate) async fn trace(spec: &Value) -> Value {
     trace_with_effects(spec, |_| {}).await
 }
 

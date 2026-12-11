@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::session_types::RunAgentTurnOptions;
 
-pub fn run_options_for_command(input: &AgentRunCommandRequest) -> RunAgentTurnOptions {
+pub(crate) fn run_options_for_command(input: &AgentRunCommandRequest) -> RunAgentTurnOptions {
     RunAgentTurnOptions {
         model: input.model.clone(),
         api_provider_id: input.routing.api_provider_id.clone(),

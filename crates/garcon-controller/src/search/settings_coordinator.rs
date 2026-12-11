@@ -9,14 +9,14 @@ use garcon_stores::settings::{SettingsFeaturePatch, SettingsStore};
 const SETTINGS_LOCK_KEY: &str = "transcript-search-setting";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TranscriptSearchSettingsErrorCode {
+pub(crate) enum TranscriptSearchSettingsErrorCode {
     Disabled,
     EnableFailed,
     CleanupFailed,
 }
 
 impl TranscriptSearchSettingsErrorCode {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Disabled => ErrorCode::TRANSCRIPT_SEARCH_DISABLED.as_str(),
             Self::EnableFailed => "TRANSCRIPT_SEARCH_ENABLE_FAILED",
@@ -27,19 +27,19 @@ impl TranscriptSearchSettingsErrorCode {
 
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
-pub struct TranscriptSearchSettingsError {
+pub(crate) struct TranscriptSearchSettingsError {
     pub code: TranscriptSearchSettingsErrorCode,
     pub message: String,
 }
 
 #[async_trait(?Send)]
-pub trait TranscriptSearchLifecycle {
+pub(crate) trait TranscriptSearchLifecycle {
     async fn start(&self) -> ExecutorResult<()>;
     async fn disable_and_delete(&self) -> ExecutorResult<()>;
 }
 
 #[async_trait(?Send)]
-pub trait TranscriptSearchFeatureStore {
+pub(crate) trait TranscriptSearchFeatureStore {
     async fn confirm_durability(&self) -> ExecutorResult<()>;
     fn is_enabled(&self) -> bool;
     async fn set_features(&self, patch: SettingsFeaturePatch) -> ExecutorResult<()>;
@@ -60,14 +60,14 @@ impl TranscriptSearchFeatureStore for SettingsStore {
     }
 }
 
-pub struct TranscriptSearchSettingsCoordinator {
+pub(crate) struct TranscriptSearchSettingsCoordinator {
     settings: Rc<dyn TranscriptSearchFeatureStore>,
     controller: Rc<dyn TranscriptSearchLifecycle>,
     lock: KeyedLock,
 }
 
 impl TranscriptSearchSettingsCoordinator {
-    pub fn new(
+    pub(crate) fn new(
         settings: Rc<dyn TranscriptSearchFeatureStore>,
         controller: Rc<dyn TranscriptSearchLifecycle>,
     ) -> Self {
@@ -78,7 +78,7 @@ impl TranscriptSearchSettingsCoordinator {
         }
     }
 
-    pub async fn set_enabled(
+    pub(crate) async fn set_enabled(
         &self,
         enabled: bool,
         additional_patch: SettingsFeaturePatch,
@@ -134,7 +134,7 @@ impl TranscriptSearchSettingsCoordinator {
             .await?
     }
 
-    pub async fn rebuild(&self) -> ExecutorResult<()> {
+    pub(crate) async fn rebuild(&self) -> ExecutorResult<()> {
         self.lock
             .run_exclusive(
                 SETTINGS_LOCK_KEY,

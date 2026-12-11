@@ -81,7 +81,7 @@ impl DiagnosticError for CommandExecutionControlError {
 
 #[derive(Debug, thiserror::Error)]
 #[error("Handoff input must go through the handoff command path")]
-pub struct RunRequiresHandoff;
+pub(crate) struct RunRequiresHandoff;
 
 pub struct ScheduleAcceptedHttpRun {
     pub content: String,

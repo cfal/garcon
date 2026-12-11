@@ -368,7 +368,7 @@ impl AgentTurnRunnerPort for Fake {
     }
 }
 
-pub async fn trace(spec: &Value) -> Value {
+pub(crate) async fn trace(spec: &Value) -> Value {
     trace_observed(spec, |_, _| {}).await
 }
 

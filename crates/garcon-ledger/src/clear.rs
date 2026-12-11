@@ -50,7 +50,7 @@ pub trait TranscriptClearExecution: TranscriptMutationExecution {
 }
 
 pub type OwnershipTransferPending = dyn Fn(&str) -> bool;
-pub type SupportsLiteralExecution = dyn Fn(&str, Option<&str>) -> bool;
+pub(crate) type SupportsLiteralExecution = dyn Fn(&str, Option<&str>) -> bool;
 
 pub struct TranscriptClearOptions {
     pub ledger: Rc<TranscriptLedgerService>,

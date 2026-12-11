@@ -13,7 +13,7 @@ pub fn ensure_ledger_root_directory(root_directory: &str) -> io::Result<String> 
     realpath(root_directory)
 }
 
-pub fn ensure_ledger_chat_directory(
+pub(crate) fn ensure_ledger_chat_directory(
     root_directory: &str,
     chat_id: &str,
 ) -> Result<String, Box<dyn Error>> {

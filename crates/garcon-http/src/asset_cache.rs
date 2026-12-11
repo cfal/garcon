@@ -10,14 +10,14 @@ use bytes::Bytes;
 use crate::compression::Encoding;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileVersion {
+pub(crate) struct FileVersion {
     pub path: PathBuf,
     pub len: u64,
     pub modified: Option<SystemTime>,
 }
 
 impl FileVersion {
-    pub fn of(path: PathBuf, metadata: &std::fs::Metadata) -> Self {
+    pub(crate) fn of(path: PathBuf, metadata: &std::fs::Metadata) -> Self {
         Self {
             path,
             len: metadata.len(),
@@ -93,36 +93,36 @@ impl Entries {
     }
 }
 
-pub struct AssetCache {
+pub(crate) struct AssetCache {
     entries: RefCell<Entries>,
     budget: usize,
 }
 
-pub const ASSET_CACHE_BUDGET: usize = 128 * 1024 * 1024;
+pub(crate) const ASSET_CACHE_BUDGET: usize = 128 * 1024 * 1024;
 
 pub struct CachedAsset {
     pub(crate) cache: Rc<AssetCache>,
     pub(crate) version: FileVersion,
 }
 
-pub async fn compress_off_runtime(encoding: Encoding, body: Bytes) -> io::Result<Bytes> {
+pub(crate) async fn compress_off_runtime(encoding: Encoding, body: Bytes) -> io::Result<Bytes> {
     tokio::task::spawn_blocking(move || encoding.compress(&body)).await?
 }
 
 impl AssetCache {
-    pub fn new(budget: usize) -> Self {
+    pub(crate) fn new(budget: usize) -> Self {
         Self {
             entries: RefCell::new(Entries::default()),
             budget,
         }
     }
 
-    pub fn contents(&self, version: &FileVersion) -> Option<Bytes> {
+    pub(crate) fn contents(&self, version: &FileVersion) -> Option<Bytes> {
         let mut entries = self.entries.borrow_mut();
         entries.current(version).map(|entry| entry.contents.clone())
     }
 
-    pub fn store_contents(&self, version: &FileVersion, contents: &Bytes) {
+    pub(crate) fn store_contents(&self, version: &FileVersion, contents: &Bytes) {
         let mut entries = self.entries.borrow_mut();
         if entries.current(version).is_some() {
             return;
@@ -170,7 +170,7 @@ impl AssetCache {
         Ok(Some(contents))
     }
 
-    pub async fn encode(
+    pub(crate) async fn encode(
         &self,
         version: &FileVersion,
         encoding: Encoding,

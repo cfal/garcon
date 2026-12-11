@@ -44,7 +44,7 @@ use crate::{
 mod settings_broadcast;
 use settings_broadcast::SettingsBroadcast;
 
-pub struct WorkspaceFeaturesOptions<'a> {
+pub(crate) struct WorkspaceFeaturesOptions<'a> {
     pub prepared_reviews: PreparedPullRequestReviews,
     pub execution: &'a ExecutionHandles,
     pub registry: Rc<ChatRegistry>,
@@ -60,7 +60,7 @@ pub struct WorkspaceFeaturesOptions<'a> {
     pub telegram_transport: Option<crate::telegram::TelegramTransport>,
 }
 
-pub struct WorkspaceFeatures {
+pub(crate) struct WorkspaceFeatures {
     reviews: Rc<PullRequestReviewsRuntime>,
     telegram_requests: TrackedTasks,
     telegram_writes: tokio_util::task::TaskTracker,
@@ -75,7 +75,7 @@ struct Observers {
     settings_broadcast: SettingsBroadcast,
 }
 
-pub fn compose_workspace_features(
+pub(crate) fn compose_workspace_features(
     options: WorkspaceFeaturesOptions<'_>,
 ) -> ExecutorResult<WorkspaceFeatures> {
     let WorkspaceFeaturesOptions {
@@ -260,11 +260,11 @@ fn invalidated(sockets: &Rc<BrowserSockets>) -> Rc<dyn Fn(u64) -> ExecutorResult
 }
 
 impl WorkspaceFeatures {
-    pub fn start(&self) -> ExecutorResult<()> {
+    pub(crate) fn start(&self) -> ExecutorResult<()> {
         self.reviews.start()
     }
 
-    pub fn stop(&mut self) {
+    pub(crate) fn stop(&mut self) {
         self.observers.reviews.take();
         self.observers.tracker.stop();
         self.observers.settings_broadcast.stop();
@@ -283,17 +283,17 @@ impl WorkspaceFeatures {
         self.telegram_persistence.clone()
     }
 
-    pub async fn close(&self) {
+    pub(crate) async fn close(&self) {
         self.observers.tracker.cancel_pending();
         self.observers.settings_broadcast.cancel_pending();
         self.reviews.close().await;
     }
 
-    pub fn reviews(&self) -> Rc<PullRequestReviewsRuntime> {
+    pub(crate) fn reviews(&self) -> Rc<PullRequestReviewsRuntime> {
         self.reviews.clone()
     }
 
-    pub fn routes(&self) -> &RouteMap<Route> {
+    pub(crate) fn routes(&self) -> &RouteMap<Route> {
         &self.routes
     }
 }
