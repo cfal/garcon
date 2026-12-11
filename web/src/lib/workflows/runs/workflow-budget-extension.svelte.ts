@@ -1,5 +1,6 @@
 import type { WorkflowPreviewResponse } from '$shared/workflow-types';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
+import { consentedBypass, previewApproved } from '../launch/workflow-preview-approval.js';
 import type { WorkflowRunSession } from './workflow-run-session.svelte.js';
 
 const DEFAULT_BUDGET_INCREASE = 10;
@@ -63,9 +64,7 @@ export class WorkflowBudgetExtension {
 			!this.previewing &&
 			this.session.active &&
 			!this.session.actionsLocked &&
-			response.diagnostics.every((diagnostic) => diagnostic.severity !== 'error') &&
-			response.forkPairs.every((pair) => pair.status !== 'refused') &&
-			(!response.requiresBypassConfirmation || this.confirmBypass)
+			previewApproved(response, this.confirmBypass)
 		);
 	}
 
@@ -100,7 +99,7 @@ export class WorkflowBudgetExtension {
 		return this.session.extendBudget(
 			response,
 			preview.journalVersion,
-			response.requiresBypassConfirmation && this.confirmBypass,
+			consentedBypass(response, this.confirmBypass),
 		);
 	}
 

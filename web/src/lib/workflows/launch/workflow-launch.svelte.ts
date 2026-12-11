@@ -11,6 +11,7 @@ import type {
 } from '$shared/workflow-types';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
 import type { WorkflowIntentReceipt, WorkflowIntentRefusal } from './workflow-intent-receipt.svelte.js';
+import { consentedBypass, previewApproved } from './workflow-preview-approval.js';
 
 export const WORKFLOW_DEFAULT_LAUNCH_BUDGET = 20;
 
@@ -108,7 +109,7 @@ export class WorkflowLaunchState {
 		if (!preview || !this.previewCurrent) return null;
 		return startIntentKey(
 			preview.response.previewDigest,
-			preview.response.requiresBypassConfirmation && this.confirmBypass,
+			consentedBypass(preview.response, this.confirmBypass),
 		);
 	}
 
@@ -148,9 +149,7 @@ export class WorkflowLaunchState {
 			this.previewCurrent &&
 			!this.starting &&
 			this.recovery !== 'blocked' &&
-			preview.response.diagnostics.every((diagnostic) => diagnostic.severity !== 'error') &&
-			preview.response.forkPairs.every((pair) => pair.status !== 'refused') &&
-			(!preview.response.requiresBypassConfirmation || this.confirmBypass)
+			previewApproved(preview.response, this.confirmBypass)
 		);
 	}
 
@@ -183,7 +182,7 @@ export class WorkflowLaunchState {
 		const preview = this.preview;
 		if (!preview || !this.canStart) return null;
 		const previewDigest = preview.response.previewDigest;
-		const confirmBypass = preview.response.requiresBypassConfirmation && this.confirmBypass;
+		const confirmBypass = consentedBypass(preview.response, this.confirmBypass);
 		const shown = this.deps.receipt.pending?.requestId ?? null;
 		const claim = this.deps.receipt.claim(startIntentKey(previewDigest, confirmBypass), shown, () => ({
 			target: preview.request.target,
