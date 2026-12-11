@@ -10,7 +10,7 @@ use garcon_base::{
 use garcon_contract::{
     agent_integration::AgentDescriptor,
     agents::{
-        AgentCatalogEntry, AgentCatalogEntryKind, AgentExecutionPolicy, AgentGeneration,
+        AgentCatalogEntry, AgentCatalogEntryKind, AgentExecutionPolicy, AgentGeneration, AgentId,
         AgentModelOption,
     },
     attachments::FileAttachmentMimeTypes,
@@ -305,7 +305,7 @@ impl AgentCatalogService {
             snapshot.default_model
         };
         Ok(Some(AgentCatalogEntry {
-            id: descriptor.id.clone(),
+            id: AgentId::new(descriptor.id.clone()),
             label: descriptor.label.clone(),
             description: None,
             kind: AgentCatalogEntryKind::Agent,

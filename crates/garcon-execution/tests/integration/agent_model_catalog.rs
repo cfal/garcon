@@ -684,7 +684,7 @@ async fn a_panic_in_the_inline_catalog_poll_reports_and_allows_retry() {
             let retried = read()
                 .await
                 .expect("the inline panic must not poison the retry");
-            assert_eq!(retried.body.catalog.agents[0].id, "agent-2");
+            assert_eq!(retried.body.catalog.agents[0].id.as_str(), "agent-2");
             assert!(log.errors.borrow().is_empty());
         })
         .await;
@@ -714,7 +714,7 @@ async fn a_panic_in_the_delayed_catalog_poll_settles_active_waiters_and_allows_r
             let retried = read()
                 .await
                 .expect("the resumed panic must not poison the retry");
-            assert_eq!(retried.body.catalog.agents[0].id, "agent-2");
+            assert_eq!(retried.body.catalog.agents[0].id.as_str(), "agent-2");
             assert!(log.errors.borrow().is_empty());
         })
         .await;
@@ -739,7 +739,10 @@ async fn a_catalog_panic_after_every_waiter_drops_reports_one_unhandled_rejectio
                 *log.errors.borrow(),
                 [format!("unhandled rejection (non-fatal): {CATALOG_PANIC}")]
             );
-            assert_eq!(read().await.unwrap().body.catalog.agents[0].id, "agent-2");
+            assert_eq!(
+                read().await.unwrap().body.catalog.agents[0].id.as_str(),
+                "agent-2"
+            );
         })
         .await;
 }
@@ -790,10 +793,10 @@ async fn rebuilds_after_clear_is_called() {
                 Rc::new(DetachedFailures::new(Rc::new(create_logger("test")))),
             ));
             let first = cache.get_snapshot(ports.clone(), None, None).await.unwrap();
-            assert_eq!(first.body.catalog.agents[0].id, "agent-1");
+            assert_eq!(first.body.catalog.agents[0].id.as_str(), "agent-1");
             cache.clear(None);
             let second = cache.get_snapshot(ports.clone(), None, None).await.unwrap();
-            assert_eq!(second.body.catalog.agents[0].id, "agent-2");
+            assert_eq!(second.body.catalog.agents[0].id.as_str(), "agent-2");
             assert_eq!(ports.next.get(), 2);
         })
         .await;
@@ -818,9 +821,12 @@ async fn does_not_commit_a_stale_snapshot_when_clear_runs_during_an_in_flight_fe
             assert!(futures::poll!(stale.as_mut()).is_pending());
             cache.clear(None);
             resolve.send(Ok(vec![agent("agent-1")])).unwrap();
-            assert_eq!(stale.await.unwrap().body.catalog.agents[0].id, "agent-1");
+            assert_eq!(
+                stale.await.unwrap().body.catalog.agents[0].id.as_str(),
+                "agent-1"
+            );
             let fresh = cache.get_snapshot(ports.clone(), None, None).await.unwrap();
-            assert_eq!(fresh.body.catalog.agents[0].id, "agent-2");
+            assert_eq!(fresh.body.catalog.agents[0].id.as_str(), "agent-2");
             assert_eq!(ports.next.get(), 2);
         })
         .await;

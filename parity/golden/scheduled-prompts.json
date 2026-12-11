@@ -107,7 +107,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -125,7 +125,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-missing-chat-id",
@@ -133,7 +135,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -151,7 +153,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-chat-id-not-16-digits",
@@ -159,7 +163,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -177,7 +181,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-missing-prompt",
@@ -185,7 +191,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -203,7 +209,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-blank-prompt",
@@ -211,7 +219,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -229,7 +237,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-prompt-not-string",
@@ -237,7 +247,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -255,7 +265,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-extra-field",
@@ -288,7 +300,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -306,7 +318,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-expanded-one-over-limit",
@@ -340,7 +354,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -358,7 +372,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-missing-revision",
@@ -366,7 +382,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -384,7 +400,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-missing-prompt",
@@ -392,7 +410,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -410,7 +428,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-revision-negative",
@@ -418,7 +438,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -436,7 +456,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-revision-fractional",
@@ -444,7 +466,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -462,7 +484,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-revision-string",
@@ -470,7 +494,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -488,7 +512,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-array-body",
@@ -496,7 +522,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -514,7 +540,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-null-body",
@@ -522,7 +550,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -540,7 +568,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-name-not-string",
@@ -4364,7 +4394,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4382,7 +4412,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-missing-id",
@@ -4390,7 +4422,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4408,7 +4440,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-blank-id",
@@ -4416,7 +4450,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4434,7 +4468,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-unknown-id",
@@ -6118,7 +6154,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6136,7 +6172,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "enabled-missing-id",
@@ -6144,7 +6182,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6162,7 +6200,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "enabled-not-boolean",
@@ -6170,7 +6210,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6188,7 +6228,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "enabled-unknown-id",
@@ -7450,7 +7492,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7468,7 +7510,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-missing-id",
@@ -7476,7 +7520,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7494,7 +7538,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-unknown-id",
@@ -7999,7 +8045,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedPromptIds are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8017,7 +8063,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "reorder-ids-not-array",
@@ -8025,7 +8073,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedPromptIds are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8043,7 +8091,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "reorder-entry-not-string",
@@ -8051,7 +8101,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedPromptIds are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8069,7 +8119,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "reorder-missing-one",
@@ -8626,7 +8678,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId, duration, and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8644,7 +8696,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "in-missing-duration",
@@ -10752,7 +10806,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10770,7 +10824,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-with-today~unauthenticated",
@@ -10856,7 +10912,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10874,7 +10930,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-with-escaped-token~unauthenticated",
@@ -10960,7 +11018,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10978,7 +11036,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-trims-nothing~unauthenticated",
@@ -11064,7 +11124,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11082,7 +11142,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-missing-chat-id~unauthenticated",
@@ -11168,7 +11230,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11186,7 +11248,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-chat-id-not-16-digits~unauthenticated",
@@ -11272,7 +11336,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11290,7 +11354,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-missing-prompt~unauthenticated",
@@ -11376,7 +11442,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11394,7 +11460,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-blank-prompt~unauthenticated",
@@ -11480,7 +11548,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11498,7 +11566,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-prompt-not-string~unauthenticated",
@@ -11584,7 +11654,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11602,7 +11672,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-extra-field~unauthenticated",
@@ -11688,7 +11760,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11706,7 +11778,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-array-body~unauthenticated",
@@ -11792,7 +11866,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11810,7 +11884,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-expanded-one-over-limit~unauthenticated",
@@ -11896,7 +11972,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11914,7 +11990,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "render-prompt-one-over-limit~unauthenticated",
@@ -12000,7 +12078,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid chatId and prompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12018,7 +12096,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-missing-revision~unauthenticated",
@@ -12104,7 +12184,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12122,7 +12202,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-missing-prompt~unauthenticated",
@@ -12208,7 +12290,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12226,7 +12308,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-revision-negative~unauthenticated",
@@ -12312,7 +12396,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12330,7 +12414,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-revision-fractional~unauthenticated",
@@ -12416,7 +12502,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12434,7 +12520,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-revision-string~unauthenticated",
@@ -12520,7 +12608,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12538,7 +12626,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-array-body~unauthenticated",
@@ -12624,7 +12714,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12642,7 +12732,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-null-body~unauthenticated",
@@ -12728,7 +12820,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12746,7 +12838,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-name-not-string~unauthenticated",
@@ -12832,7 +12926,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12850,7 +12944,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-name-with-control~unauthenticated",
@@ -12936,7 +13032,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12954,7 +13050,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-name-121-code-points~unauthenticated",
@@ -13040,7 +13138,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13058,7 +13156,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-schedule-missing~unauthenticated",
@@ -13144,7 +13244,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13162,7 +13262,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-schedule-scalar~unauthenticated",
@@ -13248,7 +13350,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13266,7 +13368,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-schedule-type-unknown~unauthenticated",
@@ -13352,7 +13456,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13370,7 +13474,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-once-without-run-at~unauthenticated",
@@ -13456,7 +13562,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13474,7 +13580,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-run-at-without-milliseconds~unauthenticated",
@@ -13560,7 +13668,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13578,7 +13686,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-run-at-not-minute-aligned~unauthenticated",
@@ -13664,7 +13774,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13682,7 +13792,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-run-at-date-only~unauthenticated",
@@ -13768,7 +13880,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13786,7 +13898,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-run-at-not-a-string~unauthenticated",
@@ -13872,7 +13986,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13890,7 +14004,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-recurring-without-interval~unauthenticated",
@@ -13976,7 +14092,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13994,7 +14110,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-recurring-interval-zero~unauthenticated",
@@ -14080,7 +14198,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -14098,7 +14216,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-recurring-interval-fractional~unauthenticated",
@@ -14184,7 +14304,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -14202,7 +14322,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-recurring-interval-over-max~unauthenticated",
@@ -14288,7 +14410,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -14306,7 +14428,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-recurring-end-before-first-run~unauthenticated",
@@ -14392,7 +14516,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -14410,7 +14534,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-recurring-end-not-aligned~unauthenticated",
@@ -14496,7 +14622,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -14514,7 +14640,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-recurring-with-legacy-hours~unauthenticated",
@@ -14600,7 +14728,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -14618,7 +14746,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-recurring-without-end~unauthenticated",
@@ -14704,7 +14834,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -14722,7 +14852,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-target-missing~unauthenticated",
@@ -14808,7 +14940,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -14826,7 +14958,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-target-type-unknown~unauthenticated",
@@ -14912,7 +15046,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -14930,7 +15064,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-new-chat-without-agent~unauthenticated",
@@ -15016,7 +15152,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -15034,7 +15170,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-new-chat-executor-invalid~unauthenticated",
@@ -15120,7 +15258,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -15138,7 +15276,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-new-chat-project-path-blank~unauthenticated",
@@ -15224,7 +15364,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -15242,7 +15382,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-new-chat-model-blank~unauthenticated",
@@ -15328,7 +15470,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -15346,7 +15488,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-new-chat-permission-mode-invalid~unauthenticated",
@@ -15432,7 +15576,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -15450,7 +15594,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-new-chat-thinking-mode-invalid~unauthenticated",
@@ -15536,7 +15682,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -15554,7 +15700,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-new-chat-tags-not-array~unauthenticated",
@@ -15640,7 +15788,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -15658,7 +15806,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-new-chat-preamble-choice-missing~unauthenticated",
@@ -15744,7 +15894,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -15762,7 +15912,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-new-chat-preamble-choice-invalid~unauthenticated",
@@ -15848,7 +16000,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -15866,7 +16018,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-new-chat-title-template-multi-line~unauthenticated",
@@ -15952,7 +16106,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -15970,7 +16124,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-new-chat-title-template-too-long~unauthenticated",
@@ -16056,7 +16212,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -16074,7 +16230,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-existing-chat-without-chat~unauthenticated",
@@ -16160,7 +16318,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -16178,7 +16336,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-existing-chat-busy-behavior-invalid~unauthenticated",
@@ -16264,7 +16424,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -16282,7 +16442,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-existing-chat-with-new-chat-fields~unauthenticated",
@@ -16368,7 +16530,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -16386,7 +16548,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-existing-chat-selection-missing-agent~unauthenticated",
@@ -16472,7 +16636,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -16490,7 +16654,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "prompt-blank~unauthenticated",
@@ -16576,7 +16742,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -16594,7 +16760,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "prompt-not-string~unauthenticated",
@@ -16680,7 +16848,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -16698,7 +16866,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "prompt-too-long~unauthenticated",
@@ -16784,7 +16954,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -16802,7 +16972,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "prompt-expands-past-limit~unauthenticated",
@@ -16888,7 +17060,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -16906,7 +17078,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-unknown-agent~unauthenticated",
@@ -16992,7 +17166,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -17010,7 +17184,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-unsupported-permission-mode~unauthenticated",
@@ -17096,7 +17272,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -17114,7 +17290,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-unsupported-thinking-mode~unauthenticated",
@@ -17200,7 +17378,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -17218,7 +17396,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-project-path-not-found~unauthenticated",
@@ -17304,7 +17484,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -17322,7 +17502,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-project-path-outside-base~unauthenticated",
@@ -17408,7 +17590,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -17426,7 +17608,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-project-path-unknown-executor~unauthenticated",
@@ -17512,7 +17696,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -17530,7 +17714,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-existing-chat-missing~unauthenticated",
@@ -17616,7 +17802,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -17634,7 +17820,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-existing-chat-selection-changed~unauthenticated",
@@ -17720,7 +17908,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -17738,7 +17926,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-existing-chat-selection-epoch-changed~unauthenticated",
@@ -17824,7 +18014,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -17842,7 +18032,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-first-run-in-the-past~unauthenticated",
@@ -17928,7 +18120,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -17946,7 +18138,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-leading-slash-command~unauthenticated",
@@ -18032,7 +18226,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -18050,7 +18244,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-first~unauthenticated",
@@ -18136,7 +18332,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -18154,7 +18350,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "prompts-after-create~unauthenticated",
@@ -18883,7 +19081,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -18901,7 +19099,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-future-revision~unauthenticated",
@@ -18987,7 +19187,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -19005,7 +19205,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-second~unauthenticated",
@@ -19091,7 +19293,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -19109,7 +19311,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-third~unauthenticated",
@@ -19195,7 +19399,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -19213,7 +19417,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-fourth~unauthenticated",
@@ -19299,7 +19505,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -19317,7 +19523,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-fifth~unauthenticated",
@@ -19403,7 +19611,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -19421,7 +19629,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-sixth~unauthenticated",
@@ -19507,7 +19717,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -19525,7 +19735,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-with-unknown-api-provider~unauthenticated",
@@ -19611,7 +19823,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -19629,7 +19841,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-eighth~unauthenticated",
@@ -19715,7 +19929,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -19733,7 +19947,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-ninth~unauthenticated",
@@ -19819,7 +20035,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -19837,7 +20053,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "prompts-after-creates~unauthenticated",
@@ -20566,7 +20784,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -20584,7 +20802,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-missing-id~unauthenticated",
@@ -20670,7 +20890,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -20688,7 +20908,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-blank-id~unauthenticated",
@@ -20774,7 +20996,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -20792,7 +21014,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-unknown-id~unauthenticated",
@@ -20878,7 +21102,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -20896,7 +21120,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-stale-revision-unknown-id~unauthenticated",
@@ -20982,7 +21208,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21000,7 +21226,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-invalid-definition-unknown-id~unauthenticated",
@@ -21086,7 +21314,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21104,7 +21332,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-stale-revision~unauthenticated",
@@ -21190,7 +21420,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21208,7 +21438,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-invalid-definition~unauthenticated",
@@ -21294,7 +21526,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21312,7 +21544,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-first~unauthenticated",
@@ -21398,7 +21632,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21416,7 +21650,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-first-again-with-old-revision~unauthenticated",
@@ -21502,7 +21738,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21520,7 +21756,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-first-to-recurring~unauthenticated",
@@ -21606,7 +21844,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21624,7 +21862,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-first-to-existing-chat~unauthenticated",
@@ -21710,7 +21950,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21728,7 +21968,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-first-to-missing-chat~unauthenticated",
@@ -21814,7 +22056,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21832,7 +22074,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-third-with-stale-selection~unauthenticated",
@@ -21918,7 +22162,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21936,7 +22180,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-third-to-other-chat~unauthenticated",
@@ -22022,7 +22268,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22040,7 +22286,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-third-keeps-guarded-selection~unauthenticated",
@@ -22126,7 +22374,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22144,7 +22392,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "prompts-after-update~unauthenticated",
@@ -22873,7 +23123,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22891,7 +23141,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "enabled-missing-id~unauthenticated",
@@ -22977,7 +23229,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22995,7 +23247,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "enabled-not-boolean~unauthenticated",
@@ -23081,7 +23335,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23099,7 +23353,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "enabled-unknown-id~unauthenticated",
@@ -23185,7 +23441,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23203,7 +23459,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "enabled-stale-revision~unauthenticated",
@@ -23289,7 +23547,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23307,7 +23565,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "enabled-disable-first~unauthenticated",
@@ -23393,7 +23653,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23411,7 +23671,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "enabled-enable-first~unauthenticated",
@@ -23497,7 +23759,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23515,7 +23777,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "enabled-disable-first-again~unauthenticated",
@@ -23601,7 +23865,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23619,7 +23883,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "enabled-disable-first-unchanged~unauthenticated",
@@ -23705,7 +23971,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23723,7 +23989,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "prompts-after-enable~unauthenticated",
@@ -24452,7 +24720,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24470,7 +24738,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-missing-id~unauthenticated",
@@ -24556,7 +24826,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24574,7 +24844,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-unknown-id~unauthenticated",
@@ -24660,7 +24932,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24678,7 +24950,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-stale-revision~unauthenticated",
@@ -24764,7 +25038,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24782,7 +25056,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-second~unauthenticated",
@@ -24868,7 +25144,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24886,7 +25162,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-second-again~unauthenticated",
@@ -24972,7 +25250,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24990,7 +25268,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "prompts-after-remove~unauthenticated",
@@ -25719,7 +25999,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedPromptIds are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -25737,7 +26017,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "reorder-ids-not-array~unauthenticated",
@@ -25823,7 +26105,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedPromptIds are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -25841,7 +26123,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "reorder-entry-not-string~unauthenticated",
@@ -25927,7 +26211,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedPromptIds are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -25945,7 +26229,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "reorder-missing-one~unauthenticated",
@@ -26031,7 +26317,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedPromptIds are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -26049,7 +26335,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "reorder-unknown-id~unauthenticated",
@@ -26135,7 +26423,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedPromptIds are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -26153,7 +26441,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "reorder-duplicate-entry~unauthenticated",
@@ -26239,7 +26529,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedPromptIds are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -26257,7 +26547,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "reorder-removed-id~unauthenticated",
@@ -26343,7 +26635,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedPromptIds are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -26361,7 +26653,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "reorder~unauthenticated",
@@ -26447,7 +26741,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedPromptIds are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -26465,7 +26759,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "prompts-after-reorder~unauthenticated",

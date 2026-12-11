@@ -65,9 +65,9 @@ impl ExecutionFilesService for HeldTree {
     ) -> ExecutorResult<FileRevisionResponse> {
         panic!("expected a tree read")
     }
-    async fn read(
+    async fn read_bounded(
         &self,
-        _: ExecutionFileTarget,
+        _: garcon_interface::files::ExecutionFileReadRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ExecutionFileRead> {
         panic!("expected a tree read")

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use futures::TryStreamExt;
 use garcon_base::bounded_text_stream::{read_text_stream_prefix, read_text_stream_with_limit};
-use garcon_base::errors::{DiagnosticError, ErrorMetadata, NamedError, abort_error_with_message};
+use garcon_base::errors::{NamedError, abort_error_with_message};
 use garcon_base::path_boundary::ProjectBoundaryError;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{math_round, path::native, trim};
@@ -179,15 +179,6 @@ fn budget_duration(milliseconds: f64) -> Duration {
 pub struct GitOutputLimitError {
     pub stream: &'static str,
     pub max_bytes: usize,
-}
-
-impl DiagnosticError for GitOutputLimitError {
-    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
-        ErrorMetadata {
-            name: "GitOutputLimitError",
-            code: None,
-        }
-    }
 }
 
 #[derive(Debug, thiserror::Error)]

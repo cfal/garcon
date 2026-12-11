@@ -1,10 +1,11 @@
 use std::{collections::BTreeMap, error::Error, ffi::OsStr, io, path::PathBuf, rc::Rc};
 
 use garcon_agents_common::{
-    acp::{policy::AcpChildEnv, shutdown::AcpShutdown},
     environment::read_environment::read_environment,
     which::{which, which_async},
 };
+
+use garcon_agents_acp::{policy::AcpChildEnv, shutdown::AcpShutdown};
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     host::AgentEnvironmentReader,

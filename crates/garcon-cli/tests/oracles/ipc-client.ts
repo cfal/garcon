@@ -94,7 +94,7 @@ async function fixture(root: string, role: Role, options: {
 }
 
 async function withRoot(run: (root: string, use: (endpoint: Awaited<ReturnType<typeof fixture>>) => void) => Promise<void>) {
-  const root = await mkdtemp(join(await realpath(tmpdir()), 'gci-'));
+  const root = await mkdtemp(join(await realpath(process.platform === 'win32' ? tmpdir() : '/tmp'), 'gci-'));
   const endpoints: Awaited<ReturnType<typeof fixture>>[] = [];
   try {
     await run(root, endpoint => void endpoints.push(endpoint));
@@ -291,7 +291,7 @@ async function realEndpointDiagnostics() {
   const binDir = dirname(resolve(binary));
   const controllerBinary = process.env.GARCON_TEST_RUST_CONTROLLER_BINARY ?? join(binDir, 'garcon-controller');
   const workerBinary = process.env.GARCON_TEST_RUST_EXECUTOR_BINARY ?? join(binDir, 'garcon-executor');
-  const root = await mkdtemp(join(await realpath(tmpdir()), 'gcd-'));
+  const root = await mkdtemp(join(await realpath(process.platform === 'win32' ? tmpdir() : '/tmp'), 'gcd-'));
   const project = join(root, 'project');
   const held = new Set<Socket>();
   const runtime = ['--config-dir', root, '--project-base-dir', project];

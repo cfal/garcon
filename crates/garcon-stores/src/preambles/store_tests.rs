@@ -108,20 +108,19 @@ async fn installs_bundled_preambles_into_a_fresh_workspace_and_leaves_them_uncha
 const V1_SURROGATE_PATH: &str = r#"{"version":1,"revision":7,"preambles":[{"id":"d36d22a1-49e9-4de3-b7ab-80668e845559","enabled":true,"title":"Fixture","content":"Synthetic body","scope":{"type":"project-paths","rules":[{"projectPath":"/work/\ud800","includeNested":false}]},"createdAt":"2026-11-28T09:10:11.123Z","updatedAt":"2026-11-28T09:10:11.123Z"}]}"#;
 
 #[tokio::test]
-async fn does_not_migrate_an_ill_formed_v1_project_path() {
+async fn migrates_an_ill_formed_v1_project_path_as_the_replacement_character() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("preambles.json");
     fs::write(&path, V1_SURROGATE_PATH).await.unwrap();
-    assert_eq!(fs::read_to_string(&path).await.unwrap(), V1_SURROGATE_PATH);
-    let error = PreambleStore::open(root.path().to_str().unwrap())
+    let store = PreambleStore::open(root.path().to_str().unwrap())
         .await
-        .err()
         .unwrap();
+    let snapshot = serde_json::to_value(store.snapshot()).unwrap();
     assert_eq!(
-        error.to_string(),
-        "preambles.json contains a non-canonical project path"
+        snapshot["preambles"][0]["scope"]["rules"][0]["projectPath"],
+        "/work/\u{fffd}"
     );
-    assert_eq!(fs::read_to_string(&path).await.unwrap(), V1_SURROGATE_PATH);
+    assert!(!fs::read_to_string(&path).await.unwrap().contains(r"\ud800"));
 }
 
 #[tokio::test]

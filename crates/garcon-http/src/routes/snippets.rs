@@ -4,22 +4,24 @@ use garcon_base::{
     http_error::{json_error, status_code},
     log::{Logger, create_logger},
 };
-use garcon_contract::snippets::{SnippetErrorCode, SnippetsMutationResponse};
-use garcon_js::{
-    is_safe_integer,
-    json::{as_number, is_truthy},
+use garcon_contract::{
+    js_safe_u64::JsSafeU64,
+    request_json::RequestJson,
+    snippets::{SnippetErrorCode, SnippetsMutationResponse},
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_stores::snippets::{
     errors::SnippetDomainError, service::SnippetService, store::SnippetStore,
 };
 use http::{Method, StatusCode};
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{Map, Value};
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::route_error,
     http_route_types::{Route, RouteMetadata, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_request, unknown_error_response},
+    listener::HttpRequest,
 };
 
 pub fn create_snippet_routes(store: &Rc<SnippetStore>) -> RouteMap<Route> {
@@ -37,8 +39,8 @@ pub fn create_snippet_mutation_routes(snippets: &Rc<SnippetService>) -> RouteMap
         let route = Route::new(Default::default(), move |request, _, _| {
             let snippets = snippets.clone();
             async move {
-                let body = read_json_body(request).await?;
-                match mutate(&snippets, action, &body).await {
+                let request = SnippetRequest::read(action, request).await?;
+                match mutate(&snippets, request).await {
                     Ok(response) => Ok(response),
                     Err(error) => {
                         if let Some(domain) = error.downcast_ref::<SnippetDomainError>() {
@@ -89,44 +91,107 @@ enum Mutation {
     Expand,
 }
 
-async fn mutate(snippets: &Rc<SnippetService>, action: Mutation, body: &Value) -> RouteResult {
-    if matches!(action, Mutation::Expand) {
-        return Ok(json_response(
-            StatusCode::OK,
-            &snippets.expand(body).await?,
-        )?);
+enum SnippetRequest {
+    Create(CreateSnippetBody),
+    Update(UpdateSnippetBody),
+    Remove(RemoveSnippetBody),
+    Expand(ExpandSnippetBody),
+}
+
+impl SnippetRequest {
+    async fn read(
+        action: Mutation,
+        request: HttpRequest,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let code = SnippetErrorCode::VALIDATION_FAILED.as_str();
+        Ok(match action {
+            Mutation::Create => Self::Create(read_json_request(request, code).await?),
+            Mutation::Update => Self::Update(read_json_request(request, code).await?),
+            Mutation::Remove => Self::Remove(read_json_request(request, code).await?),
+            Mutation::Expand => Self::Expand(read_json_request(request, code).await?),
+        })
     }
-    let revision = as_number(&body["expectedRevision"])
-        .filter(|number| *number >= 0.0 && is_safe_integer(*number))
-        .map(|number| number as u64);
-    let id = body["id"].as_str();
-    let snippet = &body["snippet"];
-    let (status, snapshot) = match (action, revision, id, is_truthy(snippet)) {
-        (Mutation::Create, Some(revision), _, true) => (
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateSnippetBody {
+    expected_revision: JsSafeU64,
+    snippet: RequestJson,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateSnippetBody {
+    expected_revision: JsSafeU64,
+    id: NonEmptyTrimmedString,
+    snippet: RequestJson,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoveSnippetBody {
+    expected_revision: JsSafeU64,
+    id: NonEmptyTrimmedString,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExpandSnippetBody {
+    #[serde(default)]
+    short_name: Option<RequestJson>,
+    #[serde(default)]
+    arguments: Option<RequestJson>,
+    #[serde(default)]
+    context: Option<RequestJson>,
+}
+
+impl ExpandSnippetBody {
+    fn into_value(self) -> Value {
+        let fields = [
+            ("shortName", self.short_name),
+            ("arguments", self.arguments),
+            ("context", self.context),
+        ];
+        Value::Object(
+            fields
+                .into_iter()
+                .filter_map(|(name, value)| Some((name.to_owned(), value?.into_value())))
+                .collect::<Map<_, _>>(),
+        )
+    }
+}
+
+async fn mutate(snippets: &Rc<SnippetService>, request: SnippetRequest) -> RouteResult {
+    let (status, snapshot) = match request {
+        SnippetRequest::Expand(body) => {
+            return Ok(json_response(
+                StatusCode::OK,
+                &snippets.expand(&body.into_value()).await?,
+            )?);
+        }
+        SnippetRequest::Create(body) => (
             StatusCode::CREATED,
-            snippets.create(revision, snippet).await?,
+            snippets
+                .create(body.expected_revision.get(), body.snippet.as_value())
+                .await?,
         ),
-        (Mutation::Update, Some(revision), Some(id), true) => (
+        SnippetRequest::Update(body) => (
             StatusCode::OK,
-            snippets.update(revision, id, snippet).await?,
+            snippets
+                .update(
+                    body.expected_revision.get(),
+                    body.id.as_str(),
+                    body.snippet.as_value(),
+                )
+                .await?,
         ),
-        (Mutation::Remove, Some(revision), Some(id), _) => {
-            (StatusCode::OK, snippets.remove(revision, id).await?)
-        }
-        (action, _, _, _) => {
-            let message = match action {
-                Mutation::Create => "expectedRevision and snippet are required",
-                Mutation::Update => "expectedRevision, id, and snippet are required",
-                Mutation::Remove => "expectedRevision and id are required",
-                Mutation::Expand => unreachable!("expansion does not use revisions"),
-            };
-            return Ok(route_error(
-                message,
-                StatusCode::BAD_REQUEST,
-                Some(SnippetErrorCode::VALIDATION_FAILED.as_str()),
-                None,
-            ));
-        }
+        SnippetRequest::Remove(body) => (
+            StatusCode::OK,
+            snippets
+                .remove(body.expected_revision.get(), body.id.as_str())
+                .await?,
+        ),
     };
     Ok(json_response(
         status,

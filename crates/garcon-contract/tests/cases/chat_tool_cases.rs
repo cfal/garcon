@@ -120,6 +120,12 @@ mod async_question_titles {
         self_handoff_contracts::parse_self_handoff_run_command_request,
     };
 
+    fn deserialize_error<T: DeserializeOwned>(value: &Value) -> Option<String> {
+        serde_json::from_value::<T>(value.clone())
+            .err()
+            .map(|error| error.to_string())
+    }
+
     fn question() -> Value {
         json!({"id": "question-1", "prompt": "Which environment?", "options": [{"id": "option-0", "label": "Staging"}], "allowFreeText": true})
     }
@@ -219,14 +225,20 @@ mod async_question_titles {
         other["expectedRevision"] = json!(1);
         other["expectedReorderRevision"] = json!(0);
         for failure in [
-            parse_queue_entry_create_command_request(&other).err(),
-            parse_queue_entry_replace_command_request(&other).err(),
-            parse_queue_entry_steer_command_request(&other).err(),
-            parse_start_chat_command_request(&other).err(),
-            parse_fork_run_command_request(&other).err(),
-            parse_self_handoff_run_command_request(&other).err(),
+            deserialize_error::<QueueEntryCreateCommandRequest>(&other),
+            deserialize_error::<QueueEntryReplaceCommandRequest>(&other),
+            deserialize_error::<QueueEntrySteerCommandRequest>(&other),
+            parse_start_chat_command_request(&other)
+                .err()
+                .map(|error| error.message),
+            parse_fork_run_command_request(&other)
+                .err()
+                .map(|error| error.message),
+            parse_self_handoff_run_command_request(&other)
+                .err()
+                .map(|error| error.message),
         ] {
-            assert!(failure.unwrap().message.contains("direct run or steer"));
+            assert!(failure.unwrap().contains("direct run or steer"));
         }
     }
 }

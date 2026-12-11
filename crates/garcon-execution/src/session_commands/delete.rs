@@ -35,6 +35,7 @@ impl SessionCommands {
     ) -> ExecutionOperationResult<DeleteChatCommandResponse> {
         let chat_id = input.chat_id;
         self.support.require_chat(&chat_id)?;
+        (self.deletion_guard)(&chat_id)?;
         cancel_handoff(&chat_id);
         let owner = self.clone();
         self.support
@@ -53,6 +54,7 @@ impl SessionCommands {
         settings: &SettingsStore,
     ) -> ExecutionOperationResult<DeleteChatCommandResponse> {
         self.support.require_chat(&chat_id)?;
+        (self.deletion_guard)(&chat_id)?;
         let logger = create_logger("commands:sessions");
         self.ledger.begin_chat_deletion(&chat_id);
         let rollback = defer(|| self.abandon_deletion(&chat_id));

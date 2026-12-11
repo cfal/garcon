@@ -97,7 +97,7 @@ The first request can carry only `{ executorId, projectPath }`; the service retu
 
 Repository/worktree presentation identity is `(executorId, canonical project path, canonical worktree path)`. Preserve additional mode/ref/context fields in specific cache keys. Keep Git common-directory identity internal for coordination across linked worktrees; do not repurpose today's `repoRoot` field to mean `.git` or expose an administrative path as a browser file root.
 
-Use the existing [portable path conversion](../../crates/garcon-base/src/executor_path.rs). The controller must not call its own `realpath`, `path.resolve`, `stat`, or Git on remote paths. File names containing spaces, newlines, leading hyphens, backslashes, or pathspec metacharacters remain data. Preserve literal pathspec encoding, NUL-delimited Git output where required, ref validation, and explicit argv construction.
+Use the existing [portable path conversion](../../crates/garcon-contract/src/executor_path.rs). The controller must not call its own `realpath`, `path.resolve`, `stat`, or Git on remote paths. File names containing spaces, newlines, leading hyphens, backslashes, or pathspec metacharacters remain data. Preserve literal pathspec encoding, NUL-delimited Git output where required, ref validation, and explicit argv construction.
 
 Executor-side validation covers more than the initial directory:
 

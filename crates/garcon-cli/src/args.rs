@@ -14,7 +14,7 @@ mod lifecycle;
 use std::collections::HashSet;
 
 use garcon_contract::{
-    agents::is_agent_id,
+    agents::{AgentId, is_agent_id},
     chat_export_contracts::TranscriptExportFormat,
     chat_id::ChatId,
     chat_search::{
@@ -486,7 +486,7 @@ pub fn parse_cli_args(
             )?;
             Command::Lookup(NativeSessionLookupRequest {
                 native_session_id,
-                agent: agent.map(str::to_owned),
+                agent: agent.map(AgentId::new),
                 executor_id: executor.map(str::to_owned),
             })
         }

@@ -89,11 +89,11 @@ async fn preserves_existing_resume_options_when_the_caller_omits_unchanged_field
         assert_eq!(fixture.spawner.count(), 1);
         let session = fixture.runtime.session(SESSION).unwrap();
         assert_eq!(
-            session.current_claude_thinking_mode.get(),
+            session.current_claude_thinking_mode(),
             ClaudeThinkingMode::Off
         );
         assert_eq!(
-            session.options.borrow().env_overrides.as_ref().unwrap()["SYNTHETIC_ENV"],
+            session.options().env_overrides.as_ref().unwrap()["SYNTHETIC_ENV"],
             "kept"
         );
         fixture.runtime.shutdown().await.unwrap();
@@ -222,12 +222,7 @@ async fn verifies_numeric_cap_changes_before_sending_a_prompt_and_remembers_the_
         let controls_before = control_requests(&fake).len();
         let mut request = resume_request(SESSION, quiet());
         request.execution.command = "continue".into();
-        request.execution.model = runtime
-            .session(SESSION)
-            .unwrap()
-            .current_model
-            .borrow()
-            .clone();
+        request.execution.model = runtime.session(SESSION).unwrap().current_model();
         assert_eq!(request.execution.model, "second[950k]");
         let continued = resume(&runtime, request);
         enqueue_result(&fake).await;
@@ -573,13 +568,7 @@ async fn uses_a_normalized_set_model_for_same_cap_changes_and_remembers_the_anno
 
         let mut request = resume_request(SESSION, quiet());
         request.execution.command = "continue".into();
-        request.execution.model = fixture
-            .runtime
-            .session(SESSION)
-            .unwrap()
-            .current_model
-            .borrow()
-            .clone();
+        request.execution.model = fixture.runtime.session(SESSION).unwrap().current_model();
         assert_eq!(request.execution.model, "second[922k]");
         let continued = resume(&fixture.runtime, request);
         enqueue_result(&fixture.fake).await;
@@ -658,7 +647,7 @@ async fn rejects_an_invalid_cap_before_changing_the_healthy_process_or_its_saved
         );
 
         let session = fixture.runtime.session(SESSION).unwrap();
-        assert_eq!(session.options.borrow().model, "custom[922k]");
+        assert_eq!(session.options().model, "custom[922k]");
         let mut request = resume_request(SESSION, quiet());
         request.execution.command = "continue".into();
         request.execution.model = "custom[922k]".into();
@@ -1048,9 +1037,7 @@ async fn resume_waiting_for_initialization_cannot_register_after_shutdown() {
         let session = Rc::new(ClaudeRunningSession::new(
             request.execution.session_options(SESSION),
         ));
-        session
-            .initialization
-            .replace(Some(CancellationToken::new()));
+        session.begin_initialization();
         runtime.register_session(session);
         let mut resumed = std::pin::pin!(runtime.run_claude_turn(request));
         assert!(futures::poll!(&mut resumed).is_pending());

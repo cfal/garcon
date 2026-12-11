@@ -86,6 +86,9 @@ async fn main() -> ExitCode {
 }
 
 async fn rejects_unsolicited_upgrade() {
+    #[cfg(unix)]
+    let root = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+    #[cfg(not(unix))]
     let root = tempfile::tempdir().unwrap();
     let endpoint = Endpoint::resolve(root.path(), RuntimeKind::Controller)
         .await

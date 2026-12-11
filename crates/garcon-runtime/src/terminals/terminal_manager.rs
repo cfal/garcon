@@ -5,14 +5,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use garcon_base::event_loop::{microtask_hop, spawn_started, yield_to_event_loop};
-use garcon_base::executor_path::{to_executor_path, to_native_path};
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_base::panic_containment::{
     LoopPolicy, LoopStep, contain_sync, defer, spawn_supervised_loop, test_fault,
 };
 use garcon_base::path_boundary::assert_real_within_base;
-use garcon_base::user_shell::default_user_shell;
+use garcon_contract::executor_path::{to_executor_path, to_native_path};
 use garcon_contract::terminal::{
     TERMINAL_MAX_INPUT_BYTES, TERMINAL_SESSION_LIMIT, TerminalAttachIntent, TerminalCreateRequest,
     TerminalCreateResponse, TerminalErrorCode as Code, TerminalMetadata, TerminalOutputChunk,
@@ -37,6 +36,7 @@ use crate::{ChildEnvironment, projects::project_directory_service::access_direct
 
 use super::pty::{self, PtyCommand, PtyControl, PtyEvent, SpawnedPty};
 use super::terminal_replay_buffer::TerminalReplayBuffer;
+use super::user_shell::default_user_shell;
 
 const CREATE_RESULT_TTL: Duration = Duration::from_secs(10 * 60);
 const MAX_PENDING_OPERATIONS: usize = 1024;

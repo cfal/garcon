@@ -1,0 +1,130 @@
+import type {
+	WorkflowOperationKind,
+	WorkflowOperationStatus,
+	WorkflowRunStatus,
+	WorkflowSimulateResponse,
+} from '$shared/workflow-types';
+import type { WorkflowSimulationActivity } from '$lib/workflows/simulation/workflow-simulation.svelte.js';
+import type { WorkflowTraceNode } from '$lib/workflows/trace/workflow-trace-model.js';
+import { branchLabel } from '$lib/workflows/trace/workflow-trace-model.js';
+import * as m from '$lib/paraglide/messages.js';
+
+export function operationStatusLabel(status: WorkflowOperationStatus, awaiting = false): string {
+	if (awaiting) return m.workflow_status_awaiting();
+	switch (status) {
+		case 'pending':
+			return m.workflow_status_pending();
+		case 'running':
+			return m.workflow_status_running();
+		case 'completed':
+			return m.workflow_status_completed();
+		case 'failed':
+			return m.workflow_status_failed();
+		case 'unknown':
+			return m.workflow_status_unknown();
+		case 'stopped':
+			return m.workflow_status_stopped();
+		case 'budget-limited':
+			return m.workflow_status_budget_limited();
+	}
+}
+
+export function operationKindLabel(kind: WorkflowOperationKind): string {
+	switch (kind) {
+		case 'agent':
+			return m.workflow_kind_agent();
+		case 'fork':
+			return m.workflow_kind_fork();
+		case 'shell':
+			return m.workflow_kind_shell();
+		case 'user_decision':
+			return m.workflow_kind_decision();
+	}
+}
+
+export function operationLabel(node: Pick<WorkflowTraceNode, 'actionId' | 'occurrence'>): string {
+	return m.workflow_operation_label({ action: node.actionId, occurrence: node.occurrence });
+}
+
+export function operationBranchLabel(branchPath: readonly string[]): string {
+	return branchPath.length === 0 ? m.workflow_branch_root() : branchLabel(branchPath);
+}
+
+export function simulationStatusLabel(status: WorkflowSimulateResponse['status']): string {
+	switch (status) {
+		case 'awaiting-fixture':
+			return m.workflow_sim_status_awaiting();
+		case 'completed':
+			return m.workflow_sim_status_completed();
+		case 'failed':
+			return m.workflow_sim_status_failed();
+		case 'unknown':
+			return m.workflow_sim_status_unknown();
+		case 'budget-limited':
+			return m.workflow_sim_status_budget_limited();
+		case 'invalid':
+			return m.workflow_sim_status_invalid();
+		case 'error':
+			return m.workflow_sim_status_error();
+		case 'cancelled':
+			return m.workflow_sim_status_cancelled();
+		case 'stopped':
+			return m.workflow_sim_status_stopped();
+	}
+}
+
+export function simulationActivityLabel(activity: WorkflowSimulationActivity): string | null {
+	switch (activity) {
+		case 'running':
+			return m.workflow_sim_running();
+		case 'cancelled':
+			return m.workflow_sim_cancelled();
+		case 'failed':
+			return m.workflow_sim_request_failed();
+		case 'idle':
+			return null;
+	}
+}
+
+export function runStatusLabel(status: WorkflowRunStatus): string {
+	switch (status) {
+		case 'running':
+			return m.workflow_run_status_running();
+		case 'awaiting-decision':
+			return m.workflow_run_status_awaiting_decision();
+		case 'needs-attention':
+			return m.workflow_run_status_needs_attention();
+		case 'completed':
+			return m.workflow_run_status_completed();
+		case 'failed':
+			return m.workflow_run_status_failed();
+		case 'stopped':
+			return m.workflow_run_status_stopped();
+		case 'abandoned':
+			return m.workflow_run_status_abandoned();
+	}
+}
+
+export function statusTone(
+	status: WorkflowOperationStatus | WorkflowRunStatus,
+	awaiting = false,
+): 'success' | 'error' | 'warning' | 'processing' | 'neutral' {
+	if (awaiting) return 'warning';
+	switch (status) {
+		case 'completed':
+			return 'success';
+		case 'failed':
+		case 'abandoned':
+			return 'error';
+		case 'unknown':
+		case 'budget-limited':
+		case 'needs-attention':
+		case 'awaiting-decision':
+			return 'warning';
+		case 'running':
+		case 'pending':
+			return 'processing';
+		default:
+			return 'neutral';
+	}
+}

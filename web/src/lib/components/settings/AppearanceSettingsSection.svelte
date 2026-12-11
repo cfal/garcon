@@ -141,7 +141,6 @@
 				ls.chatListAutohide,
 				() => ls.toggle('chatListAutohide'),
 				{
-					// Stays enabled while on so a profile carried to a touch device can turn it off.
 					disabled: !hoverCapability.current && !ls.chatListAutohide,
 					description: hoverCapability.current
 						? undefined

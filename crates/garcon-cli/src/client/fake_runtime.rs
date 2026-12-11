@@ -99,9 +99,17 @@ pub(crate) struct FakeRuntime {
     listener: Listener,
 }
 
+pub(crate) fn socket_root() -> tempfile::TempDir {
+    #[cfg(unix)]
+    let root = tempfile::Builder::new().tempdir_in("/tmp");
+    #[cfg(not(unix))]
+    let root = tempfile::tempdir();
+    root.expect("temporary config root")
+}
+
 impl FakeRuntime {
     pub(crate) async fn start() -> Self {
-        let root = tempfile::tempdir().expect("temporary config root");
+        let root = socket_root();
         let endpoint = Endpoint::resolve(root.path(), RuntimeKind::Controller)
             .await
             .expect("fake runtime endpoint");

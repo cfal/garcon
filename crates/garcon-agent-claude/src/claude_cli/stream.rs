@@ -6,7 +6,7 @@ impl ClaudeCli {
         session: &Rc<ClaudeRunningSession>,
         message: &Value,
     ) -> bool {
-        let turn = session.active_turn.borrow().clone();
+        let turn = session.active_turn();
         if let Some(turn) = turn {
             let input = turn.protocol.borrow_mut().observe_input(message);
             match input {
@@ -75,7 +75,7 @@ impl ClaudeCli {
         ) {
             return true;
         }
-        let turn = session.active_turn.borrow().clone();
+        let turn = session.active_turn();
         let common = || {
             [
                 ("chatId", json!(session.chat_id)),
@@ -173,7 +173,7 @@ impl ClaudeCli {
     }
 
     fn handle_content_message(&self, session: &ClaudeRunningSession, message: &Value) {
-        let Some(turn) = session.active_turn.borrow().clone() else {
+        let Some(turn) = session.active_turn() else {
             return;
         };
         let assistant = message["type"] == "assistant";
@@ -254,7 +254,7 @@ impl ClaudeCli {
         session: &Rc<ClaudeRunningSession>,
         message: &Value,
     ) {
-        let turn = session.active_turn.borrow().clone();
+        let turn = session.active_turn();
         let details = cli_log_fields([
             ("chatId", json!(session.chat_id)),
             (
@@ -275,7 +275,7 @@ impl ClaudeCli {
     }
 
     fn handle_result_message(&self, session: &ClaudeRunningSession, message: &Value) {
-        let Some(turn) = session.active_turn.borrow().clone() else {
+        let Some(turn) = session.active_turn() else {
             return;
         };
         let mut protocol = turn.protocol.borrow_mut();

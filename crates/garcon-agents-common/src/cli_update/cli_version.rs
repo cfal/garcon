@@ -23,14 +23,13 @@ pub fn is_cli_version(value: &str) -> bool {
     VERSION_PARTS.is_match(value)
 }
 
-pub fn compare_cli_versions(left: &str, right: &str) -> Option<f64> {
+pub fn compare_cli_versions(left: &str, right: &str) -> Option<Ordering> {
     let a = VERSION_PARTS.captures(left)?;
     let b = VERSION_PARTS.captures(right)?;
     for index in 1..=3 {
-        let difference =
-            decimal_number(a.get(index)?.as_str()) - decimal_number(b.get(index)?.as_str());
-        if difference != 0.0 {
-            return Some(js_sign(difference));
+        let order = compare_decimal(a.get(index)?.as_str(), b.get(index)?.as_str());
+        if order.is_ne() {
+            return Some(order);
         }
     }
     Some(
@@ -38,50 +37,41 @@ pub fn compare_cli_versions(left: &str, right: &str) -> Option<f64> {
             a.get(4).map(|part| part.as_str()),
             b.get(4).map(|part| part.as_str()),
         ) {
-            (left, right) if left == right => 0.0,
-            (None, _) => 1.0,
-            (_, None) => -1.0,
+            (left, right) if left == right => Ordering::Equal,
+            (None, _) => Ordering::Greater,
+            (_, None) => Ordering::Less,
             (Some(left), Some(right)) => compare_prerelease(left, right),
         },
     )
 }
 
-fn decimal_number(value: &str) -> f64 {
-    value.parse().unwrap_or(f64::NAN)
+fn compare_decimal(left: &str, right: &str) -> Ordering {
+    let left = left.trim_start_matches('0');
+    let right = right.trim_start_matches('0');
+    left.len().cmp(&right.len()).then_with(|| left.cmp(right))
 }
 
-fn js_sign(value: f64) -> f64 {
-    if value.is_nan() || value == 0.0 {
-        value
-    } else {
-        value.signum()
-    }
+fn is_numeric_identifier(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn prerelease_number(value: &str) -> Option<f64> {
-    (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| decimal_number(value))
-}
-
-fn compare_prerelease(left: &str, right: &str) -> f64 {
+fn compare_prerelease(left: &str, right: &str) -> Ordering {
     let mut a = left.split('.');
     let mut b = right.split('.');
     loop {
-        match (a.next(), b.next()) {
-            (None, None) => return 0.0,
-            (None, Some(_)) => return -1.0,
-            (Some(_), None) => return 1.0,
-            (Some(a), Some(b)) => match (prerelease_number(a), prerelease_number(b)) {
-                (Some(a), Some(b)) if a != b => return js_sign(a - b),
-                (Some(_), Some(_)) => {}
-                (Some(_), None) => return -1.0,
-                (None, Some(_)) => return 1.0,
-                (None, None) => match a.cmp(b) {
-                    Ordering::Less => return -1.0,
-                    Ordering::Greater => return 1.0,
-                    Ordering::Equal => {}
-                },
+        let order = match (a.next(), b.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(a), Some(b)) => match (is_numeric_identifier(a), is_numeric_identifier(b)) {
+                (true, true) => compare_decimal(a, b),
+                (true, false) => Ordering::Less,
+                (false, true) => Ordering::Greater,
+                (false, false) => a.cmp(b),
             },
+        };
+        if order.is_ne() {
+            return order;
         }
     }
 }
@@ -101,5 +91,27 @@ mod tests {
         assert_eq!(parse_cli_version("x\u{85}1.2.3"), None);
         assert_eq!(parse_cli_version("1.2.3x"), None);
         assert!(!is_cli_version("1.2.\u{663}"));
+    }
+
+    #[test]
+    fn compares_numeric_parts_exactly_beyond_the_range_of_a_double() {
+        assert_eq!(
+            compare_cli_versions("1.2.9007199254740993", "1.2.9007199254740992"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            compare_cli_versions("1.0.0-rc.9007199254740993", "1.0.0-rc.9007199254740992"),
+            Some(Ordering::Greater)
+        );
+        let huge = format!("1.{}.0", "9".repeat(400));
+        assert_eq!(compare_cli_versions(&huge, &huge), Some(Ordering::Equal));
+        assert_eq!(
+            compare_cli_versions("1.0010.0", "1.10.0"),
+            Some(Ordering::Equal)
+        );
+        assert_eq!(
+            compare_cli_versions("1.0.0-01", "1.0.0-1"),
+            Some(Ordering::Equal)
+        );
     }
 }

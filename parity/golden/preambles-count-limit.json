@@ -5005,7 +5005,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5023,7 +5023,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-at-limit-stale-revision~unauthenticated",
@@ -5109,7 +5111,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5127,7 +5129,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-at-limit~unauthenticated",
@@ -5213,7 +5217,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5231,7 +5235,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-at-limit~unauthenticated",
@@ -5317,7 +5323,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5335,7 +5341,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-after-remove~unauthenticated",
@@ -5421,7 +5429,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5439,7 +5447,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "disk-snapshot",

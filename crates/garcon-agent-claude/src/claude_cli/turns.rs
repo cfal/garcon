@@ -31,7 +31,7 @@ impl ClaudeCli {
         let mut session = self.session(&agent_session_id);
         let initialization = session
             .as_ref()
-            .and_then(|session| session.initialization.borrow().clone());
+            .and_then(|session| session.initialization());
         if let Some(initialization) = initialization {
             initialization.cancelled().await;
             session = self.session(&agent_session_id);
@@ -45,42 +45,34 @@ impl ClaudeCli {
             session
         });
         let aborting = session
-            .active_turn
-            .borrow()
-            .clone()
+            .active_turn()
             .filter(|turn| turn.protocol.borrow().abort_requested());
         if let Some(turn) = aborting {
             turn.completion().await;
             assert_claude_execution_open(admission)?;
         }
-        if session.active_turn.borrow().is_some() || session.resume_owner.borrow().is_some() {
+        if session.has_turn_or_resume_owner() {
             return Err(
                 format!("Claude session {agent_session_id} already has an active turn").into(),
             );
         }
         let owner = Rc::new(());
-        session.resume_owner.replace(Some(owner.clone()));
-        let is_resume_owner = || {
-            session
-                .resume_owner
-                .borrow()
-                .as_ref()
-                .is_some_and(|current| Rc::ptr_eq(current, &owner))
-        };
+        session.claim_resume(owner.clone());
+        let is_resume_owner = || session.is_resume_owner(&owner);
         let mut owned_turn = None;
         let mut prepared = None;
         let mut result = async {
             if execution.chat_id != session.chat_id {
                 return Err("Chat ID mismatch".into());
             }
-            let desired_options = merge_claude_session_options(&session.options.borrow(), options);
+            let desired_options = merge_claude_session_options(&session.options(), options);
             resolve_claude_model(&desired_options.model)?;
-            session.options.replace(desired_options.clone());
-            session.last_activity_at.set(Instant::now());
+            session.set_options(desired_options.clone());
+            session.touch(Instant::now());
 
             let permission_mode = desired_options.permission_mode;
-            let previous_mode = if session.process.borrow().is_some() {
-                provider_startup_permission_mode(Some(session.current_permission_mode.get()))
+            let previous_mode = if session.has_process() {
+                provider_startup_permission_mode(Some(session.current_permission_mode()))
             } else {
                 PermissionMode::Default
             };
@@ -90,12 +82,12 @@ impl ClaudeCli {
             let thinking_mode =
                 normalize_claude_thinking_mode_for_state(desired_options.claude_thinking_mode);
             let env_changed = env_overrides_changed(
-                session.current_env_overrides.borrow().as_ref(),
+                session.current_env_overrides().as_ref(),
                 desired_options.env_overrides.as_ref(),
             );
-            let needs_retirement = session.process.borrow().is_some()
-                && (desired_options.thinking_mode != session.current_thinking_mode.get()
-                    || thinking_mode != session.current_claude_thinking_mode.get()
+            let needs_retirement = session.has_process()
+                && (desired_options.thinking_mode != session.current_thinking_mode()
+                    || thinking_mode != session.current_claude_thinking_mode()
                     || permission_startup_changed
                     || env_changed);
             if needs_retirement {
@@ -125,10 +117,10 @@ impl ClaudeCli {
             )
             .await?;
 
-            if permission_mode != session.current_permission_mode.get() {
+            if permission_mode != session.current_permission_mode() {
                 self.set_internal_permission_mode(&agent_session_id, permission_mode);
             }
-            session.current_permission_mode.set(permission_mode);
+            session.set_current_permission_mode(permission_mode);
 
             assert_claude_execution_open(admission)?;
             let turn = owned_turn.insert(self.begin_turn(&session, execution.operation)?);
@@ -153,7 +145,7 @@ impl ClaudeCli {
             result = Err(retirement);
         }
         if is_resume_owner() {
-            session.resume_owner.take();
+            session.release_resume_owner();
         }
         if let Some(prepared) = prepared {
             prepared.cleanup().await;
@@ -190,7 +182,7 @@ impl ClaudeCli {
         })?;
         let process = self
             .session(&session.id)
-            .and_then(|session| session.process.borrow().clone())
+            .and_then(|session| session.process())
             .ok_or_else(|| format!("Claude session {} has no writable process", session.id))?;
         process
             .transport
@@ -231,7 +223,7 @@ impl ClaudeCli {
         }
         if session
             .as_ref()
-            .is_some_and(|session| session.active_turn.borrow().is_some())
+            .is_some_and(|session| session.has_active_turn())
         {
             return Err(busy("Cannot update project path while Claude is running").into());
         }
@@ -255,9 +247,9 @@ impl ClaudeCli {
         let Some(session) = self.session(id) else {
             return;
         };
-        session.current_permission_mode.set(mode);
-        session.options.borrow_mut().permission_mode = mode;
-        if session.process.borrow().is_some() {
+        session.set_current_permission_mode(mode);
+        session.update_options(|options| options.permission_mode = mode);
+        if session.has_process() {
             let provider_mode = provider_startup_permission_mode(Some(mode));
             let update = self.control.request(
                 id,
@@ -282,10 +274,10 @@ impl ClaudeCli {
         let Some(session) = self.session(id) else {
             return;
         };
-        session.options.borrow_mut().thinking_mode = mode;
-        if session.process.borrow().is_some()
-            && session.active_turn.borrow().is_none()
-            && mode != session.current_thinking_mode.get()
+        session.update_options(|options| options.thinking_mode = mode);
+        if session.has_process()
+            && !session.has_active_turn()
+            && mode != session.current_thinking_mode()
         {
             self.retire_process_in_background(&session);
         }
@@ -295,10 +287,10 @@ impl ClaudeCli {
         let Some(session) = self.session(id) else {
             return;
         };
-        session.options.borrow_mut().claude_thinking_mode = Some(mode);
-        if session.process.borrow().is_some()
-            && session.active_turn.borrow().is_none()
-            && mode != session.current_claude_thinking_mode.get()
+        session.update_options(|options| options.claude_thinking_mode = Some(mode));
+        if session.has_process()
+            && !session.has_active_turn()
+            && mode != session.current_claude_thinking_mode()
         {
             self.retire_process_in_background(&session);
         }

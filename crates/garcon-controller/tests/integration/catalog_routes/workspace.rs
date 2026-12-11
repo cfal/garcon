@@ -6,10 +6,10 @@ use super::*;
 
 #[path = "workspace/executor_preferences.rs"]
 mod executor_preferences;
-#[path = "workspace/route_titles.rs"]
-mod route_titles;
-#[path = "workspace/snapshot_titles.rs"]
-mod snapshot_titles;
+#[path = "workspace/rename_and_settings.rs"]
+mod rename_and_settings;
+#[path = "workspace/settings_snapshot.rs"]
+mod settings_snapshot;
 
 const SETTINGS: &str = "/api/v1/app/settings";
 

@@ -6,7 +6,7 @@ use garcon_base::{
 };
 use garcon_contract::{
     chat_boards::{
-        CHAT_BOARD_ERROR_CODES as CODE, ChatBoardCatalog, ChatBoardInvalidationReason,
+        CHAT_BOARD_ERROR_CODES as CODE, ChatBoardCatalog, ChatBoardId, ChatBoardInvalidationReason,
         CreateChatBoardRequest, DeleteChatBoardRequest, ReorderChatBoardsRequest,
         UpdateChatBoardRequest, is_chat_board_id, normalize_chat_board,
     },
@@ -68,7 +68,7 @@ impl ChatBoardService {
     pub async fn create(
         self: &Rc<Self>,
         request: CreateChatBoardRequest,
-    ) -> Result<ChatBoardMutationCommit<String>> {
+    ) -> Result<ChatBoardMutationCommit<ChatBoardId>> {
         let new_id = self.new_id.clone();
         self.mutate(
             ChatBoardInvalidationReason::Created,
@@ -102,7 +102,7 @@ impl ChatBoardService {
         self: &Rc<Self>,
         request: DeleteChatBoardRequest,
     ) -> Result<ChatBoardCatalog> {
-        if !is_chat_board_id(&Value::String(request.board_id.clone())) {
+        if !is_chat_board_id(&Value::String(request.board_id.as_str().into())) {
             return Err(validation_error("Chat board is invalid").into());
         }
         let commit = self
@@ -125,7 +125,7 @@ impl ChatBoardService {
         let ids = request.ordered_board_ids;
         if ids
             .iter()
-            .any(|id| !is_chat_board_id(&Value::String(id.clone())))
+            .any(|id| !is_chat_board_id(&Value::String(id.as_str().into())))
             || ids.iter().collect::<HashSet<_>>().len() != ids.len()
         {
             return Err(validation_error("Chat board is invalid").into());

@@ -12,7 +12,7 @@ import { startRecordingProxy } from '../../../../integration-tests/support/recor
 const [controller, cli, mode] = Bun.argv.slice(2);
 assert(controller && cli, 'expected controller and CLI executable paths');
 assert(mode === undefined || mode === '--context-only' || mode === '--configured-origin', 'unknown smoke mode');
-const root = await mkdtemp(join(await realpath(tmpdir()), 'gcc-'));
+const root = await mkdtemp(join(await realpath(process.platform === 'win32' ? tmpdir() : '/tmp'), 'gcc-'));
 const config = join(root, 'config');
 const endpoint = join(config, '.ipc', 'cli.sock');
 const basePath = '/mounted';

@@ -77,8 +77,8 @@ async fn tlv5_l07_10_test_07_claude_retirement_releases_routes_and_deadlines_wit
             assert_ne!(occurrence, peer_id);
 
             let session = runtime.session(SESSION).unwrap();
-            let turn = session.active_turn.borrow().clone().unwrap();
-            let process = Rc::downgrade(&session.process.borrow().as_ref().unwrap().identity);
+            let turn = session.active_turn().unwrap();
+            let process = Rc::downgrade(&session.process().unwrap().identity);
             let control = runtime.control.request(
                 SESSION,
                 json!({"subtype":"synthetic_pending"}).into(),

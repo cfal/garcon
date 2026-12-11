@@ -1,19 +1,43 @@
 use std::collections::HashSet;
 
 use garcon_js::{Number, trim};
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::{Map, Value};
 
 use crate::ws_value_parsing::non_negative_int;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCommandImage {
+    #[serde(deserialize_with = "non_empty_attachment_data")]
     pub data: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_string"
+    )]
     pub name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_string"
+    )]
     pub mime_type: Option<String>,
+}
+
+fn non_empty_attachment_data<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    let data = String::deserialize(deserializer)?;
+    if data.is_empty() {
+        Err(D::Error::custom("expected non-empty attachment data"))
+    } else {
+        Ok(data)
+    }
+}
+
+fn present_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
 }
 
 fn str_or_null(value: Option<&Value>) -> Option<String> {
@@ -257,6 +281,37 @@ mod tests {
             "type":"chat-subscribe","clientRequestId":"request-2","chatId":"chat-1",
             "transcriptViewId":"view-1","afterOrdinal":220,"throughOrdinal":500
         })
+    }
+
+    #[test]
+    fn agent_command_images_read_present_strings_and_round_trip() {
+        let image: AgentCommandImage =
+            serde_json::from_value(json!({"data":" ","name":"screen.png"})).unwrap();
+        assert_eq!(
+            image,
+            AgentCommandImage {
+                data: " ".into(),
+                name: Some("screen.png".into()),
+                mime_type: None,
+            }
+        );
+        assert_eq!(
+            serde_json::from_value::<AgentCommandImage>(serde_json::to_value(&image).unwrap())
+                .unwrap(),
+            image
+        );
+        for value in [
+            json!({}),
+            json!({"data":""}),
+            json!({"data":1}),
+            json!({"data":"x","name":null}),
+            json!({"data":"x","mimeType":7}),
+        ] {
+            assert!(
+                serde_json::from_value::<AgentCommandImage>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
     }
 
     #[test]

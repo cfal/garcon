@@ -3,9 +3,7 @@ use crate::{
     fake_antigravity_agent::{self, CancelReply, Deferred, permission_options},
     support,
 };
-use garcon_agents_common::acp::runtime_types::{
-    AcpProjectPathUpdateRequest, AcpSessionSettingsPatch,
-};
+use garcon_agents_acp::runtime_types::{AcpProjectPathUpdateRequest, AcpSessionSettingsPatch};
 use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, RuntimePermissionResponse,
 };

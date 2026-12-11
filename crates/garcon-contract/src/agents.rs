@@ -1,3 +1,5 @@
+use std::borrow::Borrow;
+
 use garcon_js::Number;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -16,7 +18,33 @@ pub const DIRECT_OPENAI_RESPONSES_COMPATIBLE_AGENT_LABEL: &str = "Direct (Respon
 pub const DIRECT_ANTHROPIC_COMPATIBLE_AGENT_LABEL: &str = "Direct (Anthropic)";
 pub const DEFAULT_AGENT_ID: &str = "claude";
 
-pub type AgentId = String;
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AgentId(String);
+
+impl AgentId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn parse(value: &Value) -> Option<Self> {
+        value.as_str().filter(|_| is_agent_id(value)).map(Self::new)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl Borrow<str> for AgentId {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,6 +152,7 @@ fn is_execution_policy(value: Option<&Value>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use indexmap::IndexMap;
     use serde_json::json;
 
     fn metadata() -> serde_json::Value {
@@ -145,6 +174,10 @@ mod tests {
             "opencode",
         ] {
             assert!(is_agent_id(&json!(valid)), "{valid}");
+            assert_eq!(
+                AgentId::parse(&json!(valid)).as_ref().map(AgentId::as_str),
+                Some(valid)
+            );
         }
         assert!(is_agent_id(&json!(format!("a{}", "b".repeat(63)))));
         assert!(!is_agent_id(&json!(format!("a{}", "b".repeat(64)))));
@@ -170,11 +203,30 @@ mod tests {
             json!({}),
         ] {
             assert!(!is_agent_id(&invalid), "{invalid}");
+            assert_eq!(AgentId::parse(&invalid), None, "{invalid}");
         }
         assert_eq!(DEFAULT_AGENT_ID, "claude");
         assert_eq!(
             DIRECT_ANTHROPIC_COMPATIBLE_AGENT_LABEL,
             "Direct (Anthropic)"
+        );
+    }
+
+    #[test]
+    fn agent_ids_keep_their_bare_string_form() {
+        let keyed = json!({"codex": 1, "Not A Safe Id": 2});
+        let read: IndexMap<AgentId, u8> = serde_json::from_value(keyed.clone()).unwrap();
+        assert_eq!(read.get("codex"), Some(&1));
+        assert_eq!(serde_json::to_value(&read).unwrap(), keyed);
+        let listed = json!(["claude", "direct-openai-compatible"]);
+        let read: Vec<AgentId> = serde_json::from_value(listed.clone()).unwrap();
+        assert_eq!(
+            read[1].as_str(),
+            DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID
+        );
+        assert_eq!(
+            serde_json::to_vec(&read).unwrap(),
+            serde_json::to_vec(&listed).unwrap()
         );
     }
 

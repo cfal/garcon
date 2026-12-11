@@ -8,7 +8,7 @@ use std::{
 use garcon_base::{
     event_loop_stalls::STALL_REPORT_THRESHOLD_MS,
     log::{Logger, ScopedLogger, create_logger},
-    private_file::OwnerOnly,
+    private_file::{self, OwnerOnly},
 };
 use garcon_js::path::native;
 use indexmap::IndexMap;
@@ -182,6 +182,9 @@ fn open_connection_timed(
     let (directory, database_path, existed) = timings.measure("directoryAndMetadata", || {
         let directory = ensure_ledger_chat_directory(root_directory, chat_id)?;
         let database_path = native::join(&[&directory, "ledger.sqlite"]);
+        for suffix in ["", "-wal", "-shm"] {
+            private_file::repair_read_only(format!("{database_path}{suffix}"))?;
+        }
         let existed = stat_size_if_exists(&database_path)?.unwrap_or(0) > 0;
         Ok::<_, Box<dyn std::error::Error>>((directory, database_path, existed))
     })?;

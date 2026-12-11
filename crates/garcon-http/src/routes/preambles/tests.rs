@@ -113,16 +113,16 @@ async fn rejects_malformed_and_extra_request_fields_before_calling_the_service()
             "extra": true,
         })).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(body["errorCode"], "PREAMBLE_VALIDATION_FAILED");
-        assert_eq!(body["error"], "expectedRevision and preamble are required");
+        assert_eq!(body["errorCode"], PreambleErrorCode::VALIDATION_FAILED.as_str());
+        assert!(body["error"].as_str().unwrap().contains("unknown field"), "{body}");
 
         let (status, body) = request(&service, Method::PUT, REORDER, json!({
             "expectedRevision": 0,
             "orderedPreambleIds": [ID, 2],
         })).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(body["errorCode"], "PREAMBLE_VALIDATION_FAILED");
-        assert_eq!(body["error"], "expectedRevision and orderedPreambleIds are required");
+        assert_eq!(body["errorCode"], PreambleErrorCode::VALIDATION_FAILED.as_str());
+        assert!(body["error"].as_str().unwrap().contains("orderedPreambleIds[1]"), "{body}");
         assert_eq!(service.store.snapshot(), before);
         assert!(invalidations.borrow().is_empty());
         service.short_names.drain().await;
@@ -165,4 +165,76 @@ async fn uncertain_catalog_save_returns_the_refusal_and_fences_later_mutations()
         assert_eq!(reopened.snapshot(), snapshot);
         reopened.drain().await;
     }).await;
+}
+
+#[tokio::test]
+async fn refuses_requests_that_are_not_preamble_writes_with_the_preamble_code() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let invalidations = Rc::new(RefCell::new(Vec::new()));
+            let service = service(root.path(), invalidations.clone()).await;
+            let before = service.store.snapshot();
+            let preamble =
+                json!({"enabled": true, "title": "T", "content": "C", "scope": {"type": "global"}});
+            for (method, path, payload) in [
+                (Method::POST, PATH, json!({"preamble": preamble})),
+                (
+                    Method::POST,
+                    PATH,
+                    json!({"expectedRevision": -1, "preamble": preamble}),
+                ),
+                (
+                    Method::POST,
+                    PATH,
+                    json!({"expectedRevision": "0", "preamble": preamble}),
+                ),
+                (Method::POST, PATH, json!({"expectedRevision": 0})),
+                (
+                    Method::POST,
+                    PATH,
+                    json!({"expectedRevision": 0, "preamble": null}),
+                ),
+                (Method::POST, PATH, json!([0, preamble])),
+                (
+                    Method::PUT,
+                    PATH,
+                    json!({"expectedRevision": 0, "id": "preamble", "preamble": preamble}),
+                ),
+                (
+                    Method::PUT,
+                    PATH,
+                    json!({"expectedRevision": 0, "id": ID, "preamble": false}),
+                ),
+                (
+                    Method::DELETE,
+                    PATH,
+                    json!({"expectedRevision": 0, "id": ID, "preamble": preamble}),
+                ),
+                (
+                    Method::DELETE,
+                    PATH,
+                    json!({"expectedRevision": 0.5, "id": ID}),
+                ),
+                (
+                    Method::PUT,
+                    REORDER,
+                    json!({"expectedRevision": 0, "orderedPreambleIds": ID}),
+                ),
+            ] {
+                let (status, body) = request(&service, method, path, payload.clone()).await;
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{payload}");
+                assert_eq!(
+                    body["errorCode"],
+                    PreambleErrorCode::VALIDATION_FAILED.as_str(),
+                    "{payload}"
+                );
+                assert_eq!(body["retryable"], false, "{payload}");
+            }
+            assert_eq!(service.store.snapshot(), before);
+            assert!(invalidations.borrow().is_empty());
+            service.short_names.drain().await;
+            service.store.drain().await;
+        })
+        .await;
 }

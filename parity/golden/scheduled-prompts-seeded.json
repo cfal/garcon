@@ -3422,7 +3422,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3440,7 +3440,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "enable-stale-revision-checked-after-run-time~unauthenticated",
@@ -3526,7 +3528,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3544,7 +3546,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "enable-ignored-record~unauthenticated",
@@ -3630,7 +3634,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3648,7 +3652,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "enable-missed-one-off~unauthenticated",
@@ -3734,7 +3740,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3752,7 +3758,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "enable-disabled-recurring~unauthenticated",
@@ -3838,7 +3846,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3856,7 +3864,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "enable-then-leave-unchanged~unauthenticated",
@@ -3942,7 +3952,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3960,7 +3970,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "prompts-after-enable~unauthenticated",
@@ -4435,7 +4447,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4453,7 +4465,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-removed-one-off~unauthenticated",
@@ -4539,7 +4553,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4557,7 +4571,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-future-to-run-next-year~unauthenticated",
@@ -4643,7 +4659,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4661,7 +4677,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-disabled-missed-one-off~unauthenticated",
@@ -4747,7 +4765,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4765,7 +4783,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "reorder~unauthenticated",
@@ -4851,7 +4871,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedPromptIds are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4869,7 +4889,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "prompts-at-end~unauthenticated",

@@ -64,10 +64,34 @@ export type SurfaceDescriptor =
 	| PortableSingletonDescriptor
 	| { id: string; type: 'terminal'; terminalId: string }
 	| { id: string; type: 'file'; fileSessionId: string }
+	| WorkflowEditorSurfaceDescriptor
+	| WorkflowRunSurfaceDescriptor
 	| { id: typeof TERMINAL_LAUNCHER_ID; type: 'terminal-launcher' };
 
+export interface WorkflowEditorSurfaceDescriptor {
+	readonly id: `workflow-editor:${string}`;
+	readonly type: 'workflow-editor';
+	readonly draftId: string;
+}
+
+export interface WorkflowRunSurfaceDescriptor {
+	readonly id: `workflow-run:${string}`;
+	readonly type: 'workflow-run';
+	readonly runId: string;
+}
+
+export type WorkflowSurfaceDescriptor =
+	| WorkflowEditorSurfaceDescriptor
+	| WorkflowRunSurfaceDescriptor;
+
 export type ActiveSurfaceKind =
-	PortableSingletonKind | 'chat' | 'terminal' | 'file' | 'terminal-launcher';
+	| PortableSingletonKind
+	| 'chat'
+	| 'terminal'
+	| 'file'
+	| 'workflow-editor'
+	| 'workflow-run'
+	| 'terminal-launcher';
 
 export interface WorkspaceWindowTabState {
 	readonly order: readonly string[];
@@ -250,6 +274,24 @@ export function terminalSurfaceId(terminalId: string): string {
 
 export function fileSurfaceId(fileSessionId: string): string {
 	return `file:${fileSessionId}`;
+}
+
+export function workflowEditorSurface(draftId: string): WorkflowEditorSurfaceDescriptor {
+	return { id: `workflow-editor:${draftId}`, type: 'workflow-editor', draftId };
+}
+
+export function workflowRunSurface(runId: string): WorkflowRunSurfaceDescriptor {
+	return { id: `workflow-run:${runId}`, type: 'workflow-run', runId };
+}
+
+export function isWorkflowSurface(
+	surface: SurfaceDescriptor | null | undefined,
+): surface is WorkflowSurfaceDescriptor {
+	return surface?.type === 'workflow-editor' || surface?.type === 'workflow-run';
+}
+
+export function isMobileOnlyCapable(surface: SurfaceDescriptor): boolean {
+	return surface.type === 'file' || isPortableSingleton(surface) || isWorkflowSurface(surface);
 }
 
 export function isPortableSingleton(

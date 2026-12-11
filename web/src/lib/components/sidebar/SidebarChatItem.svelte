@@ -415,7 +415,6 @@
 				!isAtCursor &&
 					'sidebar-item-menu-anchor right-1 hidden md:block opacity-100 transition-opacity [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-100',
 				!isAtCursor && hasAdditionalLines && 'top-1',
-				// Centered so equal space sits above and below the hover trigger.
 				!isAtCursor && !hasAdditionalLines && 'top-1/2 -translate-y-1/2',
 			)}
 			style={isAtCursor ? `left:${rightClickPos!.x}px;top:${rightClickPos!.y}px` : ''}

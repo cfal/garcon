@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use garcon_base::portable_path::parent_executor_path;
 use garcon_contract::{
+    executor_path::parent_executor_path,
     executors::effective_executor_id,
     preamble_prefix::render_preamble_prefix,
     preambles::{

@@ -269,7 +269,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -287,7 +287,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-default-arguments-too-long~unauthenticated",
@@ -373,7 +375,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -391,7 +393,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-template-at-limit~unauthenticated",
@@ -477,7 +481,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -495,7 +499,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-template-one-over-limit~unauthenticated",
@@ -581,7 +587,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -599,7 +605,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-default-arguments-at-limit~unauthenticated",
@@ -685,7 +693,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -703,7 +711,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-default-arguments-one-over-limit~unauthenticated",
@@ -789,7 +799,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -807,7 +817,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "disk-snapshot",

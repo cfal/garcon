@@ -82,15 +82,6 @@ pub enum ForkJsonlOutcome {
 #[error("Source transcript prefix changed while reading: {0}")]
 pub struct JsonlSourcePrefixChangedError(pub String);
 
-impl garcon_base::errors::DiagnosticError for JsonlSourcePrefixChangedError {
-    fn diagnostic_metadata(&self) -> garcon_base::errors::ErrorMetadata<'_> {
-        garcon_base::errors::ErrorMetadata {
-            code: None,
-            name: "JsonlSourcePrefixChangedError",
-        }
-    }
-}
-
 const READ_CHUNK_BYTES: usize = 64 * 1024;
 const WRITE_BATCH_BYTES: usize = 1024 * 1024;
 

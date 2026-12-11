@@ -1,7 +1,7 @@
 use garcon_agent_antigravity::antigravity_acp_event_converter::{
     AntigravityAcpEventConverter, split_executor_error,
 };
-use garcon_agents_common::acp::event_converter::{
+use garcon_agents_acp::event_converter::{
     AcpEventConverter, AcpRuntimeBoundary, AcpSessionUpdateContext, as_object,
 };
 use garcon_cases::{CaseError, replay, text, unknown};

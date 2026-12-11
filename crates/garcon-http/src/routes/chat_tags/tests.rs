@@ -238,13 +238,18 @@ async fn forwards_the_explicit_none_target_and_rejects_mixed_target_intent() {
         json!({"kind":"none","columnId":TARGET}),
         json!({"kind":"unknown"}),
         json!({"kind":"none","selectedTargetTags":[]}),
+        json!({"kind":{"none":null}}),
+        json!({"kind":{"column":null},"columnId":TARGET,"selectedTargetTags":["review"]}),
     ] {
-        assert_eq!(
-            call(&route, Method::POST, TRANSITION, transition_input(target))
-                .await
-                .0,
-            400
-        );
+        let (status, body) = call(
+            &route,
+            Method::POST,
+            TRANSITION,
+            transition_input(target.clone()),
+        )
+        .await;
+        assert_eq!(status, 400, "{target}");
+        assert_eq!(body["errorCode"], "CHAT_TAG_VALIDATION_FAILED", "{target}");
     }
     assert_eq!(*calls.borrow(), [valid]);
 }

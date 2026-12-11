@@ -6,7 +6,7 @@ use garcon_cli::client::{
     discovery::{RuntimeDiscoveryOptions, discover_runtime},
 };
 use garcon_contract::{
-    chat_command_contracts::{parse_agent_run_command_request, parse_agent_stop_command_request},
+    chat_command_contracts::{AgentStopCommandRequest, parse_agent_run_command_request},
     chat_export_contracts::TranscriptExportFormat,
     chat_fork_command_parsing::parse_fork_chat_command_request,
     cli_runtime_paths::RuntimeSelection,
@@ -108,7 +108,7 @@ async fn shipped_operation(client: &GarconClient, operation: &str, input: &str) 
             )
         }
         "stop" => {
-            let request = parse_agent_stop_command_request(&from_str(input)?)?;
+            let request: AgentStopCommandRequest = from_str(input)?;
             response(client.stop_chat(&request, None).await?)
         }
         "fork" => {

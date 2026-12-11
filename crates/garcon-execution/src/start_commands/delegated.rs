@@ -163,7 +163,9 @@ impl StartCommands {
                 start: Box::new(|| {}),
             });
         }
-        let normalized = self.normalize_start(request, deadline, snapshot).await?;
+        let normalized = self
+            .normalize_start(request, deadline, snapshot, None)
+            .await?;
         check_signal(Some(signal))?;
         let (start, ready) = oneshot::channel();
         let record = self

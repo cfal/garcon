@@ -85,6 +85,7 @@ fn expected_roster() -> Vec<Reported> {
             literal_execution: Some(AgentLiteralExecution {
                 selection_label: "Mode".into(),
                 input_format_by_model: json!({ "notes-markdown": "markdown" }).into(),
+                command_models: ["sh", "bash", "zsh", "fish"].map(String::from).into(),
             }),
             readiness: true,
             generation: None,

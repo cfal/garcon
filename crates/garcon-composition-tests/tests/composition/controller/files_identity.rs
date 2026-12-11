@@ -13,10 +13,10 @@ use tokio::{
 
 use super::*;
 
-#[path = "file_route_titles.rs"]
-mod file_route_titles;
-#[path = "file_service_titles.rs"]
-mod file_service_titles;
+#[path = "file_routes.rs"]
+mod file_routes;
+#[path = "file_service.rs"]
+mod file_service;
 
 const CHAT: &str = "1000000000000001";
 const OUTSIDE_CHAT: &str = "1000000000000002";

@@ -4,7 +4,7 @@ use garcon_base::{domain_error::DomainError, http_error::json_error};
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
-    chat_command_contracts::parse_project_path_patch_request,
+    chat_command_contracts::ProjectPathPatchRequest,
     chat_modes::{
         DEFAULT_PERMISSION_MODE, DEFAULT_THINKING_MODE, PermissionMode, ThinkingMode,
         normalize_permission_mode, normalize_thinking_mode,
@@ -28,10 +28,10 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteResult},
-    json_route::{json_response, read_json_body},
+    json_route::{json_response, read_json_body, read_json_request},
 };
 
-use super::{command_error, validation};
+use super::command_error;
 
 #[derive(Clone, Copy)]
 enum Patch {
@@ -75,9 +75,9 @@ pub fn create_chat_settings_routes(
         let agents = agents.clone();
         let executors = executors.clone();
         async move {
-            let body = read_json_body(request).await?;
+            let input: ProjectPathPatchRequest =
+                read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
             let result = async {
-                let input = parse_project_path_patch_request(&body).map_err(validation)?;
                 context.assert_current()?;
                 context
                     .workspace_write(async move {

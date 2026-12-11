@@ -24,7 +24,7 @@ use garcon_chats::{
 };
 use garcon_contract::{
     agent_settings::create_empty_agent_settings,
-    agents::{AgentCatalog, AgentCatalogEntry},
+    agents::{AgentCatalog, AgentCatalogEntry, AgentId},
     api_providers::ApiProviderCatalogEntry,
     chat_modes::{PermissionMode, ThinkingMode},
     garcon_command_results::parse_garcon_command_result,
@@ -145,8 +145,8 @@ impl AgentStartSelection for Probe {
                 .unwrap();
         }
         let entry = self.entry.borrow().clone().map(|mut entry| {
-            if entry.id != agent {
-                entry.id = agent.to_owned();
+            if entry.id.as_str() != agent {
+                entry.id = AgentId::new(agent);
                 entry.default_settings = create_empty_agent_settings(agent);
             }
             entry

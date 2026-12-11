@@ -1,6 +1,5 @@
-use std::{cell::RefCell, collections::HashSet, rc::Rc};
+use std::{collections::HashSet, rc::Rc};
 
-use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +27,21 @@ pub struct FinishSessionOptions {
     pub emit_finished_on_abort: bool,
 }
 
+#[must_use = "drop displaced operations only after releasing the borrow that holds the routes"]
+pub struct DisplacedOperations(
+    #[expect(
+        dead_code,
+        reason = "the operations are held only so they drop after the routes borrow is released"
+    )]
+    Vec<Rc<CodexOperation>>,
+);
+
+impl DisplacedOperations {
+    fn of(operations: impl IntoIterator<Item = Rc<CodexOperation>>) -> Self {
+        Self(operations.into_iter().collect())
+    }
+}
+
 pub struct CodexTurnRoutes {
     source_operation: Rc<CodexOperation>,
     next_operation: Option<Rc<CodexOperation>>,
@@ -49,15 +63,22 @@ impl CodexTurnRoutes {
         }
     }
 
-    pub fn reactivate(&mut self, operation: Rc<CodexOperation>) {
+    pub fn reactivate(&mut self, operation: Rc<CodexOperation>) -> DisplacedOperations {
         self.active_turn_id = None;
-        self.source_operation = operation.clone();
-        self.next_operation = Some(operation);
-        self.last_operation = None;
+        let source = std::mem::replace(&mut self.source_operation, operation.clone());
+        DisplacedOperations::of(
+            [
+                Some(source),
+                self.next_operation.replace(operation),
+                self.last_operation.take(),
+            ]
+            .into_iter()
+            .flatten(),
+        )
     }
 
-    pub fn expect_turn(&mut self, operation: Rc<CodexOperation>) {
-        self.next_operation = Some(operation);
+    pub fn expect_turn(&mut self, operation: Rc<CodexOperation>) -> DisplacedOperations {
+        DisplacedOperations::of(self.next_operation.replace(operation))
     }
 
     pub fn operation_for_start(&self) -> Rc<CodexOperation> {
@@ -78,8 +99,11 @@ impl CodexTurnRoutes {
             .clone()
     }
 
-    pub(super) fn mark_active_completion(&mut self, operation: Rc<CodexOperation>) {
-        self.last_operation = Some(operation);
+    pub(super) fn mark_active_completion(
+        &mut self,
+        operation: Rc<CodexOperation>,
+    ) -> DisplacedOperations {
+        DisplacedOperations::of(self.last_operation.replace(operation))
     }
 
     pub fn operation_for_turn(&self, turn_id: &str) -> Option<&Rc<CodexOperation>> {
@@ -90,32 +114,23 @@ impl CodexTurnRoutes {
         self.active_turn_id.as_deref()
     }
 
-    pub fn adopt_turn(
-        routes: &RefCell<Self>,
+    pub fn route_turn(
+        &mut self,
         turn_id: &str,
         operation: Rc<CodexOperation>,
-    ) -> bool {
-        if !routes.borrow_mut().route_turn(turn_id, operation.clone()) {
-            return false;
-        }
-        (operation.publish)(AgentRuntimeEvent::Steerable);
-        true
-    }
-
-    fn route_turn(&mut self, turn_id: &str, operation: Rc<CodexOperation>) -> bool {
+    ) -> Option<DisplacedOperations> {
         if self.operations.contains_key(turn_id) {
-            return false;
+            return None;
         }
         self.operations.insert(turn_id.into(), operation.clone());
         self.active_turn_id = Some(turn_id.into());
-        if self
+        let expected = self
             .next_operation
             .as_ref()
-            .is_some_and(|next| Rc::ptr_eq(next, &operation))
-        {
-            self.next_operation = None;
-        }
-        true
+            .is_some_and(|next| Rc::ptr_eq(next, &operation));
+        Some(DisplacedOperations::of(
+            expected.then(|| self.next_operation.take()).flatten(),
+        ))
     }
 
     pub fn mark_terminal(&mut self, turn_id: &str) -> bool {
@@ -126,11 +141,14 @@ impl CodexTurnRoutes {
         self.active_turn_id = None;
     }
 
-    pub fn retire(&mut self) {
-        self.operations.clear();
+    pub fn retire(&mut self) -> DisplacedOperations {
         self.terminal_turn_ids.clear();
-        self.next_operation = None;
         self.active_turn_id = None;
+        DisplacedOperations::of(
+            std::mem::take(&mut self.operations)
+                .into_values()
+                .chain(self.next_operation.take()),
+        )
     }
 }
 
@@ -147,28 +165,15 @@ mod tests {
     fn retained_writer_keeps_each_native_turn_bound_to_its_original_run() {
         let first = operation("first");
         let second = operation("second");
-        let routes = RefCell::new(CodexTurnRoutes::new(first.clone()));
-        assert!(CodexTurnRoutes::adopt_turn(
-            &routes,
-            "turn-1",
-            first.clone()
-        ));
-        assert!(routes.borrow_mut().mark_terminal("turn-1"));
-        assert!(!routes.borrow_mut().mark_terminal("turn-1"));
-        routes.borrow_mut().finish_active_turn();
-        routes.borrow_mut().reactivate(second.clone());
-        assert!(!CodexTurnRoutes::adopt_turn(
-            &routes,
-            "turn-1",
-            second.clone()
-        ));
-        assert_eq!(routes.borrow().active_turn_id(), None);
-        assert!(CodexTurnRoutes::adopt_turn(
-            &routes,
-            "turn-2",
-            second.clone()
-        ));
-        let mut routes = routes.into_inner();
+        let mut routes = CodexTurnRoutes::new(first.clone());
+        assert!(routes.route_turn("turn-1", first.clone()).is_some());
+        assert!(routes.mark_terminal("turn-1"));
+        assert!(!routes.mark_terminal("turn-1"));
+        routes.finish_active_turn();
+        drop(routes.reactivate(second.clone()));
+        assert!(routes.route_turn("turn-1", second.clone()).is_none());
+        assert_eq!(routes.active_turn_id(), None);
+        assert!(routes.route_turn("turn-2", second.clone()).is_some());
         assert_eq!(routes.active_turn_id(), Some("turn-2"));
         assert!(Rc::ptr_eq(
             routes.operation_for_turn("turn-1").unwrap(),
@@ -178,49 +183,8 @@ mod tests {
             routes.operation_for_turn("turn-2").unwrap(),
             &second
         ));
-        routes.retire();
+        drop(routes.retire());
         assert!(routes.operation_for_turn("turn-1").is_none());
         assert!(routes.operation_for_turn("turn-2").is_none());
-    }
-
-    #[test]
-    fn publishes_steerable_once_per_turn_regardless_of_which_start_path_wins() {
-        let routes = Rc::new(RefCell::new(CodexTurnRoutes::new(operation("unused"))));
-        let steerable_turns = Rc::new(RefCell::new(Vec::new()));
-        let publisher = {
-            let routes = Rc::downgrade(&routes);
-            let steerable_turns = steerable_turns.clone();
-            Rc::new(move |event| {
-                assert!(matches!(event, AgentRuntimeEvent::Steerable));
-                let routes = routes.upgrade().unwrap();
-                let routes = routes
-                    .try_borrow_mut()
-                    .expect("routes released before publication");
-                let turn_id = routes.active_turn_id().unwrap();
-                assert_eq!(routes.operation_for_turn(turn_id).unwrap().run_id, "run");
-                steerable_turns.borrow_mut().push(turn_id.to_owned());
-            })
-        };
-        let operation = codex_operation("chat", "run", publisher);
-        routes.borrow_mut().reactivate(operation.clone());
-        assert!(steerable_turns.borrow().is_empty());
-
-        for (turn_id, expected) in [("managed", 1), ("notification", 2), ("retry", 3)] {
-            routes.borrow_mut().finish_active_turn();
-            routes.borrow_mut().expect_turn(operation.clone());
-            let owner = routes.borrow().operation_for_start();
-            assert!(CodexTurnRoutes::adopt_turn(&routes, turn_id, owner));
-            assert_eq!(steerable_turns.borrow().len(), expected);
-            assert!(!CodexTurnRoutes::adopt_turn(
-                &routes,
-                turn_id,
-                operation.clone()
-            ));
-            assert_eq!(steerable_turns.borrow().len(), expected);
-        }
-        assert_eq!(
-            *steerable_turns.borrow(),
-            ["managed", "notification", "retry"]
-        );
     }
 }

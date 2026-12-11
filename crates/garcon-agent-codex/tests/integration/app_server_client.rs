@@ -344,13 +344,9 @@ async fn native_turn_events_publish_rows_before_completion_and_keep_their_captur
                 },
             ));
             registry.borrow_mut().activate(source.clone());
-            garcon_agent_codex::app_server::runtime_session_state::CodexTurnRoutes::adopt_turn(
-                &source.routes,
-                "old-turn",
-                old,
-            );
+            source.adopt_turn("old-turn", old);
             let next = operation("next-run");
-            source.routes.borrow_mut().reactivate(next);
+            drop(source.routes_mut(|routes| routes.reactivate(next)));
             let send = |turn_id, start| {
                 let client = client.clone();
                 async move {

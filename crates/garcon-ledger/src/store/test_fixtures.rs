@@ -164,6 +164,14 @@ impl TranscriptLedgerStore {
         self.close_managed_chat(&key).await
     }
 
+    pub fn replace_view_with_cleanup_for_test(
+        self: &Rc<Self>,
+        staged: &mut ManagedStagedView,
+        pin: &LedgerPin,
+    ) -> LedgerResult<(TranscriptView, tokio::task::JoinHandle<()>)> {
+        self.replace_and_schedule_obsolete_view_cleanup(staged, pin)
+    }
+
     pub async fn delete_chat_for_test(self: &Rc<Self>, chat_id: &str) -> LedgerResult<()> {
         let key = self.capture_chat_key(chat_id)?;
         self.delete_chat(&key).await

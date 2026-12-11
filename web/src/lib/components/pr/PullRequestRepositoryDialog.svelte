@@ -172,7 +172,6 @@
 		class="flex max-h-[90dvh] flex-col sm:max-w-2xl"
 		data-pr-repository-dialog
 		onOpenAutoFocus={(event) => {
-			// Focusing the folder field would open its browser before the executor's settings load.
 			event.preventDefault();
 			content?.focus();
 		}}

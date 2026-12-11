@@ -1177,7 +1177,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1195,7 +1195,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "scheduled-prompts-schedule-in-without-client-revision",
@@ -1665,7 +1667,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1683,7 +1685,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "snippets-update-exhausted~unauthenticated",
@@ -1769,7 +1773,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1787,7 +1791,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "snippets-delete-exhausted~unauthenticated",
@@ -1873,7 +1879,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1891,7 +1897,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "snippets-delete-stale-revision~unauthenticated",
@@ -1977,7 +1985,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1995,7 +2003,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "snippets-after-writes~unauthenticated",
@@ -2491,7 +2501,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2509,7 +2519,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "preambles-update-exhausted~unauthenticated",
@@ -2595,7 +2607,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2613,7 +2625,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "preambles-delete-exhausted~unauthenticated",
@@ -2699,7 +2713,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2717,7 +2731,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "preambles-reorder-exhausted~unauthenticated",
@@ -2803,7 +2819,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedPreambleIds are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2821,7 +2837,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "preambles-delete-stale-revision~unauthenticated",
@@ -2907,7 +2925,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2925,7 +2943,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "preambles-after-writes~unauthenticated",
@@ -5583,7 +5603,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedPromptIds are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5601,7 +5621,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "scheduled-prompts-after-reorder~unauthenticated",
@@ -5986,7 +6008,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6004,7 +6026,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "scheduled-prompts-update-with-stale-revision~unauthenticated",
@@ -6090,7 +6114,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and scheduledPrompt are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6108,7 +6132,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "scheduled-prompts-enable-with-stale-revision~unauthenticated",
@@ -6194,7 +6220,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and enabled are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6212,7 +6238,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "scheduled-prompts-delete-with-stale-revision~unauthenticated",
@@ -6298,7 +6326,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6316,7 +6344,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "scheduled-prompts-reorder-with-stale-revision~unauthenticated",
@@ -6402,7 +6432,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedPromptIds are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6420,7 +6450,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "scheduled-prompts-delete-rejects-unsafe-revision~unauthenticated",
@@ -6506,7 +6538,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6524,7 +6556,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "scheduled-prompts-schedule-in-without-client-revision~unauthenticated",

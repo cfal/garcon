@@ -1,4 +1,4 @@
-use std::{path::Path, rc::Rc, sync::LazyLock, time::Duration};
+use std::{cmp::Ordering, path::Path, rc::Rc, sync::LazyLock, time::Duration};
 
 use garcon_contract::agent_cli_update::AgentCliInstallMethod as Method;
 use regex::Regex;
@@ -130,7 +130,7 @@ pub async fn resolve_cli_installation(
         let mut args = vec!["add".into(), "-g".into()];
         if let Some(pnpm) = find_executable_async("pnpm", context.env).await
             && let Some(version) = probe_cli_version(&pnpm, context.env, TOOL_PROBE_TIMEOUT).await
-            && compare_cli_versions(&version, "10.4.0").is_some_and(|order| order >= 0.0)
+            && compare_cli_versions(&version, "10.4.0").is_some_and(Ordering::is_ge)
         {
             args.push(format!("--allow-build={package}"));
         }

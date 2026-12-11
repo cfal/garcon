@@ -1,3 +1,4 @@
+use serde::{Deserialize, Deserializer, de::Error as _};
 use serde_json::{Map, Value};
 
 use crate::async_user_questions::{
@@ -49,12 +50,24 @@ pub fn parse_command_question_reply(
     Ok(Some(reply))
 }
 
+const QUESTION_REPLY_REQUIRES_DIRECT_ADMISSION: &str =
+    "Question replies require direct run or steer admission";
+
+#[derive(Default)]
+pub(crate) struct NoQuestionReply;
+
+impl<'de> Deserialize<'de> for NoQuestionReply {
+    fn deserialize<D: Deserializer<'de>>(_: D) -> Result<Self, D::Error> {
+        Err(D::Error::custom(QUESTION_REPLY_REQUIRES_DIRECT_ADMISSION))
+    }
+}
+
 pub fn reject_question_reply(
     body: &Map<String, Value>,
 ) -> Result<(), CommandRequestValidationError> {
     if body.contains_key("questionReply") {
         Err(CommandRequestValidationError::new(
-            "Question replies require direct run or steer admission",
+            QUESTION_REPLY_REQUIRES_DIRECT_ADMISSION,
         ))
     } else {
         Ok(())

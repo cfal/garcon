@@ -229,7 +229,7 @@ impl RuntimePermissionResponse for ClaudePermissionResponder {
         };
         let process = runtime
             .session(&session_id)
-            .and_then(|session| session.process.borrow().clone())
+            .and_then(|session| session.process())
             .ok_or_else(|| format!("Claude session {session_id} has no writable process"))?;
         process
             .transport
@@ -261,7 +261,7 @@ impl ClaudeCli {
             }));
             return;
         }
-        let turn = session.active_turn.borrow().clone();
+        let turn = session.active_turn();
         let Some(turn) = turn.filter(|turn| turn.protocol.borrow().input_started()) else {
             self.log_dropped_permission(session, "missing active operation");
             self.try_send_permission_response(session, request_id, json!({
@@ -286,7 +286,7 @@ impl ClaudeCli {
             })
             .unwrap_or(&empty);
         let tool_use_id = request["tool_use_id"].as_str();
-        if is_manual_bypass_mode(Some(session.current_permission_mode.get()))
+        if is_manual_bypass_mode(Some(session.current_permission_mode()))
             && !is_claude_ask_user_question_tool(Some(name))
         {
             let response = build_claude_permission_approval_response(
@@ -403,7 +403,7 @@ impl ClaudeCli {
         request_id: Option<&str>,
         response: Value,
     ) {
-        let process = session.process.borrow().clone();
+        let process = session.process();
         let session_id = session.id.clone();
         let frame = control_response(request_id, response);
         let logger = self.logger.clone();

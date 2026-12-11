@@ -16,7 +16,7 @@ impl ClaudeCli {
             return Ok(());
         }
         self.sessions.borrow_mut().shift_remove(id);
-        session.resume_owner.take();
+        session.release_resume_owner();
         self.retire_session(&session).await
     }
 
@@ -31,8 +31,8 @@ impl ClaudeCli {
                 let max_age = Duration::from_millis(DEFAULT_IDLE_SESSION_MAX_AGE_MS as u64);
                 let mut evicted = Vec::new();
                 runtime.sessions.borrow_mut().retain(|_, session| {
-                    if session.active_turn.borrow().is_none()
-                        && now.duration_since(session.last_activity_at.get()) >= max_age
+                    if !session.has_active_turn()
+                        && now.duration_since(session.last_activity_at()) >= max_age
                     {
                         evicted.push(session.clone());
                         false
@@ -100,7 +100,7 @@ impl ClaudeCli {
         &self,
         session: &Rc<ClaudeRunningSession>,
     ) -> ExecutorResult<Option<Rc<Retirement>>> {
-        if let Some(turn) = session.active_turn.take() {
+        if let Some(turn) = session.take_active_turn() {
             turn.clear_abort_timer();
             turn.finish();
         }
@@ -145,16 +145,16 @@ impl ClaudeCli {
         &self,
         session: &Rc<ClaudeRunningSession>,
     ) -> ExecutorResult<Option<Rc<crate::cli_process_transport::Retirement>>> {
-        if let Some(turn) = session.active_turn.borrow().as_ref() {
+        if let Some(turn) = session.active_turn() {
             turn.clear_abort_timer();
         }
         self.control
             .reject_session(&session.id, "Claude CLI process was retired", None);
-        let Some(process) = session.process.take() else {
-            return Ok(session.retirement.borrow().clone());
+        let Some(process) = session.take_process() else {
+            return Ok(session.retirement());
         };
         let exited = Rc::new(process.transport.exited());
-        let prior = session.retirement.borrow().clone();
+        let prior = session.retirement();
         let retirement = Rc::new(if let Some(prior) = prior {
             let retirement = async move {
                 let prior = prior.as_ref().clone().await;
@@ -167,7 +167,7 @@ impl ClaudeCli {
         } else {
             process.transport.retire()
         });
-        session.retirement.replace(Some(retirement.clone()));
+        session.set_retirement(retirement.clone());
         self.retirements
             .track(&session.id, &session.chat_id, exited.clone())?;
         let weak_session = Rc::downgrade(session);
@@ -175,13 +175,8 @@ impl ClaudeCli {
         tokio::task::spawn_local(async move {
             if exited.as_ref().clone().await.is_ok()
                 && let Some(session) = weak_session.upgrade()
-                && session
-                    .retirement
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|current| Rc::ptr_eq(current, &guard))
             {
-                session.retirement.take();
+                session.clear_retirement(&guard);
             }
         });
         Ok(Some(retirement))
@@ -191,10 +186,10 @@ impl ClaudeCli {
         let Some(session) = self.session(id) else {
             return Ok(false);
         };
-        let Some(turn) = session.active_turn.borrow().clone() else {
+        let Some(turn) = session.active_turn() else {
             return Ok(false);
         };
-        if session.process.borrow().is_none() {
+        if !session.has_process() {
             return Ok(false);
         }
 
@@ -261,7 +256,7 @@ impl ClaudeCli {
         if !session.is_current_turn(turn) {
             return;
         }
-        let process = session.process.borrow().clone();
+        let process = session.process();
         self.fail_session(session, reason.into());
         if let Some(process) = process {
             if !process.transport.killed() {
@@ -277,7 +272,7 @@ impl ClaudeCli {
         turn: &Rc<ClaudeActiveTurn>,
         stage: InterruptFallbackStage,
     ) {
-        let Some(process) = session.process.borrow().clone() else {
+        let Some(process) = session.process() else {
             return;
         };
         let duration = match stage {

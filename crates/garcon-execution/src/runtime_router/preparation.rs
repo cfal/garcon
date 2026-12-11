@@ -264,6 +264,7 @@ impl LaunchTranscript<'_> {
                         timestamp: row.at.clone(),
                         presentation: detail.message.presentation.clone(),
                         question_reply: None,
+                        workflow_input_json: None,
                     })
                 }),
             });
@@ -291,6 +292,7 @@ impl LaunchTranscript<'_> {
                 timestamp: row.at.clone(),
                 presentation: None,
                 question_reply: Some(reply),
+                workflow_input_json: None,
             }))
         });
         Ok(PreparedAgentPrompt::Dispatch {

@@ -5,7 +5,7 @@ use futures::future::LocalBoxFuture;
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_contract::chat_types::UserMessage;
 use garcon_contract::{
-    chat_command_contracts::{ProjectPathPatchResponse, parse_project_path_patch_request},
+    chat_command_contracts::{ProjectPathPatchRequest, ProjectPathPatchResponse},
     error_codes::ErrorCode,
     ws_requests::AgentCommandImage,
 };
@@ -267,6 +267,7 @@ impl<'a> ProjectSteering<'a> {
             transcripts: source.transcripts.clone(),
             tags: source.tags.clone(),
             new_id: source.new_id.clone(),
+            deletion_guard: source.deletion_guard.clone(),
         });
         Self {
             fixture,
@@ -332,7 +333,7 @@ impl<'a> ProjectSteering<'a> {
         let runtime = &self.fixture.controller.chats().execution.runtime;
         self.commands
             .update_project_path(
-                parse_project_path_patch_request(&self.input).unwrap(),
+                serde_json::from_value::<ProjectPathPatchRequest>(self.input.clone()).unwrap(),
                 runtime.registry.clone(),
                 runtime.manager.clone(),
             )

@@ -1,4 +1,6 @@
 mod compaction;
+#[cfg(test)]
+mod tests;
 
 use std::{
     error::Error,
@@ -24,7 +26,8 @@ use garcon_contract::{
 };
 use garcon_interface::{
     execution_v5::{
-        AgentExecutionContextV5, AgentExecutionHandle, AgentResumeRequestV5, AgentStartRequestV5,
+        AgentExecutionContextV5, AgentExecutionHandle, AgentExecutionSubmission,
+        AgentResumeRequestV5, AgentStartRequestV5, WorkflowInputJson,
     },
     integration::AgentIntegration,
     producer::AgentRunFailureDetail,
@@ -212,6 +215,7 @@ impl RegisteredTurnRunner {
             run,
             options.dispatch_deadline,
             options.on_context_preparation,
+            options.workflow_input,
         )
         .await
     }
@@ -223,6 +227,7 @@ impl RegisteredTurnRunner {
         options: RunAgentTurnOptions,
         deadline: Option<f64>,
         on_context: Option<crate::session_types::ContextPreparationListener>,
+        workflow_input: Option<WorkflowInputJson>,
     ) -> ExecutionOperationResult<()> {
         let chat = launch.chat;
         let mut state = DispatchingRun::default();
@@ -238,10 +243,14 @@ impl RegisteredTurnRunner {
             let entry = require_chat_for_launch(&self.options.chats, chat, options.model.as_deref())?;
             let integration = self.options.directory.require(&entry.agent_id, entry.executor_id.as_deref())?;
             let selection = resolve_execution_selection(&self.options.endpoints, &entry, &options)?;
+            if workflow_input.is_some() && !integration.literal_execution.as_ref().is_some_and(|literal| literal.runs_commands(&selection.model)) {
+                return Err(workflow_input_refused().into());
+            }
             validate_endpoint(&self.options.endpoints, &integration, &selection, options.execution_admission.as_deref(), deadline).await?;
             let prepared = self.transcript().prepare_prompt(chat, prompt, &options, deadline).await?;
             Self::assert_admission(&options)?;
             let PreparedAgentPrompt::Dispatch { prompt, outbound_prompt, attachments, excluded_ordinals, view_id, submission } = prepared else { return Ok(()); };
+            let submission = with_workflow_input(submission, workflow_input)?;
             launch.require_prepared_view(&view_id)?;
             let (lease, run_id) = self.begin(chat, &entry, &options, TurnCommandType::ChatStart, Some(&view_id))?;
             state.id = Some(run_id.clone());
@@ -515,7 +524,7 @@ impl RegisteredTurnRunner {
         integration: &AgentIntegration,
         lease: Rc<ProducerLease>,
         call: ExecutorCallOptions,
-        submission: Option<Box<garcon_interface::execution_v5::AgentExecutionSubmission>>,
+        submission: Option<Box<AgentExecutionSubmission>>,
     ) -> ExecutionOperationResult<AgentExecutionContextV5> {
         let configuration = execution_configuration(
             &self.options.directory,
@@ -638,7 +647,7 @@ impl RegisteredTurnRunner {
             options
                 .command_type
                 .get_or_insert(TurnCommandType::AgentRun);
-            self.start(launch, prompt, options, None, None).await
+            self.start(launch, prompt, options, None, None, None).await
         }
     }
 }
@@ -867,4 +876,22 @@ fn sending(options: &RunAgentTurnOptions, dispatch_deadline: Option<f64>) -> Exe
         dispatch_deadline,
         timeout_ms: None,
     }
+}
+
+fn with_workflow_input(
+    submission: Option<Box<AgentExecutionSubmission>>,
+    workflow_input: Option<WorkflowInputJson>,
+) -> ExecutionOperationResult<Option<Box<AgentExecutionSubmission>>> {
+    let Some(workflow_input) = workflow_input else {
+        return Ok(submission);
+    };
+    let mut submission = submission.ok_or_else(workflow_input_refused)?;
+    submission.workflow_input_json = Some(workflow_input);
+    Ok(Some(submission))
+}
+
+fn workflow_input_refused() -> DomainError {
+    DomainError::new_validation(
+        "Workflow input data is accepted only by a submitted command in a command mode.",
+    )
 }

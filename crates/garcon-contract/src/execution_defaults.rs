@@ -70,6 +70,7 @@ pub fn execution_defaults_for_agent(
 mod tests {
     use super::*;
     use crate::agent_integration::AgentSettingsEnvelope;
+    use crate::agents::AgentId;
     use crate::settings::ExecutionDefaultsPatch;
     use garcon_js::json::Opaque;
     use indexmap::IndexMap;
@@ -96,7 +97,7 @@ mod tests {
                 ]),
             },
             by_agent: IndexMap::from([(
-                "codex".to_owned(),
+                AgentId::new("codex"),
                 ExecutionDefaultsPatch {
                     permission_mode: Some(PermissionMode::AcceptEdits),
                     thinking_mode: None,

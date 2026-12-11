@@ -38,6 +38,5 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Media",
 
 [dev-dependencies]
 garcon-cases.workspace = true
-sha2.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

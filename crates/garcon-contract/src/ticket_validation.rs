@@ -159,19 +159,41 @@ fn validate_integer(
 }
 
 pub fn ticket_uuid<'a>(value: &'a Value, field: &str) -> Result<&'a str, TicketValidationError> {
-    let canonical = |value: &&str| {
-        value.len() == 36
-            && value.bytes().enumerate().all(|(index, byte)| match index {
-                8 | 13 | 18 | 23 => byte == b'-',
-                14 => byte == b'4',
-                19 => matches!(byte, b'8' | b'9' | b'a' | b'b'),
-                _ => matches!(byte, b'0'..=b'9' | b'a'..=b'f'),
-            })
-    };
     value
         .as_str()
-        .filter(canonical)
+        .filter(|value| is_canonical_uuid(value))
         .ok_or_else(|| TicketValidationError::new(format!("{field} must be a canonical UUIDv4.")))
+}
+
+fn is_canonical_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => byte == b'-',
+            14 => byte == b'4',
+            19 => matches!(byte, b'8' | b'9' | b'a' | b'b'),
+            _ => matches!(byte, b'0'..=b'9' | b'a'..=b'f'),
+        })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(transparent)]
+pub struct TicketUuid(String);
+
+impl TicketUuid {
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TicketUuid {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let id = <String as serde::Deserialize>::deserialize(deserializer)?;
+        if is_canonical_uuid(&id) {
+            Ok(Self(id))
+        } else {
+            Err(serde::de::Error::custom("expected a canonical UUIDv4"))
+        }
+    }
 }
 
 pub const TICKET_ID_PREFIX: &str = "G-";
@@ -412,5 +434,33 @@ pub fn ticket_link_kind(value: &Value) -> Result<TicketLinkKind, TicketValidatio
         Some("blocks") => Ok(TicketLinkKind::Blocks),
         Some("related") => Ok(TicketLinkKind::Related),
         _ => ticket_invalid("Invalid link kind."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn ticket_uuids_read_canonical_v4_uuids_and_round_trip() {
+        let id = "11111111-1111-4111-8111-111111111111";
+        let read: TicketUuid = serde_json::from_value(json!(id)).unwrap();
+        let written = serde_json::to_value(&read).unwrap();
+        assert_eq!(written, json!(id));
+        assert_eq!(serde_json::from_value::<TicketUuid>(written).unwrap(), read);
+        assert_eq!(read.into_string(), id);
+        for value in [
+            json!("AAAAAAAA-1111-4111-8111-111111111111"),
+            json!("11111111-1111-1111-8111-111111111111"),
+            json!(7),
+        ] {
+            assert!(
+                serde_json::from_value::<TicketUuid>(value.clone()).is_err(),
+                "{value}"
+            );
+            assert!(ticket_uuid(&value, "id").is_err(), "{value}");
+        }
     }
 }

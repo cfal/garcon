@@ -7,15 +7,13 @@ use garcon_agent_antigravity::{
     config::AntigravityConfig,
     run_single_query::{AntigravitySingleQueryOptions, run_antigravity_single_query},
 };
-use garcon_agents_common::{
-    acp::{
-        agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
-        runtime_types::{AcpExecutionRequest, AcpResumeRequest, AcpStartRequest},
-        transport::{AcpTransport, AcpTransportOptions},
-    },
-    execution::runtime_events::{
-        AgentRuntimeEvent, ProviderRunOutcome, RuntimeSteerRequest, runtime_operation,
-    },
+use garcon_agents_acp::{
+    agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
+    runtime_types::{AcpExecutionRequest, AcpResumeRequest, AcpStartRequest},
+    transport::{AcpTransport, AcpTransportOptions},
+};
+use garcon_agents_common::execution::runtime_events::{
+    AgentRuntimeEvent, ProviderRunOutcome, RuntimeSteerRequest, runtime_operation,
 };
 use garcon_contract::{
     agent_execution::{AgentAttachment, AgentAttachmentKind},

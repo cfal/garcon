@@ -236,6 +236,42 @@ async fn rejects_invalid_and_unavailable_targets_without_probing_local() {
 }
 
 #[tokio::test]
+async fn refuses_project_default_bodies_that_do_not_fit_before_probing() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::start().await;
+            let routes = f.project_routes();
+            for body in [
+                Value::Null,
+                json!(["/project"]),
+                json!({}),
+                json!({"directory":7}),
+                json!({"directory":"/project","executorId":7}),
+                json!({"directory":"/project","extra":true}),
+            ] {
+                let (status, reply) = call(
+                    &routes[PROJECT][&Method::POST],
+                    Method::POST,
+                    PROJECT,
+                    body.to_string().into(),
+                    Some(ServerPrincipal::Local),
+                    None,
+                )
+                .await;
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+                assert_eq!(
+                    garcon_js::json::from_slice::<Value>(&reply).unwrap()["errorCode"],
+                    "TICKET_VALIDATION_FAILED",
+                    "{body}"
+                );
+            }
+            assert!(f.probe.directories.borrow().is_empty());
+            f.manager.dispose().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn authenticates_project_default_before_accessing_request_bodies() {
     LocalSet::new()
         .run_until(async {

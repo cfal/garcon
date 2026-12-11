@@ -43,20 +43,15 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
         return Ok(json!(request_record(&value).map_err(outcome)?));
     }
     let name = field(function, args.get(1))?;
-    if function == "optionalRecord" {
-        return Ok(optional(optional_record(&value, name).map_err(outcome)?));
-    }
     let body = request_record(&value).map_err(outcome)?;
     match function {
         "requiredString" => Ok(json!(required_string(body, name).map_err(outcome)?)),
         "requiredCommandCorrelationId" => Ok(json!(
             required_command_correlation_id(body, name).map_err(outcome)?
         )),
-        "requiredQueueEntryId" => Ok(json!(required_queue_entry_id(body, name).map_err(outcome)?)),
         "requiredChatId" => Ok(json!(required_chat_id(body, name).map_err(outcome)?)),
         "optionalChatId" => Ok(optional(optional_chat_id(body, name).map_err(outcome)?)),
         "requiredContent" => Ok(json!(required_content(body, name).map_err(outcome)?)),
-        "requiredStringContent" => Ok(json!(required_string_content(body, name).map_err(outcome)?)),
         "optionalString" => {
             let trim = match round_tripped(function, args.get(2))?.as_deref() {
                 None => true,

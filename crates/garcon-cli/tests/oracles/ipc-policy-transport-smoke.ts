@@ -7,7 +7,7 @@ import { startPolicyIpc } from './ipc-policy-transport.ts';
 
 const harness = process.argv[2];
 assert.ok(harness, 'Pass the http_policy test binary');
-const root = await mkdtemp(join(await realpath(tmpdir()), 'gcf-'));
+const root = await mkdtemp(join(await realpath(process.platform === 'win32' ? tmpdir() : '/tmp'), 'gcf-'));
 const expected = Uint8Array.of(0, 255, 128, 127, 13, 10);
 const reversed = Uint8Array.from(expected).reverse();
 const held = Promise.withResolvers<void>();

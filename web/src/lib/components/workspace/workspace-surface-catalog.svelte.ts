@@ -1,6 +1,7 @@
 import {
 	getChatSessions,
 	getFileSessions,
+	getWorkflowWorkspace,
 	getModelCatalog,
 	getTerminalRegistry,
 	getWorkspaceCoordinator,
@@ -16,6 +17,7 @@ export function createWorkspaceSurfaceCatalog(
 	const workspace = getWorkspaceCoordinator();
 	const terminals = getTerminalRegistry();
 	const fileSessions = getFileSessions();
+	const workflows = getWorkflowWorkspace();
 
 	const singletonLabels = $derived({
 		git: m.workspace_surface_git(),
@@ -50,6 +52,15 @@ export function createWorkspaceSurfaceCatalog(
 				: m.workspace_surface_file();
 		}
 		if (surface.type === 'terminal-launcher') return m.workspace_surface_terminal();
+		if (surface.type === 'workflow-editor') {
+			const draft = workflows.draft(surface.draftId);
+			const name = draft?.displayName || m.workflow_untitled();
+			return draft?.dirty ? `${name} *` : name;
+		}
+		if (surface.type === 'workflow-run') {
+			const run = workflows.run(surface.runId)?.run;
+			return run ? m.workflow_run_tab({ name: run.name }) : m.workflow_run_surface();
+		}
 		return singletonLabels[surface.kind];
 	}
 

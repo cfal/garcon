@@ -10,7 +10,7 @@ impl ClaudeCli {
     }
 
     fn settle_turn(&self, session: &ClaudeRunningSession, failure: Option<String>) {
-        let Some(turn) = session.active_turn.take() else {
+        let Some(turn) = session.take_active_turn() else {
             return;
         };
         turn.clear_abort_timer();
@@ -19,7 +19,7 @@ impl ClaudeCli {
                 .reject_session(&session.id, "Claude turn settled", Some("interrupt"));
         }
         self.cancel_pending_permissions(session);
-        session.last_activity_at.set(Instant::now());
+        session.touch(Instant::now());
         if let Some(failure) = failure {
             let failure = turn
                 .protocol
@@ -68,7 +68,7 @@ impl ClaudeCli {
             ClaudeTransportFailureKind::Stderr => "stderr",
             ClaudeTransportFailureKind::Write => "write",
         };
-        let turn = session.active_turn.borrow().clone();
+        let turn = session.active_turn();
         if let Some(turn) = turn {
             turn.mark_interrupt_request_failed();
             self.control.reject_session(
@@ -85,7 +85,7 @@ impl ClaudeCli {
     }
 
     pub(super) fn handle_stdout_eof(self: &Rc<Self>, session: &Rc<ClaudeRunningSession>) {
-        let Some(turn) = session.active_turn.borrow().clone() else {
+        let Some(turn) = session.active_turn() else {
             return;
         };
         turn.mark_interrupt_request_failed();
@@ -103,9 +103,9 @@ impl ClaudeCli {
     }
 
     pub(super) fn handle_process_exit(&self, session: &ClaudeRunningSession, code: i32) {
-        session.process.take();
-        session.last_activity_at.set(Instant::now());
-        let turn = session.active_turn.borrow().clone();
+        session.take_process();
+        session.touch(Instant::now());
+        let turn = session.active_turn();
         if let Some(turn) = &turn {
             turn.clear_abort_timer();
         }
@@ -125,7 +125,7 @@ impl ClaudeCli {
         exit: &ClaudeProcessExit,
         current: bool,
     ) {
-        let turn = session.active_turn.borrow().clone();
+        let turn = session.active_turn();
         let during_turn = current && turn.is_some();
         let fields = cli_log_fields([
             ("chatId", json!(session.chat_id)),

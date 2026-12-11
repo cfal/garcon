@@ -1,8 +1,4 @@
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-    time::Duration,
-};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use garcon_contract::chat_modes::{ClaudeThinkingMode, PermissionMode, ThinkingMode};
 use garcon_js::{Clock, InvalidTimeValue, SystemClock, json::Opaque, to_iso_string};
@@ -30,21 +26,51 @@ pub struct ClaudeRunningSession {
     pub id: String,
     pub chat_id: String,
     clock: Rc<dyn Clock>,
-    pub initialization: RefCell<Option<CancellationToken>>,
-    pub(crate) resume_owner: RefCell<Option<Rc<()>>>,
-    pub last_activity_at: Cell<Instant>,
-    pub provider_state: Cell<ClaudeProviderSessionState>,
-    pub background_task_count: Cell<usize>,
-    pub unowned_provider_activity: Cell<bool>,
-    pub active_turn: RefCell<Option<Rc<ClaudeActiveTurn>>>,
-    pub process: RefCell<Option<ClaudeSessionProcess>>,
-    pub retirement: RefCell<Option<Rc<Retirement>>>,
-    pub options: RefCell<ClaudeSessionOptions>,
-    pub current_permission_mode: Cell<PermissionMode>,
-    pub current_thinking_mode: Cell<ThinkingMode>,
-    pub current_claude_thinking_mode: Cell<ClaudeThinkingMode>,
-    pub current_model: RefCell<String>,
-    pub current_env_overrides: RefCell<Option<IndexMap<String, String>>>,
+    state: RefCell<SessionState>,
+}
+
+struct SessionState {
+    initialization: Option<CancellationToken>,
+    turn: TurnOwnership,
+    last_activity_at: Instant,
+    provider_state: ClaudeProviderSessionState,
+    background_tasks: usize,
+    unowned_provider_activity: bool,
+    process: Option<ClaudeSessionProcess>,
+    retirement: Option<Rc<Retirement>>,
+    options: ClaudeSessionOptions,
+    applied: AppliedSettings,
+}
+
+enum TurnOwnership {
+    Idle,
+    Resuming(Rc<()>),
+    Active {
+        turn: Rc<ClaudeActiveTurn>,
+        owner: Option<Rc<()>>,
+    },
+}
+
+struct AppliedSettings {
+    permission_mode: PermissionMode,
+    thinking_mode: ThinkingMode,
+    claude_thinking_mode: ClaudeThinkingMode,
+    model: String,
+    env_overrides: Option<IndexMap<String, String>>,
+}
+
+impl AppliedSettings {
+    fn of(options: &ClaudeSessionOptions) -> Self {
+        Self {
+            permission_mode: options.permission_mode,
+            thinking_mode: options.thinking_mode,
+            claude_thinking_mode: normalize_claude_thinking_mode_for_state(
+                options.claude_thinking_mode,
+            ),
+            model: options.model.clone(),
+            env_overrides: options.env_overrides.clone(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -63,23 +89,18 @@ impl ClaudeRunningSession {
             id: options.agent_session_id.clone(),
             chat_id: options.chat_id.clone(),
             clock,
-            initialization: RefCell::new(None),
-            resume_owner: RefCell::new(None),
-            last_activity_at: Cell::new(Instant::now()),
-            provider_state: Cell::new(ClaudeProviderSessionState::Unknown),
-            background_task_count: Cell::new(0),
-            unowned_provider_activity: Cell::new(false),
-            active_turn: RefCell::new(None),
-            process: RefCell::new(None),
-            retirement: RefCell::new(None),
-            current_permission_mode: Cell::new(options.permission_mode),
-            current_thinking_mode: Cell::new(options.thinking_mode),
-            current_claude_thinking_mode: Cell::new(normalize_claude_thinking_mode_for_state(
-                options.claude_thinking_mode,
-            )),
-            current_model: RefCell::new(options.model.clone()),
-            current_env_overrides: RefCell::new(options.env_overrides.clone()),
-            options: RefCell::new(options),
+            state: RefCell::new(SessionState {
+                initialization: None,
+                turn: TurnOwnership::Idle,
+                last_activity_at: Instant::now(),
+                provider_state: ClaudeProviderSessionState::Unknown,
+                background_tasks: 0,
+                unowned_provider_activity: false,
+                process: None,
+                retirement: None,
+                applied: AppliedSettings::of(&options),
+                options,
+            }),
         }
     }
 
@@ -87,25 +108,239 @@ impl ClaudeRunningSession {
         to_iso_string(self.clock.now_ms())
     }
 
+    pub fn initialization(&self) -> Option<CancellationToken> {
+        self.state.borrow().initialization.clone()
+    }
+
+    pub fn begin_initialization(&self) {
+        let displaced = self
+            .state
+            .borrow_mut()
+            .initialization
+            .replace(CancellationToken::new());
+        drop(displaced);
+    }
+
+    pub fn take_initialization(&self) -> Option<CancellationToken> {
+        self.state.borrow_mut().initialization.take()
+    }
+
+    pub fn active_turn(&self) -> Option<Rc<ClaudeActiveTurn>> {
+        match &self.state.borrow().turn {
+            TurnOwnership::Active { turn, .. } => Some(turn.clone()),
+            TurnOwnership::Idle | TurnOwnership::Resuming(_) => None,
+        }
+    }
+
+    pub fn has_active_turn(&self) -> bool {
+        matches!(self.state.borrow().turn, TurnOwnership::Active { .. })
+    }
+
+    pub fn is_current_turn(&self, turn: &ClaudeActiveTurn) -> bool {
+        matches!(&self.state.borrow().turn, TurnOwnership::Active { turn: current, .. } if std::ptr::eq(Rc::as_ptr(current), turn))
+    }
+
+    pub fn activate_turn(&self, turn: Rc<ClaudeActiveTurn>) {
+        let mut state = self.state.borrow_mut();
+        let (owner, displaced) = match std::mem::replace(&mut state.turn, TurnOwnership::Idle) {
+            TurnOwnership::Idle => (None, None),
+            TurnOwnership::Resuming(owner) => (Some(owner), None),
+            TurnOwnership::Active {
+                turn: previous,
+                owner,
+            } => (owner, Some(previous)),
+        };
+        state.turn = TurnOwnership::Active { turn, owner };
+        drop(state);
+        drop(displaced);
+    }
+
+    pub fn take_active_turn(&self) -> Option<Rc<ClaudeActiveTurn>> {
+        let mut state = self.state.borrow_mut();
+        match std::mem::replace(&mut state.turn, TurnOwnership::Idle) {
+            TurnOwnership::Active { turn, owner } => {
+                if let Some(owner) = owner {
+                    state.turn = TurnOwnership::Resuming(owner);
+                }
+                Some(turn)
+            }
+            other => {
+                state.turn = other;
+                None
+            }
+        }
+    }
+
+    pub fn has_turn_or_resume_owner(&self) -> bool {
+        !matches!(self.state.borrow().turn, TurnOwnership::Idle)
+    }
+
+    pub fn claim_resume(&self, owner: Rc<()>) {
+        let mut state = self.state.borrow_mut();
+        state.turn = match std::mem::replace(&mut state.turn, TurnOwnership::Idle) {
+            TurnOwnership::Active { turn, .. } => TurnOwnership::Active {
+                turn,
+                owner: Some(owner),
+            },
+            TurnOwnership::Idle | TurnOwnership::Resuming(_) => TurnOwnership::Resuming(owner),
+        };
+    }
+
+    pub fn is_resume_owner(&self, owner: &Rc<()>) -> bool {
+        match &self.state.borrow().turn {
+            TurnOwnership::Resuming(current)
+            | TurnOwnership::Active {
+                owner: Some(current),
+                ..
+            } => Rc::ptr_eq(current, owner),
+            TurnOwnership::Idle | TurnOwnership::Active { owner: None, .. } => false,
+        }
+    }
+
+    pub fn release_resume_owner(&self) {
+        let mut state = self.state.borrow_mut();
+        state.turn = match std::mem::replace(&mut state.turn, TurnOwnership::Idle) {
+            TurnOwnership::Active { turn, .. } => TurnOwnership::Active { turn, owner: None },
+            TurnOwnership::Idle | TurnOwnership::Resuming(_) => TurnOwnership::Idle,
+        };
+    }
+
+    pub fn last_activity_at(&self) -> Instant {
+        self.state.borrow().last_activity_at
+    }
+
+    pub fn touch(&self, at: Instant) {
+        self.state.borrow_mut().last_activity_at = at;
+    }
+
+    pub fn provider_state(&self) -> ClaudeProviderSessionState {
+        self.state.borrow().provider_state
+    }
+
+    pub fn replace_provider_state(
+        &self,
+        next: ClaudeProviderSessionState,
+    ) -> ClaudeProviderSessionState {
+        std::mem::replace(&mut self.state.borrow_mut().provider_state, next)
+    }
+
+    pub fn background_task_count(&self) -> usize {
+        self.state.borrow().background_tasks
+    }
+
+    pub fn replace_background_task_count(&self, count: usize) -> usize {
+        std::mem::replace(&mut self.state.borrow_mut().background_tasks, count)
+    }
+
+    pub fn replace_unowned_provider_activity(&self, unowned: bool) -> bool {
+        std::mem::replace(
+            &mut self.state.borrow_mut().unowned_provider_activity,
+            unowned,
+        )
+    }
+
+    pub fn process(&self) -> Option<ClaudeSessionProcess> {
+        self.state.borrow().process.clone()
+    }
+
+    pub fn has_process(&self) -> bool {
+        self.state.borrow().process.is_some()
+    }
+
+    pub fn attach_process(&self, process: ClaudeSessionProcess) {
+        let displaced = self.state.borrow_mut().process.replace(process);
+        drop(displaced);
+    }
+
+    pub fn take_process(&self) -> Option<ClaudeSessionProcess> {
+        self.state.borrow_mut().process.take()
+    }
+
     pub fn process_id(&self) -> Option<u32> {
-        self.process
+        self.state
             .borrow()
+            .process
             .as_ref()
             .and_then(|process| process.transport.pid())
     }
 
-    pub fn is_current_turn(&self, turn: &ClaudeActiveTurn) -> bool {
-        self.active_turn
-            .borrow()
-            .as_deref()
-            .is_some_and(|current| std::ptr::eq(current, turn))
-    }
-
     pub fn is_current_process(&self, identity: &Rc<()>) -> bool {
-        self.process
+        self.state
             .borrow()
+            .process
             .as_ref()
             .is_some_and(|process| Rc::ptr_eq(identity, &process.identity))
+    }
+
+    pub fn retirement(&self) -> Option<Rc<Retirement>> {
+        self.state.borrow().retirement.clone()
+    }
+
+    pub fn set_retirement(&self, retirement: Rc<Retirement>) {
+        let displaced = self.state.borrow_mut().retirement.replace(retirement);
+        drop(displaced);
+    }
+
+    pub fn clear_retirement(&self, retirement: &Rc<Retirement>) {
+        let displaced = self
+            .state
+            .borrow_mut()
+            .retirement
+            .take_if(|current| Rc::ptr_eq(current, retirement));
+        drop(displaced);
+    }
+
+    pub fn options(&self) -> ClaudeSessionOptions {
+        self.state.borrow().options.clone()
+    }
+
+    pub fn set_options(&self, options: ClaudeSessionOptions) {
+        self.state.borrow_mut().options = options;
+    }
+
+    pub fn update_options(&self, update: impl FnOnce(&mut ClaudeSessionOptions)) {
+        update(&mut self.state.borrow_mut().options);
+    }
+
+    pub fn current_permission_mode(&self) -> PermissionMode {
+        self.state.borrow().applied.permission_mode
+    }
+
+    pub fn set_current_permission_mode(&self, mode: PermissionMode) {
+        self.state.borrow_mut().applied.permission_mode = mode;
+    }
+
+    pub fn current_thinking_mode(&self) -> ThinkingMode {
+        self.state.borrow().applied.thinking_mode
+    }
+
+    pub fn current_claude_thinking_mode(&self) -> ClaudeThinkingMode {
+        self.state.borrow().applied.claude_thinking_mode
+    }
+
+    pub fn current_model(&self) -> String {
+        self.state.borrow().applied.model.clone()
+    }
+
+    pub fn set_current_model(&self, model: &str) {
+        self.state.borrow_mut().applied.model = model.to_owned();
+    }
+
+    pub fn current_env_overrides(&self) -> Option<IndexMap<String, String>> {
+        self.state.borrow().applied.env_overrides.clone()
+    }
+
+    pub fn apply_process_options(&self, options: ClaudeSessionOptions) {
+        let mut state = self.state.borrow_mut();
+        state.provider_state = ClaudeProviderSessionState::Unknown;
+        state.background_tasks = 0;
+        state.unowned_provider_activity = false;
+        let permission_mode = state.applied.permission_mode;
+        state.applied = AppliedSettings {
+            permission_mode,
+            ..AppliedSettings::of(&options)
+        };
+        state.options = options;
     }
 }
 
@@ -117,4 +352,118 @@ pub struct PendingPermission {
     pub tool_input: Opaque,
     pub tool_use_id: Option<String>,
     pub turn: Rc<ClaudeActiveTurn>,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Weak};
+
+    use futures::FutureExt;
+    use garcon_agents_common::execution::runtime_events::runtime_operation;
+    use garcon_test_doubles::RecordingLogger;
+    use tokio::task::LocalSet;
+
+    use super::*;
+    use crate::cli_process_transport::{ClaudeProcessTransportOptions, ClaudeSubprocess};
+
+    struct ReadsSessionOnDrop {
+        session: Weak<ClaudeRunningSession>,
+        reads: Rc<Cell<usize>>,
+    }
+
+    impl Drop for ReadsSessionOnDrop {
+        fn drop(&mut self) {
+            if let Some(session) = self.session.upgrade() {
+                session.has_active_turn();
+                session.retirement();
+                self.reads.set(self.reads.get() + 1);
+            }
+        }
+    }
+
+    fn process(guard: ReadsSessionOnDrop, exited: Rc<Cell<bool>>) -> ClaudeSessionProcess {
+        ClaudeSessionProcess {
+            identity: Rc::new(()),
+            transport: ClaudeProcessTransport::new(ClaudeProcessTransportOptions {
+                process: ClaudeSubprocess {
+                    stdin: None,
+                    stdout: None,
+                    stderr: None,
+                    exited: Box::pin(async { Ok(0) }),
+                    pid: None,
+                    kill: Rc::new(move |_| {
+                        assert!(guard.session.upgrade().is_some());
+                        Ok(())
+                    }),
+                },
+                logger: Rc::new(RecordingLogger::default()),
+                session_id: "session-1".into(),
+                on_message: Rc::new(|_| {}),
+                on_failure: Rc::new(|_| {}),
+                on_eof: Rc::new(|| {}),
+                on_exit: Rc::new(move |_| exited.set(true)),
+                max_stdout_frame_bytes: None,
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn values_displaced_from_the_state_drop_after_its_borrow_is_released() {
+        LocalSet::new()
+            .run_until(displace_values_whose_destructors_read_the_session())
+            .await;
+    }
+
+    async fn displace_values_whose_destructors_read_the_session() {
+        let session = Rc::new(ClaudeRunningSession::new(ClaudeSessionOptions {
+            agent_session_id: "session-1".into(),
+            chat_id: "chat-1".into(),
+            project_path: "synthetic-cwd".into(),
+            model: "synthetic-model".into(),
+            permission_mode: PermissionMode::Default,
+            thinking_mode: ThinkingMode::None,
+            claude_thinking_mode: None,
+            env_overrides: None,
+        }));
+        let reads = Rc::new(Cell::new(0));
+        let guard = || ReadsSessionOnDrop {
+            session: Rc::downgrade(&session),
+            reads: reads.clone(),
+        };
+        let turn = |guard: ReadsSessionOnDrop| {
+            Rc::new(ClaudeActiveTurn::new(
+                0,
+                runtime_operation(
+                    "run-1".into(),
+                    Rc::new(move |_| assert!(guard.session.upgrade().is_some())),
+                ),
+            ))
+        };
+        let retirement = |guard: ReadsSessionOnDrop| {
+            Rc::new(
+                async move {
+                    drop(guard);
+                    Ok(())
+                }
+                .boxed_local()
+                .shared(),
+            )
+        };
+
+        session.activate_turn(turn(guard()));
+        session.activate_turn(turn(guard()));
+        assert_eq!(reads.get(), 1);
+
+        session.set_retirement(retirement(guard()));
+        session.set_retirement(retirement(guard()));
+        assert_eq!(reads.get(), 2);
+
+        let exited = Rc::new(Cell::new(false));
+        session.attach_process(process(guard(), exited.clone()));
+        while !exited.get() {
+            tokio::task::yield_now().await;
+        }
+        session.attach_process(process(guard(), Rc::new(Cell::new(false))));
+        assert_eq!(reads.get(), 3);
+    }
 }

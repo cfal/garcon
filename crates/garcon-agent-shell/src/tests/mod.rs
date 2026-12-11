@@ -10,9 +10,7 @@ use std::{
 };
 
 use crate::{
-    ShellIntegration,
-    native_store::{NativeLog, testing as store_testing},
-    output::COMMAND_OUTPUT_BYTES,
+    ShellIntegration, native_store::testing as store_testing, output::COMMAND_OUTPUT_BYTES,
 };
 use futures::{FutureExt, TryStreamExt};
 use garcon_base::errors::abort_error;
@@ -34,7 +32,7 @@ use garcon_interface::{
     execution::AgentPrepareProjectPathUpdateRequest,
     execution_v5::{
         AgentExecutionContextV5, AgentExecutionSubmission, AgentResumeRequestV5,
-        AgentStartRequestV5,
+        AgentStartRequestV5, WorkflowInputJson,
     },
     integration::{AgentIntegration, AgentIntegrationClass},
     native_history::{AgentHistoryImportRequest, AgentImportedTranscriptRow},
@@ -127,6 +125,7 @@ impl Fixture {
                     timestamp: "2026-01-01T00:00:00.000Z".to_owned(),
                     presentation: None,
                     question_reply: None,
+                    workflow_input_json: None,
                 }),
             },
             prompt: "true".to_owned(),
@@ -416,13 +415,16 @@ fn reject_inserts(path: &str, condition: &str, message: &str) {
 
 fn reject_records(condition: &'static str, message: &'static str) -> impl Drop {
     store_testing::set_hooks(
-        Some(Rc::new(move |log: &NativeLog| {
-            log.execute_batch(&format!(
-                "CREATE TRIGGER reject_records BEFORE INSERT ON records
-                WHEN {condition}
-                BEGIN SELECT RAISE(FAIL, '{message}'); END;"
-            ))
-            .unwrap();
+        Some(store_testing::on_open_async(move |log| {
+            Box::pin(async move {
+                log.execute_batch(&format!(
+                    "CREATE TRIGGER reject_records BEFORE INSERT ON records
+                    WHEN {condition}
+                    BEGIN SELECT RAISE(FAIL, '{message}'); END;"
+                ))
+                .await
+                .unwrap();
+            })
         })),
         None,
     )
@@ -439,14 +441,12 @@ shell_test!(
         .unwrap();
         assert!(f.integration.auth.is_none());
         assert!(f.integration.single_query.is_none());
-        assert_eq!(
-            f.integration
-                .literal_execution
-                .as_ref()
-                .unwrap()
-                .selection_label,
-            "Mode"
-        );
+        let literal = f.integration.literal_execution.as_ref().unwrap();
+        assert_eq!(literal.selection_label, "Mode");
+        assert_eq!(literal.command_models, ["sh", "bash", "zsh", "fish"]);
+        for notes in ["notes", "notes-markdown"] {
+            assert!(!literal.runs_commands(notes));
+        }
         assert!(
             f.integration
                 .readiness
@@ -565,6 +565,8 @@ shell_test!(
             .collect();
         assert_eq!(models, ["notes", "notes-markdown"]);
         assert_eq!(catalog.default_model, "notes");
+        let literal = f.integration.literal_execution.as_ref().unwrap();
+        assert!(models.iter().all(|model| !literal.runs_commands(model)));
         let presentation = UserMessagePresentation::Collapsed;
         let prompt = "  /md **Synthetic note**\n$(touch never-executed)\n<garcon-get-chat-id />  ";
         for model in ["notes", "notes-markdown"] {
@@ -960,8 +962,10 @@ shell_test!(
     |f| {
         let cancellation = CancellationToken::new();
         let cancelled = cancellation.clone();
-        let _reset =
-            store_testing::set_hooks(Some(Rc::new(move |_: &NativeLog| cancelled.cancel())), None);
+        let _reset = store_testing::set_hooks(
+            Some(store_testing::on_open(move |_| cancelled.cancel())),
+            None,
+        );
         f.integration
             .execution
             .start(
@@ -1122,7 +1126,7 @@ shell_test!(
         let producers = f.integration.producers.clone();
         let binding = f.producer_binding.clone();
         let _reset = store_testing::set_hooks(
-            Some(Rc::new(move |_: &NativeLog| {
+            Some(store_testing::on_open(move |_| {
                 producers.detach(binding.clone())
             })),
             None,
@@ -1373,6 +1377,82 @@ shell_test!(
                     && result.result.capture == CommandCapture::Truncated
         ));
         assert_eq!(rows[1..], f.live()[..]);
+    }
+);
+
+fn with_workflow_input(request: &AgentStartRequestV5, record: &str) -> AgentStartRequestV5 {
+    let mut request = request.clone();
+    request
+        .context
+        .submission
+        .as_mut()
+        .unwrap()
+        .workflow_input_json = Some(WorkflowInputJson::parse(record).unwrap());
+    request
+}
+
+shell_test!(
+    supplies_workflow_input_to_a_literal_command_only_as_environment_data,
+    |f| {
+        let record = r#"{"topic":"$(touch substituted); `touch backquoted`"}"#;
+        let prompt = r#"printf '%s' "$GARCON_WORKFLOW_INPUT_JSON""#;
+        let mut request = with_workflow_input(&f.request, record);
+        request.prompt = prompt.to_owned();
+        f.integration.execution.start(request, None).await.unwrap();
+        assert_eq!(f.terminal("run-1").await.0, finished(record));
+        let rows = f.history().await.unwrap();
+        let inputs = user_messages(&rows);
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0].content, prompt);
+        assert_eq!(stream(&rows, CommandOutputChannel::Stdout), record);
+        for marker in ["substituted", "backquoted"] {
+            assert!(!f.root.join(marker).exists(), "ran {marker}");
+        }
+    }
+);
+
+shell_test!(an_ordinary_command_has_no_workflow_input_variable, |f| {
+    f.integration
+        .execution
+        .start(
+            AgentStartRequestV5 {
+                prompt: "printenv GARCON_WORKFLOW_INPUT_JSON || printf unset".to_owned(),
+                ..f.request.clone()
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(f.terminal("run-1").await.0, finished("unset"));
+});
+
+shell_test!(
+    refuses_workflow_input_for_notes_before_recording_or_running_anything,
+    |f| {
+        for model in ["notes", "notes-markdown"] {
+            let mut request = with_workflow_input(&f.request, r#"{"topic":"synthetic"}"#);
+            request.context.model = model.to_owned();
+            request.prompt = "touch noted".to_owned();
+            let error = f
+                .integration
+                .execution
+                .start(request, None)
+                .await
+                .err()
+                .unwrap_or_else(|| panic!("{model} refuses workflow input"));
+            let error = integration_error(error.as_ref());
+            assert_eq!(error.code, AgentIntegrationErrorCode::INVALID_SETTINGS);
+            assert_eq!(
+                error.message,
+                "Notes do not accept workflow input data; select a shell mode."
+            );
+        }
+        assert!(f.events.borrow().is_empty());
+        assert!(!f.root.join("noted").exists());
+        let mut note = f.request.clone();
+        note.context.model = "notes".to_owned();
+        f.integration.execution.start(note, None).await.unwrap();
+        assert_eq!(f.terminal("run-1").await.0, finished(""));
     }
 );
 

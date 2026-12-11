@@ -1043,6 +1043,7 @@ async fn trace(scenario: &str) -> Value {
             integration.literal_execution = Some(AgentLiteralExecution {
                 selection_label: "Mode".into(),
                 input_format_by_model: Opaque::from_value(json!({})),
+                command_models: Vec::new(),
             });
         }
     }
@@ -1266,6 +1267,7 @@ async fn trace(scenario: &str) -> Value {
                 api_provider_id: OptionalNullable::ABSENT,
                 model_endpoint_id: OptionalNullable::ABSENT,
                 dispatch_deadline: deadline,
+                workflow_input: None,
             },
         );
         if scenario == "seed-literal-direct" {

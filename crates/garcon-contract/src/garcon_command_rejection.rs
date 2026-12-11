@@ -1,6 +1,6 @@
 use garcon_js::{
     is_safe_integer,
-    json::{as_number, parse_with_unpaired_surrogate_fields, stringify},
+    json::{as_number, parse_well_formed, stringify},
     trim,
 };
 use serde::Serialize;
@@ -104,11 +104,7 @@ pub fn parse_garcon_command_rejection(content: &str) -> Option<GarconCommandReje
     if envelope.self_closing {
         return None;
     }
-    let (value, [message_unpaired]) =
-        parse_with_unpaired_surrogate_fields(&envelope.body, ["message"]).ok()?;
-    if message_unpaired {
-        return None;
-    }
+    let value = parse_well_formed(&envelope.body).ok()?;
     let raw = value.as_object()?;
     if raw.keys().any(|key| {
         !matches!(
@@ -189,9 +185,13 @@ mod tests {
             )
         };
         assert!(parse_garcon_command_rejection(&markup(r#""\ud800""#)).is_none());
-        let valid = markup(r#""\ud800","message":"\ufffd""#);
+        assert!(
+            parse_garcon_command_rejection(&markup(r#""\ud800","message":"\ufffd""#)).is_none()
+        );
         assert_eq!(
-            parse_garcon_command_rejection(&valid).unwrap().message,
+            parse_garcon_command_rejection(&markup(r#""\ufffd""#))
+                .unwrap()
+                .message,
             "\u{fffd}"
         );
     }

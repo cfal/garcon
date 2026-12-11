@@ -27,6 +27,7 @@ async fn fresh_sessions_update_the_root_without_replacing_facades_or_execution_p
                 integration.literal_execution = literal.then(|| AgentLiteralExecution {
                     selection_label: "Runtime".into(),
                     input_format_by_model: Opaque::from_value(json!({})),
+                    command_models: Vec::new(),
                 });
             },
             async |fixture, ()| {

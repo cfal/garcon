@@ -1,9 +1,8 @@
 use std::borrow::Cow;
 
-use garcon_agents_common::{
-    acp::event_converter::{as_object, as_string},
-    shared::tool_use_helpers::owned_string,
-};
+use garcon_agents_common::shared::tool_use_helpers::owned_string;
+
+use garcon_agents_acp::event_converter::{as_object, as_string};
 use garcon_contract::chat_plan::{PlanStep, PlanStepStatus};
 use garcon_contract::chat_types::{ToolUseChatMessage, parse_tool_use_message};
 use garcon_contract::tool_schedule::parse_tool_schedule_request;

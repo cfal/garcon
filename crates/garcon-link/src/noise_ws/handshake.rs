@@ -75,17 +75,7 @@ impl NoiseHandshake {
         Self::build(initiator, psk, prologue, StaticSecret::random())
     }
 
-    #[cfg(test)]
-    pub fn with_ephemeral(
-        initiator: bool,
-        psk: &[u8],
-        prologue: &[u8],
-        ephemeral: [u8; KEY_BYTES],
-    ) -> Result<Self, TypeError> {
-        Self::build(initiator, psk, prologue, StaticSecret::from(ephemeral))
-    }
-
-    fn build(
+    pub(super) fn build(
         initiator: bool,
         psk: &[u8],
         prologue: &[u8],

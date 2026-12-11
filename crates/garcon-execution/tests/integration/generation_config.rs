@@ -8,6 +8,9 @@ use std::{
 use async_trait::async_trait;
 use garcon_base::{domain_error::as_domain_error, errors::error_metadata};
 use garcon_cases::{CaseError, replay, unknown};
+use garcon_chats::generation_limits::{
+    GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal, is_generation_timeout_error,
+};
 use garcon_contract::{
     agent_execution::{AgentAuthSource, AgentAuthStatus},
     agents::AgentCatalogEntry,
@@ -23,10 +26,6 @@ use garcon_execution::{
     generation_effective::{
         resolve_effective_generation_config, resolve_effective_generation_ui_config,
         resolve_generation_ui_snapshot,
-    },
-    generation_limits::{
-        GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal,
-        is_generation_timeout_error,
     },
     title_model::{
         TITLE_MODEL_UNAVAILABLE_MESSAGE, resolve_automatic_title_model_query,
@@ -223,7 +222,7 @@ impl SettingsGenerationDiscovery for Discovery {
         ))?;
         Ok(entries
             .into_iter()
-            .map(|entry| (entry.id, entry.generation))
+            .map(|entry| (entry.id.into_string(), entry.generation))
             .collect())
     }
 
@@ -246,7 +245,7 @@ impl SettingsGenerationDiscovery for Discovery {
             .get_agent_catalog_entries()
             .await?
             .into_iter()
-            .find(|entry| entry.id == id))
+            .find(|entry| entry.id.as_str() == id))
     }
 }
 
@@ -373,10 +372,10 @@ async fn reuses_the_auth_result_when_resolving_readiness() {
     assert_eq!(
         resolve_generation_context(&discovery).await,
         GenerationContext {
-            auth_by_agent: [(entry.id.clone(), true)].into(),
-            readiness_by_agent: [(entry.id.clone(), true)].into(),
-            models_by_agent: [(entry.id.clone(), entry.models)].into(),
-            generation_by_agent: [(entry.id, entry.generation.unwrap())].into(),
+            auth_by_agent: [(entry.id.as_str().to_owned(), true)].into(),
+            readiness_by_agent: [(entry.id.as_str().to_owned(), true)].into(),
+            models_by_agent: [(entry.id.as_str().to_owned(), entry.models)].into(),
+            generation_by_agent: [(entry.id.into_string(), entry.generation.unwrap())].into(),
         }
     );
     assert_eq!(discovery.calls.get(), [1, 1, 1]);

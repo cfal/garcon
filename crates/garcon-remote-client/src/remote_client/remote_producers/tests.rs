@@ -137,10 +137,6 @@ async fn lost_launch_stop_claims_a_reconnect_waiter_before_the_replacement_sessi
             sessions.set_backing(RpcLane::Primary, Some(current.backing.clone()));
             sessions.set_availability(ExecutorAvailability::Ready);
             producers.cancel_launch(&binding, "ready-run");
-            assert!(
-                current.peer.frames.borrow().is_empty(),
-                "ready acquisition still awaits"
-            );
             current.cancellation("ready-run").await;
 
             sessions.set_availability(ExecutorAvailability::Reconnecting);

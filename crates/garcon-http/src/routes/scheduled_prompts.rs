@@ -2,42 +2,33 @@ use std::{error::Error, rc::Rc};
 
 use garcon_base::http_error::{json_error, status_code};
 use garcon_contract::{
-    scheduled_prompt_render::{
-        RenderScheduledPromptResponse, parse_render_scheduled_prompt_request,
-    },
+    js_safe_u64::JsSafeU64,
+    request_json::RequestJson,
+    scheduled_prompt_render::{RenderScheduledPromptRequest, RenderScheduledPromptResponse},
     scheduled_prompts::{
         CreateScheduledPromptResponse, RemoveScheduledPromptRequest,
-        ReorderScheduledPromptsRequest, ScheduledPromptsMutationResponse, ScheduledPromptsSnapshot,
+        ReorderScheduledPromptsRequest, SCHEDULED_PROMPT_VALIDATION_FAILED,
+        ScheduledPromptsMutationResponse, ScheduledPromptsSnapshot,
         SetScheduledPromptEnabledRequest, render_scheduled_prompt,
     },
     template_tokens::{TemplateExpansionError, runtime_template_values},
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_execution::scheduled_prompts::scheduler::{
     ScheduledPromptCreationResult, ScheduledPromptScheduler,
 };
-use garcon_js::{
-    Clock, is_safe_integer,
-    json::{as_number, is_truthy},
-    trim,
-};
+use garcon_js::Clock;
 use garcon_stores::scheduled_prompts::store::ScheduledPromptDomainError;
 use http::{Method, StatusCode};
-use serde_json::Value;
+use serde::{Deserialize, Deserializer};
+use serde_json::{Map, Value};
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::route_error,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_request, unknown_error_response},
+    listener::HttpRequest,
 };
-
-const VALIDATION_FAILED: &str = "SCHEDULED_PROMPT_VALIDATION_FAILED";
-
-fn expected_revision(value: &Value) -> Option<u64> {
-    as_number(value)
-        .filter(|&number| is_safe_integer(number) && number >= 0.0)
-        .map(|number| number as u64)
-}
 
 fn scheduled_prompt_error(error: &(dyn Error + 'static)) -> RouteResult {
     if let Some(error) = error.downcast_ref::<ScheduledPromptDomainError>() {
@@ -54,19 +45,7 @@ fn scheduled_prompt_error(error: &(dyn Error + 'static)) -> RouteResult {
     }
 }
 
-fn validation_failed(message: &'static str) -> RouteResult {
-    Ok(route_error(
-        message,
-        StatusCode::BAD_REQUEST,
-        Some(VALIDATION_FAILED),
-        None,
-    ))
-}
-
-fn render_prompt(body: &Value, clock: &dyn Clock) -> RouteResult {
-    let Some(input) = parse_render_scheduled_prompt_request(body) else {
-        return validation_failed("A valid chatId and prompt are required");
-    };
+fn render_prompt(input: RenderScheduledPromptRequest, clock: &dyn Clock) -> RouteResult {
     let values = runtime_template_values(&input.chat_id, clock.now_ms())?;
     let expanded_text = match render_scheduled_prompt(&input.prompt, &values) {
         Ok(text) => text,
@@ -74,7 +53,7 @@ fn render_prompt(body: &Value, clock: &dyn Clock) -> RouteResult {
             return Ok(json_error(
                 error.to_string(),
                 StatusCode::BAD_REQUEST,
-                Some(VALIDATION_FAILED),
+                Some(SCHEDULED_PROMPT_VALIDATION_FAILED),
                 None,
                 None,
             )
@@ -96,8 +75,8 @@ pub fn create_scheduled_prompt_render_routes(clock: Rc<dyn Clock>) -> RouteMap<R
     let render = Route::new(Default::default(), move |request, _, _| {
         let clock = Rc::clone(&clock);
         async move {
-            let body = read_json_body(request).await?;
-            render_prompt(&body, &*clock).or_else(|error| scheduled_prompt_error(error.as_ref()))
+            let input = read_json_request(request, SCHEDULED_PROMPT_VALIDATION_FAILED).await?;
+            render_prompt(input, &*clock).or_else(|error| scheduled_prompt_error(error.as_ref()))
         }
     });
     RouteMap::from([(
@@ -163,11 +142,11 @@ pub fn create_scheduled_prompt_routes(
         let route = Route::new(Default::default(), move |request, _, _| {
             let scheduler = Rc::clone(&scheduler);
             async move {
-                let body = read_json_body(request).await?;
+                let request = ScheduledPromptRequest::read(action, request).await?;
                 let writing = Rc::clone(&scheduler);
                 scheduler
                     .spawn_tracked(async move {
-                        mutate(&writing, action, &body)
+                        mutate(&writing, request)
                             .await
                             .or_else(|error| scheduled_prompt_error(error.as_ref()))
                     })
@@ -180,72 +159,160 @@ pub fn create_scheduled_prompt_routes(
     routes
 }
 
+enum ScheduledPromptRequest {
+    Create(CreateBody),
+    Update(UpdateBody),
+    Delete(DeleteBody),
+    Enable(EnableBody),
+    Reorder(ReorderBody),
+    ScheduleIn(ScheduleInBody),
+}
+
+impl ScheduledPromptRequest {
+    async fn read(
+        action: ScheduledPromptRoute,
+        request: HttpRequest,
+    ) -> Result<Self, Box<dyn Error>> {
+        let code = SCHEDULED_PROMPT_VALIDATION_FAILED;
+        Ok(match action {
+            ScheduledPromptRoute::Create => Self::Create(read_json_request(request, code).await?),
+            ScheduledPromptRoute::Update => Self::Update(read_json_request(request, code).await?),
+            ScheduledPromptRoute::Delete => Self::Delete(read_json_request(request, code).await?),
+            ScheduledPromptRoute::Enable => Self::Enable(read_json_request(request, code).await?),
+            ScheduledPromptRoute::Reorder => Self::Reorder(read_json_request(request, code).await?),
+            ScheduledPromptRoute::ScheduleIn => {
+                Self::ScheduleIn(read_json_request(request, code).await?)
+            }
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateBody {
+    expected_revision: JsSafeU64,
+    scheduled_prompt: RequestJson,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateBody {
+    expected_revision: JsSafeU64,
+    id: NonEmptyTrimmedString,
+    scheduled_prompt: RequestJson,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteBody {
+    expected_revision: JsSafeU64,
+    id: NonEmptyTrimmedString,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EnableBody {
+    expected_revision: JsSafeU64,
+    id: NonEmptyTrimmedString,
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReorderBody {
+    expected_revision: JsSafeU64,
+    ordered_prompt_ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScheduleInBody {
+    #[serde(default)]
+    chat_id: Option<RequestJson>,
+    #[serde(default)]
+    duration: Option<RequestJson>,
+    #[serde(default)]
+    prompt: Option<RequestJson>,
+    #[serde(default, deserialize_with = "present_or_null")]
+    expected_selection: Option<Option<RequestJson>>,
+}
+
+fn present_or_null<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<RequestJson>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
+}
+
+impl ScheduleInBody {
+    fn into_value(self) -> Value {
+        let fields = [
+            ("chatId", self.chat_id.map(RequestJson::into_value)),
+            ("duration", self.duration.map(RequestJson::into_value)),
+            ("prompt", self.prompt.map(RequestJson::into_value)),
+            (
+                "expectedSelection",
+                self.expected_selection
+                    .map(|selection| selection.map_or(Value::Null, RequestJson::into_value)),
+            ),
+        ];
+        Value::Object(
+            fields
+                .into_iter()
+                .filter_map(|(name, value)| Some((name.to_owned(), value?)))
+                .collect::<Map<_, _>>(),
+        )
+    }
+}
+
 async fn mutate(
     scheduler: &Rc<ScheduledPromptScheduler>,
-    action: ScheduledPromptRoute,
-    body: &Value,
+    request: ScheduledPromptRequest,
 ) -> RouteResult {
-    let revision = expected_revision(&body["expectedRevision"]);
-    let id = body["id"].as_str().map(trim).filter(|id| !id.is_empty());
-    let definition = &body["scheduledPrompt"];
-    let snapshot = match action {
-        ScheduledPromptRoute::Create => {
-            let Some(revision) = revision.filter(|_| is_truthy(definition)) else {
-                return validation_failed("expectedRevision and scheduledPrompt are required");
-            };
-            return created(scheduler.create(revision, definition).await?);
+    let snapshot = match request {
+        ScheduledPromptRequest::Create(body) => {
+            return created(
+                scheduler
+                    .create(
+                        body.expected_revision.get(),
+                        body.scheduled_prompt.as_value(),
+                    )
+                    .await?,
+            );
         }
-        ScheduledPromptRoute::ScheduleIn => {
-            if !body.is_object() && !body.is_array() {
-                return validation_failed("chatId, duration, and prompt are required");
-            }
-            return created(scheduler.schedule_in(body, None).await?);
+        ScheduledPromptRequest::ScheduleIn(body) => {
+            return created(scheduler.schedule_in(&body.into_value(), None).await?);
         }
-        ScheduledPromptRoute::Update => {
-            let (Some(revision), Some(id)) = (revision.filter(|_| is_truthy(definition)), id)
-            else {
-                return validation_failed("expectedRevision, id, and scheduledPrompt are required");
-            };
-            scheduler.update(id, revision, definition).await?
+        ScheduledPromptRequest::Update(body) => {
+            scheduler
+                .update(
+                    body.id.as_str(),
+                    body.expected_revision.get(),
+                    body.scheduled_prompt.as_value(),
+                )
+                .await?
         }
-        ScheduledPromptRoute::Enable => {
-            let (Some(expected_revision), Some(id), Some(enabled)) =
-                (revision, id, body["enabled"].as_bool())
-            else {
-                return validation_failed("expectedRevision, id, and enabled are required");
-            };
+        ScheduledPromptRequest::Enable(body) => {
             scheduler
                 .set_enabled(SetScheduledPromptEnabledRequest {
-                    expected_revision,
-                    id: id.into(),
-                    enabled,
+                    expected_revision: body.expected_revision.get(),
+                    id: body.id.into_string(),
+                    enabled: body.enabled,
                 })
                 .await?
         }
-        ScheduledPromptRoute::Delete => {
-            let (Some(expected_revision), Some(id)) = (revision, id) else {
-                return validation_failed("expectedRevision and id are required");
-            };
+        ScheduledPromptRequest::Delete(body) => {
             scheduler
                 .remove(RemoveScheduledPromptRequest {
-                    expected_revision,
-                    id: id.into(),
+                    expected_revision: body.expected_revision.get(),
+                    id: body.id.into_string(),
                 })
                 .await?
         }
-        ScheduledPromptRoute::Reorder => {
-            let ids = body["orderedPromptIds"].as_array().and_then(|ids| {
-                ids.iter()
-                    .map(|value| value.as_str().map(str::to_owned))
-                    .collect::<Option<Vec<_>>>()
-            });
-            let (Some(expected_revision), Some(ordered_prompt_ids)) = (revision, ids) else {
-                return validation_failed("expectedRevision and orderedPromptIds are required");
-            };
+        ScheduledPromptRequest::Reorder(body) => {
             scheduler
                 .reorder(ReorderScheduledPromptsRequest {
-                    expected_revision,
-                    ordered_prompt_ids,
+                    expected_revision: body.expected_revision.get(),
+                    ordered_prompt_ids: body.ordered_prompt_ids,
                 })
                 .await?
         }
@@ -328,10 +395,11 @@ mod tests {
             Cell::new(0),
         );
         let response = render_prompt(
-            &json!({
+            serde_json::from_value(json!({
                 "chatId":"1000000000000001",
                 "prompt":"  {{chat_id}} {{current_date}} \\{{chat_id}} {{unknown}}\n",
-            }),
+            }))
+            .unwrap(),
             &clock,
         )
         .unwrap();
@@ -361,10 +429,10 @@ mod tests {
             Cell::new(0),
         );
         let response = render_prompt(
-            &json!({
+            serde_json::from_value(json!({
                 "chatId":"1000000000000001",
                 "prompt":"  {{chat_id}} {{current_date}} {{current_date_local}} \\{{chat_id}} {{unknown}}\n",
-            }),
+            })).unwrap(),
             &clock,
         ).unwrap();
         assert_eq!(response.status(), StatusCode::OK);
@@ -375,26 +443,27 @@ mod tests {
         assert_eq!(clock.1.get(), 1);
     }
 
-    #[test]
-    fn rejects_malformed_or_oversized_template_expansion_before_any_schedule_operation() {
-        let clock = ManualClock::default();
-        for (input, message) in [
-            (Value::Null, "A valid chatId and prompt are required"),
-            (
-                json!({"chatId": "bad", "prompt": "text"}),
-                "A valid chatId and prompt are required",
-            ),
-            (
-                json!({"chatId": "1000000000000001", "prompt": "{{chat_id}}".repeat(2500)}),
-                "Expanded template exceeds 32000 characters",
-            ),
+    #[tokio::test]
+    async fn rejects_malformed_or_oversized_template_expansion_before_any_schedule_operation() {
+        let routes = create_scheduled_prompt_render_routes(Rc::new(ManualClock::default()));
+        for input in [
+            Value::Null,
+            json!({"chatId": "bad", "prompt": "text"}),
+            json!({"chatId": "1000000000000001", "prompt": " "}),
+            json!({"chatId": "1000000000000001", "prompt": "{{chat_id}}".repeat(2500)}),
         ] {
-            let response = render_prompt(&input, &clock).unwrap();
-            let result: Value =
-                garcon_js::json::from_slice(response.body().as_deref().unwrap()).unwrap();
-            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-            assert_eq!(result["error"], message);
-            assert_eq!(result["errorCode"], VALIDATION_FAILED);
+            let (status, result) = call(
+                &routes,
+                Method::POST,
+                "/api/v1/scheduled-prompts/render",
+                Some(&input),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{input}");
+            assert_eq!(
+                result["errorCode"], SCHEDULED_PROMPT_VALIDATION_FAILED,
+                "{input}"
+            );
         }
     }
 
@@ -544,9 +613,9 @@ mod tests {
             .body(RequestBody::buffered(bytes, CancellationToken::new()))
             .unwrap();
         let url = request_url(&request).unwrap();
-        let handler = &routes[path][&method].handler;
         json_body(
-            handler(
+            crate::http_route::invoke_raw_route(
+                &routes[path][&method],
                 request,
                 url,
                 HttpRouteContext::new(Some(ServerPrincipal::Local), "127.0.0.1:1".parse().unwrap()),
@@ -624,7 +693,7 @@ mod tests {
             let (status, invalid) =
                 call(&f.routes, Method::DELETE, BASE, Some(&json!({"id": ""}))).await;
             assert_eq!(status, StatusCode::BAD_REQUEST);
-            assert_eq!(invalid["errorCode"], VALIDATION_FAILED);
+            assert_eq!(invalid["errorCode"], SCHEDULED_PROMPT_VALIDATION_FAILED);
             assert_eq!(f.store.revision(), 0);
         })
         .await;
@@ -667,8 +736,49 @@ mod tests {
             .await;
             assert_eq!(status, StatusCode::BAD_REQUEST);
             assert_eq!(failed["errorCode"], "SCHEDULE_IN_SUB_MINUTE_UNSUPPORTED");
+            for (body, code) in [
+                (
+                    json!({"chatId": "123", "duration": 10, "prompt": "Continue"}),
+                    "SCHEDULE_IN_DURATION_REQUIRED",
+                ),
+                (json!({}), "SCHEDULE_IN_DURATION_REQUIRED"),
+                (Value::Null, SCHEDULED_PROMPT_VALIDATION_FAILED),
+                (json!(["10m"]), SCHEDULED_PROMPT_VALIDATION_FAILED),
+                (json!("10m"), SCHEDULED_PROMPT_VALIDATION_FAILED),
+            ] {
+                let (status, failed) = call(
+                    &f.routes,
+                    Method::POST,
+                    "/api/v1/scheduled-prompts/in",
+                    Some(&body),
+                )
+                .await;
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+                assert_eq!(failed["errorCode"], code, "{body}");
+            }
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn refuses_schedule_in_bodies_that_are_not_objects_before_the_scheduler() {
+        for body in [Value::Null, json!(["10m"]), json!(7)] {
+            let request = Request::post("/api/v1/scheduled-prompts/in")
+                .header("content-type", "application/json")
+                .body(RequestBody::buffered(
+                    Bytes::from(garcon_js::json::stringify(&body).into_bytes()),
+                    CancellationToken::new(),
+                ))
+                .unwrap();
+            let refused = ScheduledPromptRequest::read(ScheduledPromptRoute::ScheduleIn, request)
+                .await
+                .err()
+                .unwrap();
+            assert!(
+                refused.is::<crate::json_route::InvalidRequestBody>(),
+                "{body}"
+            );
+        }
     }
 
     #[tokio::test]

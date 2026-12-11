@@ -57,8 +57,8 @@ use super::{super::ServerEventWiringDeps, *};
 mod activity_recovery;
 mod delegated_ordering;
 mod ordering;
-mod original_titles;
 mod resend_fanout;
+mod run_settlement;
 mod start_compensation;
 mod wiring_contract;
 
