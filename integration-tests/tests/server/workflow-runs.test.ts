@@ -7,6 +7,7 @@ import type {
   WorkflowSimulateResponse, WorkflowStartRequest, WorkflowValidateResponse,
 } from '../../../contract/workflow-types.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { waitForRunDetail } from '../../support/workflow-runs.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { claudeText } from '../../support/fake-claude-model.js';
@@ -72,8 +73,10 @@ test('an unreadable workflow journal fences live routes and deletion but leaves 
     expect(await rejectionOf(fixture.client.deleteChat(chatId))).toMatchObject(unavailable);
     expect((await fixture.client.listChats()).sessions.some(s => s.id === chatId)).toBe(true);
     expect(await readFile(join(fixture.dirs.workspace, 'workflow-journal.sqlite'), 'utf8')).toBe(damaged);
-  }, { projectRoots: 'separate', prepareControllerWorkspace: dirs =>
-    writeFile(join(dirs.workspace, 'workflow-journal.sqlite'), damaged, { mode: 0o600 }) });
+  }, { projectRoots: 'separate', prepareControllerWorkspace: async dirs => {
+    await seedCurrentWorkspace(dirs.workspace);
+    await writeFile(join(dirs.workspace, 'workflow-journal.sqlite'), damaged, { mode: 0o600 });
+  } });
 }, 60_000);
 
 test('scenario forks use exact prior completions and never create chats or live runs', async () => {
@@ -250,6 +253,7 @@ end}`);
     }, {
       projectRoots: 'separate', serverEnvironment: environment.serverEnvironment,
       prepareControllerWorkspace: async dirs => {
+        await seedCurrentWorkspace(dirs.workspace);
         await writeFile(join(dirs.workspace, 'project-settings.json'), JSON.stringify({
           executionDefaults: { global: { permissionMode: 'bypassPermissions', thinkingMode: 'none', agentSettingsById: {} }, byAgent: {} },
         }));
