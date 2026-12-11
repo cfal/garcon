@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use garcon_agents_common::shared::shared_probe::wait_unless_aborted;
-use garcon_base::event_loop::{microtask_hop, spawn_started};
+use garcon_base::event_loop::spawn_started;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code};
 use serde_json::json;
 
@@ -61,9 +61,7 @@ impl CodexAppServerRuntime {
         let mut opening = None;
         let mut active = None;
         let result = async {
-            let resumed = self.resume_session(&mut request, &mut opening).await;
-            microtask_hop().await;
-            let source = resumed?;
+            let source = self.resume_session(&mut request, &mut opening).await?;
             active = Some(source.clone());
             let events = opening.as_ref().map(|(_, events)| events);
             match action {
