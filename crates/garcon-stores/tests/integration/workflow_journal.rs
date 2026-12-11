@@ -1974,3 +1974,22 @@ fn a_mismatch_block_fences_pending_work() {
     assert_eq!(run.summary.attention, RunAttention::default());
     harness.close();
 }
+
+#[test]
+fn operation_pages_are_bounded_by_bytes_as_well_as_rows() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    harness.commit((0..30).map(|sequence| large(sequence, 200_000)).collect());
+    let first = harness
+        .block(harness.journal.operations(RUN.into(), None))
+        .unwrap();
+    assert_eq!(first.items.len(), 20);
+    let second = harness
+        .block(harness.journal.operations(RUN.into(), first.next_cursor))
+        .unwrap();
+    assert_eq!(second.items.len(), 10);
+    assert_eq!(second.next_cursor, None);
+    assert_eq!(second.items[0].sequence, 20);
+    harness.close();
+}
