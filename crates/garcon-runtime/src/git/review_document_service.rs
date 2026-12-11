@@ -14,7 +14,7 @@ use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
 use tokio::sync::Mutex;
 
-use garcon_base::errors::abort_error;
+use garcon_base::{errors::abort_error, panic_containment::test_fault};
 
 use super::git_domain_error::GitDomainError;
 use super::operation_context::check_git_operation_cancelled;
@@ -30,43 +30,9 @@ use super::working_path_token::{
     GitWorkingPathToken, WorkingPathScope, WorkingPathTokenInputs, capture_working_path_tokens,
     changed_working_path_tokens,
 };
+use crate::fault_points::{PREFETCH_LOADING, PREFETCH_QUEUED};
 
 const MAX_ENCODED_RESPONSE_BYTES: usize = GIT_MAX_RESULT_BYTES - 512 * 1024;
-
-#[cfg(any(test, feature = "test-support"))]
-pub mod testing {
-    use super::Rc;
-    use futures::future::LocalBoxFuture;
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum PrefetchPhase {
-        Queued,
-        Loading,
-        #[cfg(all(feature = "test-support", not(test)))]
-        Settled,
-    }
-
-    pub(in crate::git) type Hook = Rc<dyn Fn(PrefetchPhase) -> LocalBoxFuture<'static, ()>>;
-
-    #[cfg(all(feature = "test-support", not(test)))]
-    thread_local! {
-        static HOOK: super::RefCell<Option<Hook>> = const { super::RefCell::new(None) };
-    }
-
-    #[cfg(all(feature = "test-support", not(test)))]
-    pub fn observe_prefetch(hook: Hook) -> garcon_base::subscription::Subscription {
-        let previous = HOOK.replace(Some(hook));
-        garcon_base::subscription::Subscription::new(move || drop(HOOK.replace(previous)))
-    }
-
-    #[cfg(all(feature = "test-support", not(test)))]
-    pub(in crate::git) async fn phase(phase: PrefetchPhase) {
-        let hook = HOOK.with_borrow(Clone::clone);
-        if let Some(hook) = hook {
-            hook(phase).await;
-        }
-    }
-}
 
 fn encoded_member_bytes(path: &str, value: &impl Serialize) -> serde_json::Result<usize> {
     Ok(serde_json::to_vec(path)?.len() + serde_json::to_vec(value)?.len() + 2)
@@ -93,47 +59,14 @@ fn expected_tokens(
 pub struct GitReviewDocumentOperations {
     registry: Rc<GitReviewDocumentRegistry>,
     prefetch: Mutex<()>,
-    #[cfg(test)]
-    observe_prefetch: Option<testing::Hook>,
 }
 
 impl GitReviewDocumentOperations {
     pub fn new(registry: Rc<GitReviewDocumentRegistry>) -> Self {
-        Self::construct(
-            registry,
-            #[cfg(test)]
-            None,
-        )
-    }
-
-    #[cfg(test)]
-    pub(in crate::git) fn new_observed(
-        registry: Rc<GitReviewDocumentRegistry>,
-        observe_prefetch: Option<testing::Hook>,
-    ) -> Self {
-        Self::construct(registry, observe_prefetch)
-    }
-
-    fn construct(
-        registry: Rc<GitReviewDocumentRegistry>,
-        #[cfg(test)] observe_prefetch: Option<testing::Hook>,
-    ) -> Self {
         Self {
             registry,
             prefetch: Mutex::new(()),
-            #[cfg(test)]
-            observe_prefetch,
         }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    async fn prefetch_phase(&self, phase: testing::PrefetchPhase) {
-        #[cfg(test)]
-        if let Some(observe) = &self.observe_prefetch {
-            observe(phase).await;
-        }
-        #[cfg(all(feature = "test-support", not(test)))]
-        testing::phase(phase).await;
     }
 
     pub async fn get_review_document_file_bodies(
@@ -142,8 +75,7 @@ impl GitReviewDocumentOperations {
         context: &GitReviewDiffBatchContext<'_>,
     ) -> ExecutorResult<Response> {
         let _prefetch = if options.purpose == GitReviewBodyPurpose::Prefetch {
-            #[cfg(any(test, feature = "test-support"))]
-            self.prefetch_phase(testing::PrefetchPhase::Queued).await;
+            test_fault::reach(PREFETCH_QUEUED, &options.document_id).await;
             let guard = if let Some(signal) = context.signal {
                 tokio::select! {
                     biased;
@@ -267,9 +199,8 @@ impl GitReviewDocumentOperations {
             .filter(|file| !cached.contains_key(&file.path))
             .collect();
         if !missing.is_empty() {
-            #[cfg(any(test, feature = "test-support"))]
             if options.purpose == GitReviewBodyPurpose::Prefetch {
-                self.prefetch_phase(testing::PrefetchPhase::Loading).await;
+                test_fault::reach(PREFETCH_LOADING, &options.document_id).await;
             }
             let totals = loaded_git_review_body_totals(cached.values());
             let loaded = load_review_diff_batches(document, &missing, context, totals).await?;

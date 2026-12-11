@@ -5,6 +5,7 @@ pub mod agents;
 mod cancellation;
 mod command_spawn;
 mod diagnostics;
+pub mod fault_points;
 pub mod files;
 pub mod gh;
 pub mod git;
