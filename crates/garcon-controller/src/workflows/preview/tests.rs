@@ -69,7 +69,7 @@ fn target() -> WorkflowTarget {
 fn preview(
     program: &WorkflowProgram,
     defaults: &RemoteExecutionDefaults,
-    catalogs: &BTreeMap<String, Value>,
+    catalogs: &BTreeMap<(String, String), Value>,
 ) -> LaunchPreview {
     resolve_launch_preview(&PreviewContext {
         program,
@@ -80,10 +80,15 @@ fn preview(
     })
 }
 
-fn catalogs(entries: &[(&str, bool, bool)]) -> BTreeMap<String, Value> {
+fn catalogs(entries: &[(&str, bool, bool)]) -> BTreeMap<(String, String), Value> {
     entries
         .iter()
-        .map(|(id, fork, at_message)| ((*id).to_owned(), catalog(id, *fork, *at_message)))
+        .map(|(id, fork, at_message)| {
+            (
+                ("local".to_owned(), (*id).to_owned()),
+                catalog(id, *fork, *at_message),
+            )
+        })
         .collect()
 }
 
@@ -163,40 +168,67 @@ fn an_inherited_bypass_default_requires_confirmation_instead_of_failing() {
 }
 
 #[test]
-fn refuses_a_declaration_outside_the_launch_envelope_or_agent_catalog() {
+fn binds_declared_targets_and_refuses_agents_missing_from_their_executor() {
     let mut elsewhere = action("elsewhere", WorkflowActionKind::Agent);
     elsewhere.settings.executor_id = Some("remote-b".into());
+    elsewhere.settings.project_path = Some("/srv/other".into());
     let mut same = action("same", WorkflowActionKind::Agent);
     same.settings.project_path = Some("/projects/synthetic".into());
     let mut missing = action("missing", WorkflowActionKind::Agent);
     missing.settings.agent_id = Some("agent-missing".into());
-    let program = program(vec![elsewhere, same, missing]);
-    let preview = preview(
-        &program,
-        &defaults(PermissionMode::Default),
-        &catalogs(&[("agent-a", true, true)]),
-    );
-    assert!(!preview.is_launchable());
+    let mut fork = action("fork", WorkflowActionKind::Agent);
+    fork.fork_sources = vec!["elsewhere".into()];
+    let program = program(vec![elsewhere, same, missing, fork]);
+    let mut available = catalogs(&[("agent-a", true, true)]);
+    let without_remote = preview(&program, &defaults(PermissionMode::Default), &available);
+    assert!(!without_remote.is_launchable());
     assert_eq!(
-        preview
+        without_remote
             .diagnostics
             .iter()
-            .map(|diagnostic| diagnostic.code.as_str())
+            .map(|diagnostic| diagnostic.message.as_str())
             .collect::<Vec<_>>(),
-        ["workflow-target-override", "workflow-agent-selection"]
+        [
+            "Agent agent-a is not available on executor remote-b.",
+            "Agent agent-missing is not available on executor local."
+        ]
     );
-    assert_eq!(
-        preview
+    available.insert(
+        ("remote-b".into(), "agent-a".into()),
+        catalog("agent-a", true, true),
+    );
+    let with_remote = preview(&program, &defaults(PermissionMode::Default), &available);
+    let shown = |id: &str| {
+        with_remote
             .actions
             .iter()
-            .map(|action| action.action_id.as_str())
-            .collect::<Vec<_>>(),
-        ["elsewhere", "same"]
+            .find(|action| action.action_id == id)
+            .unwrap()
+    };
+    assert_eq!(
+        shown("elsewhere").settings.executor_id.as_deref(),
+        Some("remote-b")
+    );
+    assert_eq!(
+        shown("elsewhere").settings.project_path.as_deref(),
+        Some("/srv/other")
     );
     assert!(
-        !preview.actions[1]
+        !shown("elsewhere")
             .inherited
-            .contains(&"projectPath".to_owned())
+            .iter()
+            .any(|field| field == "executorId" || field == "projectPath")
+    );
+    assert!(!shown("same").inherited.contains(&"projectPath".to_owned()));
+    assert!(shown("same").inherited.contains(&"executorId".to_owned()));
+    assert_eq!(
+        with_remote.fork_pairs,
+        [WorkflowForkPair {
+            source_action_id: "elsewhere".into(),
+            target_action_id: "fork".into(),
+            status: WorkflowForkSupport::Refused,
+            reason: Some("A fork must run on the executor of its source.".into()),
+        }]
     );
 }
 
@@ -236,7 +268,7 @@ fn classifies_each_declared_fork_pair_before_launch() {
     wider.fork_sources = vec!["write".into()];
     let review = action("review", WorkflowActionKind::UserDecision);
     let program = program(vec![write, fix, other, wider, review]);
-    let statuses = |catalogs: &BTreeMap<String, Value>| {
+    let statuses = |catalogs: &BTreeMap<(String, String), Value>| {
         preview(&program, &defaults(PermissionMode::Default), catalogs)
             .fork_pairs
             .into_iter()
