@@ -488,15 +488,8 @@ async fn bind_controller(
     let catalogs =
         open_catalogs(&startup, &mut resources.canvases, &mut resources.catalogs).await?;
     let local = start_local_executor(&startup, start_local, &mut resources.local_executor).await?;
-    #[cfg(not(test))]
     let prepared_tickets =
         garcon_stores::tickets::setup::prepare_tickets(lease.workspace_dir()).await;
-    #[cfg(test)]
-    let prepared_tickets = garcon_stores::tickets::setup::prepare_tickets_with_options(
-        lease.workspace_dir(),
-        std::mem::take(&mut resources.test.ticket_store),
-    )
-    .await;
     #[cfg(not(test))]
     let prepared_reviews = garcon_pull_request_reviews::setup_worker::prepare_reviews(
         lease.workspace_dir(),

@@ -1,3 +1,4 @@
+use garcon_base::panic_containment::test_fault;
 use garcon_base::{KeyedLock, interactive_deadline::interactive_deadline};
 use garcon_chats::{
     agent_command_composition::{AgentCommandLedgerNotices, AgentTicketCommands},
@@ -24,11 +25,13 @@ use garcon_contract::{
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::sqlite_operations::LedgerResult;
-use garcon_stores::tickets::{
-    contracts::{TicketAuthority, markup_ticket_context},
-    service::{TicketService, TicketServiceOptions},
-    setup::{TicketRuntime, prepare_tickets_with_options},
-    store::TicketStoreOptions,
+use garcon_stores::{
+    fault_points::TICKETS_BEFORE_COMMIT,
+    tickets::{
+        contracts::{TicketAuthority, markup_ticket_context},
+        service::{TicketService, TicketServiceOptions},
+        setup::{TicketRuntime, prepare_tickets},
+    },
 };
 use tokio::sync::{Notify, mpsc};
 use tokio_util::task::TaskTracker;
@@ -46,11 +49,6 @@ const EXPLICIT: &str = r#"<garcon-ticket-create ref="explicit">{"title":"Synthet
 async fn held_ticket_commit_leaves_other_requests_live_and_publishes_after_disconnect() {
     use super::super::{seed_ticket_chat, ticket_exchange};
     use super::transcript_publication::Browser;
-    use garcon_stores::tickets::store::TicketStoreOptions;
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
 
     LocalSet::new()
         .run_until(async {
@@ -59,39 +57,14 @@ async fn held_ticket_commit_leaves_other_requests_live_and_publishes_after_disco
             options.auth_disabled = true;
             let workspace = PathBuf::from(&options.workspace_dir);
             seed_ticket_chat(&workspace).await;
-            let (entered, held) = oneshot::channel();
-            let (release, released) = std::sync::mpsc::sync_channel(1);
-            let entered = RefCell::new(Some(entered));
-            let active = Arc::new(AtomicBool::new(false));
-            let ticket_store = TicketStoreOptions {
-                before_commit: Some(Box::new({
-                    let active = active.clone();
-                    move || {
-                        if let Some(entered) = entered.take() {
-                            active.store(true, Ordering::Release);
-                            let _inactive = garcon_base::panic_containment::defer(|| {
-                                active.store(false, Ordering::Release);
-                            });
-                            let _ = entered.send(());
-                            released
-                                .recv_timeout(WAIT)
-                                .map_err(Box::<dyn std::error::Error>::from)?;
-                        }
-                        Ok(())
-                    }
-                })),
-                ..Default::default()
-            };
-            let controller = Controller::start_with_test_hooks(
-                options,
-                None,
-                ControllerTestHooks {
-                    ticket_store,
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
+            let controller =
+                Controller::start_with_test_hooks(options, None, ControllerTestHooks::default())
+                    .await
+                    .unwrap();
+            let mut commit = test_fault::hold(
+                TICKETS_BEFORE_COMMIT,
+                &realpath(&workspace).await.unwrap().join("tickets.sqlite"),
+            );
             let mut first = Browser::connect(&controller).await;
             let mut second = Browser::connect(&controller).await;
             let address = controller.address;
@@ -107,7 +80,7 @@ async fn held_ticket_commit_leaves_other_requests_live_and_publishes_after_disco
                 let input = input.clone();
                 async move { ticket_exchange(address, "POST", "/tickets/mutate", &input).await }
             });
-            timeout(WAIT, held).await.unwrap().unwrap();
+            timeout(WAIT, commit.entered()).await.unwrap();
             request.abort();
             assert!(request.await.unwrap_err().is_cancelled());
             timeout(WAIT, async {
@@ -129,11 +102,7 @@ async fn held_ticket_commit_leaves_other_requests_live_and_publishes_after_disco
             })
             .await
             .expect("unrelated HTTP and both sockets must progress while ticket SQL is held");
-            assert!(
-                active.load(Ordering::Acquire),
-                "the transaction ended before the unrelated HTTP and WebSocket replies"
-            );
-            release.send(()).unwrap();
+            commit.release();
             let revision = timeout(WAIT, async {
                 for browser in [&mut first, &mut second] {
                     let event = browser.next_matching(&["tickets-invalidated"]).await;
@@ -160,7 +129,6 @@ async fn shutdown_keeps_the_workspace_lease_under_an_admitted_private_cli_ticket
         acquire_workspace_lease,
     };
     use garcon_contract::server_runtime::CLI_SERVER_INSTANCE_HEADER;
-    use garcon_stores::tickets::store::TicketStoreOptions;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     LocalSet::new()
@@ -171,31 +139,14 @@ async fn shutdown_keeps_the_workspace_lease_under_an_admitted_private_cli_ticket
             let config_dir = PathBuf::from(&options.config_dir);
             let workspace = PathBuf::from(&options.workspace_dir);
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
-            let (entered, held) = oneshot::channel();
-            let (release, released) = std::sync::mpsc::sync_channel(1);
-            let entered = RefCell::new(Some(entered));
-            let ticket_store = TicketStoreOptions {
-                before_commit: Some(Box::new({
-                    let lock = lock.clone();
-                    move || {
-                        entered.take().unwrap().send(()).unwrap();
-                        released.recv_timeout(WAIT).map_err(Box::<dyn std::error::Error>::from)?;
-                        assert!(lock.is_dir(), "workspace lease released before SQLite committed");
-                        Ok(())
-                    }
-                })),
-                ..Default::default()
-            };
-            let controller = Controller::start_with_test_hooks(
-                options,
-                None,
-                ControllerTestHooks {
-                    ticket_store,
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
+            let controller =
+                Controller::start_with_test_hooks(options, None, ControllerTestHooks::default())
+                    .await
+                    .unwrap();
+            let mut commit = test_fault::hold(
+                TICKETS_BEFORE_COMMIT,
+                &realpath(&workspace).await.unwrap().join("tickets.sqlite"),
+            );
             let boot = ticket_exchange(controller.address, "GET", "/tickets/bootstrap", "").await;
             let store = garcon_js::json::parse(boot.split_once("\r\n\r\n").unwrap().1).unwrap();
             let input = json!({
@@ -219,7 +170,7 @@ async fn shutdown_keeps_the_workspace_lease_under_an_admitted_private_cli_ticket
                 )
                 .await
                 .unwrap();
-            timeout(WAIT, held).await.expect("private CLI never reached the transaction").unwrap();
+            timeout(WAIT, commit.entered()).await.expect("private CLI never reached the transaction");
 
             let shutdown = tokio::task::spawn_local(controller.shutdown());
             let mut response = Vec::new();
@@ -230,7 +181,7 @@ async fn shutdown_keeps_the_workspace_lease_under_an_admitted_private_cli_ticket
                 &workspace,
                 WorkspaceLeaseOptions { retries: Some(0), ..Default::default() },
             ).await;
-            release.send(()).unwrap();
+            commit.release();
             assert!(held_lease, "private CLI disconnected after the lease was released");
             assert!(!drained, "shutdown returned while the ticket transaction was held");
             assert!(matches!(competing, Err(AcquireWorkspaceLeaseError::InUse(_))));
@@ -356,10 +307,6 @@ struct Tickets {
 
 impl Tickets {
     async fn open() -> Self {
-        Self::open_with_store(TicketStoreOptions::default()).await
-    }
-
-    async fn open_with_store(store: TicketStoreOptions) -> Self {
         let server = Fixture::open(false).await;
         let enabled = Rc::new(Cell::new(true));
         let fail_invalidations = Rc::new(Cell::new(false));
@@ -392,14 +339,7 @@ impl Tickets {
                 move || enabled.get()
             }),
         };
-        let runtime = tickets_runtime(
-            &server,
-            &context,
-            &fail_invalidations,
-            &invalidations,
-            store,
-        )
-        .await;
+        let runtime = tickets_runtime(&server, &context, &fail_invalidations, &invalidations).await;
         let controller = bind(&server, &context, &runtime);
         let probes = Rc::new(Probes {
             paths: RefCell::default(),
@@ -510,7 +450,6 @@ impl Tickets {
             &self.context,
             &self.fail_invalidations,
             &self.invalidations,
-            TicketStoreOptions::default(),
         )
         .await;
         self.controller = bind(&self.server, &self.context, &self.runtime);
@@ -573,22 +512,13 @@ async fn holds_the_source_chat_key_through_ticket_commit_and_publication() {
 
     LocalSet::new()
         .run_until(async {
-            let (entered, held) = oneshot::channel();
-            let (release, released) = std::sync::mpsc::sync_channel(1);
-            let entered = Cell::new(Some(entered));
-            let mut f = Tickets::open_with_store(TicketStoreOptions {
-                before_commit: Some(Box::new(move || {
-                    entered.take().unwrap().send(()).unwrap();
-                    released
-                        .recv_timeout(WAIT)
-                        .map_err(Box::<dyn std::error::Error>::from)?;
-                    Ok(())
-                })),
-                ..Default::default()
-            })
-            .await;
+            let mut f = Tickets::open().await;
+            let mut commit = test_fault::hold(
+                TICKETS_BEFORE_COMMIT,
+                &ticket_directory(&f.server).join("tickets.sqlite"),
+            );
             f.request(EXPLICIT, 1);
-            timeout(WAIT, held).await.unwrap().unwrap();
+            timeout(WAIT, commit.entered()).await.unwrap();
             let key = format!("chat:{CHAT}");
             let lock = f.context.replies.chat_mutation_lock.clone();
             let published = f.invalidations.clone();
@@ -602,7 +532,7 @@ async fn holds_the_source_chat_key_through_ticket_commit_and_publication() {
                 Poll::Ready(())
             })
             .await;
-            release.send(()).unwrap();
+            commit.release();
             assert_eq!(timeout(WAIT, competitor).await.unwrap().unwrap(), 1);
             assert_eq!(f.result().await.0["status"], "ok");
             f.close().await;
@@ -610,18 +540,21 @@ async fn holds_the_source_chat_key_through_ticket_commit_and_publication() {
         .await;
 }
 
+fn ticket_directory(server: &Fixture) -> PathBuf {
+    server._root.path().join("ticket-commands")
+}
+
 async fn tickets_runtime(
     server: &Fixture,
     context: &AgentCommandContext,
     fail: &Rc<Cell<bool>>,
     invalidations: &Rc<Cell<usize>>,
-    store: TicketStoreOptions,
 ) -> Rc<TicketRuntime> {
-    let directory = server._root.path().join("ticket-commands");
+    let directory = ticket_directory(server);
     std::fs::create_dir_all(&directory).unwrap();
     let (fail, invalidations) = (fail.clone(), invalidations.clone());
     Rc::new(
-        prepare_tickets_with_options(&directory, store)
+        prepare_tickets(&directory)
             .await
             .bind(TicketServiceOptions {
                 chat_exists: context.replies.chat_exists.clone(),
@@ -688,14 +621,7 @@ async fn assert_ticket_feedback_waits_for_the_next_turn(rejection: bool) {
         },
         is_enabled: Rc::new(|| true),
     };
-    let runtime = tickets_runtime(
-        &server,
-        &context,
-        &Rc::default(),
-        &Rc::default(),
-        TicketStoreOptions::default(),
-    )
-    .await;
+    let runtime = tickets_runtime(&server, &context, &Rc::default(), &Rc::default()).await;
     let commands = bind(&server, &context, &runtime);
     let rejections = AgentCommandRejections::new(
         context.replies.clone(),

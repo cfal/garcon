@@ -34,7 +34,7 @@ use super::{
         read_ticket_detail, read_ticket_history, ticket_facets,
     },
     records::{collection_revision, initial_comment_value, read_operation},
-    store::{TicketStore, TicketStoreOptions},
+    store::TicketStore,
     worker::{TicketDb, TicketPermit},
 };
 
@@ -110,9 +110,9 @@ pub(super) struct PreparedTicketService {
 }
 
 impl PreparedTicketService {
-    pub(super) async fn open(path: &Path, store: TicketStoreOptions) -> Result<Self> {
+    pub(super) async fn open(path: &Path) -> Result<Self> {
         let invalidation = Rc::new(OnceCell::new());
-        let db = TicketDb::open(path, store, invalidation.clone()).await?;
+        let db = TicketDb::open(path, invalidation.clone()).await?;
         Ok(Self { db, invalidation })
     }
 
@@ -130,14 +130,8 @@ impl PreparedTicketService {
 pub struct TicketReader(TicketPermit);
 
 impl TicketService {
-    pub async fn open(
-        path: &Path,
-        store: TicketStoreOptions,
-        options: TicketServiceOptions,
-    ) -> Result<Self> {
-        Ok(PreparedTicketService::open(path, store)
-            .await?
-            .bind(options))
+    pub async fn open(path: &Path, options: TicketServiceOptions) -> Result<Self> {
+        Ok(PreparedTicketService::open(path).await?.bind(options))
     }
 
     pub fn store_id(&self) -> &str {
