@@ -707,41 +707,11 @@ impl LedgerMigration {
         let mut guard = self.state.borrow_mut();
         let state = &mut *guard;
         let chat_id = item.chat_id.as_str();
-        let released = state.released.remove(chat_id);
+        let exiting = state.released.remove(chat_id) || state.closed;
         let left = state.queue.migrations;
-        if released || state.closed {
-            let migrated = matches!(result, ChatResult::Migrated { .. });
-            if let ChatResult::Migrated {
-                rows,
-                before_bytes,
-                after_bytes,
-                legacy_retired,
-            } = result
-            {
-                state.progress.migrated(
-                    MigratedChat {
-                        chat_id,
-                        rows,
-                        before_bytes,
-                        after_bytes,
-                        legacy_retired,
-                    },
-                    left,
-                );
-            }
-            if migrated {
-                state.counted.remove(chat_id);
-            } else {
-                state.uncount(chat_id);
-            }
-            state.resolve(
-                chat_id,
-                if migrated {
-                    Ok(())
-                } else {
-                    Err(FailureKind::Cancelled)
-                },
-            );
+        if exiting && !matches!(result, ChatResult::Migrated { .. }) {
+            state.uncount(chat_id);
+            state.resolve(chat_id, Err(FailureKind::Cancelled));
             state.finish_release(chat_id);
             return;
         }
@@ -765,7 +735,7 @@ impl LedgerMigration {
                     },
                     left,
                 );
-                if !legacy_retired {
+                if !legacy_retired && !exiting {
                     state
                         .unretired
                         .insert(chat_id.to_owned(), before_bytes.saturating_sub(after_bytes));
@@ -782,6 +752,9 @@ impl LedgerMigration {
                 }
                 state.counted.remove(chat_id);
                 state.resolve(chat_id, Ok(()));
+                if exiting {
+                    state.finish_release(chat_id);
+                }
             }
             ChatResult::NothingToDo => {
                 if item.kind == ItemKind::Migrate {
