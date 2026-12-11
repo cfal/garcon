@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::error::Error;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use garcon_base::persistence::{DetachedWrites, Persistence};
@@ -18,8 +18,8 @@ use garcon_contract::settings::{
     AGENT_COMMAND_SETTING_KEYS, DEFAULT_REMOTE_FEATURE_SETTINGS, GENERATION_UI_SETTING_KEYS,
     default_execution_defaults, normalize_remote_feature_settings,
 };
+use garcon_js::json;
 use garcon_js::json::Opaque;
-use garcon_js::{json, path::native};
 use serde_json::{Map, Value};
 
 use super::settings_shared::{
@@ -57,7 +57,7 @@ pub struct SettingsStoreOptions {
 }
 
 pub struct SettingsStore {
-    file_path: String,
+    file_path: PathBuf,
     current: RefCell<Rc<ProjectSettings>>,
     write_lock: KeyedLock,
     persistence: Persistence,
@@ -98,7 +98,7 @@ impl SettingsStore {
         writer: Rc<dyn AtomicJsonWriter<ProjectSettings>>,
     ) -> StoreResult<Rc<Self>> {
         tokio::fs::create_dir_all(workspace_dir).await?;
-        let file_path = native::join(&[workspace_dir, "project-settings.json"]);
+        let file_path = Path::new(workspace_dir).join("project-settings.json");
         let (settings, migrated) = read(&file_path).await?;
         let store = Rc::new(Self {
             file_path,
@@ -223,7 +223,7 @@ impl SettingsStore {
         let current = self.snapshot();
         let providers = self.retain_providers(&current, &current)?;
         self.writer
-            .write_json(Path::new(&self.file_path), &current)
+            .write_json(&self.file_path, &current)
             .await
             .map_err(|error| error.cause)?;
         drop(providers);
@@ -242,11 +242,7 @@ impl SettingsStore {
             &generation_references(&previous, "executorId"),
         )?;
         let providers = self.retain_providers(&candidate, &previous)?;
-        if let Err(error) = self
-            .writer
-            .write_json(Path::new(&self.file_path), &candidate)
-            .await
-        {
+        if let Err(error) = self.writer.write_json(&self.file_path, &candidate).await {
             if error.renamed {
                 let mut pending = self.pending.borrow_mut();
                 let pending = pending.get_or_insert_with(|| PendingDurability {
@@ -307,10 +303,10 @@ fn generation_references(settings: &ProjectSettings, field: &str) -> Vec<String>
         .collect()
 }
 
-async fn read(file_path: &str) -> StoreResult<(ProjectSettings, bool)> {
+async fn read(file_path: &Path) -> StoreResult<(ProjectSettings, bool)> {
     Ok(JsonFileStore::default()
         .read_json_state_file(
-            Path::new(file_path),
+            file_path,
             || (empty_settings(), false),
             |value| {
                 if !value.is_object() {

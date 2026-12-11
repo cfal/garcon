@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use garcon_base::persistence::{DetachedWrites, Persistence};
@@ -17,7 +17,6 @@ use garcon_js::{
     collation::Collation,
     date_parse::date_parse,
     json,
-    path::native,
 };
 use serde_json::Value;
 use tokio::fs;
@@ -55,7 +54,7 @@ impl DiagnosticError for CanvasError {
 }
 
 pub struct CanvasStore {
-    directory: String,
+    directory: PathBuf,
     clock: Rc<dyn Clock>,
     lock: KeyedLock,
     persistence: Persistence,
@@ -69,7 +68,7 @@ impl CanvasStore {
 
     pub fn new(workspace_dir: &str, clock: Rc<dyn Clock>) -> Rc<Self> {
         Rc::new(Self {
-            directory: native::join(&[workspace_dir, "chat-canvases"]),
+            directory: Path::new(workspace_dir).join("chat-canvases"),
             clock,
             lock: KeyedLock::new(),
             persistence: Persistence::default(),
@@ -87,7 +86,7 @@ impl CanvasStore {
 
     async fn list_with(
         &self,
-        read: impl AsyncFn(String) -> std::io::Result<Vec<u8>>,
+        read: impl AsyncFn(PathBuf) -> std::io::Result<Vec<u8>>,
     ) -> Result<CanvasListResponse> {
         let mut catalog = CanvasListResponse {
             canvases: Vec::new(),
@@ -140,7 +139,7 @@ impl CanvasStore {
     async fn get_with(
         &self,
         id: &str,
-        read: &impl AsyncFn(String) -> std::io::Result<Vec<u8>>,
+        read: &impl AsyncFn(PathBuf) -> std::io::Result<Vec<u8>>,
     ) -> Result<ChatCanvas> {
         let path = self.path(id)?;
         let raw = match read(path).await {
@@ -300,11 +299,11 @@ impl CanvasStore {
             .await
     }
 
-    fn path(&self, id: &str) -> Result<String> {
+    fn path(&self, id: &str) -> Result<PathBuf> {
         if !is_canvas_id(&Value::String(id.into())) {
             return Err(CanvasError::new("CANVAS_INVALID", "Invalid canvas ID", 400).into());
         }
-        Ok(native::join(&[&self.directory, &format!("{id}.json")]))
+        Ok(self.directory.join(format!("{id}.json")))
     }
 }
 
@@ -329,10 +328,10 @@ fn assert_revision(canvas: &ChatCanvas, expected: u64) -> Result<()> {
     Err(CanvasError::new("CANVAS_CONFLICT", "This canvas changed in another client. Load the latest version or save your work as a copy.", 409).into())
 }
 
-async fn write(path: &str, canvas: &ChatCanvas) -> Result<()> {
+async fn write(path: &Path, canvas: &ChatCanvas) -> Result<()> {
     JsonFileStore::default()
         .write_json_file_atomic(
-            Path::new(path),
+            path,
             canvas,
             JsonWriteOptions {
                 access: FileAccess::OwnerOnly,

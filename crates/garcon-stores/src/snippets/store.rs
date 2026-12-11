@@ -12,7 +12,7 @@ use garcon_contract::snippets::{
     SNIPPET_MAX_COUNT, Snippet, SnippetDefinitionInput, SnippetErrorCode, SnippetsSnapshot,
     normalize_snippet, sort_snippets_by_short_name,
 };
-use garcon_js::{json, path::native};
+use garcon_js::json;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::fs;
@@ -180,7 +180,7 @@ impl SnippetStore {
         workspace_dir: &str,
         writer: Rc<dyn AtomicBytesWriter>,
     ) -> Result<Rc<Self>> {
-        let path = native::join(&[workspace_dir, "snippets.json"]);
+        let path = Path::new(workspace_dir).join("snippets.json");
         let file = match fs::read(&path).await {
             Ok(raw) => {
                 let value = parse_stored_json(&String::from_utf8_lossy(&raw), "snippets.json")?;
@@ -189,7 +189,7 @@ impl SnippetStore {
                     let payload =
                         serialize_pretty_json_bytes(&file).map_err(WriteFileError::from)?;
                     writer
-                        .write_bytes(Path::new(&path), &payload)
+                        .write_bytes(&path, &payload)
                         .await
                         .map_err(map_catalog_write_error::<SnippetPolicy>)?;
                 }

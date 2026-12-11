@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::PathBuf;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -86,7 +86,7 @@ pub(crate) struct CatalogCommit<S, T> {
 pub(crate) struct RevisionedCatalog<P: CatalogPolicy>(Rc<Inner<P>>);
 
 struct Inner<P: CatalogPolicy> {
-    path: String,
+    path: PathBuf,
     lock: Mutex<()>,
     persistence: Persistence,
     state: RefCell<Rc<P::State>>,
@@ -102,7 +102,7 @@ impl<P: CatalogPolicy> Clone for RevisionedCatalog<P> {
 }
 
 impl<P: CatalogPolicy> RevisionedCatalog<P> {
-    pub(crate) fn new(path: String, initial: P::State, writer: Rc<dyn AtomicBytesWriter>) -> Self {
+    pub(crate) fn new(path: PathBuf, initial: P::State, writer: Rc<dyn AtomicBytesWriter>) -> Self {
         Self(Rc::new(Inner {
             path,
             lock: Mutex::new(()),
@@ -170,10 +170,7 @@ impl<P: CatalogPolicy> RevisionedCatalog<P> {
                     return Err(over_limit());
                 }
                 let lease = retain(&draft, &before)?;
-                let write = inner
-                    .writer
-                    .write_bytes(Path::new(&inner.path), &payload)
-                    .await;
+                let write = inner.writer.write_bytes(&inner.path, &payload).await;
                 let result = match write {
                     Ok(()) => {
                         let draft = Rc::new(draft);
