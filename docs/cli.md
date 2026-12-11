@@ -513,13 +513,13 @@ garcon-cli browser release <tab-id>
 | `hover <tab-id> <ref>` | Moves the pointer over the element. |
 | `type <tab-id> <ref> <text\|-> [--submit]` | Replaces the field's value; `--submit` presses Enter afterwards. |
 | `press <tab-id> <key>` | Presses a key such as `Enter`, `Tab` or `Control+A`. |
-| `select <tab-id> <ref> <value>...` | Selects options by value or visible label. |
-| `scroll <tab-id> [--ref <ref>] [--dx <px>] [--dy <px>]` | Scrolls at the element or the viewport centre. |
+| `select <tab-id> <ref> <value>...` | Selects options by value or visible label. A single-choice select takes exactly one value. |
+| `scroll <tab-id> [--ref <ref>] [--dx <px>] [--dy <px>]` | Scrolls at the element or the viewport centre and returns once the scroll has settled. |
 | `upload <tab-id> <ref> <path>...` | Sets up to 32 files on a file input. |
-| `evaluate <tab-id> <expression\|->` | Evaluates JavaScript in the page and prints the JSON result. |
+| `evaluate <tab-id> <expression\|->` | Evaluates JavaScript in the page and prints the JSON result. `undefined` prints as `undefined` and has a null `valueJson` with `--json`; functions, symbols and `NaN` print as a JSON string of their description. |
 | `wait <tab-id> [--text <text>] [--url <fragment>] [--timeout-ms <ms>]` | Waits for page text or a URL fragment, polling every 250 ms for 1 to 30,000 ms (default 10,000). |
-| `screenshot <tab-id> --output <file> [--force]` | Writes a PNG of the viewport. |
-| `dialog <tab-id> accept\|dismiss [--text <prompt-text>]` | Answers the tab's open JavaScript dialog. |
+| `screenshot <tab-id> --output <file.png> [--force]` | Writes a PNG of the viewport, whatever the file's extension. |
+| `dialog <tab-id> accept\|dismiss [--text <prompt-text>]` | Answers the tab's open JavaScript dialog. `accept` without `--text` submits a prompt's default text; `--text` applies only to `prompt()` dialogs. |
 | `release <tab-id>` | Clears the agent's hold so a person or another agent can use the tab. |
 
 Every command accepts `--executor local|<uuid>`. Without it, commands use the
@@ -546,7 +546,14 @@ Refs come from the tab's latest snapshot. A newer snapshot or a main-frame
 navigation clears them, and a cleared ref fails with `BROWSER_STALE_REF`: take
 a new snapshot and use its refs. Snapshots are capped at 20,000 characters and
 evaluation results at 64 KiB; truncation is reported on stderr. While a
-JavaScript dialog is open, page actions fail until `dialog` answers it.
+JavaScript dialog is open, page actions fail until `dialog` answers it. No
+command waits for a dialog to appear; poll `tabs --json` and read the tab's
+`dialog`, which reports its kind, message and any default prompt text.
+
+An executor holds at most eight browser tabs, and popups count against that limit.
+A popup a page opens beyond it is closed at once, although the page's
+`window.open` still returns a window object; close a tab and repeat the
+action if a popup is missing.
 
 Plain output after an action prints the tab's ID, URL, title and holder, plus
 any open dialog, loading state and downloads with their executor paths;
@@ -560,8 +567,9 @@ runs; one trailing line ending is removed from typed text. Upload paths name
 files on the tab's executor. When the tab is on the CLI's own executor,
 relative paths resolve against the current directory; for another executor
 they must be absolute and are sent unchanged. `screenshot --output` writes a
-private file where the CLI runs, atomically, and refuses an existing path
-unless `--force` is supplied.
+private PNG file where the CLI runs, atomically, refuses an existing path
+unless `--force` is supplied, and always refuses a directory. A failed write
+reports the operating system's reason, such as a missing parent directory.
 
 Actions are submitted once and never retried automatically. A timeout, lost
 reply, interruption or server error after submission can mean the action ran;

@@ -445,8 +445,13 @@ impl BrowserAutomationAction {
                 reference: target,
                 text: value,
                 ..
-            } => (!reference(target) || !text(value))
-                .then_some("Type needs a ref and at most 64 KiB of text."),
+            } => {
+                if !reference(target) {
+                    Some("Type needs a ref.")
+                } else {
+                    (!text(value)).then_some("Type text is longer than 64 KiB.")
+                }
+            }
             BrowserAutomationAction::Press { key } => (key.is_empty() || key.len() > MAX_KEY_BYTES)
                 .then_some("Press needs a key such as Enter or Control+A."),
             BrowserAutomationAction::Select {
@@ -475,9 +480,14 @@ impl BrowserAutomationAction {
                     .iter()
                     .any(|path| path.is_empty() || path.len() > MAX_PATH_BYTES))
             .then_some("Upload needs a ref and 1-32 executor file paths."),
-            BrowserAutomationAction::Evaluate { expression } => (expression.trim().is_empty()
-                || expression.len() > BROWSER_MAX_EXPRESSION_BYTES)
-                .then_some("Evaluate needs an expression of at most 64 KiB."),
+            BrowserAutomationAction::Evaluate { expression } => {
+                if expression.trim().is_empty() {
+                    Some("Evaluate needs an expression; the given one is empty.")
+                } else {
+                    (expression.len() > BROWSER_MAX_EXPRESSION_BYTES)
+                        .then_some("The expression is longer than 64 KiB.")
+                }
+            }
             BrowserAutomationAction::Wait {
                 text: wanted,
                 url_includes,
@@ -523,7 +533,7 @@ pub enum BrowserAutomationResult {
     Done,
     #[serde(rename_all = "camelCase")]
     Evaluated {
-        value_json: String,
+        value_json: Option<String>,
         truncated: bool,
     },
     #[serde(rename_all = "camelCase")]

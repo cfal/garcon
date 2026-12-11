@@ -20,6 +20,9 @@ const MAX_SNAPSHOT_FRAMES: usize = 20;
 const EVALUATE_TIMEOUT: Duration = Duration::from_secs(10);
 const WAIT_POLL: Duration = Duration::from_millis(250);
 const SETTLE_DELAY: Duration = Duration::from_millis(150);
+const SCROLL_POLL: Duration = Duration::from_millis(50);
+const SCROLL_START_LIMIT: Duration = Duration::from_millis(500);
+const SCROLL_SETTLE_LIMIT: Duration = Duration::from_secs(2);
 const SCREENSHOT_MAX_BASE64_BYTES: usize = 6 * 1024 * 1024;
 const SCREENSHOT_SCALES: [f64; 5] = [1.0, 0.75, 0.5, 0.35, 0.25];
 
@@ -57,6 +60,7 @@ const PREPARE_TEXT_FUNCTION: &str = "function (text) {
 const SELECT_OPTIONS_FUNCTION: &str = "function (values) {
   if (!(this instanceof HTMLSelectElement)) return -1;
   const wanted = new Set(values);
+  if (!this.multiple && wanted.size > 1) return -2;
   let matched = 0;
   for (const option of this.options) {
     const hit = wanted.has(option.value) || wanted.has(option.label)
@@ -215,6 +219,39 @@ impl Page<'_> {
         .map(drop)
     }
 
+    async fn scroll_offsets(&self, point: (f64, f64)) -> Result<Value, DomainError> {
+        let (x, y) = point;
+        let offsets = self
+            .call(
+                "Runtime.evaluate",
+                json!({
+                    "expression": format!(
+                        "(() => {{ const offsets = [scrollX, scrollY]; for (let node = document.elementFromPoint({x}, {y}); node; node = node.parentElement) offsets.push(node.scrollLeft, node.scrollTop); return offsets; }})()"
+                    ),
+                    "returnByValue": true,
+                }),
+            )
+            .await?;
+        Ok(offsets["result"]["value"].clone())
+    }
+
+    async fn settle_scroll(&self, point: (f64, f64), before: Value) -> Result<(), DomainError> {
+        let started = Instant::now();
+        let mut previous = before;
+        let mut moved = false;
+        while started.elapsed() < SCROLL_SETTLE_LIMIT {
+            tokio::time::sleep(SCROLL_POLL).await;
+            let current = self.scroll_offsets(point).await?;
+            if current != previous {
+                moved = true;
+                previous = current;
+            } else if moved || started.elapsed() >= SCROLL_START_LIMIT {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     async fn settle(&self) -> Result<(), DomainError> {
         tokio::time::sleep(SETTLE_DELAY).await;
         wait_for_load(self.tab).await;
@@ -261,6 +298,10 @@ pub(super) fn preflight(
         | BrowserAutomationAction::Select { reference, .. }
         | BrowserAutomationAction::Upload { reference, .. } => Some(reference),
         BrowserAutomationAction::Scroll { reference, .. } => reference.as_ref(),
+        BrowserAutomationAction::Press { key } => {
+            keys::parse_chord(key).ok_or_else(|| unknown_key(key))?;
+            None
+        }
         _ => None,
     };
     let Some(reference) = reference else {
@@ -365,11 +406,7 @@ pub(super) async fn run(
             Ok(BrowserAutomationResult::Done)
         }
         BrowserAutomationAction::Press { key } => {
-            let chord = keys::parse_chord(key).ok_or_else(|| {
-                errors::action_failed(format!(
-                    "Unknown key {key}. Use a character or a key name such as Enter, Tab, Escape or ArrowDown, with optional Control+, Alt+, Meta+ or Shift+."
-                ))
-            })?;
+            let chord = keys::parse_chord(key).ok_or_else(|| unknown_key(key))?;
             page.press(&chord).await?;
             page.settle().await?;
             Ok(BrowserAutomationResult::Done)
@@ -385,6 +422,9 @@ pub(super) async fn run(
             match matched.as_i64() {
                 Some(-1) => Err(errors::action_failed(format!(
                     "Element {reference} is not a select element."
+                ))),
+                Some(-2) => Err(DomainError::new_validation(format!(
+                    "Element {reference} allows one choice; give a single value or label."
                 ))),
                 Some(0) | None => Err(errors::action_failed(format!(
                     "No option of {reference} matches the given values or labels."
@@ -407,12 +447,14 @@ pub(super) async fn run(
                     )
                 }
             };
+            let before = page.scroll_offsets(point).await?;
             page.mouse(
                 "mouseWheel",
                 point,
                 json!({"deltaX": delta_x, "deltaY": delta_y}),
             )
             .await?;
+            page.settle_scroll(point, before).await?;
             Ok(BrowserAutomationResult::Done)
         }
         BrowserAutomationAction::Upload { reference, paths } => {
@@ -421,14 +463,27 @@ pub(super) async fn run(
         BrowserAutomationAction::Evaluate { expression } => {
             let result = page.evaluate(expression).await?;
             let value = match result.get("value") {
-                Some(value) => serde_json::to_string(value)
-                    .map_err(|error| errors::action_failed(error.to_string()))?,
-                None => result["description"]
-                    .as_str()
-                    .or_else(|| result["type"].as_str())
-                    .map_or_else(|| "undefined".to_owned(), |text| format!("{text:?}")),
+                Some(value) => Some(
+                    serde_json::to_string(value)
+                        .map_err(|error| errors::action_failed(error.to_string()))?,
+                ),
+                None if result["type"] == "undefined" => None,
+                None => Some(format!(
+                    "{:?}",
+                    result["description"]
+                        .as_str()
+                        .or_else(|| result["type"].as_str())
+                        .unwrap_or_default()
+                )),
             };
-            let (value_json, truncated) = truncate_bytes(value, BROWSER_MAX_EVALUATE_RESULT_BYTES);
+            let (value_json, truncated) = match value {
+                Some(value) => {
+                    let (value, truncated) =
+                        truncate_bytes(value, BROWSER_MAX_EVALUATE_RESULT_BYTES);
+                    (Some(value), truncated)
+                }
+                None => (None, false),
+            };
             Ok(BrowserAutomationResult::Evaluated {
                 value_json,
                 truncated,
@@ -536,15 +591,9 @@ async fn upload(
         return Err(errors::site_denied("uploads", &target.frame_url));
     }
     for path in paths {
-        let readable = std::path::Path::new(path).is_absolute()
-            && tokio::fs::metadata(path)
-                .await
-                .is_ok_and(|metadata| metadata.is_file());
-        if !readable {
-            return Err(errors::action_failed(format!(
-                "{path} is not an absolute path to a file on this executor."
-            )));
-        }
+        upload_file_problem(path)
+            .await
+            .map_or(Ok(()), |problem| Err(errors::action_failed(problem)))?;
     }
     page.call(
         "DOM.setFileInputFiles",
@@ -643,6 +692,28 @@ async fn screenshot(page: &Page<'_>) -> Result<BrowserAutomationResult, DomainEr
     Err(errors::action_failed(
         "The page is too detailed to screenshot within the size limit. Resize the tab smaller and try again.",
     ))
+}
+
+fn unknown_key(key: &str) -> DomainError {
+    DomainError::new_validation(format!(
+        "Unknown key {key}. Use a character or a key name such as Enter, Tab, Escape or ArrowDown, with optional Control+, Alt+, Meta+ or Shift+."
+    ))
+}
+
+async fn upload_file_problem(path: &str) -> Option<String> {
+    if !std::path::Path::new(path).is_absolute() {
+        return Some(format!(
+            "{path} is not an absolute path. Upload paths are files on this executor."
+        ));
+    }
+    match tokio::fs::metadata(path).await {
+        Ok(metadata) if metadata.is_file() => None,
+        Ok(_) => Some(format!("{path} is not a regular file on this executor.")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Some(format!("{path} does not exist on this executor."))
+        }
+        Err(error) => Some(format!("{path} cannot be read on this executor: {error}.")),
+    }
 }
 
 fn button_name(button: BrowserMouseButton) -> &'static str {

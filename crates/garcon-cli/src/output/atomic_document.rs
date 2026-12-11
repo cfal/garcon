@@ -16,19 +16,43 @@ pub struct DocumentOutput<'a> {
 }
 
 pub async fn refuse_existing_document_output(input: DocumentOutput<'_>) -> Result<(), CliError> {
+    refuse_directory_output(input).await?;
     match file_access(input.output_path).await {
         Ok(()) => Err(already_exists(input)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(CliError::new(
-            input.phase,
-            format!(
-                "cannot inspect {} output path: {}",
-                input.noun, input.output_path
-            ),
-            CliExitCode::ConnectionFailure,
-        )
-        .with_cause(error)),
+        Err(error) => Err(cannot_inspect(input, error)),
     }
+}
+
+pub async fn refuse_directory_output(input: DocumentOutput<'_>) -> Result<(), CliError> {
+    match fs::metadata(input.output_path).await {
+        Ok(metadata) if metadata.is_dir() => Err(argument_error(format!(
+            "output is a directory; give a file path for the {}: {}",
+            input.noun, input.output_path
+        ))),
+        Ok(_) => Ok(()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(cannot_inspect(input, error)),
+    }
+}
+
+fn cannot_inspect(input: DocumentOutput<'_>, error: io::Error) -> CliError {
+    CliError::new(
+        input.phase,
+        format!(
+            "cannot inspect {} output path: {}: {error}",
+            input.noun, input.output_path
+        ),
+        CliExitCode::ConnectionFailure,
+    )
+    .with_cause(error)
 }
 
 fn already_exists(input: DocumentOutput<'_>) -> CliError {
@@ -103,10 +127,13 @@ async fn publish(
     temporary_path: &str,
     signal: Option<&CancellationToken>,
 ) -> Result<(), CliError> {
-    let failed = |error| {
+    let failed = |error: io::Error| {
         CliError::new(
             input.phase,
-            format!("failed to write {}: {}", input.noun, input.output_path),
+            format!(
+                "failed to write {}: {}: {error}",
+                input.noun, input.output_path
+            ),
             CliExitCode::ConnectionFailure,
         )
         .with_cause(error)
