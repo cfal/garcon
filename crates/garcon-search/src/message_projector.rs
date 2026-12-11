@@ -8,6 +8,7 @@ use garcon_contract::{
     chat_types::{ChatMessage, CommandOutputChannel, ToolUseChatMessage},
     command_output::is_clean_command_success,
 };
+use garcon_js::Number;
 use serde::Serialize;
 
 use crate::rows::{SEARCH_TIMESTAMP_MAX_BYTES, SearchMessageRowInput};
@@ -89,6 +90,21 @@ fn enum_text(value: impl Serialize) -> String {
     encoded.trim_matches('"').to_owned()
 }
 
+fn fx_vision_text(
+    image_ids: impl IntoIterator<Item = Number>,
+    paths: &Option<Vec<String>>,
+    focus: &str,
+    budget: &mut ExtractionBudget,
+) -> String {
+    let paths = budget.nested(|nested| nested.optional_strings(paths.as_deref(), 0));
+    budget.join(
+        image_ids
+            .into_iter()
+            .map(|value| Cow::Owned(value.to_js_string()))
+            .chain([Cow::Borrowed(paths.as_str()), Cow::Borrowed(focus)]),
+    )
+}
+
 fn tool_text(message: &ToolUseChatMessage, budget: &mut ExtractionBudget) -> String {
     use ToolUseChatMessage::*;
     match message {
@@ -117,6 +133,69 @@ fn tool_text(message: &ToolUseChatMessage, budget: &mut ExtractionBudget) -> Str
                 &domains,
             ])
         }
+        FxShell {
+            action,
+            session_id,
+            chars,
+            yield_time_ms,
+            force,
+            ..
+        } => budget.join([
+            enum_text(*action).as_str(),
+            session_id,
+            maybe(chars),
+            yield_time_ms
+                .map(|value| value.to_js_string())
+                .as_deref()
+                .unwrap_or_default(),
+            force
+                .map(|value| if value { "true" } else { "false" })
+                .unwrap_or_default(),
+        ]),
+        FxMonitor {
+            action,
+            command,
+            label,
+            id,
+            ..
+        } => budget.join([
+            enum_text(*action).as_str(),
+            maybe(command),
+            maybe(label),
+            maybe(id),
+        ]),
+        FxSubagent {
+            action,
+            agent,
+            agents,
+            message,
+            instructions,
+            report,
+            model,
+            effort,
+            profile,
+            ..
+        } => {
+            let agents = budget.nested(|nested| nested.optional_strings(agents.as_deref(), 0));
+            budget.join([
+                enum_text(*action).as_str(),
+                maybe(agent),
+                &agents,
+                maybe(message),
+                maybe(instructions),
+                maybe(report),
+                maybe(model),
+                maybe(effort),
+                maybe(profile),
+            ])
+        }
+        FxVision {
+            image_ids,
+            paths,
+            focus,
+            ..
+        } => fx_vision_text(image_ids.iter().flatten().copied(), paths, focus, budget),
+        FxInstallSkill { source, skill, .. } => budget.join([source, maybe(skill)]),
         Exec { language, code, .. } => budget.join([language, code]),
         Wait {
             execution_id,
@@ -319,5 +398,25 @@ fn tool_text(message: &ToolUseChatMessage, budget: &mut ExtractionBudget) -> Str
             budget.join([raw_name, &input])
         }
         TodoRead { .. } | EnterPlanMode { .. } | AmpMermaid { .. } => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fx_vision_stringifies_only_the_ids_that_fit_the_search_budget() {
+        let mut stringified = 0;
+        let ids = std::iter::repeat_n(Number(1.0), 100_000).inspect(|_| stringified += 1);
+        let mut budget = ExtractionBudget::new(MAX_TOOL_INPUT_CHARS, MAX_RECURSIVE_NODES);
+        let text = fx_vision_text(ids, &None, "focus", &mut budget);
+        let expected = std::iter::repeat_n("1", 8_000)
+            .collect::<Vec<_>>()
+            .join(" ")
+            + " ";
+        assert_eq!(stringified, 8_001);
+        assert_eq!(text, expected);
+        assert_eq!(garcon_js::utf16::len(&text), MAX_TOOL_INPUT_CHARS);
     }
 }

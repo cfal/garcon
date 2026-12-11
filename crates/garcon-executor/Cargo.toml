@@ -24,6 +24,7 @@ garcon-agent-codex.workspace = true
 garcon-agent-cursor.workspace = true
 garcon-agent-direct.workspace = true
 garcon-agent-factory.workspace = true
+garcon-agent-fx.workspace = true
 garcon-agent-opencode.workspace = true
 garcon-agent-pi.workspace = true
 garcon-agent-shell.workspace = true

@@ -1607,6 +1607,123 @@ async fn an_oversized_stderr_line_is_rejected_even_while_a_send_holds_output() {
         .await;
 }
 
+async fn strict_frame_error(frame: &[u8], max_line_bytes: usize) -> String {
+    let (process, control) = FakeAcpProcess::create();
+    let process = RefCell::new(Some(process));
+    let transport = AcpTransport::with_line_limit(
+        AcpTransportOptions {
+            spawn: Some(Rc::new(move |_| {
+                process
+                    .borrow_mut()
+                    .take()
+                    .ok_or_else(|| plain_error("the process was spawned twice"))
+            })),
+            request_timeout_ms: None,
+        },
+        max_line_bytes,
+    )
+    .with_strict_frames();
+    transport
+        .connect(&spec("agent", &[], BTreeMap::new()))
+        .await
+        .unwrap();
+    let request = transport.request("test", None, AcpRequestOptions::default());
+    control.write_stdout(frame);
+    let error = within(request).await.unwrap_err();
+    assert!(!transport.is_connected());
+    assert_eq!(control.kills(), [AcpSignal::Sigkill]);
+    error.to_string()
+}
+
+#[tokio::test(start_paused = true)]
+async fn strict_frames_accept_valid_notifications_results_and_errors() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (process, control) = FakeAcpProcess::create();
+            let transport = transport_for(process, 1_000.0).with_strict_frames();
+            let notifications = Rc::new(RefCell::new(Vec::new()));
+            let _subscription = transport.on_rpc_message({
+                let notifications = Rc::clone(&notifications);
+                move |message| {
+                    notifications.borrow_mut().push(text(message));
+                    Ok(())
+                }
+            });
+            transport
+                .connect(&spec("agent", &[], BTreeMap::new()))
+                .await
+                .unwrap();
+            control.write_stdout_line(
+                &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"synthetic"}}),
+            );
+            let first = transport.request("test", None, AcpRequestOptions::default());
+            control.write_stdout_line(&json!({"jsonrpc":"2.0","id":1,"result":{"ok":true}}));
+            assert_eq!(within(first).await.unwrap(), json!({"ok":true}));
+            let second = transport.request("test", None, AcpRequestOptions::default());
+            control.write_stdout_line(
+                &json!({"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"Synthetic failure"}}),
+            );
+            assert_eq!(
+                within(second).await.unwrap_err().to_string(),
+                "Synthetic failure"
+            );
+            assert_eq!(
+                notifications.take(),
+                [text(&json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"synthetic"}}))]
+            );
+            transport.close();
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn strict_frames_fail_closed_on_invalid_json() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let error = strict_frame_error(b"not json\n", MAX_OUTPUT_LINE_BYTES).await;
+            assert!(
+                error.starts_with("ACP transport received invalid JSON: "),
+                "{error}"
+            );
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn strict_frames_fail_closed_on_non_rpc_envelopes() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for frame in [
+                &b"[]\n"[..],
+                &b"{\"id\":1,\"result\":null}\n"[..],
+                &b"{\"jsonrpc\":\"2.0\"}\n"[..],
+                &b"{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":\"bad\",\"message\":\"failure\"}}\n"[..],
+            ] {
+                assert_eq!(
+                    strict_frame_error(frame, MAX_OUTPUT_LINE_BYTES).await,
+                    "ACP transport received a non-JSON-RPC frame",
+                    "{}",
+                    String::from_utf8_lossy(frame)
+                );
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn strict_frames_keep_the_oversize_line_failure_closed() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let frame = format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"{}\"}}\n",
+                "x".repeat(64)
+            );
+            let error = strict_frame_error(frame.as_bytes(), 16).await;
+            assert_eq!(error, "ACP stdout line exceeds 16 bytes");
+        })
+        .await;
+}
+
 local_tests! {
     paused:
         resolves_requests_and_clears_their_timeout,

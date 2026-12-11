@@ -28,6 +28,7 @@ Common options and environment variables:
 - `CLAUDE_BINARY`, `AMP_BINARY`, `FACTORY_BINARY`: native CLI overrides.
 - `GARCON_CODEX_CLI`: Codex executable on this executor, including device login. Defaults to `codex` on the service's `PATH` (`codex.exe` on Windows). App-server requires Codex 0.171.0 or newer.
 - `GARCON_CURSOR_BINARY`: Cursor Agent CLI override.
+- `GARCON_FX_BINARY`: Vercel fx coding-agent CLI override on the selected executor. Defaults to `fx` on PATH. See [Vercel fx](fx.md).
 - `CURSOR_API_KEY`: Cursor Agent API key for native sessions.
 - `GARCON_ANTIGRAVITY_BINARY`: Antigravity CLI (`agy`) override; defaults to `agy` on `PATH`.
 - `GARCON_ANTIGRAVITY_AUTH_METHOD`: Antigravity sign-in method: `oauth-personal`, `oauth-business`, `gemini-api-key`, or `agent-platform`. Defaults to `gemini-api-key` when `GEMINI_API_KEY` is set, otherwise `oauth-personal`.

@@ -9,6 +9,7 @@ members = [
   "crates/garcon-agent-cursor",
   "crates/garcon-agent-direct",
   "crates/garcon-agent-factory",
+  "crates/garcon-agent-fx",
   "crates/garcon-agent-opencode",
   "crates/garcon-agent-pi",
   "crates/garcon-agent-shell",
@@ -56,6 +57,7 @@ garcon-agent-codex = { path = "crates/garcon-agent-codex" }
 garcon-agent-cursor = { path = "crates/garcon-agent-cursor" }
 garcon-agent-direct = { path = "crates/garcon-agent-direct" }
 garcon-agent-factory = { path = "crates/garcon-agent-factory" }
+garcon-agent-fx = { path = "crates/garcon-agent-fx" }
 garcon-agent-opencode = { path = "crates/garcon-agent-opencode" }
 garcon-agent-pi = { path = "crates/garcon-agent-pi" }
 garcon-agent-shell = { path = "crates/garcon-agent-shell" }

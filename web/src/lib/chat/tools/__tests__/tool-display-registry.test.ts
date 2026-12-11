@@ -13,6 +13,11 @@ import {
 	BashToolUseMessage,
 	ClaudeMonitorToolUseMessage,
 	ClaudeToolSearchToolUseMessage,
+	FxShellToolUseMessage,
+	FxMonitorToolUseMessage,
+	FxSubagentToolUseMessage,
+	FxVisionToolUseMessage,
+	FxInstallSkillToolUseMessage,
 	ExecToolUseMessage,
 	CodexSubagentToolUseMessage,
 	ExternalToolUseMessage,
@@ -33,6 +38,11 @@ describe('TOOL_DISPLAY_REGISTRY', () => {
 			'bash-tool-use',
 			'claude-tool-search-tool-use',
 			'claude-monitor-tool-use',
+			'fx-shell-tool-use',
+			'fx-monitor-tool-use',
+			'fx-subagent-tool-use',
+			'fx-vision-tool-use',
+			'fx-install-skill-tool-use',
 			'exec-tool-use',
 			'wait-tool-use',
 			'read-tool-use',
@@ -109,6 +119,26 @@ describe('TOOL_DISPLAY_REGISTRY', () => {
 			webSocketUrl: 'ws://synthetic.invalid/events', webSocketProtocols: ['synthetic-events'],
 			persistent: true, allowedDomains: ['synthetic.invalid'],
 		});
+	});
+
+	it('displays every explicit fx variant by message type with its typed native fields', () => {
+		const messages = [
+			[new FxShellToolUseMessage('', 'shell', 'interact', 'shell-1', 'next\n', 250, false), 'Shell'],
+			[new FxMonitorToolUseMessage('', 'monitor', 'start', 'printf watch', 'Synthetic watch'), 'Monitor'],
+			[new FxSubagentToolUseMessage('', 'subagent', 'message', 'reviewer', undefined, 'Inspect'), 'Subagent'],
+			[new FxVisionToolUseMessage('', 'vision', 'Compare images', [1, 2]), 'Vision'],
+			[new FxInstallSkillToolUseMessage('', 'install', 'example/synthetic@skill'), 'Install skill'],
+		] as const;
+		for (const [message, label] of messages) {
+			expect(getToolDisplayLabel(message)).toBe(label);
+			const rule = TOOL_DISPLAY_REGISTRY[message.type];
+			expect(rule.input).toMatchObject({ mode: 'collapsible', label, defaultOpen: false });
+			const props = rule.input.getContentProps?.(getToolDisplayDetails(message));
+			expect(props?.format).toBe('code');
+			expect(JSON.parse(String(props?.content))).toMatchObject(
+				JSON.parse(JSON.stringify(getToolDisplayDetails(message))),
+			);
+		}
 	});
 
 	it.each([

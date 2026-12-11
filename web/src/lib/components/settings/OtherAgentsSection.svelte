@@ -15,7 +15,7 @@
 	>;
 
 	type AgentConfig = {
-		id: 'opencode' | 'amp' | 'cursor' | 'factory' | 'pi';
+		id: 'opencode' | 'amp' | 'cursor' | 'factory' | 'fx' | 'pi';
 		loginCommand: string;
 	};
 
@@ -23,6 +23,7 @@
 		{ id: 'amp', loginCommand: 'amp login' },
 		{ id: 'cursor', loginCommand: 'cursor-agent login' },
 		{ id: 'factory', loginCommand: 'droid' },
+		{ id: 'fx', loginCommand: 'fx login' },
 		{ id: 'opencode', loginCommand: 'opencode auth login' },
 		{ id: 'pi', loginCommand: 'pi' },
 	];

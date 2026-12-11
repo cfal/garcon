@@ -1584,6 +1584,7 @@
 	"agent_direct_openai_chat_completions": "Chat Completions",
 	"agent_direct_openai_responses": "Responses",
 	"agent_factory": "Factory",
+	"agent_fx": "Vercel fx",
 	"agent_opencode": "OpenCode",
 	"agent_openai_oauth": "OpenAI OAuth",
 	"agent_pi": "Pi",

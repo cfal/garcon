@@ -88,11 +88,28 @@ RUN set -eu; \
 
 FROM base AS runtime
 
+ARG TARGETARCH
 ARG GARCON_UID=1000
 ARG GARCON_GID=1000
 ARG OPENCODE_VERSION=1.19.6
 ARG CODEX_VERSION=0.171.0
 ARG PI_VERSION=1.6.0
+
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+      amd64) fx_arch=x86_64; sha=20bd61ac3d0558344d540f114d05088fc9f9f4cfeacfed394e785c9ac5af684a ;; \
+      arm64) fx_arch=aarch64; sha=cbe0e41a57e031d841f333a83ca18acc3dd0a33943ecbe91a428420a6adb72c8 ;; \
+      *) echo "Unsupported fx architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    stage="$(mktemp -d)"; \
+    cd "$stage"; \
+    curl -fsSL "https://github.com/vercel-labs/fx/releases/download/v0.0.20/fx-linux-${fx_arch}.tar.gz" -o fx.tar.gz; \
+    printf '%s  fx.tar.gz\n' "$sha" | sha256sum -c -; \
+    tar xzf fx.tar.gz fx LICENSE THIRD_PARTY_NOTICES.md; \
+    install -m 0755 fx /usr/local/bin/fx; \
+    install -Dm 0644 LICENSE /usr/local/share/doc/fx/LICENSE; \
+    install -m 0644 THIRD_PARTY_NOTICES.md /usr/local/share/doc/fx/; \
+    cd /; rm -r "$stage"
 
 RUN npm install -g "opencode-ai@${OPENCODE_VERSION}" \
       "@earendil-works/pi-coding-agent@${PI_VERSION}" && npm cache clean --force
@@ -144,6 +161,7 @@ RUN codex --version && pi --version && \
       "${HOME}/.config" \
       "${HOME}/.cursor" \
       "${HOME}/.factory" \
+      "${HOME}/.fx" \
       "${HOME}/.garcon" \
       "${HOME}/.gemini" \
       "${HOME}/.local/share/amp" \
@@ -161,6 +179,7 @@ RUN codex --version && pi --version && \
       "${HOME}/.config/opencode" \
       "${HOME}/.cursor" \
       "${HOME}/.factory" \
+      "${HOME}/.fx" \
       "${HOME}/.garcon" \
       "${HOME}/.gemini" \
       "${HOME}/.local/share/amp" \

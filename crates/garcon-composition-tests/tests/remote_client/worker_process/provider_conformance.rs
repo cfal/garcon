@@ -71,6 +71,7 @@ fn expected_roster() -> Vec<Reported> {
             ("antigravity", None),
             ("factory", generation(80.0, FACTORY_MODELS.default)),
             ("pi", None),
+            ("fx", None),
         ]
         .map(|(id, generation)| Reported {
             id: id.into(),

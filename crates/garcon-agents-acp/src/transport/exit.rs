@@ -22,6 +22,21 @@ impl TransportInner {
         self.disconnected.notify_one();
     }
 
+    pub(super) fn close_for_release(&self) -> Option<(ExitedFuture, String)> {
+        let (process, child) = {
+            let state = self.state.borrow();
+            (
+                state.process.clone(),
+                state.child.as_ref().map_or_else(
+                    || TRANSPORT_CHILD.to_owned(),
+                    |child| child.key().to_owned(),
+                ),
+            )
+        };
+        self.close_with_error(shared_error("ACP transport closed"), AcpSignal::Sigterm);
+        process.map(|process| (process.wait(), child))
+    }
+
     pub(super) fn close_with_error(&self, error: Rc<dyn Error>, signal: AcpSignal) {
         let (process, child) = {
             let mut state = self.state.borrow_mut();

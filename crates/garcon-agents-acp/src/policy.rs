@@ -4,13 +4,13 @@ use std::rc::Rc;
 use futures::future::LocalBoxFuture;
 use garcon_interface::resources::ExecutorResult;
 use garcon_interface::services::AgentSteerRejectionReason;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use garcon_agents_common::chats::artificial_native_path::create_artificial_native_path;
 
 use super::client::AcpClient;
 use super::errors::AcpRpcError;
-use super::protocol::AcpSessionPromptResult;
+use super::protocol::{AcpJsonRpcId, AcpSessionPromptResult};
 use super::runtime_helpers::{build_env_fallback, build_prompt_fallback};
 use super::runtime_session::SessionRef;
 use super::runtime_types::AcpExecutionRequest;
@@ -30,13 +30,35 @@ pub trait AcpSteeringProtocol {
     fn rejection_reason(&self, error: &AcpRpcError) -> Option<AgentSteerRejectionReason>;
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcpSteerDelivery {
+    Absorbed,
+    Dropped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AcpSteerRefusal {
+    pub reason: Option<AgentSteerRejectionReason>,
+}
+
+pub trait AcpTurnSteering {
+    fn mark_steering(&self, params: &mut Map<String, Value>);
+    fn echoed_request(&self, update: &Map<String, Value>) -> Option<AcpJsonRpcId>;
+    fn delivered(&self, result: &AcpSessionPromptResult) -> Option<AcpSteerDelivery>;
+    fn refusal(&self, error: &AcpRpcError) -> Option<AcpSteerRefusal>;
+}
+
+pub trait AcpTerminalStatus {
+    fn failure_reason(&self, result: &AcpSessionPromptResult) -> Option<String>;
+}
+
 #[derive(Default)]
 pub struct AcpSessionStatePatch {
     pub config_options: Option<Value>,
     pub models: Option<Value>,
 }
 
-pub(crate) type ApplySessionState = Rc<dyn Fn(AcpSessionStatePatch)>;
+pub type ApplySessionState = Rc<dyn Fn(AcpSessionStatePatch)>;
 
 pub struct AcpSessionConfigurationContext<'a> {
     pub client: Rc<AcpClient>,
@@ -63,6 +85,8 @@ pub struct AcpAgentPolicy {
     pub args: Option<Vec<String>>,
     pub abort_strategy: AcpAbortStrategy,
     pub steering: Option<Rc<dyn AcpSteeringProtocol>>,
+    pub steering_delivery: Option<Rc<dyn AcpTurnSteering>>,
+    pub terminal_status: Option<Rc<dyn AcpTerminalStatus>>,
     pub accepts_edits_on_client: bool,
     pub authenticate_method_id: Option<Rc<dyn Fn() -> ExecutorResult<String>>>,
     pub mcp_servers: Option<Vec<Value>>,
@@ -82,6 +106,8 @@ impl AcpAgentPolicy {
             args: None,
             abort_strategy: AcpAbortStrategy::default(),
             steering: None,
+            steering_delivery: None,
+            terminal_status: None,
             accepts_edits_on_client: false,
             authenticate_method_id: None,
             mcp_servers: None,

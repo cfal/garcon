@@ -36,10 +36,18 @@ impl TransportInner {
         let message = match Opaque::parse(line) {
             Ok(json) => AcpJsonRpcMessage::new(json),
             Err(error) => {
+                if self.strict_frames.get() {
+                    return Err(plain_error(format!(
+                        "ACP transport received invalid JSON: {error}"
+                    )));
+                }
                 self.emit_stderr(&format!("ACP transport received invalid JSON: {error}"));
                 return Ok(());
             }
         };
+        if self.strict_frames.get() {
+            validate_json_rpc_frame(&message)?;
+        }
         if let Some(id) = message.read_id()? {
             let error = message.get("error");
             if message.has("error") && error.is_some_and(is_truthy) {

@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
+import { FX_CLI_RELEASE } from '../install-fx-cli.ts';
 
 const repositoryRoot = path.resolve(import.meta.dir, '../..');
 const provisionedAgents = {
@@ -10,6 +11,7 @@ const provisionedAgents = {
   codex: '"@openai/codex@${CODEX_VERSION}"',
   cursor: 'https://cursor.com/install',
   factory: 'https://app.factory.ai/cli',
+  fx: `https://github.com/vercel-labs/fx/releases/download/v${FX_CLI_RELEASE.version}/fx-linux-`,
   opencode: 'npm install -g "opencode-ai@${OPENCODE_VERSION}"',
   pi: '"@earendil-works/pi-coding-agent@${PI_VERSION}"',
   shell: '/bin/bash',
@@ -21,6 +23,7 @@ const persistedPaths = [
   '/home/garcon/.config',
   '/home/garcon/.cursor',
   '/home/garcon/.factory',
+  '/home/garcon/.fx',
   '/home/garcon/.garcon',
   '/home/garcon/.gemini',
   '/home/garcon/.local/share/amp',
@@ -154,6 +157,8 @@ describe('Docker contract', () => {
     for (const token of Object.values(provisionedAgents)) {
       expect(dockerfile).toContain(token);
     }
+    expect(dockerfile).toContain(`amd64) fx_arch=x86_64; sha=${FX_CLI_RELEASE.sha256}`);
+    expect(dockerfile).toContain('arm64) fx_arch=aarch64; sha=');
   });
 
   test('passes Antigravity credentials and auth selection to the controller container', () => {
@@ -355,6 +360,7 @@ describe('Docker contract', () => {
       '.config',
       '.cursor',
       '.factory',
+      '.fx',
       '.garcon',
       '.gemini',
       '.opencode',

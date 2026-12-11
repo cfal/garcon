@@ -84,6 +84,11 @@ const DISPLAY_NAME_BY_TYPE: Record<string, string> = {
 	'pi-tool-search-tool-use': 'ToolSearch',
 	'claude-tool-search-tool-use': 'ToolSearch',
 	'claude-monitor-tool-use': 'Monitor',
+	'fx-shell-tool-use': 'Shell',
+	'fx-monitor-tool-use': 'Monitor',
+	'fx-subagent-tool-use': 'Subagent',
+	'fx-vision-tool-use': 'Vision',
+	'fx-install-skill-tool-use': 'Install skill',
 	'request-permissions-tool-use': 'Permissions',
 };
 
@@ -646,6 +651,11 @@ export const TOOL_DISPLAY_REGISTRY: ToolDisplayRegistry = {
 	'pi-tool-search-tool-use': TOOL_SEARCH_RULE,
 	'claude-tool-search-tool-use': TOOL_SEARCH_RULE,
 	'claude-monitor-tool-use': parametersToolRule('Monitor'),
+	'fx-shell-tool-use': parametersToolRule('Shell'),
+	'fx-monitor-tool-use': parametersToolRule('Monitor'),
+	'fx-subagent-tool-use': parametersToolRule('Subagent'),
+	'fx-vision-tool-use': parametersToolRule('Vision'),
+	'fx-install-skill-tool-use': parametersToolRule('Install skill'),
 	'external-tool-use': parametersToolRule('Tool'),
 	'mcp-tool-use': parametersToolRule('MCP'),
 

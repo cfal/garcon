@@ -107,6 +107,7 @@ struct Handshake<'a> {
 
 async fn handshake(case: Handshake<'_>) {
     let (client, control, mut received) = client(Some(case.configured));
+    let initialized = case.initialized.clone();
     let spec = spec();
     let (connected, ()) = tokio::join!(client.connect(&spec), async {
         initialize(&control, &mut received, case.initialized).await;
@@ -133,10 +134,18 @@ async fn handshake(case: Handshake<'_>) {
     });
     match case.error {
         Some(error) => assert_eq!(connected.unwrap_err().to_string(), error),
-        None => assert_eq!(
-            connected.unwrap().authenticated_method_id.as_deref(),
-            case.authenticate
-        ),
+        None => {
+            assert_eq!(
+                connected.unwrap().authenticated_method_id.as_deref(),
+                case.authenticate
+            );
+            let result = client.initialize_result().unwrap();
+            assert_eq!(
+                result.get("protocolVersion").and_then(Value::as_f64),
+                initialized.get("protocolVersion").and_then(Value::as_f64)
+            );
+            assert_eq!(result.get("authMethods"), initialized.get("authMethods"));
+        }
     }
     assert!(received.try_recv().is_err());
     client.close();

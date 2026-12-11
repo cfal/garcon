@@ -5,7 +5,7 @@ mod process;
 mod read;
 mod write;
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::future::Future;
@@ -24,8 +24,8 @@ use garcon_base::{
     subscription::Subscription,
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::json::{Opaque, is_truthy, stringify};
-use garcon_js::{number_to_string, trim};
+use garcon_js::json::{Opaque, as_number, is_truthy, stringify};
+use garcon_js::{is_integer, number_to_string, trim};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
@@ -38,7 +38,9 @@ use super::protocol::{AcpJsonRpcId, AcpJsonRpcMessage};
 use super::shutdown::{AcpChild, AcpShutdown};
 use super::timers::delay;
 use exit::deliver_exit;
-use garcon_agents_common::lifecycle::process_exit_fence::TerminatingProcess;
+use garcon_agents_common::lifecycle::process_exit_fence::{
+    DEFAULT_TIMINGS, TerminatingProcess, UnconfirmedProcessExit,
+};
 use garcon_agents_common::lifecycle::process_group::ProcessGroupChild;
 use garcon_agents_common::lifecycle::stdout_frame::{StdoutFrameTooLarge, append_stdout_frame};
 use process::TransportProcess;
@@ -49,6 +51,9 @@ const MAX_OUTPUT_DURING_SEND: usize = 4 * 1024 * 1024;
 const READ_CHUNK: usize = 64 * 1024;
 const MAX_OUTPUT_LINE_BYTES: usize = 16 * 1024 * 1024;
 const STDOUT_EXIT_DRAIN_LIMIT: Duration = Duration::from_millis(100);
+const EXIT_CONFIRM_LIMIT: Duration =
+    Duration::from_millis(DEFAULT_TIMINGS.term_ms + DEFAULT_TIMINGS.kill_ms + 1_000);
+const TRANSPORT_CHILD: &str = "ACP transport child";
 
 pub use garcon_agents_common::lifecycle::process_control::TerminationSignal as AcpSignal;
 pub use process::{
@@ -66,6 +71,8 @@ pub type SentCallback = Rc<dyn Fn() -> ExecutorResult<()>>;
 
 pub type ReplyCallback = Rc<dyn Fn(AcpReply<'_>) -> ExecutorResult<()>>;
 
+pub type RequestIdCallback = Rc<dyn Fn(AcpJsonRpcId)>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AcpOutputDuringWrite {
     Hold,
@@ -76,6 +83,7 @@ pub enum AcpOutputDuringWrite {
 pub struct AcpRequestOptions {
     pub on_sent: Option<SentCallback>,
     pub on_reply: Option<ReplyCallback>,
+    pub on_request_id: Option<RequestIdCallback>,
     pub output_during_write: Option<AcpOutputDuringWrite>,
     pub timeout_ms: Option<f64>,
 }
@@ -136,6 +144,7 @@ struct TransportInner {
     spawn: Option<AcpSpawn>,
     request_timeout_ms: f64,
     max_line_bytes: usize,
+    strict_frames: Cell<bool>,
     shutdown: OnceCell<AcpShutdown>,
     state: RefCell<TransportState>,
     listeners: Listeners,
@@ -159,6 +168,7 @@ impl AcpTransport {
                 .request_timeout_ms
                 .unwrap_or(DEFAULT_REQUEST_TIMEOUT_MS),
             max_line_bytes,
+            strict_frames: Cell::new(false),
             shutdown: OnceCell::new(),
             state: RefCell::new(TransportState {
                 process: None,
@@ -181,6 +191,11 @@ impl AcpTransport {
         });
         assert!(inner.me.set(Rc::downgrade(&inner)).is_ok());
         Self(inner)
+    }
+
+    pub fn with_strict_frames(self) -> Self {
+        self.0.strict_frames.set(true);
+        self
     }
 
     pub fn with_shutdown(self, shutdown: AcpShutdown) -> Self {
@@ -243,6 +258,9 @@ impl AcpTransport {
             state.next_id += 1;
             id
         };
+        if let Some(on_request_id) = &options.on_request_id {
+            on_request_id(id.clone());
+        }
         let timeout_ms = options.timeout_ms.unwrap_or(self.0.request_timeout_ms);
         let (settle, settled) = oneshot::channel();
         let timer = (timeout_ms > 0.0).then(|| {
@@ -362,6 +380,21 @@ impl AcpTransport {
             .close_with_error(shared_error("ACP transport closed"), AcpSignal::Sigterm);
     }
 
+    pub fn close_confirmed(
+        &self,
+    ) -> impl Future<Output = Result<(), UnconfirmedProcessExit>> + use<> {
+        let closed = self.0.close_for_release();
+        async move {
+            let Some((exited, child)) = closed else {
+                return Ok(());
+            };
+            match tokio::time::timeout(EXIT_CONFIRM_LIMIT, exited).await {
+                Ok(Ok(_)) => Ok(()),
+                _ => Err(UnconfirmedProcessExit::new(vec![child])),
+            }
+        }
+    }
+
     pub fn on_rpc_message(
         &self,
         callback: impl Fn(&AcpJsonRpcMessage) -> ExecutorResult<()> + 'static,
@@ -406,6 +439,52 @@ fn id_value(id: &AcpJsonRpcId) -> Value {
         AcpJsonRpcId::Number(number) => Value::from(*number),
         AcpJsonRpcId::String(text) => Value::String(text.clone()),
     }
+}
+
+fn validate_json_rpc_frame(message: &AcpJsonRpcMessage) -> ExecutorResult<()> {
+    let invalid = || plain_error("ACP transport received a non-JSON-RPC frame");
+    let entries = message.as_object().ok_or_else(invalid)?;
+    if entries.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return Err(invalid());
+    }
+    if entries
+        .get("id")
+        .is_some_and(|id| AcpJsonRpcId::of(id).is_none())
+    {
+        return Err(invalid());
+    }
+    if let Some(method) = entries.get("method") {
+        if !method.is_string() || entries.contains_key("result") || entries.contains_key("error") {
+            return Err(invalid());
+        }
+        if entries
+            .get("params")
+            .is_some_and(|params| !params.is_object() && !params.is_array())
+        {
+            return Err(invalid());
+        }
+        return Ok(());
+    }
+    if !entries.contains_key("id") {
+        return Err(invalid());
+    }
+    let has_result = entries.contains_key("result");
+    let has_error = entries.contains_key("error");
+    if has_result == has_error {
+        return Err(invalid());
+    }
+    if has_error {
+        let error = entries["error"].as_object().ok_or_else(invalid)?;
+        if !error
+            .get("code")
+            .and_then(as_number)
+            .is_some_and(is_integer)
+            || error.get("message").and_then(Value::as_str).is_none()
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
 }
 
 impl TransportInner {

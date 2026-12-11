@@ -181,6 +181,38 @@ fn tool_detail(message: &ToolUseChatMessage) -> Cow<'_, str> {
                     .join("; "),
             ),
         },
+        FxShell {
+            action, session_id, ..
+        } => Cow::Owned(format!("{} {session_id}", enum_text(action))),
+        FxMonitor {
+            action,
+            label,
+            command,
+            id,
+            ..
+        } => {
+            let detail = first_nonempty([label.as_deref(), command.as_deref(), id.as_deref()]);
+            if detail.is_empty() {
+                Cow::Owned(enum_text(action))
+            } else {
+                Cow::Borrowed(detail)
+            }
+        }
+        FxSubagent {
+            action,
+            agent,
+            message,
+            ..
+        } => {
+            let detail = first_nonempty([agent.as_deref(), message.as_deref()]);
+            if detail.is_empty() {
+                Cow::Owned(enum_text(action))
+            } else {
+                Cow::Borrowed(detail)
+            }
+        }
+        FxVision { focus, .. } => Cow::Borrowed(focus),
+        FxInstallSkill { source, .. } => Cow::Borrowed(source),
         Wait { execution_id, .. } => Cow::Borrowed(execution_id),
         Mcp { server, tool, .. } if server.is_empty() => Cow::Borrowed(tool),
         _ => legacy_tool_detail(message),
@@ -215,6 +247,38 @@ fn legacy_tool_detail(message: &ToolUseChatMessage) -> Cow<'_, str> {
             prompt.as_deref(),
             subagent_type.as_deref(),
         ])),
+        FxShell {
+            action, session_id, ..
+        } => Cow::Owned(format!("{} {session_id}", enum_text(action))),
+        FxMonitor {
+            action,
+            label,
+            command,
+            id,
+            ..
+        } => {
+            let detail = first_nonempty([label.as_deref(), command.as_deref(), id.as_deref()]);
+            if detail.is_empty() {
+                Cow::Owned(enum_text(action))
+            } else {
+                Cow::Borrowed(detail)
+            }
+        }
+        FxSubagent {
+            action,
+            agent,
+            message,
+            ..
+        } => {
+            let detail = first_nonempty([agent.as_deref(), message.as_deref()]);
+            if detail.is_empty() {
+                Cow::Owned(enum_text(action))
+            } else {
+                Cow::Borrowed(detail)
+            }
+        }
+        FxVision { focus, .. } => Cow::Borrowed(focus),
+        FxInstallSkill { source, .. } => Cow::Borrowed(source),
         External { name, .. } => Cow::Borrowed(name),
         Mcp { server, tool, .. } => Cow::Owned(format!("{server}/{tool}")),
         Unknown { raw_name, .. } => Cow::Borrowed(raw_name),

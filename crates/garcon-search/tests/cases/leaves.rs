@@ -114,6 +114,37 @@ fn projects_native_subagent_states_in_javascript_key_order() {
 }
 
 #[test]
+fn projects_every_explicit_fx_tool_with_its_typed_searchable_fields() {
+    for (input, expected) in [
+        (
+            json!({"type":"fx-shell-tool-use","timestamp":"synthetic","toolId":"shell","action":"interact","sessionId":"shell-1","chars":"next\n","yieldTimeMs":250,"force":true}),
+            "interact shell-1 next 250 true",
+        ),
+        (
+            json!({"type":"fx-monitor-tool-use","timestamp":"synthetic","toolId":"monitor","action":"start","command":"printf watch","label":"Synthetic watch","id":"monitor-1"}),
+            "start printf watch Synthetic watch monitor-1",
+        ),
+        (
+            json!({"type":"fx-subagent-tool-use","timestamp":"synthetic","toolId":"subagent","action":"message","agent":"reviewer","agents":["reviewer","tester"],"message":"Inspect","instructions":"Stay focused","report":"every_turn","model":"synthetic-model","effort":"low","profile":"review"}),
+            "message reviewer reviewer tester Inspect Stay focused every_turn synthetic-model low review",
+        ),
+        (
+            json!({"type":"fx-vision-tool-use","timestamp":"synthetic","toolId":"vision","imageIds":[1,2],"paths":["images/a.png","images/b.png"],"focus":"Compare images"}),
+            "1 2 images/a.png images/b.png Compare images",
+        ),
+        (
+            json!({"type":"fx-install-skill-tool-use","timestamp":"synthetic","toolId":"install","source":"example/synthetic@skill","skill":"skill"}),
+            "example/synthetic@skill skill",
+        ),
+    ] {
+        let message = parse_chat_message(&input).unwrap().unwrap();
+        let row = project_search_message(&message).unwrap();
+        assert_eq!(row.role, ChatSearchSnippetRole::Tool);
+        assert_eq!(row.body, expected, "{input}");
+    }
+}
+
+#[test]
 fn indexes_referenced_output_before_long_progress_without_duplicating_it() {
     let message = parse_chat_message(&json!({
         "type":"tool-result", "timestamp":"synthetic", "toolId":"fixture", "isError":true,

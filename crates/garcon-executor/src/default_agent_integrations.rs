@@ -18,6 +18,7 @@ pub(crate) fn default_agent_integrations() -> Vec<&'static dyn AgentIntegrationC
         &garcon_agent_antigravity::AntigravityAgentIntegration,
         &garcon_agent_factory::FactoryAgentIntegration,
         &garcon_agent_pi::PiAgentIntegration,
+        &garcon_agent_fx::FxAgentIntegration,
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         &garcon_agent_shell::ShellIntegration,
     ]
@@ -55,6 +56,7 @@ mod tests {
         "antigravity",
         "factory",
         "pi",
+        "fx",
         "shell",
     ];
 
@@ -260,6 +262,7 @@ mod tests {
                         | "amp"
                         | "cursor"
                         | "factory"
+                        | "fx"
                         | "pi" => (true, true),
                         "antigravity" => (false, true),
                         id => panic!("Unclassified history facets for {id}"),
