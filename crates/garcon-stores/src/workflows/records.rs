@@ -44,7 +44,7 @@ pub struct PublishRequest {
     pub receipt: Receipt,
     pub definition_id: String,
     pub name: String,
-    pub expected_head: Option<u64>,
+    pub expected_head: Option<u32>,
     pub bundle: PinnedBundle,
 }
 
@@ -52,7 +52,7 @@ pub struct PublishRequest {
 #[serde(rename_all = "camelCase")]
 pub struct PublishedRevision {
     pub definition_id: String,
-    pub revision: u64,
+    pub revision: u32,
     pub name: String,
     pub bundle_digest: String,
     pub published_at: String,
@@ -64,7 +64,7 @@ pub struct PublishedRevision {
 pub struct DeleteDefinitionRequest {
     pub receipt: Receipt,
     pub definition_id: String,
-    pub expected_head: u64,
+    pub expected_head: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,7 +79,7 @@ pub struct DeletedDefinition {
 pub struct DefinitionSummary {
     pub id: String,
     pub name: String,
-    pub head_revision: u64,
+    pub head_revision: u32,
     pub bundle_digest: String,
     pub updated_at: String,
 }
@@ -93,7 +93,7 @@ pub struct DefinitionSummary {
 pub enum RunSource {
     Published {
         definition_id: String,
-        revision: u64,
+        revision: u32,
     },
     Draft {
         bundle: PinnedBundle,
@@ -118,6 +118,7 @@ pub struct RunBudget {
 #[serde(rename_all = "camelCase")]
 pub struct RunConsent {
     pub preview_digest: String,
+    pub bypass_confirmed: bool,
     pub confirmed_by: String,
     pub confirmed_at: String,
 }
@@ -151,7 +152,7 @@ pub struct StartedRun {
     pub run_id: String,
     pub bundle_digest: String,
     pub definition_id: Option<String>,
-    pub revision: Option<u64>,
+    pub revision: Option<u32>,
     pub journal_version: u64,
     pub created_at: String,
 }
@@ -191,7 +192,7 @@ pub struct RunSummary {
     pub name: String,
     pub status: RunStatus,
     pub definition_id: Option<String>,
-    pub revision: Option<u64>,
+    pub revision: Option<u32>,
     pub bundle_digest: String,
     pub journal_version: u64,
     pub attention: RunAttention,
@@ -242,6 +243,7 @@ pub enum RunFilter {
 pub struct NewOperation {
     pub id: String,
     pub branch_path: Vec<String>,
+    pub sequence: u32,
     pub action_id: String,
     pub occurrence: u32,
     pub kind: WorkflowOperationKind,
@@ -290,11 +292,20 @@ pub enum CommitOutcome {
     Mismatch { version: u64, operation_id: String },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OperationOrigin {
+    Program,
+    RunOnly,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OperationRecord {
     pub id: String,
+    pub origin: OperationOrigin,
     pub branch_path: Vec<String>,
+    pub sequence: u32,
     pub action_id: String,
     pub occurrence: u32,
     pub kind: WorkflowOperationKind,
@@ -323,6 +334,8 @@ pub struct AttemptReservation {
     pub executor_id: String,
     pub chat_id: Option<String>,
     pub request_id: String,
+    pub turn_id: String,
+    pub client_message_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -383,6 +396,9 @@ pub struct CheckpointCapture {
     pub chat_id: String,
     pub view_id: String,
     pub ordinal: u64,
+    pub source_turn_id: String,
+    pub anchor_ordinal: u64,
+    pub agent_ownership_epoch: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -488,8 +504,15 @@ pub struct AddItemRequest {
     rename_all_fields = "camelCase"
 )]
 pub enum SignalOutcome {
-    Recorded { sequence: u64, version: u64 },
-    Duplicate { sequence: u64 },
+    Recorded {
+        occurrence_id: String,
+        sequence: u64,
+        version: u64,
+    },
+    Duplicate {
+        occurrence_id: String,
+        sequence: u64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -497,6 +520,7 @@ pub enum SignalOutcome {
 pub struct CloseIntakeRequest {
     pub run_id: String,
     pub producer_operation_id: String,
+    pub attempt: u32,
     pub signal_id: String,
 }
 
@@ -531,6 +555,7 @@ pub struct RetryRequest {
     pub receipt: Receipt,
     pub run_id: String,
     pub operation_id: String,
+    pub attempt: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -538,6 +563,23 @@ pub struct RetryRequest {
 pub struct RetryAdmitted {
     pub operation_id: String,
     pub next_attempt: u32,
+    pub version: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddOperationRequest {
+    pub receipt: Receipt,
+    pub run_id: String,
+    pub cause_operation_id: String,
+    pub operation: NewOperation,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OperationAdded {
+    pub operation_id: String,
+    pub sequence: u64,
     pub version: u64,
 }
 
@@ -590,6 +632,7 @@ pub struct ArchivedRun {
 pub struct ExtendBudgetRequest {
     pub receipt: Receipt,
     pub run_id: String,
+    pub expected_version: u64,
     pub budget: RunBudget,
     pub consent: RunConsent,
 }
@@ -609,8 +652,13 @@ pub struct BudgetExtended {
     rename_all_fields = "camelCase"
 )]
 pub enum SignalSource {
-    Attempt { number: u32 },
-    Manual { actor: String },
+    Attempt {
+        number: u32,
+    },
+    Manual {
+        actor: String,
+        producer_attempt: Option<u32>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -645,6 +693,7 @@ pub enum JournalEventKind {
         actor: String,
     },
     Signal {
+        occurrence_id: String,
         producer_operation_id: String,
         signal_id: String,
         item_key: String,
@@ -654,11 +703,17 @@ pub enum JournalEventKind {
     },
     IntakeClosed {
         producer_operation_id: String,
+        attempt: u32,
         signal_id: String,
         items: u32,
     },
     RetryAdmitted {
         operation_id: String,
+        actor: String,
+    },
+    OperationAdded {
+        operation_id: String,
+        cause_operation_id: String,
         actor: String,
     },
     BudgetExtended {

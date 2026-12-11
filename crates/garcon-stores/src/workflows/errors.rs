@@ -10,7 +10,6 @@ pub enum WorkflowStoreErrorKind {
     StaleVersion,
     IdempotencyConflict,
     LimitReached,
-    BudgetExhausted,
     Invalid,
 }
 
@@ -111,14 +110,6 @@ pub(crate) fn idempotency_conflict() -> Fault {
     WorkflowStoreError::new(
         WorkflowStoreErrorKind::IdempotencyConflict,
         "This operation ID was already used for a different request.",
-    )
-    .into()
-}
-
-pub(crate) fn budget_exhausted() -> Fault {
-    WorkflowStoreError::new(
-        WorkflowStoreErrorKind::BudgetExhausted,
-        "The run's confirmed launch budget is exhausted.",
     )
     .into()
 }
