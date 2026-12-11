@@ -431,6 +431,7 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
         }
         Ok(ApprovedLaunch {
             executor_id: target.executor_id,
+            requested_project_path: target.project_path.clone(),
             project_path: target.project_path,
             agent_id: agent.agent_id,
             selection: agent.selection,
