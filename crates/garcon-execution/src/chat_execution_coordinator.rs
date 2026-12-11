@@ -62,6 +62,7 @@ use crate::{
         chat_not_found_error, control_input_blocked_error, server_shutting_down_error,
     },
     execution_ownership::{AdmissionAbortReason, ExecutionOwnership},
+    managed_operation::ManagedStopOutcome,
     queue_drainer::{
         QueueDispatchCallbacks, QueueDispatchDeps, QueueDrainLedger, QueueDrainOptionsResolver,
         QueueDrainer,

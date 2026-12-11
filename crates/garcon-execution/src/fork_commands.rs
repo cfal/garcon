@@ -34,6 +34,7 @@ use crate::{
         ForkChatInput, ForkChatService, ForkCleanupErrors, ForkCreationCleanupError, ForkFidelity,
         ForkedChat,
     },
+    managed_operation::{ManagedCheckpoint, ManagedPointFork},
     session_commands::{ScheduleAcceptedHttpRun, SessionCommands},
     session_types::{NativeForkCleanup, RunAgentTurnOptions},
     turn_identity::TurnCommandType,
@@ -50,6 +51,11 @@ pub struct ForkCommands {
     pub session: Rc<SessionCommands>,
     pub fork: Rc<ForkChatService>,
     pub projector: Rc<CommandChatProjection>,
+}
+
+struct ManagedForkRun {
+    checkpoint: ManagedCheckpoint,
+    turn_id: String,
 }
 
 struct ForkSelection {
@@ -159,7 +165,61 @@ impl ForkCommands {
         self.session
             .support
             .with_chat_mutation_locks(&keys, move |deadline| async move {
-                this.submit_fork_run_locked(input, deadline).await
+                this.submit_fork_run_locked(input, deadline, None).await
+            })
+            .await
+    }
+
+    pub async fn submit_managed_point_fork_run(
+        self: &Rc<Self>,
+        input: ManagedPointFork,
+    ) -> ExecutionOperationResult<ForkRunCommandResponse> {
+        if input.turn_id.is_empty() {
+            return Err(validation(
+                ErrorCode::VALIDATION_FAILED,
+                "Managed forks require a reserved turn",
+                400,
+            )
+            .into());
+        }
+        let ManagedPointFork {
+            checkpoint,
+            chat_id,
+            client_request_id,
+            client_message_id,
+            turn_id,
+            command,
+            settings,
+        } = input;
+        let request = ForkRunCommandRequest {
+            client_request_id,
+            client_message_id,
+            source_chat_id: checkpoint.source.chat_id.clone(),
+            chat_id,
+            command,
+            allow_handoff_fork: None,
+            images: None,
+            permission_mode: settings.permission_mode,
+            thinking_mode: settings.thinking_mode,
+            agent_settings: settings.agent_settings,
+            model: settings.model,
+            routing: settings.routing,
+        };
+        assert_content(&request.command, None)?;
+        let keys = [request.source_chat_id.clone(), request.chat_id.clone()];
+        let this = self.clone();
+        self.session
+            .support
+            .with_chat_mutation_locks(&keys, move |deadline| async move {
+                this.submit_fork_run_locked(
+                    request,
+                    deadline,
+                    Some(ManagedForkRun {
+                        checkpoint,
+                        turn_id,
+                    }),
+                )
+                .await
             })
             .await
     }
@@ -168,6 +228,7 @@ impl ForkCommands {
         &self,
         input: ForkRunCommandRequest,
         deadline: f64,
+        managed: Option<ManagedForkRun>,
     ) -> ExecutionOperationResult<ForkRunCommandResponse> {
         let session = &self.session;
         let request = require_request_id(&input.client_request_id)?;
@@ -178,8 +239,12 @@ impl ForkCommands {
             command_type: "fork-run".into(),
             chat_id: input.chat_id.to_string(),
             client_request_id: request.into(),
-            payload: fork_run_payload(&input, message)?,
-            turn_id: Some((session.new_id)()),
+            payload: fork_run_payload(&input, message, managed.as_ref())?,
+            turn_id: Some(
+                managed
+                    .as_ref()
+                    .map_or_else(|| (session.new_id)(), |managed| managed.turn_id.clone()),
+            ),
             entry_id: None,
         };
         let terminal_retry = previous.as_ref().is_some_and(|record| {
@@ -199,14 +264,16 @@ impl ForkCommands {
             if !already_created && self.fork.ownership.has_pending(&input.chat_id) {
                 return Err(DomainError::new_ownership_transfer_pending().into());
             }
-            let selection = self
+            let checkpoint = managed.as_ref().map(|managed| &managed.checkpoint);
+            let mut selection = self
                 .validate_fork(
                     &ForkChatCommandRequest {
                         source_chat_id: input.source_chat_id.clone(),
                         chat_id: input.chat_id.clone(),
-                        up_to_ordinal: None,
+                        up_to_ordinal: checkpoint.map(|checkpoint| checkpoint.ordinal),
                         allow_handoff_fork: input.allow_handoff_fork,
-                        transcript_view_id: None,
+                        transcript_view_id: checkpoint
+                            .map(|checkpoint| checkpoint.transcript_view_id.clone()),
                         client_request_id: None,
                     },
                     already_created,
@@ -214,6 +281,9 @@ impl ForkCommands {
                     None,
                 )
                 .await?;
+            if let Some(checkpoint) = checkpoint {
+                selection.require_native_point(checkpoint)?;
+            }
             assert_agent_available(&session.directory, &selection.source)?;
             let mut attachments = AttachmentSupportInput::from_chat(
                 &selection.source,
@@ -439,6 +509,7 @@ fn fork_chat_payload(input: &ForkChatCommandRequest) -> Opaque {
 fn fork_run_payload(
     input: &ForkRunCommandRequest,
     message: &str,
+    managed: Option<&ManagedForkRun>,
 ) -> ExecutionOperationResult<Opaque> {
     let mut payload = json!({
         "sourceChatId": input.source_chat_id, "chatId": input.chat_id, "clientMessageId": message,
@@ -458,11 +529,40 @@ fn fork_run_payload(
                     | "allowHandoffFork"
             )
         }));
+        if let Some(managed) = managed {
+            payload.insert(
+                "checkpoint".into(),
+                serde_json::to_value(&managed.checkpoint)?,
+            );
+            payload.insert("turnId".into(), json!(managed.turn_id));
+        }
     }
     Ok(payload.into())
 }
 
 impl ForkSelection {
+    fn require_native_point(
+        &mut self,
+        checkpoint: &ManagedCheckpoint,
+    ) -> ExecutionOperationResult<()> {
+        if self.source.agent_ownership_epoch != checkpoint.agent_ownership_epoch {
+            return Err(
+                crate::command_validation_error::CommandValidationError::new(
+                    ErrorCode::STALE_TRANSCRIPT_VIEW,
+                    "The fork source changed owners since its checkpoint was captured.",
+                    409,
+                    false,
+                )
+                .into(),
+            );
+        }
+        self.fidelity = ForkFidelity::RequiredNativePoint {
+            transcript_view_id: checkpoint.transcript_view_id.clone(),
+            anchor_ordinal: checkpoint.anchor_ordinal,
+        };
+        Ok(())
+    }
+
     async fn create(
         &self,
         fork: &ForkChatService,

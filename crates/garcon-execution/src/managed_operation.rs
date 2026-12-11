@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::start_commands::ChatStartInput;
 
+pub mod dispatch;
 pub mod observer;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -95,16 +96,9 @@ pub enum ManagedTurnEvent {
     Settled { evidence: ManagedTurnEvidence },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ManagedCommandInput {
-    pub canonical_json: String,
-}
-
 pub struct ManagedChatStart {
     pub turn_id: String,
     pub input: ChatStartInput,
-    pub command_input: Option<ManagedCommandInput>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
