@@ -59,6 +59,77 @@ async fn seed_empty(
 }
 
 #[tokio::test]
+async fn close_refuses_an_obsolete_view_checkout_then_succeeds_after_cleanup() {
+    use garcon_base::panic_containment::test_fault;
+    use std::time::Duration;
+
+    use crate::fault_points;
+
+    let wait = Duration::from_secs(10);
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
+            );
+            let key = store.register_chat_key("ledger").unwrap();
+            let old = seed_empty(&store, &key, "old").await;
+            let mut staged = store
+                .stage_view_for_key(
+                    &key,
+                    &old.view_id,
+                    stage_input("new", &[managed_row(1)]),
+                    None,
+                )
+                .await
+                .unwrap();
+            let mut hold = test_fault::hold(
+                fault_points::DELETE_STAGING_BATCH,
+                &store.ledger_directory_for_test("ledger"),
+            );
+            let pin = store.pin_installed(&key).unwrap();
+            let (replacement, cleanup) = store
+                .replace_view_with_cleanup_for_test(&mut staged, &pin)
+                .unwrap();
+            drop(pin);
+            tokio::time::timeout(wait, hold.entered()).await.unwrap();
+
+            let busy = tokio::time::timeout(wait, store.close_chat_for_test("ledger"))
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(
+                busy.downcast_ref(),
+                Some(&LedgerAdmissionError::CheckoutBusy)
+            );
+
+            hold.release();
+            tokio::time::timeout(wait, cleanup).await.unwrap().unwrap();
+            let pin = store.pin_installed(&key).unwrap();
+            assert_eq!(
+                store.current_view_for_pin(&key, &pin).unwrap(),
+                Some(replacement)
+            );
+            store
+                .read("ledger", |entry| {
+                    assert!(
+                        crate::connection_setup::view_record(&entry.db, &old.view_id, "staging")?
+                            .is_none()
+                    );
+                    Ok(())
+                })
+                .unwrap();
+            drop(pin);
+            store.close_chat_for_test("ledger").await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn managed_discard_waits_for_the_last_serving_pin_without_reserving_a_checkout() {
     tokio::task::LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
