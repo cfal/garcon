@@ -108,6 +108,7 @@ impl Local {
         self
     }
 
+    #[cfg(any(target_os = "linux", windows))]
     pub(super) fn with_native_sessions(mut self, access: Rc<dyn AgentNativeSessionAccess>) -> Self {
         Rc::get_mut(&mut self.integrations[0])
             .unwrap()
