@@ -143,7 +143,7 @@ fn verify_target(
             count_rows(target, "transcript_rows").map_err(&failed)? == 0
                 && count_rows(target, "transcript_blocks").map_err(&failed)? == 0,
         )?;
-        let (facts, seqs) = read_target_facts(target).map_err(&failed)?;
+        let (facts, seqs) = read_target_facts(target).map_err(|error| failed(as_error(error)))?;
         return expect(
             "lookup tables",
             seqs.is_empty() && facts == LookupFacts::default(),
@@ -190,7 +190,7 @@ fn verify_target(
         .map_err(&failed)?
         .ok_or_else(|| MigrationFailure::parity("Migrated ledger lost its view sequence"))?;
     let started = Instant::now();
-    let (facts, seqs) = read_target_facts(target).map_err(&failed)?;
+    let (facts, seqs) = read_target_facts(target).map_err(|error| failed(as_error(error)))?;
     expect(
         "lookup view",
         seqs.iter().all(|&found| found == seq.value()),
@@ -270,73 +270,54 @@ fn count_rows(db: &Connection, table: &str) -> LedgerResult<i64> {
     .map_err(as_error)
 }
 
-fn read_target_facts(db: &Connection) -> LedgerResult<(LookupFacts, BTreeSet<i64>)> {
+fn read_target_facts(db: &Connection) -> rusqlite::Result<(LookupFacts, BTreeSet<i64>)> {
     let mut facts = LookupFacts::default();
     let mut seqs = BTreeSet::new();
-    let mut statement = db
-        .prepare("SELECT view_seq, ordinal, client_message_id FROM transcript_submissions")
-        .map_err(as_error)?;
-    let mut rows = statement.query([]).map_err(as_error)?;
-    while let Some(row) = rows.next().map_err(as_error)? {
-        seqs.insert(row.get::<_, i64>(0).map_err(as_error)?);
-        facts.submissions.insert((
-            non_negative_integer(row.get(1).map_err(as_error)?, 1).map_err(as_error)?,
-            row.get(2).map_err(as_error)?,
-        ));
-    }
-    let mut statement = db
-        .prepare("SELECT view_seq, ordinal FROM transcript_sessions")
-        .map_err(as_error)?;
-    let mut rows = statement.query([]).map_err(as_error)?;
-    while let Some(row) = rows.next().map_err(as_error)? {
-        seqs.insert(row.get::<_, i64>(0).map_err(as_error)?);
-        facts
-            .sessions
-            .insert(non_negative_integer(row.get(1).map_err(as_error)?, 1).map_err(as_error)?);
-    }
-    let mut statement = db
-        .prepare(
-            "SELECT view_seq, request_view_id, request_ordinal, ordinal
-             FROM transcript_ticket_outcomes",
-        )
-        .map_err(as_error)?;
-    let mut rows = statement.query([]).map_err(as_error)?;
-    while let Some(row) = rows.next().map_err(as_error)? {
-        seqs.insert(row.get::<_, i64>(0).map_err(as_error)?);
-        facts.ticket_outcomes.insert((
-            row.get(1).map_err(as_error)?,
-            row.get(2).map_err(as_error)?,
-            non_negative_integer(row.get(3).map_err(as_error)?, 3).map_err(as_error)?,
-        ));
-    }
-    let mut statement = db
-        .prepare(
-            "SELECT view_seq, boundary_kind, ownership_epoch, ordinal, selection_revision
-             FROM transcript_preamble_boundaries",
-        )
-        .map_err(as_error)?;
-    let mut rows = statement.query([]).map_err(as_error)?;
-    while let Some(row) = rows.next().map_err(as_error)? {
-        seqs.insert(row.get::<_, i64>(0).map_err(as_error)?);
-        facts.preamble_boundaries.insert((
-            row.get(1).map_err(as_error)?,
-            row.get(2).map_err(as_error)?,
-            non_negative_integer(row.get(3).map_err(as_error)?, 3).map_err(as_error)?,
-            row.get(4).map_err(as_error)?,
-        ));
-    }
-    let mut statement = db
-        .prepare("SELECT view_seq, ordinal, outcome FROM transcript_activity_markers")
-        .map_err(as_error)?;
-    let mut rows = statement.query([]).map_err(as_error)?;
-    while let Some(row) = rows.next().map_err(as_error)? {
-        seqs.insert(row.get::<_, i64>(0).map_err(as_error)?);
-        facts.activity_markers.insert((
-            non_negative_integer(row.get(1).map_err(as_error)?, 1).map_err(as_error)?,
-            row.get(2).map_err(as_error)?,
-        ));
-    }
+    visit_facts(
+        db,
+        "SELECT view_seq, ordinal, client_message_id FROM transcript_submissions",
+        &mut seqs,
+        |row| Ok(facts.submissions.insert((non_negative_integer(row.get(1)?, 1)?, row.get(2)?))),
+    )?;
+    visit_facts(db, "SELECT view_seq, ordinal FROM transcript_sessions", &mut seqs, |row| {
+        Ok(facts.sessions.insert(non_negative_integer(row.get(1)?, 1)?))
+    })?;
+    visit_facts(
+        db,
+        "SELECT view_seq, request_view_id, request_ordinal, ordinal
+         FROM transcript_ticket_outcomes",
+        &mut seqs,
+        |row| Ok(facts.ticket_outcomes.insert((row.get(1)?, row.get(2)?, non_negative_integer(row.get(3)?, 3)?))),
+    )?;
+    visit_facts(
+        db,
+        "SELECT view_seq, boundary_kind, ownership_epoch, ordinal, selection_revision
+         FROM transcript_preamble_boundaries",
+        &mut seqs,
+        |row| Ok(facts.preamble_boundaries.insert((row.get(1)?, row.get(2)?, non_negative_integer(row.get(3)?, 3)?, row.get(4)?))),
+    )?;
+    visit_facts(
+        db,
+        "SELECT view_seq, ordinal, outcome FROM transcript_activity_markers",
+        &mut seqs,
+        |row| Ok(facts.activity_markers.insert((non_negative_integer(row.get(1)?, 1)?, row.get(2)?))),
+    )?;
     Ok((facts, seqs))
+}
+
+fn visit_facts(
+    db: &Connection,
+    sql: &str,
+    seqs: &mut BTreeSet<i64>,
+    mut insert: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<bool>,
+) -> rusqlite::Result<()> {
+    let mut statement = db.prepare(sql)?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        seqs.insert(row.get(0)?);
+        insert(row)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn read_receipt(db: &Connection) -> LedgerResult<Option<ReceiptRecord>> {
