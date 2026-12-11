@@ -399,6 +399,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_shutdown_fails_every_concurrent_and_later_caller() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let client = idle_client();
+                client.on_event_with_client(|_, _| Ok(()));
+                let (exit, exited) = watch::channel(None);
+                drop(exit);
+                client.0.state.borrow_mut().process = Some(Rc::new(CodexAppServerProcess {
+                    #[cfg(unix)]
+                    pid: u32::MAX,
+                    stdin: mpsc::unbounded_channel().0,
+                    exited,
+                    #[cfg(windows)]
+                    signals: mpsc::unbounded_channel().0,
+                }));
+                let first = client.begin_shutdown();
+                let concurrent = client.begin_shutdown();
+                let (first, concurrent) = futures::join!(first, concurrent);
+                let later = client.shutdown().await;
+                for result in [first, concurrent, later] {
+                    assert_eq!(result.unwrap_err().to_string(), EXIT_OBSERVATION_LOST);
+                }
+                assert!(client.0.state.borrow().owned.is_empty());
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn exit_preserves_stdout_failure_for_a_request_preparing_delivery() {
         tokio::task::LocalSet::new()
             .run_until(async {
@@ -706,15 +734,17 @@ impl CodexAppServerClient {
                         let client = Rc::downgrade(&self.0);
                         move || {
                             if let Some(client) = client.upgrade() {
-                                if let Ok(mut state) = client.state.try_borrow_mut() {
-                                    state.shutdown = None;
-                                }
                                 CodexAppServerClient(client).release_owned();
                             }
                         }
                     });
                     let task = contain_future(SHUTDOWN_SITE, async move {
                         let result = client.shutdown_process(&proc).await.map_err(Rc::from);
+                        if result.is_ok()
+                            && let Ok(mut state) = client.0.state.try_borrow_mut()
+                        {
+                            state.shutdown = None;
+                        }
                         test_fault::maybe_panic(SHUTDOWN_SITE);
                         drop(release);
                         result
