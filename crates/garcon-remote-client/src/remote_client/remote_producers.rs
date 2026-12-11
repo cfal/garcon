@@ -8,7 +8,7 @@ use std::{
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::{
-    event_loop::{microtask_hop, spawn_started},
+    event_loop::spawn_started,
     executor_disconnect::{
         EXECUTOR_DISCONNECTED_BEFORE_START, EXECUTOR_DISCONNECTED_MID_TURN, as_agent_call_error,
     },
@@ -471,7 +471,6 @@ impl RemoteProducers {
                     let id = &id;
                     let request = request.clone();
                     async move {
-                        microtask_hop().await;
                         session
                             .backing
                             .rpc

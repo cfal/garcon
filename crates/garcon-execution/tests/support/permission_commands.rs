@@ -5,9 +5,7 @@ use garcon_base::executor_disconnect::ExecutorSessionLostError;
 use garcon_cases::{CaseError, replay, text};
 use garcon_chats::chat_transient_feed::ChatTransientFeedStore;
 use garcon_contract::{
-    chat_command_contracts::{
-        PermissionDecisionPayload, parse_permission_decision_command_request,
-    },
+    chat_command_contracts::{PermissionDecisionCommandRequest, PermissionDecisionPayload},
     chat_transient_feed::ChatTransientControlAction,
     chat_types::{AskUserQuestionPrompt, PermissionRequestMessage, ToolUseChatMessage},
 };
@@ -131,7 +129,7 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
         if let Some(response) = response {
             input["response"] = response;
         }
-        let input = parse_permission_decision_command_request(&input)?;
+        let input: PermissionDecisionCommandRequest = serde_json::from_value(input)?;
         let control = input.control.clone();
         let result = commands
             .submit_permission_decision(input, router.clone(), transient.clone())

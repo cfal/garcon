@@ -244,7 +244,7 @@ pub async fn resolve_file_mentions_in_command(command: &str, project_path: &str)
         mut handle,
     } in resolved
     {
-        let relative = garcon_base::executor_path::to_executor_path(
+        let relative = garcon_contract::executor_path::to_executor_path(
             &native::relative(native::SEP, &real_project_path, &canonical_path),
             None,
         );

@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
 use garcon_base::{
     domain_error::DomainError,
-    errors::{ErrorInput, abort_error_with_message, diagnostic_error_code},
+    errors::{abort_error_with_message, diagnostic_error_code},
     json_file_store::{AtomicJsonWriter, JsonFileStore},
     log::{Logger, create_logger},
     persistence::Persistence,
@@ -48,6 +48,7 @@ use crate::{
         is_empty_earlier_journal, omit_empty_executor, parse_v5,
     },
     carryover::segments::carry_over_revision,
+    diagnostics::chat_error_input,
     preambles::boundary::{LifecyclePreambleBoundaryKind, create_preamble_boundary_binding},
     registry_contracts::ChatRegistryEntry,
     store::{
@@ -669,7 +670,7 @@ impl AgentOwnershipJournal {
                         "Delete cleanup release failed: chatId={}, agentId={}, errorCode={}",
                         intent.chat_id,
                         reference.chat.agent_id,
-                        diagnostic_error_code(ErrorInput::Error(error.as_ref()))
+                        diagnostic_error_code(chat_error_input(error.as_ref()))
                     ));
                     continue;
                 }

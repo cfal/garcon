@@ -400,7 +400,7 @@ async fn records_startup_recents_after_the_agent_session_starts() {
         let [recent] = saved.recent_agent_settings.as_slice() else {
             panic!("expected one startup selection");
         };
-        assert_eq!(recent.agent_id, AGENT);
+        assert_eq!(recent.agent_id.as_str(), AGENT);
         assert_eq!(recent.model, MODEL);
         assert!(recent.api_provider_id.is_none());
         assert!(recent.model_endpoint_id.is_none());

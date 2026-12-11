@@ -5,6 +5,9 @@ use garcon_base::{
     executor_disconnect::as_agent_integration_error,
     log::{Logger, create_logger},
 };
+use garcon_chats::generation_limits::{
+    GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal, is_generation_timeout_error,
+};
 use garcon_contract::{
     error_codes::ErrorCode,
     generation_prompts::{
@@ -29,10 +32,6 @@ use crate::{
     generation_config_source::resolve_generation_context_for_selection,
     generation_effective::{
         EffectiveGenerationConfig, GenerationConfigSource, resolve_effective_generation_config,
-    },
-    generation_limits::{
-        GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal,
-        is_generation_timeout_error,
     },
     generation_services::{GenerationServices, query_options},
     types::ExecutionOperationResult,

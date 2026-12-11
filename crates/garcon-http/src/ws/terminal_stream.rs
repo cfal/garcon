@@ -5,7 +5,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use garcon_base::terminal_framing::{
+use garcon_contract::terminal::framing::{
     expand_terminal_message_for_delivery, serialize_terminal_message,
 };
 use garcon_contract::{

@@ -43,7 +43,7 @@ interface WorkspacePresentationControllerDeps {
 	workspaceInteractionGate: WorkspaceInteractionGate;
 	transientLayers: TransientLayerRegistry;
 	files: Pick<WorkspaceFiles, 'get'>;
-	workflows: Pick<WorkspaceWorkflows, 'draft'>;
+	workflows: Pick<WorkspaceWorkflows, 'draft' | 'run'>;
 	singletons: Pick<WorkspaceSingletons, 'disposeSurface' | 'setPresentationVisible'>;
 	surfaceFrames?: SurfaceFrameRegistry;
 	onLayoutChanged?(snapshot: WorkspaceLayoutSnapshot): void;

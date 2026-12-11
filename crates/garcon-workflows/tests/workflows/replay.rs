@@ -343,6 +343,89 @@ fn a_live_run_uses_its_own_identities_and_checkpoint_references() {
 }
 
 #[test]
+fn live_replay_and_simulation_use_the_exact_journal_result_byte_limit() {
+    let limit = Limits::SERVER.max_value_bytes;
+    for (is_agent, declaration, empty_result) in [
+        (
+            true,
+            r#"agent {id="op", prompt="Write."}"#,
+            json!({"text": ""}),
+        ),
+        (
+            false,
+            r#"shell {id="op", script="true"}"#,
+            json!({"exit_code": 0, "output": "", "complete": true}),
+        ),
+    ] {
+        let source = format!(
+            "local op = {declaration}\nreturn workflow {{name='Bound', run=function() op:run {{}}; return 'done' end}}"
+        );
+        for target_bytes in [limit - 1, limit, limit + 1] {
+            let available = target_bytes - empty_result.to_string().len();
+            let text = "\"".repeat(available / 2) + &"x".repeat(available % 2);
+            let observed = if is_agent {
+                agent(&text)
+            } else {
+                json!({"shell": {"exitCode": 0, "output": text, "complete": true}})
+            };
+            let scenario = request(
+                &source,
+                json!({}),
+                json!([fixture(&[], "op", 1, observed.clone())]),
+            );
+            let simulated = simulate(&scenario);
+            let live = live_step(
+                &scenario,
+                &mut ReplayPrefix::default(),
+                "op",
+                observed,
+                is_agent.then_some("checkpoint"),
+            );
+            let expected = if target_bytes <= limit {
+                EvaluationStatus::Completed
+            } else {
+                EvaluationStatus::Unknown
+            };
+            assert_eq!(
+                live.status, expected,
+                "{declaration}, {target_bytes}: {:?}",
+                live.diagnostics
+            );
+            assert_eq!(simulated.evaluation.status, expected);
+            assert_eq!(live.result, (target_bytes <= limit).then(|| json!("done")));
+            assert_eq!(
+                live.operations[0]
+                    .trace
+                    .result
+                    .as_ref()
+                    .map(|value| value.to_string().len()),
+                (target_bytes <= limit).then_some(target_bytes)
+            );
+        }
+    }
+}
+
+#[test]
+fn incomplete_evidence_is_still_typed_to_the_action_that_produced_it() {
+    for wrong_kind in [
+        agent(" "),
+        json!({"shell": {"exitCode": 1, "output": "", "complete": true}}),
+    ] {
+        let run = simulate(&request(
+            REVIEW_LOOP,
+            json!({"topic": "test"}),
+            json!([
+                fixture(&[], "write", 1, agent("ok")),
+                fixture(&[], "review", 1, wrong_kind)
+            ]),
+        ));
+        assert_eq!(run.response.status, WorkflowSimulationStatus::Invalid);
+        assert_eq!(codes(&run.response), ["observation-rejected"]);
+        assert!(operation(&run.response, "sim/2").attempts.is_empty());
+    }
+}
+
+#[test]
 fn retries_follow_definite_failure_and_unknown_never_buys_a_new_attempt() {
     let scenario = review_scenario();
     let mut prefix = ReplayPrefix::default();

@@ -179,7 +179,6 @@
 						type="button"
 						disabled={worktree.disabled}
 						onclick={(event) => {
-							// The dialog restores the focused opener, including on browsers that don't focus clicked buttons.
 							event.currentTarget.focus({ preventScroll: true });
 							worktree.onOpen();
 						}}

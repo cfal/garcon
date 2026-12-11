@@ -14,6 +14,7 @@
 	import WorkflowProblems from './WorkflowProblems.svelte';
 	import WorkflowSimulationPanel from './WorkflowSimulationPanel.svelte';
 	import WorkflowSourceEditor from './WorkflowSourceEditor.svelte';
+	import { retainedLayoutWidth } from './workflow-layout-width.js';
 	import './workflows.css';
 
 	const WIDE_EDITOR_PX = 900;
@@ -45,6 +46,12 @@
 	);
 
 	$effect(() => untrack(() => frame.provideRenderer(host)));
+	$effect(() => {
+		if (!visible) return;
+		untrack(() => {
+			if (!host.attached) void host.attach();
+		});
+	});
 
 	function showSourceRef(ref: WorkflowSourceRef): void {
 		session?.showSource(ref, presentation);
@@ -58,7 +65,7 @@
 <div
 	class="flex h-full min-h-0 flex-col bg-background"
 	style:display={visible ? undefined : 'none'}
-	bind:clientWidth={width}
+	{@attach retainedLayoutWidth((next) => (width = next))}
 	data-workflow-editor-surface={surfaceId}
 >
 	{#if !workflows.ownerReady}

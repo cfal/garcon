@@ -1,7 +1,7 @@
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
-use garcon_agents_common::acp::event_converter::as_object;
+use garcon_agents_acp::event_converter::as_object;
 use garcon_contract::chat_types::ToolUseChatMessage;
 use garcon_contract::tool_result_message::{ToolResultMessage, tool_result_text_part};
 use garcon_js::json::{Opaque, as_number};

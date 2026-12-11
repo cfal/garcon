@@ -633,3 +633,32 @@ async fn refuses_mutation_envelopes_that_do_not_fit_with_the_ticket_code() {
         })
         .await;
 }
+
+#[test]
+fn ticket_requests_report_an_unsupported_request_shape_as_a_server_error() {
+    #[derive(Debug, serde::Deserialize)]
+    #[expect(dead_code, reason = "only the refusal is read")]
+    struct Shapeless {
+        raw: Value,
+    }
+
+    for (body, status, code) in [
+        (
+            ticket_request::<Shapeless>(&json!({"raw": 1})).unwrap_err(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "TICKET_INTERNAL_ERROR",
+        ),
+        (
+            ticket_request::<TicketMutationBody>(&json!({}))
+                .err()
+                .unwrap(),
+            StatusCode::BAD_REQUEST,
+            "TICKET_VALIDATION_FAILED",
+        ),
+    ] {
+        let reply = ticket_error_response(body.as_ref()).unwrap();
+        assert_eq!(reply.status(), status);
+        let reply: Value = garcon_js::json::from_slice(reply.body().as_ref().unwrap()).unwrap();
+        assert_eq!(reply["errorCode"], code);
+    }
+}

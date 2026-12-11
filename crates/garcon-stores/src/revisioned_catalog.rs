@@ -42,23 +42,23 @@ pub(crate) fn map_catalog_write_error<P: CatalogPolicy>(failure: AtomicWriteFail
     }
 }
 
-pub(crate) fn reordered_by_id<T: Clone>(
+pub(crate) fn reordered_by_id<T: Clone, Id: Eq + std::hash::Hash + ?Sized>(
     items: &[T],
-    ordered_ids: &[String],
-    id_of: impl Fn(&T) -> &str,
+    ordered_ids: &[impl std::borrow::Borrow<Id> + Eq + std::hash::Hash],
+    id_of: impl Fn(&T) -> &Id,
 ) -> Option<Vec<T>> {
     if ordered_ids.len() != items.len()
         || ordered_ids.iter().collect::<HashSet<_>>().len() != ordered_ids.len()
     {
         return None;
     }
-    let by_id: HashMap<&str, &T> = items.iter().map(|item| (id_of(item), item)).collect();
+    let by_id: HashMap<&Id, &T> = items.iter().map(|item| (id_of(item), item)).collect();
     if by_id.len() != items.len() {
         return None;
     }
     ordered_ids
         .iter()
-        .map(|id| by_id.get(id.as_str()).copied().cloned())
+        .map(|id| by_id.get(id.borrow()).copied().cloned())
         .collect()
 }
 

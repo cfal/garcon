@@ -76,39 +76,7 @@ fn main_dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
         "parseForkRunCommandRequest" => {
             wire(parse_fork_run_command_request(&input).map_err(thrown)?)
         }
-        "parseQueueEntryCreateCommandRequest" => {
-            wire(parse_queue_entry_create_command_request(&input).map_err(thrown)?)
-        }
-        "parseQueueEntryReplaceCommandRequest" => {
-            wire(parse_queue_entry_replace_command_request(&input).map_err(thrown)?)
-        }
-        "parseQueueEntryDeleteCommandRequest" => {
-            wire(parse_queue_entry_delete_command_request(&input).map_err(thrown)?)
-        }
-        "parseQueueEntryMoveCommandRequest" => {
-            wire(parse_queue_entry_move_command_request(&input).map_err(thrown)?)
-        }
-        "parseQueueEntrySteerCommandRequest" => {
-            wire(parse_queue_entry_steer_command_request(&input).map_err(thrown)?)
-        }
         "parseSteerCommandRequest" => wire(parse_steer_command_request(&input).map_err(thrown)?),
-        "parseQueueMutationRequest" => wire(parse_queue_mutation_request(&input).map_err(thrown)?),
-        "parseQueueResumeRequest" => wire(parse_queue_resume_request(&input).map_err(thrown)?),
-        "parsePermissionDecisionCommandRequest" => {
-            wire(parse_permission_decision_command_request(&input).map_err(thrown)?)
-        }
-        "parseAgentStopCommandRequest" => {
-            wire(parse_agent_stop_command_request(&input).map_err(thrown)?)
-        }
-        "parseAgentInterruptAndSendCommandRequest" => {
-            wire(parse_agent_interrupt_and_send_command_request(&input).map_err(thrown)?)
-        }
-        "parseCompactCommandRequest" => {
-            wire(parse_compact_command_request(&input).map_err(thrown)?)
-        }
-        "parseProjectPathPatchRequest" => {
-            wire(parse_project_path_patch_request(&input).map_err(thrown)?)
-        }
         "normalizeAskUserQuestionDecisionResponse" => {
             wire(normalize_ask_user_question_decision_response(&input))
         }
@@ -215,8 +183,12 @@ fn wire_matches_bun_parser_field_order_and_permission_response_json() {
             1 => serde_json::to_string(&parse_agent_run_command_request(&input).unwrap()),
             2 => serde_json::to_string(&parse_agent_handoff_command_request(&input).unwrap()),
             3 => serde_json::to_string(&parse_fork_chat_command_request(&input).unwrap()),
-            4 => serde_json::to_string(&parse_queue_entry_move_command_request(&input).unwrap()),
-            5 => serde_json::to_string(&parse_permission_decision_command_request(&input).unwrap()),
+            4 => serde_json::to_string(
+                &serde_json::from_value::<QueueEntryMoveCommandRequest>(input.clone()).unwrap(),
+            ),
+            5 => serde_json::to_string(
+                &serde_json::from_value::<PermissionDecisionCommandRequest>(input.clone()).unwrap(),
+            ),
             _ => unreachable!(),
         }
         .unwrap();
@@ -228,7 +200,7 @@ fn wire_matches_bun_parser_field_order_and_permission_response_json() {
     }
 
     let input = garcon_js::json::parse(requests[5]["input"].as_str().unwrap()).unwrap();
-    let command = parse_permission_decision_command_request(&input).unwrap();
+    let command: PermissionDecisionCommandRequest = serde_json::from_value(input).unwrap();
     let decision = PermissionDecisionPayload {
         allow: command.allow,
         always_allow: Some(command.always_allow),

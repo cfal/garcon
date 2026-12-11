@@ -1,0 +1,113 @@
+use std::error::Error;
+
+use garcon_base::errors::{DiagnosticError, ErrorInput};
+
+use crate::{chat_transient_feed::TransientControlActionError, store::RegistryError};
+
+pub(crate) fn chat_diagnostic<'a>(
+    error: &'a (dyn Error + 'static),
+) -> Option<&'a dyn DiagnosticError> {
+    macro_rules! diagnostic {
+        ($($ty:ty),* $(,)?) => {
+            $(if let Some(error) = error.downcast_ref::<$ty>() {
+                return Some(error);
+            })*
+        };
+    }
+    diagnostic!(RegistryError, TransientControlActionError);
+    None
+}
+
+pub(crate) fn chat_error_input<'a>(error: &'a (dyn Error + 'static)) -> ErrorInput<'a> {
+    match chat_diagnostic(error) {
+        Some(diagnostic) => ErrorInput::Diagnostic(diagnostic),
+        None => ErrorInput::Error(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use garcon_base::{domain_error::DomainError, errors::diagnostic_error_code};
+    use garcon_contract::{
+        chat_id::{ChatId, InvalidChatIdError, InvalidChatIdValue},
+        error_codes::ErrorCode,
+    };
+
+    use super::*;
+    use crate::registry_entry_codec::RegistryCodecError;
+
+    #[test]
+    fn every_chat_diagnostic_error_keeps_its_name_and_code_once_erased() {
+        let chat_id = ChatId::parse_str("1000000000000001").unwrap();
+        let cases: Vec<(Box<dyn Error>, &str, Option<&str>)> = vec![
+            (
+                Box::new(RegistryError::DurabilityUnknown(chat_id)),
+                "ChatRegistryDurabilityUnknownError",
+                None,
+            ),
+            (
+                Box::new(RegistryError::Codec(RegistryCodecError::ChatId(
+                    InvalidChatIdError::new(InvalidChatIdValue::Undefined),
+                ))),
+                "InvalidChatIdError",
+                None,
+            ),
+            (
+                Box::new(RegistryError::Domain(DomainError::new_validation(
+                    "Invalid chat",
+                ))),
+                "ValidationDomainError",
+                Some("VALIDATION_FAILED"),
+            ),
+            (
+                Box::new(RegistryError::Invalid("Invalid registry".into())),
+                "Error",
+                None,
+            ),
+            (
+                Box::new(TransientControlActionError::ServerRestarted),
+                "TransientControlActionError",
+                Some("TRANSIENT_CONTROL_SERVER_RESTARTED"),
+            ),
+            (
+                Box::new(TransientControlActionError::Stale),
+                "TransientControlActionError",
+                Some("TRANSIENT_CONTROL_STALE"),
+            ),
+        ];
+        for (error, name, code) in &cases {
+            let metadata = chat_diagnostic(error.as_ref())
+                .unwrap_or_else(|| panic!("{name} is not resolved"))
+                .diagnostic_metadata();
+            assert_eq!((metadata.name, metadata.code), (*name, *code));
+        }
+        let unrelated: Box<dyn Error> = Box::new(DomainError::new(
+            ErrorCode::VALIDATION_FAILED,
+            "Unrelated",
+            400,
+            false,
+        ));
+        assert!(chat_diagnostic(unrelated.as_ref()).is_none());
+    }
+
+    #[test]
+    fn chat_error_input_reports_chat_errors_and_falls_back_to_base() {
+        let registry: Box<dyn Error> = Box::new(RegistryError::DurabilityUnknown(
+            ChatId::parse_str("1000000000000001").unwrap(),
+        ));
+        assert_eq!(
+            diagnostic_error_code(chat_error_input(registry.as_ref())),
+            "ChatRegistryDurabilityUnknownError"
+        );
+        let control: Box<dyn Error> = Box::new(TransientControlActionError::Stale);
+        assert_eq!(
+            diagnostic_error_code(chat_error_input(control.as_ref())),
+            "TRANSIENT_CONTROL_STALE"
+        );
+        let unknown: Box<dyn Error> = "unknown".into();
+        assert_eq!(
+            diagnostic_error_code(chat_error_input(unknown.as_ref())),
+            "Error"
+        );
+    }
+}

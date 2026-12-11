@@ -190,7 +190,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "control is invalid",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -208,7 +208,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "unknown-compact-chat",

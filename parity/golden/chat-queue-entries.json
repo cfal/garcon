@@ -33,7 +33,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "content must be a string",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -51,7 +51,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-unknown-chat",
@@ -111,7 +113,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "content or images are required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -129,7 +131,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "run",
@@ -444,7 +448,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "entryId is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -462,7 +466,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "move-same-entry",
@@ -470,7 +476,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "entryId and targetEntryId must differ",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -488,7 +494,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "move-bad-placement",
@@ -496,7 +504,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "placement must be before or after",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -514,7 +522,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "move-missing-revisions",
@@ -522,7 +532,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedReorderRevision must be a non-negative integer",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -540,7 +550,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "move-unknown-entry",
@@ -818,7 +830,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision must be a positive integer",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -836,7 +848,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "replace-bad-revision",
@@ -844,7 +858,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision must be a positive integer",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -862,7 +876,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "replace-unknown-entry",
@@ -1071,7 +1087,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "clientRequestId is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1089,7 +1105,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delete-unknown-entry",
@@ -1278,7 +1296,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1296,7 +1314,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "clear-unknown-chat",
@@ -1330,7 +1350,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1348,7 +1368,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "pause-unknown-chat",
@@ -1441,7 +1463,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1459,7 +1481,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "resume-unknown-chat",

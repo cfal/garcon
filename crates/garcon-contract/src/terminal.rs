@@ -1,3 +1,5 @@
+pub mod framing;
+
 use std::fmt;
 use std::sync::LazyLock;
 

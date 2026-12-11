@@ -1,0 +1,295 @@
+import { expect, test } from 'bun:test';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { JsonObject } from '../../../contract/json.js';
+import type {
+  WorkflowAddOperationRequest, WorkflowDecideRequest, WorkflowDefinition, WorkflowPreviewRequest,
+  WorkflowPreviewResponse, WorkflowRetryRequest, WorkflowRun, WorkflowRunCommand, WorkflowRunDetail,
+  WorkflowRunResponse, WorkflowRunsResponse, WorkflowStartRequest, WorkflowTraceOperation,
+} from '../../../contract/workflow-types.js';
+import { GarconApiError } from '../../support/garcon-client.js';
+import { type IntegrationFixture, withIntegrationFixture } from '../../support/integration-fixture.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
+import { waitForRunDetail } from '../../support/workflow-runs.js';
+
+const base = '/api/v1/workflows';
+const fixtureOptions = { projectRoots: 'separate', serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh' } } as const;
+const QUIET_WINDOW_MS = 1_500;
+
+class Operator {
+  constructor(private readonly fixture: IntegrationFixture) {}
+
+  post<T>(path: string, body: unknown): Promise<T> {
+    return this.fixture.client.post<T>(base + path, body);
+  }
+
+  async publish(name: string, source: string): Promise<WorkflowDefinition> {
+    return this.post<WorkflowDefinition>('/definitions/publish', {
+      requestId: crypto.randomUUID(), definitionId: crypto.randomUUID(), name,
+      bundle: { entry: 'main.lua', files: { 'main.lua': source } },
+    });
+  }
+
+  async launch(definition: WorkflowDefinition, inputs: JsonObject, maxLaunches: number): Promise<WorkflowRun> {
+    const intent: WorkflowPreviewRequest = {
+      source: { published: { definitionId: definition.definitionId, revision: definition.revision } },
+      inputs, budget: { maxLaunches },
+      target: { executorId: this.fixture.client.executorId, projectPath: this.fixture.executionDirs.project, agentId: 'shell' },
+    };
+    const preview = await this.post<WorkflowPreviewResponse>('/preview', intent);
+    expect(preview.bundleDigest).toBe(definition.bundleDigest);
+    for (const action of preview.actions.filter(action => action.kind === 'shell')) {
+      expect(action).toMatchObject({ executorId: intent.target.executorId, projectPath: intent.target.projectPath, maxActivations: maxLaunches });
+    }
+    const start: WorkflowStartRequest = { ...intent, requestId: crypto.randomUUID(),
+      previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation };
+    const { run } = await this.post<WorkflowRunResponse>('/runs', start);
+    expect(run.bundleDigest).toBe(definition.bundleDigest);
+    return run;
+  }
+
+  detail(runId: string, accept: (detail: WorkflowRunDetail) => boolean): Promise<WorkflowRunDetail> {
+    return waitForRunDetail(this.fixture, runId, accept);
+  }
+
+  async runs(archived: boolean): Promise<WorkflowRun[]> {
+    return (await this.fixture.client.get<WorkflowRunsResponse>(`${base}/runs${archived ? '?archived=true' : ''}`)).runs;
+  }
+
+  async effects(file: string): Promise<JsonObject[]> {
+    const path = join(this.fixture.executionDirs.project, file);
+    if (!await Bun.file(path).exists()) return [];
+    return (await readFile(path, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line) as JsonObject);
+  }
+
+  async expectQuiet(runId: string, file: string): Promise<WorkflowRunDetail> {
+    const before = await this.detail(runId, () => true);
+    const recorded = await this.effects(file);
+    const deadline = performance.now() + QUIET_WINDOW_MS;
+    while (performance.now() < deadline) {
+      await Bun.sleep(100);
+      const now = await this.detail(runId, () => true);
+      expect(attemptsOf(now)).toEqual(attemptsOf(before));
+      expect(now.budget).toEqual(before.budget);
+      expect(await this.effects(file)).toEqual(recorded);
+    }
+    return before;
+  }
+}
+
+function attemptsOf(detail: WorkflowRunDetail) {
+  return detail.trace.map(op => [op.id, op.status, op.attempts.map(a => [a.number, a.status, a.chatId])]);
+}
+
+function only(detail: WorkflowRunDetail, actionId: string): WorkflowTraceOperation[] {
+  return detail.trace.filter(op => op.actionId === actionId);
+}
+
+async function refused(promise: Promise<unknown>, status?: number): Promise<GarconApiError> {
+  const error = await rejectionOf(promise);
+  expect(error).toBeInstanceOf(GarconApiError);
+  const refusal = error as GarconApiError;
+  if (status === undefined) {
+    expect(refusal.status).toBeGreaterThanOrEqual(400);
+    expect(refusal.status).toBeLessThan(500);
+  } else {
+    expect(refusal.status).toBe(status);
+  }
+  return refusal;
+}
+
+const command = (requestId: string, runId: string): WorkflowRunCommand => ({ requestId, runId });
+
+test('an explicit retry repeats only a definitely failed Shell command and charges each attempt', async () => {
+  await withIntegrationFixture('workflow-run-retry', async fixture => {
+    const operator = new Operator(fixture);
+    const definition = await operator.publish('Retry a command', `
+local flaky = shell { id = "flaky", script = [[printf '%s\\n' "$GARCON_WORKFLOW_INPUT_JSON" >> attempts.log
+if [ -e first-attempt ]; then printf recovered; else : > first-attempt; exit 7; fi]] }
+return workflow { name = "Retry a command", inputs = {}, run = function()
+  return flaky:run({ step = "flaky" }).output
+end }`);
+    const run = await operator.launch(definition, {}, 2);
+    const failed = await operator.detail(run.runId, d => d.trace[0]?.status === 'failed');
+    expect(failed.run.status).toBe('needs-attention');
+    expect(failed.trace).toHaveLength(1);
+    const [operation] = failed.trace;
+    expect(operation).toMatchObject({ actionId: 'flaky', kind: 'shell', attempts: [{ number: 1, status: 'failed' }] });
+    expect(failed.budget).toEqual({ maxLaunches: 2, launchesUsed: 1 });
+    expect(failed.result).toBeUndefined();
+    expect(await operator.effects('attempts.log')).toEqual([{ step: 'flaky' }]);
+
+    await operator.expectQuiet(run.runId, 'attempts.log');
+    await fixture.crashAndRestartGarcon();
+    const recovered = await operator.detail(run.runId, d => d.run.status === 'needs-attention');
+    expect(attemptsOf(recovered)).toEqual(attemptsOf(failed));
+    await operator.expectQuiet(run.runId, 'attempts.log');
+
+    const retry = (requestId: string, attempt: number, operationId = operation.id) =>
+      operator.post<WorkflowRunResponse>('/runs/retry',
+        { ...command(requestId, run.runId), operationId, attempt } satisfies WorkflowRetryRequest);
+    await refused(retry(crypto.randomUUID(), 2), 409);
+    await refused(retry(crypto.randomUUID(), 1, `${operation.id}-missing`));
+    expect(await operator.effects('attempts.log')).toHaveLength(1);
+
+    const receipt = crypto.randomUUID();
+    const [first, repeated] = await Promise.all([retry(receipt, 1), retry(receipt, 1)]);
+    expect(first.run.runId).toBe(run.runId);
+    expect(repeated.run.runId).toBe(run.runId);
+    await refused(retry(crypto.randomUUID(), 1), 409);
+
+    const settled = await operator.detail(run.runId, d => d.run.status === 'completed');
+    expect(settled.result).toBe('recovered');
+    expect(settled.trace).toHaveLength(1);
+    expect(settled.trace[0]).toMatchObject({ id: operation.id, status: 'completed',
+      result: { exit_code: 0, output: 'recovered', complete: true } });
+    const attempts = settled.trace[0].attempts;
+    expect(attempts.map(({ number, status }) => ({ number, status })))
+      .toEqual([{ number: 1, status: 'failed' }, { number: 2, status: 'completed' }]);
+    expect(new Set(attempts.map(attempt => attempt.chatId)).size).toBe(2);
+    const chats = new Set((await fixture.client.listChats()).sessions.map(session => session.id));
+    for (const attempt of attempts) expect(chats.has(attempt.chatId!)).toBe(true);
+    expect(settled.budget).toEqual({ maxLaunches: 2, launchesUsed: 2 });
+    expect(await operator.effects('attempts.log')).toEqual([{ step: 'flaky' }, { step: 'flaky' }]);
+
+    expect((await retry(receipt, 1)).run.runId).toBe(run.runId);
+    await refused(retry(crypto.randomUUID(), 2), 409);
+    expect(await operator.effects('attempts.log')).toHaveLength(2);
+    expect((await operator.detail(run.runId, () => true)).budget.launchesUsed).toBe(2);
+  }, fixtureOptions);
+}, 120_000);
+
+test('a run-only Shell operation follows one completed cause once, within the same active run', async () => {
+  await withIntegrationFixture('workflow-run-add-operation', async fixture => {
+    const operator = new Operator(fixture);
+    const definition = await operator.publish('Run-only additions', `
+local record = shell { id = "record", script = [[printf '%s\\n' "$GARCON_WORKFLOW_INPUT_JSON" >> effects.log; printf recorded]] }
+local gate = user_decision { id = "gate", prompt = "Finish?", choices = { { id = "finish" } } }
+return workflow { name = "Run-only additions", inputs = { label = "text" }, run = function(_, inputs)
+  local first = record:run({ label = inputs.label })
+  gate:ask({ output = first.output })
+  return first.output
+end }`);
+    const active = await operator.launch(definition, { label: 'active' }, 3);
+    const other = await operator.launch(definition, { label: 'other' }, 3);
+    const awaiting = (d: WorkflowRunDetail) => d.run.status === 'awaiting-decision' && d.pending.length === 1;
+    const activeDetail = await operator.detail(active.runId, awaiting);
+    const otherDetail = await operator.detail(other.runId, awaiting);
+    const [cause] = only(activeDetail, 'record');
+    const [otherCause] = only(otherDetail, 'record');
+    expect(cause).toMatchObject({ status: 'completed', result: { exit_code: 0, output: 'recorded', complete: true } });
+    expect(otherCause.status).toBe('completed');
+    const scripted = [{ label: 'active' }, { label: 'other' }];
+    const effects = async () => (await operator.effects('effects.log'))
+      .toSorted((a, b) => String(a.label).localeCompare(String(b.label)));
+    expect(await effects()).toEqual(scripted);
+
+    const add = (request: Partial<WorkflowAddOperationRequest>) => operator.post<WorkflowRunResponse>('/runs/operations', {
+      requestId: crypto.randomUUID(), runId: active.runId, causeOperationId: cause.id, actionId: 'record',
+      data: { label: 'added' }, ...request,
+    } satisfies WorkflowAddOperationRequest);
+    await refused(add({ causeOperationId: activeDetail.pending[0].operationId }), 409);
+    await refused(add({ actionId: 'undeclared' }));
+    await refused(add({ causeOperationId: otherCause.id }));
+    expect((await operator.detail(active.runId, () => true)).trace).toHaveLength(activeDetail.trace.length);
+
+    const receipt = crypto.randomUUID();
+    const [first, repeated] = await Promise.all([add({ requestId: receipt }), add({ requestId: receipt })]);
+    expect(first.run.runId).toBe(active.runId);
+    expect(repeated.run.runId).toBe(active.runId);
+    const extended = await operator.detail(active.runId, d => only(d, 'record').length === 2
+      && only(d, 'record').every(op => op.status === 'completed'));
+    const added = only(extended, 'record').find(op => op.id !== cause.id)!;
+    expect(added).toMatchObject({ kind: 'shell', data: { label: 'added' },
+      result: { exit_code: 0, output: 'recorded', complete: true }, attempts: [{ number: 1, status: 'completed' }] });
+    expect(added.causes).toContainEqual({ kind: 'completion', operationId: cause.id });
+    expect(extended.run.status).toBe('awaiting-decision');
+    expect(extended.budget).toEqual({ maxLaunches: 3, launchesUsed: 2 });
+    expect((await add({ requestId: receipt })).run.runId).toBe(active.runId);
+    expect(await effects()).toEqual([{ label: 'active' }, { label: 'added' }, { label: 'other' }]);
+
+    const decide = (runId: string, operationId: string) => operator.post<WorkflowRunResponse>('/runs/decide',
+      { ...command(crypto.randomUUID(), runId), operationId, choice: 'finish', fields: {} } satisfies WorkflowDecideRequest);
+    await decide(other.runId, otherDetail.pending[0].operationId);
+    const otherSettled = await operator.detail(other.runId, d => d.run.status === 'completed');
+    await refused(add({ runId: other.runId, causeOperationId: otherCause.id }), 409);
+    expect((await operator.detail(other.runId, () => true)).trace).toHaveLength(otherSettled.trace.length);
+    expect(otherSettled.budget.launchesUsed).toBe(1);
+
+    await decide(active.runId, activeDetail.pending[0].operationId);
+    const settled = await operator.detail(active.runId, d => d.run.status === 'completed');
+    expect(settled.result).toBe('recorded');
+    expect(only(settled, 'record')).toHaveLength(2);
+    expect(await effects()).toEqual([{ label: 'active' }, { label: 'added' }, { label: 'other' }]);
+  }, fixtureOptions);
+}, 120_000);
+
+test('Stop at a pending decision fences further work and Archive moves only that run out of the default list', async () => {
+  await withIntegrationFixture('workflow-run-stop-archive', async fixture => {
+    const operator = new Operator(fixture);
+    const definition = await operator.publish('Stop at a decision', `
+local record = shell { id = "record", script = [[printf '%s\\n' "$GARCON_WORKFLOW_INPUT_JSON" >> effects.log]] }
+local gate = user_decision { id = "gate", prompt = "Continue?", choices = { { id = "continue" } } }
+return workflow { name = "Stop at a decision", inputs = { label = "text" }, run = function(_, inputs)
+  local first = record:run({ label = inputs.label, step = "before" })
+  gate:ask({})
+  record:run({ label = inputs.label, step = "after" })
+  return first.exit_code
+end }`);
+    const stopped = await operator.launch(definition, { label: 'stopped' }, 2);
+    const completed = await operator.launch(definition, { label: 'completed' }, 2);
+    const awaiting = (d: WorkflowRunDetail) => d.run.status === 'awaiting-decision' && d.pending.length === 1;
+    const parked = await operator.detail(stopped.runId, awaiting);
+    const [decision] = parked.pending;
+    const [cause] = only(parked, 'record');
+
+    await refused(operator.post('/runs/archive', command(crypto.randomUUID(), stopped.runId)), 409);
+    const stopReceipt = crypto.randomUUID();
+    const stop = await operator.post<WorkflowRunResponse>('/runs/stop', command(stopReceipt, stopped.runId));
+    expect(stop.run).toMatchObject({ runId: stopped.runId, status: 'stopped', archived: false });
+    expect((await operator.post<WorkflowRunResponse>('/runs/stop', command(stopReceipt, stopped.runId))).run.status).toBe('stopped');
+    expect((await operator.post<WorkflowRunResponse>('/runs/stop', command(crypto.randomUUID(), stopped.runId))).run.status).toBe('stopped');
+
+    await refused(operator.post('/runs/decide', { ...command(crypto.randomUUID(), stopped.runId),
+      operationId: decision.operationId, choice: 'continue', fields: {} } satisfies WorkflowDecideRequest), 409);
+    await refused(operator.post('/runs/operations', { ...command(crypto.randomUUID(), stopped.runId),
+      causeOperationId: cause.id, actionId: 'record', data: { label: 'stopped', step: 'added' } } satisfies WorkflowAddOperationRequest), 409);
+    const fenced = await operator.expectQuiet(stopped.runId, 'effects.log');
+    expect(fenced.run.status).toBe('stopped');
+    expect(fenced.pending).toEqual([]);
+    expect(fenced.trace.find(op => op.id === decision.operationId)?.status).toBe('stopped');
+    expect(only(fenced, 'record')).toHaveLength(1);
+    expect(fenced.budget.launchesUsed).toBe(1);
+    expect(fenced.result).toBeUndefined();
+
+    const control = await operator.detail(completed.runId, awaiting);
+    await operator.post<WorkflowRunResponse>('/runs/decide', { ...command(crypto.randomUUID(), completed.runId),
+      operationId: control.pending[0].operationId, choice: 'continue', fields: {} } satisfies WorkflowDecideRequest);
+    const finished = await operator.detail(completed.runId, d => d.run.status === 'completed');
+    expect(finished.result).toBe(0);
+    expect(finished.budget.launchesUsed).toBe(2);
+    const effects = await operator.effects('effects.log');
+    expect(effects.filter(effect => effect.label === 'stopped')).toEqual([{ label: 'stopped', step: 'before' }]);
+    expect(effects.filter(effect => effect.label === 'completed'))
+      .toEqual([{ label: 'completed', step: 'before' }, { label: 'completed', step: 'after' }]);
+
+    const ids = (runs: WorkflowRun[]) => runs.map(run => run.runId).sort();
+    expect(ids(await operator.runs(false))).toEqual([stopped.runId, completed.runId].sort());
+    expect(await operator.runs(true)).toEqual([]);
+    const archiveReceipt = crypto.randomUUID();
+    const archived = await operator.post<WorkflowRunResponse>('/runs/archive', command(archiveReceipt, stopped.runId));
+    expect(archived.run).toMatchObject({ runId: stopped.runId, status: 'stopped', archived: true });
+    expect((await operator.post<WorkflowRunResponse>('/runs/archive', command(archiveReceipt, stopped.runId))).run.archived).toBe(true);
+    await refused(operator.post('/runs/archive', command(crypto.randomUUID(), stopped.runId)), 409);
+    await refused(operator.post('/runs/stop', command(crypto.randomUUID(), stopped.runId)), 409);
+
+    expect(ids(await operator.runs(false))).toEqual([completed.runId]);
+    const archivedRuns = await operator.runs(true);
+    expect(archivedRuns).toHaveLength(1);
+    expect(archivedRuns[0]).toMatchObject({ runId: stopped.runId, status: 'stopped', archived: true });
+    const retained = await operator.detail(stopped.runId, () => true);
+    expect(retained.run.archived).toBe(true);
+    expect(attemptsOf(retained)).toEqual(attemptsOf(fenced));
+    expect(await operator.effects('effects.log')).toEqual(effects);
+  }, fixtureOptions);
+}, 120_000);

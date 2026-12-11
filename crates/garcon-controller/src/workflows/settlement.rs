@@ -6,7 +6,7 @@ use garcon_stores::workflows::{
     limits::MAX_PAYLOAD_BYTES,
     records::{AttemptOutcome, CheckpointCapture, Settlement},
 };
-use serde_json::{Value, json};
+use garcon_workflows::SuccessfulOutput;
 
 pub(super) fn attempt_outcome(
     executor_id: &str,
@@ -28,9 +28,6 @@ pub(super) fn attempt_outcome(
             {
                 return unknown("The settled checkpoint does not match the reserved turn.");
             }
-            if text.trim().is_empty() {
-                return unknown("The settled turn has no required answer text.");
-            }
             let capture = CheckpointCapture {
                 executor_id: executor_id.to_owned(),
                 chat_id: key.chat_id.to_string(),
@@ -40,7 +37,7 @@ pub(super) fn attempt_outcome(
                 anchor_ordinal: checkpoint.anchor_ordinal,
                 agent_ownership_epoch: checkpoint.agent_ownership_epoch,
             };
-            success(json!({"text": text}), Some(capture))
+            success(SuccessfulOutput::Agent(&text), Some(capture))
         }
         ManagedTurnEvidence::CommandSettled { outcome } if kind == WorkflowOperationKind::Shell => {
             if outcome.signal.is_some() || outcome.exit_code.is_some_and(|code| code != 0) {
@@ -51,10 +48,7 @@ pub(super) fn attempt_outcome(
                     "The command has no confirmed successful exit with complete output.",
                 );
             }
-            success(
-                json!({"exit_code": 0, "output": outcome.stdout, "complete": true}),
-                None,
-            )
+            success(SuccessfulOutput::Shell(&outcome.stdout), None)
         }
         ManagedTurnEvidence::Failed { .. } => {
             failed("The owning executor confirmed failure of the reserved turn.")
@@ -62,23 +56,7 @@ pub(super) fn attempt_outcome(
         ManagedTurnEvidence::Interrupted => {
             failed("The owning executor confirmed interruption of the reserved turn.")
         }
-        ManagedTurnEvidence::Unknown { reason } => unknown(match reason {
-            ManagedUnknownReason::TranscriptAbandoned => {
-                "The transcript writer abandoned the reserved turn."
-            }
-            ManagedUnknownReason::ViewReplaced => {
-                "The transcript view changed before the turn settled."
-            }
-            ManagedUnknownReason::PublicationGap => {
-                "Part of the required turn evidence is missing."
-            }
-            ManagedUnknownReason::CommandOutcomeUnknown => {
-                "The owning executor cannot confirm the command outcome."
-            }
-            ManagedUnknownReason::ObserverClosed => {
-                "The exact-turn observer closed before settlement."
-            }
-        }),
+        ManagedTurnEvidence::Unknown { reason } => unknown(unknown_reason(reason)),
         ManagedTurnEvidence::MissingResponse => {
             unknown("The reserved turn has no complete response and checkpoint.")
         }
@@ -86,13 +64,43 @@ pub(super) fn attempt_outcome(
     }
 }
 
-fn success(result: Value, checkpoint: Option<CheckpointCapture>) -> AttemptOutcome {
-    if serde_json::to_vec(&result).is_ok_and(|bytes| bytes.len() <= MAX_PAYLOAD_BYTES) {
-        AttemptOutcome::Settled {
-            settlement: Settlement::Succeeded { result, checkpoint },
+pub(super) fn unknown_reason(reason: ManagedUnknownReason) -> &'static str {
+    match reason {
+        ManagedUnknownReason::TranscriptAbandoned => {
+            "The transcript writer abandoned the reserved turn."
         }
-    } else {
-        unknown("The completed output exceeds the workflow result limit.")
+        ManagedUnknownReason::ViewReplaced => {
+            "The transcript view changed before the turn settled."
+        }
+        ManagedUnknownReason::PublicationGap => "Part of the required turn evidence is missing.",
+        ManagedUnknownReason::CommandOutcomeUnknown => {
+            "The owning executor cannot confirm the command outcome."
+        }
+        ManagedUnknownReason::SignalLimitExceeded => {
+            "The turn produced more signal data than the workflow can retain."
+        }
+        ManagedUnknownReason::ResultTooLarge => {
+            "The completed output exceeds the workflow result limit."
+        }
+        ManagedUnknownReason::CoreTerminal => {
+            "The controller ended the turn without confirmation from the executor."
+        }
+        ManagedUnknownReason::DispatchUncertain => {
+            "The executor may have started the reserved turn; its outcome is not confirmed."
+        }
+        ManagedUnknownReason::LateAttach => {
+            "Observation began after the turn started; the earlier evidence is unavailable."
+        }
+        ManagedUnknownReason::ObserverClosed => "The exact-turn observer closed before settlement.",
+    }
+}
+
+fn success(output: SuccessfulOutput<'_>, checkpoint: Option<CheckpointCapture>) -> AttemptOutcome {
+    match output.bounded_result(MAX_PAYLOAD_BYTES) {
+        Ok(result) => AttemptOutcome::Settled {
+            settlement: Settlement::Succeeded { result, checkpoint },
+        },
+        Err(reason) => unknown(reason),
     }
 }
 

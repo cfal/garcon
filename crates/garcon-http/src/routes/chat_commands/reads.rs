@@ -5,6 +5,7 @@ use garcon_base::{
 };
 use garcon_chats::store::{ChatRegistry, NativeSessionLookupResult};
 use garcon_contract::{
+    agents::AgentId,
     error_codes::ErrorCode,
     executors::ExecutorId,
     native_session_lookup::{NativeSessionLookupResponse, parse_native_session_lookup_request},
@@ -95,17 +96,17 @@ fn native_session_lookup_route(
                 }
             };
             if let Some(agent) = &input.agent
-                && supports_agent(agent, input.executor_id.as_deref()) == Some(false)
+                && supports_agent(agent.as_str(), input.executor_id.as_deref()) == Some(false)
             {
                 return lookup_error(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     ErrorCode::UNSUPPORTED_AGENT,
-                    &format!("Unsupported agent: {agent}"),
+                    &format!("Unsupported agent: {}", agent.as_str()),
                 );
             }
             match lookup(
                 &input.native_session_id,
-                input.agent.as_deref(),
+                input.agent.as_ref().map(AgentId::as_str),
                 input.executor_id.as_deref(),
             ) {
                 NativeSessionLookupResult::Found { chat_id } => Ok(json_response(

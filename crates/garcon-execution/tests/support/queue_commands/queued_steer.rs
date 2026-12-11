@@ -2,7 +2,7 @@ use super::*;
 use crate::execution_coordinator::{Ports, fixture, identity, session_commands::commands};
 use garcon_chats::store::ChatRemovalReason;
 use garcon_contract::{
-    chat_command_contracts::{QueueEntrySteerCommandRequest, parse_agent_stop_command_request},
+    chat_command_contracts::{AgentStopCommandRequest, QueueEntrySteerCommandRequest},
     chat_stop::ChatStopOutcome,
 };
 use garcon_execution::{
@@ -42,7 +42,7 @@ impl QueuedSteer {
             .create_chat_queue_entry(CHAT, "queued head".into(), None)
             .await
             .unwrap();
-        let request = parse_queue_entry_steer_command_request(&json!({
+        let request: QueueEntrySteerCommandRequest = serde_json::from_value(json!({
             "chatId": CHAT, "transcriptViewId": "view-1", "clientRequestId": "steer-head",
             "entryId": added.value.entry_id, "expectedRevision": added.control.entries[0].revision,
             "expectedReorderRevision": added.control.reorder_revision,
@@ -174,10 +174,8 @@ async fn stop_waits_for_the_held_queue_entry_acknowledgment() {
         .run_until(tokio::time::timeout(Duration::from_secs(10), async {
             let f = QueuedSteer::new().await;
             let steer = f.hold_delivery().await;
-            let input = parse_agent_stop_command_request(
-                &json!({"chatId": CHAT, "clientRequestId": "stop"}),
-            )
-            .unwrap();
+            let input: AgentStopCommandRequest =
+                serde_json::from_value(json!({"chatId": CHAT, "clientRequestId": "stop"})).unwrap();
             let mut stop = std::pin::pin!(f.session.submit_stop(input, &|_| {}));
             assert!(futures::poll!(&mut stop).is_pending());
             assert!(

@@ -3,14 +3,15 @@ use std::{
 };
 
 use garcon_agents_common::{
-    acp::{
-        client::{AcpClient, AcpClientOptions},
-        protocol::garcon_initialize_params,
-        shutdown::AcpShutdown,
-        transport::{AcpCommand, AcpSpawnSpec, AcpTransport, AcpTransportOptions},
-    },
     auth::cli_login_controller::CliLoginCommand,
     shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe, wait_unless_aborted},
+};
+
+use garcon_agents_acp::{
+    client::{AcpClient, AcpClientOptions},
+    protocol::garcon_initialize_params,
+    shutdown::AcpShutdown,
+    transport::{AcpCommand, AcpSpawnSpec, AcpTransport, AcpTransportOptions},
 };
 use garcon_base::event_loop::microtask_hop;
 use garcon_contract::agent_execution::{AgentAuthSource, AgentAuthStatus};

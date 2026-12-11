@@ -143,12 +143,16 @@ fn forwards_canonical_controls_through_every_single_query_integration() {
                     || !production
                         .function_calls("single_query_cli_options", false)
                         .is_empty()
+                    || root.ends_with("garcon-agent-direct/src")
+                        && !production
+                            .struct_literals("DirectSingleQueryOptions")
+                            .is_empty()
             }),
             "{root:?}"
         );
     }
     assert!(adapters > 0);
-    let direct = Source::at("garcon-agents-common/src/direct/integration.rs");
+    let direct = Source::at("garcon-agent-direct/src/integration.rs");
     let production = direct.production();
     let [controls] = production.struct_literals("DirectSingleQueryOptions")[..] else {
         panic!("the direct integration builds its single query options once");

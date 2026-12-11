@@ -49,6 +49,8 @@ impl<R, P> Inbox<R, P> {
 pub struct OwnedWorker<R, P> {
     inbox: Arc<Inbox<R, P>>,
     thread: Shared<thread::JoinHandle<()>>,
+    joining: Arc<Mutex<()>>,
+    detached: bool,
     closed: Shared<io::Result<()>>,
     completions: TaskTracker,
 }
@@ -59,8 +61,55 @@ pub struct Permit<R, P> {
     cancel: CancellationToken,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Custody {
+    Joined,
+    Detaching,
+}
+
 impl<R: 'static, P: Send + 'static> OwnedWorker<R, P> {
     pub async fn open<M: Send + 'static>(
+        name: &'static str,
+        pools: &[usize],
+        open: impl FnOnce() -> Option<(R, M)> + Send + 'static,
+        available: impl Fn(&R) -> bool + Send + 'static,
+        close: impl FnOnce(R) -> io::Result<()> + Send + 'static,
+        publish: impl FnMut(P) + 'static,
+    ) -> io::Result<(Self, Option<M>)> {
+        Self::start(
+            Custody::Joined,
+            name,
+            pools,
+            open,
+            available,
+            close,
+            publish,
+        )
+        .await
+    }
+
+    pub async fn open_detaching<M: Send + 'static>(
+        name: &'static str,
+        pools: &[usize],
+        open: impl FnOnce() -> Option<(R, M)> + Send + 'static,
+        available: impl Fn(&R) -> bool + Send + 'static,
+        close: impl FnOnce(R) -> io::Result<()> + Send + 'static,
+        publish: impl FnMut(P) + 'static,
+    ) -> io::Result<(Self, Option<M>)> {
+        Self::start(
+            Custody::Detaching,
+            name,
+            pools,
+            open,
+            available,
+            close,
+            publish,
+        )
+        .await
+    }
+
+    async fn start<M: Send + 'static>(
+        custody: Custody,
         name: &'static str,
         pools: &[usize],
         open: impl FnOnce() -> Option<(R, M)> + Send + 'static,
@@ -112,6 +161,8 @@ impl<R: 'static, P: Send + 'static> OwnedWorker<R, P> {
         let worker = Self {
             inbox,
             thread: Arc::new(Mutex::new(Some(thread))),
+            joining: Arc::default(),
+            detached: false,
             closed,
             completions: TaskTracker::new(),
         };
@@ -125,7 +176,17 @@ impl<R: 'static, P: Send + 'static> OwnedWorker<R, P> {
                 (outcome.reply)(permit);
             }
         });
-        Ok((worker, ready.await.ok()))
+        let release_if_cancelled = defer({
+            let (inbox, thread) = (worker.inbox.clone(), worker.thread.clone());
+            move || {
+                if custody == Custody::Detaching {
+                    release(&inbox, &thread);
+                }
+            }
+        });
+        let metadata = ready.await.ok();
+        release_if_cancelled.disarm();
+        Ok((worker, metadata))
     }
 
     pub async fn reserve(
@@ -154,12 +215,15 @@ impl<R: 'static, P: Send + 'static> OwnedWorker<R, P> {
 
     pub async fn close(&self) -> io::Result<()> {
         self.inbox.seal();
-        let thread = self.thread.clone();
-        let joined = tokio::task::spawn_blocking(move || join(&thread));
+        let (thread, joining) = (self.thread.clone(), self.joining.clone());
+        let joined = tokio::task::spawn_blocking(move || join(&thread, &joining));
         self.completions.close();
         self.completions.wait().await;
         let _ = joined.await;
-        lock(&self.closed).take().unwrap_or(Ok(()))
+        match &*lock(&self.closed) {
+            Some(Err(error)) => Err(io::Error::new(error.kind(), error.to_string())),
+            Some(Ok(())) | None => Ok(()),
+        }
     }
 }
 
@@ -174,13 +238,20 @@ impl<R, P> OwnedWorker<R, P> {
 
     pub fn close_blocking(&self) {
         self.inbox.seal();
-        join(&self.thread);
+        join(&self.thread, &self.joining);
+    }
+
+    pub fn detach_without_joining(mut self) {
+        release(&self.inbox, &self.thread);
+        self.detached = true;
     }
 }
 
 impl<R, P> Drop for OwnedWorker<R, P> {
     fn drop(&mut self) {
-        self.close_blocking();
+        if !self.detached {
+            self.close_blocking();
+        }
     }
 }
 
@@ -262,9 +333,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn join(thread: &Mutex<Option<thread::JoinHandle<()>>>) {
-    if let Some(thread) = lock(thread).take() {
-        let _ = thread.join();
+fn release<R, P>(inbox: &Inbox<R, P>, thread: &Mutex<Option<thread::JoinHandle<()>>>) {
+    inbox.seal();
+    lock(thread).take();
+}
+
+fn join(thread: &Mutex<Option<thread::JoinHandle<()>>>, joining: &Mutex<()>) {
+    let _joining = lock(joining);
+    let handle = lock(thread).take();
+    if let Some(handle) = handle {
+        let _ = handle.join();
     }
 }
 

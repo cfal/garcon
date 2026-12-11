@@ -1,3 +1,5 @@
+use garcon_contract::agents::AgentId;
+
 use super::*;
 
 async fn open(root: &Path) -> Result<Rc<PreambleStore>> {
@@ -32,7 +34,7 @@ async fn treats_an_absent_file_as_revision_zero_and_persists_ordered_private_mut
                 }
             );
             let mut first = preamble(LOCAL);
-            first.definition.agent_ids = vec!["codex".into()];
+            first.definition.agent_ids = vec![AgentId::new("codex")];
             first.definition.tag_filter = PreambleTagFilter {
                 mode: PreambleTagMatchMode::All,
                 tags: vec!["backend".into(), "review-needed".into()],

@@ -6,25 +6,35 @@ use syn::visit::Visit;
 use super::crates_root;
 use super::panic_sites::{crate_panic_sites, item_attrs, shipping_crate_roots, test_code};
 
-const RESOLVERS: [(&str, &str, &[&str]); 3] = [
+const RESOLVERS: [(&str, &str, &[&str]); 5] = [
     (
         "garcon-base",
         "error_metadata",
         &["garcon-base", "garcon-interface"],
     ),
+    ("garcon-chats", "chat_diagnostic", &["garcon-chats"]),
     (
         "garcon-execution",
         "execution_diagnostic",
         &["garcon-execution"],
     ),
+    ("garcon-runtime", "runtime_diagnostic", &["garcon-runtime"]),
     ("garcon-stores", "store_diagnostic", &["garcon-stores"]),
 ];
 
-const COMPOSITIONS: [(&str, &str, &[&str]); 1] = [(
-    "garcon-execution",
-    "execution_error_input",
-    &["execution_diagnostic", "store_diagnostic"],
-)];
+const COMPOSITIONS: [(&str, &str, &[&str]); 3] = [
+    ("garcon-chats", "chat_error_input", &["chat_diagnostic"]),
+    (
+        "garcon-execution",
+        "execution_error_input",
+        &["execution_diagnostic", "store_diagnostic"],
+    ),
+    (
+        "garcon-runtime",
+        "share_lifecycle_error",
+        &["runtime_diagnostic"],
+    ),
+];
 
 type ResolverTable = (
     &'static str,
@@ -32,7 +42,7 @@ type ResolverTable = (
     &'static [(&'static str, Option<&'static str>)],
 );
 
-const RESOLVER_TABLES: [ResolverTable; 3] = [
+const RESOLVER_TABLES: [ResolverTable; 5] = [
     (
         "garcon-base",
         "error_metadata",
@@ -42,9 +52,22 @@ const RESOLVER_TABLES: [ResolverTable; 3] = [
         ],
     ),
     (
+        "garcon-chats",
+        "chat_diagnostic",
+        &[("garcon-chats/src/diagnostics.rs", Some("tests"))],
+    ),
+    (
         "garcon-execution",
         "execution_diagnostic",
         &[("garcon-execution/src/types.rs", Some("diagnostic_tests"))],
+    ),
+    (
+        "garcon-runtime",
+        "runtime_diagnostic",
+        &[(
+            "garcon-runtime/src/agents/integration_registry/tests.rs",
+            None,
+        )],
     ),
     (
         "garcon-stores",
@@ -53,11 +76,16 @@ const RESOLVER_TABLES: [ResolverTable; 3] = [
     ),
 ];
 
-const EXEMPT: [(&str, &[&str], &str); 2] = [
+const EXEMPT: [(&str, &[&str], &str); 3] = [
     (
         "garcon-agent-cursor",
         &["CursorTranscriptNotFoundError"],
         "no metadata function reads its diagnostic type after erasure",
+    ),
+    (
+        "garcon-agent-opencode",
+        &["ContainedPanic", "OpenCodeTimeoutError"],
+        "read through SharedError::from_diagnostic before erasure",
     ),
     (
         "garcon-http",
@@ -66,52 +94,16 @@ const EXEMPT: [(&str, &[&str], &str); 2] = [
     ),
 ];
 
-const PENDING: [(&str, &[&str]); 7] = [
-    (
-        "garcon-agent-opencode",
-        &["ContainedPanic", "OpenCodeTimeoutError"],
-    ),
-    (
-        "garcon-agent-pi",
-        &["PiRpcCommandError", "PiRpcTransportError"],
-    ),
-    (
-        "garcon-agents-common",
-        &[
-            "CliLoginSessionError",
-            "JsonlSourcePrefixChangedError",
-            "ResponsesRequestError",
-        ],
-    ),
-    (
-        "garcon-chats",
-        &["RegistryError", "TransientControlActionError"],
-    ),
-    ("garcon-controller", &["TranscriptSearchSettingsError"]),
-    (
-        "garcon-ledger",
-        &[
-            "LedgerCodecError",
-            "LedgerError",
-            "SqliteError",
-            "TranscriptSinkClosedError",
-            "UndecodableLedgerRowError",
-        ],
-    ),
-    (
-        "garcon-runtime",
-        &[
-            "GhDomainError",
-            "GhOutputLimitError",
-            "GhProcessError",
-            "GitDomainError",
-            "GitOutputLimitError",
-            "GitWorkingTreeNotRepositoryError",
-            "IntegrationLifecycleErrors",
-            "InvalidTerminalReplayLimit",
-        ],
-    ),
-];
+const PENDING: [(&str, &[&str]); 1] = [(
+    "garcon-ledger",
+    &[
+        "LedgerCodecError",
+        "LedgerError",
+        "SqliteError",
+        "TranscriptSinkClosedError",
+        "UndecodableLedgerRowError",
+    ],
+)];
 
 fn token_idents(stream: proc_macro2::TokenStream, idents: &mut Vec<String>) {
     for tree in stream {

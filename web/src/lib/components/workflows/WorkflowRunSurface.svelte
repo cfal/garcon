@@ -48,6 +48,12 @@
 	let dialog = $state<RunDialog | null>(null);
 
 	$effect(() => untrack(() => frame.provideRenderer(host)));
+	$effect(() => {
+		if (!visible) return;
+		untrack(() => {
+			if (!host.attached) void host.attach();
+		});
+	});
 
 	$effect(() => {
 		const current = session;

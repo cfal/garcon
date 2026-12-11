@@ -1,4 +1,4 @@
-use garcon_agents_common::acp::{client::AcpClient, policy::AcpSessionConfigurationContext};
+use garcon_agents_acp::{client::AcpClient, policy::AcpSessionConfigurationContext};
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use indexmap::IndexMap;
 use serde::Serialize;

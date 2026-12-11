@@ -2,7 +2,7 @@ use garcon_js::trim;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::agents::{AgentId, is_agent_id};
+use crate::agents::AgentId;
 use crate::chat_id::{ChatId, InvalidChatIdError, parse_chat_id_input};
 use crate::executors::{ExecutorId, parse_executor_id};
 
@@ -78,11 +78,7 @@ pub fn parse_native_session_lookup_request(
     let agent = raw
         .get("agent")
         .map(|agent| {
-            agent
-                .as_str()
-                .filter(|_| is_agent_id(agent))
-                .map(str::to_owned)
-                .ok_or_else(|| Error::new("agent must be a valid agent ID"))
+            AgentId::parse(agent).ok_or_else(|| Error::new("agent must be a valid agent ID"))
         })
         .transpose()?;
     Ok(NativeSessionLookupRequest {

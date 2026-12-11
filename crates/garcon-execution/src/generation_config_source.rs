@@ -3,6 +3,7 @@ use std::{collections::HashSet, error::Error, rc::Rc};
 use async_trait::async_trait;
 use futures::future::try_join_all;
 use garcon_base::log::{Logger, create_logger};
+use garcon_chats::generation_limits::GenerationRequestSignal;
 use garcon_contract::{
     agent_execution::{AgentAuthSource, AgentAuthStatus},
     agents::{AgentCatalogEntry, AgentGeneration, AgentModelOption},
@@ -22,7 +23,6 @@ use crate::{
         generation_catalog_needed, is_auto_candidate, needs_generation_availability,
         resolve_effective_generation_config,
     },
-    generation_limits::GenerationRequestSignal,
     types::ExecutionOperationResult,
 };
 use garcon_remote_client::directory::AgentDirectory;
@@ -282,9 +282,11 @@ pub async fn resolve_generation_context(
     for entry in discovery_result(catalog, "model") {
         context
             .models_by_agent
-            .insert(entry.id.clone(), entry.models);
+            .insert(entry.id.as_str().to_owned(), entry.models);
         if let Some(generation) = entry.generation {
-            context.generation_by_agent.insert(entry.id, generation);
+            context
+                .generation_by_agent
+                .insert(entry.id.into_string(), generation);
         }
     }
     context
@@ -453,7 +455,9 @@ async fn resolve_demanded_generation_contexts<const N: usize>(
         "model",
     );
     for entry in entries.into_iter().flatten() {
-        context.models_by_agent.insert(entry.id, entry.models);
+        context
+            .models_by_agent
+            .insert(entry.id.into_string(), entry.models);
     }
     Ok(demand.map(|selection| selection.map(|_| context.clone()).unwrap_or_default()))
 }

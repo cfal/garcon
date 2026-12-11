@@ -30,7 +30,8 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_boards::{
-        ChatBoard, ChatBoardCatalog, ChatBoardColumn, ChatBoardColumnRule, ChatBoardMatchMode,
+        ChatBoard, ChatBoardCatalog, ChatBoardColumn, ChatBoardColumnId, ChatBoardColumnRule,
+        ChatBoardId, ChatBoardMatchMode,
     },
     chat_id::{ChatId, parse_chat_id},
     chat_parent_contracts::SetChatParentRequest,
@@ -174,11 +175,11 @@ impl Boards {
         Rc::new(Self(Mutex::new(ChatBoardCatalog {
             revision: 4,
             boards: vec![ChatBoard {
-                id: "board".into(),
+                id: ChatBoardId::new("board"),
                 name: "Delivery".into(),
                 columns: vec![
                     ChatBoardColumn {
-                        id: "source".into(),
+                        id: ChatBoardColumnId::new("source"),
                         name: "Queue".into(),
                         rule: ChatBoardColumnRule {
                             r#match: ChatBoardMatchMode::Any,
@@ -186,7 +187,7 @@ impl Boards {
                         },
                     },
                     ChatBoardColumn {
-                        id: "target".into(),
+                        id: ChatBoardColumnId::new("target"),
                         name: "Review".into(),
                         rule: ChatBoardColumnRule {
                             r#match: target,
@@ -255,8 +256,8 @@ fn parent_code(error: BoxError) -> ErrorCode {
 fn transition(tags: &[&str], target: ChatTagTransitionTarget) -> TransitionChatTagsRequest {
     TransitionChatTagsRequest {
         chat_id: A.into(),
-        board_id: "board".into(),
-        source_column_id: "source".into(),
+        board_id: ChatBoardId::new("board"),
+        source_column_id: ChatBoardColumnId::new("source"),
         target,
         expected_catalog_revision: 4,
         expected_tags: strings(tags),
@@ -265,7 +266,7 @@ fn transition(tags: &[&str], target: ChatTagTransitionTarget) -> TransitionChatT
 
 fn column(selected: Option<&[&str]>) -> ChatTagTransitionTarget {
     ChatTagTransitionTarget::Column {
-        column_id: "target".into(),
+        column_id: ChatBoardColumnId::new("target"),
         selected_target_tags: selected.map(strings),
     }
 }

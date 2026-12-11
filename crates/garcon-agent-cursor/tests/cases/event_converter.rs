@@ -1,5 +1,5 @@
 use garcon_agent_cursor::cursor_acp_event_converter::CursorAcpEventConverter;
-use garcon_agents_common::acp::event_converter::{
+use garcon_agents_acp::event_converter::{
     AcpCustomRequest, AcpEventConverter, AcpRetireReason, AcpSessionUpdateContext, as_object,
 };
 use garcon_cases::{CaseError, replay, unknown};

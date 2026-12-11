@@ -13,7 +13,7 @@ interface WorkspacePresentationFramesDeps {
 	frames?: SurfaceFrameRegistry;
 	terminals: Pick<WorkspaceTerminals, 'prepareRendererTransfer'>;
 	files: Pick<WorkspaceFiles, 'get'>;
-	workflows: Pick<WorkspaceWorkflows, 'draft'>;
+	workflows: Pick<WorkspaceWorkflows, 'draft' | 'run'>;
 }
 
 export class WorkspacePresentationFrames {
@@ -151,6 +151,9 @@ export class WorkspacePresentationFrames {
 		}
 		if (surface?.type === 'workflow-editor') {
 			this.deps.workflows.draft(surface.draftId)?.editor?.prepareRendererTransfer();
+		}
+		if (surface?.type === 'workflow-run') {
+			this.deps.workflows.run(surface.runId)?.sourceView?.editor?.prepareRendererTransfer();
 		}
 	}
 

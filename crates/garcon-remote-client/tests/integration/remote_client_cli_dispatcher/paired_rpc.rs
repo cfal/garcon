@@ -13,11 +13,16 @@ struct Wire {
     peer: RefCell<Option<Rc<MessageSessionAttachment>>>,
     blocked: Cell<bool>,
     attempted: Notify,
+    rewrite: Cell<Option<(&'static str, &'static str)>>,
 }
 
 impl SessionSocket for Wire {
     fn send(&self, encoded: String) -> Result<(), SessionError> {
         let peer = self.peer.borrow().clone().unwrap();
+        let encoded = match self.rewrite.get() {
+            Some((from, to)) => encoded.replace(from, to),
+            None => encoded,
+        };
         peer.receive(encoded);
         Ok(())
     }
@@ -39,6 +44,7 @@ struct Pair {
     controller: Rc<ExecutorRpc>,
     worker: Rc<ExecutorRpc>,
     controller_wire: Rc<Wire>,
+    worker_wire: Rc<Wire>,
 }
 
 impl Pair {
@@ -58,6 +64,7 @@ impl Pair {
             controller,
             worker,
             controller_wire,
+            worker_wire,
         }
     }
 
@@ -156,6 +163,44 @@ async fn nested_controller_to_worker_calls_finish_while_the_reverse_request_is_p
         assert_eq!(reply.as_value()["status"].as_f64(), Some(200.0));
         assert_eq!(reply.as_value()["body"], "worker result");
     })).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_reverse_cli_frame_with_a_lone_surrogate_escape_reaches_the_routes_as_the_replacement_character()
+ {
+    LocalSet::new()
+        .run_until(timeout(Duration::from_secs(15), async {
+            let pair = Pair::new(RpcLane::Bulk);
+            let bodies = Rc::new(RefCell::new(Vec::new()));
+            pair.bind_dispatcher(dispatcher(Fixture({
+                let bodies = bodies.clone();
+                move |request: CliHttpRequest, _: DelegatedCliContext| {
+                    bodies.borrow_mut().push(request.body.as_value().clone());
+                    async { Some(response(201, "{}", None)) }
+                }
+            })));
+            pair.worker_wire
+                .rewrite
+                .set(Some(("fixture-lone-surrogate", "\\ud800")));
+            let reply = pair
+                .worker
+                .call(
+                    "",
+                    RpcMethod::ControllerCliRequest,
+                    Opaque::from_value(request(
+                        "POST /api/v1/chats/rows",
+                        json!({"rows": [{"text": "fixture-lone-surrogate"}]}),
+                    )),
+                    RpcCallOptions::default(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(reply.as_value()["status"].as_f64(), Some(201.0));
+            assert_eq!(*bodies.borrow(), [json!({"rows": [{"text": "\u{fffd}"}]})]);
+        }))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

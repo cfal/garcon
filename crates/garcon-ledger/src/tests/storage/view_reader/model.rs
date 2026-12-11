@@ -165,6 +165,7 @@ async fn tlv5_test_06_seeded_ledger_model_matches_append_page_replay_snapshot_an
             seeded.push(ViewModel { view, rows });
         }
         let mut models: [ViewModel; 2] = seeded.try_into().ok().unwrap();
+        let mut obsolete_cleanups = Vec::new();
 
         for step in 0..72 {
             let selected = (next(&mut random) as usize) % CHATS.len();
@@ -250,7 +251,8 @@ async fn tlv5_test_06_seeded_ledger_model_matches_append_page_replay_snapshot_an
                         .unwrap();
                     assert_snapshot(&reader, chat, model, &case).await;
                     let pin = store.pin_chat_for_test(chat).await.unwrap();
-                    store.replace_managed_current_view(&mut staged, &pin).unwrap();
+                    let (_, cleanup) = store.replace_view_with_cleanup_for_test(&mut staged, &pin).unwrap();
+                    obsolete_cleanups.push(cleanup);
                     drop(pin);
                     let stale = reader
                         .replay(
@@ -269,8 +271,13 @@ async fn tlv5_test_06_seeded_ledger_model_matches_append_page_replay_snapshot_an
                     *model = ViewModel { view, rows };
                 }
                 4 => {
+                    for cleanup in obsolete_cleanups.drain(..) {
+                        cleanup.await.unwrap();
+                    }
                     for chat in CHATS {
-                        store.close_chat_for_test(chat).await.unwrap();
+                        store.close_chat_for_test(chat).await.unwrap_or_else(|error| {
+                            panic!("{case}: closing {chat} failed: {error:?}")
+                        });
                     }
                 }
                 _ => {}
@@ -281,6 +288,9 @@ async fn tlv5_test_06_seeded_ledger_model_matches_append_page_replay_snapshot_an
                 let before = (next(&mut random) as usize % (model.rows.len() + 4)) + 1;
                 assert_page(&reader, chat, model, limit, before, &case).await;
             }
+        }
+        for cleanup in obsolete_cleanups {
+            cleanup.await.unwrap();
         }
     }
 })

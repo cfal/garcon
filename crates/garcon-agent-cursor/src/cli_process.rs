@@ -1,11 +1,11 @@
 use std::{io, process::Stdio, time::Duration};
 
 use garcon_agents_common::{
-    acp::{shutdown::AcpShutdown, transport::AcpCommand},
-    lifecycle::process_control::probe_executable_async,
-    shared::shared_probe::wait_unless_aborted,
+    lifecycle::process_control::probe_executable_async, shared::shared_probe::wait_unless_aborted,
     spawn_failure::spawn_failure_async,
 };
+
+use garcon_agents_acp::{shutdown::AcpShutdown, transport::AcpCommand};
 use garcon_interface::resources::ExecutorResult;
 use tokio::{io::AsyncReadExt, process::Command, time::sleep};
 

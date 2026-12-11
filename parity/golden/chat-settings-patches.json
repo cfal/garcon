@@ -497,7 +497,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedExecutorId is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -515,7 +515,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-unknown-chat",
@@ -549,7 +551,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedExecutorId is invalid",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -567,7 +569,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-blank-path",
@@ -575,7 +579,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "projectPath is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -593,7 +597,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-outside-base",

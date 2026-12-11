@@ -8,6 +8,7 @@ mod identity;
 mod journal;
 mod keys;
 mod limits;
+mod output;
 mod sandbox;
 mod simulation;
 
@@ -27,6 +28,7 @@ pub use journal::{
     OperationRequest, ReplayPrefix, Subscription,
 };
 pub use limits::{Interrupt, Limits};
+pub use output::SuccessfulOutput;
 pub use simulation::{SimulationRun, run_simulation, scenario_digest, simulation_status};
 
 use engine::Engine;
