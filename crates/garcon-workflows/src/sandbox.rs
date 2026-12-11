@@ -10,7 +10,6 @@ use mlua::{
     Function, HookTriggers, Lua, LuaOptions, MultiValue, StdLib, Table, UserData, UserDataFields,
     Value as LuaValue, VmState,
 };
-use serde_json::Value;
 
 use crate::bundle::Bundle;
 use crate::data::{Converter, Purpose};
@@ -584,7 +583,7 @@ fn capture_function(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Function> {
         move |lua, (method, receiver, first, second): (String, LuaValue, LuaValue, LuaValue)| {
             let request = match method.as_str() {
                 "run" | "fork" | "ask" => {
-                    host.require_phase(lua, Phase::Run, &format!("{method}"))?;
+                    host.require_phase(lua, Phase::Run, &method)?;
                     capture_action(lua, &host, &method, &receiver, &first, &second)?
                 }
                 "parallel" => {
@@ -709,20 +708,6 @@ fn capture_action(
             host.convert_record(lua, first, &format!("{id} data"))?,
         ),
     };
-    if kind == WorkflowActionKind::Shell {
-        for (name, value) in &data {
-            if !declarations::is_field_name(name)
-                || !matches!(value, Value::String(_) | Value::Number(_) | Value::Bool(_))
-            {
-                return Err(host.located(
-                    lua,
-                    format!(
-                        "{id} data becomes environment variables; field {name:?} must be a name bound to text, a number or a boolean"
-                    ),
-                ));
-            }
-        }
-    }
     Ok(Request::Action {
         method,
         action,

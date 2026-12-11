@@ -367,3 +367,49 @@ return workflow {
     );
     assert_eq!(response.result, Some(json!(["B", "C"])));
 }
+
+#[test]
+fn shell_operations_take_ordinary_nested_data_and_expose_exit_and_output() {
+    let source = r#"
+local check = shell { id = "check", script = "bin/check" }
+local report = agent { id = "report", prompt = "Report." }
+return workflow {
+  name = "Shell",
+  run = function(wf)
+    local result = check:run { files = { "a.txt", "b.txt" }, options = { strict = true, depth = 2 } }
+    if result.exit_code ~= 0 then return { failed = result.output, complete = result.complete } end
+    return report:run({ output = result.output }).text
+  end
+}
+"#;
+    let run = simulate(&request(
+        source,
+        json!({}),
+        json!([fixture(
+            &[],
+            "check",
+            1,
+            json!({ "shell": { "exitCode": 3, "output": "synthetic failure", "complete": false } })
+        )]),
+    ));
+    let response = &run.response;
+    assert_status(response, WorkflowSimulationStatus::Completed);
+    let check = operation(response, "sim/1");
+    assert_eq!(check.kind, WorkflowOperationKind::Shell);
+    assert_eq!(
+        check.data,
+        [
+            ("files".to_owned(), json!(["a.txt", "b.txt"])),
+            ("options".to_owned(), json!({ "depth": 2, "strict": true })),
+        ]
+        .into()
+    );
+    assert_eq!(
+        check.result,
+        Some(json!({ "exit_code": 3, "output": "synthetic failure", "complete": false }))
+    );
+    assert_eq!(
+        response.result,
+        Some(json!({ "failed": "synthetic failure", "complete": false }))
+    );
+}

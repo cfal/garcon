@@ -31,6 +31,7 @@ use crate::sandbox::{
 };
 
 const MAX_ITEM_KEY_BYTES: usize = 256;
+const TRACE_OPERATION_OVERHEAD: usize = 256;
 
 pub(crate) struct Halt {
     pub(crate) status: EvaluationStatus,
@@ -140,6 +141,7 @@ pub(crate) struct Engine {
     finished: bool,
     expected: BTreeMap<OperationKey, IntentDigest>,
     deliveries: Vec<Delivery>,
+    trace_bytes: usize,
 }
 
 pub(crate) fn termination_halt(termination: Termination) -> (EvaluationStatus, WorkflowDiagnostic) {
@@ -361,6 +363,7 @@ impl Engine {
             finished: false,
             expected: BTreeMap::new(),
             deliveries: Vec::new(),
+            trace_bytes: 0,
         })
     }
 
@@ -413,6 +416,26 @@ impl Engine {
             }
             Err(failure) => self.halt_lua(&failure),
         }
+    }
+
+    fn charge_trace(&mut self, value: &Value, overhead: usize) -> bool {
+        let bytes = value.to_string().len().saturating_add(overhead);
+        self.trace_bytes = self.trace_bytes.saturating_add(bytes);
+        if self.trace_bytes <= self.limits.max_trace_bytes {
+            return true;
+        }
+        self.halt(
+            EvaluationStatus::Error,
+            error(
+                DiagnosticCode::TraceLimit,
+                format!(
+                    "The run's recorded data exceeded {} bytes.",
+                    self.limits.max_trace_bytes
+                ),
+                None,
+            ),
+        );
+        false
     }
 
     fn halt(&mut self, status: EvaluationStatus, diagnostic: WorkflowDiagnostic) {
@@ -739,6 +762,12 @@ impl Engine {
             self.admitted += 1;
             WorkflowOperationStatus::Pending
         };
+        if !self.charge_trace(
+            &record_value(&request.data),
+            TRACE_OPERATION_OVERHEAD + id.len(),
+        ) {
+            return;
+        }
         let index = self.ops.len();
         let causes = vec![self.branches[branch].cause.clone()];
         let delivery = self.branches[branch].pending_delivery.take();
@@ -774,7 +803,12 @@ impl Engine {
                     let mut converter =
                         Converter::new(Purpose::Result, &self.domain, self.limits.max_value_bytes);
                     match converter.value(&value, 0) {
-                        Ok(result) => self.result = Some(result),
+                        Ok(result) => {
+                            if !self.charge_trace(&result, 0) {
+                                return;
+                            }
+                            self.result = Some(result);
+                        }
                         Err(reason) => {
                             self.halt(
                                 EvaluationStatus::Error,
@@ -1096,18 +1130,27 @@ impl Engine {
                 Ok(())
             }
             WorkflowObservation::Failure { message } => {
-                self.settle_attempt(index, attempt, WorkflowOperationStatus::Failed);
-                self.ops[index].result = Some(json!({ "message": message }));
+                let result = json!({ "message": message });
+                if self.charge_trace(&result, 0) {
+                    self.settle_attempt(index, attempt, WorkflowOperationStatus::Failed);
+                    self.ops[index].result = Some(result);
+                }
                 Ok(())
             }
             WorkflowObservation::Unknown { message } => {
-                self.settle_attempt(index, attempt, WorkflowOperationStatus::Unknown);
-                self.ops[index].result = Some(json!({ "message": message }));
+                let result = json!({ "message": message });
+                if self.charge_trace(&result, 0) {
+                    self.settle_attempt(index, attempt, WorkflowOperationStatus::Unknown);
+                    self.ops[index].result = Some(result);
+                }
                 Ok(())
             }
             WorkflowObservation::Stopped { message } => {
-                self.settle_attempt(index, attempt, WorkflowOperationStatus::Stopped);
-                self.ops[index].result = Some(json!({ "message": message }));
+                let result = json!({ "message": message });
+                if self.charge_trace(&result, 0) {
+                    self.settle_attempt(index, attempt, WorkflowOperationStatus::Stopped);
+                    self.ops[index].result = Some(result);
+                }
                 Ok(())
             }
         }
@@ -1178,6 +1221,9 @@ impl Engine {
         checkpoint: Option<Checkpoint>,
         cause: WorkflowCause,
     ) -> Result<(), Rejection> {
+        if !self.charge_trace(&result, 0) {
+            return Ok(());
+        }
         self.ops[index].result = Some(result.clone());
         if let Some(group) = self.ops[index].group {
             self.try_join(group);
@@ -1299,6 +1345,9 @@ impl Engine {
         };
         if self.ops[index].status != WorkflowOperationStatus::Completed {
             self.settle_attempt(index, attempt, WorkflowOperationStatus::Running);
+        }
+        if !self.charge_trace(&record_value(data), key.len() + occurrence_id.len()) {
+            return Ok(());
         }
         self.ops[index].items.push((key.to_owned(), data.clone()));
         let parent = self.groups[group].parent;
@@ -1453,3 +1502,6 @@ impl Engine {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
