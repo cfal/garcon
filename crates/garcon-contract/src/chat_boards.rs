@@ -142,6 +142,29 @@ pub fn is_chat_board_id(value: &Value) -> bool {
 
 pub use is_chat_board_id as is_chat_board_column_id;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct ChatBoardUuid(String);
+
+impl ChatBoardUuid {
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for ChatBoardUuid {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let id = String::deserialize(deserializer)?;
+        if UUID_V4_PATTERN.is_match(&id) {
+            Ok(Self(id))
+        } else {
+            Err(serde::de::Error::custom(
+                "expected a lowercase version 4 UUID",
+            ))
+        }
+    }
+}
+
 fn has_only_keys(value: &Map<String, Value>, keys: &[&str]) -> bool {
     value.keys().all(|key| keys.contains(&key.as_str()))
 }
@@ -391,6 +414,29 @@ mod tests {
     const BOARD: &str = "11111111-1111-4111-8111-111111111111";
     const COLUMN_A: &str = "22222222-2222-4222-8222-222222222222";
     const COLUMN_B: &str = "33333333-3333-4333-8333-333333333333";
+
+    #[test]
+    fn board_uuids_read_lowercase_v4_uuids_and_round_trip() {
+        let read: ChatBoardUuid = serde_json::from_value(json!(BOARD)).unwrap();
+        let written = serde_json::to_value(&read).unwrap();
+        assert_eq!(written, json!(BOARD));
+        assert_eq!(
+            serde_json::from_value::<ChatBoardUuid>(written).unwrap(),
+            read
+        );
+        assert_eq!(read.into_string(), BOARD);
+        for value in [
+            json!("AAAAAAAA-1111-4111-8111-111111111111"),
+            json!("11111111-1111-1111-8111-111111111111"),
+            json!(format!("{BOARD} ")),
+            json!(7),
+        ] {
+            assert!(
+                serde_json::from_value::<ChatBoardUuid>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+    }
 
     #[test]
     fn accepts_canonical_empty_and_populated_catalogs() {

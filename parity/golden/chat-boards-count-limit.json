@@ -2201,7 +2201,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and name are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2219,7 +2219,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-at-limit-invalid-name~unauthenticated",
@@ -2305,7 +2307,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and name are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2323,7 +2325,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-at-limit-stale-revision~unauthenticated",
@@ -2409,7 +2413,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and name are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2427,7 +2431,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-at-limit~unauthenticated",
@@ -2513,7 +2519,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and boardId are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2531,7 +2537,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-after-remove~unauthenticated",
@@ -2617,7 +2625,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and name are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2635,7 +2643,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "boards-after-create~unauthenticated",

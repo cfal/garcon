@@ -119,9 +119,6 @@ fn chat_tags_cases_match() {
     run("chat-tags-contracts", |function, args| {
         let value = unknown(function, args.first())?;
         Ok(match function {
-            "parseSetChatTagsRequest" => {
-                json_value(chat_tags_contracts::parse_set_chat_tags_request(&value))
-            }
             "parseSetChatTagsResponse" => {
                 json_value(chat_tags_contracts::parse_set_chat_tags_response(&value))
             }

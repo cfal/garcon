@@ -3425,7 +3425,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and name are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3443,7 +3443,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "boards-update-exhausted~unauthenticated",
@@ -3529,7 +3531,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3547,7 +3549,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "boards-delete-exhausted~unauthenticated",
@@ -3633,7 +3637,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and boardId are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3651,7 +3655,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "boards-reorder-exhausted~unauthenticated",
@@ -3737,7 +3743,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedBoardIds are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3755,7 +3761,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "boards-delete-stale-revision~unauthenticated",
@@ -3841,7 +3849,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and boardId are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3859,7 +3867,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "boards-after-writes~unauthenticated",

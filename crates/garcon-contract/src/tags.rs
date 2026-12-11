@@ -2,7 +2,29 @@ use std::borrow::Cow;
 
 use garcon_js::trim;
 use indexmap::IndexSet;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct NormalizedTags(Vec<String>);
+
+impl NormalizedTags {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn into_vec(self) -> Vec<String> {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for NormalizedTags {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = Vec::<String>::deserialize(deserializer)?;
+        Ok(Self(normalize_tag_strings(raw.iter().map(String::as_str))))
+    }
+}
 
 pub fn normalize_tag_slug(raw: &str) -> String {
     let lower = trim(raw).to_lowercase();
@@ -55,6 +77,36 @@ pub(crate) fn normalize_tag_strings<'a>(raw: impl Iterator<Item = &'a str>) -> V
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn normalized_tags_read_strings_only_and_round_trip() {
+        let read: NormalizedTags = serde_json::from_value(json!([
+            "Review Needed",
+            "review-needed",
+            "ops!",
+            "",
+            "\u{212a}"
+        ]))
+        .unwrap();
+        assert_eq!(read.clone().into_vec(), ["k", "ops", "review-needed"]);
+        let written = serde_json::to_value(&read).unwrap();
+        assert_eq!(written, json!(["k", "ops", "review-needed"]));
+        assert_eq!(
+            serde_json::from_value::<NormalizedTags>(written).unwrap(),
+            read
+        );
+        assert!(
+            serde_json::from_value::<NormalizedTags>(json!([""]))
+                .unwrap()
+                .is_empty()
+        );
+        for value in [json!("ops"), json!([1]), json!(["ops", null]), json!(null)] {
+            assert!(
+                serde_json::from_value::<NormalizedTags>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+    }
 
     #[test]
     fn normalizes_whitespace_case_and_non_ascii_characters() {

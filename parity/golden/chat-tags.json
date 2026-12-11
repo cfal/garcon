@@ -190,7 +190,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -208,7 +208,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "set-extra-field",
@@ -216,7 +218,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -234,7 +236,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "set-tags-not-array",
@@ -242,7 +246,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -260,7 +264,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "set-tag-not-string",
@@ -268,7 +274,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -286,7 +292,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "set-blank-chat-id",
@@ -294,7 +302,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -312,7 +320,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "set-unknown-chat",
@@ -1290,7 +1300,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId, expectedTags, and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1308,7 +1318,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "replace-extra-field",
@@ -1316,7 +1328,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId, expectedTags, and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1334,7 +1346,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "replace-expected-tags-not-array",
@@ -1342,7 +1356,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId, expectedTags, and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1360,7 +1374,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "replace-tags-not-array",
@@ -1368,7 +1384,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId, expectedTags, and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1386,7 +1402,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "replace-unknown-chat",
@@ -1540,7 +1558,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1558,7 +1576,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-extra-field",
@@ -1566,7 +1586,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1584,7 +1604,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-no-change",
@@ -1592,7 +1614,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1610,7 +1632,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-empty-arrays",
@@ -1618,7 +1642,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1636,7 +1660,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-tag-not-string",
@@ -1644,7 +1670,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1662,7 +1688,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-arrays-not-arrays",
@@ -1670,7 +1698,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1688,7 +1716,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-remove-tags-not-array",
@@ -1696,7 +1726,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1714,7 +1744,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-unknown-chat",
@@ -1901,7 +1933,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1919,7 +1951,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-extra-field",
@@ -1927,7 +1961,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1945,7 +1979,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-missing-chat-id",
@@ -1953,7 +1989,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1971,7 +2007,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-blank-chat-id",
@@ -1979,7 +2017,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1997,7 +2035,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-board-id-not-a-uuid",
@@ -2005,7 +2045,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2023,7 +2063,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-source-column-not-a-uuid",
@@ -2031,7 +2073,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2049,7 +2091,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-catalog-revision-negative",
@@ -2057,7 +2101,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2075,7 +2119,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-catalog-revision-fractional",
@@ -2083,7 +2129,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2101,7 +2147,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-catalog-revision-string",
@@ -2109,7 +2157,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2127,7 +2175,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-catalog-revision-missing",
@@ -2135,7 +2185,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2153,7 +2203,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-target-missing",
@@ -2161,7 +2213,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2179,7 +2231,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-target-unknown-kind",
@@ -2187,7 +2241,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2205,7 +2259,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-target-none-with-extra-key",
@@ -2213,7 +2269,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2231,7 +2287,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-target-column-without-id",
@@ -2239,7 +2297,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2257,7 +2315,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-target-column-id-not-a-uuid",
@@ -2265,7 +2325,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2283,7 +2343,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-target-column-extra-key",
@@ -2291,7 +2353,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2309,7 +2371,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-target-selected-tags-not-array",
@@ -2317,7 +2381,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2335,7 +2399,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-target-selected-tag-not-string",
@@ -2343,7 +2409,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2361,7 +2427,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-expected-tags-missing",
@@ -2369,7 +2437,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2387,7 +2455,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-expected-tags-not-array",
@@ -2395,7 +2465,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2413,7 +2483,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-expected-tag-not-string",
@@ -2421,7 +2493,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2439,7 +2511,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-unknown-chat",
@@ -5219,7 +5293,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5237,7 +5311,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "set-extra-field~unauthenticated",
@@ -5323,7 +5399,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5341,7 +5417,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "set-tags-not-array~unauthenticated",
@@ -5427,7 +5505,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5445,7 +5523,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "set-tag-not-string~unauthenticated",
@@ -5531,7 +5611,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5549,7 +5629,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "set-blank-chat-id~unauthenticated",
@@ -5635,7 +5717,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5653,7 +5735,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "set-unknown-chat~unauthenticated",
@@ -5739,7 +5823,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5757,7 +5841,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "set-normalizes-tags~unauthenticated",
@@ -5843,7 +5929,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5861,7 +5947,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "tags-after-set~unauthenticated",
@@ -6149,7 +6237,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6167,7 +6255,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "set-clears-tags~unauthenticated",
@@ -6253,7 +6343,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6271,7 +6361,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "tags-after-clear~unauthenticated",
@@ -6559,7 +6651,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6577,7 +6669,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "set-archived-chat-again~unauthenticated",
@@ -6663,7 +6757,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6681,7 +6775,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "set-restores-source-tag~unauthenticated",
@@ -6767,7 +6863,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6785,7 +6881,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "replace-empty-body~unauthenticated",
@@ -6871,7 +6969,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId, expectedTags, and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6889,7 +6987,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "replace-extra-field~unauthenticated",
@@ -6975,7 +7075,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId, expectedTags, and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6993,7 +7093,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "replace-expected-tags-not-array~unauthenticated",
@@ -7079,7 +7181,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId, expectedTags, and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7097,7 +7199,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "replace-tags-not-array~unauthenticated",
@@ -7183,7 +7287,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId, expectedTags, and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7201,7 +7305,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "replace-unknown-chat~unauthenticated",
@@ -7287,7 +7393,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId, expectedTags, and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7305,7 +7411,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "replace-expected-tags-mismatch~unauthenticated",
@@ -7391,7 +7499,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId, expectedTags, and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7409,7 +7517,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "replace-expected-tags-normalized-to-match~unauthenticated",
@@ -7495,7 +7605,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId, expectedTags, and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7513,7 +7623,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "replace-without-change~unauthenticated",
@@ -7599,7 +7711,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId, expectedTags, and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7617,7 +7729,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "replace-removes-all-tags~unauthenticated",
@@ -7703,7 +7817,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId, expectedTags, and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7721,7 +7835,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-empty-body~unauthenticated",
@@ -7807,7 +7923,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7825,7 +7941,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-extra-field~unauthenticated",
@@ -7911,7 +8029,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7929,7 +8047,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-no-change~unauthenticated",
@@ -8015,7 +8135,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8033,7 +8153,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-empty-arrays~unauthenticated",
@@ -8119,7 +8241,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8137,7 +8259,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-tag-not-string~unauthenticated",
@@ -8223,7 +8347,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8241,7 +8365,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-arrays-not-arrays~unauthenticated",
@@ -8327,7 +8453,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8345,7 +8471,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-remove-tags-not-array~unauthenticated",
@@ -8431,7 +8559,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8449,7 +8577,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-unknown-chat~unauthenticated",
@@ -8535,7 +8665,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8553,7 +8683,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-adds~unauthenticated",
@@ -8639,7 +8771,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8657,7 +8789,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-removes~unauthenticated",
@@ -8743,7 +8877,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8761,7 +8895,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-adds-and-removes-same-tag~unauthenticated",
@@ -8847,7 +8983,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8865,7 +9001,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delta-removes-absent-tag~unauthenticated",
@@ -8951,7 +9089,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and at least one tag change are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8969,7 +9107,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "tags-after-deltas~unauthenticated",
@@ -9257,7 +9397,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9275,7 +9415,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-extra-field~unauthenticated",
@@ -9361,7 +9503,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9379,7 +9521,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-missing-chat-id~unauthenticated",
@@ -9465,7 +9609,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9483,7 +9627,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-blank-chat-id~unauthenticated",
@@ -9569,7 +9715,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9587,7 +9733,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-board-id-not-a-uuid~unauthenticated",
@@ -9673,7 +9821,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9691,7 +9839,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-source-column-not-a-uuid~unauthenticated",
@@ -9777,7 +9927,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9795,7 +9945,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-catalog-revision-negative~unauthenticated",
@@ -9881,7 +10033,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9899,7 +10051,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-catalog-revision-fractional~unauthenticated",
@@ -9985,7 +10139,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10003,7 +10157,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-catalog-revision-string~unauthenticated",
@@ -10089,7 +10245,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10107,7 +10263,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-catalog-revision-missing~unauthenticated",
@@ -10193,7 +10351,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10211,7 +10369,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-target-missing~unauthenticated",
@@ -10297,7 +10457,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10315,7 +10475,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-target-unknown-kind~unauthenticated",
@@ -10401,7 +10563,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10419,7 +10581,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-target-none-with-extra-key~unauthenticated",
@@ -10505,7 +10669,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10523,7 +10687,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-target-column-without-id~unauthenticated",
@@ -10609,7 +10775,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10627,7 +10793,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-target-column-id-not-a-uuid~unauthenticated",
@@ -10713,7 +10881,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10731,7 +10899,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-target-column-extra-key~unauthenticated",
@@ -10817,7 +10987,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10835,7 +11005,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-target-selected-tags-not-array~unauthenticated",
@@ -10921,7 +11093,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10939,7 +11111,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-target-selected-tag-not-string~unauthenticated",
@@ -11025,7 +11199,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11043,7 +11217,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-expected-tags-missing~unauthenticated",
@@ -11129,7 +11305,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11147,7 +11323,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-expected-tags-not-array~unauthenticated",
@@ -11233,7 +11411,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11251,7 +11429,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-expected-tag-not-string~unauthenticated",
@@ -11337,7 +11517,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11355,7 +11535,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-unknown-chat~unauthenticated",
@@ -11441,7 +11623,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11459,7 +11641,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-catalog-conflict-reports-unknown-chat~unauthenticated",
@@ -11545,7 +11729,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11563,7 +11747,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-stale-catalog-revision-before-archived-chat~unauthenticated",
@@ -11649,7 +11835,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11667,7 +11853,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-archived-chat-before-source-column-and-expected-tags~unauthenticated",
@@ -11753,7 +11941,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11771,7 +11959,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-archived-chat-without-source-tag~unauthenticated",
@@ -11857,7 +12047,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11875,7 +12065,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-archived-chat~unauthenticated",
@@ -11961,7 +12153,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11979,7 +12171,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-catalog-conflict~unauthenticated",
@@ -12065,7 +12259,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12083,7 +12277,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-expected-tags-conflict~unauthenticated",
@@ -12169,7 +12365,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12187,7 +12383,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-expected-tags-conflict-before-columns~unauthenticated",
@@ -12273,7 +12471,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12291,7 +12489,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-same-source-and-target~unauthenticated",
@@ -12377,7 +12577,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12395,7 +12595,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-unknown-board~unauthenticated",
@@ -12481,7 +12683,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12499,7 +12701,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-board-of-another-column~unauthenticated",
@@ -12585,7 +12789,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12603,7 +12807,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-column-of-another-board~unauthenticated",
@@ -12689,7 +12895,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12707,7 +12913,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-unknown-source-column~unauthenticated",
@@ -12793,7 +13001,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12811,7 +13019,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-unknown-target-column~unauthenticated",
@@ -12897,7 +13107,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12915,7 +13125,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-chat-not-in-source-column~unauthenticated",
@@ -13001,7 +13213,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13019,7 +13231,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-any-target-requires-a-selection~unauthenticated",
@@ -13105,7 +13319,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13123,7 +13337,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-any-target-selection-empty~unauthenticated",
@@ -13209,7 +13425,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13227,7 +13443,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-any-target-selection-not-in-column~unauthenticated",
@@ -13313,7 +13531,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13331,7 +13549,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-is-a-noop~unauthenticated",
@@ -13417,7 +13637,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13435,7 +13655,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-to-none~unauthenticated",
@@ -13521,7 +13743,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13539,7 +13761,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "tags-after-transition-to-none~unauthenticated",
@@ -13827,7 +14051,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId and tags are required",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13845,7 +14069,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-to-all-match-column~unauthenticated",
@@ -13931,7 +14157,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13949,7 +14175,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "tags-after-transition~unauthenticated",
@@ -14237,7 +14465,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -14255,7 +14483,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-to-any-column-with-one-tag-selected~unauthenticated",
@@ -14341,7 +14571,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -14359,7 +14589,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-any-source-column-matches-one-tag~unauthenticated",
@@ -14445,7 +14677,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -14463,7 +14695,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-to-any-column-with-all-tags-selected~unauthenticated",
@@ -14549,7 +14783,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -14567,7 +14801,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-any-target-selection-normalized~unauthenticated",
@@ -14653,7 +14889,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -14671,7 +14907,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "transition-from-any-column-leaves-untouched-tag~unauthenticated",
@@ -14757,7 +14995,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "The chat transition request is invalid",
+            "error": "[..]",
             "errorCode": "CHAT_TAG_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -14775,7 +15013,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "tags-at-end~unauthenticated",

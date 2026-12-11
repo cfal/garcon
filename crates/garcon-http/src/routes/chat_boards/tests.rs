@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use garcon_stores::chat_boards::store::ChatBoardStore;
 use http::Request;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::task::LocalSet;
 use url::Url;
 
@@ -19,8 +19,17 @@ const BOARD: &str = "11111111-1111-4111-8111-111111111111";
 const COLUMN: &str = "22222222-2222-4222-8222-222222222222";
 
 async fn call(routes: &RouteMap<Route>, method: Method, body: Value) -> (StatusCode, Value) {
-    let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
-    let route = &routes[PATH][&method];
+    call_at(routes, method, PATH, body).await
+}
+
+async fn call_at(
+    routes: &RouteMap<Route>,
+    method: Method,
+    path: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let url = Url::parse(&format!("http://localhost{path}")).unwrap();
+    let route = &routes[path][&method];
     let request = Request::builder()
         .method(method)
         .uri(url.as_str())
@@ -168,6 +177,72 @@ async fn preserves_typed_conflicts_and_authoritative_catalogs() {
             assert_eq!(result["catalog"], json!({"revision":2,"boards":[updated]}));
             assert_eq!(tokio::fs::read(fixture.path()).await.unwrap(), bytes);
             assert_eq!(fixture.events.borrow().len(), 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn refuses_requests_that_are_not_board_writes_with_the_board_code() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture =
+                Fixture::new(|| panic!("invalid input reached board ID generation")).await;
+            let reorder = "/api/v1/chat-boards/order";
+            for (method, path, body) in [
+                (Method::POST, PATH, json!({"name":"Delivery"})),
+                (
+                    Method::POST,
+                    PATH,
+                    json!({"expectedRevision":-1,"name":"Delivery"}),
+                ),
+                (
+                    Method::POST,
+                    PATH,
+                    json!({"expectedRevision":0.5,"name":"Delivery"}),
+                ),
+                (Method::POST, PATH, json!({"expectedRevision":0,"name":7})),
+                (Method::POST, PATH, json!([0, "Delivery"])),
+                (
+                    Method::PUT,
+                    PATH,
+                    json!({"expectedRevision":0,"board":{"id":BOARD}}),
+                ),
+                (
+                    Method::PUT,
+                    PATH,
+                    json!({"expectedRevision":0,"board":[BOARD, "Delivery", []]}),
+                ),
+                (
+                    Method::DELETE,
+                    PATH,
+                    json!({"expectedRevision":0,"boardId":"board"}),
+                ),
+                (
+                    Method::DELETE,
+                    PATH,
+                    json!({"expectedRevision":0,"boardId":BOARD,"name":"x"}),
+                ),
+                (
+                    Method::PUT,
+                    reorder,
+                    json!({"expectedRevision":0,"orderedBoardIds":BOARD}),
+                ),
+                (
+                    Method::PUT,
+                    reorder,
+                    json!({"expectedRevision":0,"orderedBoardIds":[BOARD, 7]}),
+                ),
+            ] {
+                let (status, result) = call_at(&fixture.routes, method, path, body.clone()).await;
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+                assert_eq!(
+                    result["errorCode"], CHAT_BOARD_ERROR_CODES.validation_failed,
+                    "{body}"
+                );
+                assert_eq!(result["retryable"], false, "{body}");
+            }
+            assert_eq!(fixture.service.snapshot().revision, 0);
+            assert!(!fixture.path().exists());
         })
         .await;
 }
