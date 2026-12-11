@@ -611,3 +611,47 @@ async fn refuses_run_only_work_outside_the_pinned_declarations_before_writing() 
         })
         .await;
 }
+
+#[tokio::test]
+async fn refuses_a_start_whose_folder_moved_after_preview_without_consenting() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let link = ("local".to_owned(), "/link/synthetic".to_owned());
+            harness
+                .launch
+                .folders
+                .borrow_mut()
+                .insert(link.clone(), Ok("/projects/synthetic".into()));
+            let mut aliased = preview_request(2);
+            aliased.target.project_path = "/link/synthetic".into();
+            let preview = service.preview(&browser(), intent(aliased)).await.unwrap();
+            assert_eq!(
+                preview.actions[0].settings.project_path.as_deref(),
+                Some("/projects/synthetic")
+            );
+            let mut start = start_request("start-1", 2, &preview.preview_digest);
+            start.target.project_path = "/link/synthetic".into();
+            harness
+                .launch
+                .folders
+                .borrow_mut()
+                .insert(link.clone(), Ok("/projects/replaced".into()));
+            let error = service
+                .start(&browser(), intent(start.clone()))
+                .await
+                .unwrap_err();
+            assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_PREVIEW_CHANGED);
+            assert_eq!(run_count(service).await, 0);
+            harness
+                .launch
+                .folders
+                .borrow_mut()
+                .insert(link, Ok("/projects/synthetic".into()));
+            service.start(&browser(), intent(start)).await.unwrap();
+            assert_eq!(run_count(service).await, 1);
+            harness.close().await;
+        })
+        .await;
+}

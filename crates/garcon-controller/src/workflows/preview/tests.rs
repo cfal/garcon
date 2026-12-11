@@ -85,6 +85,7 @@ fn preview_for(
         target,
         defaults,
         catalogs,
+        project_keys: &identity_project_keys(program, target),
         literals: &literals(),
         literal_commands: &BTreeMap::from([(
             ("local".to_owned(), "literal-a".to_owned()),
@@ -92,6 +93,28 @@ fn preview_for(
         )]),
         budget: &WorkflowBudget { max_launches: 6 },
     })
+}
+
+fn identity_project_keys(program: &WorkflowProgram, target: &WorkflowTarget) -> ProjectKeys {
+    program
+        .actions
+        .iter()
+        .filter(|action| action.kind != WorkflowActionKind::UserDecision)
+        .map(|action| {
+            let executor_id = action
+                .settings
+                .executor_id
+                .clone()
+                .unwrap_or_else(|| target.executor_id.clone());
+            let requested = action
+                .settings
+                .project_path
+                .clone()
+                .unwrap_or_else(|| target.project_path.clone());
+            let key = requested.trim_end_matches('/').to_owned();
+            ((executor_id, requested), Ok(key))
+        })
+        .collect()
 }
 
 fn literals() -> BTreeMap<String, Result<LiteralAgent, String>> {

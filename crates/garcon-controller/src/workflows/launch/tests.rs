@@ -242,3 +242,123 @@ async fn admission_closes_for_an_agent_inheriting_a_literal_integration() {
     .unwrap_err();
     assert_eq!(refused.code, ErrorCode::WORKFLOW_PREVIEW_CHANGED);
 }
+
+fn at_folder(project_path: &str) -> WorkflowTarget {
+    WorkflowTarget {
+        project_path: project_path.into(),
+        ..target()
+    }
+}
+
+#[tokio::test]
+async fn binds_canonical_folders_while_keeping_the_accepted_selector() {
+    let context = FakeContext::new();
+    context.folders.borrow_mut().insert(
+        ("local".into(), "/link/synthetic".into()),
+        Ok("/projects/synthetic".into()),
+    );
+    let values = inputs(json!({"topic": "synthetic", "count": 2}));
+    let four = WorkflowBudget { max_launches: 4 };
+    let canonical = plan(&context, &at_folder("/projects/synthetic"), &values, 4).await;
+    let digest = canonical.preview_digest(&four);
+    for spelling in ["/projects/synthetic/", "/link/synthetic"] {
+        let aliased = plan(&context, &at_folder(spelling), &values, 4).await;
+        assert!(aliased.is_launchable(), "{:?}", aliased.preview.diagnostics);
+        assert_eq!(aliased.preview_digest(&four), digest, "{spelling}");
+        assert_eq!(
+            aliased.preview.actions[0].settings.project_path.as_deref(),
+            Some("/projects/synthetic")
+        );
+    }
+    let accepted = snapshot(at_folder("/link/synthetic"), digest.clone(), values.clone());
+    let admitted = admitted_target(&context, &accepted, "write").await.unwrap();
+    assert_eq!(admitted.project_path, "/projects/synthetic");
+    assert_eq!(admitted.requested_project_path, "/link/synthetic");
+    context.folders.borrow_mut().insert(
+        ("local".into(), "/link/synthetic".into()),
+        Ok("/projects/replaced".into()),
+    );
+    let refused = admitted_target(&context, &accepted, "write")
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::WORKFLOW_PREVIEW_CHANGED);
+}
+
+#[tokio::test]
+async fn resolves_folders_only_on_their_own_executor_and_within_bounds() {
+    let context = FakeContext::new();
+    let values = inputs(json!({"topic": "synthetic", "count": 2}));
+    let remote = WorkflowTarget {
+        executor_id: "remote-b".into(),
+        ..target()
+    };
+    let unavailable = plan(&context, &remote, &values, 4).await;
+    assert!(!unavailable.is_launchable());
+    assert_eq!(
+        unavailable.preview.diagnostics[0].code,
+        "workflow-project-unavailable"
+    );
+    assert_eq!(
+        unavailable.preview.diagnostics[0].message,
+        "Action write: folder /projects/synthetic on executor remote-b is unavailable: executor unavailable."
+    );
+    assert!(
+        context
+            .folder_lookups
+            .borrow()
+            .iter()
+            .all(|(executor_id, _)| executor_id == "remote-b")
+    );
+    context.folder_lookups.borrow_mut().clear();
+    let decisions_only = WorkflowProgram {
+        actions: vec![action("review", WorkflowActionKind::UserDecision)],
+        ..program()
+    };
+    plan_launch(
+        &context,
+        &LaunchRequest {
+            program: &decisions_only,
+            bundle_digest: "sha256:bundle",
+            inputs_digest: &workflow_data_digest(&values),
+            target: &target(),
+            inputs: &values,
+            budget: &WorkflowBudget { max_launches: 4 },
+        },
+    )
+    .await
+    .unwrap();
+    assert!(context.folder_lookups.borrow().is_empty());
+    let wide = WorkflowProgram {
+        actions: (0..=MAX_PROJECT_LOOKUPS)
+            .map(|index| {
+                let mut declared = action(&format!("a{index}"), WorkflowActionKind::Agent);
+                declared.settings.project_path = Some(format!("/projects/{index}"));
+                declared
+            })
+            .collect(),
+        ..program()
+    };
+    let bounded = plan_launch(
+        &context,
+        &LaunchRequest {
+            program: &wide,
+            bundle_digest: "sha256:bundle",
+            inputs_digest: &workflow_data_digest(&values),
+            target: &target(),
+            inputs: &values,
+            budget: &WorkflowBudget { max_launches: 4 },
+        },
+    )
+    .await
+    .unwrap();
+    assert!(context.folder_lookups.borrow().is_empty());
+    assert!(!bounded.is_launchable());
+    assert!(
+        bounded
+            .preview
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message
+                == "The workflow uses 65 executor folders; at most 64 can be resolved.")
+    );
+}
