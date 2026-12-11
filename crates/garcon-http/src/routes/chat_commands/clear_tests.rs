@@ -119,8 +119,8 @@ async fn preserves_typed_conflict_errors() {
     );
 }
 
-fn clear_request(input: &Value) -> Result<ClearChatRequest, DomainError> {
-    super::clear_request(typed(input)?)
+fn clear_request(input: &Value) -> Result<ClearChatRequest, Box<dyn Error>> {
+    Ok(super::clear_request(typed(input)?)?)
 }
 
 fn clear_body() -> Value {

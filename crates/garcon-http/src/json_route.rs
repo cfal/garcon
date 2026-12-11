@@ -3,8 +3,9 @@ use std::error::Error;
 use bytes::{Buf, Bytes};
 use garcon_base::{
     errors::ErrorInput,
-    http_body::{JsonBodyError, MalformedJsonError, parse_json_body, parse_json_body_with},
+    http_body::{JsonBodyError, parse_json_body},
     http_error::{json_error, json_error_from_unknown},
+    log::{Logger, create_logger},
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::drop_value;
@@ -30,6 +31,7 @@ const DEEP_REQUEST_STACK_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) struct InvalidRequestBody {
     code: &'static str,
     message: String,
+    unsupported_shape: bool,
 }
 
 impl InvalidRequestBody {
@@ -37,7 +39,19 @@ impl InvalidRequestBody {
         &self.message
     }
 
+    pub(crate) fn is_unsupported_shape(&self) -> bool {
+        self.unsupported_shape
+    }
+
     pub(crate) fn response(&self) -> RouteResponse {
+        if self.unsupported_shape {
+            return route_error(
+                "Internal server error",
+                StatusCode::INTERNAL_SERVER_ERROR,
+                None,
+                None,
+            );
+        }
         json_error(
             self.message.clone(),
             StatusCode::BAD_REQUEST,
@@ -85,7 +99,17 @@ pub(crate) fn deserialize_request<T: DeserializeOwned>(
             Some(path) => format!("Invalid request body: {path}: {error}"),
             None => format!("Invalid request body: {error}"),
         };
-        InvalidRequestBody { code, message }
+        if error.is_unsupported_shape() {
+            create_logger("lib:json-route").error(&format!(
+                "{} cannot be read by the request reader: {message}",
+                std::any::type_name::<T>()
+            ));
+        }
+        InvalidRequestBody {
+            code,
+            message,
+            unsupported_shape: error.is_unsupported_shape(),
+        }
     })
 }
 
@@ -102,18 +126,6 @@ fn nests_deeper_than(value: &Value, limit: usize) -> bool {
         }
     }
     false
-}
-
-pub async fn read_json_body_with<T>(
-    request: Request<impl Body<Data: Buf, Error = Box<dyn Error + Send + Sync>>>,
-    parse: impl FnOnce(&str) -> Result<T, MalformedJsonError>,
-) -> ExecutorResult<T> {
-    let fence = request.extensions().get::<WorkspaceWriteFence>().cloned();
-    let parsed = body_result(parse_json_body_with(request, parse).await)?;
-    if let Some(fence) = fence {
-        fence.check()?;
-    }
-    Ok(parsed)
 }
 
 fn body_result<T>(
@@ -156,6 +168,7 @@ mod tests {
     use std::collections::{BTreeMap, HashMap};
     use std::io;
 
+    use garcon_base::http_body::MalformedJsonError;
     use garcon_contract::{request_json::RequestJson, safe_id::SafeId};
     use garcon_js::OptionalNullable;
     use http_body_util::StreamBody;
@@ -849,7 +862,7 @@ mod tests {
     }
 
     #[test]
-    fn hands_an_object_or_array_only_to_a_typed_container_or_request_json() {
+    fn answers_500_for_a_type_that_needs_self_describing_json_and_reads_request_json() {
         #[derive(Debug, Deserialize)]
         #[serde(tag = "kind")]
         #[expect(dead_code, reason = "only the refusal is read")]
@@ -920,24 +933,29 @@ mod tests {
             raw: RequestJson,
         }
 
-        fn refused<T: DeserializeOwned + std::fmt::Debug>(text: &str) {
+        fn refused<T: DeserializeOwned + std::fmt::Debug>(text: &str, path: Option<&str>) {
             let parsed = garcon_js::json::parse(text).unwrap();
-            assert!(
-                deserialize_request::<T>(&parsed, "PROBE_INVALID").is_err(),
+            let error = deserialize_request::<T>(&parsed, "PROBE_INVALID").unwrap_err();
+            assert_eq!(
+                error.response().status(),
+                StatusCode::INTERNAL_SERVER_ERROR,
                 "{text}"
             );
+            let read = T::deserialize(RequestValue::root(&parsed)).unwrap_err();
+            assert!(read.is_unsupported_shape(), "{text}");
+            assert_eq!(read.path(), path, "{text}");
         }
 
-        refused::<Tagged>(r#"{"kind":"A","value":1}"#);
-        refused::<Adjacent>(r#"{"c":[1],"t":"A"}"#);
-        refused::<Untagged>("[1]");
-        refused::<Untagged>(r#"{"value":1}"#);
-        refused::<Flat>(r#"{"nested":[1]}"#);
-        refused::<Helper>(r#"{"value":{"kind":"A","value":1}}"#);
-        refused::<RawValue>(r#"{"raw":{"a":1}}"#);
-        refused::<RawValue>(r#"{"raw":1}"#);
-        refused::<Scalar>("1");
-        refused::<FlatScalars>(r#"{"value":1}"#);
+        refused::<Tagged>(r#"{"kind":"A","value":1}"#, None);
+        refused::<Adjacent>(r#"{"c":[1],"t":"A"}"#, Some("c"));
+        refused::<Untagged>("[1]", None);
+        refused::<Untagged>(r#"{"value":1}"#, None);
+        refused::<Flat>(r#"{"nested":[1]}"#, None);
+        refused::<Helper>(r#"{"value":{"kind":"A","value":1}}"#, Some("value"));
+        refused::<RawValue>(r#"{"raw":{"a":1}}"#, Some("raw"));
+        refused::<RawValue>(r#"{"raw":1}"#, Some("raw"));
+        refused::<Scalar>("1", None);
+        refused::<FlatScalars>(r#"{"value":1}"#, None);
 
         let raw = r#"{"raw":{"a":[1,{"b":null}],"c":"d"}}"#;
         let read: Raw =

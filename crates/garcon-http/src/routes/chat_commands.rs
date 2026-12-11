@@ -422,9 +422,14 @@ fn validation(
     DomainError::new_validation(error.to_string())
 }
 
-fn typed<T: DeserializeOwned>(body: &Value) -> Result<T, DomainError> {
-    deserialize_request(body, ErrorCode::VALIDATION_FAILED.as_str())
-        .map_err(|invalid| DomainError::new_validation(invalid.message().to_owned()))
+fn typed<T: DeserializeOwned>(body: &Value) -> Result<T, Box<dyn Error>> {
+    deserialize_request(body, ErrorCode::VALIDATION_FAILED.as_str()).map_err(|invalid| {
+        if invalid.is_unsupported_shape() {
+            invalid.into()
+        } else {
+            DomainError::new_validation(invalid.message().to_owned()).into()
+        }
+    })
 }
 
 #[derive(Deserialize)]

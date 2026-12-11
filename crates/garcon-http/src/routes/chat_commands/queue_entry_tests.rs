@@ -134,9 +134,36 @@ fn a_move_refuses_the_object_form_of_its_placement_before_dispatch() {
     for placement in [json!({"before": null}), json!({"after": null})] {
         body["placement"] = placement.clone();
         let error = typed::<QueueEntryMoveCommandRequest>(&body).unwrap_err();
-        let reply = queue_error(&error).unwrap();
+        let reply = queue_error(error.as_ref()).unwrap();
         assert_eq!(reply.status(), StatusCode::BAD_REQUEST, "{placement}");
         let reply: Value = garcon_js::json::from_slice(reply.body().as_ref().unwrap()).unwrap();
         assert_eq!(reply["errorCode"], "VALIDATION_FAILED", "{placement}");
+    }
+}
+
+#[test]
+fn typed_reports_an_unsupported_request_shape_as_a_server_error() {
+    #[derive(Debug, serde::Deserialize)]
+    #[expect(dead_code, reason = "only the refusal is read")]
+    struct Shapeless {
+        raw: Value,
+    }
+
+    for (error, status, code) in [
+        (
+            typed::<Shapeless>(&json!({"raw": 1})).unwrap_err(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+        ),
+        (
+            typed::<QueueEntryDeleteCommandRequest>(&json!({})).unwrap_err(),
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_FAILED",
+        ),
+    ] {
+        let reply = command_error(error.as_ref()).unwrap();
+        assert_eq!(reply.status(), status);
+        let reply: Value = garcon_js::json::from_slice(reply.body().as_ref().unwrap()).unwrap();
+        assert_eq!(reply["errorCode"], code);
     }
 }
