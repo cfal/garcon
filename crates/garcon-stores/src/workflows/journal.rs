@@ -1,8 +1,8 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use garcon_contract::workflows::{
     WorkflowCause, WorkflowDiagnostic, WorkflowOperationKind, WorkflowOperationStatus,
-    WorkflowSeverity,
+    WorkflowSeverity, workflow_data_digest,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -198,7 +198,21 @@ pub(crate) fn commit(
         }
     }
     let mut deliveries = Vec::with_capacity(commit.deliveries.len());
+    let mut named = HashMap::new();
     for delivery in &commit.deliveries {
+        let key = (
+            &delivery.producer_operation_id,
+            &delivery.signal_id,
+            &delivery.item_key,
+            &delivery.subscription_id,
+        );
+        match named.insert(key, &delivery.operation_id) {
+            Some(previous) if previous == &delivery.operation_id => continue,
+            Some(_) => {
+                return Err(invalid("A commit assigns one delivery to two operations."));
+            }
+            None => {}
+        }
         match assigned_delivery(db, run_id, delivery)? {
             Some(assigned) if assigned == delivery.operation_id => {
                 deliveries.push((delivery, true))
@@ -322,6 +336,9 @@ pub(crate) fn commit(
             ])?;
         changed = true;
     }
+    if !admitted.is_empty() {
+        validation::journal_bytes(bytes)?;
+    }
     let mut status = RunStatus::Active;
     if let Some(terminal) = &commit.terminal {
         if !matches!(terminal, RunTerminal::Blocked { .. }) && run_only_unsettled(db, run_id)? {
@@ -347,7 +364,6 @@ pub(crate) fn commit(
             admitted,
         });
     }
-    validation::journal_bytes(bytes)?;
     db.prepare_cached(
         "UPDATE workflow_runs SET status = ?, journal_version = ?, journal_bytes = ?, updated_at = ?
          WHERE id = ?",
@@ -467,6 +483,7 @@ pub(crate) fn add_operation(
                 "A run is limited to {MAX_RUN_OPERATIONS} operations."
             )));
         }
+        let charged = (encoded.0.len() + encoded.1.len()) as u64;
         insert_operation(
             db,
             &request.run_id,
@@ -476,6 +493,10 @@ pub(crate) fn add_operation(
             state.journal_version + 1,
             OperationOrigin::RunOnly,
         )?;
+        db.prepare_cached(
+            "UPDATE workflow_runs SET journal_bytes = journal_bytes + ? WHERE id = ?",
+        )?
+        .execute(params![Int(charged), request.run_id])?;
         let (sequence, version) = append_event(
             db,
             &request.run_id,
@@ -978,6 +999,9 @@ fn accept_occurrence(
     validation::id("signalId", occurrence.signal_id)?;
     validation::id("itemKey", occurrence.item_key)?;
     validation::id("digest", occurrence.digest)?;
+    if workflow_data_digest(occurrence.data) != occurrence.digest {
+        return Err(invalid("The signal digest does not match its data."));
+    }
     let identity = occurrence_id(
         occurrence.producer_operation_id,
         occurrence.signal_id,

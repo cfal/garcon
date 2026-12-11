@@ -81,12 +81,10 @@ fn validate_snapshot(snapshot: &RunSnapshot) -> FaultResult<String> {
 }
 
 fn validate_budget(budget: &RunBudget) -> FaultResult<()> {
-    for (action, launches) in
-        std::iter::once((&String::new(), &budget.launches)).chain(&budget.per_action)
-    {
-        if !action.is_empty() {
-            validation::id("actionId", action)?;
-        }
+    for action in budget.per_action.keys() {
+        validation::id("actionId", action)?;
+    }
+    for launches in std::iter::once(&budget.launches).chain(budget.per_action.values()) {
         if *launches > MAX_LAUNCH_BUDGET {
             return Err(limit_reached(format!(
                 "A launch budget is limited to {MAX_LAUNCH_BUDGET}."
@@ -505,6 +503,7 @@ pub(crate) fn extend_budget(
         validation::id("previewDigest", &request.consent.preview_digest)?;
         validation::id("confirmedBy", &request.consent.confirmed_by)?;
         let budget = &request.budget;
+        let mut raised = false;
         for (scope, limit) in std::iter::once((TOTAL_SCOPE, budget.launches)).chain(
             budget
                 .per_action
@@ -526,13 +525,17 @@ pub(crate) fn extend_budget(
                 Some(current) if limit < current => {
                     return Err(invalid("A budget extension cannot lower a limit."));
                 }
-                Some(_) => {
+                Some(current) => {
+                    raised |= limit > current;
                     db.prepare_cached(
                         "UPDATE workflow_budgets SET launch_limit = ? WHERE run_id = ? AND scope = ?",
                     )?
                     .execute(params![limit, request.run_id, scope])?;
                 }
             }
+        }
+        if !raised {
+            return Err(invalid("A budget extension must raise at least one limit."));
         }
         let released: Vec<String> = rows(
             db,
@@ -553,7 +556,7 @@ pub(crate) fn extend_budget(
                 budget: request.budget.clone(),
                 consent: request.consent.clone(),
             },
-            false,
+            true,
         )?;
         Ok(BudgetExtended {
             version,
