@@ -15,7 +15,7 @@ use garcon_agents_common::{
         DEFAULT_IDLE_SESSION_MAX_AGE_MS, DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS, IdleSessionPurger,
     },
 };
-use garcon_base::{event_loop::microtask_hop, panic_containment::contain_sync};
+use garcon_base::panic_containment::contain_sync;
 use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{ClaudeThinkingMode, PermissionMode, ThinkingMode},
