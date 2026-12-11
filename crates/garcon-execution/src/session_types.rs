@@ -15,7 +15,8 @@ use garcon_contract::{
     ws_requests::AgentCommandImage,
 };
 use garcon_interface::{
-    execution::AgentExecutionAdmission, execution_v5::AgentExecutionSubmission,
+    execution::AgentExecutionAdmission,
+    execution_v5::{AgentExecutionSubmission, WorkflowInputJson},
     transcript::AgentNativeSessionRef,
 };
 use garcon_js::{Number, OptionalNullable, json::Opaque};
@@ -214,6 +215,7 @@ pub struct StartSessionOptions {
     pub api_provider_id: OptionalNullable<String>,
     pub model_endpoint_id: OptionalNullable<String>,
     pub dispatch_deadline: Option<f64>,
+    pub workflow_input: Option<WorkflowInputJson>,
 }
 
 #[derive(Clone, Default)]

@@ -39,7 +39,76 @@ pub struct AgentExecutionSubmission {
     pub presentation: Option<UserMessagePresentation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question_reply: Option<AsyncQuestionReply>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_input_json: Option<WorkflowInputJson>,
 }
+
+pub const WORKFLOW_INPUT_JSON_MAX_BYTES: usize = 16 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct WorkflowInputJson(String);
+
+impl WorkflowInputJson {
+    pub fn parse(text: &str) -> Result<Self, WorkflowInputJsonError> {
+        validate_workflow_input_json(text)?;
+        Ok(Self(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for WorkflowInputJson {
+    type Error = WorkflowInputJsonError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        validate_workflow_input_json(&text)?;
+        Ok(Self(text))
+    }
+}
+
+impl From<WorkflowInputJson> for String {
+    fn from(input: WorkflowInputJson) -> Self {
+        input.0
+    }
+}
+
+fn validate_workflow_input_json(text: &str) -> Result<(), WorkflowInputJsonError> {
+    if text.len() > WORKFLOW_INPUT_JSON_MAX_BYTES {
+        return Err(WorkflowInputJsonError::TooLarge { bytes: text.len() });
+    }
+    match garcon_js::json::parse_well_formed(text) {
+        Ok(Value::Object(_)) => Ok(()),
+        Ok(_) => Err(WorkflowInputJsonError::NotObject),
+        Err(error) => Err(WorkflowInputJsonError::Malformed(error.to_string())),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkflowInputJsonError {
+    TooLarge { bytes: usize },
+    NotObject,
+    Malformed(String),
+}
+
+impl std::fmt::Display for WorkflowInputJsonError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooLarge { bytes } => write!(
+                formatter,
+                "Workflow input JSON is {bytes} bytes; the limit is {WORKFLOW_INPUT_JSON_MAX_BYTES} bytes of UTF-8."
+            ),
+            Self::NotObject => formatter.write_str("Workflow input JSON must be a JSON object."),
+            Self::Malformed(detail) => {
+                write!(formatter, "Workflow input JSON is not well-formed: {detail}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for WorkflowInputJsonError {}
 
 fn deserialize_presentation<'de, D: Deserializer<'de>>(
     wire: D,
