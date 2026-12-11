@@ -41,6 +41,7 @@ function record(overrides: Partial<PersistedWorkflowDraft> = {}): PersistedWorkf
 		pane: 'source',
 		sourceRatio: 0.5,
 		published: null,
+		manifest: null,
 		...overrides,
 	};
 }
@@ -210,5 +211,90 @@ describe('workflow draft session', () => {
 		expect(storage.records.has(session.id)).toBe(true);
 		session.discard();
 		expect(storage.records.has(session.id)).toBe(false);
+	});
+});
+
+describe('file-backed workflow drafts', () => {
+	it('validates, simulates and launches only the captured bundle', async () => {
+		const { deps, validations, simulations } = harness();
+		const openFile = vi.fn();
+		const editor = {
+			executorId: 'local',
+			canonicalFileRootPath: '/synthetic/root',
+			relativePath: 'flows/review.lua',
+			dirty: true,
+			loading: false,
+			loadedRevision: 'rev-1',
+			text: 'return workflow { name = "Buffer" }',
+			currentContent() {
+				return this.text;
+			},
+		};
+		const session = create(
+			{
+				...deps,
+				openFile,
+				manifest: {
+					resolveRoot: async () => '/synthetic/root',
+					documents: () => [editor],
+					capture: async (request) => ({
+						executorId: 'local',
+						rootPath: '/synthetic/root',
+						bundleDigest: 'sha256:captured',
+						bundle: {
+							entry: request.entry,
+							files: { [request.entry]: request.files[0].buffer?.content ?? '' },
+						},
+						files: [{ path: request.entry, revision: 'rev-1', origin: 'buffer' }],
+					}),
+				},
+			},
+			{
+				entry: 'flows/review.lua',
+				content: '',
+				baseline: '',
+				manifest: {
+					executorId: 'local',
+					projectPath: '/synthetic/root',
+					rootPath: null,
+					entry: 'flows/review.lua',
+					helpers: [],
+					captured: null,
+				},
+			},
+		);
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		expect(validations).toHaveLength(0);
+		expect(session.canLaunch).toBe(false);
+		await session.manifest!.capture();
+		await vi.waitFor(() => expect(validations).toHaveLength(1));
+		expect(validations[0].request.bundle).toEqual({
+			entry: 'flows/review.lua',
+			files: { 'flows/review.lua': 'return workflow { name = "Buffer" }' },
+		});
+		validations[0].reply.resolve(validateResponse({ draftRevision: validations[0].request.draftRevision }));
+		await vi.waitFor(() => expect(session.canLaunch).toBe(true));
+		void session.simulation.run();
+		expect(simulations[0].request.bundle.files['flows/review.lua']).toBe(
+			'return workflow { name = "Buffer" }',
+		);
+		editor.text = 'return workflow { name = "Newer" }';
+		expect(session.manifest!.stale).toBe(true);
+		expect(session.canLaunch).toBe(false);
+		expect(session.bundle.files['flows/review.lua']).toBe('return workflow { name = "Buffer" }');
+		expect(
+			session.showSource(
+				{ bundleDigest: 'sha256:captured', relativeFile: 'flows/review.lua', line: 4 },
+				'window-main',
+			),
+		).toBe(true);
+		expect(openFile).toHaveBeenCalledWith({
+			executorId: 'local',
+			projectPath: '/synthetic/root',
+			relativePath: 'flows/review.lua',
+			origin: 'window-main',
+			line: 4,
+		});
+		expect(deps.storage.read(session.id)?.manifest?.captured?.bundleDigest).toBe('sha256:captured');
 	});
 });

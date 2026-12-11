@@ -1,6 +1,7 @@
 import {
 	abandonWorkflowOperation,
 	archiveWorkflowRun,
+	captureWorkflow,
 	decideWorkflowOperation,
 	extendWorkflowBudget,
 	getWorkflowBundle,
@@ -13,6 +14,8 @@ import {
 	validateWorkflow,
 } from '$lib/api/workflows.js';
 import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
+import { resolveFileIdentity } from '$lib/api/files.js';
+import type { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
 import {
 	LOCAL_STORAGE_PREFIXES,
 	getLocalStorageItem,
@@ -54,8 +57,27 @@ export function createWorkflowWorkspace(
 		LocalSettingsStore,
 		'codeEditorVimMode' | 'codeEditorWordWrap' | 'codeEditorLineNumbers' | 'codeEditorFontSize'
 	>,
+	files: Pick<FileSessionRegistry, 'documents' | 'open'>,
 ): WorkflowWorkspace {
 	return new WorkflowWorkspace({
+		manifest: {
+			capture: captureWorkflow,
+			resolveRoot: async (executorId, projectPath, relativePath) =>
+				(await resolveFileIdentity({ executorId, projectPath, relativePath })).identity
+					.canonicalFileRootPath,
+			documents: () => Object.values(files.documents),
+		},
+		openFile: (request) =>
+			void files.open({
+				executorId: request.executorId,
+				fileRootPath: request.projectPath,
+				relativePath: request.relativePath,
+				mode: 'code',
+				origin: request.origin,
+				reason: 'user-open',
+				line: request.line,
+				col: request.column,
+			}),
 		validate: validateWorkflow,
 		simulate: simulateWorkflow,
 		loadEditorRuntime: () => import('./source/workflow-editor-runtime.js'),

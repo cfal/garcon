@@ -8,6 +8,7 @@
 	import type { WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowEditorToolbar from './WorkflowEditorToolbar.svelte';
+	import WorkflowManifestPanel from './WorkflowManifestPanel.svelte';
 	import WorkflowPaneResizer from './WorkflowPaneResizer.svelte';
 	import WorkflowProblems from './WorkflowProblems.svelte';
 	import WorkflowSimulationPanel from './WorkflowSimulationPanel.svelte';
@@ -45,7 +46,7 @@
 	$effect(() => frame.provideRenderer(host));
 
 	function showSourceRef(ref: WorkflowSourceRef): void {
-		session?.showSource(ref);
+		session?.showSource(ref, presentation);
 	}
 
 	function selectPane(pane: WorkflowEditorPane): void {
@@ -101,12 +102,20 @@
 					style:flex-grow={wide ? 0 : 1}
 				>
 					<div class="min-h-0 flex-1">
-						<WorkflowSourceEditor
-							view={session.view}
-							{host}
-							primary
-							label={m.workflow_source_label()}
-						/>
+						{#if session.manifest}
+							<WorkflowManifestPanel
+								manifest={session.manifest}
+								onOpenFile={(path) =>
+									session.showSource({ bundleDigest: '', relativeFile: path, line: 1 }, presentation)}
+							/>
+						{:else}
+							<WorkflowSourceEditor
+								view={session.view}
+								{host}
+								primary
+								label={m.workflow_source_label()}
+							/>
+						{/if}
 					</div>
 					<div class="max-h-[30%] shrink-0 overflow-auto border-t border-border">
 						<WorkflowProblems

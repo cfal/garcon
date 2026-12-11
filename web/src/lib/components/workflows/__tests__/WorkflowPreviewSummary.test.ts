@@ -1,0 +1,100 @@
+import { cleanup, render, screen } from '@testing-library/svelte';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { WorkflowPreviewResponse } from '$shared/workflow-types';
+import WorkflowPreviewSummary from '../WorkflowPreviewSummary.svelte';
+import { operationKindLabel } from '../workflow-labels.js';
+
+afterEach(cleanup);
+
+function preview(): WorkflowPreviewResponse {
+	return {
+		previewDigest: 'sha256:preview',
+		bundleDigest: 'sha256:bundle-a',
+		inputsDigest: 'sha256:inputs',
+		semanticsVersion: 'synthetic-1',
+		actions: [
+			{
+				actionId: 'write',
+				kind: 'agent',
+				executorId: 'executor-remote',
+				projectPath: '/synthetic/project',
+				agentId: 'claude',
+				model: 'shared-model-name',
+				apiProviderId: 'provider-one',
+				modelEndpointId: 'route-eu',
+				thinkingMode: 'low',
+				permissionMode: 'bypassPermissions',
+				inherited: ['executorId', 'apiProviderId'],
+				maxActivations: 1,
+			},
+			{
+				actionId: 'fix',
+				kind: 'agent',
+				executorId: 'executor-remote',
+				projectPath: '/synthetic/project',
+				agentId: 'claude',
+				model: 'shared-model-name',
+				apiProviderId: 'provider-two',
+				permissionMode: 'manualBypass',
+				inherited: ['permissionMode'],
+				maxActivations: 4,
+			},
+			{
+				actionId: 'check',
+				kind: 'shell',
+				executorId: 'executor-remote',
+				projectPath: '/synthetic/project',
+				permissionMode: 'default',
+				script: 'echo synthetic',
+				inherited: [],
+				maxActivations: 2,
+			},
+		],
+		forkPairs: [{ sourceActionId: 'write', targetActionId: 'fix', status: 'unverified' }],
+		requiresBypassConfirmation: true,
+		budget: { maxLaunches: 7 },
+		diagnostics: [],
+	};
+}
+
+describe('WorkflowPreviewSummary', () => {
+	it('shows every consent-relevant setting, route and bypass level', () => {
+		const rendered = render(WorkflowPreviewSummary, {
+			preview: preview(),
+			lastSimulationDigest: 'sha256:bundle-a',
+			kindLabel: operationKindLabel,
+		});
+		const text = rendered.container.textContent ?? '';
+		expect(rendered.container.querySelector('[data-workflow-preview-digest]')?.textContent).toContain(
+			'sha256:bundle-a',
+		);
+		expect(
+			rendered.container.querySelector('[data-workflow-preview-simulation-match]')?.getAttribute(
+				'data-workflow-preview-simulation-match',
+			),
+		).toBe('true');
+		expect(text).toContain('Budget: 7 launches');
+		expect(text).toContain('executor-remote (inherited)');
+		expect(text).toContain('/synthetic/project');
+		expect(text).toContain('Provider provider-one (inherited)');
+		expect(text).toContain('Provider provider-two');
+		expect(text).toContain('Route route-eu');
+		expect(text).toContain('Thinking low');
+		expect(screen.getByText('Full bypass')).toBeTruthy();
+		expect(screen.getByText('Manual bypass')).toBeTruthy();
+		expect(text).toMatch(/Manual bypass\s*\(inherited\)/);
+		expect(text).toContain('Ask for permission');
+		expect(text).toContain('echo synthetic');
+		expect(text).toContain('write → fix');
+		expect(text).toContain('unverified');
+	});
+
+	it('flags a preview whose source differs from the last simulation', () => {
+		const rendered = render(WorkflowPreviewSummary, {
+			preview: preview(),
+			lastSimulationDigest: 'sha256:bundle-b',
+			kindLabel: operationKindLabel,
+		});
+		expect(rendered.container.textContent).toContain('Source differs from the last simulation');
+	});
+});
