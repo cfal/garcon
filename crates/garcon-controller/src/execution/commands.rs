@@ -12,7 +12,6 @@ use garcon_chats::{
 };
 use garcon_contract::chat_boards::ChatBoardCatalog;
 use garcon_execution::{
-    session_commands::ChatDeletionGuard,
     agent_handoff_service::{AgentHandoffOptions, AgentHandoffService, HandoffRuntimePorts},
     agent_handoff_target::AgentHandoffTargetResolver,
     agent_registry::AgentRegistry,
@@ -20,6 +19,7 @@ use garcon_execution::{
     command_support::CommandSupport,
     preamble_selection::StoredPreambleSelection,
     queue_commands::QueueCommands,
+    session_commands::ChatDeletionGuard,
     session_commands::SessionCommands,
     start_commands::{RemoveFailedStart, StartCommands},
     steer_commands::{SteerCommandOptions, SteerCommands},

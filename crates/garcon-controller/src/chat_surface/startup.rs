@@ -34,11 +34,11 @@ use garcon_chats::{
 };
 use garcon_contract::{chat_id::ChatId, executors::LOCAL_EXECUTOR_ID};
 use garcon_execution::{
-    session_commands::ChatDeletionGuard,
     chat_selection_service::{ChatPreambleSelectionService, ChatPreambleSelectionServiceDeps},
     command_chat_projection::CommandChatProjection,
     command_support::CommandSupport,
     preamble_selection::StoredPreambleSelection,
+    session_commands::ChatDeletionGuard,
     session_settings_service::SettingsCommitCallback,
 };
 use garcon_http::{

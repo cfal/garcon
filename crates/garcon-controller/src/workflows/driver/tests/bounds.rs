@@ -42,6 +42,7 @@ fn a_frontier_wider_than_one_atomic_commit_blocks_without_partial_admission() {
 fn an_evaluation_past_its_deadline_blocks_an_active_run() {
     on_local(async {
         let harness = Harness::open_with(Some(EvaluationBudget {
+            queue_wait: Duration::from_secs(2),
             deadline: Duration::from_millis(50),
             grace: Duration::from_secs(2),
             queued: 2,

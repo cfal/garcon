@@ -1,9 +1,5 @@
 mod attempt;
 mod command;
-#[cfg_attr(
-    test,
-    expect(dead_code, reason = "the live run service composes the adapter next")
-)]
 pub(crate) mod dispatch;
 mod evaluation;
 mod observe;
@@ -41,6 +37,7 @@ use evaluation::{LiveJob, LiveReply, evaluate_live};
 use ports::{LaunchAdmission, ManagedExecution};
 
 pub(crate) const LIVE_EVALUATION_BUDGET: EvaluationBudget = EvaluationBudget {
+    queue_wait: Duration::from_secs(17),
     deadline: Duration::from_secs(15),
     grace: Duration::from_secs(2),
     queued: 2,

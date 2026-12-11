@@ -26,7 +26,12 @@ return workflow {
 }
 "#;
 
-async fn exchange(address: SocketAddr, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
+async fn exchange(
+    address: SocketAddr,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+) -> (u16, Value) {
     let mut stream = TcpStream::connect(address).await.unwrap();
     let body = body.map(Value::to_string).unwrap_or_default();
     stream
@@ -43,7 +48,10 @@ async fn exchange(address: SocketAddr, method: &str, path: &str, body: Option<&V
     stream.read_to_string(&mut response).await.unwrap();
     let status = response[9..12].parse().unwrap();
     let (_, payload) = response.split_once("\r\n\r\n").unwrap();
-    (status, serde_json::from_str(payload).unwrap_or(Value::Null))
+    (
+        status,
+        garcon_js::json::from_str(payload).unwrap_or(Value::Null),
+    )
 }
 
 #[tokio::test]

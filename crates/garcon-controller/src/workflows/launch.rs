@@ -366,10 +366,12 @@ pub(crate) struct WorkspaceLaunchAdmission {
     pub(crate) launch: Rc<dyn LaunchContext>,
 }
 
-fn admission_changed() -> DomainError {
+fn admission_changed(run_id: &str) -> DomainError {
     DomainError::new(
         ErrorCode::WORKFLOW_PREVIEW_CHANGED,
-        "Workspace settings, grants or executor readiness changed while the launch was rechecked.",
+        format!(
+            "Workspace settings, grants or executor readiness changed while run {run_id} was being admitted."
+        ),
         409,
         true,
     )
@@ -394,7 +396,7 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
         };
         let generation = self.launch.generation();
         if generation != before {
-            return Err(admission_changed());
+            return Err(admission_changed(check.run_id));
         }
         Ok(ApprovedLaunch {
             executor_id: target.executor_id,
@@ -405,9 +407,13 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
         })
     }
 
-    fn confirm(&self, _: &LaunchCheck<'_>, approved: &ApprovedLaunch) -> Result<(), DomainError> {
+    fn confirm(
+        &self,
+        check: &LaunchCheck<'_>,
+        approved: &ApprovedLaunch,
+    ) -> Result<(), DomainError> {
         if self.launch.generation() != approved.generation {
-            return Err(admission_changed());
+            return Err(admission_changed(check.run_id));
         }
         if !self.launch.executor_ready(&approved.executor_id) {
             return Err(executor_unavailable());

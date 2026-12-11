@@ -5,6 +5,7 @@ mod evaluation_worker;
 mod evaluator;
 mod launch;
 mod preview;
+mod program;
 mod projection;
 mod replay;
 mod runs;
@@ -28,13 +29,14 @@ use garcon_chats::chat_id_allocator::ChatIdAllocator;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_execution::{
     agent_start_selection_service::AgentStartSelectionService,
-    session_commands::ChatDeletionGuard,
     executor_config_guards::executor_config_guards,
     managed_operation::{dispatch::ManagedOperations, observer::ManagedTurnObserver},
+    session_commands::ChatDeletionGuard,
 };
 use garcon_http::{
     compose_routes::{DuplicateRoute, RouteMap, compose_routes},
     http_route_types::Route,
+    json_codec::JsonCodec,
     routes::workflows::{create_workflow_authoring_routes, create_workflow_run_routes},
 };
 use garcon_js::Clock;
@@ -50,10 +52,11 @@ use authoring::{AUTHORING_BUDGET, WorkflowAuthoringService};
 use driver::{
     DriverDeps, WorkflowDriver, dispatch::ManagedExecutionAdapter, ports::LaunchAdmission,
 };
-use evaluator::LuaWorkflowEvaluator;
+use evaluator::{LuaWorkflowEvaluator, WorkflowEvaluator};
 use launch::{
     AdmissionGenerations, LaunchContext, WorkspaceLaunchAdmission, WorkspaceLaunchContext,
 };
+use program::ProgramValidator;
 use runs::{UnavailableRuns, WorkflowRunService};
 
 pub(crate) struct OpenedWorkflowJournal {
@@ -142,6 +145,8 @@ struct LiveWorkflows {
 
 pub(crate) struct WorkflowFeatures {
     authoring: Rc<WorkflowAuthoringService>,
+    programs: Rc<ProgramValidator>,
+    codec: Rc<JsonCodec>,
     live: Option<Rc<LiveWorkflows>>,
     recovery: TaskTracker,
     routes: RouteMap<Route>,
@@ -156,10 +161,13 @@ impl WorkflowFeatures {
             providers,
             clock,
         } = deps;
+        let evaluator: Arc<dyn WorkflowEvaluator> = Arc::new(LuaWorkflowEvaluator);
         let authoring = Rc::new(WorkflowAuthoringService::new(
-            Arc::new(LuaWorkflowEvaluator),
+            evaluator.clone(),
             AUTHORING_BUDGET,
         ));
+        let programs = Rc::new(ProgramValidator::new(evaluator));
+        let codec = Rc::new(JsonCodec::new());
         let launch: Rc<dyn LaunchContext> = Rc::new(WorkspaceLaunchContext {
             settings: chats.settings.clone(),
             selection: Rc::new(AgentStartSelectionService {
@@ -182,18 +190,23 @@ impl WorkflowFeatures {
         });
         guard_executor_removal(chats, live.clone());
         let runs = match &live {
-            Some(live) => create_workflow_run_routes(Rc::new(WorkflowRunService {
-                journal: live.journal.clone(),
-                driver: live.driver.clone(),
-                authoring: authoring.clone(),
-                launch,
-                clock,
-            })),
-            None => create_workflow_run_routes(Rc::new(UnavailableRuns)),
+            Some(live) => create_workflow_run_routes(
+                Rc::new(WorkflowRunService {
+                    journal: live.journal.clone(),
+                    driver: live.driver.clone(),
+                    programs: programs.clone(),
+                    launch,
+                    clock,
+                }),
+                codec.clone(),
+            ),
+            None => create_workflow_run_routes(Rc::new(UnavailableRuns), codec.clone()),
         };
         let routes = compose_routes([&create_workflow_authoring_routes(authoring.clone()), &runs])?;
         Ok(Self {
             authoring,
+            programs,
+            codec,
             live,
             recovery: TaskTracker::new(),
             routes,
@@ -239,6 +252,8 @@ impl WorkflowFeatures {
             live.observer.close();
             live.journal.close().await;
         }
+        self.codec.close_and_join().await;
+        self.programs.close().await;
         self.authoring.close().await;
     }
 }

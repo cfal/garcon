@@ -7,8 +7,8 @@ use garcon_stores::tickets::setup::{PreparedTickets, TicketRuntime, TicketRuntim
 use super::*;
 use crate::chat_surface::StartedChatSurface;
 use crate::workflows::{OpenedWorkflowJournal, WorkflowDeps, WorkflowFeatures};
-use garcon_execution::session_commands::ChatDeletionGuard;
 use crate::workspace_features::WorkspaceFeatures;
+use garcon_execution::session_commands::ChatDeletionGuard;
 use garcon_pull_request_reviews::setup_worker::PreparedPullRequestReviews;
 
 pub(super) struct StartupContext<'a> {

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use garcon_chats::chat_id_allocator::ChatIdAllocator;
 use garcon_contract::{
@@ -17,7 +17,8 @@ use super::*;
 use crate::workflows::{
     driver::DriverDeps,
     launch::WorkspaceLaunchAdmission,
-    test_support::{FakeLaunchContext, FixedProgramAuthoring, RefusingManagedExecution},
+    program::ProgramValidator,
+    test_support::{FakeLaunchContext, FixedProgramEvaluator, RefusingManagedExecution},
 };
 
 struct Harness {
@@ -58,7 +59,7 @@ impl Harness {
             service: WorkflowRunService {
                 journal,
                 driver,
-                authoring: Rc::new(FixedProgramAuthoring),
+                programs: Rc::new(ProgramValidator::new(Arc::new(FixedProgramEvaluator))),
                 launch: launch.clone(),
                 clock,
             },
@@ -68,6 +69,7 @@ impl Harness {
     }
 
     async fn close(self) {
+        self.service.programs.close().await;
         self.service.driver.drain().await;
         self.service.journal.close().await;
     }

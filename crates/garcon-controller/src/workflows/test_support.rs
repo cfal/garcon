@@ -7,20 +7,20 @@ use garcon_contract::{
     settings::{RemoteExecutionDefaults, default_execution_defaults},
     workflows::{
         WorkflowAction, WorkflowActionKind, WorkflowFieldType, WorkflowProgram, WorkflowSettings,
-        WorkflowSimulateRequest, WorkflowSimulateResponse, WorkflowValidateRequest,
-        WorkflowValidateResponse,
+        WorkflowSimulateRequest, WorkflowSimulateResponse, WorkflowSimulationKind,
+        WorkflowSimulationStatus, WorkflowValidateRequest, WorkflowValidateResponse,
     },
 };
 use garcon_execution::managed_operation::{
     ManagedChatStart, ManagedDispatch, ManagedDispatchError, ManagedPointFork, ManagedStopOutcome,
-    ManagedTurnKey, observer::ManagedTurnAlreadyWatched,
+    ManagedTurnKey, observer::ManagedWatchError,
 };
-use garcon_http::routes::workflows::{WorkflowAuthoring, WorkflowRequest};
-use garcon_interface::resources::ExecutorResult;
+use garcon_workflows::Interrupt;
 use serde_json::{Value, json};
 
 use super::{
     driver::ports::{AdmissionGeneration, ManagedExecution, TurnEvents},
+    evaluator::WorkflowEvaluator,
     launch::LaunchContext,
     preview::LiteralAgent,
 };
@@ -139,29 +139,40 @@ pub(crate) fn agent_program() -> WorkflowProgram {
     }
 }
 
-pub(crate) struct FixedProgramAuthoring;
+pub(crate) struct FixedProgramEvaluator;
 
-#[async_trait(?Send)]
-impl WorkflowAuthoring for FixedProgramAuthoring {
-    async fn validate(
+impl WorkflowEvaluator for FixedProgramEvaluator {
+    fn validate(
         &self,
-        _: &WorkflowRequest,
-        body: WorkflowValidateRequest,
-    ) -> ExecutorResult<WorkflowValidateResponse> {
-        Ok(WorkflowValidateResponse {
-            draft_revision: body.draft_revision,
-            bundle_digest: body.bundle.digest(),
+        request: &WorkflowValidateRequest,
+        _: &Interrupt,
+    ) -> WorkflowValidateResponse {
+        WorkflowValidateResponse {
+            draft_revision: request.draft_revision,
+            bundle_digest: request.bundle.digest(),
             program: Some(agent_program()),
             diagnostics: Vec::new(),
-        })
+        }
     }
 
-    async fn simulate(
+    fn simulate(
         &self,
-        _: &WorkflowRequest,
-        _: WorkflowSimulateRequest,
-    ) -> ExecutorResult<WorkflowSimulateResponse> {
-        Err("simulation is not part of this fake".into())
+        request: &WorkflowSimulateRequest,
+        _: &Interrupt,
+    ) -> WorkflowSimulateResponse {
+        WorkflowSimulateResponse {
+            kind: WorkflowSimulationKind::Simulation,
+            draft_revision: request.draft_revision,
+            bundle_digest: request.bundle.digest(),
+            scenario_digest: String::new(),
+            status: WorkflowSimulationStatus::Invalid,
+            pending: Vec::new(),
+            trace: Vec::new(),
+            diagnostics: Vec::new(),
+            unused_fixtures: Vec::new(),
+            truncated: false,
+            result: None,
+        }
     }
 }
 
@@ -169,11 +180,8 @@ pub(crate) struct RefusingManagedExecution;
 
 #[async_trait(?Send)]
 impl ManagedExecution for RefusingManagedExecution {
-    fn watch(
-        &self,
-        turn: ManagedTurnKey,
-    ) -> Result<Box<dyn TurnEvents>, ManagedTurnAlreadyWatched> {
-        Err(ManagedTurnAlreadyWatched {
+    fn watch(&self, turn: ManagedTurnKey) -> Result<Box<dyn TurnEvents>, ManagedWatchError> {
+        Err(ManagedWatchError::AlreadyWatched {
             chat_id: turn.chat_id.to_string(),
         })
     }

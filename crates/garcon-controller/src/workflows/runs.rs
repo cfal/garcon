@@ -12,12 +12,11 @@ use garcon_contract::{
         WorkflowItemRequest, WorkflowLaunchSource, WorkflowOperationKind, WorkflowPreviewRequest,
         WorkflowPreviewResponse, WorkflowProgram, WorkflowPublishRequest, WorkflowRetryRequest,
         WorkflowRun, WorkflowRunCommand, WorkflowRunDetail, WorkflowRunsResponse, WorkflowSeverity,
-        WorkflowStartRequest, WorkflowTarget, WorkflowValidateRequest, workflow_data_digest,
-        workflow_json_digest,
+        WorkflowStartRequest, WorkflowTarget, workflow_data_digest, workflow_json_digest,
     },
 };
 use garcon_http::routes::workflows::{
-    WorkflowAuthoring, WorkflowPrincipal, WorkflowRequest, WorkflowRuns, WorkflowRunsQuery,
+    WorkflowPrincipal, WorkflowRequest, WorkflowRuns, WorkflowRunsQuery,
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, clock::to_iso_string};
@@ -40,6 +39,7 @@ use super::{
     driver::WorkflowDriver,
     errors::{conflict, consent_required, invalid, not_found, preview_changed, store_error},
     launch::{LaunchContext, LaunchPlan, LaunchRequest, plan_launch, verified_snapshot_plan},
+    program::ProgramValidator,
     projection::{
         decode_cursor, definition_summary_view, definition_view, encode_cursor, run_page_view,
         run_view,
@@ -49,7 +49,7 @@ use super::{
 pub(crate) struct WorkflowRunService {
     pub(crate) journal: Rc<WorkflowJournal>,
     pub(crate) driver: Rc<WorkflowDriver>,
-    pub(crate) authoring: Rc<dyn WorkflowAuthoring>,
+    pub(crate) programs: Rc<ProgramValidator>,
     pub(crate) launch: Rc<dyn LaunchContext>,
     pub(crate) clock: Rc<dyn Clock>,
 }
@@ -115,7 +115,7 @@ fn decode(cursor: Option<String>) -> Result<Option<Cursor>, DomainError> {
 
 impl WorkflowRunService {
     fn now(&self) -> ExecutorResult<String> {
-        Ok(to_iso_string(self.clock.now_ms() as i64)?)
+        Ok(to_iso_string(self.clock.now_ms())?)
     }
 
     async fn program(
@@ -124,14 +124,8 @@ impl WorkflowRunService {
         bundle: &WorkflowBundle,
     ) -> ExecutorResult<Program> {
         let validated = self
-            .authoring
-            .validate(
-                request,
-                WorkflowValidateRequest {
-                    draft_revision: 0,
-                    bundle: bundle.clone(),
-                },
-            )
+            .programs
+            .validate(bundle.clone(), request.signal())
             .await?;
         let valid = first_error(&validated.diagnostics).is_none();
         Ok(Program {
