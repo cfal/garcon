@@ -33,17 +33,17 @@ use crate::{
 };
 
 use super::super::project_path_resolver::UnavailableProject;
-use super::{WORKFLOWS_PATH, browser_route, request_body};
+use super::{CAPTURE_BODY, WORKFLOWS_PATH, browser_route, request_body};
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn create_workflow_capture_routes(executors: Rc<ExecutorManager>) -> RouteMap<Route> {
-    let route = browser_route(move |request, _url, access| {
+    let route = browser_route(move |request, _url, access, _context| {
         let executors = executors.clone();
         let signal = access.signal().child_token();
         async move {
             let _cancel = signal.clone().drop_guard();
-            let body: WorkflowCaptureRequest = request_body(request).await?;
+            let body: WorkflowCaptureRequest = request_body(request, CAPTURE_BODY).await?;
             tokio::time::timeout(CAPTURE_TIMEOUT, capture(&executors, body, signal))
                 .await
                 .map_err(|_| {

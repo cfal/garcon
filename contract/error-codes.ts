@@ -211,6 +211,7 @@ export const ERROR_CODES = [
   'WORKFLOW_CAPTURE_BUFFER_MISMATCH',
   'WORKFLOW_CAPTURE_NOT_UTF8',
   'WORKFLOW_CAPTURE_TOO_LARGE',
+  'WORKFLOW_REQUEST_TOO_LARGE',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

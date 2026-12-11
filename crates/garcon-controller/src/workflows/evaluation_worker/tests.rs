@@ -15,6 +15,7 @@ const LIMIT: Duration = Duration::from_secs(10);
 
 fn budget(deadline_ms: u64, grace_ms: u64, queued: usize) -> EvaluationBudget {
     EvaluationBudget {
+        queue_wait: Duration::from_secs(5),
         deadline: Duration::from_millis(deadline_ms),
         grace: Duration::from_millis(grace_ms),
         queued,
@@ -91,11 +92,61 @@ async fn abandons_an_evaluator_that_ignores_its_deadline_and_recovers() {
         ErrorCode::WORKFLOW_EVALUATION_UNAVAILABLE
     );
     assert!(error.downcast_ref::<DomainError>().unwrap().retryable);
+    let started = Instant::now();
+    let gated = worker.run(false, &signal).await.unwrap_err();
+    assert!(started.elapsed() < Duration::from_millis(500));
+    assert_eq!(
+        code(gated.as_ref()),
+        ErrorCode::WORKFLOW_EVALUATION_UNAVAILABLE
+    );
+    assert!(gated.to_string().contains("recovering"), "{gated}");
     release.send(()).unwrap();
-    let next = tokio::time::timeout(LIMIT, worker.run(false, &signal))
+    let recovered = tokio::time::timeout(LIMIT, async {
+        loop {
+            match worker.run(false, &signal).await {
+                Ok(value) => break value,
+                Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!recovered);
+    worker.close_and_join().await;
+}
+
+#[tokio::test]
+async fn a_queued_caller_waits_at_most_its_queue_bound() {
+    let (release, held) = mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let (entered, running) = mpsc::channel::<()>();
+    let entered = Mutex::new(entered);
+    let worker = EvaluationWorker::new(
+        "workflow-test",
+        "Workflow test",
+        EvaluationBudget {
+            queue_wait: Duration::from_millis(100),
+            ..budget(5_000, 5_000, 2)
+        },
+        move |hold: bool, _| {
+            if hold {
+                entered.lock().unwrap().send(()).unwrap();
+                let _ = held.lock().unwrap().recv_timeout(LIMIT);
+            }
+        },
+    );
+    let signal = CancellationToken::new();
+    let mut first = Box::pin(worker.run(true, &signal));
+    assert!(futures::poll!(&mut first).is_pending());
+    tokio::task::spawn_blocking(move || running.recv_timeout(LIMIT).unwrap())
         .await
         .unwrap();
-    assert!(!next.unwrap());
+    let started = Instant::now();
+    let error = worker.run(false, &signal).await.unwrap_err();
+    assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_EVALUATION_BUSY);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    release.send(()).unwrap();
+    tokio::time::timeout(LIMIT, first).await.unwrap().unwrap();
     worker.close_and_join().await;
 }
 

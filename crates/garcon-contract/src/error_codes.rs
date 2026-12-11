@@ -260,6 +260,7 @@ impl ErrorCode {
         ErrorCode("WORKFLOW_CAPTURE_BUFFER_MISMATCH");
     pub const WORKFLOW_CAPTURE_NOT_UTF8: ErrorCode = ErrorCode("WORKFLOW_CAPTURE_NOT_UTF8");
     pub const WORKFLOW_CAPTURE_TOO_LARGE: ErrorCode = ErrorCode("WORKFLOW_CAPTURE_TOO_LARGE");
+    pub const WORKFLOW_REQUEST_TOO_LARGE: ErrorCode = ErrorCode("WORKFLOW_REQUEST_TOO_LARGE");
 }
 
 impl ErrorCode {
@@ -487,6 +488,7 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::WORKFLOW_CAPTURE_BUFFER_MISMATCH,
     ErrorCode::WORKFLOW_CAPTURE_NOT_UTF8,
     ErrorCode::WORKFLOW_CAPTURE_TOO_LARGE,
+    ErrorCode::WORKFLOW_REQUEST_TOO_LARGE,
 ];
 
 pub fn is_error_code(value: &Value) -> Option<ErrorCode> {
