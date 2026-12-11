@@ -3,6 +3,7 @@ import { CODEX_MODELS, isCodexSolModel } from '../models.ts';
 
 describe('Codex model options', () => {
   it.each([
+    ['gpt-6.3-astra', 'GPT-6.3-Astra'],
     ['gpt-6.2-sol', 'GPT-6.2-Sol'],
     ['gpt-6.2-astra', 'GPT-6.2-Astra'],
   ])('offers %s without changing the default', (value, label) => {
@@ -15,7 +16,7 @@ describe('Codex model options', () => {
     expect(isCodexSolModel(model)).toBe(true);
   });
 
-  it.each(['gpt-6.2-astra', 'endpoint:gpt-6.2-astra', 'not-gpt-6.2-sol', undefined])(
+  it.each(['endpoint:gpt-6.3-astra', 'gpt-6.2-astra', 'endpoint:gpt-6.2-astra', 'not-gpt-6.2-sol', undefined])(
     'does not classify %s as Sol', (model) => {
       expect(isCodexSolModel(model)).toBe(false);
     },

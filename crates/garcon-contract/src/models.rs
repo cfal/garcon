@@ -39,6 +39,7 @@ pub const CLAUDE_MODELS: SharedModelOptions = SharedModelOptions {
 };
 
 pub const GPT_6_ASTRA_MODEL: &str = "gpt-6-astra";
+pub const GPT_6_3_ASTRA_MODEL: &str = "gpt-6.3-astra";
 pub const GPT_6_2_SOL_MODEL: &str = "gpt-6.2-sol";
 pub const GPT_6_2_ASTRA_MODEL: &str = "gpt-6.2-astra";
 pub const GPT_6_1_SOL_MODEL: &str = "gpt-6.1-sol";
@@ -56,6 +57,7 @@ pub fn is_codex_sol_model(model: Option<&str>) -> bool {
 pub const CODEX_MODELS: SharedModelOptions = SharedModelOptions {
     options: &[
         model("gpt-5.5", "GPT-5.5", true),
+        model(GPT_6_3_ASTRA_MODEL, "GPT-6.3-Astra", true),
         model(GPT_6_2_SOL_MODEL, "GPT-6.2-Sol", true),
         model(GPT_6_2_ASTRA_MODEL, "GPT-6.2-Astra", true),
         model(GPT_6_ASTRA_MODEL, "GPT-6-Astra", true),
@@ -173,8 +175,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn offers_codex_6_2_models_without_changing_the_default() {
+    fn offers_codex_models_without_changing_the_default() {
         for (value, label) in [
+            ("gpt-6.3-astra", "GPT-6.3-Astra"),
             ("gpt-6.2-sol", "GPT-6.2-Sol"),
             ("gpt-6.2-astra", "GPT-6.2-Astra"),
         ] {
@@ -201,6 +204,7 @@ mod tests {
             assert!(is_codex_sol_model(Some(value)));
         }
         for value in [
+            Some("endpoint:gpt-6.3-astra"),
             Some("gpt-6.2-astra"),
             Some("endpoint:gpt-6.2-astra"),
             Some("not-gpt-6.2-sol"),

@@ -15,6 +15,7 @@ export const CLAUDE_MODELS = {
 };
 
 export const GPT_6_ASTRA_MODEL = 'gpt-6-astra';
+export const GPT_6_3_ASTRA_MODEL = 'gpt-6.3-astra';
 export const GPT_6_2_SOL_MODEL = 'gpt-6.2-sol';
 export const GPT_6_2_ASTRA_MODEL = 'gpt-6.2-astra';
 export const GPT_6_1_SOL_MODEL = 'gpt-6.1-sol';
@@ -36,6 +37,7 @@ export function isCodexSolModel(model: string | undefined): boolean {
 export const CODEX_MODELS = {
   OPTIONS: [
     { value: 'gpt-5.5', label: 'GPT-5.5', supportsImages: true },
+    { value: GPT_6_3_ASTRA_MODEL, label: 'GPT-6.3-Astra', supportsImages: true },
     { value: GPT_6_2_SOL_MODEL, label: 'GPT-6.2-Sol', supportsImages: true },
     { value: GPT_6_2_ASTRA_MODEL, label: 'GPT-6.2-Astra', supportsImages: true },
     { value: GPT_6_ASTRA_MODEL, label: 'GPT-6-Astra', supportsImages: true },

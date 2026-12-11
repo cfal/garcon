@@ -2198,6 +2198,7 @@ fn model_constants_match_bun() {
             "GPT_6_ASTRA_MODEL": GPT_6_ASTRA_MODEL,
             "GPT_6_2_SOL_MODEL": GPT_6_2_SOL_MODEL,
             "GPT_6_2_ASTRA_MODEL": GPT_6_2_ASTRA_MODEL,
+            "GPT_6_3_ASTRA_MODEL": GPT_6_3_ASTRA_MODEL,
             "GPT_6_1_SOL_MODEL": GPT_6_1_SOL_MODEL,
             "GPT_6_1_TERRA_MODEL": GPT_6_1_TERRA_MODEL,
             "GPT_6_SOL_MODEL": GPT_6_SOL_MODEL,

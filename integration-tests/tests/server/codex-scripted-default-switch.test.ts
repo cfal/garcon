@@ -16,6 +16,7 @@ import {
 import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 const SCRIPTED_MODEL_DEFAULTS = {
+  'gpt-6.3-astra': 'low',
   'gpt-6.2-sol': 'low',
   'gpt-6.2-astra': 'low',
   'gpt-6-astra': 'low',
@@ -60,7 +61,7 @@ describe('Codex scripted default effort model switching', () => {
       });
 
       for (const model of [
-        'gpt-6.2-sol', 'gpt-6.2-astra',
+        'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.3-astra',
         'gpt-5.5', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol',
         'gpt-5.4', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-6-astra',
       ] as const) {
@@ -163,6 +164,7 @@ describe('Codex scripted default effort model switching', () => {
 
     await withIntegrationFixture('codex-scripted-sol-ultra', async (fixture) => {
       for (const [model, ultraEffort] of [
+        ['gpt-6.3-astra', 'xhigh'],
         ['gpt-6.2-sol', 'xhigh'],
         ['gpt-6.2-astra', 'xhigh'],
         ['gpt-6.1-sol', 'xhigh'],
@@ -207,6 +209,8 @@ describe('Codex scripted default effort model switching', () => {
   }, 120_000);
 
   test.each([
+    ['gpt-6.3-astra', 'catalog', undefined],
+    ['gpt-6.3-astra', 'configured medium', 'medium'],
     ['gpt-6.1-terra', 'catalog', undefined],
     ['gpt-6.1-terra', 'configured medium', 'medium'],
     ['gpt-6.2-sol', 'catalog', undefined],

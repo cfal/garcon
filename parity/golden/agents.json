@@ -139,6 +139,11 @@
                     "value": "gpt-5.5"
                   },
                   {
+                    "label": "GPT-6.3-Astra",
+                    "supportsImages": true,
+                    "value": "gpt-6.3-astra"
+                  },
+                  {
                     "label": "GPT-6.2-Sol",
                     "supportsImages": true,
                     "value": "gpt-6.2-sol"
@@ -1003,6 +1008,11 @@
                     "label": "GPT-5.5",
                     "supportsImages": true,
                     "value": "gpt-5.5"
+                  },
+                  {
+                    "label": "GPT-6.3-Astra",
+                    "supportsImages": true,
+                    "value": "gpt-6.3-astra"
                   },
                   {
                     "label": "GPT-6.2-Sol",
@@ -3410,6 +3420,11 @@
                     "value": "gpt-5.5"
                   },
                   {
+                    "label": "GPT-6.3-Astra",
+                    "supportsImages": true,
+                    "value": "gpt-6.3-astra"
+                  },
+                  {
                     "label": "GPT-6.2-Sol",
                     "supportsImages": true,
                     "value": "gpt-6.2-sol"
@@ -4314,6 +4329,11 @@
                     "label": "GPT-5.5",
                     "supportsImages": true,
                     "value": "gpt-5.5"
+                  },
+                  {
+                    "label": "GPT-6.3-Astra",
+                    "supportsImages": true,
+                    "value": "gpt-6.3-astra"
                   },
                   {
                     "label": "GPT-6.2-Sol",
@@ -5355,6 +5375,11 @@
                     "label": "GPT-5.5",
                     "supportsImages": true,
                     "value": "gpt-5.5"
+                  },
+                  {
+                    "label": "GPT-6.3-Astra",
+                    "supportsImages": true,
+                    "value": "gpt-6.3-astra"
                   },
                   {
                     "label": "GPT-6.2-Sol",

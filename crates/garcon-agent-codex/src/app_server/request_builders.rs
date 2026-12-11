@@ -10,7 +10,7 @@ use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     models::{
         GPT_6_1_SOL_MODEL, GPT_6_1_TERRA_MODEL, GPT_6_2_ASTRA_MODEL, GPT_6_2_SOL_MODEL,
-        GPT_6_ASTRA_MODEL, GPT_6_LUNA_MODEL, GPT_6_SOL_MODEL,
+        GPT_6_3_ASTRA_MODEL, GPT_6_ASTRA_MODEL, GPT_6_LUNA_MODEL, GPT_6_SOL_MODEL,
     },
 };
 use garcon_interface::resources::ExecutorResult;
@@ -353,6 +353,7 @@ pub fn map_thinking_mode_to_codex_effort(
 fn codex_model_supports_max_effort(model: Option<&str>) -> bool {
     model.is_some_and(|model| {
         [
+            GPT_6_3_ASTRA_MODEL,
             GPT_6_2_SOL_MODEL,
             GPT_6_2_ASTRA_MODEL,
             GPT_6_ASTRA_MODEL,
