@@ -662,6 +662,8 @@ mod tests {
             (r#"{"name":"a","inner":{"value":"1"}}"#, "inner.value: "),
             (r#"{"name":"a","items":[{"value":1},{}]}"#, "items[1]: "),
             (r#"{"name":"a","shape":"round"}"#, "shape"),
+            (r#"{"name":"a","shape":{"dot":null}}"#, "shape"),
+            (r#"{"name":"a","shape":{"dot":{}}}"#, "shape"),
         ] {
             let error = probe(body).unwrap_err();
             let prefix = format!("Invalid request body: {field}");

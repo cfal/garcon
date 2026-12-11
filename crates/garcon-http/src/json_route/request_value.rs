@@ -524,8 +524,8 @@ impl<'de> VariantAccess<'de> for VariantContent<'de, '_> {
 
     fn unit_variant(self) -> Result<(), Error> {
         match self.content {
-            None | Some(Value::Null) => Ok(()),
-            Some(other) => Err(Error::invalid_type(unexpected(other), &"unit variant")),
+            None => Ok(()),
+            Some(_) => Err(Error::invalid_type(Unexpected::Map, &"a variant name")),
         }
     }
 
