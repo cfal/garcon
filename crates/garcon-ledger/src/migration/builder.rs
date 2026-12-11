@@ -70,7 +70,6 @@ pub struct BuiltLedger {
     pub receipt: MigrationReceipt,
     pub facts: LookupFacts,
     pub target_bytes: u64,
-    pub temporary_sha256: String,
 }
 
 pub trait MigrationBuilder: Send + Sync {
@@ -267,7 +266,6 @@ fn copy_rows(
         receipt,
         facts,
         target_bytes: 0,
-        temporary_sha256: String::new(),
     })
 }
 
@@ -289,7 +287,6 @@ fn write_without_view(
         receipt,
         facts: LookupFacts::default(),
         target_bytes: 0,
-        temporary_sha256: String::new(),
     })
 }
 

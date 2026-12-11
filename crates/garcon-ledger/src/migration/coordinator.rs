@@ -25,7 +25,7 @@ use crate::{
 
 use super::{
     CustodyPhase, LOGGER, LedgerMigrationOptions, LedgerMigrationPorts,
-    builder::{BuildRequest, BuiltLedger},
+    builder::BuildRequest,
     control::BuildControl,
     cutover::{CutoverInput, CutoverOutcome, cut_over},
     failure::{FailureKind, MigrationFailure},
@@ -34,7 +34,7 @@ use super::{
     progress::{MigratedChat, MigrationProgress, large_on_demand},
     recovery::{RecoveryOutcome, recover_under_custody},
     scan::{ScannedChat, ScannedKind, scan_ledger_root},
-    worker::{Job, MigrationWorker, WorkerSteps},
+    worker::{Job, MigrationWorker, VerifiedLedger, WorkerSteps},
 };
 
 const CHECKOUT_WAIT: Duration = Duration::from_secs(10);
@@ -945,7 +945,7 @@ impl LedgerMigration {
         key: &LedgerKey,
         control: &Arc<BuildControl>,
         request: &BuildRequest,
-        built: &BuiltLedger,
+        built: &VerifiedLedger,
     ) -> Result<Option<CutoverOutcome>, MigrationFailure> {
         let exists = self.ports.chat_exists.clone();
         let gate = self.options.before_custody.clone();
@@ -954,7 +954,7 @@ impl LedgerMigration {
         let temporary = request.temporary.clone();
         let digest = built.temporary_sha256.clone();
         let source = request.source.clone();
-        let receipt = built.receipt.record();
+        let receipt = built.receipt.clone();
         let sync_directory = self.options.sync_directory.clone();
         let task_control = control.clone();
         let outcome = self
@@ -1092,7 +1092,7 @@ impl LedgerMigration {
         &self,
         request: BuildRequest,
         control: Arc<BuildControl>,
-    ) -> Result<BuiltLedger, MigrationFailure> {
+    ) -> Result<VerifiedLedger, MigrationFailure> {
         let (reply, built) = oneshot::channel();
         {
             let mut state = self.state.borrow_mut();

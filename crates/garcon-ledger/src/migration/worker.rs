@@ -11,7 +11,7 @@ use garcon_base::{
 use tokio::sync::oneshot;
 
 use super::{
-    builder::{BuildRequest, BuiltLedger, MigrationBuilder},
+    builder::{BuildRequest, MigrationBuilder, ReceiptRecord},
     control::BuildControl,
     failure::{FailureKind, MigrationFailure, TEMPORARY_NOT_CREATED},
     files::{
@@ -35,8 +35,14 @@ pub(crate) enum Job {
     Build {
         request: BuildRequest,
         control: Arc<BuildControl>,
-        reply: oneshot::Sender<Result<BuiltLedger, MigrationFailure>>,
+        reply: oneshot::Sender<Result<VerifiedLedger, MigrationFailure>>,
     },
+}
+
+pub(super) struct VerifiedLedger {
+    pub receipt: ReceiptRecord,
+    pub target_bytes: u64,
+    pub temporary_sha256: String,
 }
 
 pub(crate) struct MigrationWorker {
@@ -105,7 +111,7 @@ fn build(
     steps: &WorkerSteps,
     request: &BuildRequest,
     control: &BuildControl,
-) -> Result<BuiltLedger, MigrationFailure> {
+) -> Result<VerifiedLedger, MigrationFailure> {
     control.check()?;
     let required = request.source.legacy.size + FREE_SPACE_HEADROOM_BYTES;
     let available = (steps.free_space)(&request.files.directory)
@@ -120,7 +126,7 @@ fn build(
             .map_err(|error| MigrationFailure::from_io(&error))
     };
     let changed = || MigrationFailure::source_changed("Legacy ledger changed during migration");
-    let mut built = match steps.builder.build(request, control) {
+    let built = match steps.builder.build(request, control) {
         Ok(built) => built,
         Err(failure) if failure.kind == FailureKind::SourceCorrupt && !stable()? => {
             return Err(changed());
@@ -140,8 +146,12 @@ fn build(
         return Err(changed());
     }
     release_verification_sidecars(&request.temporary)?;
-    built.temporary_sha256 = sha256_file_paced(&request.temporary, control)?;
-    Ok(built)
+    let temporary_sha256 = sha256_file_paced(&request.temporary, control)?;
+    Ok(VerifiedLedger {
+        receipt: built.receipt.record(),
+        target_bytes: built.target_bytes,
+        temporary_sha256,
+    })
 }
 
 fn release_verification_sidecars(temporary: &Path) -> Result<(), MigrationFailure> {
