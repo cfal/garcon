@@ -42,6 +42,93 @@ fn text_of_units(units: usize, astral: &[bool]) -> String {
     text
 }
 
+fn check_instance_id(units: usize, astral: &[bool]) -> Result<(), TestCaseError> {
+    let id = text_of_units(units, astral);
+    let expected = if (1..=128).contains(&units) {
+        Ok(())
+    } else {
+        validation_failed()
+    };
+    let request = envelope(&id, &[], "GET /api/v1/chats", Value::Null);
+    prop_assert_eq!(request_outcome(&request), expected, "{} units", units);
+    Ok(())
+}
+
+fn check_query_pairs(pairs: usize) -> Result<(), TestCaseError> {
+    let query = vec![["name".to_owned(), "value".to_owned()]; pairs];
+    let expected = if pairs <= 128 {
+        Ok(())
+    } else {
+        validation_failed()
+    };
+    let request = envelope("instance", &query, "GET /api/v1/chats", Value::Null);
+    prop_assert_eq!(request_outcome(&request), expected, "{} pairs", pairs);
+    Ok(())
+}
+
+fn check_query_string(
+    name_units: usize,
+    value_units: usize,
+    astral: &[bool],
+) -> Result<(), TestCaseError> {
+    let query = [[
+        text_of_units(name_units, astral),
+        text_of_units(value_units, astral),
+    ]];
+    let within = name_units <= 8192 && value_units <= 8192;
+    let expected = if within { Ok(()) } else { validation_failed() };
+    let request = envelope("instance", &query, "GET /api/v1/chats", Value::Null);
+    prop_assert_eq!(
+        request_outcome(&request),
+        expected,
+        "{} and {} units",
+        name_units,
+        value_units
+    );
+    Ok(())
+}
+
+fn check_reply(
+    status: f64,
+    body: Value,
+    retry_after: Option<String>,
+    extra: Vec<(String, Value)>,
+    reply_order: &[usize],
+) -> Result<(), TestCaseError> {
+    let mut reply = Map::new();
+    for (key, value) in extra {
+        if !matches!(key.as_str(), "status" | "body" | "retryAfter") {
+            reply.insert(key, value);
+        }
+    }
+    reply.insert("status".into(), json!(status));
+    reply.insert("body".into(), body);
+    if let Some(retry_after) = &retry_after {
+        reply.insert("retryAfter".into(), json!(retry_after));
+    }
+    let reply = parse(&stringify(&reordered(reply, reply_order))).unwrap();
+    let status_ok = status.fract() == 0.0
+        && ((200.0..=299.0).contains(&status) || (400.0..=599.0).contains(&status));
+    let retry_ok = retry_after.as_deref().is_none_or(|hint| {
+        (1..=5).contains(&hint.len()) && hint.bytes().all(|byte| byte.is_ascii_digit())
+    });
+    match parse_cli_http_response(&reply) {
+        Ok(admitted) => {
+            prop_assert!(status_ok && retry_ok, "{}", stringify(&reply));
+            prop_assert_eq!(f64::from(admitted.status), status);
+            prop_assert_eq!(serde_json::to_string(&admitted).unwrap(), stringify(&reply));
+        }
+        Err(error) => {
+            prop_assert!(!(status_ok && retry_ok), "{}", stringify(&reply));
+            prop_assert_eq!(
+                (error.code, error.status),
+                (ErrorCode::CLI_OUTCOME_UNKNOWN, 503)
+            );
+        }
+    }
+    Ok(())
+}
+
 fn short_text() -> impl Strategy<Value = String> {
     prop_oneof![
         "[a-z0-9]{0,6}",
@@ -97,18 +184,12 @@ proptest! {
         units in prop_oneof![0..=4_usize, 124..=132_usize],
         astral in prop::collection::vec(any::<bool>(), 1..8),
     ) {
-        let id = text_of_units(units, &astral);
-        let expected = if (1..=128).contains(&units) { Ok(()) } else { validation_failed() };
-        let request = envelope(&id, &[], "GET /api/v1/chats", Value::Null);
-        prop_assert_eq!(request_outcome(&request), expected);
+        check_instance_id(units, &astral)?;
     }
 
     #[test]
     fn the_query_is_admitted_up_to_128_pairs(pairs in prop_oneof![0..=4_usize, 126..=130_usize]) {
-        let query = vec![["name".to_owned(), "value".to_owned()]; pairs];
-        let expected = if pairs <= 128 { Ok(()) } else { validation_failed() };
-        let request = envelope("instance", &query, "GET /api/v1/chats", Value::Null);
-        prop_assert_eq!(request_outcome(&request), expected);
+        check_query_pairs(pairs)?;
     }
 
     #[test]
@@ -117,12 +198,38 @@ proptest! {
         value_units in prop_oneof![0..=2_usize, 8189..=8195_usize],
         astral in prop::collection::vec(any::<bool>(), 1..8),
     ) {
-        let query = [[text_of_units(name_units, &astral), text_of_units(value_units, &astral)]];
-        let within = name_units <= 8192 && value_units <= 8192;
-        let expected = if within { Ok(()) } else { validation_failed() };
-        let request = envelope("instance", &query, "GET /api/v1/chats", Value::Null);
-        prop_assert_eq!(request_outcome(&request), expected);
+        check_query_string(name_units, value_units, &astral)?;
     }
+}
+
+#[test]
+fn the_instance_id_bound_holds_at_its_edges() -> Result<(), TestCaseError> {
+    for units in [0, 1, 127, 128, 129] {
+        for astral in [false, true] {
+            check_instance_id(units, &[astral])?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_query_pair_bound_holds_at_its_edges() -> Result<(), TestCaseError> {
+    [0, 1, 127, 128, 129]
+        .into_iter()
+        .try_for_each(check_query_pairs)
+}
+
+#[test]
+fn the_query_string_bound_holds_at_the_edges_of_each_side_and_both() -> Result<(), TestCaseError> {
+    let edges = [0, 1, 8191, 8192, 8193];
+    for name_units in edges {
+        for value_units in edges {
+            for astral in [false, true] {
+                check_query_string(name_units, value_units, &[astral])?;
+            }
+        }
+    }
+    Ok(())
 }
 
 proptest! {
@@ -214,35 +321,33 @@ proptest! {
         extra in prop::collection::vec((key(), json_value()), 0..3),
         reply_order in prop::collection::vec(any::<usize>(), 6),
     ) {
-        let mut reply = Map::new();
-        for (key, value) in extra {
-            if !matches!(key.as_str(), "status" | "body" | "retryAfter") {
-                reply.insert(key, value);
-            }
-        }
-        reply.insert("status".into(), json!(status));
-        reply.insert("body".into(), body);
-        if let Some(retry_after) = &retry_after {
-            reply.insert("retryAfter".into(), json!(retry_after));
-        }
-        let reply = parse(&stringify(&reordered(reply, &reply_order))).unwrap();
-        let status_ok = status.fract() == 0.0
-            && ((200.0..=299.0).contains(&status) || (400.0..=599.0).contains(&status));
-        let retry_ok = retry_after.as_deref().is_none_or(|hint| {
-            (1..=5).contains(&hint.len()) && hint.bytes().all(|byte| byte.is_ascii_digit())
-        });
-        match parse_cli_http_response(&reply) {
-            Ok(admitted) => {
-                prop_assert!(status_ok && retry_ok, "{}", stringify(&reply));
-                prop_assert_eq!(f64::from(admitted.status), status);
-                prop_assert_eq!(serde_json::to_string(&admitted).unwrap(), stringify(&reply));
-            }
-            Err(error) => {
-                prop_assert!(!(status_ok && retry_ok), "{}", stringify(&reply));
-                prop_assert_eq!((error.code, error.status), (ErrorCode::CLI_OUTCOME_UNKNOWN, 503));
-            }
+        check_reply(status, body, retry_after, extra, &reply_order)?;
+    }
+}
+
+#[test]
+fn the_reply_status_and_retry_hint_bounds_hold_at_their_edges() -> Result<(), TestCaseError> {
+    for status in [
+        199.0, 200.0, 200.5, 299.0, 300.0, 399.0, 400.0, 599.0, 600.0,
+    ] {
+        for retry_after in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("99999"),
+            Some("100000"),
+            Some("1 2"),
+        ] {
+            check_reply(
+                status,
+                Value::Null,
+                retry_after.map(str::to_owned),
+                Vec::new(),
+                &[],
+            )?;
         }
     }
+    Ok(())
 }
 
 #[test]
