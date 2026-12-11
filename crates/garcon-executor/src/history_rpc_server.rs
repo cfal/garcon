@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use futures::StreamExt;
-use garcon_base::event_loop::{microtask_hop, spawn_started};
+use garcon_base::event_loop::spawn_started;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
 use garcon_interface::execution_v5::AgentExecutionV5;
 use garcon_interface::integration::AgentIntegration;
@@ -151,9 +151,8 @@ impl HistoryRpcServer {
                 signal: Some(signal.clone()),
                 ..Default::default()
             }))
-            .await;
-        microtask_hop().await;
-        let running = running.map_err(SessionError::from)?;
+            .await
+            .map_err(SessionError::from)?;
         self.assert_open(signal)?;
         if running.iter().any(|session| {
             Some(&session.agent_session_id) == request.chat.agent_session_id.as_ref()

@@ -224,34 +224,6 @@ async fn rejects_the_retired_legacy_history_source_without_loading() {
 }
 
 #[tokio::test]
-async fn native_open_defers_registration_past_a_settled_running_sessions_check() {
-    LocalSet::new()
-        .run_until(async {
-            let loaded = Rc::new(Cell::new(false));
-            let fixture = Fixture::new({
-                let loaded = loaded.clone();
-                move |_| {
-                    loaded.set(true);
-                    stream::empty().boxed_local()
-                }
-            });
-            let mut opening = pin!(fixture.open());
-            assert!(futures::poll!(opening.as_mut()).is_pending());
-            assert!(!loaded.get());
-            let reader = opening.await.unwrap().unwrap();
-            assert!(loaded.get());
-            assert!(
-                fixture
-                    .call(RpcMethod::HistoryClose, reader.into_value())
-                    .await
-                    .unwrap()
-                    .is_none()
-            );
-        })
-        .await;
-}
-
-#[tokio::test]
 async fn history_reads_scope_after_admission_and_reuses_the_open_table() {
     LocalSet::new()
         .run_until(timeout(Duration::from_secs(5), async {
