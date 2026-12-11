@@ -7,7 +7,10 @@ import WorkflowEditorToolbarTestHost from './WorkflowEditorToolbarTestHost.svelt
 
 afterEach(cleanup);
 
-function session(write: () => boolean = () => true) {
+function session(
+	write: () => boolean = () => true,
+	manifest: ConstructorParameters<typeof WorkflowDraftSession>[1]['manifest'] = undefined,
+) {
 	const never = () => new Promise<never>(() => undefined);
 	return new WorkflowDraftSession(
 		{
@@ -24,7 +27,16 @@ function session(write: () => boolean = () => true) {
 			pane: 'source',
 			sourceRatio: 0.5,
 			published: null,
-			manifest: null,
+			manifest: manifest
+				? {
+						executorId: 'local',
+						projectPath: '/synthetic',
+						rootPath: null,
+						entry: 'workflow.lua',
+						helpers: [],
+						captured: null,
+					}
+				: null,
 		},
 		{
 			validate: async (request) => validateResponse({ draftRevision: request.draftRevision }),
@@ -39,6 +51,7 @@ function session(write: () => boolean = () => true) {
 			loadEditorRuntime: never,
 			validationDelayMs: 0,
 			persistDelayMs: 0,
+			manifest,
 		},
 	);
 }
@@ -63,6 +76,27 @@ describe('WorkflowEditorToolbar', () => {
 		render(WorkflowEditorToolbarTestHost, { session: draft, visible: true });
 		draft.persistNow();
 		expect((await screen.findByRole('alert')).textContent).toContain('could not be saved');
+		draft.dispose();
+	});
+});
+
+describe('WorkflowEditorToolbar capture status', () => {
+	it('reports a missing or failed capture instead of a permanent check', async () => {
+		const capture = Promise.withResolvers<never>();
+		const draft = session(() => true, {
+			capture: () => capture.promise,
+			resolveRoot: async () => '/synthetic',
+			documents: () => [],
+		});
+		render(WorkflowEditorToolbarTestHost, { session: draft, visible: true });
+		const status = document.querySelector('[data-workflow-validation-status]');
+		expect(status?.textContent?.trim()).toBe('Not captured');
+		const attempt = draft.manifest!.capture();
+		await waitFor(() => expect(status?.textContent?.trim()).toBe('Capturing…'));
+		capture.reject(new Error('Synthetic executor offline'));
+		await attempt;
+		await waitFor(() => expect(status?.textContent?.trim()).toBe('Capture failed'));
+		expect(screen.getByRole('button', { name: 'Check' })).toHaveProperty('disabled', true);
 		draft.dispose();
 	});
 });

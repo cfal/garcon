@@ -119,6 +119,21 @@ export class WorkflowWorkspace {
 	}
 
 	createDraftFromDefinition(definition: WorkflowDefinition, bundle: WorkflowBundle): WorkflowDraftSession {
+		return this.#createBundleDraft(bundle, definition.name, {
+			definitionId: definition.definitionId,
+			revision: definition.revision,
+		});
+	}
+
+	importDraft(bundle: WorkflowBundle): WorkflowDraftSession {
+		return this.#createBundleDraft(bundle, '', null);
+	}
+
+	#createBundleDraft(
+		bundle: WorkflowBundle,
+		title: string,
+		published: PersistedWorkflowDraft['published'],
+	): WorkflowDraftSession {
 		const content = bundle.files[bundle.entry] ?? '';
 		const helpers = { ...bundle.files };
 		delete helpers[bundle.entry];
@@ -126,7 +141,7 @@ export class WorkflowWorkspace {
 			version: 1,
 			draftId: createRandomId(),
 			ownerKey: this.#owner,
-			title: definition.name,
+			title,
 			entry: bundle.entry,
 			helpers,
 			content,
@@ -135,7 +150,7 @@ export class WorkflowWorkspace {
 			trace: { view: 'graph', selectedId: null, camera: null },
 			pane: 'source',
 			sourceRatio: 0.5,
-			published: { definitionId: definition.definitionId, revision: definition.revision },
+			published,
 			manifest: null,
 		});
 		session.persistNow();
@@ -246,6 +261,18 @@ export class WorkflowWorkspace {
 		this.deps.runViewStorage.removeAll();
 	}
 
+	suspendRequests(): void {
+		this.#runListController?.abort();
+		for (const session of Object.values(this.drafts)) {
+			session.validation.suspend();
+			session.simulation.cancel();
+		}
+	}
+
+	resumeRequests(): void {
+		for (const session of Object.values(this.drafts)) session.validation.resume();
+	}
+
 	persistAll(): void {
 		for (const session of Object.values(this.drafts)) session.persistNow();
 	}
@@ -273,10 +300,25 @@ export class WorkflowWorkspace {
 	}
 
 	#newRunSession(runId: string): WorkflowRunSession {
-		return new WorkflowRunSession(runId, this.deps.runApi, this.deps.runViewStorage, {
-			loadEditorRuntime: this.deps.loadEditorRuntime,
-			editorSettings: () => this.#editorSettings(),
-		});
+		return new WorkflowRunSession(
+			runId,
+			this.deps.runApi,
+			this.deps.runViewStorage,
+			{
+				loadEditorRuntime: this.deps.loadEditorRuntime,
+				editorSettings: () => this.#editorSettings(),
+			},
+			(run) => this.#applyCommittedRun(run),
+		);
+	}
+
+	#applyCommittedRun(run: WorkflowRun): void {
+		if (this.#runListController) void this.refreshRunList();
+		const index = this.runList.findIndex((entry) => entry.runId === run.runId);
+		if (index < 0 || this.runList[index].journalVersion > run.journalVersion) return;
+		this.runList = run.archived
+			? this.runList.filter((entry) => entry.runId !== run.runId)
+			: this.runList.with(index, run);
 	}
 
 	#editorSettings(): EditorPresentationSettings {

@@ -5,16 +5,16 @@ use garcon_contract::{
     workflows::{
         WorkflowAction, WorkflowActionKind, WorkflowBudgetUsage, WorkflowDefinition,
         WorkflowObservationKind, WorkflowOperationKind, WorkflowOperationStatus,
-        WorkflowPendingFixture, WorkflowRun, WorkflowRunDetail, WorkflowRunStatus,
-        WorkflowTraceAttempt, WorkflowTraceOperation,
+        WorkflowPendingFixture, WorkflowRun, WorkflowRunAdditions, WorkflowRunDetail,
+        WorkflowRunStatus, WorkflowTraceAttempt, WorkflowTraceOperation,
     },
 };
 use garcon_stores::workflows::{
     identity::checkpoint_source,
     records::{
         AttemptRecord, AttemptStatus, BudgetUsage, Cursor, DefinitionSummary, JournalEvent,
-        JournalEventKind, LinkedOperation, OperationRecord, PublishedRevision, RunDetail,
-        RunPageRecord, RunStatus, RunSummary, RunTerminal,
+        JournalEventKind, LinkedOperation, OperationRecord, PendingDecision, PublishedRevision,
+        RunDetail, RunPageRecord, RunStatus, RunSummary, RunTerminal,
     },
 };
 use serde_json::{Map, Value, json};
@@ -24,7 +24,8 @@ const MAX_CURSOR_DIGITS: usize = 16;
 pub(crate) struct RunPage<'a> {
     pub detail: &'a RunDetail,
     pub operations: &'a [LinkedOperation],
-    pub pending_decisions: &'a [OperationRecord],
+    pub pending_decisions: &'a [PendingDecision],
+    pub pending_truncated: bool,
     pub next_cursor: Option<Cursor>,
 }
 
@@ -95,6 +96,7 @@ pub(crate) fn run_page_view(record: &RunPageRecord) -> WorkflowRunDetail {
         detail: &record.detail,
         operations: &record.operations,
         pending_decisions: &record.pending_decisions,
+        pending_truncated: record.pending_truncated,
         next_cursor: record.next_cursor,
     })
 }
@@ -103,8 +105,8 @@ pub(crate) fn run_detail_view(page: RunPage<'_>) -> WorkflowRunDetail {
     let detail = page.detail;
     let summary = &detail.summary;
     let trace = page.operations.iter().map(trace_operation).collect();
-    let accepting_decisions = summary.status == RunStatus::Active && summary.archived_at.is_none();
-    let pending = if accepting_decisions {
+    let admitting = summary.status == RunStatus::Active && summary.archived_at.is_none();
+    let pending = if admitting {
         pending_decisions(page.pending_decisions, &detail.snapshot.program.actions)
     } else {
         Vec::new()
@@ -121,11 +123,37 @@ pub(crate) fn run_detail_view(page: RunPage<'_>) -> WorkflowRunDetail {
         inputs: detail.snapshot.inputs.clone(),
         trace,
         pending,
+        pending_truncated: admitting && page.pending_truncated,
+        additions: admitting
+            .then(|| run_additions(&detail.snapshot.program.actions, page.operations)),
         next_cursor: page.next_cursor.map(encode_cursor),
         result: match &detail.terminal {
             Some(RunTerminal::Completed { result }) => Some(result.clone()),
             _ => None,
         },
+    }
+}
+
+fn run_additions(
+    actions: &[WorkflowAction],
+    operations: &[LinkedOperation],
+) -> WorkflowRunAdditions {
+    WorkflowRunAdditions {
+        action_ids: actions
+            .iter()
+            .filter(|action| {
+                matches!(
+                    action.kind,
+                    WorkflowActionKind::Agent | WorkflowActionKind::Shell
+                )
+            })
+            .map(|action| action.id.clone())
+            .collect(),
+        open_signals: operations
+            .iter()
+            .filter(|linked| !linked.open_signals.is_empty())
+            .map(|linked| (linked.record.id.clone(), linked.open_signals.clone()))
+            .collect(),
     }
 }
 
@@ -235,25 +263,21 @@ fn attempt_status(status: AttemptStatus) -> WorkflowOperationStatus {
 }
 
 fn pending_decisions(
-    operations: &[OperationRecord],
+    pending: &[PendingDecision],
     actions: &[WorkflowAction],
 ) -> Vec<WorkflowPendingFixture> {
-    operations
+    pending
         .iter()
-        .filter(|operation| {
-            operation.kind == WorkflowOperationKind::UserDecision
-                && operation.status == WorkflowOperationStatus::Pending
-        })
-        .filter_map(|operation| {
+        .filter_map(|decision| {
             let action = actions.iter().find(|action| {
-                action.id == operation.action_id && action.kind == WorkflowActionKind::UserDecision
+                action.id == decision.action_id && action.kind == WorkflowActionKind::UserDecision
             })?;
             Some(WorkflowPendingFixture {
-                operation_id: operation.id.clone(),
-                branch_path: operation.branch_path.clone(),
-                action_id: operation.action_id.clone(),
-                occurrence: operation.occurrence,
-                kind: operation.kind,
+                operation_id: decision.operation_id.clone(),
+                branch_path: decision.branch_path.clone(),
+                action_id: decision.action_id.clone(),
+                occurrence: decision.occurrence,
+                kind: WorkflowOperationKind::UserDecision,
                 choices: action.choices.clone(),
                 accepts: vec![WorkflowObservationKind::Decision],
             })

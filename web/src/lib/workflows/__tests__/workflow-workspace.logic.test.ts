@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { WorkflowRun, WorkflowRunDetail } from '$shared/workflow-types';
 import {
 	parsePersistedWorkflowDraft,
 	type WorkflowDraftStorage,
@@ -35,6 +36,8 @@ function harness() {
 			getRun: never,
 			getBundle: never,
 			decide: never,
+			addItem: never,
+			addOperation: never,
 			stop: never,
 			retry: never,
 			abandon: never,
@@ -86,5 +89,115 @@ describe('workflow workspace ownership', () => {
 		expect(workspace.run('run-synthetic')).toBeNull();
 		expect(drafts.size).toBe(0);
 		expect(views.size).toBe(0);
+	});
+});
+
+function listedRun(runId: string, overrides: Partial<WorkflowRun> = {}): WorkflowRun {
+	return {
+		runId,
+		name: `Synthetic ${runId}`,
+		status: 'running',
+		archived: false,
+		bundleDigest: 'sha256:synthetic-review',
+		journalVersion: 3,
+		isDraftTest: false,
+		createdAt: '2026-12-11T00:00:00Z',
+		updatedAt: '2026-12-11T00:00:00Z',
+		...overrides,
+	};
+}
+
+describe('workflow workspace run list', () => {
+	it('applies committed run lifecycle mutations to the listed runs without polling', async () => {
+		const { workspace, deps } = harness();
+		const listRuns = vi.fn(async () => [listedRun('run-a'), listedRun('run-b')]);
+		deps.listRuns = listRuns;
+		deps.runApi.getRun = async (runId): Promise<WorkflowRunDetail> => ({
+			run: listedRun(runId),
+			inputs: {},
+			budget: { launchesUsed: 0, maxLaunches: 3 },
+			trace: [],
+			pending: [],
+		});
+		deps.runApi.stop = async (request) => ({ run: listedRun(request.runId, { status: 'stopped', journalVersion: 4 }) });
+		deps.runApi.archive = async (request) => ({
+			run: listedRun(request.runId, { status: 'stopped', archived: true, journalVersion: 4 }),
+		});
+		workspace.setOwner('owner-a');
+		await workspace.refreshRunList();
+		const session = workspace.openRun('run-a');
+		await session.refresh();
+		expect(await session.stop()).toBe(true);
+		expect(workspace.runList.map((run) => [run.runId, run.status])).toEqual([
+			['run-a', 'stopped'],
+			['run-b', 'running'],
+		]);
+		expect(await session.archive()).toBe(true);
+		expect(workspace.runList.map((run) => run.runId)).toEqual(['run-b']);
+		expect(listRuns).toHaveBeenCalledTimes(1);
+		workspace.destroy();
+	});
+});
+
+describe('workflow source import', () => {
+	it('creates a new local draft with only the imported source', () => {
+		const { workspace, drafts } = harness();
+		workspace.setOwner('owner-a');
+		const existing = workspace.createDraft();
+		const bundle = {
+			entry: 'flows/main.lua',
+			files: {
+				'flows/main.lua': 'return workflow { name = "Imported synthetic" }\n',
+				'flows/lib/helper.lua': '﻿-- helper\r\nreturn {}\r\n',
+			},
+		};
+		const imported = workspace.importDraft(bundle);
+		expect(imported.id).not.toBe(existing.id);
+		expect(imported.bundle).toEqual(bundle);
+		expect(imported.dirty).toBe(false);
+		expect(imported.manifest).toBeNull();
+		expect(imported.scenario.presetId).toBeNull();
+		expect(imported.scenario.fixtures).toEqual([]);
+		const stored = JSON.parse(drafts.get(imported.id)!);
+		expect(stored).toMatchObject({
+			ownerKey: 'owner-a',
+			title: '',
+			published: null,
+			manifest: null,
+			scenario: { presetId: null, inputs: {}, fixtures: [] },
+		});
+		expect(existing.bundle.entry).not.toBe(bundle.entry);
+		workspace.destroy();
+	});
+
+	it('keeps untouched CRLF entry bytes through reload and publication, and follows edits', () => {
+		const first = harness();
+		first.workspace.setOwner('owner-a');
+		const bundle = {
+			entry: 'main.lua',
+			files: {
+				'main.lua': '-- synthetic entry\r\nreturn workflow { name = "Imported CRLF" }\r\n',
+				'lib/helper.lua': 'return {}\r\n',
+			},
+		};
+		const imported = first.workspace.importDraft(bundle);
+		expect(imported.bundle).toEqual(bundle);
+		first.workspace.persistAll();
+		first.workspace.destroy();
+
+		const reload = new WorkflowWorkspace(first.deps);
+		reload.setOwner('owner-a');
+		reload.restoreSurfaces([workflowEditorSurface(imported.id)]);
+		const restored = reload.draft(imported.id)!;
+		expect(restored.bundle).toEqual(bundle);
+
+		const edited = '-- synthetic entry\r\nreturn workflow { name = "Edited CRLF" }\r\n';
+		restored.source.replaceContent(edited);
+		expect(restored.bundle.files['main.lua']).toBe(edited);
+		expect(restored.bundle.files['lib/helper.lua']).toBe(bundle.files['lib/helper.lua']);
+		restored.setPublished({ definitionId: 'definition-synthetic', revision: 1 });
+		expect(restored.bundle.files['main.lua']).toBe(edited);
+		expect(restored.dirty).toBe(false);
+		reload.destroy();
 	});
 });

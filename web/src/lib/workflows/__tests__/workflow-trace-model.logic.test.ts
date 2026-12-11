@@ -51,20 +51,41 @@ describe('workflow trace model', () => {
 		trace[2] = { ...trace[2], status: 'failed', attempts: [{ number: 1, status: 'failed' }] };
 		trace[5] = { ...trace[5], status: 'pending' };
 		const pending = [pendingDecision('op-review-3', 3)];
-		const active = buildWorkflowTraceModel('live', trace, pending, { runActive: true });
+		const active = buildWorkflowTraceModel('live', trace, pending, { runActive: true, runAbandonable: true });
 		expect(active.byId.get('op-write')?.capabilities).toMatchObject({
 			kind: 'live',
 			chatId: 'chat-synthetic-1',
 		});
-		expect(active.byId.get('op-review-1')?.capabilities).toMatchObject({ canAbandon: true, canRetry: false });
-		expect(active.byId.get('op-fix-1')?.capabilities).toMatchObject({ canRetry: true, chatId: null });
+		expect(active.byId.get('op-review-1')?.capabilities).toMatchObject({ abandonAttempt: 1, retryAttempt: null });
+		expect(active.byId.get('op-fix-1')?.capabilities).toMatchObject({ retryAttempt: 1, chatId: null });
 		expect(active.byId.get('op-review-3')?.capabilities).toMatchObject({ canDecide: true });
-		const settled = buildWorkflowTraceModel('live', trace, pending, { runActive: false });
+		const settled = buildWorkflowTraceModel('live', trace, pending, { runActive: false, runAbandonable: false });
 		expect(settled.byId.get('op-review-3')?.capabilities).toMatchObject({
 			canDecide: false,
-			canRetry: false,
-			canAbandon: false,
+			retryAttempt: null,
+			abandonAttempt: null,
 		});
+		expect(settled.byId.get('op-review-1')?.capabilities).toMatchObject({ abandonAttempt: null });
+		const stopped = buildWorkflowTraceModel('live', trace, pending, { runActive: false, runAbandonable: true });
+		expect(stopped.byId.get('op-review-1')?.capabilities).toMatchObject({ abandonAttempt: 1, retryAttempt: null });
+		expect(stopped.byId.get('op-review-3')?.capabilities).toMatchObject({ canDecide: false });
+	});
+
+	it('offers operator additions only from live run additions on an active run', () => {
+		const trace = reviewLoopTrace();
+		trace[1] = { ...trace[1], status: 'running', attempts: [{ number: 1, status: 'running' }] };
+		const additions = { actionIds: ['verify'], openSignals: { 'op-review-1': ['finding'] } };
+		const active = buildWorkflowTraceModel('live', trace, [], { runActive: true, runAbandonable: true, additions });
+		expect(active.byId.get('op-write')?.capabilities).toMatchObject({ addActionIds: ['verify'], openSignals: [] });
+		expect(active.byId.get('op-review-1')?.capabilities).toMatchObject({
+			addActionIds: [],
+			openSignals: ['finding'],
+		});
+		const settled = buildWorkflowTraceModel('live', trace, [], { runActive: false, runAbandonable: true, additions });
+		const absent = buildWorkflowTraceModel('live', trace, [], { runActive: true, runAbandonable: true });
+		for (const model of [settled, absent]) {
+			for (const node of model.nodes) expect(node.capabilities).toMatchObject({ addActionIds: [], openSignals: [] });
+		}
 	});
 
 	it('ignores edges to operations outside a truncated trace', () => {

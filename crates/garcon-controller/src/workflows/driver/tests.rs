@@ -254,6 +254,7 @@ pub(super) enum Reply {
     Accept,
     Refuse,
     Uncertain,
+    ForkCopyUncertain,
 }
 
 #[derive(Debug, Clone)]
@@ -272,17 +273,20 @@ pub(super) struct Dispatched {
 struct Hold {
     released: oneshot::Receiver<()>,
     after_acceptance: bool,
+    dispatch: usize,
 }
 
 pub(super) struct FakeManaged {
     journal: Rc<WorkflowJournal>,
     replies: RefCell<VecDeque<Reply>>,
     hold: RefCell<Option<Hold>>,
+    stop_hold: RefCell<Option<oneshot::Receiver<()>>>,
     dispatched: RefCell<Vec<Dispatched>>,
     accepted: Cell<usize>,
     stops: RefCell<Vec<ManagedTurnKey>>,
     fenced_stops: RefCell<Vec<bool>>,
-    watches: RefCell<HashMap<String, mpsc::UnboundedSender<ManagedTurnEvent>>>,
+    watches: Rc<RefCell<HashMap<String, mpsc::UnboundedSender<ManagedTurnEvent>>>>,
+    watch_limit: Cell<Option<usize>>,
 }
 
 impl FakeManaged {
@@ -291,27 +295,34 @@ impl FakeManaged {
     }
 
     fn hold_before_fence(&self) -> oneshot::Sender<()> {
-        self.hold(false)
+        self.hold(false, 0)
     }
 
     fn hold_after_acceptance(&self) -> oneshot::Sender<()> {
-        self.hold(true)
+        self.hold(true, 0)
     }
 
-    fn hold(&self, after_acceptance: bool) -> oneshot::Sender<()> {
+    fn hold(&self, after_acceptance: bool, dispatch: usize) -> oneshot::Sender<()> {
         let (release, released) = oneshot::channel();
         self.hold.replace(Some(Hold {
             released,
             after_acceptance,
+            dispatch,
         }));
         release
     }
 
-    async fn release_hold(&self, after_acceptance: bool) {
+    fn hold_first_stop(&self) -> oneshot::Sender<()> {
+        let (release, released) = oneshot::channel();
+        self.stop_hold.replace(Some(released));
+        release
+    }
+
+    async fn release_hold(&self, after_acceptance: bool, dispatch: usize) {
         let held = self
             .hold
             .borrow_mut()
-            .take_if(|hold| hold.after_acceptance == after_acceptance);
+            .take_if(|hold| hold.after_acceptance == after_acceptance && hold.dispatch == dispatch);
         if let Some(hold) = held {
             let _ = hold.released.await;
         }
@@ -381,19 +392,20 @@ impl FakeManaged {
             attempt.status == AttemptStatus::Claimed && attempt.reservation.turn_id == turn.turn_id
         });
         let fence = dispatched.fence.clone();
+        let index = self.dispatched.borrow().len();
         self.dispatched.borrow_mut().push(Dispatched {
             watched: self.watches.borrow().contains_key(turn.chat_id.as_str()),
             claimed,
             ..dispatched
         });
-        self.release_hold(false).await;
+        self.release_hold(false, index).await;
         if fence.is_closed() {
             return Err(ManagedDispatchError::Refused(Box::new(
                 ManagedAttemptFenced,
             )));
         }
         self.accepted.set(self.accepted.get() + 1);
-        self.release_hold(true).await;
+        self.release_hold(true, index).await;
         match self
             .replies
             .borrow_mut()
@@ -410,16 +422,29 @@ impl FakeManaged {
             Reply::Uncertain => Err(ManagedDispatchError::Uncertain(
                 "The executor link closed after scheduling.".into(),
             )),
+            Reply::ForkCopyUncertain => Err(ManagedDispatchError::ForkCopyUncertain(
+                "The executor link closed while copying the native session.".into(),
+            )),
         }
     }
 }
 
-struct FakeEvents(mpsc::UnboundedReceiver<ManagedTurnEvent>);
+struct FakeEvents {
+    events: mpsc::UnboundedReceiver<ManagedTurnEvent>,
+    chat_id: String,
+    watches: Rc<RefCell<HashMap<String, mpsc::UnboundedSender<ManagedTurnEvent>>>>,
+}
+
+impl Drop for FakeEvents {
+    fn drop(&mut self) {
+        self.watches.borrow_mut().remove(&self.chat_id);
+    }
+}
 
 #[async_trait(?Send)]
 impl TurnEvents for FakeEvents {
     async fn next(&mut self) -> Option<ManagedTurnEvent> {
-        self.0.recv().await
+        self.events.recv().await
     }
 }
 
@@ -432,9 +457,20 @@ impl ManagedExecution for FakeManaged {
                 chat_id: turn.chat_id.to_string(),
             });
         }
+        if self
+            .watch_limit
+            .get()
+            .is_some_and(|limit| watches.len() >= limit)
+        {
+            return Err(ManagedWatchError::TooManyWatches);
+        }
         let (sender, receiver) = mpsc::unbounded_channel();
         watches.insert(turn.chat_id.to_string(), sender);
-        Ok(Box::new(FakeEvents(receiver)))
+        Ok(Box::new(FakeEvents {
+            events: receiver,
+            chat_id: turn.chat_id.to_string(),
+            watches: self.watches.clone(),
+        }))
     }
 
     async fn start(
@@ -491,6 +527,10 @@ impl ManagedExecution for FakeManaged {
             .any(|dispatched| dispatched.turn == *turn && dispatched.fence.is_closed());
         self.fenced_stops.borrow_mut().push(fenced);
         self.stops.borrow_mut().push(turn.clone());
+        let held = self.stop_hold.borrow_mut().take();
+        if let Some(held) = held {
+            let _ = held.await;
+        }
         Ok(ManagedStopOutcome::InterruptRequested)
     }
 }
@@ -541,11 +581,13 @@ fn compose(journal: &Rc<WorkflowJournal>, budget: Option<EvaluationBudget>) -> C
         journal: journal.clone(),
         replies: RefCell::default(),
         hold: RefCell::default(),
+        stop_hold: RefCell::default(),
         dispatched: RefCell::default(),
         accepted: Cell::new(0),
         stops: RefCell::default(),
         fenced_stops: RefCell::default(),
-        watches: RefCell::default(),
+        watches: Rc::default(),
+        watch_limit: Cell::new(None),
     });
     let admission = Rc::new(FakeAdmission::default());
     let allocation_fails = Rc::new(Cell::new(false));

@@ -1,9 +1,8 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
-	import type { WorkflowPreviewResponse } from '$shared/workflow-types';
+	import { WorkflowBudgetExtension } from '$lib/workflows/runs/workflow-budget-extension.svelte.js';
 	import type { WorkflowRunSession } from '$lib/workflows/runs/workflow-run-session.svelte.js';
-	import { isAbortError } from '$lib/utils/is-abort-error.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import { operationKindLabel } from './workflow-labels.js';
 	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
@@ -19,36 +18,19 @@
 		maxLaunches: number;
 		onclose: () => void;
 	} = $props();
-	let total = $state(untrack(() => maxLaunches + 10));
-	let preview = $state.raw<{ total: number; response: WorkflowPreviewResponse } | null>(null);
-	let previewing = $state(false);
-	let confirmBypass = $state(false);
-	let error = $state<string | null>(null);
-	const valid = $derived(Number.isSafeInteger(total) && total > maxLaunches);
-	const current = $derived(preview !== null && preview.total === total);
+	const extension = new WorkflowBudgetExtension(untrack(() => session));
+	const preview = $derived(extension.preview?.response ?? null);
 	const busy = $derived(session.pendingAction === 'extend-budget');
 
-	async function runPreview(): Promise<void> {
-		if (!valid) return;
-		previewing = true;
-		error = null;
-		confirmBypass = false;
-		const requested = total;
-		try {
-			const response = await session.previewBudget(requested);
-			preview = { total: requested, response };
-		} catch (failure) {
-			if (!isAbortError(failure)) error = failure instanceof Error ? failure.message : String(failure);
-		} finally {
-			previewing = false;
-		}
+	$effect(() => () => extension.cancel());
+
+	function submitPreview(event: SubmitEvent): void {
+		event.preventDefault();
+		void extension.runPreview();
 	}
 
 	async function extend(): Promise<void> {
-		if (!preview || !current) return;
-		const response = preview.response;
-		const ok = await session.extendBudget(response, response.requiresBypassConfirmation && confirmBypass);
-		if (ok) onclose();
+		if (await extension.extend()) onclose();
 	}
 </script>
 
@@ -66,31 +48,34 @@
 			</Dialog.Description>
 		</Dialog.Header>
 		<div class="space-y-3 text-xs">
-			<label class="flex items-center gap-2">
-				<span class="text-muted-foreground">{m.workflow_budget_new_total()}</span>
-				<input class="workflow-input text-base w-24" type="number" min={maxLaunches + 1} step="1" bind:value={total} />
-			</label>
-			<button
-				type="button"
-				class="workflow-button"
-				disabled={!valid || previewing}
-				onclick={() => void runPreview()}
-			>
-				{previewing ? m.workflow_launch_previewing() : m.workflow_launch_preview()}
-			</button>
+			<form class="flex flex-wrap items-center gap-2" onsubmit={submitPreview}>
+				<label class="flex items-center gap-2">
+					<span class="text-muted-foreground">{m.workflow_budget_new_total()}</span>
+					<input
+						class="workflow-input text-base w-24"
+						type="number"
+						min={maxLaunches + 1}
+						step="1"
+						bind:value={extension.total}
+					/>
+				</label>
+				<button type="submit" class="workflow-button" disabled={!extension.canPreview}>
+					{extension.previewing ? m.workflow_launch_previewing() : m.workflow_launch_preview()}
+				</button>
+			</form>
 			{#if preview}
-				{#if !current}
+				{#if !extension.previewCurrent}
 					<p role="status" class="text-status-warning-foreground">{m.workflow_launch_preview_stale()}</p>
 				{/if}
-				<WorkflowPreviewSummary preview={preview.response} kindLabel={operationKindLabel} />
-				{#if preview.response.requiresBypassConfirmation}
+				<WorkflowPreviewSummary {preview} kindLabel={operationKindLabel} />
+				{#if preview.requiresBypassConfirmation}
 					<label class="flex items-start gap-2 rounded border border-status-warning-border bg-status-warning p-2">
-						<input type="checkbox" bind:checked={confirmBypass} disabled={!current} />
-						<span>{m.workflow_launch_confirm_bypass({ count: preview.response.budget.maxLaunches })}</span>
+						<input type="checkbox" bind:checked={extension.confirmBypass} disabled={!extension.previewCurrent} />
+						<span>{m.workflow_launch_confirm_bypass({ count: preview.budget.maxLaunches })}</span>
 					</label>
 				{/if}
 			{/if}
-			{#if error}<p role="alert" class="text-destructive">{error}</p>{/if}
+			{#if extension.error}<p role="alert" class="text-destructive">{extension.error}</p>{/if}
 			{#if session.actionError?.action === 'extend-budget'}
 				<p role="alert" class="text-destructive">{session.actionError.message}</p>
 			{/if}
@@ -102,9 +87,7 @@
 			<button
 				type="button"
 				class="workflow-button workflow-button-primary"
-				disabled={!current ||
-					busy ||
-					(preview?.response.requiresBypassConfirmation === true && !confirmBypass)}
+				disabled={!extension.canExtend}
 				onclick={() => void extend()}>{m.workflow_budget_extend()}</button
 			>
 		</Dialog.Footer>

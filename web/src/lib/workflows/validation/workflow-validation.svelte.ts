@@ -98,6 +98,19 @@ export class WorkflowValidationState {
 		}
 	}
 
+	suspend(): void {
+		const interrupted = this.#controller !== null || this.#timer !== null;
+		this.#clearTimer();
+		this.#controller?.abort();
+		this.#controller = null;
+		this.#generation += 1;
+		if (interrupted) this.status = 'pending';
+	}
+
+	resume(): void {
+		if (this.status === 'pending') this.schedule();
+	}
+
 	dispose(): void {
 		this.#disposed = true;
 		this.#clearTimer();

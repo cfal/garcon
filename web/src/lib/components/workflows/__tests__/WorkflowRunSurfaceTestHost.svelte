@@ -19,11 +19,13 @@
 		workspace,
 		settings,
 		runId,
+		visible = true,
 	}: {
 		workflows: Pick<WorkflowWorkspace, 'run' | 'ownerReady'>;
 		workspace: Pick<WorkspaceCoordinator, 'closeSurface' | 'showChatInWindow' | 'showChatInCurrentWindow'>;
 		settings: LocalSettingsStore;
 		runId: string;
+		visible?: boolean;
 	} = $props();
 	const bridge = new SurfaceFrameBridge();
 	untrack(() => {
@@ -34,4 +36,4 @@
 	setSurfaceFrameBridge(() => bridge);
 </script>
 
-<WorkflowRunSurface surfaceId={`workflow-run:${runId}`} {runId} presentation="window-main" visible />
+<WorkflowRunSurface surfaceId={`workflow-run:${runId}`} {runId} presentation="window-main" {visible} />

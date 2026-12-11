@@ -376,3 +376,157 @@ fn nonfinal_uncertainty_records_unknown_and_an_exact_terminal_reconciles_it() {
         harness.close().await;
     });
 }
+
+#[test]
+fn stop_fences_every_claimed_attempt_before_waiting_on_any_interrupt() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(&super::bounds::parallel_writers(2), 2).await;
+        let admission = harness.managed.hold(false, 1);
+        harness.driver.wake(RUN);
+        harness.until_dispatched(2).await;
+        until("the first acceptance", || {
+            harness.managed.accepted.get() == 1
+        })
+        .await;
+        harness
+            .until_attempts("two claims", |attempts| {
+                attempts.len() == 2
+                    && attempts
+                        .iter()
+                        .all(|attempt| attempt.status == AttemptStatus::Claimed)
+            })
+            .await;
+        let interrupt = harness.managed.hold_first_stop();
+        let fence = harness.driver.fence(RUN);
+        let claimed = harness.stop().await;
+        assert_eq!(claimed.len(), 2);
+        let driver = harness.driver.clone();
+        let cancelling = tokio::task::spawn_local(async move {
+            driver.cancel_claimed(claimed).await;
+        });
+        until("both exact interrupts", || {
+            harness.managed.stops().len() == 2
+        })
+        .await;
+        assert_eq!(*harness.managed.fenced_stops.borrow(), vec![true, true]);
+        assert!(
+            harness
+                .managed
+                .dispatched
+                .borrow()
+                .iter()
+                .all(|dispatched| dispatched.fence.is_closed())
+        );
+        drop(fence);
+        admission.send(()).expect("the second admission is held");
+        harness
+            .until_attempts("the fenced admission", |attempts| {
+                attempts
+                    .iter()
+                    .any(|attempt| attempt.status == AttemptStatus::Failed)
+            })
+            .await;
+        assert_eq!(harness.managed.accepted.get(), 1);
+        interrupt.send(()).expect("the first interrupt is held");
+        cancelling.await.expect("cancellation finishes");
+        let first = harness.managed.dispatched(0).turn;
+        harness.managed.emit(
+            &first,
+            ManagedTurnEvent::Settled {
+                evidence: ManagedTurnEvidence::Interrupted,
+            },
+        );
+        harness
+            .until_attempts("both settled", |attempts| {
+                attempts
+                    .iter()
+                    .all(|attempt| attempt.status == AttemptStatus::Failed)
+            })
+            .await;
+        settle_quietly().await;
+        assert_eq!(harness.managed.accepted.get(), 1);
+        assert_eq!(harness.managed.count(), 2);
+        harness.close().await;
+    });
+}
+
+const COPIES: &str = r#"
+local write = agent { id = "write", prompt = "Draft." }
+local fix = agent { id = "fix", fork_sources = { "write" }, prompt = "Revise." }
+local other = agent { id = "other", prompt = "Other." }
+local gate = user_decision { id = "gate", prompt = "Go?", choices = { { id = "go" } } }
+return workflow { name = "Copies", inputs = {}, run = function(wf)
+  local draft = write:run({})
+  return wf:parallel {
+    a = function() return fix:fork(draft.checkpoint, { n = "a" }).text end,
+    b = function() return fix:fork(draft.checkpoint, { n = "b" }).text end,
+    c = function() gate:ask({}); return other:run({}).text end,
+  }
+end }"#;
+
+#[test]
+fn copy_only_fork_uncertainty_releases_its_watch_and_stays_unknown() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(COPIES, 6).await;
+        harness.managed.watch_limit.set(Some(2));
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let write = harness.managed.dispatched(0).turn;
+        harness.managed.reply(Reply::ForkCopyUncertain);
+        harness.managed.reply(Reply::ForkCopyUncertain);
+        harness.managed.succeed(&write, "First draft");
+        harness.until_dispatched(3).await;
+        let attempts = harness
+            .until_attempts("two copy-only unknowns", |attempts| {
+                attempts.len() == 3
+                    && attempts
+                        .iter()
+                        .filter(|attempt| attempt.status == AttemptStatus::Unknown)
+                        .count()
+                        == 2
+            })
+            .await;
+        assert!(
+            attempts
+                .iter()
+                .filter(|attempt| attempt.status == AttemptStatus::Unknown)
+                .all(|attempt| !attempt.chat_confirmed)
+        );
+        until("released copy watches", || {
+            harness.managed.watches.borrow().is_empty()
+        })
+        .await;
+        until("no live copy attempts", || {
+            harness.driver.attempts.borrow().is_empty()
+        })
+        .await;
+        for _ in 0..3 {
+            harness.driver.wake(RUN);
+        }
+        settle_quietly().await;
+        assert_eq!(harness.managed.count(), 3);
+        let operations = harness.operations().await;
+        let gate = pending_decisions(&operations)[0].id.clone();
+        harness.decide(&gate, "go", WorkflowData::new()).await;
+        harness.until_dispatched(4).await;
+        let other = harness.managed.dispatched(3);
+        assert!(other.watched && other.claimed);
+        assert_eq!(other.command, "Other.");
+        harness.managed.succeed(&other.turn, "Other done");
+        harness
+            .until_operations("the unrelated completion", |ops| {
+                ops.iter().any(|op| {
+                    op.action_id == "other" && op.status == WorkflowOperationStatus::Completed
+                })
+            })
+            .await;
+        settle_quietly().await;
+        assert_eq!(harness.managed.count(), 4);
+        let run = harness.run().await;
+        assert_eq!(run.summary.status, RunStatus::Active);
+        assert_eq!(run.summary.attention.unknown, 2);
+        harness.close().await;
+    });
+}

@@ -1,10 +1,12 @@
 <script lang="ts">
 	import CheckCheck from '@lucide/svelte/icons/check-check';
+	import Download from '@lucide/svelte/icons/download';
 	import Rocket from '@lucide/svelte/icons/rocket';
 	import Upload from '@lucide/svelte/icons/upload';
 	import type { WorkflowRun } from '$shared/workflow-types';
 	import { getNotifications, getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
 	import type { WorkflowDraftSession } from '$lib/workflows/drafts/workflow-draft-session.svelte.js';
+	import { downloadWorkflowSourceFile } from '$lib/workflows/source/workflow-source-file.js';
 	import { workflowRunSurface, type WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowLaunchDialog from './WorkflowLaunchDialog.svelte';
@@ -27,9 +29,18 @@
 	const current = $derived(validation.isCurrent(session.bundle));
 	const errorCount = $derived(validation.errorCount);
 	const warningCount = $derived(validation.diagnostics.length - errorCount);
+	const manifest = $derived(session.manifest);
 	const statusText = $derived.by(() => {
+		if (manifest) {
+			if (manifest.capturing) return m.workflow_capture_running();
+			if (!manifest.bundle) {
+				return manifest.failure ? m.workflow_validation_capture_failed() : m.workflow_validation_not_captured();
+			}
+			if (manifest.stale) return m.workflow_capture_stale();
+		}
 		if (validation.status === 'failed') return m.workflow_validation_failed();
-		if (validation.status === 'pending' || !current) return m.workflow_validation_checking();
+		if (validation.status === 'pending') return m.workflow_validation_checking();
+		if (!current) return m.workflow_validation_not_checked();
 		if (errorCount > 0) return m.workflow_validation_errors({ count: errorCount });
 		if (warningCount > 0) return m.workflow_validation_warnings({ count: warningCount });
 		return m.workflow_validation_ok();
@@ -42,6 +53,7 @@
 	function startedRun(run: WorkflowRun): void {
 		dialog = null;
 		workflows.openRun(run.runId);
+		void workflows.refreshRunList();
 		const windowId = presentation === 'mobile' ? undefined : presentation;
 		void workspace
 			.openWorkflowSurface(workflowRunSurface(run.runId), windowId)
@@ -68,8 +80,8 @@
 	/>
 	<span
 		class="text-xs"
-		class:text-destructive={errorCount > 0 || validation.status === 'failed'}
-		class:text-muted-foreground={errorCount === 0 && validation.status !== 'failed'}
+		class:text-destructive={errorCount > 0 || validation.status === 'failed' || manifest?.failure}
+		class:text-muted-foreground={errorCount === 0 && validation.status !== 'failed' && !manifest?.failure}
 		role="status"
 		data-workflow-validation-status
 	>
@@ -91,6 +103,16 @@
 			onclick={() => session.checkNow()}
 		>
 			<CheckCheck class="h-3.5 w-3.5" aria-hidden="true" />{m.workflow_validate()}
+		</button>
+		<button
+			type="button"
+			class="workflow-button"
+			disabled={!session.canCheck}
+			title={session.canCheck ? m.workflow_export() : m.workflow_export_recapture()}
+			onclick={() => downloadWorkflowSourceFile(session.bundle, session.displayName)}
+			data-workflow-export
+		>
+			<Download class="h-3.5 w-3.5" aria-hidden="true" />{m.workflow_export()}
 		</button>
 		<button
 			type="button"

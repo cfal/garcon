@@ -7,6 +7,7 @@
 		WorkflowObservationKind,
 		WorkflowSchema,
 	} from '$shared/workflow-types';
+	import type { WorkflowDecisionDraft } from '$lib/workflows/runs/workflow-run-session.svelte.js';
 	import { convertFieldValue } from '$lib/workflows/simulation/workflow-scenario.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 
@@ -17,7 +18,9 @@
 		signals = {},
 		initial,
 		submitLabel,
+		disabled = false,
 		onsubmit,
+		ondecisiondraft,
 		oncancel,
 	}: {
 		formId: string;
@@ -26,7 +29,9 @@
 		signals?: Readonly<Record<string, WorkflowSchema>>;
 		initial?: WorkflowObservation;
 		submitLabel: string;
+		disabled?: boolean;
 		onsubmit: (observation: WorkflowObservation) => void;
+		ondecisiondraft?: (draft: WorkflowDecisionDraft) => void;
 		oncancel?: () => void;
 	} = $props();
 
@@ -128,8 +133,13 @@
 		}
 	}
 
+	function saveDecisionDraft(): void {
+		if (kind === 'decision') ondecisiondraft?.({ choice, fields: $state.snapshot(choiceFields) });
+	}
+
 	function submit(event: SubmitEvent): void {
 		event.preventDefault();
+		if (disabled) return;
 		const result = build();
 		if (typeof result === 'string') {
 			error = result;
@@ -140,7 +150,13 @@
 	}
 </script>
 
-<form class="space-y-2 text-xs" onsubmit={submit} data-workflow-fixture-form={formId}>
+<form
+	class="space-y-2 text-xs"
+	onsubmit={submit}
+	oninput={saveDecisionDraft}
+	onchange={saveDecisionDraft}
+	data-workflow-fixture-form={formId}
+>
 	{#if kinds.length > 1}
 		<label class="flex items-center gap-2">
 			<span class="text-muted-foreground">{m.workflow_fixture_kind()}</span>
@@ -210,7 +226,7 @@
 	{/if}
 	{#if error}<p role="alert" class="text-destructive">{error}</p>{/if}
 	<div class="flex gap-2">
-		<button type="submit" class="workflow-button workflow-button-primary">{submitLabel}</button>
+		<button type="submit" class="workflow-button workflow-button-primary" {disabled}>{submitLabel}</button>
 		{#if oncancel}
 			<button type="button" class="workflow-button" onclick={oncancel}>{m.workflow_cancel()}</button>
 		{/if}

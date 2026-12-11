@@ -1,9 +1,9 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkflowRunDetail } from '$shared/workflow-types';
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import { WorkflowRunSession, type WorkflowRunApi } from '$lib/workflows/runs/workflow-run-session.svelte.js';
-import { reviewLoopTrace } from '$lib/workflows/__tests__/workflow-fixtures.js';
+import { pendingDecision, reviewLoopTrace } from '$lib/workflows/__tests__/workflow-fixtures.js';
 import WorkflowRunSurfaceTestHost from './WorkflowRunSurfaceTestHost.svelte';
 
 afterEach(cleanup);
@@ -29,22 +29,29 @@ function detail(overrides: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail {
 	};
 }
 
-function mount(response: WorkflowRunDetail) {
-	const never = () => new Promise<never>(() => undefined);
-	const api: WorkflowRunApi = {
+const never = () => new Promise<never>(() => undefined);
+
+function runApi(response: WorkflowRunDetail, overrides: Partial<WorkflowRunApi>): WorkflowRunApi {
+	return {
 		getRun: vi.fn(async () => response),
 		getBundle: never,
 		decide: never,
+		addItem: never,
+		addOperation: never,
 		stop: never,
 		retry: never,
 		abandon: never,
 		archive: never,
 		previewBudget: never,
 		extendBudget: never,
+		...overrides,
 	};
+}
+
+function mount(response: WorkflowRunDetail, overrides: Partial<WorkflowRunApi> = {}) {
 	const session = new WorkflowRunSession(
 		'run-synthetic',
-		api,
+		runApi(response, overrides),
 		{ read: () => null, write: () => undefined, remove: () => undefined, removeAll: () => undefined },
 		{
 			loadEditorRuntime: never,
@@ -56,7 +63,7 @@ function mount(response: WorkflowRunDetail) {
 			}),
 		},
 	);
-	render(WorkflowRunSurfaceTestHost, {
+	const rendered = render(WorkflowRunSurfaceTestHost, {
 		workflows: { ownerReady: true, run: () => session },
 		workspace: {
 			closeSurface: vi.fn(),
@@ -66,7 +73,31 @@ function mount(response: WorkflowRunDetail) {
 		settings: createLocalSettingsStore(),
 		runId: 'run-synthetic',
 	});
-	return session;
+	return Object.assign(session, { rendered });
+}
+
+function decisionForm(): HTMLFormElement {
+	const form = document.querySelector<HTMLFormElement>('[data-workflow-fixture-form]');
+	if (!form) throw new Error('decision form is not rendered');
+	return form;
+}
+
+async function requestChanges(feedback: string): Promise<void> {
+	const form = decisionForm();
+	await fireEvent.click(within(form).getByRole('radio', { name: 'changes_requested' }));
+	const field = within(form).getByRole('textbox', { name: 'feedback (text)' });
+	await fireEvent.input(field, { target: { value: feedback } });
+}
+
+function parallelDecisions(): WorkflowRunDetail {
+	const trace = reviewLoopTrace().slice(0, 4);
+	trace[1] = { ...trace[1], status: 'pending' };
+	trace[3] = { ...trace[3], status: 'pending' };
+	return detail({
+		run: { ...detail().run, status: 'awaiting-decision' },
+		trace,
+		pending: [pendingDecision('op-review-1', 1), pendingDecision('op-review-2', 2)],
+	});
 }
 
 describe('WorkflowRunSurface', () => {
@@ -85,6 +116,38 @@ describe('WorkflowRunSurface', () => {
 		);
 		expect(screen.getByText('No operations yet.')).toBeTruthy();
 		expect(screen.getByText('0 of 3 launches used')).toBeTruthy();
+		session.dispose();
+	});
+
+	it('says more decisions are waiting only when the head page reports a truncated pending list', async () => {
+		const pending = [pendingDecision('op-review-1', 1)];
+		const trace = reviewLoopTrace().slice(0, 2);
+		const awaiting = { ...detail().run, status: 'awaiting-decision' as const };
+		const truncated = mount(detail({ run: awaiting, trace, pending, pendingTruncated: true }));
+		await waitFor(() =>
+			expect(screen.getByText(/More decisions are waiting than are listed/).getAttribute('role')).toBe('status'),
+		);
+		truncated.dispose();
+		cleanup();
+		const complete = mount(detail({ run: awaiting, trace, pending }));
+		await waitFor(() => expect(screen.getByText('Awaiting decision')).toBeTruthy());
+		expect(document.querySelector('[data-workflow-pending-truncated]')).toBeNull();
+		complete.dispose();
+	});
+
+	it('pauses every run action except Stop while the shown trace is stale', async () => {
+		const session = mount(parallelDecisions());
+		session.traceView.select('op-review-1');
+		await waitFor(() => decisionForm());
+		session.traceStale = true;
+		await waitFor(() => expect(document.querySelector('[data-workflow-trace-stale]')?.getAttribute('role')).toBe('status'));
+		const submit = within(decisionForm()).getByRole('button', { name: 'Record decision' }) as HTMLButtonElement;
+		expect(submit.disabled).toBe(true);
+		expect((screen.getByRole('button', { name: 'Extend budget' }) as HTMLButtonElement).disabled).toBe(true);
+		expect((document.querySelector('[data-workflow-stop]') as HTMLButtonElement).disabled).toBe(false);
+		session.traceStale = false;
+		await waitFor(() => expect(document.querySelector('[data-workflow-trace-stale]')).toBeNull());
+		expect(submit.disabled).toBe(false);
 		session.dispose();
 	});
 
@@ -112,28 +175,231 @@ describe('WorkflowRunSurface', () => {
 		expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
 		session.dispose();
 	});
+
+	it('keeps typed decision feedback per operation and submits only the selected operation', async () => {
+		const decide = vi.fn<WorkflowRunApi['decide']>(() => new Promise(() => undefined));
+		const session = mount(parallelDecisions(), { decide });
+		session.traceView.select('op-review-1');
+		await waitFor(() => decisionForm());
+		await requestChanges('Feedback for A');
+
+		session.traceView.select('op-review-2');
+		await waitFor(() =>
+			expect(decisionForm().getAttribute('data-workflow-fixture-form')).toContain('op-review-2'),
+		);
+		expect(within(decisionForm()).queryByRole('textbox', { name: 'feedback (text)' })).toBeNull();
+		await requestChanges('Feedback for B');
+
+		session.rendered.rerender({ visible: false });
+		await waitFor(() => expect(document.querySelector('[data-workflow-fixture-form]')).toBeNull());
+		session.rendered.rerender({ visible: true });
+		await waitFor(() => decisionForm());
+		expect(
+			(within(decisionForm()).getByRole('textbox', { name: 'feedback (text)' }) as HTMLInputElement).value,
+		).toBe('Feedback for B');
+
+		session.traceView.select('op-review-1');
+		await waitFor(() =>
+			expect(
+				(within(decisionForm()).getByRole('textbox', { name: 'feedback (text)' }) as HTMLInputElement).value,
+			).toBe('Feedback for A'),
+		);
+		session.traceView.select('op-review-2');
+		await waitFor(() =>
+			expect(decisionForm().getAttribute('data-workflow-fixture-form')).toContain('op-review-2'),
+		);
+		await fireEvent.click(within(decisionForm()).getByRole('button', { name: 'Record decision' }));
+		expect(decide).toHaveBeenCalledTimes(1);
+		expect(decide.mock.calls[0][0]).toMatchObject({
+			operationId: 'op-review-2',
+			choice: 'changes_requested',
+			fields: { feedback: 'Feedback for B' },
+		});
+
+		session.traceView.select('op-review-1');
+		await waitFor(() =>
+			expect(decisionForm().getAttribute('data-workflow-fixture-form')).toContain('op-review-1'),
+		);
+		const submit = within(decisionForm()).getByRole('button', { name: 'Record decision' }) as HTMLButtonElement;
+		expect(submit.disabled).toBe(true);
+		await fireEvent.submit(decisionForm());
+		expect(decide).toHaveBeenCalledTimes(1);
+		session.dispose();
+	});
+
+	it('offers abandon for an unknown attempt of a stopped run and withholds archive until attempts settle', async () => {
+		const trace = reviewLoopTrace().slice(0, 2);
+		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 1, status: 'unknown' }] };
+		trace[1] = { ...trace[1], status: 'running', attempts: [{ number: 1, status: 'running' }] };
+		const session = mount(detail({ run: { ...detail().run, status: 'stopped' }, trace }));
+		session.traceView.select('op-write');
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Abandon run' })).toBeTruthy());
+		expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
+		session.dispose();
+	});
+
+	it('enables budget extension only for a current preview without refusals', async () => {
+		const previewBudget = vi.fn<WorkflowRunApi['previewBudget']>(async () => ({
+			previewDigest: 'sha256:synthetic-budget',
+			bundleDigest: 'sha256:synthetic-review',
+			inputsDigest: 'sha256:synthetic-inputs',
+			semanticsVersion: 'synthetic-1',
+			actions: [],
+			forkPairs: [{ sourceActionId: 'write', targetActionId: 'fix', status: 'refused', reason: 'Unsupported' }],
+			requiresBypassConfirmation: false,
+			budget: { maxLaunches: 13 },
+			diagnostics: [],
+		}));
+		const extendBudget = vi.fn<WorkflowRunApi['extendBudget']>();
+		const session = mount(detail({ run: { ...detail().run, status: 'running' } }), { previewBudget, extendBudget });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Extend budget' }));
+		const dialog = await screen.findByRole('dialog');
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Preview' }));
+		await waitFor(() => expect(previewBudget).toHaveBeenCalledTimes(1));
+		expect(previewBudget.mock.calls[0][0]).toMatchObject({ journalVersion: 2, budget: { maxLaunches: 13 } });
+		const extend = within(dialog).getByRole('button', { name: 'Extend budget' }) as HTMLButtonElement;
+		await waitFor(() => expect(within(dialog).getByText(/Unsupported/)).toBeTruthy());
+		expect(extend.disabled).toBe(true);
+		await fireEvent.click(extend);
+		expect(extendBudget).not.toHaveBeenCalled();
+		session.dispose();
+	});
+
+	it('adds items to open intakes and actions after completed operations through the run session', async () => {
+		const trace = reviewLoopTrace().slice(0, 2);
+		trace[0] = { ...trace[0], status: 'running', attempts: [{ number: 1, status: 'running' }] };
+		const addItem = vi.fn<WorkflowRunApi['addItem']>(() => new Promise(() => undefined));
+		const addOperation = vi.fn<WorkflowRunApi['addOperation']>();
+		const session = mount(
+			detail({
+				run: { ...detail().run, status: 'running' },
+				trace,
+				additions: { actionIds: ['verify'], openSignals: { 'op-write': ['finding', 'question'] } },
+			}),
+			{ addItem, addOperation },
+		);
+		session.traceView.select('op-write');
+		const itemForm = await waitFor(() => {
+			const form = document.querySelector<HTMLFormElement>('[data-workflow-add-item="op-write"]');
+			if (!form) throw new Error('add item form is not rendered');
+			return form;
+		});
+		expect(document.querySelector('[data-workflow-add-operation]')).toBeNull();
+		const add = within(itemForm).getByRole('button', { name: 'Add item' });
+		await fireEvent.click(add);
+		expect(within(itemForm).getByRole('alert').textContent).toBe('Enter an item key.');
+		await fireEvent.input(within(itemForm).getByRole('textbox', { name: 'Item key' }), {
+			target: { value: 'item-1' },
+		});
+		const data = within(itemForm).getByRole('textbox', { name: 'Data (JSON object)' });
+		await fireEvent.input(data, { target: { value: '[1]' } });
+		await fireEvent.click(add);
+		expect(within(itemForm).getByRole('alert').textContent).toBe('Data must be a JSON object.');
+		expect(addItem).not.toHaveBeenCalled();
+		await fireEvent.change(within(itemForm).getByRole('combobox', { name: 'Signal' }), {
+			target: { value: 'question' },
+		});
+		await fireEvent.input(data, { target: { value: '{"finding":"F-7"}' } });
+		await fireEvent.click(add);
+		expect(addItem).toHaveBeenCalledTimes(1);
+		expect(addItem.mock.calls[0][0]).toMatchObject({
+			runId: 'run-synthetic',
+			producerOperationId: 'op-write',
+			signalId: 'question',
+			key: 'item-1',
+			data: { finding: 'F-7' },
+		});
+
+		session.traceView.select('op-review-1');
+		const operationForm = await waitFor(() => {
+			const form = document.querySelector<HTMLFormElement>('[data-workflow-add-operation="op-review-1"]');
+			if (!form) throw new Error('add operation form is not rendered');
+			return form;
+		});
+		const submit = within(operationForm).getByRole('button', { name: 'Add action' }) as HTMLButtonElement;
+		expect(submit.disabled).toBe(true);
+		await fireEvent.submit(operationForm);
+		expect(addOperation).not.toHaveBeenCalled();
+		session.dispose();
+	});
+
+	it('adds a declared action fresh after a completed operation without fork fields', async () => {
+		const trace = reviewLoopTrace().slice(0, 3);
+		trace[0] = { ...trace[0], attempts: [{ number: 1, status: 'completed', chatId: 'chat-synthetic' }] };
+		const addOperation = vi.fn<WorkflowRunApi['addOperation']>(() => new Promise(() => undefined));
+		const session = mount(
+			detail({
+				run: { ...detail().run, status: 'running' },
+				trace,
+				additions: { actionIds: ['fix', 'check'], openSignals: {} },
+			}),
+			{ addOperation },
+		);
+		session.traceView.select('op-write');
+		const form = await waitFor(() => {
+			const element = document.querySelector<HTMLFormElement>('[data-workflow-add-operation="op-write"]');
+			if (!element) throw new Error('add operation form is not rendered');
+			return element;
+		});
+		expect(within(form).getByText(/never forks/)).toBeTruthy();
+		await fireEvent.change(within(form).getByRole('combobox', { name: 'Action' }), { target: { value: 'fix' } });
+		await fireEvent.input(within(form).getByRole('textbox', { name: 'Data (JSON object)' }), {
+			target: { value: '{"note":"Synthetic"}' },
+		});
+		await fireEvent.click(within(form).getByRole('button', { name: 'Add action' }));
+		expect(addOperation.mock.calls[0][0]).toEqual({
+			requestId: expect.any(String),
+			runId: 'run-synthetic',
+			causeOperationId: 'op-write',
+			actionId: 'fix',
+			data: { note: 'Synthetic' },
+		});
+		session.dispose();
+	});
+
+	it('removes addition controls when a newer page closes the intake or omits additions', async () => {
+		const trace = reviewLoopTrace().slice(0, 2);
+		trace[0] = { ...trace[0], status: 'running', attempts: [{ number: 1, status: 'running' }] };
+		const open = detail({
+			run: { ...detail().run, status: 'running' },
+			trace,
+			additions: { actionIds: ['verify'], openSignals: { 'op-write': ['finding'] } },
+		});
+		const getRun = vi
+			.fn<WorkflowRunApi['getRun']>()
+			.mockResolvedValueOnce(open)
+			.mockResolvedValueOnce({
+				...open,
+				run: { ...open.run, journalVersion: 3 },
+				additions: { actionIds: ['verify'], openSignals: {} },
+			})
+			.mockResolvedValue({ ...open, run: { ...open.run, journalVersion: 4 }, additions: undefined });
+		const session = mount(open, { getRun });
+		session.traceView.select('op-write');
+		await waitFor(() => expect(document.querySelector('[data-workflow-add-item="op-write"]')).not.toBeNull());
+		await session.refresh();
+		await waitFor(() => expect(document.querySelector('[data-workflow-add-item]')).toBeNull());
+		session.traceView.select('op-review-1');
+		await waitFor(() =>
+			expect(document.querySelector('[data-workflow-add-operation="op-review-1"]')).not.toBeNull(),
+		);
+		await session.refresh();
+		await waitFor(() => expect(document.querySelector('[data-workflow-add-operation]')).toBeNull());
+		session.dispose();
+	});
 });
 
 describe('WorkflowRunSurface pinned source', () => {
 	it('attaches the read-only pinned source on first open after the frame is already active', async () => {
-		const never = () => new Promise<never>(() => undefined);
 		const runtimeModule = await import('$lib/workflows/source/workflow-editor-runtime.js');
 		const session = new WorkflowRunSession(
 			'run-synthetic',
-			{
-				getRun: async () => detail({ run: { ...detail().run, status: 'running' } }),
+			runApi(detail({ run: { ...detail().run, status: 'running' } }), {
 				getBundle: async () => ({
 					bundleDigest: 'sha256:synthetic-review',
 					bundle: { entry: 'workflow.lua', files: { 'workflow.lua': 'return workflow { name = "Pinned" }' } },
 				}),
-				decide: never,
-				stop: never,
-				retry: never,
-				abandon: never,
-				archive: never,
-				previewBudget: never,
-				extendBudget: never,
-			},
+			}),
 			{
 				read: () => ({ trace: { view: 'list', selectedId: null, camera: null }, pane: 'source', selectedFile: null }),
 				write: () => undefined,
@@ -158,6 +424,52 @@ describe('WorkflowRunSurface pinned source', () => {
 		});
 		await waitFor(() => expect(rendered.container.querySelector('.cm-content')?.textContent).toContain('Pinned'));
 		expect(session.sourceView?.editor?.canRun('indent')).toBe(false);
+		session.dispose();
+	});
+});
+
+describe('WorkflowRunSurface occlusion', () => {
+	it('keeps a pinned source that resolves while occluded detached until the surface is shown', async () => {
+		const runtimeModule = await import('$lib/workflows/source/workflow-editor-runtime.js');
+		const bundle = Promise.withResolvers<{ bundleDigest: string; bundle: { entry: string; files: Record<string, string> } }>();
+		const session = new WorkflowRunSession(
+			'run-synthetic',
+			runApi(detail({ run: { ...detail().run, status: 'running' } }), {
+				getBundle: () => bundle.promise,
+			}),
+			{
+				read: () => ({ trace: { view: 'list', selectedId: null, camera: null }, pane: 'source', selectedFile: null }),
+				write: () => undefined,
+				remove: () => undefined,
+				removeAll: () => undefined,
+			},
+			{
+				loadEditorRuntime: async () => runtimeModule,
+				editorSettings: () => ({
+					editorThemeId: 'standard-light',
+					wordWrap: false,
+					showLineNumbers: true,
+					fontSize: 12,
+				}),
+			},
+		);
+		await session.refresh();
+		const props = {
+			workflows: { ownerReady: true, run: () => session },
+			workspace: { closeSurface: vi.fn(), showChatInWindow: vi.fn(), showChatInCurrentWindow: vi.fn() },
+			settings: createLocalSettingsStore(),
+			runId: 'run-synthetic',
+		};
+		const rendered = render(WorkflowRunSurfaceTestHost, { ...props, visible: false });
+		bundle.resolve({
+			bundleDigest: 'sha256:synthetic-review',
+			bundle: { entry: 'workflow.lua', files: { 'workflow.lua': 'return workflow { name = "Pinned" }' } },
+		});
+		await waitFor(() => expect(session.sourceView).not.toBeNull());
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(session.sourceView?.editor?.isAttached ?? false).toBe(false);
+		await rendered.rerender({ ...props, visible: true });
+		await waitFor(() => expect(rendered.container.querySelector('.cm-content')?.textContent).toContain('Pinned'));
 		session.dispose();
 	});
 });

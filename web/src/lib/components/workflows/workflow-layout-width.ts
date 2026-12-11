@@ -7,10 +7,20 @@ export function retainedLayoutWidth(onWidth: (width: number) => void): Attachmen
 		};
 		report(element.clientWidth);
 		if (typeof ResizeObserver === 'undefined') return;
+		let frame: number | null = null;
+		let latest = 0;
 		const observer = new ResizeObserver((entries) => {
-			for (const entry of entries) report(entry.contentRect.width);
+			for (const entry of entries) latest = entry.contentRect.width;
+			if (frame !== null) return;
+			frame = requestAnimationFrame(() => {
+				frame = null;
+				report(latest);
+			});
 		});
 		observer.observe(element);
-		return () => observer.disconnect();
+		return () => {
+			observer.disconnect();
+			if (frame !== null) cancelAnimationFrame(frame);
+		};
 	};
 }

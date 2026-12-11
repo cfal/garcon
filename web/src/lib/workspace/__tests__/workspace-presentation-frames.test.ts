@@ -67,8 +67,8 @@ describe('WorkspacePresentationFrames workflow renderers', () => {
 			frames,
 			files: { get: () => null },
 			workflows: {
-				draft: (draftId) => (draftId === 'draft-a' ? { editor } : null),
-				run: (runId) => (runId === 'run-a' ? { sourceView: { editor: pinned } } : null),
+				draft: (draftId) => (draftId === 'draft-a' ? { view: editor } : null),
+				run: (runId) => (runId === 'run-a' ? { sourceView: pinned } : null),
 			},
 			terminals: { prepareRendererTransfer: () => {} },
 		});

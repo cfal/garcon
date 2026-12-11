@@ -1,10 +1,7 @@
 use garcon_js::json::parse_well_formed;
 use serde::Serialize;
 
-use crate::{
-    chat_types::AssistantMessage,
-    garcon_command_envelope::parse_garcon_xml_envelope,
-};
+use crate::{chat_types::AssistantMessage, garcon_command_envelope::parse_garcon_xml_envelope};
 
 const GARCON_WORKFLOW_SIGNAL_NAME: &str = "garcon-workflow-signal";
 const GARCON_WORKFLOW_SIGNAL_OPEN: &str = "<garcon-workflow-signal";

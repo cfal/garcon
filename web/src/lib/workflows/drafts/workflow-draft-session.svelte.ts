@@ -147,8 +147,15 @@ export class WorkflowDraftSession {
 		if (this.manifest) return this.manifest.bundle ?? EMPTY_BUNDLE;
 		return {
 			entry: this.entry,
-			files: { ...this.helpers, [this.entry]: canonicalLfText(this.source.content) },
+			files: { ...this.helpers, [this.entry]: this.#entryText() },
 		};
+	}
+
+	#entryText(): string {
+		const content = this.source.content;
+		const baseline = this.source.baseline;
+		if (content === baseline || canonicalLfText(content) === canonicalLfText(baseline)) return baseline;
+		return content;
 	}
 
 	get dirty(): boolean {

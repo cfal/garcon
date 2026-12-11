@@ -60,7 +60,7 @@ describe('WorkflowTrace', () => {
 				{ number: 2, status: 'completed', chatId: 'chat-synthetic' },
 			],
 		};
-		const model = buildWorkflowTraceModel('live', trace, [], { runActive: true });
+		const model = buildWorkflowTraceModel('live', trace, [], { runActive: true, runAbandonable: true });
 		const viewState = new WorkflowTraceViewState({ view: 'list', selectedId: 'op-write', camera: null });
 		const onOpenChat = vi.fn();
 		render(WorkflowTrace, { model, viewState, visible: true, traceId: 'trace-live', onOpenChat });
