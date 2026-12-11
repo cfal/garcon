@@ -143,6 +143,7 @@
 		source={() => ({ draft: { bundle: session.bundle } })}
 		inputs={launchInputs}
 		lastSimulationDigest={session.simulation.result?.response.bundleDigest ?? null}
+		receipt={session.startReceipt}
 		onstarted={startedRun}
 		onclose={() => (dialog = null)}
 	/>

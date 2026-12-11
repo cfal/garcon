@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
+	WorkflowPublishRequest,
 	WorkflowSimulateRequest,
 	WorkflowSimulateResponse,
 	WorkflowValidateRequest,
 	WorkflowValidateResponse,
 } from '$shared/workflow-types';
+import { ApiError } from '$lib/api/client.js';
 import { WorkflowDraftSession, type WorkflowDraftSessionDeps } from '../drafts/workflow-draft-session.svelte.js';
 import {
 	WORKFLOW_PERSISTED_CAPTURE_BYTES,
@@ -414,5 +416,83 @@ describe('page lifecycle', () => {
 		expect(session.validation.result).toBeNull();
 		session.validation.resume();
 		await vi.waitFor(() => expect(validations).toHaveLength(2));
+	});
+});
+
+describe('publish receipts', () => {
+	async function validated(publishDefinition: WorkflowDraftSessionDeps['publishDefinition']) {
+		const { deps, validations } = harness();
+		const session = create({ ...deps, publishDefinition });
+		await vi.waitFor(() => expect(validations).toHaveLength(1));
+		validations[0].reply.resolve(validateResponse({ draftRevision: validations[0].request.draftRevision }));
+		await vi.waitFor(() => expect(session.canLaunch).toBe(true));
+		return { session, deps };
+	}
+
+	function committingPublisher(failures: unknown[]) {
+		const committed = new Map<string, { definitionId: string; revision: number }>();
+		const requests: WorkflowPublishRequest[] = [];
+		const publish = vi.fn(async (request: WorkflowPublishRequest) => {
+			requests.push(request);
+			if (!committed.has(request.requestId)) {
+				committed.set(request.requestId, {
+					definitionId: request.definitionId,
+					revision: (request.expectedRevision ?? 0) + 1,
+				});
+			}
+			const failure = failures.shift();
+			if (failure) throw failure;
+			const result = committed.get(request.requestId)!;
+			return { ...result, name: request.name, bundleDigest: 'sha256:synthetic-review' };
+		});
+		return { committed, requests, publish };
+	}
+
+	it('reuses the request and definition after a committed publish loses its reply', async () => {
+		const server = committingPublisher([new ApiError(503, 'Store unavailable', 'WORKFLOW_STORE_UNAVAILABLE')]);
+		const { session, deps } = await validated(server.publish);
+		const failed = await session.publish('Synthetic review', true);
+		expect(failed).toMatchObject({ ok: false, outcomeUnknown: true });
+		expect(deps.storage.read(session.id)?.receipts?.publish?.uncertain).toBe(true);
+		const published = await session.publish('Synthetic review', true);
+		expect(published.ok).toBe(true);
+		expect(server.committed.size).toBe(1);
+		expect(server.requests[1]).toMatchObject({
+			requestId: server.requests[0].requestId,
+			definitionId: server.requests[0].definitionId,
+		});
+		expect(session.published).toEqual({ definitionId: server.requests[0].definitionId, revision: 1 });
+		expect(session.publishReceipt.current).toBeNull();
+	});
+
+	it('retries a conditional revision publish with the same request after transport loss', async () => {
+		const server = committingPublisher([new TypeError('Failed to fetch')]);
+		const { session } = await validated(server.publish);
+		session.setPublished({ definitionId: 'definition-synthetic', revision: 4 });
+		await session.publish('Synthetic review', false);
+		await session.publish('Synthetic review', false);
+		expect(server.requests.map((request) => request.expectedRevision)).toEqual([4, 4]);
+		expect(server.requests[1].requestId).toBe(server.requests[0].requestId);
+		expect(session.published).toEqual({ definitionId: 'definition-synthetic', revision: 5 });
+	});
+
+	it('starts a new publish request after a definite conflict or a changed name', async () => {
+		const server = committingPublisher([new ApiError(409, 'Revision conflict', 'WORKFLOW_REVISION_CONFLICT')]);
+		const { session } = await validated(server.publish);
+		const conflicted = await session.publish('Synthetic review', true);
+		expect(conflicted).toMatchObject({ ok: false, outcomeUnknown: false });
+		await session.publish('Renamed review', true);
+		expect(server.requests[1].requestId).not.toBe(server.requests[0].requestId);
+	});
+
+	it('restores an uncertain start receipt from browser storage', async () => {
+		const { deps } = harness();
+		const session = create(deps);
+		const receipt = session.startReceipt.claim('["sha256:preview",false]');
+		session.startReceipt.settle(receipt, new ApiError(503, 'Store unavailable', 'WORKFLOW_STORE_UNAVAILABLE'));
+		const restored = new WorkflowDraftSession(deps.storage.read(session.id)!, deps);
+		sessions.push(restored);
+		expect(restored.startReceipt.uncertain).toBe(true);
+		expect(restored.startReceipt.claim('["sha256:preview",false]').requestId).toBe(receipt.requestId);
 	});
 });

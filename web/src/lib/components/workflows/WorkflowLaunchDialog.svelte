@@ -1,10 +1,12 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import type { JsonObject } from '$shared/json';
 	import type { WorkflowLaunchSource, WorkflowRun } from '$shared/workflow-types';
 	import { previewWorkflow, startWorkflow } from '$lib/api/workflows.js';
 	import { getExecutors, getModelCatalog, getWorkspaceContext } from '$lib/context';
 	import { WorkflowLaunchState } from '$lib/workflows/launch/workflow-launch.svelte.js';
+	import type { WorkflowIntentReceipt } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import { operationKindLabel } from './workflow-labels.js';
 	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
@@ -14,6 +16,7 @@
 		source,
 		inputs,
 		lastSimulationDigest,
+		receipt,
 		onstarted,
 		onclose,
 	}: {
@@ -21,6 +24,7 @@
 		source: () => WorkflowLaunchSource;
 		inputs: () => JsonObject | null;
 		lastSimulationDigest: string | null;
+		receipt: WorkflowIntentReceipt;
 		onstarted: (run: WorkflowRun) => void;
 		onclose: () => void;
 	} = $props();
@@ -39,6 +43,7 @@
 			start: startWorkflow,
 			source: () => source(),
 			inputs: () => inputs(),
+			receipt: untrack(() => receipt),
 		},
 	);
 	const agents = $derived(modelCatalog.forExecutor(launch.executorId).getSelectableAgents());
@@ -134,10 +139,12 @@
 					</label>
 				{/if}
 			{/if}
-			{#if launch.error}
-				<p role="alert" class="text-destructive">
-					{launch.outcomeUnknown ? m.workflow_launch_outcome_unknown({ detail: launch.error }) : launch.error}
+			{#if launch.outcomeUnknown}
+				<p role="alert" class="text-status-warning-foreground" data-workflow-start-uncertain>
+					{m.workflow_launch_outcome_unknown({ detail: launch.error ?? m.workflow_launch_previous_attempt() })}
 				</p>
+			{:else if launch.error}
+				<p role="alert" class="text-destructive">{launch.error}</p>
 			{/if}
 		</div>
 		<Dialog.Footer>

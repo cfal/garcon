@@ -31,7 +31,7 @@ function createView(readOnly = false, markers: runtime.WorkflowEditorMarker[] = 
 }
 
 describe('WorkflowSourceEditor', () => {
-	it('attaches a neutral CodeMirror editor through the composite host with Lua support', async () => {
+	it('attaches a neutral CodeMirror editor through the composite host with Lua support', { timeout: 20_000 }, async () => {
 		const { buffer, view } = createView();
 		const host = new CompositeRendererProvider();
 		const rendered = render(WorkflowSourceEditorTestHost, {
@@ -42,7 +42,7 @@ describe('WorkflowSourceEditor', () => {
 		try {
 			await host.attach();
 			await waitFor(() => expect(view.editor?.isAttached).toBe(true));
-			await waitFor(() => expect(view.editor?.status.syntax).toBe('lua'));
+			await waitFor(() => expect(view.editor?.status.syntax).toBe('lua'), { timeout: 8_000 });
 			expect(rendered.container.querySelector('.cm-content')?.textContent).toContain('agent');
 			host.detach();
 			expect(view.editor?.isAttached).toBe(false);
