@@ -2084,3 +2084,105 @@ fn a_retry_returns_the_recorded_outcome_after_server_state_moves_on() {
     );
     harness.close();
 }
+
+#[test]
+fn stop_and_recovery_enumerate_outstanding_unknown_reservations() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(200);
+    let (lost, live) = (agent(0, "write"), agent(1, "review"));
+    let many: Vec<_> = (2..103).map(|sequence| agent(sequence, "probe")).collect();
+    harness.commit([vec![lost.clone(), live.clone()], many].concat());
+    harness.claim(&lost.id, "a");
+    harness.settle(
+        &lost.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "The executor disconnected.".into(),
+        },
+    );
+    harness.claim(&live.id, "b");
+    let stopped = harness
+        .block(harness.journal.stop(StopRequest {
+            receipt: receipt("stop"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    assert_eq!(
+        stopped
+            .claimed
+            .iter()
+            .map(|attempt| attempt.operation_id.clone())
+            .collect::<Vec<_>>(),
+        std::slice::from_ref(&live.id)
+    );
+    assert_eq!(stopped.unknown.len(), 1);
+    assert_eq!(stopped.unknown[0].operation_id, lost.id);
+    assert_eq!(stopped.unknown[0].reservation, reservation("a"));
+    assert_eq!(harness.status(&lost.id), WorkflowOperationStatus::Unknown);
+    harness.close();
+
+    let harness = Harness::open(workspace.path());
+    assert_eq!(harness.opened.recovered.len(), 1);
+    harness.close();
+    let harness = Harness::open(workspace.path());
+    assert!(harness.opened.recovered.is_empty());
+    let outstanding = harness
+        .block(harness.journal.outstanding_unknown_attempts(None))
+        .unwrap();
+    assert_eq!(
+        outstanding
+            .items
+            .iter()
+            .map(|attempt| attempt.operation_id.clone())
+            .collect::<Vec<_>>(),
+        [lost.id.clone(), live.id.clone()]
+    );
+    assert_eq!(outstanding.next_cursor, None);
+    harness
+        .block(harness.journal.reconcile(ReconcileRequest {
+            run_id: RUN.into(),
+            operation_id: lost.id.clone(),
+            attempt: 1,
+            settlement: Settlement::Failed {
+                reason: "The turn failed.".into(),
+            },
+        }))
+        .unwrap();
+    let outstanding = harness
+        .block(harness.journal.outstanding_unknown_attempts(None))
+        .unwrap();
+    assert_eq!(outstanding.items.len(), 1);
+    assert_eq!(outstanding.items[0].operation_id, live.id);
+    harness.close();
+}
+
+#[test]
+fn outstanding_unknown_reservations_are_paged() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(200);
+    let many: Vec<_> = (0..101).map(|sequence| agent(sequence, "probe")).collect();
+    harness.commit(many.clone());
+    for operation in &many {
+        harness.claim(&operation.id, "a");
+    }
+    harness.close();
+    let harness = Harness::open(workspace.path());
+    assert_eq!(harness.opened.recovered.len(), 101);
+    let first = harness
+        .block(harness.journal.outstanding_unknown_attempts(None))
+        .unwrap();
+    assert_eq!(first.items.len(), 100);
+    let rest = harness
+        .block(
+            harness
+                .journal
+                .outstanding_unknown_attempts(first.next_cursor),
+        )
+        .unwrap();
+    assert_eq!(rest.items.len(), 1);
+    assert_eq!(rest.items[0].operation_id, many[100].id);
+    assert_eq!(rest.next_cursor, None);
+    harness.close();
+}

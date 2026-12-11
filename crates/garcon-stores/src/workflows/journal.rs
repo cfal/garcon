@@ -11,7 +11,7 @@ use super::{
         attempt_status, operation_kind, operation_origin, operation_status, read_attempt_status,
         read_operation_kind, read_operation_origin, read_operation_status, run_status,
     },
-    definitions::lower,
+    definitions::{lower, page},
     errors::{FaultResult, conflict, invalid, limit_reached, not_found, stale_version},
     identity::{branch_key, checkpoint_id, occurrence_id, operation_id},
     limits::{
@@ -28,7 +28,7 @@ use super::{
         RetryAdmitted, RetryRequest, RunStatus, RunTerminal, SettleOutcome, SettleRequest,
         Settlement, SignalOutcome, SignalRequest, SignalSource,
     },
-    runs::{TOTAL_SCOPE, fence_pending, run_state},
+    runs::{OUTSTANDING_UNKNOWN, TOTAL_SCOPE, fence_pending, run_state},
     store::{
         Changes, Int, RESERVATION_COLUMNS, append_event, json_column, optional_json_column,
         optional_uint, reservation, rows, uint,
@@ -1448,4 +1448,31 @@ pub(crate) fn checkpoint(
             })
         })
         .optional()?)
+}
+
+pub(crate) fn outstanding_unknown_attempts(
+    db: &Connection,
+    after: Option<Cursor>,
+) -> FaultResult<Page<AttemptRef>> {
+    let items = rows(
+        db,
+        &format!(
+            "SELECT sequence, run_id, operation_id, number, {RESERVATION_COLUMNS}
+             FROM workflow_attempts INDEXED BY workflow_attempts_unknown
+             WHERE {OUTSTANDING_UNKNOWN} AND sequence > ? ORDER BY sequence LIMIT ?"
+        ),
+        params![lower(after), PAGE_SIZE as i64 + 1],
+        |row| {
+            Ok((
+                uint(row, 0)?,
+                AttemptRef {
+                    run_id: row.get(1)?,
+                    operation_id: row.get(2)?,
+                    number: row.get(3)?,
+                    reservation: reservation(row, 4)?,
+                },
+            ))
+        },
+    )?;
+    Ok(page(items))
 }

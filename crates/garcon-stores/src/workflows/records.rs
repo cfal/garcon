@@ -657,6 +657,8 @@ pub struct StopRequest {
 pub struct StoppedRun {
     pub version: u64,
     pub claimed: Vec<AttemptRef>,
+    #[serde(default)]
+    pub unknown: Vec<AttemptRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

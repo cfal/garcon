@@ -299,11 +299,21 @@ pub(crate) fn runs(
 }
 
 pub(crate) fn claimed_attempts(db: &Connection, run_id: &str) -> FaultResult<Vec<AttemptRef>> {
+    run_attempts(db, run_id, "status = 'claimed'")
+}
+
+fn outstanding_unknown_attempts(db: &Connection, run_id: &str) -> FaultResult<Vec<AttemptRef>> {
+    run_attempts(db, run_id, OUTSTANDING_UNKNOWN)
+}
+
+pub(crate) const OUTSTANDING_UNKNOWN: &str = "status = 'unknown' AND late_outcome_json IS NULL";
+
+fn run_attempts(db: &Connection, run_id: &str, condition: &str) -> FaultResult<Vec<AttemptRef>> {
     rows(
         db,
         &format!(
             "SELECT operation_id, number, {RESERVATION_COLUMNS} FROM workflow_attempts
-             WHERE run_id = ? AND status = 'claimed' ORDER BY sequence"
+             WHERE run_id = ? AND {condition} ORDER BY sequence"
         ),
         [run_id],
         |row| {
@@ -383,6 +393,7 @@ pub(crate) fn stop(db: &Connection, request: &StopRequest, now: &str) -> FaultRe
         Ok(StoppedRun {
             version,
             claimed: claimed_attempts(db, &request.run_id)?,
+            unknown: outstanding_unknown_attempts(db, &request.run_id)?,
         })
     })
 }
