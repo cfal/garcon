@@ -23,7 +23,6 @@ use garcon_agents_common::spawn_failure::spawn_failure_in_async;
 use garcon_base::log::Logger;
 use garcon_base::{
     errors::{NamedError, SharedDiagnosticError, error_metadata},
-    event_loop::microtask_hop,
     listener_set::ListenerSet,
     log::create_logger,
     panic_containment::{PanicReport, contain_future, contain_sync, defer, test_fault},
@@ -231,7 +230,6 @@ impl CodexAppServerProcess {
         let exited = tokio::time::timeout_at(deadline, exited.wait_for(Option::is_some))
             .await
             .is_ok();
-        microtask_hop().await;
         exited.then_some(())
     }
 }
@@ -435,28 +433,6 @@ mod tests {
         let _fault = test_fault::arm_once(STDERR_LINE_SITE);
         client.read_stderr(&b"third\nfourth\n"[..], 0).await;
         assert_eq!(*seen.borrow(), ["second", "fourth"]);
-    }
-
-    #[tokio::test]
-    async fn exit_observation_yields_after_the_process_exit_is_ready() {
-        let (exit, exited) = watch::channel(None);
-        let (stdin, _writes) = mpsc::unbounded_channel();
-        let process = CodexAppServerProcess {
-            #[cfg(unix)]
-            pid: u32::MAX,
-            stdin,
-            exited,
-            #[cfg(windows)]
-            signals: mpsc::unbounded_channel().0,
-        };
-        let mut waiting = std::pin::pin!(process.exit_by(Instant::now() + Duration::from_secs(5)));
-        assert!(futures::poll!(&mut waiting).is_pending());
-        exit.send_replace(Some(0));
-        assert!(
-            futures::poll!(&mut waiting).is_pending(),
-            "a settled exit observation must still cross the await boundary"
-        );
-        assert_eq!(waiting.await, Some(()));
     }
 }
 
