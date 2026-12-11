@@ -25,8 +25,8 @@ use garcon_contract::{
 use garcon_execution::managed_operation::{
     ManagedAttemptFence, ManagedAttemptFenced, ManagedChatStart, ManagedCheckpoint,
     ManagedCommandOutcome, ManagedDispatch, ManagedDispatchError, ManagedPointFork,
-    ManagedSignalOccurrence, ManagedStopOutcome, ManagedTurnEvent, ManagedTurnEvidence,
-    ManagedTurnKey, ManagedUnknownReason, observer::ManagedWatchError,
+    ManagedSignalOccurrence, ManagedStartKind, ManagedStopOutcome, ManagedTurnEvent,
+    ManagedTurnEvidence, ManagedTurnKey, ManagedUnknownReason, observer::ManagedWatchError,
 };
 use garcon_js::clock::ManualClock;
 use garcon_stores::workflows::{
@@ -264,6 +264,7 @@ pub(super) struct Dispatched {
     agent_id: Option<String>,
     workflow_input: Option<String>,
     executor_id: Option<String>,
+    project_path: String,
     checkpoint: Option<ManagedCheckpoint>,
     fence: ManagedAttemptFence,
     watched: bool,
@@ -485,10 +486,12 @@ impl ManagedExecution for FakeManaged {
             turn: turn.clone(),
             command: request.input.command,
             agent_id: Some(request.input.agent_id),
-            workflow_input: request
-                .workflow_input
-                .map(|input| input.as_str().to_owned()),
+            workflow_input: match request.kind {
+                ManagedStartKind::Agent => None,
+                ManagedStartKind::Shell(input) => Some(input.as_str().to_owned()),
+            },
             executor_id: request.input.executor_id,
+            project_path: request.input.project_path,
             checkpoint: None,
             fence: request.fence,
             watched: false,
@@ -510,7 +513,8 @@ impl ManagedExecution for FakeManaged {
             command: request.command,
             agent_id: None,
             workflow_input: None,
-            executor_id: None,
+            executor_id: Some(request.executor_id),
+            project_path: request.project_path,
             checkpoint: Some(request.checkpoint),
             fence: request.fence,
             watched: false,
@@ -909,6 +913,8 @@ fn each_review_pass_forks_the_exact_recorded_checkpoint() {
         harness.until_dispatched(2).await;
         let fix = harness.managed.dispatched(1);
         assert_eq!(fix.checkpoint, Some(checkpoint(&write.turn)));
+        assert_eq!(fix.executor_id.as_deref(), Some(EXECUTOR));
+        assert_eq!(fix.project_path, "/synthetic/project");
         let fork_checks: Vec<Checked> = harness
             .admission
             .checks

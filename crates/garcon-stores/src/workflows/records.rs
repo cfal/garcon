@@ -472,6 +472,25 @@ pub enum ClaimOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum BudgetProbe {
+    Limited {
+        operation_id: String,
+    },
+    Available {
+        operation_id: String,
+    },
+    Moved {
+        operation_id: String,
+        status: WorkflowOperationStatus,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfirmLinkRequest {
     pub run_id: String,

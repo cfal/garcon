@@ -14,6 +14,7 @@ use garcon_contract::{
     chat_modes::ThinkingMode,
     error_codes::ErrorCode,
     execution_defaults::{is_thinking_mode_supported, normalize_supported_thinking_mode},
+    executors::{ExecutorId, effective_executor_id},
 };
 use garcon_js::{OptionalNullable, json::Opaque};
 use garcon_ledger::store::TranscriptReadSignal;
@@ -37,7 +38,9 @@ use crate::{
         ForkChatInput, ForkChatService, ForkCleanupErrors, ForkCreationCleanupError, ForkFidelity,
         ForkedChat, NativeForkMaterializationUnknown, UnresolvedNativeFork,
     },
-    managed_operation::{ManagedAttemptFence, ManagedCheckpoint, ManagedPointFork},
+    managed_operation::{
+        ManagedAttemptFence, ManagedCheckpoint, ManagedPointFork, ManagedStartKind,
+    },
     session_commands::{ScheduleAcceptedHttpRun, SessionCommands},
     session_types::{NativeForkCleanup, RunAgentTurnOptions},
     turn_identity::TurnCommandType,
@@ -58,6 +61,8 @@ pub struct ForkCommands {
 
 struct ManagedForkRun {
     checkpoint: ManagedCheckpoint,
+    executor_id: ExecutorId,
+    project_path: String,
     turn_id: String,
     fence: ManagedAttemptFence,
 }
@@ -188,6 +193,8 @@ impl ForkCommands {
         }
         let ManagedPointFork {
             checkpoint,
+            executor_id,
+            project_path,
             chat_id,
             client_request_id,
             client_message_id,
@@ -221,6 +228,8 @@ impl ForkCommands {
                     deadline,
                     Some(ManagedForkRun {
                         checkpoint,
+                        executor_id,
+                        project_path,
                         turn_id,
                         fence,
                     }),
@@ -290,8 +299,16 @@ impl ForkCommands {
                     None,
                 )
                 .await?;
-            if let Some(checkpoint) = checkpoint {
-                selection.require_native_point(checkpoint)?;
+            if let Some(managed) = &managed {
+                selection.require_native_point(managed)?;
+                let source = &selection.source;
+                let integration = session
+                    .directory
+                    .require(&source.agent_id, source.executor_id.as_deref())?;
+                ManagedStartKind::Agent.validate_model(
+                    &integration,
+                    input.model.as_deref().unwrap_or(&source.model),
+                )?;
             }
             assert_agent_available(&session.directory, &selection.source)?;
             let mut attachments = AttachmentSupportInput::from_chat(
@@ -546,16 +563,26 @@ fn fork_run_payload(
                 serde_json::to_value(&managed.checkpoint)?,
             );
             payload.insert("turnId".into(), json!(managed.turn_id));
+            payload.insert("executorId".into(), json!(managed.executor_id));
+            payload.insert("projectPath".into(), json!(managed.project_path));
         }
     }
     Ok(payload.into())
 }
 
 impl ForkSelection {
-    fn require_native_point(
-        &mut self,
-        checkpoint: &ManagedCheckpoint,
-    ) -> ExecutionOperationResult<()> {
+    fn require_native_point(&mut self, managed: &ManagedForkRun) -> ExecutionOperationResult<()> {
+        let checkpoint = &managed.checkpoint;
+        if self.source.project_path != managed.project_path
+            || effective_executor_id(self.source.executor_id.as_deref()) != managed.executor_id
+        {
+            return Err(validation(
+                ErrorCode::STALE_CHAT_OWNERSHIP,
+                "The fork source no longer uses the approved executor and project path.",
+                409,
+            )
+            .into());
+        }
         if self.source.agent_ownership_epoch != checkpoint.agent_ownership_epoch {
             return Err(
                 crate::command_validation_error::CommandValidationError::new(

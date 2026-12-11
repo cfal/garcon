@@ -6,7 +6,7 @@ use garcon_contract::{
 use garcon_execution::{
     managed_operation::{
         ManagedAttemptFence, ManagedChatStart, ManagedCheckpoint, ManagedForkSettings,
-        ManagedPointFork, ManagedTurnKey,
+        ManagedPointFork, ManagedStartKind, ManagedTurnKey,
     },
     start_commands::ChatStartInput,
 };
@@ -55,14 +55,18 @@ pub(super) fn managed_request(dispatch: &Dispatch<'_>) -> Result<ManagedRequest,
             Ok(fresh_start(
                 dispatch,
                 agent_command(prompt, dispatch.data),
-                None,
+                ManagedStartKind::Agent,
             ))
         }
         (WorkflowOperationKind::Shell, None) => {
             let script = required(dispatch.action.script.as_deref(), "script")?;
             let input = WorkflowInputJson::parse(&workflow_data_json(dispatch.data))
                 .map_err(|error| error.to_string())?;
-            Ok(fresh_start(dispatch, script.to_owned(), Some(input)))
+            Ok(fresh_start(
+                dispatch,
+                script.to_owned(),
+                ManagedStartKind::Shell(input),
+            ))
         }
         (WorkflowOperationKind::Fork, Some(source)) => {
             let prompt = required(dispatch.action.prompt.as_deref(), "prompt")?;
@@ -95,11 +99,7 @@ fn routing(launch: &ApprovedLaunch) -> CommandRoutingOverrides {
     }
 }
 
-fn fresh_start(
-    dispatch: &Dispatch<'_>,
-    command: String,
-    workflow_input: Option<WorkflowInputJson>,
-) -> ManagedRequest {
+fn fresh_start(dispatch: &Dispatch<'_>, command: String, kind: ManagedStartKind) -> ManagedRequest {
     let launch = dispatch.launch;
     let reservation = dispatch.reservation;
     ManagedRequest::Start(Box::new(ManagedChatStart {
@@ -125,7 +125,7 @@ fn fresh_start(
             user_message_presentation: None,
             ordered_preamble_ids: None,
         },
-        workflow_input,
+        kind,
         fence: dispatch.fence.clone(),
     }))
 }
@@ -150,6 +150,8 @@ fn point_fork(
             anchor_ordinal: source.anchor_ordinal,
             agent_ownership_epoch: source.agent_ownership_epoch.clone(),
         },
+        executor_id: launch.executor_id.clone(),
+        project_path: launch.project_path.clone(),
         chat_id: reservation.chat_id.clone(),
         client_request_id: reservation.request_id.clone(),
         client_message_id: reservation.client_message_id.clone(),

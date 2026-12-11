@@ -11,19 +11,22 @@ use garcon_chats::{
     chat_tag_mutation_service::ChatTagMutationService,
     metadata_store::{MetadataIndex, ledger_transcript_source::LedgerMetadataSource},
     registry_entry_codec::normalize_chat_registry_entry,
-    store::{ChatRegistry, NewChatRegistryEntry},
+    store::{ChatRegistry, ChatRegistryProjectPathUpdate, NewChatRegistryEntry},
 };
 use garcon_contract::{
     chat_command_contracts::CommandRoutingOverrides,
     chat_id::{ChatId, parse_chat_id},
     chat_types::parse_chat_message,
+    error_codes::ErrorCode,
     executors::AgentExecutionTarget,
+    ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_execution::{
     catalog_service::AgentCatalogService,
     command_chat_projection::CommandChatProjection,
     command_ledger::{CommandLedger, command_ledger_key},
     command_support::CommandSupport,
+    command_validation_error::CommandValidationError,
     fork_chat::{ForkChatService, ForkSessionRequest, ForkSessions},
     fork_commands::ForkCommands,
     fork_native_history_reader::ForkNativeHistoryInput,
@@ -39,7 +42,9 @@ use garcon_execution::{
     turn_identity::TurnIdentity,
     types::{ChatExecutionCommands, ExecutionOperationResult},
 };
-use garcon_interface::{integration::AgentIntegration, resources::AgentResourceScope};
+use garcon_interface::{
+    integration::AgentIntegration, resources::AgentResourceScope, services::AgentLiteralExecution,
+};
 use garcon_js::{OptionalNullable, clock::ManualClock, json::Opaque};
 use garcon_ledger::{
     contracts::{
@@ -246,6 +251,8 @@ fn checkpoint() -> ManagedCheckpoint {
 fn request(fence: &ManagedAttemptFence) -> ManagedPointFork {
     ManagedPointFork {
         checkpoint: checkpoint(),
+        executor_id: "local".into(),
+        project_path: "/project".into(),
         chat_id: id(CHILD),
         client_request_id: "managed-request".into(),
         client_message_id: "managed-message".into(),
@@ -344,7 +351,12 @@ async fn harness(root: &Path, scenario: &str) -> Harness {
     )
     .await
     .unwrap();
-    let integration = crate::adoption_adapters::fixture_integration(None, None);
+    let mut integration = crate::adoption_adapters::fixture_integration(None, None);
+    Rc::get_mut(&mut integration).unwrap().literal_execution = Some(AgentLiteralExecution {
+        selection_label: "Synthetic command mode".into(),
+        input_format_by_model: json!({ "command-model": "plain" }).into(),
+        command_models: vec!["command-model".into()],
+    });
     let directory = Rc::new(AgentDirectory::new(Rc::new(Directory(integration))));
     let gate = Rc::new(Gate::default());
     let lock = Rc::new(KeyedLock::new());
@@ -426,6 +438,124 @@ fn runs(ports: &Ports) -> usize {
         .iter()
         .filter(|effect| effect[0] == "run")
         .count()
+}
+
+impl Harness {
+    async fn assert_refused_before_fork(&self, error: Box<dyn std::error::Error>, code: ErrorCode) {
+        assert_eq!(
+            error.downcast_ref::<CommandValidationError>().unwrap().code,
+            code
+        );
+        let record = self
+            .commands
+            .session
+            .ledger
+            .get_record(&command_ledger_key("fork-run", CHILD, "managed-request"))
+            .await;
+        assert!(record.is_none());
+        assert!(matches!(
+            classify_point_fork_failure(None, error),
+            ManagedDispatchError::Refused(_)
+        ));
+        self.queue.wait_for_dispatches().await.unwrap();
+        assert!(self.forks.calls.borrow().is_empty());
+        assert_eq!(runs(&self.ports), 0);
+        assert!(!self.chats.has_chat(CHILD));
+    }
+}
+
+#[tokio::test]
+async fn managed_fork_refuses_the_selected_command_mode_before_copying() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let harness = harness(root.path(), "literal-fork-refused").await;
+            let mut request = request(&ManagedAttemptFence::new());
+            request.settings.model = Some("command-model".into());
+            let error = harness
+                .commands
+                .submit_managed_point_fork_run(request)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("literal command mode"));
+            harness
+                .assert_refused_before_fork(error, ErrorCode::VALIDATION_FAILED)
+                .await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn relocation_while_waiting_for_the_source_lock_refuses_the_copy_without_an_epoch_change() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let harness = harness(root.path(), "relocated-fork-refused").await;
+            let request = request(&ManagedAttemptFence::new());
+            let before = harness.chats.get_chat(SOURCE).unwrap();
+            let mut submitted =
+                std::pin::pin!(harness.commands.submit_managed_point_fork_run(request));
+            harness
+                .lock
+                .run_exclusive(
+                    &format!("chat:{SOURCE}"),
+                    || async {
+                        assert!(futures::poll!(submitted.as_mut()).is_pending());
+                        harness
+                            .chats
+                            .update_project_path(
+                                SOURCE,
+                                ChatRegistryProjectPathUpdate {
+                                    path: ChatProjectPathUpdatedPayload {
+                                        chat_id: SOURCE.into(),
+                                        previous_project_path: before.project_path,
+                                        project_path: "/relocated".into(),
+                                        effective_project_key: "/relocated".into(),
+                                    },
+                                    native_session: OptionalNullable::ABSENT,
+                                },
+                            )
+                            .await
+                            .unwrap()
+                            .unwrap();
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+            let current = harness.chats.get_chat(SOURCE).unwrap();
+            assert_eq!(current.project_path, "/relocated");
+            assert_eq!(current.agent_ownership_epoch, before.agent_ownership_epoch);
+            assert_eq!(current.agent_session_id, before.agent_session_id);
+            let error = tokio::time::timeout(Duration::from_secs(3), submitted)
+                .await
+                .unwrap()
+                .unwrap_err();
+            harness
+                .assert_refused_before_fork(error, ErrorCode::STALE_CHAT_OWNERSHIP)
+                .await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn managed_fork_refuses_a_source_on_a_different_executor_before_copying() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let harness = harness(root.path(), "wrong-executor-fork-refused").await;
+            let mut request = request(&ManagedAttemptFence::new());
+            request.executor_id = "approved-remote".into();
+            let error = harness
+                .commands
+                .submit_managed_point_fork_run(request)
+                .await
+                .unwrap_err();
+            harness
+                .assert_refused_before_fork(error, ErrorCode::STALE_CHAT_OWNERSHIP)
+                .await;
+        })
+        .await;
 }
 
 async fn stop_while_parked(harness: &Harness, fence: &ManagedAttemptFence, park: &Notify) {

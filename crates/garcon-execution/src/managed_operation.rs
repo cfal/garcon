@@ -6,11 +6,16 @@ use garcon_contract::{
     chat_id::ChatId,
     chat_modes::{PermissionMode, ThinkingMode},
     command_output::CommandCapture,
+    error_codes::ErrorCode,
+    executors::ExecutorId,
 };
-use garcon_interface::execution_v5::WorkflowInputJson;
+use garcon_interface::{execution_v5::WorkflowInputJson, integration::AgentIntegration};
 use serde::{Deserialize, Serialize};
 
-use crate::start_commands::ChatStartInput;
+use crate::{
+    command_support::validation, command_validation_error::CommandValidationError,
+    start_commands::ChatStartInput,
+};
 
 pub mod dispatch;
 pub mod observer;
@@ -137,8 +142,34 @@ impl ManagedAttemptFence {
 pub struct ManagedChatStart {
     pub turn_id: String,
     pub input: ChatStartInput,
-    pub workflow_input: Option<WorkflowInputJson>,
+    pub kind: ManagedStartKind,
     pub fence: ManagedAttemptFence,
+}
+
+pub enum ManagedStartKind {
+    Agent,
+    Shell(WorkflowInputJson),
+}
+
+impl ManagedStartKind {
+    pub(crate) fn validate_model(
+        &self,
+        integration: &AgentIntegration,
+        model: &str,
+    ) -> Result<(), CommandValidationError> {
+        let runs_commands = integration
+            .literal_execution
+            .as_ref()
+            .is_some_and(|literal| literal.runs_commands(model));
+        let message = match (self, runs_commands) {
+            (Self::Agent, true) => {
+                "A workflow agent or fork cannot use a literal command mode. Declare a Shell action instead."
+            }
+            (Self::Shell(_), false) => "A workflow Shell action requires a literal command mode.",
+            _ => return Ok(()),
+        };
+        Err(validation(ErrorCode::VALIDATION_FAILED, message, 422))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -153,6 +184,8 @@ pub struct ManagedForkSettings {
 #[derive(Debug, Clone)]
 pub struct ManagedPointFork {
     pub checkpoint: ManagedCheckpoint,
+    pub executor_id: ExecutorId,
+    pub project_path: String,
     pub chat_id: ChatId,
     pub client_request_id: String,
     pub client_message_id: String,

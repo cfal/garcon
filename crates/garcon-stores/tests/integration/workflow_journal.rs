@@ -26,14 +26,14 @@ use garcon_stores::workflows::{
     limits::{MAX_PAYLOAD_BYTES, MAX_PENDING_BYTES},
     records::{
         AbandonRequest, AddItemRequest, AddOperationRequest, ArchiveRequest, AttemptOutcome,
-        AttemptReservation, AttemptStatus, BudgetExtended, CheckpointCapture, ClaimOutcome,
-        ClaimRequest, CloseIntakeRequest, CommitOutcome, DecideRequest, DeleteDefinitionRequest,
-        ExtendBudgetRequest, JournalCommit, JournalEventKind, NewDelivery, NewOperation,
-        NewSubscription, OpenedJournal, OperationOrigin, PinnedBundle, PublishRequest, Receipt,
-        ReconcileRequest, RetryRequest, RunAttention, RunBudget, RunConsent, RunFilter,
-        RunSnapshot, RunSource, RunStatus, RunTargets, RunTerminal, SettleOutcome, SettleRequest,
-        Settlement, SignalOutcome, SignalRequest, SignalSource, StartRunRequest, StartedRun,
-        StopRequest,
+        AttemptReservation, AttemptStatus, BudgetExtended, BudgetProbe, CheckpointCapture,
+        ClaimOutcome, ClaimRequest, CloseIntakeRequest, CommitOutcome, DecideRequest,
+        DeleteDefinitionRequest, ExtendBudgetRequest, JournalCommit, JournalEventKind, NewDelivery,
+        NewOperation, NewSubscription, OpenedJournal, OperationOrigin, PinnedBundle,
+        PublishRequest, Receipt, ReconcileRequest, RetryRequest, RunAttention, RunBudget,
+        RunConsent, RunFilter, RunSnapshot, RunSource, RunStatus, RunTargets, RunTerminal,
+        SettleOutcome, SettleRequest, Settlement, SignalOutcome, SignalRequest, SignalSource,
+        StartRunRequest, StartedRun, StopRequest,
     },
     store::{WORKFLOW_DATABASE_FILE, WorkflowStoreOptions},
 };
@@ -2672,5 +2672,116 @@ fn pending_decisions_are_a_byte_bounded_prefix_that_advances_as_decisions_settle
             .map(|decision| decision.id.clone())
             .collect::<Vec<_>>()
     );
+    harness.close();
+}
+
+#[test]
+fn a_budget_probe_marks_only_still_exhausted_work_and_never_charges() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(1);
+    let (first, second, third) = (agent(0, "write"), agent(1, "review"), agent(2, "probe"));
+    harness.commit(vec![first.clone(), second.clone(), third.clone()]);
+    let used = |harness: &Harness| {
+        harness
+            .block(harness.journal.run(RUN.into()))
+            .unwrap()
+            .unwrap()
+            .summary
+            .budget
+            .launches_used
+    };
+    let attempts = |harness: &Harness| {
+        harness
+            .block(harness.journal.attempts(RUN.into(), None))
+            .unwrap()
+            .items
+            .len()
+    };
+    let probe = |harness: &Harness, operation: &NewOperation| {
+        harness.block(
+            harness
+                .journal
+                .limit_if_exhausted(RUN.into(), operation.id.clone()),
+        )
+    };
+    assert_eq!(
+        probe(&harness, &second).unwrap(),
+        BudgetProbe::Available {
+            operation_id: second.id.clone()
+        }
+    );
+    assert_eq!(harness.status(&second.id), WorkflowOperationStatus::Pending);
+    assert_eq!((used(&harness), attempts(&harness)), (0, 0));
+    harness.claim(&first.id, "a");
+    assert_eq!(used(&harness), 1);
+    assert_eq!(
+        probe(&harness, &first).unwrap(),
+        BudgetProbe::Moved {
+            operation_id: first.id.clone(),
+            status: WorkflowOperationStatus::Running,
+        }
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            probe(&harness, &second).unwrap(),
+            BudgetProbe::Limited {
+                operation_id: second.id.clone()
+            }
+        );
+    }
+    assert_eq!(
+        harness.status(&second.id),
+        WorkflowOperationStatus::BudgetLimited
+    );
+    assert_eq!((used(&harness), attempts(&harness)), (1, 1));
+    let version = harness.version();
+    harness
+        .block(harness.journal.extend_budget(ExtendBudgetRequest {
+            receipt: receipt("extend"),
+            run_id: RUN.into(),
+            expected_version: version,
+            budget: RunBudget {
+                launches: 2,
+                per_action: BTreeMap::new(),
+            },
+            consent: RunConsent {
+                preview_digest: "preview-digest-2".into(),
+                bypass_confirmed: false,
+                confirmed_by: "user-a".into(),
+                confirmed_at: "2025-01-02T00:00:00.000Z".into(),
+            },
+        }))
+        .unwrap();
+    assert_eq!(
+        probe(&harness, &second).unwrap(),
+        BudgetProbe::Available {
+            operation_id: second.id.clone()
+        }
+    );
+    assert_eq!(harness.status(&second.id), WorkflowOperationStatus::Pending);
+    assert_eq!((used(&harness), attempts(&harness)), (1, 1));
+    assert!(matches!(
+        harness.claim(&second.id, "b"),
+        ClaimOutcome::Claimed { .. }
+    ));
+    assert_eq!(used(&harness), 2);
+    assert_eq!(
+        probe(&harness, &third).unwrap(),
+        BudgetProbe::Limited {
+            operation_id: third.id.clone()
+        }
+    );
+    harness
+        .block(harness.journal.stop(StopRequest {
+            receipt: receipt("stop"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    assert_eq!(
+        kind(probe(&harness, &third)),
+        WorkflowStoreErrorKind::Conflict
+    );
+    assert_eq!(harness.status(&third.id), WorkflowOperationStatus::Stopped);
     harness.close();
 }

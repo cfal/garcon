@@ -45,7 +45,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::managed_operation::ManagedAttemptFence;
+use crate::managed_operation::{ManagedAttemptFence, ManagedChatStart, ManagedStartKind};
 use crate::{
     attachment_admission::{
         AttachmentSupportInput, CatalogCapabilities, assert_attachments_supported,
@@ -196,18 +196,21 @@ impl StartCommands {
         let owner = self.clone();
         self.support
             .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
-                owner.submit_start_locked(input, deadline, None, None).await
+                owner.submit_start_locked(input, deadline, None).await
             })
             .await
     }
 
     pub async fn submit_managed_start(
         self: &Rc<Self>,
-        input: ChatStartInput,
-        turn_id: String,
-        workflow_input: Option<WorkflowInputJson>,
-        fence: ManagedAttemptFence,
+        request: ManagedChatStart,
     ) -> ExecutionOperationResult<StartChatResponse> {
+        let ManagedChatStart {
+            input,
+            turn_id,
+            kind,
+            fence,
+        } = request;
         if input.origin == ChatStartOrigin::AgentCommand || turn_id.is_empty() {
             return Err(validation(
                 ErrorCode::VALIDATION_FAILED,
@@ -223,8 +226,11 @@ impl StartCommands {
                     .submit_start_locked(
                         input,
                         deadline,
-                        Some(ManagedStartAttempt { turn_id, fence }),
-                        workflow_input,
+                        Some(ManagedStartAttempt {
+                            turn_id,
+                            kind,
+                            fence,
+                        }),
                     )
                     .await
             })
@@ -236,7 +242,6 @@ impl StartCommands {
         input: ChatStartInput,
         deadline: f64,
         managed: Option<ManagedStartAttempt>,
-        workflow_input: Option<WorkflowInputJson>,
     ) -> ExecutionOperationResult<StartChatResponse> {
         let id = input.chat_id.clone();
         if let Some(record) = self.replay_start(&input, None).await? {
@@ -252,7 +257,12 @@ impl StartCommands {
             managed.fence.check()?;
         }
         let input = self
-            .normalize_start(input, deadline, None, workflow_input)
+            .normalize_start(
+                input,
+                deadline,
+                None,
+                managed.as_ref().map(|attempt| &attempt.kind),
+            )
             .await?;
         let record = self.admit_start(input, deadline, None, managed).await?;
         self.response(id, record, CommandStatus::Accepted).await
@@ -304,7 +314,7 @@ impl StartCommands {
         input: ChatStartInput,
         deadline: f64,
         snapshot: Option<delegated::StartSnapshot>,
-        workflow_input: Option<WorkflowInputJson>,
+        managed: Option<&ManagedStartKind>,
     ) -> ExecutionOperationResult<NormalizedChatStart> {
         let executor_id = effective_executor_id(input.executor_id.as_deref());
         let executor_id = parse_executor_id(&Value::String(executor_id))
@@ -322,21 +332,8 @@ impl StartCommands {
                 )
             })?;
         let literal = integration.literal_execution.is_some();
-        if workflow_input.is_some()
-            && !integration
-                .literal_execution
-                .as_ref()
-                .is_some_and(|literal| literal.runs_commands(&input.model))
-        {
-            return Err(validation(
-                ErrorCode::VALIDATION_FAILED,
-                format!(
-                    "Workflow input data is accepted only by a command mode, not {} {}",
-                    input.agent_id, input.model
-                ),
-                400,
-            )
-            .into());
+        if let Some(kind) = managed {
+            kind.validate_model(&integration, &input.model)?;
         }
         if !is_thinking_mode_supported(
             input.thinking_mode,
@@ -464,7 +461,10 @@ impl StartCommands {
             command,
             preamble_selection,
             snapshot,
-            workflow_input,
+            workflow_input: match managed {
+                Some(ManagedStartKind::Shell(input)) => Some(input.clone()),
+                _ => None,
+            },
         })
     }
 
@@ -738,6 +738,7 @@ impl StartCommands {
 
 struct ManagedStartAttempt {
     turn_id: String,
+    kind: ManagedStartKind,
     fence: ManagedAttemptFence,
 }
 

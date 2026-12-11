@@ -58,8 +58,9 @@ use garcon_interface::{
     },
     services::{
         AgentCatalog, AgentCatalogRequest, AgentCatalogSnapshot, AgentCompaction, AgentEndpoints,
-        AgentLifecycle, AgentSteerFailureOutcome, AgentSteerRequest, AgentSteerResult,
-        AgentSteerTarget, AgentSteerTargetKind, AgentSteerTargetRequest, AgentSteering,
+        AgentLifecycle, AgentLiteralExecution, AgentSteerFailureOutcome, AgentSteerRequest,
+        AgentSteerResult, AgentSteerTarget, AgentSteerTargetKind, AgentSteerTargetRequest,
+        AgentSteering,
     },
     terminals::ExecutionTerminalService,
     transcript::AgentNativeSessionRef,
@@ -148,7 +149,14 @@ impl Local {
                 },
                 configuration: vec![],
             },
-            literal_execution: None,
+            literal_execution: provider
+                .command_model
+                .get()
+                .map(|model| AgentLiteralExecution {
+                    selection_label: "Synthetic literal input".into(),
+                    input_format_by_model: json!({}).into(),
+                    command_models: vec![model.into()],
+                }),
             attachments: None,
             execution: provider.clone(),
             producers: provider.clone(),
@@ -364,6 +372,7 @@ impl ExecutionProjectService for Project {
 #[derive(Default)]
 pub(in crate::server::tests) struct Provider {
     pub(super) supports_images: Cell<bool>,
+    pub(super) command_model: Cell<Option<&'static str>>,
     pub(super) endpoint_fixture: Cell<bool>,
     pub(super) validated_endpoints: RefCell<Vec<(AgentEndpointSelection, Option<f64>)>>,
     agent_id: OnceCell<String>,
