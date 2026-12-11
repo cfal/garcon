@@ -1,6 +1,8 @@
 use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_interface::errors::AgentDeliveryOutcome;
 
+use crate::runtime_router_errors::dispatch_failure_detail;
+
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -290,10 +292,10 @@ impl ChatExecutionCoordinator {
             .ownership
             .attempt(chat)
             .ok_or_else(|| std::io::Error::other("Direct turn execution attempt is missing"))?;
-        if let Some(identity) = identity
-            && !attempt.matches(Some(&identity))
+        if let Some(identity) = &identity
+            && !attempt.matches(Some(identity))
         {
-            attempt.replace_reserved_turn(identity)?;
+            attempt.replace_reserved_turn(identity.clone())?;
         }
         attempt.mark_launching();
         let dispatched = contain_future("execution.direct.dispatch", async {
@@ -314,9 +316,16 @@ impl ChatExecutionCoordinator {
         let (outcome, result) = match self.execution_result(dispatched) {
             Ok(()) => (DirectOutcome::Completed, Ok(())),
             Err(error) => {
-                let cancelled_in_flight = reservation.execution_admission.abort_reason().is_some()
-                    && as_agent_call_error(error.as_ref())
-                        .is_some_and(|call| call.outcome == AgentDeliveryOutcome::Unknown);
+                let delivery_unknown = as_agent_call_error(error.as_ref())
+                    .is_some_and(|call| call.outcome == AgentDeliveryOutcome::Unknown);
+                let certainty = if delivery_unknown {
+                    DirectDispatchCertainty::Unknown
+                } else {
+                    DirectDispatchCertainty::Definite
+                };
+                let detail = dispatch_failure_detail(error.as_ref());
+                let cancelled_in_flight =
+                    reservation.execution_admission.abort_reason().is_some() && delivery_unknown;
                 let mut failure = if cancelled_in_flight {
                     admission_error(reservation)
                 } else {
@@ -333,16 +342,24 @@ impl ChatExecutionCoordinator {
                         ),
                     };
                 }
+                let reported = match identity.as_ref() {
+                    Some(turn) if !attempt.has_terminal_commit() => self.emit(
+                        CoordinatorEvent::DirectDispatchFailed(chat, turn, certainty, &detail),
+                    ),
+                    _ => Ok(()),
+                };
                 let publish = if reservation.execution_admission.signal().is_cancelled()
                     || attempt.has_terminal_commit()
                 {
-                    Ok(())
+                    reported
                 } else {
-                    self.emit(CoordinatorEvent::TurnFailed(
-                        chat,
-                        &failure.to_string(),
-                        &options,
-                    ))
+                    reported.and_then(|()| {
+                        self.emit(CoordinatorEvent::TurnFailed(
+                            chat,
+                            &failure.to_string(),
+                            &options,
+                        ))
+                    })
                 };
                 (DirectOutcome::Failed, publish.and(Err(failure)))
             }

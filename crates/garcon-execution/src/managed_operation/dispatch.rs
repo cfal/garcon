@@ -32,6 +32,7 @@ impl ManagedOperations {
             turn_id,
             input,
             workflow_input,
+            fence,
         } = request;
         let turn = ManagedTurnKey {
             chat_id: input.chat_id.clone(),
@@ -40,7 +41,7 @@ impl ManagedOperations {
         let key = command_ledger_key("chat-start", &input.chat_id, &input.client_request_id);
         match self
             .start
-            .submit_managed_start(input, turn_id, workflow_input)
+            .submit_managed_start(input, turn_id, workflow_input, fence)
             .await
         {
             Ok(response) => Ok(ManagedDispatch {

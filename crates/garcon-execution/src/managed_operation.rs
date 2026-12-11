@@ -1,3 +1,5 @@
+use std::{cell::Cell, rc::Rc};
+
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     chat_command_contracts::CommandRoutingOverrides,
@@ -47,6 +49,11 @@ pub enum ManagedUnknownReason {
     ViewReplaced,
     PublicationGap,
     CommandOutcomeUnknown,
+    SignalLimitExceeded,
+    ResultTooLarge,
+    CoreTerminal,
+    DispatchUncertain,
+    LateAttach,
     ObserverClosed,
 }
 
@@ -94,13 +101,44 @@ pub struct ManagedSignalOccurrence {
 )]
 pub enum ManagedTurnEvent {
     Signal { occurrence: ManagedSignalOccurrence },
+    Uncertain { reason: ManagedUnknownReason },
     Settled { evidence: ManagedTurnEvidence },
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ManagedAttemptFence(Rc<Cell<bool>>);
+
+#[derive(Debug, thiserror::Error)]
+#[error("The managed attempt was stopped before dispatch")]
+pub struct ManagedAttemptFenced;
+
+impl ManagedAttemptFence {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn close(&self) {
+        self.0.set(true);
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.0.get()
+    }
+
+    pub(crate) fn check(&self) -> Result<(), ManagedAttemptFenced> {
+        if self.is_closed() {
+            Err(ManagedAttemptFenced)
+        } else {
+            Ok(())
+        }
+    }
 }
 
 pub struct ManagedChatStart {
     pub turn_id: String,
     pub input: ChatStartInput,
     pub workflow_input: Option<WorkflowInputJson>,
+    pub fence: ManagedAttemptFence,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -112,7 +150,7 @@ pub struct ManagedForkSettings {
     pub routing: CommandRoutingOverrides,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct ManagedPointFork {
     pub checkpoint: ManagedCheckpoint,
     pub chat_id: ChatId,
@@ -121,6 +159,7 @@ pub struct ManagedPointFork {
     pub turn_id: String,
     pub command: String,
     pub settings: ManagedForkSettings,
+    pub fence: ManagedAttemptFence,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +174,12 @@ pub enum ManagedDispatchError {
     Refused(Box<dyn std::error::Error>),
     #[error("{0}")]
     Uncertain(Box<dyn std::error::Error>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirectDispatchCertainty {
+    Definite,
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

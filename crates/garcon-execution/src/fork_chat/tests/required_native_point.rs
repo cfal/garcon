@@ -126,3 +126,45 @@ async fn ordinary_forks_still_fall_back_to_a_sessionless_child() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn a_lost_or_unconfirmed_native_copy_is_reported_as_possibly_materialized() {
+    LocalSet::new()
+        .run_until(async {
+            for mode in [ForkMode::LostReply, ForkMode::UnconfirmedDiscard] {
+                let root = tempfile::tempdir().unwrap();
+                let (service, _, source) = fixture(root.path(), mode, true).await;
+                let error = fork_at(&service, &source, 3, required("source-view", 2))
+                    .await
+                    .err()
+                    .unwrap();
+                assert!(error.is::<NativeForkMaterializationUnknown>(), "{error}");
+                assert!(service.registry.get_chat(TARGET).is_none());
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn ordinary_forks_keep_their_lost_reply_and_cleanup_errors() {
+    LocalSet::new()
+        .run_until(async {
+            for mode in [ForkMode::LostReply, ForkMode::UnconfirmedDiscard] {
+                let root = tempfile::tempdir().unwrap();
+                let (service, _, source) = fixture(root.path(), mode, true).await;
+                let error = fork_at(
+                    &service,
+                    &source,
+                    3,
+                    ForkFidelity::Ordinary {
+                        allow_handoff_fork: false,
+                    },
+                )
+                .await
+                .err()
+                .unwrap();
+                assert!(!error.is::<NativeForkMaterializationUnknown>(), "{error}");
+            }
+        })
+        .await;
+}

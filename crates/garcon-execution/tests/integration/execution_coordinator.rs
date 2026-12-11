@@ -46,6 +46,7 @@ use garcon_execution::{
     command_ledger::{CommandLedger, LedgerAcceptInput, LedgerAcceptResult},
     control_input_delivery::ControlInputSignal,
     control_state::{StoredControlInputEntry, StoredControlReceipt, StoredQueueEntryStatus},
+    managed_operation::DirectDispatchCertainty,
     queue_steer_error::QueueEntrySteerError,
     session_types::{AgentSteerOptions, RunAgentTurnOptions},
     transcript_mutation::TranscriptMutationCoordinator,
@@ -191,6 +192,12 @@ impl AgentTurnRunnerPort for Ports {
         }
         if self.scenario == "literal-admission-failed" {
             return Err("Unavailable executable".into());
+        }
+        if self.scenario == "lost-launch-reply" {
+            return Err(Box::new(garcon_interface::errors::AgentCallError::new(
+                garcon_interface::errors::AgentDeliveryOutcome::Unknown,
+                "Synthetic lost launch reply",
+            )));
         }
         if self.scenario == "literal-start-compensation" {
             self.exists.set(false);
@@ -3447,6 +3454,63 @@ async fn an_idle_listener_may_query_and_reserve_the_chat_it_was_told_about() {
                 (first_calls.get(), sibling_calls.get(), added_calls.get()),
                 (1, 2, 1)
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reports_the_certainty_of_a_reserved_turn_that_fails_before_any_terminal() {
+    LocalSet::new()
+        .run_until(async {
+            for (scenario, certainty, message) in [
+                (
+                    "literal-admission-failed",
+                    DirectDispatchCertainty::Definite,
+                    "Unavailable executable",
+                ),
+                (
+                    "lost-launch-reply",
+                    DirectDispatchCertainty::Unknown,
+                    "Synthetic lost launch reply",
+                ),
+            ] {
+                let (execution, ports) = fixture(scenario);
+                let reported = Rc::new(RefCell::new(Vec::new()));
+                let _failed = execution.on_direct_dispatch_failed({
+                    let reported = reported.clone();
+                    move |chat, turn, certainty, failure| {
+                        reported.borrow_mut().push((
+                            chat.to_owned(),
+                            turn.turn_id.clone(),
+                            certainty,
+                            failure.message.clone(),
+                        ));
+                        Ok(())
+                    }
+                });
+                let reserved = execution
+                    .reserve_direct_turn(CHAT, &identity("first"))
+                    .unwrap();
+                let release = async {
+                    ports.launched.notified().await;
+                    ports.released.notify_one();
+                };
+                let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+                    tokio::join!(run(&execution, reserved), release)
+                })
+                .await
+                .unwrap();
+                assert!(result.is_err());
+                assert_eq!(
+                    *reported.borrow(),
+                    [(
+                        CHAT.to_owned(),
+                        Some("first".to_owned()),
+                        certainty,
+                        Some(message.to_owned()),
+                    )]
+                );
+            }
         })
         .await;
 }

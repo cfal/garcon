@@ -64,6 +64,8 @@ pub(crate) enum ForkMode {
     DeepNative,
     Unmaterialized,
     Unsupported,
+    LostReply,
+    UnconfirmedDiscard,
     CancelAfterFork,
     MissingHistory,
     ExitBeforeRegistration,
@@ -121,6 +123,12 @@ impl ForkSessions for Sessions {
         if matches!(self.mode, ForkMode::Unsupported) {
             return Ok(None);
         }
+        if matches!(self.mode, ForkMode::LostReply) {
+            return Err(Box::new(garcon_interface::errors::AgentCallError::new(
+                garcon_interface::errors::AgentDeliveryOutcome::Unknown,
+                "Synthetic lost fork reply",
+            )));
+        }
         let session = StartedAgentSession {
             agent_session_id: "forked-session".into(),
             native_session: None,
@@ -148,6 +156,12 @@ impl ForkSessions for Sessions {
 
     async fn discard(&self, cleanup: &NativeForkCleanup) -> ExecutionOperationResult<()> {
         self.calls.borrow_mut().push(json!({"discard": cleanup.session.agent_session_id, "instance": cleanup.scope.instance_id}));
+        if matches!(self.mode, ForkMode::UnconfirmedDiscard) {
+            return Err(Box::new(garcon_interface::errors::AgentCallError::new(
+                garcon_interface::errors::AgentDeliveryOutcome::Unknown,
+                "Synthetic lost discard reply",
+            )));
+        }
         Ok(())
     }
 
@@ -188,7 +202,10 @@ impl ForkSessions for Sessions {
             .await
             .map(Some);
         }
-        if matches!(self.mode, ForkMode::MissingHistory) {
+        if matches!(
+            self.mode,
+            ForkMode::MissingHistory | ForkMode::UnconfirmedDiscard
+        ) {
             return Err(DomainError::new(
                 ErrorCode::HISTORY_LOAD_FAILED,
                 "Synthetic native history is unavailable",

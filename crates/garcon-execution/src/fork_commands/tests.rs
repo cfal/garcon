@@ -10,6 +10,7 @@ use tokio::task::LocalSet;
 use crate::{
     command_ledger::CommandLedger,
     fork_chat::tests::{ForkMode, TARGET, fixture},
+    managed_operation::ManagedAttemptFence,
 };
 
 use super::*;
@@ -80,6 +81,8 @@ async fn fork_run_retry_defers_cleanup_to_the_recorded_native_instance_without_r
                     },
                 },
                 already_created: false,
+                fence: None,
+                materialization_unknown: Cell::new(false),
                 result: RefCell::default(),
                 native_cleanup: RefCell::default(),
             };
@@ -117,6 +120,101 @@ async fn fork_run_retry_defers_cleanup_to_the_recorded_native_instance_without_r
                 sessions.calls.borrow()[2],
                 json!({"discard":"forked-session","instance":"fork-fixture"})
             );
+        })
+        .await;
+}
+
+async fn managed_preparation(
+    root: &Path,
+    mode: ForkMode,
+    fence: ManagedAttemptFence,
+) -> (ForkRunPreparation, Rc<crate::fork_chat::tests::Sessions>) {
+    let (fork, sessions, source) = fixture(root, mode, true).await;
+    let fork = Rc::new(fork);
+    let ledger = Rc::new(CommandLedger::new(Default::default(), fork.clock.clone()).unwrap());
+    let (record, _) = accepted_record(
+        ledger
+            .accept(&LedgerAcceptInput {
+                command_type: "fork-run".into(),
+                chat_id: TARGET.into(),
+                client_request_id: "managed-request".into(),
+                payload: json!({}).into(),
+                turn_id: Some("managed-turn".into()),
+                entry_id: None,
+            })
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let preparation = ForkRunPreparation {
+        fork,
+        ledger,
+        command_key: record.key,
+        selection: ForkSelection {
+            source_chat_id: source.id,
+            target_chat_id: parse_chat_id(&json!(TARGET)).unwrap(),
+            source: source.entry,
+            up_to_ordinal: Some(3),
+            fidelity: ForkFidelity::RequiredNativePoint {
+                transcript_view_id: "source-view".into(),
+                anchor_ordinal: 2,
+            },
+        },
+        already_created: false,
+        fence: Some(fence),
+        materialization_unknown: Cell::new(false),
+        result: RefCell::default(),
+        native_cleanup: RefCell::default(),
+    };
+    (preparation, sessions)
+}
+
+#[tokio::test]
+async fn a_closed_fence_stops_a_managed_fork_before_native_creation() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let fence = ManagedAttemptFence::new();
+            let (preparation, sessions) =
+                managed_preparation(root.path(), ForkMode::Native, fence.clone()).await;
+            fence.close();
+            let stop = CancellationToken::new();
+            let error = preparation
+                .prepare(DirectInputPreparationContext {
+                    signal: &stop,
+                    assert_admission_active: &|| Ok(()),
+                })
+                .await
+                .unwrap_err();
+            assert!(error.is::<crate::managed_operation::ManagedAttemptFenced>());
+            assert!(sessions.calls.borrow().is_empty());
+            preparation.compensate().await.unwrap();
+            assert!(!preparation.fork.registry.has_chat(TARGET));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_lost_native_fork_reply_leaves_compensation_unresolved() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (preparation, sessions) =
+                managed_preparation(root.path(), ForkMode::LostReply, ManagedAttemptFence::new())
+                    .await;
+            let stop = CancellationToken::new();
+            let error = preparation
+                .prepare(DirectInputPreparationContext {
+                    signal: &stop,
+                    assert_admission_active: &|| Ok(()),
+                })
+                .await
+                .unwrap_err();
+            assert!(error.is::<NativeForkMaterializationUnknown>());
+            assert_eq!(sessions.calls.borrow().len(), 1);
+            let unresolved = preparation.compensate().await.unwrap_err();
+            assert!(unresolved.is::<UnresolvedNativeFork>());
+            assert!(!preparation.fork.registry.has_chat(TARGET));
         })
         .await;
 }

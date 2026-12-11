@@ -11,6 +11,9 @@ const GARCON_WORKFLOW_SIGNAL_OPEN: &str = "<garcon-workflow-signal";
 const GARCON_WORKFLOW_SIGNAL_CLOSE: &str = "</garcon-workflow-signal>";
 pub const WORKFLOW_SIGNAL_NAME_MAX_BYTES: usize = 64;
 pub const WORKFLOW_SIGNAL_KEY_MAX_BYTES: usize = 256;
+pub const WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES: usize = 16 * 1024;
+const WORKFLOW_SIGNAL_ENVELOPE_MAX_BYTES: usize = WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES + 1024;
+pub const WORKFLOW_SIGNALS_PER_MESSAGE_MAX: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +37,9 @@ pub fn parse_garcon_workflow_signal(content: &str) -> Option<GarconWorkflowSigna
     let payload_json = envelope
         .body
         .trim_matches(|unit| matches!(unit, ' ' | '\t' | '\r' | '\n'));
+    if payload_json.len() > WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES {
+        return None;
+    }
     parse_well_formed(payload_json).ok()?;
     Some(GarconWorkflowSignal {
         signal: signal.clone(),
@@ -59,25 +65,37 @@ pub fn extract_trailing_workflow_signals(
     }
     let content = message.content.as_str();
     let mut end = content.trim_end().len();
-    let mut signals = Vec::new();
-    while content[..end].ends_with(GARCON_WORKFLOW_SIGNAL_CLOSE) {
+    let mut candidates = Vec::new();
+    while content[..end].ends_with(GARCON_WORKFLOW_SIGNAL_CLOSE)
+        && candidates.len() <= WORKFLOW_SIGNALS_PER_MESSAGE_MAX
+    {
         let head = &content[..end];
         let Some(start) = head
             .rfind(GARCON_WORKFLOW_SIGNAL_OPEN)
             .filter(|&start| start == 0 || head.as_bytes()[start - 1] == b'\n')
         else {
-            return Some(WorkflowSignalExtraction::Malformed);
+            break;
         };
-        let Some(signal) = parse_garcon_workflow_signal(&head[start..]) else {
+        candidates.push(start..end);
+        end = content[..start].trim_end().len();
+    }
+    let earliest = candidates.last()?.start;
+    if inside_fenced_code(&content[..earliest]) {
+        return None;
+    }
+    if candidates.len() > WORKFLOW_SIGNALS_PER_MESSAGE_MAX {
+        return Some(WorkflowSignalExtraction::Malformed);
+    }
+    let mut signals = Vec::with_capacity(candidates.len());
+    for candidate in candidates.into_iter().rev() {
+        let parsed = (candidate.len() <= WORKFLOW_SIGNAL_ENVELOPE_MAX_BYTES)
+            .then(|| parse_garcon_workflow_signal(&content[candidate]))
+            .flatten();
+        let Some(signal) = parsed else {
             return Some(WorkflowSignalExtraction::Malformed);
         };
         signals.push(signal);
-        end = content[..start].trim_end().len();
     }
-    if signals.is_empty() || has_open_fence(&content[..end]) {
-        return None;
-    }
-    signals.reverse();
     let remainder = &content[..end];
     Some(WorkflowSignalExtraction::Signals {
         message: (!remainder.trim().is_empty()).then(|| AssistantMessage {
@@ -89,17 +107,31 @@ pub fn extract_trailing_workflow_signals(
     })
 }
 
-fn has_open_fence(content: &str) -> bool {
-    content
-        .lines()
-        .filter(|line| {
-            let indent = line.len() - line.trim_start_matches(' ').len();
-            let line = line.trim_start_matches(' ');
-            indent <= 3 && (line.starts_with("```") || line.starts_with("~~~"))
-        })
-        .count()
-        % 2
-        == 1
+fn inside_fenced_code(content: &str) -> bool {
+    let mut open: Option<(u8, usize)> = None;
+    for line in content.split('\n') {
+        let indent = line.bytes().take_while(|&byte| byte == b' ').count();
+        let rest = &line[indent..];
+        let Some(marker @ (b'`' | b'~')) = rest.bytes().next() else {
+            continue;
+        };
+        let run = rest.bytes().take_while(|&byte| byte == marker).count();
+        if indent > 3 || run < 3 {
+            continue;
+        }
+        let info = &rest[run..];
+        open = match open {
+            Some((opened, length))
+                if marker == opened && run >= length && info.trim().is_empty() =>
+            {
+                None
+            }
+            Some(fence) => Some(fence),
+            None if marker == b'`' && info.contains('`') => None,
+            None => Some((marker, run)),
+        };
+    }
+    open.is_some()
 }
 
 fn is_signal_name(value: &str) -> bool {
@@ -195,11 +227,22 @@ mod tests {
     }
 
     #[test]
-    fn leaves_quoted_inline_and_leading_signal_text_alone() {
+    fn leaves_quoted_indented_inline_and_leading_signal_text_alone() {
+        let malformed =
+            r#"<garcon-workflow-signal signal="finding" key="F-8">oops</garcon-workflow-signal>"#;
         for content in [
             format!("```\n{SIGNAL}"),
+            format!("```\n{malformed}"),
             format!("Example:\n```\n{SIGNAL}\n```\nEnd of example."),
-            format!("Inline {SIGNAL} text"),
+            format!("````markdown\n```\n{SIGNAL}"),
+            format!("~~~\n```\n{malformed}"),
+            format!("```\n```rust\n{SIGNAL}"),
+            format!("```\n``` trailing prose\n{SIGNAL}"),
+            format!("```\n~~~\n{SIGNAL}"),
+            format!("Code:\n\n    {SIGNAL}"),
+            format!("Code:\n\n    {malformed}"),
+            format!("Inline {SIGNAL}"),
+            format!("Inline {malformed}"),
             format!("{SIGNAL}\nTrailing prose."),
             "No signal here.".to_owned(),
         ] {
@@ -212,20 +255,55 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_trailing_signal_is_reported_without_partial_extraction() {
+    fn extracts_after_a_genuinely_closed_fence() {
+        for content in [
+            format!("```\ncode\n```\n{SIGNAL}"),
+            format!("````\n```\ncode\n````\n{SIGNAL}"),
+            format!("~~~ text\n```\n~~~~\n{SIGNAL}"),
+            format!("```\ncode\n`````   \n{SIGNAL}"),
+            format!("  ```\ncode\n   ```\n{SIGNAL}"),
+            format!("Not a fence: ```inline```\n{SIGNAL}"),
+            format!("    ```\nindented code is not a fence\n{SIGNAL}"),
+        ] {
+            assert!(
+                matches!(
+                    extract_trailing_workflow_signals(&assistant(&content)),
+                    Some(WorkflowSignalExtraction::Signals { .. })
+                ),
+                "{content}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_malformed_or_oversized_trailing_candidate_is_reported_without_partial_extraction() {
         let malformed =
             r#"<garcon-workflow-signal signal="finding" key="F-8">oops</garcon-workflow-signal>"#;
+        let oversized = format!(
+            r#"<garcon-workflow-signal signal="finding" key="F-8">"{}"</garcon-workflow-signal>"#,
+            "x".repeat(WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES)
+        );
+        let flood = vec![SIGNAL; WORKFLOW_SIGNALS_PER_MESSAGE_MAX + 1].join("\n");
         for content in [
             format!("Text\n{malformed}"),
             format!("Text\n{malformed}\n{SIGNAL}"),
-            format!("Text {SIGNAL}"),
+            format!("Text\n{oversized}"),
+            format!("Text\n{flood}"),
         ] {
             assert_eq!(
                 extract_trailing_workflow_signals(&assistant(&content)),
                 Some(WorkflowSignalExtraction::Malformed),
-                "{content}"
+                "{}",
+                &content[..content.len().min(120)]
             );
         }
+        let limit = vec![SIGNAL; WORKFLOW_SIGNALS_PER_MESSAGE_MAX].join("\n");
+        let Some(WorkflowSignalExtraction::Signals { signals, .. }) =
+            extract_trailing_workflow_signals(&assistant(&limit))
+        else {
+            panic!("expected the per-message limit to be accepted");
+        };
+        assert_eq!(signals.len(), WORKFLOW_SIGNALS_PER_MESSAGE_MAX);
     }
 
     #[test]
