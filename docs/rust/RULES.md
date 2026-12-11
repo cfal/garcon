@@ -119,8 +119,10 @@ to maintain a second implementation or to keep unobservable JS quirks.
   fields unless the type denies them, and reads every value through an
   entry point that names the one JSON kind it accepts: a struct or map an
   object, a sequence or tuple an array, an integer or float a number, a
-  string or character a string, a boolean a boolean, a unit null, an enum a
-  string or a one-key object. `deserialize_any` refuses every value, so raw
+  string or character a string, a boolean a boolean, a unit null, a unit
+  enum variant only its name string (any object form is refused), and a
+  variant with data a one-key object, though no request type has one
+  today. `deserialize_any` refuses every value, so raw
   JSON in a request is a `RequestJson`, never a `serde_json::Value`, and a
   type that needs a self-describing value (`serde_json::Value`, an
   internally tagged or untagged enum, a flattened field) is refused on every
