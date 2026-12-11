@@ -4,12 +4,11 @@ use garcon_base::{
     errors::{ErrorInput, diagnostic_error_code},
     log::{Logger, create_logger},
 };
-use garcon_contract::workflows::workflow_json_digest;
 use rusqlite::{
     Connection, OptionalExtension, Params, Row, ToSql, Transaction, TransactionBehavior,
     types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef},
 };
-use serde::{Serialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
 
 use crate::error::{StoreError, StoreResult};
 use crate::private_sqlite::{
@@ -483,10 +482,6 @@ pub(crate) fn optional_json_column<T: DeserializeOwned>(
             )
         }),
     }
-}
-
-pub(crate) fn fingerprint(kind: &str, request: &impl Serialize) -> FaultResult<String> {
-    Ok(workflow_json_digest(serde_json::to_value((kind, request))?))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

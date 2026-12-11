@@ -53,7 +53,7 @@ pub(crate) fn publish(
     request: &PublishRequest,
     now: &str,
 ) -> FaultResult<PublishedRevision> {
-    with_receipt(db, &request.receipt, "publish", request, || {
+    with_receipt(db, &request.receipt, || {
         validation::id("definitionId", &request.definition_id)?;
         validation::name("name", &request.name)?;
         let current: Option<(u32, Option<String>)> = db
@@ -112,7 +112,7 @@ pub(crate) fn delete_definition(
     request: &DeleteDefinitionRequest,
     now: &str,
 ) -> FaultResult<DeletedDefinition> {
-    with_receipt(db, &request.receipt, "delete-definition", request, || {
+    with_receipt(db, &request.receipt, || {
         let changed = db
             .prepare_cached(
                 "UPDATE workflow_definitions SET deleted_at = ?, updated_at = ?

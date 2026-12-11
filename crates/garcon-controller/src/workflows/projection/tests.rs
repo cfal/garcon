@@ -1,0 +1,841 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use garcon_contract::{
+    error_codes::ErrorCode,
+    js_safe_u64::JsSafeU64,
+    workflows::{
+        WorkflowAction, WorkflowActionKind, WorkflowBundle, WorkflowCause, WorkflowChoice,
+        WorkflowDiagnostic, WorkflowFieldType, WorkflowObservationKind, WorkflowOperationKind,
+        WorkflowOperationStatus, WorkflowProgram, WorkflowRunStatus, WorkflowSettings,
+        WorkflowSeverity, WorkflowTarget,
+    },
+};
+use garcon_js::clock::ManualClock;
+use garcon_stores::workflows::{
+    WorkflowJournal, WorkflowJournalOptions,
+    identity::{checkpoint_id, operation_id},
+    records::{
+        AbandonRequest, AttemptOutcome, AttemptRecord, AttemptReservation, AttemptStatus,
+        BudgetUsage, CheckpointCapture, ClaimOutcome, ClaimRequest, ConfirmLinkRequest,
+        DecideRequest, DefinitionSummary, JournalCommit, NewOperation, OperationRecord,
+        PinnedBundle, PublishedRevision, Receipt, RetryRequest, RunAttention, RunBudget,
+        RunConsent, RunDetail, RunFilter, RunSnapshot, RunSource, RunStatus, RunSummary,
+        RunTargets, RunTerminal, SettleOutcome, SettleRequest, Settlement, StartRunRequest,
+    },
+    store::WorkflowStoreOptions,
+};
+use serde_json::json;
+use tokio::{runtime::Runtime, task::LocalSet};
+
+use super::{
+    RunPage, budget_view, decode_cursor, definition_summary_view, definition_view, encode_cursor,
+    run_detail_view, run_view,
+};
+
+const RUN: &str = "run-1";
+
+fn program() -> WorkflowProgram {
+    let action = |id: &str, kind, choices| WorkflowAction {
+        id: id.into(),
+        kind,
+        prompt: Some("Synthetic instruction.".into()),
+        script: None,
+        settings: WorkflowSettings::default(),
+        choices,
+        fork_sources: Vec::new(),
+        signals: BTreeMap::new(),
+    };
+    WorkflowProgram {
+        name: "Example".into(),
+        inputs: BTreeMap::new(),
+        actions: vec![
+            action("write", WorkflowActionKind::Agent, Vec::new()),
+            action("fix", WorkflowActionKind::Agent, Vec::new()),
+            action("probe", WorkflowActionKind::Agent, Vec::new()),
+            action("review", WorkflowActionKind::UserDecision, review_choices()),
+        ],
+    }
+}
+
+fn review_choices() -> Vec<WorkflowChoice> {
+    vec![
+        WorkflowChoice {
+            id: "approved".into(),
+            fields: BTreeMap::new(),
+        },
+        WorkflowChoice {
+            id: "changes_requested".into(),
+            fields: BTreeMap::from([("feedback".into(), WorkflowFieldType::Text)]),
+        },
+    ]
+}
+
+fn draft_bundle() -> WorkflowBundle {
+    WorkflowBundle {
+        entry: "main.lua".into(),
+        files: BTreeMap::from([("main.lua".into(), "return 1".into())]),
+    }
+}
+
+fn snapshot() -> RunSnapshot {
+    RunSnapshot {
+        snapshot_version: 1,
+        evaluator_version: "lua-host-1".into(),
+        bundle_digest: draft_bundle().digest(),
+        target: WorkflowTarget {
+            executor_id: "remote-a".into(),
+            project_path: "/synthetic/project".into(),
+            agent_id: "agent-a".into(),
+        },
+        name: "Example".into(),
+        inputs: BTreeMap::from([("topic".into(), json!("synthetic"))]),
+        inputs_digest: "inputs-digest-1".into(),
+        program: program(),
+        consent: RunConsent {
+            preview_digest: "preview-digest-1".into(),
+            bypass_confirmed: false,
+            confirmed_by: "user-a".into(),
+            confirmed_at: "2025-01-02T00:00:00.000Z".into(),
+        },
+        targets: RunTargets {
+            executors: BTreeSet::from(["remote-a".into()]),
+            api_providers: BTreeSet::new(),
+        },
+        budget: RunBudget {
+            launches: 10,
+            per_action: BTreeMap::new(),
+        },
+    }
+}
+
+fn diagnostic(code: &str) -> WorkflowDiagnostic {
+    WorkflowDiagnostic {
+        severity: WorkflowSeverity::Error,
+        code: code.into(),
+        message: "Synthetic diagnostic.".into(),
+        source: None,
+    }
+}
+
+fn summary(status: RunStatus, attention: RunAttention) -> RunSummary {
+    RunSummary {
+        id: RUN.into(),
+        name: "Example".into(),
+        status,
+        definition_id: None,
+        revision: None,
+        bundle_digest: "bundle-digest".into(),
+        journal_version: 7,
+        attention,
+        budget: BudgetUsage {
+            launches_used: 2,
+            launch_limit: 10,
+        },
+        created_at: "2025-01-02T00:00:00.000Z".into(),
+        updated_at: "2025-01-02T00:00:01.000Z".into(),
+        archived_at: None,
+    }
+}
+
+fn detail(summary: RunSummary) -> RunDetail {
+    RunDetail {
+        summary,
+        snapshot: snapshot(),
+        terminal: None,
+        stopped: None,
+        abandoned: None,
+        archived: None,
+    }
+}
+
+fn record(sequence: u32, action: &str, kind: WorkflowOperationKind) -> OperationRecord {
+    OperationRecord {
+        id: operation_id(RUN, &[], sequence),
+        origin: garcon_stores::workflows::records::OperationOrigin::Program,
+        branch_path: Vec::new(),
+        sequence,
+        action_id: action.into(),
+        occurrence: 1,
+        kind,
+        status: WorkflowOperationStatus::Pending,
+        intent_digest: format!("intent-{sequence}"),
+        data: BTreeMap::new(),
+        fork_source: None,
+        causes: vec![WorkflowCause::Entry],
+        attempts: 0,
+        result_sequence: None,
+        created_version: 1,
+    }
+}
+
+fn empty_page(detail: &RunDetail, operations: &[OperationRecord]) -> super::WorkflowRunDetail {
+    run_detail_view(RunPage {
+        detail,
+        operations,
+        attempts: &[],
+        events: &[],
+        next_cursor: None,
+    })
+}
+
+#[test]
+fn cursors_round_trip_canonically_and_refuse_everything_else() {
+    for cursor in [1, 42, 100, JsSafeU64::MAX.get()] {
+        let text = encode_cursor(cursor);
+        assert_eq!(text, encode_cursor(cursor));
+        assert_eq!(decode_cursor(&text).unwrap(), cursor);
+    }
+    for junk in [
+        "",
+        "0",
+        "01",
+        "-1",
+        "+1",
+        " 1",
+        "1 ",
+        "1e3",
+        "0x10",
+        "\u{ff11}",
+        "9007199254740992",
+        "18446744073709551616",
+        "99999999999999999",
+    ] {
+        let error = decode_cursor(junk).unwrap_err();
+        assert_eq!(
+            error.code,
+            ErrorCode::WORKFLOW_VALIDATION_FAILED,
+            "{junk:?}"
+        );
+        assert_eq!(error.status, 400);
+        assert!(!error.message.contains(junk) || junk.is_empty());
+    }
+}
+
+#[test]
+fn run_status_folds_store_state_and_attention() {
+    let attention = |unknown, failed, budget_limited, awaiting_decision, running| RunAttention {
+        running,
+        awaiting_decision,
+        failed,
+        unknown,
+        budget_limited,
+    };
+    let cases = [
+        (
+            RunStatus::Completed,
+            attention(1, 1, 1, 1, 1),
+            WorkflowRunStatus::Completed,
+        ),
+        (
+            RunStatus::Failed,
+            attention(0, 0, 0, 0, 0),
+            WorkflowRunStatus::Failed,
+        ),
+        (
+            RunStatus::Stopped,
+            attention(1, 0, 0, 0, 1),
+            WorkflowRunStatus::Stopped,
+        ),
+        (
+            RunStatus::Abandoned,
+            attention(1, 0, 0, 0, 0),
+            WorkflowRunStatus::Abandoned,
+        ),
+        (
+            RunStatus::Blocked,
+            attention(0, 0, 0, 0, 0),
+            WorkflowRunStatus::NeedsAttention,
+        ),
+        (
+            RunStatus::Active,
+            attention(1, 0, 0, 1, 0),
+            WorkflowRunStatus::NeedsAttention,
+        ),
+        (
+            RunStatus::Active,
+            attention(0, 1, 0, 0, 1),
+            WorkflowRunStatus::NeedsAttention,
+        ),
+        (
+            RunStatus::Active,
+            attention(0, 0, 1, 0, 0),
+            WorkflowRunStatus::NeedsAttention,
+        ),
+        (
+            RunStatus::Active,
+            attention(0, 0, 0, 2, 0),
+            WorkflowRunStatus::AwaitingDecision,
+        ),
+        (
+            RunStatus::Active,
+            attention(0, 0, 0, 1, 1),
+            WorkflowRunStatus::Running,
+        ),
+        (
+            RunStatus::Active,
+            attention(0, 0, 0, 0, 0),
+            WorkflowRunStatus::Running,
+        ),
+    ];
+    for (status, attention, expected) in cases {
+        assert_eq!(
+            run_view(&summary(status, attention)).status,
+            expected,
+            "{status:?}"
+        );
+    }
+    let mut published = summary(RunStatus::Active, RunAttention::default());
+    published.definition_id = Some("review".into());
+    published.revision = Some(3);
+    published.archived_at = Some("2025-01-03T00:00:00.000Z".into());
+    let view = run_view(&published);
+    assert!(view.archived);
+    assert!(!view.is_draft_test);
+    assert_eq!(view.journal_version.get(), 7);
+    let draft = run_view(&summary(RunStatus::Active, RunAttention::default()));
+    assert!(!draft.archived);
+    assert!(draft.is_draft_test);
+    let mut huge = summary(RunStatus::Active, RunAttention::default());
+    huge.journal_version = u64::MAX;
+    assert_eq!(run_view(&huge).journal_version, JsSafeU64::MAX);
+}
+
+#[test]
+fn definitions_and_budgets_map_field_for_field() {
+    let revision = PublishedRevision {
+        definition_id: "review".into(),
+        revision: 4,
+        name: "Review".into(),
+        bundle_digest: "bundle-digest".into(),
+        published_at: "2025-01-02T00:00:00.000Z".into(),
+        published_by: "user-a".into(),
+    };
+    let summary = DefinitionSummary {
+        id: "review".into(),
+        name: "Review".into(),
+        head_revision: 4,
+        bundle_digest: "bundle-digest".into(),
+        updated_at: "2025-01-02T00:00:00.000Z".into(),
+    };
+    assert_eq!(
+        definition_view(&revision),
+        definition_summary_view(&summary)
+    );
+    assert_eq!(
+        serde_json::to_value(definition_view(&revision)).unwrap(),
+        json!({"definitionId":"review","name":"Review","revision":4,"bundleDigest":"bundle-digest"})
+    );
+    let budget = budget_view(&BudgetUsage {
+        launches_used: 3,
+        launch_limit: 5,
+    });
+    assert_eq!((budget.launches_used, budget.max_launches), (3, 5));
+}
+
+#[test]
+fn pending_decisions_are_offered_only_while_the_run_admits_them() {
+    let decision = record(0, "review", WorkflowOperationKind::UserDecision);
+    let undeclared = record(1, "write", WorkflowOperationKind::UserDecision);
+    let mut decided = record(2, "review", WorkflowOperationKind::UserDecision);
+    decided.status = WorkflowOperationStatus::Completed;
+    let operations = [decision.clone(), undeclared, decided];
+    let attention = RunAttention {
+        awaiting_decision: 1,
+        ..RunAttention::default()
+    };
+    let active = empty_page(&detail(summary(RunStatus::Active, attention)), &operations);
+    assert_eq!(active.run.status, WorkflowRunStatus::AwaitingDecision);
+    assert_eq!(active.pending.len(), 1);
+    assert_eq!(active.pending[0].operation_id, decision.id);
+    assert_eq!(active.pending[0].choices, review_choices());
+    assert_eq!(
+        active.pending[0].accepts,
+        [WorkflowObservationKind::Decision]
+    );
+    for status in [
+        RunStatus::Blocked,
+        RunStatus::Stopped,
+        RunStatus::Abandoned,
+        RunStatus::Completed,
+    ] {
+        assert!(
+            empty_page(&detail(summary(status, attention)), &operations)
+                .pending
+                .is_empty()
+        );
+    }
+    let mut archived = summary(RunStatus::Active, attention);
+    archived.archived_at = Some("2025-01-03T00:00:00.000Z".into());
+    assert!(
+        empty_page(&detail(archived), &operations)
+            .pending
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
+    let mut finished = detail(summary(RunStatus::Completed, RunAttention::default()));
+    finished.terminal = Some(RunTerminal::Completed {
+        result: json!({"text": "final"}),
+    });
+    let view = run_detail_view(RunPage {
+        detail: &finished,
+        operations: &[],
+        attempts: &[],
+        events: &[],
+        next_cursor: Some(101),
+    });
+    assert_eq!(view.next_cursor.as_deref(), Some("101"));
+    assert_eq!(
+        decode_cursor(view.next_cursor.as_deref().unwrap()).unwrap(),
+        101
+    );
+    assert_eq!(view.result, Some(json!({"text": "final"})));
+    assert_eq!(view.diagnostic, None);
+    for (terminal, expected) in [
+        (
+            RunTerminal::Blocked {
+                diagnostic: diagnostic("journal-mismatch"),
+            },
+            diagnostic("journal-mismatch"),
+        ),
+        (
+            RunTerminal::Failed {
+                diagnostic: diagnostic("lua-error"),
+            },
+            diagnostic("lua-error"),
+        ),
+    ] {
+        let mut ended = detail(summary(RunStatus::Blocked, RunAttention::default()));
+        ended.terminal = Some(terminal);
+        let view = empty_page(&ended, &[]);
+        assert_eq!(view.diagnostic, Some(expected));
+        assert_eq!(view.result, None);
+    }
+    assert_eq!(view.inputs, snapshot().inputs);
+    assert_eq!(
+        (view.budget.launches_used, view.budget.max_launches),
+        (2, 10)
+    );
+    let last = run_detail_view(RunPage {
+        detail: &finished,
+        operations: &[],
+        attempts: &[],
+        events: &[],
+        next_cursor: None,
+    });
+    assert_eq!(last.next_cursor, None);
+    let attempt = |operation: &OperationRecord, number, status| AttemptRecord {
+        operation_id: operation.id.clone(),
+        number,
+        status,
+        reservation: reservation(&format!("{number}")),
+        chat_confirmed: number == 2,
+        claimed_at: "2025-01-02T00:00:00.000Z".into(),
+        settled_at: None,
+        reason: Some(format!("reason {number}")),
+        late_outcome: None,
+    };
+    let mut failing = record(0, "write", WorkflowOperationKind::Agent);
+    failing.status = WorkflowOperationStatus::Failed;
+    let attempts = [
+        attempt(&failing, 2, AttemptStatus::Failed),
+        attempt(&failing, 1, AttemptStatus::Failed),
+    ];
+    let view = run_detail_view(RunPage {
+        detail: &detail(summary(RunStatus::Active, RunAttention::default())),
+        operations: std::slice::from_ref(&failing),
+        attempts: &attempts,
+        events: &[],
+        next_cursor: None,
+    });
+    let trace = &view.trace[0];
+    assert_eq!(
+        trace
+            .attempts
+            .iter()
+            .map(|attempt| (attempt.number, attempt.chat_id.clone()))
+            .collect::<Vec<_>>(),
+        [(1, None), (2, Some("chat-2".to_owned()))]
+    );
+    assert_eq!(
+        trace
+            .attempts
+            .iter()
+            .map(|attempt| attempt.reason.clone())
+            .collect::<Vec<_>>(),
+        [Some("reason 1".to_owned()), Some("reason 2".to_owned())]
+    );
+    assert_eq!(trace.result, Some(json!({"message": "reason 2"})));
+}
+
+fn reservation(request: &str) -> AttemptReservation {
+    AttemptReservation {
+        executor_id: "remote-a".into(),
+        chat_id: Some(format!("chat-{request}")),
+        request_id: format!("request-{request}"),
+        turn_id: format!("turn-{request}"),
+        client_message_id: format!("message-{request}"),
+    }
+}
+
+struct Live {
+    journal: WorkflowJournal,
+    local: LocalSet,
+    runtime: Runtime,
+}
+
+impl Live {
+    fn open(workspace: &std::path::Path) -> Self {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let local = LocalSet::new();
+        let (journal, _) = local
+            .block_on(
+                &runtime,
+                WorkflowJournal::open(
+                    workspace,
+                    WorkflowJournalOptions {
+                        clock: std::rc::Rc::new(ManualClock::new(1_735_776_000_000)),
+                        retain_executor_references: None,
+                        retain_provider_references: None,
+                        store: WorkflowStoreOptions::default(),
+                    },
+                ),
+            )
+            .unwrap();
+        Self {
+            journal,
+            local,
+            runtime,
+        }
+    }
+
+    fn block<F: Future>(&self, future: F) -> F::Output {
+        self.local.block_on(&self.runtime, future)
+    }
+
+    fn version(&self) -> u64 {
+        self.detail().summary.journal_version
+    }
+
+    fn detail(&self) -> RunDetail {
+        self.block(self.journal.run(RUN.into())).unwrap().unwrap()
+    }
+
+    fn commit(&self, operations: Vec<NewOperation>) {
+        self.block(self.journal.commit(
+            RUN.into(),
+            JournalCommit {
+                expected_version: self.version(),
+                operations,
+                subscriptions: Vec::new(),
+                deliveries: Vec::new(),
+                terminal: None,
+            },
+        ))
+        .unwrap();
+    }
+
+    fn claim(&self, operation: &str, request: &str) -> u32 {
+        match self
+            .block(self.journal.claim(ClaimRequest {
+                run_id: RUN.into(),
+                operation_id: operation.into(),
+                reservation: reservation(request),
+            }))
+            .unwrap()
+        {
+            ClaimOutcome::Claimed { attempt } => attempt.number,
+            ClaimOutcome::BudgetLimited { .. } => panic!("synthetic budget is large enough"),
+        }
+    }
+
+    fn confirm(&self, operation: &str, attempt: u32, request: &str) {
+        self.block(self.journal.confirm_link(ConfirmLinkRequest {
+            run_id: RUN.into(),
+            operation_id: operation.into(),
+            attempt,
+            chat_id: format!("chat-{request}"),
+        }))
+        .unwrap();
+    }
+
+    fn settle(&self, operation: &str, attempt: u32, outcome: AttemptOutcome) -> SettleOutcome {
+        self.block(self.journal.settle(SettleRequest {
+            run_id: RUN.into(),
+            operation_id: operation.into(),
+            attempt,
+            outcome,
+        }))
+        .unwrap()
+    }
+
+    fn agent_turn(&self, operation: &str, request: &str, text: &str) -> String {
+        let attempt = self.claim(operation, request);
+        self.confirm(operation, attempt, request);
+        let outcome = self.settle(
+            operation,
+            attempt,
+            AttemptOutcome::Settled {
+                settlement: Settlement::Succeeded {
+                    result: json!({ "text": text }),
+                    checkpoint: Some(CheckpointCapture {
+                        executor_id: "remote-a".into(),
+                        chat_id: format!("chat-{request}"),
+                        view_id: "view-1".into(),
+                        ordinal: 4,
+                        source_turn_id: format!("turn-{request}"),
+                        anchor_ordinal: 3,
+                        agent_ownership_epoch: "00000000-0000-4000-8000-000000000001".into(),
+                    }),
+                },
+            },
+        );
+        let SettleOutcome::Recorded {
+            checkpoint_id: Some(checkpoint),
+            ..
+        } = outcome
+        else {
+            panic!("an agent success mints a checkpoint");
+        };
+        checkpoint
+    }
+
+    fn project(&self) -> super::WorkflowRunDetail {
+        let detail = self.detail();
+        let operations = self
+            .block(self.journal.operations(RUN.into(), None))
+            .unwrap();
+        let attempts = self.block(self.journal.attempts(RUN.into(), None)).unwrap();
+        let events = self.block(self.journal.events(RUN.into(), None)).unwrap();
+        assert_eq!(operations.next_cursor, None);
+        assert_eq!(attempts.next_cursor, None);
+        assert_eq!(events.next_cursor, None);
+        run_detail_view(RunPage {
+            detail: &detail,
+            operations: &operations.items,
+            attempts: &attempts.items,
+            events: &events.events,
+            next_cursor: operations.next_cursor,
+        })
+    }
+}
+
+fn new_operation(
+    sequence: u32,
+    action: &str,
+    kind: WorkflowOperationKind,
+    fork_source: Option<String>,
+) -> NewOperation {
+    NewOperation {
+        id: operation_id(RUN, &[], sequence),
+        branch_path: Vec::new(),
+        sequence,
+        action_id: action.into(),
+        occurrence: 1,
+        kind,
+        intent_digest: format!("intent-{sequence}"),
+        data: BTreeMap::from([("topic".into(), json!("synthetic"))]),
+        fork_source,
+        causes: vec![WorkflowCause::Entry],
+    }
+}
+
+#[test]
+fn a_live_journal_projects_exact_fork_lineage_attempts_and_unknown_outcomes() {
+    let workspace = tempfile::tempdir().unwrap();
+    let live = Live::open(workspace.path());
+    let bundle = draft_bundle();
+    live.block(live.journal.start_run(StartRunRequest {
+        receipt: Receipt {
+            actor: "user-a".into(),
+            operation_id: "start".into(),
+            intent_digest: format!("intent-{}", "start"),
+        },
+        run_id: RUN.into(),
+        source: RunSource::Draft {
+            bundle: PinnedBundle {
+                digest: bundle.digest(),
+                bundle,
+            },
+        },
+        snapshot: snapshot(),
+    }))
+    .unwrap();
+
+    let write = new_operation(0, "write", WorkflowOperationKind::Agent, None);
+    live.commit(vec![write.clone()]);
+    let write_checkpoint = live.agent_turn(&write.id, "a", "draft A");
+
+    let first_fix = new_operation(
+        1,
+        "fix",
+        WorkflowOperationKind::Fork,
+        Some(write_checkpoint.clone()),
+    );
+    live.commit(vec![first_fix.clone()]);
+    let failed = live.claim(&first_fix.id, "b1");
+    live.settle(
+        &first_fix.id,
+        failed,
+        AttemptOutcome::Settled {
+            settlement: Settlement::Failed {
+                reason: "The provider refused the turn.".into(),
+            },
+        },
+    );
+    live.block(live.journal.retry(RetryRequest {
+        receipt: Receipt {
+            actor: "user-a".into(),
+            operation_id: "retry".into(),
+            intent_digest: format!("intent-{}", "retry"),
+        },
+        run_id: RUN.into(),
+        operation_id: first_fix.id.clone(),
+        attempt: failed,
+    }))
+    .unwrap();
+    let first_fix_checkpoint = live.agent_turn(&first_fix.id, "b2", "draft B");
+    assert_eq!(first_fix_checkpoint, checkpoint_id(&first_fix.id, 2));
+
+    let second_fix = new_operation(
+        2,
+        "fix",
+        WorkflowOperationKind::Fork,
+        Some(first_fix_checkpoint.clone()),
+    );
+    let review = new_operation(3, "review", WorkflowOperationKind::UserDecision, None);
+    let probe = new_operation(4, "probe", WorkflowOperationKind::Agent, None);
+    live.commit(vec![second_fix.clone(), review.clone(), probe.clone()]);
+    let probe_attempt = live.claim(&probe.id, "p");
+    live.settle(
+        &probe.id,
+        probe_attempt,
+        AttemptOutcome::Unknown {
+            reason: "The executor disconnected.".into(),
+        },
+    );
+
+    let view = live.project();
+    let trace: BTreeMap<_, _> = view
+        .trace
+        .iter()
+        .map(|operation| (operation.id.clone(), operation))
+        .collect();
+    assert_eq!(view.run.status, WorkflowRunStatus::NeedsAttention);
+    assert_eq!(view.run.journal_version.get(), live.version());
+    assert!(view.run.is_draft_test);
+    assert_eq!(trace[&write.id].fork_from, None);
+    assert_eq!(
+        trace[&first_fix.id].fork_from.as_deref(),
+        Some(write.id.as_str())
+    );
+    assert_eq!(
+        trace[&second_fix.id].fork_from.as_deref(),
+        Some(first_fix.id.as_str())
+    );
+    assert_ne!(
+        trace[&second_fix.id].fork_from.as_deref(),
+        Some(first_fix_checkpoint.as_str())
+    );
+    assert_eq!(trace[&write.id].result, Some(json!({"text": "draft A"})));
+    assert_eq!(
+        trace[&first_fix.id].result,
+        Some(json!({"text": "draft B"}))
+    );
+    assert_eq!(trace[&first_fix.id].data, first_fix.data);
+    assert_eq!(trace[&first_fix.id].causes, first_fix.causes);
+    assert_eq!(
+        trace[&first_fix.id]
+            .attempts
+            .iter()
+            .map(|attempt| (attempt.number, attempt.status, attempt.chat_id.clone()))
+            .collect::<Vec<_>>(),
+        [
+            (1, WorkflowOperationStatus::Failed, None),
+            (
+                2,
+                WorkflowOperationStatus::Completed,
+                Some("chat-b2".to_owned())
+            ),
+        ]
+    );
+    assert_eq!(trace[&probe.id].status, WorkflowOperationStatus::Unknown);
+    assert_eq!(
+        trace[&probe.id].result,
+        Some(json!({"message": "The executor disconnected."}))
+    );
+    assert_eq!(
+        trace[&probe.id].attempts[0].status,
+        WorkflowOperationStatus::Unknown
+    );
+    assert_eq!(
+        trace[&probe.id].attempts[0].reason.as_deref(),
+        Some("The executor disconnected.")
+    );
+    assert_eq!(
+        trace[&first_fix.id].attempts[0].reason.as_deref(),
+        Some("The provider refused the turn.")
+    );
+    assert_eq!(trace[&first_fix.id].attempts[1].reason, None);
+    assert_eq!(view.pending.len(), 1);
+    assert_eq!(view.pending[0].operation_id, review.id);
+    assert_eq!(view.pending[0].choices, review_choices());
+
+    live.block(live.journal.decide(DecideRequest {
+        receipt: Receipt {
+            actor: "user-a".into(),
+            operation_id: "decide".into(),
+            intent_digest: format!("intent-{}", "decide"),
+        },
+        run_id: RUN.into(),
+        operation_id: review.id.clone(),
+        choice_id: "changes_requested".into(),
+        fields: BTreeMap::from([("feedback".into(), json!("Shorten it."))]),
+    }))
+    .unwrap();
+    let decided = live.project();
+    let review_trace = decided
+        .trace
+        .iter()
+        .find(|operation| operation.id == review.id)
+        .unwrap();
+    assert_eq!(
+        review_trace.result,
+        Some(json!({"choice": "changes_requested", "feedback": "Shorten it."}))
+    );
+    assert!(decided.pending.is_empty());
+
+    let later = new_operation(5, "review", WorkflowOperationKind::UserDecision, None);
+    live.commit(vec![later.clone()]);
+    assert_eq!(live.project().pending.len(), 1);
+    live.block(live.journal.abandon(AbandonRequest {
+        receipt: Receipt {
+            actor: "user-a".into(),
+            operation_id: "abandon".into(),
+            intent_digest: format!("intent-{}", "abandon"),
+        },
+        run_id: RUN.into(),
+        operation_id: probe.id.clone(),
+        attempt: probe_attempt,
+        expected_version: live.version(),
+    }))
+    .unwrap();
+    let abandoned = live.project();
+    assert_eq!(abandoned.run.status, WorkflowRunStatus::Abandoned);
+    assert!(abandoned.pending.is_empty());
+    let probe_trace = abandoned
+        .trace
+        .iter()
+        .find(|operation| operation.id == probe.id)
+        .unwrap();
+    assert_eq!(probe_trace.status, WorkflowOperationStatus::Unknown);
+    let listed = live
+        .block(live.journal.runs(RunFilter::Unarchived, None))
+        .unwrap();
+    assert_eq!(run_view(&listed.items[0]), abandoned.run);
+    live.block(live.journal.close());
+}

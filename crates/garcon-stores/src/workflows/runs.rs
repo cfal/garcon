@@ -100,7 +100,7 @@ pub(crate) fn start_run(
     request: &StartRunRequest,
     now: &str,
 ) -> FaultResult<StartedRun> {
-    with_receipt(db, &request.receipt, "start-run", request, || {
+    with_receipt(db, &request.receipt, || {
         validation::id("runId", &request.run_id)?;
         let snapshot = validate_snapshot(&request.snapshot)?;
         let live: u64 = db.query_row(
@@ -346,7 +346,7 @@ fn set_status(
 }
 
 pub(crate) fn stop(db: &Connection, request: &StopRequest, now: &str) -> FaultResult<StoppedRun> {
-    with_receipt(db, &request.receipt, "stop", request, || {
+    with_receipt(db, &request.receipt, || {
         let state = run_state(db, &request.run_id)?;
         if state.archived {
             return Err(conflict("An archived run cannot be stopped."));
@@ -392,7 +392,7 @@ pub(crate) fn abandon(
     request: &AbandonRequest,
     now: &str,
 ) -> FaultResult<AbandonedRun> {
-    with_receipt(db, &request.receipt, "abandon", request, || {
+    with_receipt(db, &request.receipt, || {
         let state = run_state(db, &request.run_id)?;
         if state.archived
             || !matches!(
@@ -457,7 +457,7 @@ pub(crate) fn archive(
     request: &ArchiveRequest,
     now: &str,
 ) -> FaultResult<ArchivedRun> {
-    with_receipt(db, &request.receipt, "archive", request, || {
+    with_receipt(db, &request.receipt, || {
         let state = run_state(db, &request.run_id)?;
         if state.archived {
             return Err(conflict("The run is already archived."));
@@ -501,7 +501,7 @@ pub(crate) fn extend_budget(
     request: &ExtendBudgetRequest,
     now: &str,
 ) -> FaultResult<BudgetExtended> {
-    with_receipt(db, &request.receipt, "extend-budget", request, || {
+    with_receipt(db, &request.receipt, || {
         let state = run_state(db, &request.run_id)?;
         state.require_admitting()?;
         if state.journal_version != request.expected_version {

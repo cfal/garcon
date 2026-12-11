@@ -15,7 +15,7 @@ use std::{
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use garcon_contract::workflows::{
     WorkflowBundle, WorkflowCause, WorkflowOperationKind, WorkflowOperationStatus, WorkflowProgram,
-    WorkflowTarget, workflow_data_digest,
+    WorkflowTarget, workflow_data_digest, workflow_json_digest,
 };
 use garcon_js::clock::ManualClock;
 use garcon_stores::workflows::{
@@ -24,13 +24,14 @@ use garcon_stores::workflows::{
     identity::{checkpoint_id, checkpoint_source, operation_id},
     records::{
         AbandonRequest, AddItemRequest, AddOperationRequest, ArchiveRequest, AttemptOutcome,
-        AttemptReservation, AttemptStatus, CheckpointCapture, ClaimOutcome, ClaimRequest,
-        CloseIntakeRequest, CommitOutcome, DecideRequest, DeleteDefinitionRequest,
+        AttemptReservation, AttemptStatus, BudgetExtended, CheckpointCapture, ClaimOutcome,
+        ClaimRequest, CloseIntakeRequest, CommitOutcome, DecideRequest, DeleteDefinitionRequest,
         ExtendBudgetRequest, JournalCommit, JournalEventKind, NewDelivery, NewOperation,
         NewSubscription, OpenedJournal, OperationOrigin, PinnedBundle, PublishRequest, Receipt,
         ReconcileRequest, RetryRequest, RunAttention, RunBudget, RunConsent, RunFilter,
         RunSnapshot, RunSource, RunStatus, RunTargets, RunTerminal, SettleOutcome, SettleRequest,
-        Settlement, SignalOutcome, SignalRequest, SignalSource, StartRunRequest, StopRequest,
+        Settlement, SignalOutcome, SignalRequest, SignalSource, StartRunRequest, StartedRun,
+        StopRequest,
     },
     store::{WORKFLOW_DATABASE_FILE, WorkflowStoreOptions},
 };
@@ -154,9 +155,14 @@ impl Harness {
 }
 
 fn receipt(operation: &str) -> Receipt {
+    receipt_for(operation, "intent")
+}
+
+fn receipt_for(operation: &str, intent: &str) -> Receipt {
     Receipt {
         actor: "user-a".into(),
         operation_id: operation.into(),
+        intent_digest: workflow_json_digest(json!({ "operation": operation, "intent": intent })),
     }
 }
 
@@ -278,9 +284,9 @@ fn kind<T: std::fmt::Debug>(result: WorkflowResult<T>) -> WorkflowStoreErrorKind
 fn publishing_is_conditional_receipted_and_content_addressed() {
     let workspace = tempfile::tempdir().unwrap();
     let harness = Harness::open(workspace.path());
-    let publish = |operation: &str, name: &str, expected_head, source: &str| {
+    let publish = |operation: &str, name: &str, expected_head: Option<u32>, source: &str| {
         harness.block(harness.journal.publish(PublishRequest {
-            receipt: receipt(operation),
+            receipt: receipt_for(operation, &format!("{name}/{source}/{expected_head:?}")),
             definition_id: "review".into(),
             name: name.into(),
             expected_head,
@@ -1013,7 +1019,7 @@ fn a_decision_is_recorded_exactly_once() {
     harness.commit(vec![review.clone()]);
     let decide = |operation: &str, choice: &str| {
         harness.block(harness.journal.decide(DecideRequest {
-            receipt: receipt(operation),
+            receipt: receipt_for(operation, choice),
             run_id: RUN.into(),
             operation_id: review.id.clone(),
             choice_id: choice.into(),
@@ -1516,7 +1522,13 @@ fn receipts_ignore_nested_key_order_but_not_array_order() {
     harness.commit(vec![review.clone()]);
     let decide = |fields: serde_json::Value| {
         harness.block(harness.journal.decide(DecideRequest {
-            receipt: receipt("decide"),
+            receipt: Receipt {
+                actor: "user-a".into(),
+                operation_id: "decide".into(),
+                intent_digest: workflow_json_digest(
+                    json!({"choice": "changes_requested", "fields": fields.clone()}),
+                ),
+            },
             run_id: RUN.into(),
             operation_id: review.id.clone(),
             choice_id: "changes_requested".into(),
@@ -1991,5 +2003,84 @@ fn operation_pages_are_bounded_by_bytes_as_well_as_rows() {
     assert_eq!(second.items.len(), 10);
     assert_eq!(second.next_cursor, None);
     assert_eq!(second.items[0].sequence, 20);
+    harness.close();
+}
+
+#[test]
+fn a_retry_returns_the_recorded_outcome_after_server_state_moves_on() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    let start = |snapshot: RunSnapshot| {
+        harness.block(harness.journal.start_run(StartRunRequest {
+            receipt: receipt("start"),
+            run_id: RUN.into(),
+            source: RunSource::Draft {
+                bundle: bundle("return 1"),
+            },
+            snapshot,
+        }))
+    };
+    assert_eq!(
+        harness
+            .block(harness.journal.recorded::<StartedRun>(receipt("start")))
+            .unwrap(),
+        None
+    );
+    let started = start(snapshot(2)).unwrap();
+    let mut later = snapshot(2);
+    later.consent.confirmed_at = "2025-01-02T00:05:00.000Z".into();
+    later.inputs_digest = "inputs-digest-derived-again".into();
+    assert_eq!(start(later).unwrap(), started);
+    assert_eq!(
+        harness
+            .block(harness.journal.recorded::<StartedRun>(receipt("start")))
+            .unwrap(),
+        Some(started.clone())
+    );
+    assert_eq!(
+        kind(
+            harness.block(
+                harness
+                    .journal
+                    .recorded::<StartedRun>(receipt_for("start", "changed"))
+            )
+        ),
+        WorkflowStoreErrorKind::IdempotencyConflict
+    );
+    assert_eq!(
+        kind(harness.block(harness.journal.recorded::<BudgetExtended>(receipt("start")))),
+        WorkflowStoreErrorKind::IdempotencyConflict
+    );
+
+    let extend = |expected_version: u64| {
+        harness.block(harness.journal.extend_budget(ExtendBudgetRequest {
+            receipt: receipt("extend"),
+            run_id: RUN.into(),
+            expected_version,
+            budget: RunBudget {
+                launches: 3,
+                per_action: BTreeMap::new(),
+            },
+            consent: RunConsent {
+                preview_digest: "preview-digest-2".into(),
+                bypass_confirmed: false,
+                confirmed_by: "user-a".into(),
+                confirmed_at: format!("2025-01-02T00:0{expected_version}:00.000Z"),
+            },
+        }))
+    };
+    let extended = extend(harness.version()).unwrap();
+    harness.commit(vec![agent(0, "write")]);
+    assert_eq!(extend(harness.version()).unwrap(), extended);
+    assert_eq!(
+        harness
+            .block(
+                harness
+                    .journal
+                    .recorded::<BudgetExtended>(receipt("extend"))
+            )
+            .unwrap(),
+        Some(extended)
+    );
     harness.close();
 }
