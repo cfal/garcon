@@ -908,11 +908,13 @@ fn record_fenced_settlement(
         AttemptOutcome::Unknown { reason } => (AttemptStatus::Unknown, Some(reason.as_str())),
     };
     finish_attempt(db, key, status, reason, now)?;
-    db.prepare_cached(
-        "UPDATE workflow_attempts SET late_outcome_json = ?
-         WHERE run_id = ? AND operation_id = ? AND number = ?",
-    )?
-    .execute(params![late, key.0, key.1, key.2])?;
+    if status != AttemptStatus::Unknown {
+        db.prepare_cached(
+            "UPDATE workflow_attempts SET late_outcome_json = ?
+             WHERE run_id = ? AND operation_id = ? AND number = ?",
+        )?
+        .execute(params![late, key.0, key.1, key.2])?;
+    }
     set_operation_status(db, key.0, key.1, WorkflowOperationStatus::Stopped)?;
     Ok(SettleOutcome::RecordedLate)
 }

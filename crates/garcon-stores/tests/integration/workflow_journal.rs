@@ -2449,3 +2449,140 @@ fn linked_operations_list_open_intakes_only_while_the_producer_runs() {
     assert!(open(&harness).is_empty());
     harness.close();
 }
+
+#[test]
+fn an_uncertain_late_settlement_leaves_room_for_the_exact_terminal() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let (lost, producer) = (agent(0, "write"), agent(1, "research"));
+    harness.commit_with(JournalCommit {
+        expected_version: 0,
+        operations: vec![lost.clone(), producer.clone()],
+        subscriptions: vec![NewSubscription {
+            producer_operation_id: producer.id.clone(),
+            signal_id: "finding".into(),
+            subscription_id: "verify".into(),
+        }],
+        deliveries: Vec::new(),
+        terminal: None,
+    });
+    harness.claim(&lost.id, "a");
+    harness.claim(&producer.id, "b");
+    harness.settle(
+        &lost.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "The executor disconnected.".into(),
+        },
+    );
+    harness
+        .block(harness.journal.abandon(AbandonRequest {
+            receipt: receipt("abandon"),
+            run_id: RUN.into(),
+            operation_id: lost.id.clone(),
+            attempt: 1,
+            expected_version: harness.version(),
+        }))
+        .unwrap();
+    let events = |harness: &Harness| {
+        harness
+            .block(harness.journal.events(RUN.into(), None))
+            .unwrap()
+            .events
+            .len()
+    };
+    let before = events(&harness);
+    assert_eq!(
+        harness.settle(
+            &producer.id,
+            1,
+            AttemptOutcome::Unknown {
+                reason: "The worker restarted.".into(),
+            },
+        ),
+        SettleOutcome::RecordedLate
+    );
+    let attempt = |harness: &Harness| {
+        harness
+            .block(harness.journal.attempts(RUN.into(), None))
+            .unwrap()
+            .items
+            .into_iter()
+            .find(|attempt| attempt.operation_id == producer.id)
+            .unwrap()
+    };
+    let uncertain = attempt(&harness);
+    assert_eq!(uncertain.status, AttemptStatus::Unknown);
+    assert_eq!(uncertain.reason.as_deref(), Some("The worker restarted."));
+    assert_eq!(uncertain.late_outcome, None);
+    let outstanding = harness
+        .block(harness.journal.outstanding_unknown_attempts(None))
+        .unwrap();
+    assert!(
+        outstanding
+            .items
+            .iter()
+            .any(|attempt| attempt.operation_id == producer.id)
+    );
+    let exact = || {
+        harness.block(harness.journal.reconcile(ReconcileRequest {
+            run_id: RUN.into(),
+            operation_id: producer.id.clone(),
+            attempt: 1,
+            settlement: Settlement::Succeeded {
+                result: json!({"text": "late"}),
+                checkpoint: Some(capture("chat-b")),
+            },
+        }))
+    };
+    assert_eq!(exact().unwrap(), SettleOutcome::RecordedLate);
+    assert_eq!(exact().unwrap(), SettleOutcome::RecordedLate);
+    let conflicting = harness.block(harness.journal.reconcile(ReconcileRequest {
+        run_id: RUN.into(),
+        operation_id: producer.id.clone(),
+        attempt: 1,
+        settlement: Settlement::Failed {
+            reason: "A different ending.".into(),
+        },
+    }));
+    assert_eq!(kind(conflicting), WorkflowStoreErrorKind::Conflict);
+    let settled = attempt(&harness);
+    assert!(matches!(
+        settled.late_outcome,
+        Some(AttemptOutcome::Settled {
+            settlement: Settlement::Succeeded { .. }
+        })
+    ));
+    assert_eq!(events(&harness), before);
+    assert_eq!(
+        harness
+            .block(
+                harness
+                    .journal
+                    .checkpoint(RUN.into(), checkpoint_id(&producer.id, 1))
+            )
+            .unwrap(),
+        None
+    );
+    let data = BTreeMap::from([("text".into(), json!("finding"))]);
+    let signal = harness.block(harness.journal.record_signal(SignalRequest {
+        run_id: RUN.into(),
+        producer_operation_id: producer.id.clone(),
+        attempt: 1,
+        signal_id: "finding".into(),
+        item_key: "F-1".into(),
+        digest: workflow_data_digest(&data),
+        data,
+    }));
+    assert_eq!(kind(signal), WorkflowStoreErrorKind::Conflict);
+    assert!(
+        harness
+            .block(harness.journal.outstanding_unknown_attempts(None))
+            .unwrap()
+            .items
+            .iter()
+            .all(|attempt| attempt.operation_id != producer.id)
+    );
+    harness.close();
+}
