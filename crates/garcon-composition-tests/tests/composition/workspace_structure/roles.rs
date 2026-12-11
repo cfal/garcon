@@ -32,7 +32,8 @@ fn role(package: &str) -> Option<Role> {
         | "garcon-chats"
         | "garcon-execution"
         | "garcon-http"
-        | "garcon-remote-client" => Some(Role::Controller),
+        | "garcon-remote-client"
+        | "garcon-workflows" => Some(Role::Controller),
         "garcon-cli" => Some(Role::Client),
         "garcon-composition-tests" | "garcon-bench" => Some(Role::Composition),
         name if name.starts_with("garcon-agent-") => Some(Role::Executor),
