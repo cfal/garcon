@@ -10,6 +10,7 @@ import type {
 	WorkflowItemRequest,
 	WorkflowPreviewResponse,
 	WorkflowRetryRequest,
+	WorkflowRunAdditions,
 	WorkflowRun,
 	WorkflowRunCommand,
 	WorkflowRunDetail,
@@ -117,6 +118,15 @@ interface WorkflowTraceChain {
 	readonly consistent: boolean;
 }
 
+function addOpenSignals(
+	target: Record<string, string[]>,
+	page: WorkflowRunAdditions | undefined,
+): void {
+	for (const [producerId, signals] of Object.entries(page?.openSignals ?? {})) {
+		target[producerId] = [...new Set([...(target[producerId] ?? []), ...signals])];
+	}
+}
+
 function sameDetail(current: WorkflowRunDetail, next: WorkflowRunDetail): boolean {
 	return JSON.stringify(current) === JSON.stringify(next);
 }
@@ -154,6 +164,7 @@ export class WorkflowRunSession {
 		return buildWorkflowTraceModel('live', detail?.trace ?? [], detail?.pending ?? [], {
 			runActive: detail ? !isTerminalRunStatus(detail.run.status) : false,
 			runAbandonable: detail ? isAbandonable(detail.run) : false,
+			additions: detail?.additions,
 		});
 	});
 
@@ -436,20 +447,33 @@ export class WorkflowRunSession {
 		const first = await this.api.getRun(this.runId, undefined, signal);
 		const trace = [...first.trace];
 		const pending = [...first.pending];
+		const openSignals: Record<string, string[]> = {};
+		addOpenSignals(openSignals, first.additions);
+		const chain = (nextCursor: string | undefined): WorkflowRunDetail => {
+			const { additions, ...head } = first;
+			return {
+				...head,
+				trace,
+				pending,
+				nextCursor,
+				...(additions ? { additions: { actionIds: additions.actionIds, openSignals } } : {}),
+			};
+		};
 		let cursor = first.nextCursor;
 		let pages = 1;
 		while (cursor !== undefined && pages < target) {
 			const page = await this.api.getRun(this.runId, cursor, signal);
 			if (page.run.journalVersion !== first.run.journalVersion) {
-				return { detail: { ...first, trace, pending, nextCursor: cursor }, pages, consistent: false };
+				return { detail: chain(cursor), pages, consistent: false };
 			}
 			trace.push(...page.trace);
 			const pendingIds = new Set(pending.map((entry) => entry.operationId));
 			pending.push(...page.pending.filter((entry) => !pendingIds.has(entry.operationId)));
+			addOpenSignals(openSignals, page.additions);
 			cursor = page.nextCursor;
 			pages += 1;
 		}
-		return { detail: { ...first, trace, pending, nextCursor: cursor }, pages, consistent: true };
+		return { detail: chain(cursor), pages, consistent: true };
 	}
 
 	#publish({ detail, pages }: WorkflowTraceChain): void {

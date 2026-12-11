@@ -16,6 +16,7 @@
 	import WorkflowBudgetDialog from './WorkflowBudgetDialog.svelte';
 	import WorkflowConfirmDialog from './WorkflowConfirmDialog.svelte';
 	import WorkflowFixtureForm from './WorkflowFixtureForm.svelte';
+	import WorkflowRunAdditionForms from './WorkflowRunAdditionForms.svelte';
 	import WorkflowSourceEditor from './WorkflowSourceEditor.svelte';
 	import WorkflowTrace from './WorkflowTrace.svelte';
 	import { runStatusLabel, statusTone } from './workflow-labels.js';
@@ -129,6 +130,9 @@
 					>
 				{/if}
 			</div>
+			{#key node.id}
+				<WorkflowRunAdditionForms {session} {node} />
+			{/key}
 		</div>
 	{/if}
 {/snippet}

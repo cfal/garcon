@@ -228,4 +228,93 @@ describe('WorkflowRunSurface', () => {
 		expect(extendBudget).not.toHaveBeenCalled();
 		session.dispose();
 	});
+
+	it('adds items to open intakes and actions after completed operations through the run session', async () => {
+		const trace = reviewLoopTrace().slice(0, 2);
+		trace[0] = { ...trace[0], status: 'running', attempts: [{ number: 1, status: 'running' }] };
+		const addItem = vi.fn<WorkflowRunApi['addItem']>(() => new Promise(() => undefined));
+		const addOperation = vi.fn<WorkflowRunApi['addOperation']>();
+		const session = mount(
+			detail({
+				run: { ...detail().run, status: 'running' },
+				trace,
+				additions: { actionIds: ['verify'], openSignals: { 'op-write': ['finding', 'question'] } },
+			}),
+			{ addItem, addOperation },
+		);
+		session.traceView.select('op-write');
+		const itemForm = await waitFor(() => {
+			const form = document.querySelector<HTMLFormElement>('[data-workflow-add-item="op-write"]');
+			if (!form) throw new Error('add item form is not rendered');
+			return form;
+		});
+		expect(document.querySelector('[data-workflow-add-operation]')).toBeNull();
+		const add = within(itemForm).getByRole('button', { name: 'Add item' });
+		await fireEvent.click(add);
+		expect(within(itemForm).getByRole('alert').textContent).toBe('Enter an item key.');
+		await fireEvent.input(within(itemForm).getByRole('textbox', { name: 'Item key' }), {
+			target: { value: 'item-1' },
+		});
+		const data = within(itemForm).getByRole('textbox', { name: 'Data (JSON object)' });
+		await fireEvent.input(data, { target: { value: '[1]' } });
+		await fireEvent.click(add);
+		expect(within(itemForm).getByRole('alert').textContent).toBe('Data must be a JSON object.');
+		expect(addItem).not.toHaveBeenCalled();
+		await fireEvent.change(within(itemForm).getByRole('combobox', { name: 'Signal' }), {
+			target: { value: 'question' },
+		});
+		await fireEvent.input(data, { target: { value: '{"finding":"F-7"}' } });
+		await fireEvent.click(add);
+		expect(addItem).toHaveBeenCalledTimes(1);
+		expect(addItem.mock.calls[0][0]).toMatchObject({
+			runId: 'run-synthetic',
+			producerOperationId: 'op-write',
+			signalId: 'question',
+			key: 'item-1',
+			data: { finding: 'F-7' },
+		});
+
+		session.traceView.select('op-review-1');
+		const operationForm = await waitFor(() => {
+			const form = document.querySelector<HTMLFormElement>('[data-workflow-add-operation="op-review-1"]');
+			if (!form) throw new Error('add operation form is not rendered');
+			return form;
+		});
+		const submit = within(operationForm).getByRole('button', { name: 'Add action' }) as HTMLButtonElement;
+		expect(submit.disabled).toBe(true);
+		await fireEvent.submit(operationForm);
+		expect(addOperation).not.toHaveBeenCalled();
+		session.dispose();
+	});
+
+	it('removes addition controls when a newer page closes the intake or omits additions', async () => {
+		const trace = reviewLoopTrace().slice(0, 2);
+		trace[0] = { ...trace[0], status: 'running', attempts: [{ number: 1, status: 'running' }] };
+		const open = detail({
+			run: { ...detail().run, status: 'running' },
+			trace,
+			additions: { actionIds: ['verify'], openSignals: { 'op-write': ['finding'] } },
+		});
+		const getRun = vi
+			.fn<WorkflowRunApi['getRun']>()
+			.mockResolvedValueOnce(open)
+			.mockResolvedValueOnce({
+				...open,
+				run: { ...open.run, journalVersion: 3 },
+				additions: { actionIds: ['verify'], openSignals: {} },
+			})
+			.mockResolvedValue({ ...open, run: { ...open.run, journalVersion: 4 }, additions: undefined });
+		const session = mount(open, { getRun });
+		session.traceView.select('op-write');
+		await waitFor(() => expect(document.querySelector('[data-workflow-add-item="op-write"]')).not.toBeNull());
+		await session.refresh();
+		await waitFor(() => expect(document.querySelector('[data-workflow-add-item]')).toBeNull());
+		session.traceView.select('op-review-1');
+		await waitFor(() =>
+			expect(document.querySelector('[data-workflow-add-operation="op-review-1"]')).not.toBeNull(),
+		);
+		await session.refresh();
+		await waitFor(() => expect(document.querySelector('[data-workflow-add-operation]')).toBeNull());
+		session.dispose();
+	});
 });
