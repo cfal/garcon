@@ -16,6 +16,15 @@ pub struct ExecutionFileTarget {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ExecutionFileReadRequest {
+    #[serde(flatten)]
+    pub target: ExecutionFileTarget,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_bytes: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ExecutionFileEntry {
     pub name: String,
     pub path: String,
@@ -93,6 +102,20 @@ pub trait ExecutionFilesService {
     async fn read(
         &self,
         request: ExecutionFileTarget,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<ExecutionFileRead> {
+        self.read_bounded(
+            ExecutionFileReadRequest {
+                target: request,
+                max_bytes: None,
+            },
+            options,
+        )
+        .await
+    }
+    async fn read_bounded(
+        &self,
+        request: ExecutionFileReadRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ExecutionFileRead>;
     async fn save(

@@ -415,7 +415,7 @@ impl ExecutorRpcServer {
                 }
                 reply(
                     files
-                        .read(decode(request).map_err(invalid)?, options)
+                        .read_bounded(decode(request).map_err(invalid)?, options)
                         .await
                         .map(|result| Read {
                             path: result.path,
