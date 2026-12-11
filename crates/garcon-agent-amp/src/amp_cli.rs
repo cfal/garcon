@@ -302,13 +302,100 @@ struct PendingEcho {
 
 #[derive(Default)]
 pub struct AmpTurn {
-    stdin_closed: Cell<bool>,
     stdin: Rc<Mutex<Option<ChildStdin>>>,
-    delivery_reservations: Cell<usize>,
-    pending_end: Cell<bool>,
-    final_response: RefCell<Option<AgentFinalResponse>>,
-    pending_echoes: RefCell<VecDeque<PendingEcho>>,
-    hidden_tool_ids: RefCell<HashSet<String>>,
+    steering: RefCell<Steering>,
+}
+
+#[derive(Default)]
+struct Steering {
+    stdin_closed: bool,
+    delivery_reservations: usize,
+    pending_end: bool,
+    final_response: Option<AgentFinalResponse>,
+    pending_echoes: VecDeque<PendingEcho>,
+    hidden_tool_ids: HashSet<String>,
+}
+
+impl AmpTurn {
+    fn is_stdin_closed(&self) -> bool {
+        self.steering.borrow().stdin_closed
+    }
+
+    fn mark_stdin_closed(&self) -> bool {
+        std::mem::replace(&mut self.steering.borrow_mut().stdin_closed, true)
+    }
+
+    fn delivery_reservations(&self) -> usize {
+        self.steering.borrow().delivery_reservations
+    }
+
+    fn reserve_delivery(&self) {
+        self.steering.borrow_mut().delivery_reservations += 1;
+    }
+
+    fn release_delivery(&self) -> bool {
+        let mut steering = self.steering.borrow_mut();
+        steering.delivery_reservations -= 1;
+        steering.pending_end
+    }
+
+    fn defer_end(&self) {
+        self.steering.borrow_mut().pending_end = true;
+    }
+
+    fn final_response(&self) -> Option<AgentFinalResponse> {
+        self.steering.borrow().final_response.clone()
+    }
+
+    fn set_final_response(&self, response: Option<AgentFinalResponse>) {
+        self.steering.borrow_mut().final_response = response;
+    }
+
+    fn continue_after_input(&self) {
+        let mut steering = self.steering.borrow_mut();
+        steering.pending_end = false;
+        steering.final_response = None;
+    }
+
+    fn with_hidden_tool_ids<T>(&self, update: impl FnOnce(&mut HashSet<String>) -> T) -> T {
+        update(&mut self.steering.borrow_mut().hidden_tool_ids)
+    }
+
+    fn push_echo(&self, echo: PendingEcho) {
+        self.steering.borrow_mut().pending_echoes.push_back(echo);
+    }
+
+    fn take_matching_echo(&self, text: &str) -> Option<PendingEcho> {
+        let mut steering = self.steering.borrow_mut();
+        if !steering
+            .pending_echoes
+            .front()
+            .is_some_and(|echo| echo.text == text)
+        {
+            return None;
+        }
+        steering.pending_end = false;
+        steering.final_response = None;
+        steering.pending_echoes.pop_front()
+    }
+
+    fn withdraw_echo(&self, identity: &Rc<()>) -> VecDeque<PendingEcho> {
+        let mut steering = self.steering.borrow_mut();
+        let (withdrawn, kept): (VecDeque<_>, VecDeque<_>) =
+            std::mem::take(&mut steering.pending_echoes)
+                .into_iter()
+                .partition(|echo| {
+                    echo.identity
+                        .as_ref()
+                        .is_some_and(|id| Rc::ptr_eq(id, identity))
+                });
+        steering.pending_echoes = kept;
+        withdrawn
+    }
+
+    fn take_echoes(&self) -> VecDeque<PendingEcho> {
+        std::mem::take(&mut self.steering.borrow_mut().pending_echoes)
+    }
 }
 
 struct CapturedSteer {
@@ -576,14 +663,11 @@ async fn spawn_amp(
     let child = runtime.spawn_turn(session, turn, child)?;
     let signal = request.execution.signal();
     request.execution.assert_open()?;
-    turn.state()
-        .pending_echoes
-        .borrow_mut()
-        .push_back(PendingEcho {
-            text: request.command.clone(),
-            acknowledge: None,
-            identity: None,
-        });
+    turn.state().push_echo(PendingEcho {
+        text: request.command.clone(),
+        acknowledge: None,
+        identity: None,
+    });
     let frame = build_amp_user_input(
         &request.command,
         &uuid::Uuid::new_v4().to_string(),
@@ -632,17 +716,13 @@ pub(crate) fn route_message(
                 .filter(|part| part["type"] == "text")
                 .filter_map(|part| part["text"].as_str())
                 .collect::<Vec<_>>();
-            state
-                .final_response
-                .replace((end && !text.is_empty()).then(|| AgentFinalResponse::Text {
-                    text: text.join("\n\n"),
-                }));
+            state.set_final_response((end && !text.is_empty()).then(|| AgentFinalResponse::Text {
+                text: text.join("\n\n"),
+            }));
             if let Ok(timestamp) = to_iso_string(runtime.now_ms()) {
-                let messages = convert_amp_message_to_chat_messages(
-                    &timestamp,
-                    message,
-                    &mut state.hidden_tool_ids.borrow_mut(),
-                );
+                let messages = state.with_hidden_tool_ids(|hidden_tool_ids| {
+                    convert_amp_message_to_chat_messages(&timestamp, message, hidden_tool_ids)
+                });
                 if !messages.is_empty() {
                     runtime.publish_rows(session, turn, messages);
                 }
@@ -668,22 +748,17 @@ pub(crate) fn route_message(
         }
         Some("user") => {
             let text = get_user_text(message);
-            let matches_echo = !text.is_empty()
-                && state
-                    .pending_echoes
-                    .borrow()
-                    .front()
-                    .is_some_and(|echo| echo.text == text);
-            if matches_echo {
-                let echo = state.pending_echoes.borrow_mut().pop_front();
-                state.pending_end.set(false);
-                state.final_response.take();
-                if let Some(send) = echo.and_then(|echo| echo.acknowledge) {
+            let echo = if text.is_empty() {
+                None
+            } else {
+                state.take_matching_echo(&text)
+            };
+            if let Some(echo) = echo {
+                if let Some(send) = echo.acknowledge {
                     let _ = send.send(AgentSteerResult::Accepted);
                 }
             } else if !trim(&text).is_empty() {
-                state.pending_end.set(false);
-                state.final_response.take();
+                state.continue_after_input();
                 if let Ok(timestamp) = to_iso_string(runtime.now_ms()) {
                     runtime.publish_rows(
                         session,
@@ -703,9 +778,11 @@ pub(crate) fn route_message(
                     .iter()
                     .filter(|part| {
                         part["type"] == "tool_result"
-                            && !part["tool_use_id"]
-                                .as_str()
-                                .is_some_and(|id| state.hidden_tool_ids.borrow_mut().remove(id))
+                            && !part["tool_use_id"].as_str().is_some_and(|id| {
+                                state.with_hidden_tool_ids(|hidden_tool_ids| {
+                                    hidden_tool_ids.remove(id)
+                                })
+                            })
                     })
                     .map(|part| tool_result(&timestamp, part))
                     .collect();
@@ -728,8 +805,8 @@ pub(crate) fn request_end(runtime: &AmpCliRuntime, session: &Session, turn: &Tur
     if turn.is_completed() {
         return;
     }
-    if turn.state().delivery_reservations.get() != 0 {
-        turn.state().pending_end.set(true);
+    if turn.state().delivery_reservations() != 0 {
+        turn.state().defer_end();
     } else {
         finish_turn(runtime, session, turn);
     }
@@ -737,7 +814,7 @@ pub(crate) fn request_end(runtime: &AmpCliRuntime, session: &Session, turn: &Tur
 
 fn finish_turn(runtime: &AmpCliRuntime, session: &Session, turn: &Turn) {
     let final_response = (!turn.is_aborted())
-        .then(|| turn.state().final_response.borrow().clone())
+        .then(|| turn.state().final_response())
         .flatten();
     if runtime.end_turn(
         session,
@@ -749,7 +826,7 @@ fn finish_turn(runtime: &AmpCliRuntime, session: &Session, turn: &Turn) {
 }
 
 pub(crate) fn close_stdin(runtime: &AmpCliRuntime, state: &AmpTurn) {
-    if state.stdin_closed.replace(true) {
+    if state.mark_stdin_closed() {
         return;
     }
     let stdin = state.stdin.clone();
@@ -789,9 +866,7 @@ async fn steer_owned(
     }
     let turn = &target.turn;
     let state = turn.state();
-    state
-        .delivery_reservations
-        .set(state.delivery_reservations.get() + 1);
+    state.reserve_delivery();
     let result = async {
         let prepared = (request.prepare_delivery)().await;
         microtask_hop().await;
@@ -801,7 +876,7 @@ async fn steer_owned(
         }
         let (acknowledge, confirmed) = oneshot::channel();
         let identity = Rc::new(());
-        state.pending_echoes.borrow_mut().push_back(PendingEcho {
+        state.push_echo(PendingEcho {
             text: request.input.clone(),
             acknowledge: Some(acknowledge),
             identity: Some(identity.clone()),
@@ -810,11 +885,7 @@ async fn steer_owned(
         let written = write_input(state, &input).await;
         microtask_hop().await;
         if let Err(error) = written {
-            state.pending_echoes.borrow_mut().retain(|echo| {
-                echo.identity
-                    .as_ref()
-                    .is_none_or(|id| !Rc::ptr_eq(id, &identity))
-            });
+            drop(state.withdraw_echo(&identity));
             return Ok(unknown_steer(error.to_string()));
         }
         Ok(confirmed.await.unwrap_or_else(|_| {
@@ -822,10 +893,7 @@ async fn steer_owned(
         }))
     }
     .await;
-    state
-        .delivery_reservations
-        .set(state.delivery_reservations.get() - 1);
-    if state.pending_end.get() {
+    if state.release_delivery() {
         request_end(runtime, &target.session, turn);
     }
     result
@@ -864,7 +932,7 @@ fn is_steerable(session: &Session, turn: &Turn) -> bool {
         && !turn.is_completed()
         && !turn.is_aborted()
         && !turn.is_source_retired()
-        && !turn.state().stdin_closed.get()
+        && !turn.state().is_stdin_closed()
         && turn.has_process()
 }
 
@@ -872,14 +940,14 @@ async fn write_input(state: &AmpTurn, input: &str) -> ExecutorResult<()> {
     let mut stdin = state.stdin.lock().await;
     let stdin = stdin
         .as_mut()
-        .filter(|_| !state.stdin_closed.get())
+        .filter(|_| !state.is_stdin_closed())
         .ok_or("Amp process stdin is unavailable")?;
     stdin.write_all(input.as_bytes()).await?;
     Ok(())
 }
 
 fn settle_echoes(state: &AmpTurn, result: AgentSteerResult) {
-    for echo in state.pending_echoes.take() {
+    for echo in state.take_echoes() {
         if let Some(send) = echo.acknowledge {
             let _ = send.send(result.clone());
         }

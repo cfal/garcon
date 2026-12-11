@@ -1,5 +1,5 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     ffi::OsStr,
     future::Future,
     io,
@@ -219,12 +219,13 @@ impl CommandReaders {
 pub type Termination = Shared<LocalBoxFuture<'static, Result<bool, String>>>;
 
 pub fn start_termination<F: Future<Output = bool> + 'static>(
-    slot: &RefCell<Option<Termination>>,
+    current: Option<Termination>,
     diagnostics: &'static CommandDiagnostics,
     logger: Rc<dyn AgentLogger>,
     begin: impl FnOnce() -> Option<(String, F)>,
+    store: impl FnOnce(Termination),
 ) -> Termination {
-    if let Some(termination) = slot.borrow().clone() {
+    if let Some(termination) = current {
         return termination;
     }
     let Some((session_id, settled)) = begin() else {
@@ -259,7 +260,7 @@ pub fn start_termination<F: Future<Output = bool> + 'static>(
     })
     .boxed_local()
     .shared();
-    slot.replace(Some(termination.clone()));
+    store(termination.clone());
     spawn_local(termination.clone());
     termination
 }
@@ -322,12 +323,12 @@ impl CommandChild {
         &self,
         provider: &'static str,
         cause: Box<dyn std::error::Error>,
-        aborted: &Cell<bool>,
+        aborted: impl Fn() -> bool,
         signal: Option<&CancellationToken>,
     ) -> Box<dyn std::error::Error> {
-        if !aborted.get() {
+        if !aborted() {
             let code = exit_code_after_input_failure(self.wait()).await;
-            if !aborted.get()
+            if !aborted()
                 && !signal.is_some_and(CancellationToken::is_cancelled)
                 && let Some(code) = code
             {
@@ -517,15 +518,28 @@ mod tests {
                 let slot = RefCell::new(None);
                 let logger = Rc::new(RecordingLogger::default());
                 let (release, parked) = oneshot::channel();
-                let first = start_termination(&slot, &DIAGNOSTICS, logger.clone(), || {
-                    Some(("synthetic".to_owned(), async {
-                        parked.await.unwrap();
-                        panic!("synthetic exit panic");
-                    }))
-                });
-                let second = start_termination(&slot, &DIAGNOSTICS, logger.clone(), || {
-                    Some(("unexpected restart".to_owned(), ready(true)))
-                });
+                let store = |termination| drop(slot.replace(Some(termination)));
+                let current = slot.borrow().clone();
+                let first = start_termination(
+                    current,
+                    &DIAGNOSTICS,
+                    logger.clone(),
+                    || {
+                        Some(("synthetic".to_owned(), async {
+                            parked.await.unwrap();
+                            panic!("synthetic exit panic");
+                        }))
+                    },
+                    store,
+                );
+                let current = slot.borrow().clone();
+                let second = start_termination(
+                    current,
+                    &DIAGNOSTICS,
+                    logger.clone(),
+                    || Some(("unexpected restart".to_owned(), ready(true))),
+                    store,
+                );
                 release.send(()).unwrap();
 
                 let (first, second) = timeout(LIMIT, async { tokio::join!(first, second) })

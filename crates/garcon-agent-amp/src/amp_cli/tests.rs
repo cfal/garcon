@@ -141,9 +141,9 @@ async fn keeps_a_ready_steering_preparation_from_continuing_in_the_callers_stack
             tokio::pin!(steer);
             assert!(futures::poll!(&mut steer).is_pending());
             assert!(!ended.get(), "the turn ended in the caller's stack");
-            assert_eq!(turn.state().delivery_reservations.get(), 1);
+            assert_eq!(turn.state().delivery_reservations(), 1);
             assert!(
-                turn.state().pending_echoes.borrow().is_empty(),
+                turn.state().take_echoes().is_empty(),
                 "the write started in the caller's stack"
             );
 
@@ -164,7 +164,7 @@ async fn keeps_a_ready_steering_preparation_from_continuing_in_the_callers_stack
                 unknown_steer("Amp process stdin is unavailable".to_owned())
             );
             assert!(ended.get());
-            assert_eq!(turn.state().delivery_reservations.get(), 0);
+            assert_eq!(turn.state().delivery_reservations(), 0);
         }))
         .await
         .unwrap();
@@ -247,14 +247,11 @@ async fn releasing_a_session_settles_pending_steering_and_rejects_its_captured_t
             let (acknowledge, confirmed) = oneshot::channel();
             let echo = Rc::new(());
             let weak_echo = Rc::downgrade(&echo);
-            turn.state()
-                .pending_echoes
-                .borrow_mut()
-                .push_back(PendingEcho {
-                    text: "synthetic steer".to_owned(),
-                    acknowledge: Some(acknowledge),
-                    identity: Some(echo),
-                });
+            turn.state().push_echo(PendingEcho {
+                text: "synthetic steer".to_owned(),
+                acknowledge: Some(acknowledge),
+                identity: Some(echo),
+            });
 
             let before = published.get();
             runtime.release_session(session.chat_id(), Some(&id));
@@ -265,7 +262,7 @@ async fn releasing_a_session_settles_pending_steering_and_rejects_its_captured_t
                     ..
                 }
             ));
-            assert!(turn.state().pending_echoes.borrow().is_empty());
+            assert!(turn.state().take_echoes().is_empty());
             assert!(weak_echo.upgrade().is_none());
             assert!(matches!(
                 runtime
@@ -319,4 +316,100 @@ async fn thread_creation_sweeps_a_grandchild_that_holds_its_output() {
     .unwrap();
     assert_eq!(created, THREAD);
     grandchild.assert_gone().await;
+}
+
+thread_local! {
+    static ON_WAKE: RefCell<Option<Rc<dyn Fn()>>> = RefCell::new(None);
+}
+
+struct ReadsTurnOnWake;
+
+impl std::task::Wake for ReadsTurnOnWake {
+    fn wake(self: std::sync::Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &std::sync::Arc<Self>) {
+        let read = ON_WAKE.with(|read| read.borrow().clone());
+        if let Some(read) = read {
+            read();
+        }
+    }
+}
+
+fn pending_echo(
+    turn: &Turn,
+    text: &str,
+    context: &mut std::task::Context<'_>,
+) -> (
+    Rc<()>,
+    std::pin::Pin<Box<oneshot::Receiver<AgentSteerResult>>>,
+) {
+    let (acknowledge, confirmed) = oneshot::channel();
+    let identity = Rc::new(());
+    turn.state().push_echo(PendingEcho {
+        text: text.to_owned(),
+        acknowledge: Some(acknowledge),
+        identity: Some(identity.clone()),
+    });
+    let mut confirmed = Box::pin(confirmed);
+    assert!(confirmed.as_mut().poll(context).is_pending());
+    (identity, confirmed)
+}
+
+#[tokio::test]
+async fn echo_senders_wake_their_receivers_after_the_steering_borrow_is_released() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = make_runtime(root.path());
+    let session = runtime.new_session("amp-echo", "synthetic-chat");
+    let turn = runtime.new_turn(
+        AgentRuntimeOperation {
+            run_id: "echo".into(),
+            publish: Rc::new(|_| {}),
+        },
+        AmpTurn::default(),
+        None,
+    );
+    session.activate(turn.clone());
+    let reads = Rc::new(Cell::new(0));
+    ON_WAKE.with(|read| {
+        *read.borrow_mut() = Some(Rc::new({
+            let (turn, reads) = (Rc::downgrade(&turn), reads.clone());
+            move || {
+                if let Some(turn) = turn.upgrade() {
+                    turn.state().delivery_reservations();
+                    turn.state().is_stdin_closed();
+                    reads.set(reads.get() + 1);
+                }
+            }
+        }));
+    });
+    let waker = std::task::Waker::from(std::sync::Arc::new(ReadsTurnOnWake));
+    let mut context = std::task::Context::from_waker(&waker);
+
+    let (identity, _withdrawn) = pending_echo(&turn, "withdrawn steer", &mut context);
+    drop(turn.state().withdraw_echo(&identity));
+    assert_eq!(reads.get(), 1);
+
+    let (_, acknowledged) = pending_echo(&turn, "acknowledged steer", &mut context);
+    route_message(
+        &runtime,
+        &session,
+        &turn,
+        &json!({"type":"user","message":{"content":[{"type":"text","text":"acknowledged steer"}]}}),
+    );
+    assert_eq!(reads.get(), 2);
+    assert_eq!(acknowledged.await.unwrap(), AgentSteerResult::Accepted);
+
+    let (_, settled) = pending_echo(&turn, "settled steer", &mut context);
+    settle_echoes(
+        turn.state(),
+        unknown_steer("synthetic settlement".to_owned()),
+    );
+    assert_eq!(reads.get(), 3);
+    assert_eq!(
+        settled.await.unwrap(),
+        unknown_steer("synthetic settlement".to_owned())
+    );
+    ON_WAKE.with(|read| read.borrow_mut().take());
 }
