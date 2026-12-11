@@ -17,7 +17,7 @@ use tokio::{sync::Mutex, time::sleep};
 
 use super::super::{
     approvals::is_approval_request,
-    client::{CodexAppServerClient, CodexAppServerEvent, shared_error},
+    client::{CodexAppServerClient, CodexAppServerEvent, CodexAppServerExit, shared_error},
     durability::accessible_thread_path,
     native_path_discovery_refresh::NativePathDiscoveryRefreshLimiter,
     runtime_support::is_utility_overload,
@@ -97,6 +97,9 @@ impl CodexAppServerUtility {
             if state.closed {
                 return Err(closed_error());
             }
+            if let Some((_, client)) = &state.client {
+                client.require_exit_observation()?;
+            }
             if let Some((_, task)) = state.thread_lists.get(&use_state_db_only) {
                 task.clone()
             } else {
@@ -173,13 +176,16 @@ impl CodexAppServerUtility {
     }
 
     pub async fn shutdown(&self) {
-        let client = {
+        let (client, lists) = {
             let mut state = self.0.state.borrow_mut();
             state.closed = true;
-            state.thread_lists.clear();
-            state.client.take()
+            (
+                state.client.clone(),
+                std::mem::take(&mut state.thread_lists),
+            )
         };
-        if let Some((_, client)) = client {
+        drop(lists);
+        if let Some((generation, client)) = client {
             let shutdown = client.shutdown().await;
             if let Err(error) = shutdown {
                 self.0.logger.warn(
@@ -189,6 +195,8 @@ impl CodexAppServerUtility {
                         Opaque::from_value(json!(error.to_string())),
                     )])),
                 );
+            } else {
+                self.remove_client(generation);
             }
         }
     }
@@ -216,17 +224,12 @@ impl CodexAppServerUtility {
                             reject_unsupported_request(client, request)
                         };
                     }
-                    if matches!(event, CodexAppServerEvent::Exit(_))
-                        && let Some(utility) = utility.upgrade()
+                    if matches!(
+                        event,
+                        CodexAppServerEvent::Exit(CodexAppServerExit::Exited(_))
+                    ) && let Some(utility) = utility.upgrade()
                     {
-                        let mut state = utility.state.borrow_mut();
-                        if state
-                            .client
-                            .as_ref()
-                            .is_some_and(|(id, _)| *id == generation)
-                        {
-                            state.client = None;
-                        }
+                        Self(utility).remove_client(generation);
                     }
                     Ok(())
                 });
@@ -235,17 +238,32 @@ impl CodexAppServerUtility {
             }
         };
         client.connect().await?;
-        if self
-            .0
-            .state
-            .borrow()
-            .client
-            .as_ref()
-            .is_none_or(|(id, _)| *id != generation)
+        let state = self.0.state.borrow();
+        if state.closed
+            || state
+                .client
+                .as_ref()
+                .is_none_or(|(id, _)| *id != generation)
         {
             return Err(closed_error());
         }
         Ok(client)
+    }
+
+    fn remove_client(&self, generation: u64) {
+        let removed = {
+            let mut state = self.0.state.borrow_mut();
+            if state
+                .client
+                .as_ref()
+                .is_some_and(|(id, _)| *id == generation)
+            {
+                state.client.take()
+            } else {
+                None
+            }
+        };
+        drop(removed);
     }
 
     async fn load_thread_list_cache(&self, use_state_db_only: bool) -> ExecutorResult<Threads> {

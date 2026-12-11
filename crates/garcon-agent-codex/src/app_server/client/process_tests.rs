@@ -1,6 +1,7 @@
 use std::{panic::AssertUnwindSafe, path::PathBuf};
 
 use garcon_agents_common::execution::runtime_events::{AgentRuntimeEvent, ProviderRunOutcome};
+use garcon_test_doubles::RecordingLogger;
 use tokio::{
     net::{UnixListener, UnixStream},
     task::LocalSet,
@@ -10,9 +11,13 @@ use tokio::{
 use super::{ProcessGroupChild as AppServerChild, *};
 use crate::{
     app_server::{
+        native_path_discovery_refresh::NativePathDiscoveryRefreshLimiter,
         operation_routes::codex_operation,
         request_builders::ThreadActivationSettings,
-        runtime::managed::{CodexAppServerRuntime, CodexAppServerRuntimeOptions},
+        runtime::{
+            managed::{CodexAppServerRuntime, CodexAppServerRuntimeOptions},
+            utility::CodexAppServerUtility,
+        },
     },
     runtime_types::{CodexExecutionRequest, CodexStartRequest},
 };
@@ -95,6 +100,29 @@ impl Fixture {
             .unwrap();
         client.0.state.borrow().process.clone().unwrap()
     }
+
+    fn request(&self, publish: impl Fn(AgentRuntimeEvent) + 'static) -> CodexStartRequest {
+        CodexStartRequest {
+            execution: CodexExecutionRequest {
+                activation: ThreadActivationSettings {
+                    model: "synthetic-model".into(),
+                    project_path: self.dir.path().to_str().unwrap().into(),
+                    permission_mode: garcon_contract::chat_modes::PermissionMode::Default,
+                    speed: None,
+                    codex_config: None,
+                },
+                thinking_mode: None,
+                model_endpoint_id: None,
+                client_message_id: None,
+                admission: None,
+                command: "synthetic input".into(),
+                images: Vec::new(),
+                env_overrides: None,
+                operation: codex_operation("chat", "run", Rc::new(publish)),
+            },
+            on_session_activated: None,
+        }
+    }
 }
 
 async fn assert_disconnected(mut stream: UnixStream) {
@@ -145,6 +173,235 @@ async fn term_exit_sweeps_the_group_without_killing_the_leader_early() {
         .run_until(timeout(LIMIT, shutdown_group("term", 8)))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_failed_reap_is_lost_exit_observation_while_a_real_exit_keeps_its_code() {
+    LocalSet::new()
+        .run_until(timeout(LIMIT, async {
+            for injected in [false, true] {
+                let fixture = Fixture::new();
+                let client = fixture.client(if injected { "term" } else { "" });
+                let exits = Rc::new(RefCell::new(Vec::new()));
+                let _exits = client.on_event(Rc::new({
+                    let exits = exits.clone();
+                    move |event| {
+                        if let CodexAppServerEvent::Exit(exit) = event {
+                            exits.borrow_mut().push(*exit);
+                        }
+                        Ok(())
+                    }
+                }));
+                let reap =
+                    injected.then(|| test_fault::hold(REAP_SITE, fixture.binary.as_os_str()));
+                let process = fixture.spawn(&client).await;
+                let mut member = fixture.peer(b'G').await;
+                if let Some(mut reap) = reap {
+                    reap.entered().await;
+                    assert_responsive(&mut member).await;
+                    reap.release_failing();
+                }
+                let shutdown = client.shutdown().await;
+                assert_disconnected(member).await;
+                if injected {
+                    assert_eq!(shutdown.unwrap_err().to_string(), EXIT_OBSERVATION_LOST);
+                    assert_eq!(*process.exited.borrow(), None);
+                    assert_eq!(*exits.borrow(), [CodexAppServerExit::ObservationLost]);
+                    assert_eq!(
+                        process
+                            .signal(TerminationSignal::Sigkill)
+                            .unwrap_err()
+                            .to_string(),
+                        EXIT_OBSERVATION_LOST
+                    );
+                    assert_eq!(
+                        client.shutdown().await.unwrap_err().to_string(),
+                        EXIT_OBSERVATION_LOST
+                    );
+                } else {
+                    shutdown.unwrap();
+                    assert_eq!(*process.exited.borrow(), Some(7));
+                    assert_eq!(*exits.borrow(), [CodexAppServerExit::Exited(7)]);
+                }
+            }
+        }))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_reap_failure_after_initialize_reply_refuses_start_and_all_writes() {
+    LocalSet::new()
+        .run_until(timeout(LIMIT, async {
+            let fixture = Fixture::new();
+            let client = fixture.client("term");
+            let mut reap = test_fault::hold(REAP_SITE, fixture.binary.as_os_str());
+            let mut starting = std::pin::pin!(client.start());
+            assert!(futures::poll!(&mut starting).is_pending());
+            reap.entered().await;
+            let mut member = fixture.peer(b'G').await;
+            assert_responsive(&mut member).await;
+            let process = client.0.state.borrow().process.clone().unwrap();
+            client
+                .handle_line(r#"{"id":1,"result":{"userAgent":"codex/0.171.0"}}"#)
+                .unwrap();
+            let (prepared, preparing) = oneshot::channel();
+            let mut steering = std::pin::pin!(client.send_strict_request(
+                "turn/steer",
+                &Value::Null,
+                CodexSteerRequestOptions {
+                    prepare_delivery: async move { Ok(preparing.await?) }.boxed_local(),
+                    acknowledgement_timeout: None,
+                },
+            ));
+            assert!(futures::poll!(&mut steering).is_pending());
+            reap.release_failing();
+            assert_disconnected(member).await;
+            assert_eq!(
+                starting.await.unwrap_err().to_string(),
+                EXIT_OBSERVATION_LOST
+            );
+            prepared.send(()).unwrap();
+            let error = steering.await.unwrap_err();
+            let steer = error.downcast_ref::<CodexAppServerDeliveryError>().unwrap();
+            assert_eq!(steer.outcome, CodexDeliveryOutcome::NotSent);
+            assert_eq!(steer.source().unwrap().to_string(), EXIT_OBSERVATION_LOST);
+            {
+                let state = client.0.state.borrow();
+                assert!(state.process.is_some());
+                assert!(!state.initialized);
+                assert!(state.ready.is_none());
+            }
+            process.stdin.closed().await;
+            for rejected in [
+                client.notify("initialized", None::<&Value>),
+                client.respond(&JsonRpcId::String("request".into()), &Value::Null),
+            ] {
+                assert_eq!(rejected.unwrap_err().to_string(), EXIT_OBSERVATION_LOST);
+            }
+            assert_eq!(
+                client.connect().await.unwrap_err().to_string(),
+                EXIT_OBSERVATION_LOST
+            );
+            assert_eq!(
+                client.shutdown().await.unwrap_err().to_string(),
+                EXIT_OBSERVATION_LOST
+            );
+        }))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn managed_reap_loss_fails_the_run_and_remains_owned_for_shutdown() {
+    LocalSet::new()
+        .run_until(timeout(LIMIT, async {
+            let fixture = Fixture::new();
+            let client = fixture.client("active");
+            let logger = Rc::new(RecordingLogger::default());
+            let mut options = CodexAppServerRuntimeOptions::new(
+                Rc::new({
+                    let client = client.clone();
+                    move |_: Option<IndexMap<String, String>>, _: Option<&crate::runtime_types::CodexProviderConfig>| Ok(client.clone())
+                }),
+                Rc::new(String::new),
+            );
+            options.logger = logger.clone();
+            let runtime = CodexAppServerRuntime::new(options);
+            let mut reap = test_fault::hold(REAP_SITE, fixture.binary.as_os_str());
+            let (activated, activation) = oneshot::channel();
+            let activated = Cell::new(Some(activated));
+            let failed = Rc::new(RefCell::new(Vec::new()));
+            let mut request = fixture.request({
+                let failed = failed.clone();
+                move |event| {
+                    if let AgentRuntimeEvent::RunEnded { outcome, .. } = event {
+                        failed.borrow_mut().push(outcome);
+                    }
+                }
+            });
+            request.on_session_activated = Some(Rc::new(move |session| {
+                let _ = activated.take().unwrap().send(session);
+                Ok(())
+            }));
+            let start = tokio::task::spawn_local({
+                let runtime = runtime.clone();
+                async move { runtime.start_session(request).await }
+            });
+            reap.entered().await;
+            let mut member = fixture.peer(b'G').await;
+            let session = activation.await.unwrap();
+            assert!(runtime.is_running(&session.agent_session_id));
+            assert_responsive(&mut member).await;
+            reap.release_failing();
+            assert_disconnected(member).await;
+            assert!(start.await.unwrap().is_err());
+            assert!(!runtime.is_running(&session.agent_session_id));
+            assert!(matches!(failed.borrow().as_slice(), [ProviderRunOutcome::Failed { .. }]));
+            for expected in 1..=2 {
+                runtime.shutdown().await;
+                assert_eq!(shutdown_loss_count(&logger), expected);
+            }
+        }))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn utility_reap_loss_refuses_next_demand_and_remains_owned_for_shutdown() {
+    LocalSet::new()
+        .run_until(timeout(LIMIT, async {
+            let fixture = Fixture::new();
+            let created = Rc::new(Cell::new(0));
+            let logger = Rc::new(RecordingLogger::default());
+            let utility = CodexAppServerUtility::new(
+                Rc::new({
+                    let client = fixture.client("active");
+                    let created = created.clone();
+                    move || {
+                        created.set(created.get() + 1);
+                        Ok(client.clone())
+                    }
+                }),
+                logger.clone(),
+                NativePathDiscoveryRefreshLimiter::default(),
+            );
+            let mut reap = test_fault::hold(REAP_SITE, fixture.binary.as_os_str());
+            utility.get_thread_list_cache(false).await.unwrap();
+            reap.entered().await;
+            let mut member = fixture.peer(b'G').await;
+            assert_responsive(&mut member).await;
+            reap.release_failing();
+            assert_disconnected(member).await;
+            for cached in [false, true] {
+                assert_eq!(
+                    utility
+                        .get_thread_list_cache(cached)
+                        .await
+                        .unwrap_err()
+                        .to_string(),
+                    EXIT_OBSERVATION_LOST
+                );
+            }
+            assert_eq!(created.get(), 1);
+            for expected in 1..=2 {
+                utility.shutdown().await;
+                assert_eq!(shutdown_loss_count(&logger), expected);
+            }
+        }))
+        .await
+        .unwrap();
+}
+
+fn shutdown_loss_count(logger: &RecordingLogger) -> usize {
+    logger
+        .warnings()
+        .into_iter()
+        .filter(|(message, fields)| {
+            message == "Codex app-server shutdown failed"
+                && fields["error"] == EXIT_OBSERVATION_LOST
+        })
+        .count()
 }
 
 #[tokio::test]
@@ -202,26 +459,8 @@ async fn rejected_native_start_publishes_failure_before_waiting_for_shutdown() {
                     }
                 }),
             );
-            let request = CodexStartRequest {
-                execution: CodexExecutionRequest {
-                    activation: ThreadActivationSettings {
-                        model: "synthetic-model".into(),
-                        project_path: fixture.dir.path().to_str().unwrap().into(),
-                        permission_mode: garcon_contract::chat_modes::PermissionMode::Default,
-                        speed: None,
-                        codex_config: None,
-                    },
-                    thinking_mode: None,
-                    model_endpoint_id: None,
-                    client_message_id: None,
-                    admission: None,
-                    command: "synthetic input".into(),
-                    images: Vec::new(),
-                    env_overrides: None,
-                    operation,
-                },
-                on_session_activated: None,
-            };
+            let mut request = fixture.request(|_| {});
+            request.execution.operation = operation;
             let (error, member) = tokio::join!(runtime.start_session(request), fixture.peer(b'G'));
             assert!(
                 error

@@ -23,7 +23,7 @@ async fn dead_reader_kills_the_app_server(fault_hits: usize) {
         let error = client.request("ping", None::<&()>, None).await.unwrap_err();
         assert_eq!(error.to_string(), "Codex app-server exited with code 137");
     }
-    assert_eq!(*exits.borrow(), [137]);
+    assert_eq!(*exits.borrow(), [CodexAppServerExit::Exited(137)]);
     client.request("ping", None::<&()>, None).await.unwrap();
     client.shutdown().await.unwrap();
 }

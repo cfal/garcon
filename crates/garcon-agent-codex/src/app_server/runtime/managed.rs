@@ -30,7 +30,7 @@ use tokio_util::task::TaskTracker;
 
 use crate::{
     app_server::{
-        client::CodexAppServerClient,
+        client::{CodexAppServerClient, CodexAppServerExit},
         durability::{MaterializedThreadOptions, wait_for_materialized_thread},
         native_path_discovery_refresh::NativePathDiscoveryRefreshLimiter,
         operation_routes::{CodexOperation, publish_failed, publish_finished, publish_rows},
@@ -411,9 +411,9 @@ impl CodexAppServerRuntime {
                 }
                 Ok(())
             },
-            move |client, code| {
+            move |client, exit| {
                 if let Some(runtime) = on_exit_runtime.upgrade() {
-                    Self(runtime).client_exited(client, code);
+                    Self(runtime).client_exited(client, exit);
                 }
                 Ok(())
             },
@@ -755,7 +755,7 @@ impl CodexAppServerRuntime {
         }
     }
 
-    fn client_exited(&self, client: &CodexAppServerClient, code: i32) {
+    fn client_exited(&self, client: &CodexAppServerClient, exit: CodexAppServerExit) {
         let source = self.0.sources.borrow().for_client(client);
         if let Some(source) = source {
             if is_active_session_status(source.status()) {
@@ -763,7 +763,7 @@ impl CodexAppServerRuntime {
                 self.finish_session(
                     &source,
                     FinishSessionOptions {
-                        failed_message: Some(client.exit_message(code)),
+                        failed_message: Some(client.exit_message(exit)),
                         ..Default::default()
                     },
                     Some(&operation),
@@ -771,7 +771,10 @@ impl CodexAppServerRuntime {
             }
             self.retire_source(&source);
         }
-        self.0.clients.borrow_mut().shift_remove(&client.identity());
+        if let CodexAppServerExit::Exited(_) = exit {
+            let reaped = self.0.clients.borrow_mut().shift_remove(&client.identity());
+            drop(reaped);
+        }
     }
 
     fn retire_source(&self, source: &CodexSessionSource) {
@@ -1071,12 +1074,14 @@ impl CodexAppServerRuntime {
         async move {
             if let Err(error) = shutdown.await {
                 runtime.log_error("Codex app-server shutdown failed", error.as_ref());
+            } else {
+                let released = runtime
+                    .0
+                    .clients
+                    .borrow_mut()
+                    .shift_remove(&client.identity());
+                drop(released);
             }
-            runtime
-                .0
-                .clients
-                .borrow_mut()
-                .shift_remove(&client.identity());
         }
     }
 
