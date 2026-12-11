@@ -8,14 +8,6 @@ use serde_json::{Map, Value};
 
 use super::json_values::member;
 
-pub type AcpClientCapabilities = Map<String, Value>;
-
-pub type AcpSessionConfigOption = Map<String, Value>;
-
-pub type AcpSessionConfigOptionsResult = Map<String, Value>;
-
-pub type AcpSessionModelState = Map<String, Value>;
-
 pub type AcpSessionNewResult = Value;
 
 pub type AcpSessionPromptResult = Value;
@@ -23,8 +15,6 @@ pub type AcpSessionPromptResult = Value;
 pub type AcpSessionLoadResult = Value;
 
 pub type AcpInitializeResult = Value;
-
-pub type AcpSessionRequestPermission = Map<String, Value>;
 
 pub type AcpSessionUpdateNotification = Map<String, Value>;
 

@@ -206,14 +206,6 @@ async fn repository_default(
     Ok(validated_project(&native::basename(&checkout))?)
 }
 
-pub async fn resolve_ticket_project_default(
-    directory: &str,
-    signal: Option<&AbortSignal>,
-    inspect: impl AsyncFn(&str) -> ExecutorResult<ProjectResolution>,
-) -> ExecutorResult<TicketProjectDefault> {
-    resolve_ticket_project_default_with_environment(directory, signal, None, inspect).await
-}
-
 pub(super) async fn resolve_ticket_project_default_with_environment(
     directory: &str,
     signal: Option<&AbortSignal>,
