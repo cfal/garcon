@@ -257,3 +257,18 @@ async fn a_cancelled_wait_for_entry_leaves_the_gate_waiting() {
     assert_eq!(reach_blocking(SITE, "cancelled-wait"), Reached::Fail);
     timeout(WAIT, second).await.unwrap();
 }
+
+#[test]
+fn a_blocking_point_holds_a_runtime_thread_until_release() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut gate = hold(SITE, "runtime-thread");
+    let releaser = std::thread::spawn(move || {
+        gate.entered_blocking();
+        gate.release();
+    });
+    let reached = runtime.block_on(async { reach_blocking(SITE, "runtime-thread") });
+    releaser.join().unwrap();
+    assert_eq!(reached, Reached::Proceed);
+}
