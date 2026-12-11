@@ -230,7 +230,7 @@ impl TranscriptSearchService {
     }
 
     pub(super) fn note_status(self: &Rc<Self>) {
-        if self.recreation_pending.get().is_some() {
+        if self.recreation_pending.get() {
             self.status.borrow_mut().dirty = false;
             self.publish_status();
             return;
@@ -300,7 +300,7 @@ impl TranscriptSearchService {
                 }
                 return;
             }
-            if self.recreation_pending.get().is_some() {
+            if self.recreation_pending.get() {
                 {
                     let mut status = self.status.borrow_mut();
                     status.active = false;
@@ -326,7 +326,7 @@ impl TranscriptSearchService {
                     reply = self.read_status_snapshot() => reply,
                 };
                 test_fault::maybe_panic("search.status_refresh");
-                if self.recreation_pending.get().is_some() {
+                if self.recreation_pending.get() {
                     continue;
                 }
                 let Ok(IndexerEvent::Status { counts }) = event else {
@@ -448,7 +448,7 @@ impl TranscriptSearchService {
         if let Some(phase) = self.phase_override.get() {
             return phase;
         }
-        if self.recreation_pending.get().is_some()
+        if self.recreation_pending.get()
             || self.indexer.worker().is_none()
             || self
                 .readers

@@ -477,12 +477,10 @@ impl TranscriptSearchService {
     }
 
     pub(super) fn request_recreation(self: &Rc<Self>, reason: IndexRecreation) {
-        if !self.running() || self.recreation_pending.get().is_some() {
+        if !self.running() || self.recreation_pending.get() {
             return;
         }
-        let id = self.recreation_count.get().wrapping_add(1);
-        self.recreation_count.set(id);
-        self.recreation_pending.set(Some(id));
+        self.recreation_pending.set(true);
         self.note_status();
         let mut generation = self.lifecycle_token();
         let weak = Rc::downgrade(self);
@@ -490,12 +488,11 @@ impl TranscriptSearchService {
             let weak = weak.clone();
             move || {
                 if let Some(service) = weak.upgrade() {
-                    service.release_recreation(id);
+                    service.recreation_pending.set(false);
                 }
             }
         });
         self.recreations.spawn_local(async move {
-            let _pending = pending;
             for attempt in 0.. {
                 let Some(service) = weak.upgrade() else {
                     return;
@@ -516,13 +513,15 @@ impl TranscriptSearchService {
                     }
                 };
                 if let Some(life) = life {
-                    service.finish_recreation(id);
+                    pending.run_now();
+                    service.note_status();
                     service.note_durable();
                     service.resync(&life).await;
                     return;
                 }
                 if !service.running() || generation.is_cancelled() {
-                    service.finish_recreation(id);
+                    pending.run_now();
+                    service.note_status();
                     return;
                 }
                 service.warn(
@@ -538,20 +537,6 @@ impl TranscriptSearchService {
                 }
             }
         });
-    }
-
-    fn release_recreation(&self, id: u64) -> bool {
-        let owned = self.recreation_pending.get() == Some(id);
-        if owned {
-            self.recreation_pending.set(None);
-        }
-        owned
-    }
-
-    fn finish_recreation(self: &Rc<Self>, id: u64) {
-        if self.release_recreation(id) {
-            self.note_status();
-        }
     }
 
     async fn recreate(

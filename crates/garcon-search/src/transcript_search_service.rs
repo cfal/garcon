@@ -125,8 +125,7 @@ pub struct TranscriptSearchService {
     filesystem: TaskTracker,
     recreations: TaskTracker,
     index_removal: fn(&Path) -> std::io::Result<()>,
-    recreation_count: Cell<u64>,
-    recreation_pending: Cell<Option<u64>>,
+    recreation_pending: Cell<bool>,
 }
 
 impl TranscriptSearchService {
@@ -162,8 +161,7 @@ impl TranscriptSearchService {
             filesystem: TaskTracker::new(),
             recreations: TaskTracker::new(),
             index_removal: remove_search_database,
-            recreation_count: Cell::new(0),
-            recreation_pending: Cell::new(None),
+            recreation_pending: Cell::new(false),
         })
     }
 
