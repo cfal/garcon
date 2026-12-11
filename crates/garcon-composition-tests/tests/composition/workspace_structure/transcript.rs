@@ -277,7 +277,7 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
             Shape::Expr("turn.borrow().operation.publish.clone()"),
         ),
         (
-            "garcon-agents-acp/src/agent_runtime/turn.rs",
+            "garcon-agents-acp/src/agent_runtime/turn/publication.rs",
             Shape::Expr("Rc::clone(&turn.operation.publish)"),
         ),
         (
