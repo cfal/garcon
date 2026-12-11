@@ -46,7 +46,6 @@ const FRAME_HARD_LIMIT: usize = 1536 * 1024;
 const MAX_UNCLAIMED_SESSIONS: usize = 64;
 const SCREENCAST_MAX_WIDTH: f64 = 1920.0;
 const SCREENCAST_MAX_HEIGHT: f64 = 1200.0;
-const UNSUPPORTED_REASON: &str = "Browser tabs require a Linux or macOS executor.";
 const ISOLATED_WORLD: &str = "garcon";
 const TITLE_BINDING: &str = "garconTitleChanged";
 const MAX_TITLE_CHARS: usize = 500;
@@ -224,9 +223,6 @@ impl BrowserRuntime {
     }
 
     async fn current_list(&self) -> BrowserList {
-        if !cfg!(unix) {
-            return self.snapshot_list(false, Some(UNSUPPORTED_REASON.to_owned()));
-        }
         if self.0.shut_down.get() {
             return self.snapshot_list(false, Some("The executor is shutting down.".to_owned()));
         }
@@ -257,9 +253,6 @@ impl BrowserRuntime {
     }
 
     async fn ensure_browser(&self) -> Result<Rc<Browser>, DomainError> {
-        if !cfg!(unix) {
-            return Err(errors::unsupported());
-        }
         let _launching = self.0.launching.lock().await;
         if self.0.shut_down.get() {
             return Err(errors::unavailable("The executor is shutting down."));
@@ -1225,7 +1218,6 @@ async fn prepare_private_dir(path: PathBuf) -> std::io::Result<()> {
         .map_err(std::io::Error::other)?
 }
 
-#[cfg(unix)]
 fn prepare_private_dir_blocking(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     match std::fs::DirBuilder::new().mode(0o700).create(path) {
@@ -1245,11 +1237,6 @@ fn prepare_private_dir_blocking(path: &Path) -> std::io::Result<()> {
         ));
     }
     Ok(())
-}
-
-#[cfg(not(unix))]
-fn prepare_private_dir_blocking(path: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(path)
 }
 
 pub(super) fn check_agent_access(actor: &BrowserActor, url: &str) -> Result<(), DomainError> {
