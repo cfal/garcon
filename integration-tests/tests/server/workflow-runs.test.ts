@@ -47,6 +47,35 @@ test('workflow authoring requires a browser session before reading the request',
   });
 }, 60_000);
 
+test('an unreadable workflow journal fences live routes and deletion but leaves simulation and chat working', async () => {
+  const damaged = 'synthetic invalid workflow store';
+  await withIntegrationFixture('workflow-storage-unavailable', async fixture => {
+    const unavailable = { status: 503, body: { errorCode: 'WORKFLOW_STORAGE_UNAVAILABLE' } };
+    expect(await rejectionOf(fixture.client.get(base + '/runs'))).toMatchObject(unavailable);
+    const source = bundle('return workflow{name="Store isolation", run=function() return "isolated" end}');
+    expect(await rejectionOf(fixture.client.post(base + '/definitions/publish', {
+      requestId: crypto.randomUUID(), definitionId: crypto.randomUUID(), name: 'Store isolation', bundle: source,
+    }))).toMatchObject(unavailable);
+    const simulated = await fixture.client.post<WorkflowSimulateResponse>(base + '/simulate', {
+      bundle: source, draftRevision: 1, inputs: {}, limits: { maxOperations: 1 }, scenario: [],
+    } satisfies WorkflowSimulateRequest);
+    expect(simulated).toMatchObject({ status: 'completed', result: 'isolated' });
+    const chatId = fixture.newChatId();
+    const started = await fixture.client.startChat({
+      chatId, agentId: 'shell', model: 'notes', projectPath: fixture.executionDirs.project,
+      command: 'Synthetic note', permissionMode: 'default', thinkingMode: 'none', origin: 'interactive',
+      agentSettings: { ownerId: 'shell', schemaVersion: 1, values: {} },
+      clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+    });
+    expect((await fixture.client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
+    await fixture.client.waitForProcessing(chatId, false);
+    expect(await rejectionOf(fixture.client.deleteChat(chatId))).toMatchObject(unavailable);
+    expect((await fixture.client.listChats()).sessions.some(s => s.id === chatId)).toBe(true);
+    expect(await readFile(join(fixture.dirs.workspace, 'workflow-journal.sqlite'), 'utf8')).toBe(damaged);
+  }, { projectRoots: 'separate', prepareControllerWorkspace: dirs =>
+    writeFile(join(dirs.workspace, 'workflow-journal.sqlite'), damaged, { mode: 0o600 }) });
+}, 60_000);
+
 test('scenario forks use exact prior completions and never create chats or live runs', async () => {
   await withIntegrationFixture('workflow-simulation-isolation', async fixture => {
     const sessions = (await fixture.client.listChats()).sessions;
@@ -242,6 +271,13 @@ return workflow{name="Inspect data",inputs={label="text"},run=function(_, input)
     const settled = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'completed');
     expect(settled.run.status).toBe('completed');
     expect(settled.result).toBe(0);
+    const attempt = settled.trace[0]?.attempts[0];
+    if (!attempt?.chatId) throw new Error('The completed command has no confirmed chat');
+    expect(await rejectionOf(fixture.client.deleteChat(attempt.chatId))).toMatchObject({
+      status: 409, body: { errorCode: 'WORKFLOW_CHAT_IN_USE' },
+    });
+    await fixture.client.post(base + '/runs/archive', { runId: run.runId, requestId: crypto.randomUUID() });
+    expect(await fixture.client.deleteChat(attempt.chatId)).toEqual({ success: true });
     expect(JSON.parse(await readFile(join(fixture.executionDirs.project, 'workflow-output.json'), 'utf8'))).toEqual({ label });
     if (fixture.executionDirs.project !== fixture.dirs.project) {
       expect(await Bun.file(join(fixture.dirs.project, 'workflow-output.json')).exists()).toBe(false);
