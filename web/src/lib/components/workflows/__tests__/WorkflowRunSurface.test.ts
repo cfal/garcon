@@ -366,6 +366,8 @@ describe('WorkflowRunSurface pinned source', () => {
 					bundle: { entry: 'workflow.lua', files: { 'workflow.lua': 'return workflow { name = "Pinned" }' } },
 				}),
 				decide: never,
+				addItem: never,
+				addOperation: never,
 				stop: never,
 				retry: never,
 				abandon: never,
