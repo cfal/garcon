@@ -379,7 +379,8 @@ impl CodexAppServerRuntime {
             },
         ));
         let previous = self.0.sources.borrow_mut().activate(source.clone());
-        for retired in previous {
+        for (retired, displaced) in previous {
+            drop(displaced);
             self.cleanup_retired(&retired);
             tokio::task::spawn_local(self.shutdown_client(&retired.client));
         }
@@ -775,7 +776,8 @@ impl CodexAppServerRuntime {
 
     fn retire_source(&self, source: &CodexSessionSource) {
         let retired = self.0.sources.borrow_mut().retire(&source.client);
-        if let Some(retired) = retired {
+        if let Some((retired, displaced)) = retired {
+            drop(displaced);
             self.cleanup_retired(&retired);
         } else {
             self.clean_attachments(source);

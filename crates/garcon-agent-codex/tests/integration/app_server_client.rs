@@ -343,7 +343,8 @@ async fn native_turn_events_publish_rows_before_completion_and_keep_their_captur
                     admitted_tier: CodexServiceTier::Default,
                 },
             ));
-            registry.borrow_mut().activate(source.clone());
+            let retired = registry.borrow_mut().activate(source.clone());
+            assert!(retired.is_empty());
             source.adopt_turn("old-turn", old);
             let next = operation("next-run");
             drop(source.routes_mut(|routes| routes.reactivate(next)));
