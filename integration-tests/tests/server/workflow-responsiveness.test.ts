@@ -59,9 +59,9 @@ test('live preview stays responsive and refuses an oversized fork matrix without
       const responsiveness = await withPingProbe(client, async () => {
         const until = performance.now() + 250;
         do {
-          const accepted = await preview(16);
+          const accepted = await preview(32);
           expect(accepted.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
-          expect(accepted.forkPairs).toHaveLength(16 * 16);
+          expect(accepted.forkPairs).toHaveLength(32 * 32);
           expect(accepted.forkPairs.every(pair => pair.status === 'supported')).toBe(true);
           const refused = await preview(64);
           expect(refused.diagnostics.some(d => d.severity === 'error' && d.code === 'workflow-fork-pairs-limit')).toBe(true);
