@@ -191,13 +191,16 @@ async fn an_admitted_mutation_outlives_its_dropped_request() {
             let url = Url::parse("http://localhost/api/v1/workflows/runs/decide").unwrap();
             let route = &routes[url.path()][&Method::POST];
             let mut call = Box::pin(invoke_raw_route(route, decide_request(), url, context));
-            for _ in 0..50 {
-                assert!(futures::poll!(&mut call).is_pending());
-                if !recorder.calls.borrow().is_empty() {
-                    break;
+            let entered = recorder.entered.clone();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                tokio::select! {
+                    biased;
+                    () = entered.notified() => {}
+                    reply = &mut call => panic!("the route finished before the mutation started: {:?}", reply.map(|reply| reply.status())),
                 }
-                tokio::task::yield_now().await;
-            }
+            })
+            .await
+            .expect("the admitted mutation starts");
             assert_eq!(*recorder.calls.borrow(), ["decide:operation-a:approved"]);
             drop(call);
             fence.close();

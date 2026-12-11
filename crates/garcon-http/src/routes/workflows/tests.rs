@@ -22,7 +22,7 @@ use garcon_contract::workflows::{
     WorkflowValidateResponse,
 };
 
-use crate::json_codec::encode_json_bounded;
+use crate::json_codec::{decode_json_body, encode_json_bounded};
 
 use super::*;
 
@@ -32,6 +32,7 @@ struct Recorder {
     principals: RefCell<Vec<WorkflowPrincipal>>,
     abort: std::cell::Cell<bool>,
     gate: RefCell<Option<Rc<tokio::sync::Notify>>>,
+    entered: Rc<tokio::sync::Notify>,
     completed: RefCell<Vec<String>>,
     bundle_bytes: std::cell::Cell<usize>,
 }
@@ -263,6 +264,7 @@ impl WorkflowRuns for Recorder {
             request,
             format!("decide:{}:{}", body.operation_id, body.choice),
         )?;
+        self.entered.notify_one();
         let gate = self.gate.borrow().clone();
         if let Some(gate) = gate {
             gate.notified().await;
