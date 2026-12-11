@@ -1484,3 +1484,42 @@ fn a_dropped_caller_keeps_reference_holds_until_the_commit_is_published() {
     );
     harness.close();
 }
+
+#[test]
+fn receipts_ignore_nested_key_order_but_not_array_order() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(1);
+    let review = operation(&[], 0, "review", WorkflowOperationKind::UserDecision);
+    harness.commit(vec![review.clone()]);
+    let decide = |fields: serde_json::Value| {
+        harness.block(harness.journal.decide(DecideRequest {
+            receipt: receipt("decide"),
+            run_id: RUN.into(),
+            operation_id: review.id.clone(),
+            choice_id: "changes_requested".into(),
+            fields: serde_json::from_value(fields).unwrap(),
+        }))
+    };
+    let first =
+        decide(json!({"feedback": {"tone": "short", "items": [1, 2], "notes": {"a": 1, "b": 2}}}))
+            .unwrap();
+    let reordered: serde_json::Value = garcon_js::json::from_str(
+        r#"{"feedback": {"notes": {"b": 2, "a": 1}, "items": [1, 2], "tone": "short"}}"#,
+    )
+    .unwrap();
+    assert_eq!(decide(reordered).unwrap(), first);
+    assert_eq!(
+        kind(decide(
+            json!({"feedback": {"tone": "short", "items": [2, 1], "notes": {"a": 1, "b": 2}}})
+        )),
+        WorkflowStoreErrorKind::IdempotencyConflict
+    );
+    assert_eq!(
+        kind(decide(
+            json!({"feedback": {"tone": "short", "items": [1, 2], "notes": {"a": 1, "b": 3}}})
+        )),
+        WorkflowStoreErrorKind::IdempotencyConflict
+    );
+    harness.close();
+}
