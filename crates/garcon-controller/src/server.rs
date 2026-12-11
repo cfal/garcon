@@ -68,6 +68,7 @@ use garcon_http::routes::{
 use garcon_http::ws::{
     BrowserSocketLimits, BrowserSocketOptions, BrowserSockets, CHAT_TOPIC, ExecutorSockets,
 };
+use garcon_ledger::store::TranscriptLedgerStoreOptions;
 use garcon_remote_client::remote_client::cli_dispatcher::ControllerCliDispatcher;
 use garcon_stores::auth::passwords::BunPasswords;
 use garcon_stores::auth::service::AuthService;
@@ -209,7 +210,6 @@ impl Controller {
             clock,
             logger,
             telegram_transport,
-            ledger_connection_cache_size,
             mut resources,
         } = options;
         if std::env::var_os("GARCON_AGENT_EXECUTOR_CONFIG").is_some_and(|value| !value.is_empty()) {
@@ -245,7 +245,6 @@ impl Controller {
                 logger: logger.clone(),
                 shutting_down: Rc::clone(&shutting_down),
                 telegram_transport,
-                ledger_connection_cache_size,
             },
             start_local,
             &mut startup.resources,
@@ -397,7 +396,6 @@ struct StartupCollaborators {
     logger: Rc<dyn Logger>,
     shutting_down: Rc<Cell<bool>>,
     telegram_transport: Option<crate::telegram::TelegramTransport>,
-    ledger_connection_cache_size: Option<usize>,
 }
 
 struct BoundController {
@@ -451,7 +449,6 @@ async fn bind_controller(
         logger,
         shutting_down,
         telegram_transport,
-        ledger_connection_cache_size,
     } = collaborators;
     let instance_id = uuid::Uuid::new_v4().to_string();
     let startup = StartupContext {
@@ -520,7 +517,12 @@ async fn bind_controller(
             local,
             stores: &stores,
             catalogs: &catalogs,
-            ledger_connection_cache_size,
+            ledger_store: TranscriptLedgerStoreOptions {
+                activity_tracker: Some(startup.activities.clone()),
+                #[cfg(test)]
+                connection_cache_size: resources.test.ledger_connection_cache_size.take(),
+                ..Default::default()
+            },
         },
         ChatSlots {
             chats: &mut resources.chats,
@@ -705,7 +707,6 @@ mod tests {
             options.clock = clock;
         }
         options.telegram_transport = hooks.telegram_transport.take();
-        options.ledger_connection_cache_size = hooks.ledger_connection_cache_size.take();
         if let LocalExecutorStart::Managed(local) = &mut options.local {
             if let Some(timings) = hooks.local_timings.take() {
                 local.timings = timings;

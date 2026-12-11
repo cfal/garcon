@@ -102,13 +102,11 @@ impl ChatReadStorage {
         registry_options: ChatRegistryOptions,
         settings_options: SettingsStoreOptions,
         ledger_options: TranscriptLedgerServiceOptions,
-        activities: Rc<ActivityTracker>,
-        connection_cache_size: Option<usize>,
+        store_options: TranscriptLedgerStoreOptions,
     ) -> ExecutorResult<Self> {
         let registry = ChatRegistry::open_with_options(workspace, registry_options).await?;
         let settings = SettingsStore::open(&workspace.to_string_lossy(), settings_options).await?;
-        let transcript =
-            TranscriptStorage::open(workspace, ledger_options, activities, connection_cache_size)?;
+        let transcript = TranscriptStorage::open(workspace, ledger_options, store_options)?;
         Ok(Self {
             registry,
             settings,
@@ -216,16 +214,10 @@ impl TranscriptStorage {
     fn open(
         workspace: &Path,
         options: TranscriptLedgerServiceOptions,
-        activities: Rc<ActivityTracker>,
-        connection_cache_size: Option<usize>,
+        store_options: TranscriptLedgerStoreOptions,
     ) -> ExecutorResult<Self> {
         let root = workspace.join("transcript-ledgers");
         let root = root.to_string_lossy();
-        let store_options = TranscriptLedgerStoreOptions {
-            activity_tracker: Some(activities),
-            connection_cache_size,
-            ..Default::default()
-        };
         let store = Rc::new(TranscriptLedgerStore::new_managed(&root, store_options)?);
         let service = Rc::new(TranscriptLedgerService::new(store.clone(), options));
         Ok(Self { store, service })

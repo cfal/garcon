@@ -21,11 +21,10 @@ pub(super) struct OpenChatStores<'a> {
     pub(super) instance_id: String,
     pub(super) clock: Rc<dyn Clock>,
     pub(super) logger: Rc<dyn Logger>,
-    pub(super) activities: Rc<ActivityTracker>,
     pub(super) events: Rc<ChatSurfaceEvents>,
     pub(super) command_sink: Rc<GarconCommandSink>,
     pub(super) ledger_opened: Box<dyn FnOnce(Rc<TranscriptLedgerService>) + 'a>,
-    pub(super) connection_cache_size: Option<usize>,
+    pub(super) ledger_store: TranscriptLedgerStoreOptions,
 }
 
 pub(super) async fn open_chat_stores(
@@ -39,11 +38,10 @@ pub(super) async fn open_chat_stores(
         instance_id,
         clock,
         logger,
-        activities,
         events,
         command_sink,
         ledger_opened,
-        connection_cache_size,
+        ledger_store,
     } = options;
     providers.bind_executor_retention(foundation.retain_executor_references.clone())?;
     let mut settings_options = providers.settings_options();
@@ -68,8 +66,7 @@ pub(super) async fn open_chat_stores(
             })),
             ..Default::default()
         },
-        activities,
-        connection_cache_size,
+        ledger_store,
     )
     .await?;
     ledger_opened(storage.transcript.service.clone());

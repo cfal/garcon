@@ -56,7 +56,7 @@ use garcon_js::{Clock, clock::performance_now_ms};
 use garcon_ledger::{
     clear::TranscriptClearService,
     service::{GarconCommandSink, TranscriptLedgerService, TranscriptLedgerServiceOptions},
-    store::{LedgerAdmissionError, TranscriptLedgerStore},
+    store::{LedgerAdmissionError, TranscriptLedgerStore, TranscriptLedgerStoreOptions},
     view_reader::TranscriptViewReader,
 };
 use garcon_remote_client::directory::AgentDirectory;
@@ -126,7 +126,7 @@ pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) clock: Rc<dyn Clock>,
     pub(crate) ledger_opened: Box<dyn FnOnce(Rc<TranscriptLedgerService>) + 'a>,
     pub(crate) bind_browser: Box<BindBrowser>,
-    pub(crate) ledger_connection_cache_size: Option<usize>,
+    pub(crate) ledger_store: TranscriptLedgerStoreOptions,
 }
 
 pub(crate) struct StartedChatSurface {
@@ -190,7 +190,7 @@ pub(crate) async fn start_chat_surface(
         clock,
         ledger_opened,
         bind_browser,
-        ledger_connection_cache_size,
+        ledger_store,
     } = options;
     let artifacts = Rc::new(
         TranscriptArtifactRoutes::open(
@@ -225,7 +225,10 @@ pub(crate) async fn start_chat_surface(
             return Err(error);
         }
     };
-    let agent_commands = Rc::new(AgentCommandRuntime::new(workspace));
+    let agent_commands = Rc::new(AgentCommandRuntime::new(
+        #[cfg(test)]
+        workspace,
+    ));
     let opened = open_chat_stores(
         &foundation,
         OpenChatStores {
@@ -235,11 +238,10 @@ pub(crate) async fn start_chat_surface(
             instance_id: instance_id.clone(),
             clock: clock.clone(),
             logger: logger.clone(),
-            activities: activities.clone(),
             events: events.clone(),
             command_sink: agent_commands.sink(),
             ledger_opened,
-            connection_cache_size: ledger_connection_cache_size,
+            ledger_store,
         },
     )
     .await;
