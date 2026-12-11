@@ -565,6 +565,16 @@ fn settle_evidence(
     epoch: Option<String>,
 ) -> ManagedTurnEvidence {
     let state = watch.state.borrow();
+    let LedgerRowData::RunEnded {
+        outcome,
+        origin: RunOrigin::Provider,
+        error,
+    } = &row.data
+    else {
+        return ManagedTurnEvidence::Unknown {
+            reason: ManagedUnknownReason::CoreTerminal,
+        };
+    };
     if let Some(reason) = state.gap {
         return ManagedTurnEvidence::Unknown { reason };
     }
@@ -582,19 +592,6 @@ fn settle_evidence(
         return ManagedTurnEvidence::Failed {
             code: MALFORMED_WORKFLOW_SIGNAL_CODE.into(),
             message: Some("The agent emitted a malformed workflow signal".into()),
-        };
-    }
-    let LedgerRowData::RunEnded {
-        outcome,
-        origin,
-        error,
-    } = &row.data
-    else {
-        return ManagedTurnEvidence::MissingResponse;
-    };
-    if *origin != RunOrigin::Provider {
-        return ManagedTurnEvidence::Unknown {
-            reason: ManagedUnknownReason::CoreTerminal,
         };
     }
     if let Some(command) = state.command.result.as_ref() {

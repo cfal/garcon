@@ -1,10 +1,13 @@
 use std::{error::Error, rc::Rc};
 
 use crate::{
+    accepted_input_handler::ExecutionAggregateError,
+    chat_execution_coordinator::SharedCoordinatorError,
     command_ledger::{
         CommandLedger, CommandLedgerRecord, CommandLedgerStatus, PRE_SCHEDULE_FAILURE_ERROR_CODE,
         command_ledger_key,
     },
+    fork_chat::{NativeForkMaterializationUnknown, UnresolvedNativeFork},
     fork_commands::ForkCommands,
     start_commands::StartCommands,
     turn_identity::TurnIdentity,
@@ -61,7 +64,10 @@ impl ManagedOperations {
                 turn,
                 accepted_at: response.accepted.accepted_at,
             }),
-            Err(error) => Err(self.classify(&key, error).await),
+            Err(error) => Err(classify_point_fork_failure(
+                self.ledger.get_record(&key).await.as_ref(),
+                error,
+            )),
         }
     }
 
@@ -83,6 +89,34 @@ impl ManagedOperations {
     async fn classify(&self, key: &str, error: Box<dyn Error>) -> ManagedDispatchError {
         classify_dispatch_failure(self.ledger.get_record(key).await.as_ref(), error)
     }
+}
+
+pub fn classify_point_fork_failure(
+    record: Option<&CommandLedgerRecord>,
+    error: Box<dyn Error>,
+) -> ManagedDispatchError {
+    let unresolved_preparation = record.is_some_and(|record| {
+        record.status == CommandLedgerStatus::Failed && record.fork_preparation().is_some()
+    });
+    if unresolved_preparation || fork_copy_unresolved(error.as_ref()) {
+        ManagedDispatchError::ForkCopyUncertain(error)
+    } else {
+        classify_dispatch_failure(record, error)
+    }
+}
+
+fn fork_copy_unresolved(error: &(dyn Error + 'static)) -> bool {
+    if error.is::<UnresolvedNativeFork>() || error.is::<NativeForkMaterializationUnknown>() {
+        return true;
+    }
+    if let Some(aggregate) = error.downcast_ref::<ExecutionAggregateError>() {
+        return fork_copy_unresolved(aggregate.primary.as_ref().as_ref())
+            || fork_copy_unresolved(aggregate.secondary.as_ref());
+    }
+    if let Some(shared) = error.downcast_ref::<SharedCoordinatorError>() {
+        return fork_copy_unresolved(shared.0.as_ref().as_ref());
+    }
+    error.source().is_some_and(fork_copy_unresolved)
 }
 
 pub fn classify_dispatch_failure(

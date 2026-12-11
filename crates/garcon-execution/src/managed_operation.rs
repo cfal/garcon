@@ -172,6 +172,8 @@ pub enum ManagedDispatchError {
     Refused(Box<dyn std::error::Error>),
     #[error("{0}")]
     Uncertain(Box<dyn std::error::Error>),
+    #[error("{0}")]
+    ForkCopyUncertain(Box<dyn std::error::Error>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -30,7 +30,8 @@ use garcon_execution::{
     managed_operation::{
         ManagedAttemptFence, ManagedAttemptFenced, ManagedCheckpoint, ManagedDispatchError,
         ManagedForkSettings, ManagedPointFork, ManagedStopOutcome, ManagedTurnEvent,
-        ManagedTurnEvidence, ManagedTurnKey, dispatch::classify_dispatch_failure,
+        ManagedTurnEvidence, ManagedTurnKey,
+        dispatch::{classify_dispatch_failure, classify_point_fork_failure},
         observer::ManagedTurnObserver,
     },
     session_commands::SessionCommands,
@@ -125,6 +126,7 @@ impl TranscriptViewAdoption for GatedAdoption {
 #[derive(Default)]
 struct NativeForks {
     calls: RefCell<Vec<Value>>,
+    lose_reply: std::cell::Cell<bool>,
 }
 
 #[async_trait(?Send)]
@@ -137,6 +139,12 @@ impl ForkSessions for NativeForks {
             "fork": request.point.as_ref().map(|point| point.ordinal),
             "providerMeta": request.point.and_then(|point| point.provider_meta).map(Opaque::as_value),
         }));
+        if self.lose_reply.get() {
+            return Err(Box::new(garcon_interface::errors::AgentCallError::new(
+                garcon_interface::errors::AgentDeliveryOutcome::Unknown,
+                "Synthetic lost fork reply",
+            )));
+        }
         let session = StartedAgentSession {
             agent_session_id: "child-native-session".into(),
             native_session: None,
@@ -559,6 +567,37 @@ async fn a_first_child_turn_that_fails_before_starting_settles_its_watch_and_kee
                 (lineage.ordinal, lineage.transcript_view_id.as_str()),
                 (2, SOURCE_VIEW)
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_lost_fork_copy_is_copy_only_uncertainty_and_a_retry_creates_no_child() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let harness = harness(root.path(), "managed-fence").await;
+            harness.forks.lose_reply.set(true);
+            let fence = ManagedAttemptFence::new();
+            let key = command_ledger_key("fork-run", CHILD, "managed-request");
+            for attempt in 0..2 {
+                let error = harness
+                    .commands
+                    .submit_managed_point_fork_run(request(&fence))
+                    .await
+                    .unwrap_err();
+                let record = harness.commands.session.ledger.get_record(&key).await;
+                let classified = classify_point_fork_failure(record.as_ref(), error);
+                assert!(
+                    matches!(classified, ManagedDispatchError::ForkCopyUncertain(_)),
+                    "attempt {attempt}: {classified}"
+                );
+            }
+            harness.queue.wait_for_dispatches().await.unwrap();
+            assert_eq!(harness.forks.calls.borrow().len(), 1);
+            assert_eq!(runs(&harness.ports), 0);
+            assert!(!harness.chats.has_chat(CHILD));
+            assert!(!harness.queue.owns_execution(CHILD));
         })
         .await;
 }
