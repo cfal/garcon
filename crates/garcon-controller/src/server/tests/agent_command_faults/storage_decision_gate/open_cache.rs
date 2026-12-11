@@ -657,7 +657,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "uses the exclusive storage gate recorder"]
     async fn qualifies_cold_open_and_checkout_on_one_managed_controller() {
         LocalSet::new()
             .run_until(async {
@@ -692,7 +691,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "uses the exclusive storage gate recorder"]
     async fn authorized_create_and_an_existing_only_waiter_share_the_new_writer() {
         LocalSet::new()
             .run_until(async {

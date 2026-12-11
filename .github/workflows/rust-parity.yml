@@ -51,16 +51,19 @@ jobs:
         run: bun install --cwd integration-tests --frozen-lockfile
 
       - name: Run Rust unit tests
+        shell: bash
         env:
           GARCON_TEST_REQUIRE_ALL_SHELLS: "1"
           GARCON_CASES_LEDGER: ${{ runner.temp }}/cases-ledger
-        run: cargo test --locked --profile ci-test
+        run: |
+          set -o pipefail
+          cargo test --locked --profile ci-test 2>&1 | tee "$RUNNER_TEMP/unit-tests.log"
 
       - name: Require every tracked case corpus to replay
         run: bun scripts/check-cases-ledger.ts "$RUNNER_TEMP/cases-ledger"
 
-      - name: Run the isolated storage and residency fence tests
-        run: bun scripts/run-isolated-storage-tests.ts
+      - name: Require every storage fence test to pass under its listed path
+        run: bun scripts/check-storage-fence-tests.ts "$RUNNER_TEMP/unit-tests.log"
 
       - name: Test local CLI IPC with two Linux accounts
         run: bash scripts/test-unix-ipc-accounts.sh --release

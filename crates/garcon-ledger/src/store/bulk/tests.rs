@@ -158,7 +158,6 @@ async fn managed_discard_waits_for_the_last_serving_pin_without_reserving_a_chec
 
 #[cfg(feature = "test-support")]
 #[tokio::test]
-#[ignore = "runs alone with the shared serving recorder"]
 async fn cancelled_replacement_batch_joins_delete_before_same_id_reuse() {
     use crate::storage_gate::{IoKind, Recorder, hold_io_for_test};
     use std::time::Duration;
@@ -246,7 +245,6 @@ async fn wait_for_removed(store: &TranscriptLedgerStore, chat: &str, timeout: st
 
 #[cfg(feature = "test-support")]
 #[tokio::test]
-#[ignore = "runs alone with the shared serving recorder"]
 async fn delete_fences_during_idle_eviction_and_never_inherits_a_failed_close_as_success() {
     use crate::storage_gate::{IoKind, Recorder};
     use std::time::Duration;

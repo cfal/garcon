@@ -202,7 +202,6 @@ impl WorkingDirectoryPorts for CwdPorts {
 }
 
 #[tokio::test]
-#[ignore = "uses the exclusive storage gate recorder"]
 async fn closed_producer_settlement_does_not_reopen_or_append() {
     LocalSet::new()
         .run_until(async {
@@ -290,7 +289,6 @@ const LOCAL: &[TrialVariant] = &[TrialVariant {
 }];
 
 #[tokio::test]
-#[ignore = "uses the exclusive storage gate recorder"]
 async fn held_cold_open_preserves_local_source_child_permission_and_terminal() {
     let root = tempfile::tempdir().unwrap();
     LocalSet::new()

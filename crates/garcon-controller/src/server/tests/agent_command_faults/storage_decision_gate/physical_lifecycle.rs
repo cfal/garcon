@@ -238,7 +238,6 @@ pub(super) async fn fail_delete_at_trash_rename(gate: &Gate<'_>, id: &str) {
 }
 
 #[tokio::test]
-#[ignore = "opt-in physical ledger lifecycle gate"]
 async fn startup_replays_the_failed_rename_before_same_id_can_be_seeded() {
     LocalSet::new()
         .run_until(async {
@@ -290,7 +289,6 @@ async fn startup_replays_the_failed_rename_before_same_id_can_be_seeded() {
 }
 
 #[tokio::test]
-#[ignore = "opt-in physical ledger lifecycle gate"]
 async fn startup_retires_the_bootstrapped_key_for_a_prepared_delete() {
     LocalSet::new()
         .run_until(async {
@@ -321,7 +319,6 @@ async fn startup_retires_the_bootstrapped_key_for_a_prepared_delete() {
 }
 
 #[tokio::test]
-#[ignore = "opt-in physical ledger lifecycle gate"]
 async fn delete_success_keeps_a_refused_writer_fenced_until_shutdown_and_replay() {
     LocalSet::new()
         .run_until(async {
@@ -381,7 +378,6 @@ async fn delete_success_keeps_a_refused_writer_fenced_until_shutdown_and_replay(
 }
 
 #[tokio::test]
-#[ignore = "opt-in physical ledger lifecycle gate"]
 async fn idle_eviction_retires_the_unpinned_writer_without_stalling_serving() {
     const PRESSURE_CHAT: &str = "1111111111111120";
     LocalSet::new()
@@ -428,7 +424,6 @@ async fn idle_eviction_retires_the_unpinned_writer_without_stalling_serving() {
 }
 
 #[tokio::test]
-#[ignore = "opt-in physical ledger lifecycle gate"]
 async fn explicit_last_close_joins_after_its_waiter_is_cancelled() {
     LocalSet::new()
         .run_until(async {
@@ -476,7 +471,6 @@ async fn explicit_last_close_joins_after_its_waiter_is_cancelled() {
 }
 
 #[tokio::test]
-#[ignore = "opt-in physical ledger lifecycle gate"]
 async fn delete_keeps_same_id_fenced_through_reader_join_and_trash_rename() {
     LocalSet::new()
         .run_until(async {
@@ -704,7 +698,6 @@ async fn start_managed_without_binding(
 }
 
 #[tokio::test]
-#[ignore = "opt-in physical ledger lifecycle gate"]
 async fn failed_startup_keeps_installed_writer_and_workspace_lease_until_physical_close() {
     LocalSet::new().run_until(startup_unwind_evidence()).await;
 }
@@ -774,7 +767,6 @@ pub(super) async fn startup_unwind_evidence() -> ShutdownEvidence {
 }
 
 #[tokio::test]
-#[ignore = "opt-in physical ledger lifecycle gate"]
 async fn cancelled_shutdown_waiter_does_not_release_the_workspace_lease() {
     LocalSet::new()
         .run_until(shutdown_writer_evidence(true))
@@ -893,7 +885,6 @@ async fn claim_and_reopen(
 }
 
 #[tokio::test]
-#[ignore = "opt-in physical ledger lifecycle gate"]
 async fn an_undrained_shutdown_holds_the_workspace_until_process_exit() {
     LocalSet::new()
         .run_until(terminal_close_failure_evidence())
@@ -942,7 +933,7 @@ pub(super) async fn terminal_close_failure_evidence() -> ShutdownEvidence {
     .strip_prefix(concat!(env!("CARGO_CRATE_NAME"), "::"))
     .unwrap();
     let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact", test, "--nocapture"])
+        .args(["--include-ignored", "--exact", test, "--nocapture"])
         .env(CHILD_ROOT, root.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1023,7 +1014,6 @@ fn shutdown_child_barrier(marker: &str, command: &str) {
 }
 
 #[tokio::test]
-#[ignore = "opt-in physical ledger lifecycle gate"]
 async fn shutdown_admits_the_cold_probe_for_already_committed_fanout() {
     LocalSet::new()
         .run_until(async {
@@ -1068,7 +1058,6 @@ async fn shutdown_admits_the_cold_probe_for_already_committed_fanout() {
 }
 
 #[tokio::test]
-#[ignore = "opt-in physical ledger lifecycle gate"]
 async fn cancelled_startup_holds_the_workspace_lease_through_orphan_rename() {
     LocalSet::new()
         .run_until(async {

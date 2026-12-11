@@ -632,7 +632,6 @@ async fn warm_appends_survive_concurrent_off_loop_header_reads() {
 
 #[cfg(feature = "test-support")]
 #[tokio::test]
-#[ignore = "runs alone with the shared serving recorder"]
 async fn gate_stock_timeout_is_scoped_and_fast_fail_records_real_sqlite_entry() {
     use crate::storage_gate::{IoKind, Recorder};
 
@@ -721,7 +720,6 @@ async fn reader_pinned_incomplete_close_time_passive_never_blocks_retirement() {
 
 #[cfg(feature = "test-support")]
 #[tokio::test]
-#[ignore = "runs alone with the shared serving recorder"]
 async fn gate_delete_reaches_physical_close_despite_reader_pinned_checkpoint() {
     use crate::storage_gate::{IoKind, Recorder, hold_io_for_test};
 

@@ -204,7 +204,6 @@ async fn reset_localizes_a_known_lost_close_and_keeps_its_delete_tombstone() {
 
 #[cfg(feature = "test-support")]
 #[tokio::test]
-#[ignore = "runs alone with the shared serving recorder"]
 async fn pinned_close_or_full_arbitrates_delete_and_drains_without_duplicate_physical_work() {
     use crate::storage_gate::Recorder;
 
@@ -337,7 +336,6 @@ async fn drain_first_rejects_delete_without_installing_a_terminal_intent() {
 
 #[cfg(feature = "test-support")]
 #[tokio::test]
-#[ignore = "runs alone with the shared serving recorder"]
 async fn delete_first_remains_a_transfer_during_rename_even_if_drain_begins() {
     use crate::storage_gate::{IoKind, Recorder};
 
@@ -398,7 +396,6 @@ async fn delete_first_remains_a_transfer_during_rename_even_if_drain_begins() {
 
 #[cfg(feature = "test-support")]
 #[tokio::test]
-#[ignore = "runs alone with the shared serving recorder"]
 async fn full_sql_failure_returns_the_writer_into_the_terminal_delete_fence() {
     use crate::storage_gate::{IoKind, Recorder, hold_io_for_test};
     use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
@@ -473,7 +470,6 @@ async fn full_sql_failure_returns_the_writer_into_the_terminal_delete_fence() {
 
 #[cfg(feature = "test-support")]
 #[tokio::test]
-#[ignore = "runs alone with the shared serving recorder"]
 async fn prospect_close_does_not_prune_the_pending_delete_before_rename() {
     use crate::storage_gate::{IoKind, Recorder};
 

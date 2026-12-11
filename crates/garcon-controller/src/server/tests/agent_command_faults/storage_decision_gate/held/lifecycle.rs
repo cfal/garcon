@@ -268,7 +268,6 @@ fn sqlite_hold_receipt(
 }
 
 #[tokio::test]
-#[ignore = "runs alone with the shared storage recorder"]
 async fn live_activity_reader_receipt_covers_physical_join() {
     use garcon_base::panic_containment::test_fault;
     use garcon_ledger::{contracts::LedgerNoticeDetail, fault_points};
