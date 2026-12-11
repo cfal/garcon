@@ -482,7 +482,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		openMainInert: (commitOpen) => transientLayers.open('main-inert', commitOpen),
 		isDocumentVisible: (documentId) => visibleFileDocuments.has(documentId),
 	});
-	const workflows = createWorkflowWorkspace(deps.localSettings);
+	const workflows = createWorkflowWorkspace(deps.localSettings, files);
 	workflows.restoreSurfaces(
 		Object.values(restore.snapshot.surfaces).filter((surface) => isWorkflowSurface(surface)),
 	);

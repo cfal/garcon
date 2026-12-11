@@ -65,7 +65,7 @@ mod tests {
     use super::*;
 
     async fn wire_reply(reply: &[u8]) -> Result<(StatusCode, String), Error> {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::client::fake_runtime::socket_root();
         let endpoint = Endpoint::resolve(root.path(), RuntimeKind::Controller)
             .await
             .unwrap();

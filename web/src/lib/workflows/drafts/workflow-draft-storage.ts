@@ -1,11 +1,17 @@
 import { WORKFLOW_MAX_BUNDLE_BYTES } from '$shared/workflow-types';
 import { WORKFLOW_UNTITLED_ENTRY } from '../simulation/workflow-presets.js';
 import {
+	LOCAL_STORAGE_PREFIXES,
 	getLocalStorageItem,
 	removeLocalStorageItem,
+	removeLocalStorageItemsWithPrefix,
 	setLocalStorageItem,
 	workflowDraftStorageKey,
 } from '$lib/utils/local-persistence.js';
+import {
+	parseManifestSnapshot,
+	type WorkflowManifestSnapshot,
+} from '../manifest/workflow-manifest.svelte.js';
 import {
 	parseScenarioSnapshot,
 	type WorkflowScenarioSnapshot,
@@ -25,6 +31,7 @@ export interface WorkflowPublishedLink {
 export interface PersistedWorkflowDraft {
 	readonly version: 1;
 	readonly draftId: string;
+	readonly ownerKey: string | null;
 	readonly title: string;
 	readonly entry: string;
 	readonly helpers: Readonly<Record<string, string>>;
@@ -35,12 +42,14 @@ export interface PersistedWorkflowDraft {
 	readonly pane: WorkflowEditorPane;
 	readonly sourceRatio: number;
 	readonly published: WorkflowPublishedLink | null;
+	readonly manifest: WorkflowManifestSnapshot | null;
 }
 
 export interface WorkflowDraftStorage {
 	read(draftId: string): PersistedWorkflowDraft | null;
 	write(draft: PersistedWorkflowDraft): void;
 	remove(draftId: string): void;
+	removeAll(): void;
 }
 
 function clampRatio(value: unknown): number {
@@ -84,6 +93,7 @@ export function parsePersistedWorkflowDraft(
 		return {
 			version: 1,
 			draftId,
+			ownerKey: typeof value.ownerKey === 'string' ? value.ownerKey : null,
 			title: typeof value.title === 'string' ? value.title : '',
 			entry,
 			helpers: parseHelpers(value.helpers, entry),
@@ -94,6 +104,7 @@ export function parsePersistedWorkflowDraft(
 			pane: value.pane === 'simulation' ? 'simulation' : 'source',
 			sourceRatio: clampRatio(value.sourceRatio),
 			published: parsePublished(value.published),
+			manifest: parseManifestSnapshot(value.manifest),
 		};
 	} catch {
 		return null;
@@ -109,5 +120,8 @@ export const browserWorkflowDraftStorage: WorkflowDraftStorage = {
 	},
 	remove(draftId) {
 		removeLocalStorageItem(workflowDraftStorageKey(draftId));
+	},
+	removeAll() {
+		removeLocalStorageItemsWithPrefix(LOCAL_STORAGE_PREFIXES.workflowDraft);
 	},
 };

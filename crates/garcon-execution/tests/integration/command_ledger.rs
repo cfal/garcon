@@ -20,8 +20,8 @@ use tokio_util::sync::CancellationToken;
 
 #[path = "command_ledger/child_replies.rs"]
 mod child_replies;
-#[path = "../support/command_ledger_titles.rs"]
-mod command_ledger_titles;
+#[path = "../support/command_ledger_records.rs"]
+mod command_ledger_records;
 
 fn typed<T: DeserializeOwned>(value: &Value) -> Result<T, CaseError> {
     serde_json::from_value(value.clone())

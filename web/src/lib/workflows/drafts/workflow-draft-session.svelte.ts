@@ -11,6 +11,11 @@ import type {
 	EditorPresentationSettings,
 } from '$lib/files/editor/code-editor-controller.svelte.js';
 import { WorkflowSourceView } from '../source/workflow-source-view.svelte.js';
+import {
+	WorkflowManifestState,
+	type WorkflowManifestDeps,
+} from '../manifest/workflow-manifest.svelte.js';
+import type { PresentationHostId } from '$lib/workspace/surface-types.js';
 import { WorkflowScenarioState } from '../simulation/workflow-scenario.svelte.js';
 import { WorkflowSimulationState } from '../simulation/workflow-simulation.svelte.js';
 import type {
@@ -30,7 +35,20 @@ import type {
 
 export const WORKFLOW_DRAFT_PERSIST_DELAY_MS = 300;
 
+export interface WorkflowManifestFileRequest {
+	readonly executorId: string;
+	readonly projectPath: string;
+	readonly relativePath: string;
+	readonly origin: PresentationHostId;
+	readonly line?: number;
+	readonly column?: number;
+}
+
+const EMPTY_BUNDLE: WorkflowBundle = { entry: '', files: {} };
+
 export interface WorkflowDraftSessionDeps {
+	manifest?: Omit<WorkflowManifestDeps, 'onCaptured' | 'onChange'>;
+	openFile?(request: WorkflowManifestFileRequest): void;
 	validate(request: WorkflowValidateRequest, signal: AbortSignal): Promise<WorkflowValidateResponse>;
 	simulate(request: WorkflowSimulateRequest, signal: AbortSignal): Promise<WorkflowSimulateResponse>;
 	storage: WorkflowDraftStorage;
@@ -42,6 +60,7 @@ export interface WorkflowDraftSessionDeps {
 
 export class WorkflowDraftSession {
 	readonly id: string;
+	readonly ownerKey: string | null;
 	readonly entry: string;
 	readonly helpers: Readonly<Record<string, string>>;
 	title = $state('');
@@ -50,6 +69,7 @@ export class WorkflowDraftSession {
 	published = $state.raw<WorkflowPublishedLink | null>(null);
 	readonly source: WorkflowSourceBuffer;
 	readonly view: WorkflowSourceView;
+	readonly manifest: WorkflowManifestState | null;
 	readonly scenario: WorkflowScenarioState;
 	readonly validation: WorkflowValidationState;
 	readonly simulation: WorkflowSimulationState;
@@ -63,6 +83,7 @@ export class WorkflowDraftSession {
 		private readonly deps: WorkflowDraftSessionDeps,
 	) {
 		this.id = record.draftId;
+		this.ownerKey = record.ownerKey;
 		this.entry = record.entry;
 		this.helpers = record.helpers;
 		this.title = record.title;
@@ -72,6 +93,14 @@ export class WorkflowDraftSession {
 		this.source = new WorkflowSourceBuffer(record.entry, record.content);
 		this.source.baseline = record.baseline;
 		this.source.dirty = record.baseline !== record.content;
+		this.manifest =
+			record.manifest && deps.manifest
+				? new WorkflowManifestState(record.manifest, {
+						...deps.manifest,
+						onCaptured: () => void this.validation.flush(),
+						onChange: () => this.schedulePersist(),
+					})
+				: null;
 		this.view = new WorkflowSourceView(this.source, {
 			loadEditorRuntime: deps.loadEditorRuntime,
 			editorSettings: deps.editorSettings,
@@ -102,14 +131,19 @@ export class WorkflowDraftSession {
 			this.validation.schedule();
 			this.schedulePersist();
 		});
-		this.validation.schedule();
+		if (this.hasBundle) this.validation.schedule();
 	}
 
 	get revision(): number {
-		return this.source.bufferVersion;
+		return this.manifest ? this.manifest.revision : this.source.bufferVersion;
+	}
+
+	get hasBundle(): boolean {
+		return this.manifest ? this.manifest.bundle !== null : true;
 	}
 
 	get bundle(): WorkflowBundle {
+		if (this.manifest) return this.manifest.bundle ?? EMPTY_BUNDLE;
 		return {
 			entry: this.entry,
 			files: { ...this.helpers, [this.entry]: canonicalLfText(this.source.content) },
@@ -126,6 +160,7 @@ export class WorkflowDraftSession {
 
 	get canLaunch(): boolean {
 		const result = this.validation.result;
+		if (this.manifest && (!this.manifest.bundle || this.manifest.stale)) return false;
 		return (
 			result !== null &&
 			this.validation.status === 'idle' &&
@@ -168,7 +203,19 @@ export class WorkflowDraftSession {
 		this.persistNow();
 	}
 
-	showSource(ref: WorkflowSourceRef): boolean {
+	showSource(ref: WorkflowSourceRef, origin: PresentationHostId): boolean {
+		const manifest = this.manifest;
+		if (manifest) {
+			if (!manifest.paths.includes(ref.relativeFile) || !this.deps.openFile) return false;
+			this.deps.openFile({
+				executorId: manifest.executorId,
+				projectPath: manifest.rootPath ?? manifest.projectPath,
+				relativePath: ref.relativeFile,
+				origin,
+				line: ref.line,
+			});
+			return true;
+		}
 		if (ref.relativeFile !== this.entry) return false;
 		const text = canonicalLfText(this.source.content);
 		const range = sourceRefRange(text, ref);
@@ -199,6 +246,7 @@ export class WorkflowDraftSession {
 		return {
 			version: 1,
 			draftId: this.id,
+			ownerKey: this.ownerKey,
 			title: this.title,
 			entry: this.entry,
 			helpers: this.helpers,
@@ -209,6 +257,7 @@ export class WorkflowDraftSession {
 			pane: this.pane,
 			sourceRatio: this.sourceRatio,
 			published: this.published,
+			manifest: this.manifest?.snapshot() ?? null,
 		};
 	}
 
@@ -219,6 +268,7 @@ export class WorkflowDraftSession {
 		this.#unsubscribeSource();
 		this.validation.dispose();
 		this.simulation.dispose();
+		this.manifest?.dispose();
 		this.view.dispose();
 	}
 
@@ -234,7 +284,7 @@ export class WorkflowDraftSession {
 	#markers(): WorkflowEditorMarker[] {
 		const result = this.validation.result;
 		const bundle = this.bundle;
-		if (!result || !this.validation.isCurrent(bundle)) return [];
+		if (this.manifest || !result || !this.validation.isCurrent(bundle)) return [];
 		const text = bundle.files[this.entry];
 		const markers: WorkflowEditorMarker[] = [];
 		for (const diagnostic of result.response.diagnostics) {

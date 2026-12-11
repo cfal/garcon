@@ -21,7 +21,7 @@ impl ClaudeCli {
         version: Option<CliVersion>,
         on_message: Rc<ClaudeStreamHandler>,
     ) -> ExecutorResult<()> {
-        let prior_retirement = session.retirement.borrow().clone();
+        let prior_retirement = session.retirement();
         if let Some(prior) = prior_retirement {
             prior.as_ref().clone().await?;
         }
@@ -33,7 +33,7 @@ impl ClaudeCli {
         {
             return Err("Claude session ended before its process could start".into());
         }
-        if session.process.borrow().is_some() {
+        if session.has_process() {
             return Err(format!("Claude session {} already has a process", session.id).into());
         }
         let executable = (self.executable)()?;
@@ -76,22 +76,7 @@ impl ClaudeCli {
             environment,
         })
         .await?;
-        session
-            .provider_state
-            .set(ClaudeProviderSessionState::Unknown);
-        session.background_task_count.set(0);
-        session.unowned_provider_activity.set(false);
-        session.current_thinking_mode.set(options.thinking_mode);
-        session
-            .current_claude_thinking_mode
-            .set(normalize_claude_thinking_mode_for_state(
-                options.claude_thinking_mode,
-            ));
-        session.current_model.replace(options.model.clone());
-        session
-            .current_env_overrides
-            .replace(options.env_overrides.clone());
-        session.options.replace(options);
+        session.apply_process_options(options);
 
         let pid = process.pid;
         let identity = Rc::new(());
@@ -156,10 +141,10 @@ impl ClaudeCli {
             }),
             max_stdout_frame_bytes: None,
         });
-        session.process.replace(Some(ClaudeSessionProcess {
+        session.attach_process(ClaudeSessionProcess {
             identity: identity.clone(),
             transport,
-        }));
+        });
         let started_at = Instant::now();
         let initialize = self
             .control
@@ -253,9 +238,7 @@ impl ClaudeCli {
 
         let options = execution.session_options(&agent_session_id);
         let session = Rc::new(ClaudeRunningSession::new(options.clone()));
-        session
-            .initialization
-            .replace(Some(CancellationToken::new()));
+        session.begin_initialization();
         let active_turn = self.begin_turn(&session, execution.operation)?;
         let previous = self.register_session(session.clone());
         let version = async {
@@ -284,7 +267,7 @@ impl ClaudeCli {
             Ok(_) => return Ok(agent_session_id),
             Err(error) => {
                 if self.is_current_session(&session) {
-                    session.active_turn.take();
+                    session.take_active_turn();
                     active_turn.finish();
                     self.sessions.borrow_mut().shift_remove(&agent_session_id);
                 }

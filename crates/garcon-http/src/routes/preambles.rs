@@ -1,19 +1,23 @@
 use std::{error::Error, rc::Rc};
 
 use garcon_base::http_error::{json_error, status_code};
-use garcon_contract::preambles::{PreambleErrorCode, PreamblesMutationResponse, is_preamble_id};
-use garcon_js::{is_safe_integer, json::as_number};
+use garcon_contract::{
+    js_safe_u64::JsSafeU64,
+    preambles::{PreambleErrorCode, PreambleUuid, PreamblesMutationResponse},
+    request_json::RequestJson,
+};
 use garcon_stores::preambles::{
     errors::PreambleDomainError, service::PreambleService, store::PreambleStore,
 };
 use http::{Method, StatusCode};
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::route_error,
     http_route_types::{Route, RouteMetadata, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_request, unknown_error_response},
+    listener::HttpRequest,
 };
 
 pub fn create_preamble_routes(store: &Rc<PreambleStore>) -> RouteMap<Route> {
@@ -31,8 +35,8 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
         Route::new(Default::default(), move |request, _, _| {
             let preambles = preambles.clone();
             async move {
-                let body = read_json_body(request).await?;
-                match mutate(&preambles, mutation, &body).await {
+                let request = PreambleRequest::read(mutation, request).await?;
+                match mutate(&preambles, request).await {
                     Ok(response) => Ok(response),
                     Err(error) => response_for_error(error.as_ref()),
                 }
@@ -65,74 +69,94 @@ enum Mutation {
     Reorder,
 }
 
-async fn mutate(preambles: &Rc<PreambleService>, action: Mutation, body: &Value) -> RouteResult {
-    let (keys, message): (&[&str], _) = match action {
-        Mutation::Create => (
-            &["expectedRevision", "preamble"],
-            "expectedRevision and preamble are required",
-        ),
-        Mutation::Update => (
-            &["expectedRevision", "id", "preamble"],
-            "expectedRevision, id, and preamble are required",
-        ),
-        Mutation::Remove => (
-            &["expectedRevision", "id"],
-            "expectedRevision and id are required",
-        ),
-        Mutation::Reorder => (
-            &["expectedRevision", "orderedPreambleIds"],
-            "expectedRevision and orderedPreambleIds are required",
-        ),
-    };
-    let invalid = || {
-        Ok(route_error(
-            message,
-            StatusCode::BAD_REQUEST,
-            Some(PreambleErrorCode::VALIDATION_FAILED.as_str()),
-            None,
-        ))
-    };
-    if !body
-        .as_object()
-        .is_some_and(|fields| fields.keys().all(|key| keys.contains(&key.as_str())))
-    {
-        return invalid();
+enum PreambleRequest {
+    Create(CreatePreambleBody),
+    Update(UpdatePreambleBody),
+    Remove(RemovePreambleBody),
+    Reorder(ReorderPreamblesBody),
+}
+
+impl PreambleRequest {
+    async fn read(mutation: Mutation, request: HttpRequest) -> Result<Self, Box<dyn Error>> {
+        let code = PreambleErrorCode::VALIDATION_FAILED.as_str();
+        Ok(match mutation {
+            Mutation::Create => Self::Create(read_json_request(request, code).await?),
+            Mutation::Update => Self::Update(read_json_request(request, code).await?),
+            Mutation::Remove => Self::Remove(read_json_request(request, code).await?),
+            Mutation::Reorder => Self::Reorder(read_json_request(request, code).await?),
+        })
     }
-    let revision = as_number(&body["expectedRevision"])
-        .filter(|number| *number >= 0.0 && is_safe_integer(*number))
-        .map(|number| number as u64);
-    let Some(revision) = revision else {
-        return invalid();
-    };
-    let preamble = &body["preamble"];
-    let has_preamble = match preamble {
-        Value::Null | Value::Bool(false) => false,
-        Value::String(text) => !text.is_empty(),
-        Value::Number(_) => as_number(preamble) != Some(0.0),
-        _ => true,
-    };
-    let id = &body["id"];
-    let ids = &body["orderedPreambleIds"];
-    let (status, snapshot) = match action {
-        Mutation::Create if has_preamble => (
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreatePreambleBody {
+    expected_revision: JsSafeU64,
+    preamble: RequestJson,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UpdatePreambleBody {
+    expected_revision: JsSafeU64,
+    id: PreambleUuid,
+    preamble: RequestJson,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RemovePreambleBody {
+    expected_revision: JsSafeU64,
+    id: PreambleUuid,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReorderPreamblesBody {
+    expected_revision: JsSafeU64,
+    ordered_preamble_ids: Vec<PreambleUuid>,
+}
+
+async fn mutate(preambles: &Rc<PreambleService>, request: PreambleRequest) -> RouteResult {
+    let (status, snapshot) = match request {
+        PreambleRequest::Create(body) => (
             StatusCode::CREATED,
-            preambles.create(revision, preamble).await?,
+            preambles
+                .create(body.expected_revision.get(), body.preamble.as_value())
+                .await?,
         ),
-        Mutation::Update if is_preamble_id(id) && has_preamble => (
+        PreambleRequest::Update(body) => (
             StatusCode::OK,
-            preambles.update(revision, id, preamble).await?,
+            preambles
+                .update(
+                    body.expected_revision.get(),
+                    &Value::String(body.id.into_string()),
+                    body.preamble.as_value(),
+                )
+                .await?,
         ),
-        Mutation::Remove if is_preamble_id(id) => {
-            (StatusCode::OK, preambles.remove(revision, id).await?)
+        PreambleRequest::Remove(body) => (
+            StatusCode::OK,
+            preambles
+                .remove(
+                    body.expected_revision.get(),
+                    &Value::String(body.id.into_string()),
+                )
+                .await?,
+        ),
+        PreambleRequest::Reorder(body) => {
+            let ids = body
+                .ordered_preamble_ids
+                .into_iter()
+                .map(|id| Value::String(id.into_string()))
+                .collect();
+            (
+                StatusCode::OK,
+                preambles
+                    .reorder(body.expected_revision.get(), &Value::Array(ids))
+                    .await?,
+            )
         }
-        Mutation::Reorder
-            if ids
-                .as_array()
-                .is_some_and(|ids| ids.iter().all(is_preamble_id)) =>
-        {
-            (StatusCode::OK, preambles.reorder(revision, ids).await?)
-        }
-        _ => return invalid(),
     };
     Ok(json_response(
         status,

@@ -75,7 +75,9 @@ async fn fork_run_retry_defers_cleanup_to_the_recorded_native_instance_without_r
                     target_chat_id: target,
                     source: source.entry,
                     up_to_ordinal: None,
-                    allow_handoff_fork: false,
+                    fidelity: ForkFidelity::Ordinary {
+                        allow_handoff_fork: false,
+                    },
                 },
                 already_created: false,
                 result: RefCell::default(),

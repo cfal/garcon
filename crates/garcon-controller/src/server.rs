@@ -11,6 +11,7 @@ mod reverse_cli_startup_test;
 #[cfg(test)]
 mod rollback_fixture;
 mod runtime_environment;
+mod startup_stages;
 #[cfg(test)]
 mod test_hooks;
 
@@ -83,13 +84,17 @@ use self::catalog_configuration::CatalogConfiguration;
 use self::cleanup::{ControllerResources, LedgerRetirement, RunningListener};
 use self::local_executor::LocalExecutorSupervisor;
 use self::options::LocalExecutorStart;
+use self::startup_stages::{
+    BoundListeners, ChatSlots, ChatStageInput, FeatureInputs, FeatureSlots, StartupContext,
+    StoreSlots, bind_listeners, bind_services, build_router, build_routes, compose_features,
+    compose_workspace_routes, open_catalogs, open_stores, start_chats, start_local_executor,
+};
 use super::chat_surface::{ChatSurfaceOptions, start_chat_surface};
 use super::config::{ServerConfig, help_text};
 use super::execution::LocalExecutor;
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
 use super::pull_request_reviews::setup_worker::PullRequestReviewsRuntime;
 use super::scheduled_prompts::{ScheduledPromptDeps, ScheduledPrompts};
-use super::workflows::WorkflowFeatures;
 use super::workspace_features::{WorkspaceFeaturesOptions, compose_workspace_features};
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
 use super::workspace_version::open_workspace;
@@ -448,30 +453,26 @@ async fn bind_controller(
         telegram_transport,
         ledger_connection_cache_size,
     } = collaborators;
-    let logger = &logger;
-    let activities = &resources.activities;
     let instance_id = uuid::Uuid::new_v4().to_string();
-    open_workspace(lease.workspace_dir()).await?;
+    let startup = StartupContext {
+        config,
+        lease,
+        clock: &clock,
+        logger: &logger,
+        activities: &resources.activities,
+        shutting_down: &shutting_down,
+        instance_id: &instance_id,
+    };
+    let stores = open_stores(
+        &startup,
+        StoreSlots {
+            auth_routes: &mut resources.auth_routes,
+            executors: &mut resources.executors,
+            providers: &mut resources.providers,
+        },
+    )
+    .await?;
     let config_dir = config.config_dir.to_string_lossy();
-    let store = AuthAccountStore::open(&config_dir, clock.clone()).await?;
-    let auth = Rc::new(AuthService::new(
-        store,
-        AuthTokens::new(config.jwt_token_expiry.clone(), clock.clone()),
-        Rc::new(BunPasswords),
-        clock.clone(),
-    ));
-    let auth_routes = resources.auth_routes.insert(AuthRoutes::new(
-        auth.clone(),
-        config.auth_disabled,
-        config.trust_proxy_enabled,
-    )?);
-    let profiles = ProviderProfiles::open(&config_dir, clock.clone()).await?;
-    let executors = resources
-        .executors
-        .insert(ExecutorConfigStore::open(&lease.workspace_dir().to_string_lossy()).await?);
-    let providers = resources
-        .providers
-        .insert(ProviderConfiguration::open(profiles, lease.workspace_dir(), executors).await?);
     #[cfg(not(test))]
     let telegram = TelegramSettingsStore::open(&config_dir, clock.clone()).await?;
     #[cfg(test)]
@@ -487,35 +488,9 @@ async fn bind_controller(
         None => TelegramSettingsStore::open(&config_dir, clock.clone()).await?,
     };
     let telegram = Rc::new(telegram);
-    let canvases = resources.canvases.insert(CanvasStore::new(
-        &lease.workspace_dir().to_string_lossy(),
-        clock.clone(),
-    ));
-    let catalogs = resources.catalogs.insert(
-        CatalogConfiguration::open(&lease.workspace_dir().to_string_lossy(), clock.as_ref())
-            .await?,
-    );
-    let socket_options = BrowserSocketOptions {
-        max_clients: config.max_ws_clients,
-        limits: BrowserSocketLimits::new(
-            config.ws_max_payload_length,
-            config.ws_idle_timeout,
-            config.ws_backpressure_limit,
-        ),
-        auth_disabled: config.auth_disabled,
-        shutting_down: Rc::clone(&shutting_down),
-    };
-    let local = match start_local(lease.workspace_dir()).await? {
-        LocalExecutorStart::Disabled => None,
-        LocalExecutorStart::Managed(local) => Some(LocalExecutor::Managed(
-            resources
-                .local_executor
-                .insert(LocalExecutorSupervisor::bind(config, local).await?)
-                .link(),
-        )),
-        #[cfg(any(test, feature = "test-support"))]
-        LocalExecutorStart::Runtime(local) => Some(LocalExecutor::TestDouble(local)),
-    };
+    let catalogs =
+        open_catalogs(&startup, &mut resources.canvases, &mut resources.catalogs).await?;
+    let local = start_local_executor(&startup, start_local, &mut resources.local_executor).await?;
     #[cfg(not(test))]
     let prepared_tickets =
         garcon_stores::tickets::setup::prepare_tickets(lease.workspace_dir()).await;
@@ -539,243 +514,59 @@ async fn bind_controller(
             std::mem::take(&mut resources.test.review_store),
         )
         .await;
-    let chats = resources.chats.insert(
-        start_chat_surface(ChatSurfaceOptions {
-            workspace: lease.workspace_dir(),
-            base_path: config.base_path.clone(),
-            trust_proxy: config.trust_proxy_enabled,
-            shared_page: garcon_http::routes::shares::SharedPageOptions {
-                web_build_dir: config.web_build_dir.clone(),
-                public_url: config.public_url.clone(),
-            },
-            instance_id: instance_id.clone(),
+    let chats = start_chats(
+        &startup,
+        ChatStageInput {
             local,
-            config: executors.clone(),
-            preambles: catalogs.stores.preambles.clone(),
-            max_sessions: config.max_sessions,
-            providers,
-            logger: logger.clone(),
-            activities: activities.clone(),
-            clock: clock.clone(),
-            ledger_opened: Box::new({
-                let retirement = &mut resources.ledger_retirement;
-                let timer_resolution = resources.timer_resolution.clone();
-                move |ledger| {
-                    *retirement = Some(LedgerRetirement::new(
-                        ledger,
-                        lease.clone(),
-                        timer_resolution,
-                    ));
-                }
-            }),
+            stores: &stores,
+            catalogs: &catalogs,
             ledger_connection_cache_size,
-            bind_browser: Box::new({
-                let instance_id = instance_id.clone();
-                let activities = activities.clone();
-                let (auth, clock) = (auth.clone(), clock.clone());
-                move |chat, terminals| {
-                    BrowserSockets::new_with_chat_services(
-                        socket_options,
-                        auth,
-                        instance_id,
-                        clock,
-                        chat,
-                        terminals,
-                        activities,
-                    )
-                }
-            }),
-        })
-        .await?,
-    );
-    if let Some(local) = &mut resources.local_executor {
-        local.launch(chats.executors(), lease).await?;
-    }
-    let browser_sockets = chats.sockets.clone();
-    let boards = chats.boards.clone();
-    let chat_ids = Rc::new(ChatIdAllocator::new(clock.clone()));
-    let scheduled = resources
-        .scheduled
-        .insert(Rc::new(ScheduledPrompts::initialize(ScheduledPromptDeps {
-            workspace: lease.workspace_dir(),
-            chats: chats.registry(),
-            directory: chats.agent_directory().clone(),
-            inspect_project: chats.executors().clone(),
-            preambles: catalogs.stores.preambles.clone(),
-            commands: chats.scheduled_prompt_commands(),
-            chat_ids: chat_ids.clone(),
-            retain_executor_references: chats.retain_executor_references().clone(),
-            retain_provider_references: providers.settings_options().retain_provider_references,
-            clock: clock.clone(),
-        })));
-    scheduled.on_invalidated(&browser_sockets);
-    let features =
-        resources
-            .features
-            .insert(compose_workspace_features(WorkspaceFeaturesOptions {
-                prepared_reviews,
-                execution: &chats.execution,
-                registry: chats.registry(),
-                chat_ids: chat_ids.clone(),
-                settings: chats.settings.clone(),
-                metadata: chats.chat_metadata().clone(),
-                sockets: chats.sockets.clone(),
-                telegram,
-                providers: providers.access().store.clone(),
-                clock: clock.clone(),
-                project_base_path: chats.executors().local_project_base_path().map_or_else(
-                    || to_executor_path(&config.project_base_path, None),
-                    str::to_owned,
-                ),
-                search_settings: chats.search_settings(),
-                telegram_transport,
-            })?);
-    let executor_sockets = resources
-        .executor_sockets
-        .insert(Rc::new(ExecutorSockets::new({
-            let manager = Rc::downgrade(chats.executors());
-            move |executor_id| manager.upgrade()?.inbound_link(executor_id)
-        })?));
-    let settings = chats.settings.clone();
-    let folder_routes = create_folder_routes(&settings, clock.clone());
-    let saved_search_routes = create_saved_search_routes(&settings, clock.clone());
-    let session_name_routes = create_session_name_routes(&settings, chats.registry());
-    let catalog_routes = catalogs.routes(chats, clock.clone())?;
-    let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
-        chats,
-        providers.access(),
-        clock.clone(),
-        config.http_idle_timeout,
-    )?;
-    let generation_routes = generation_routes::create_generation_routes(
-        settings.clone(),
-        chats.registry(),
-        chats.title_generator().clone(),
-        config.trust_proxy_enabled,
-    )?;
-    let (model_catalog_cache, model_catalog_subscriptions) =
-        provider_catalog_routes::create_model_catalog_cache(
-            chats.executors(),
-            clock.clone(),
-            logger.clone(),
-        );
-    resources.model_catalog_subscriptions = Some(model_catalog_subscriptions);
-    let provider_routes = providers.routes(
-        &browser_sockets,
-        &model_catalog_cache,
-        Rc::new({
-            let registry = chats.registry();
-            let ownership = chats.ownership.clone();
-            let scheduled = scheduled.clone();
-            let reviews = features.reviews();
-            let settings = settings.clone();
-            move |id| {
-                registry.references_api_provider(id)
-                    || ownership.references_api_provider(id)
-                    || scheduled.references_api_provider(id)
-                    || reviews.references_api_provider(id)
-                    || settings.references_api_provider(id)
-            }
-        }),
-    );
-    let provider_catalog_routes = provider_catalog_routes::create_provider_catalog_routes(
-        chats,
-        providers.access(),
-        model_catalog_cache.clone(),
-        clock.clone(),
-    )?;
-    let title_settings = settings.clone();
-    let edge_routes = create_edge_routes(
-        StaticRoutes {
-            web_build_dir: config.web_build_dir.clone(),
-            base_path: config.base_path.clone(),
-            app_title: Rc::new(move || {
-                let current = title_settings.snapshot();
-                resolve_public_app_title(&current.ui, current.remote_settings_version)
-            }),
         },
-        auth_routes,
+        ChatSlots {
+            chats: &mut resources.chats,
+            ledger_retirement: &mut resources.ledger_retirement,
+            local_executor: &mut resources.local_executor,
+            timer_resolution: resources.timer_resolution.clone(),
+        },
+    )
+    .await?;
+    let features = compose_features(
+        &startup,
+        chats,
+        &stores,
+        &catalogs,
+        FeatureInputs {
+            telegram,
+            prepared_reviews,
+            telegram_transport,
+        },
+        FeatureSlots {
+            scheduled: &mut resources.scheduled,
+            features: &mut resources.features,
+            workflows: &mut resources.workflows,
+            executor_sockets: &mut resources.executor_sockets,
+        },
     )?;
-    let ticket_sockets = Rc::downgrade(&browser_sockets);
-    let (tickets, ticket_owner) = prepared_tickets
-        .bind(TicketServiceOptions {
-            chat_exists: Rc::new({
-                let registry = chats.registry();
-                move |chat_id| registry.has_chat(chat_id)
-            }),
-            commands_enabled: Rc::new(move || {
-                let commands = settings.feature_settings().agent_commands;
-                commands.enabled && commands.tickets
-            }),
-            on_invalidated: Some(Rc::new(move |revision| {
-                let Some(sockets) = ticket_sockets.upgrade() else {
-                    return Ok(());
-                };
-                let payload = serde_json::to_vec(&TicketsInvalidatedMessage::new(revision))?;
-                sockets.publish(CHAT_TOPIC, &payload.into());
-                Ok(())
-            })),
-            clock: clock.clone(),
-        })
-        .into_owned();
-    resources.tickets = Some(ticket_owner);
-    chats.bind_agent_commands(
-        clock,
-        chat_ids,
-        scheduled,
-        tickets.clone(),
-        garcon_stores::api_providers::service::ApiProviderService::new(providers.access()),
+    let routes = build_routes(
+        &startup,
+        chats,
+        &stores,
+        &catalogs,
+        &features,
+        &mut resources.model_catalog_subscriptions,
     )?;
-    scheduled.start().await?;
-    let idle = config.http_idle_timeout;
-    let git_budget_ms = if idle.is_zero() {
-        GH_DETAIL_TIMEOUT_MS as f64
-    } else {
-        let budget = idle.saturating_sub(std::time::Duration::from_secs(2));
-        budget.max(std::time::Duration::from_secs(1)).as_secs_f64() * 1000.0
-    };
-    let workflows = resources.workflows.insert(WorkflowFeatures::compose());
-    let routes = compose_routes([
-        &edge_routes,
-        &create_executor_connection_routes(
-            executors,
-            config.public_url.clone(),
-            config.base_path.clone(),
-        ),
-        &create_executor_management_routes(
-            chats.executors(),
-            config.public_url.clone(),
-            config.base_path.clone(),
-        ),
-        &provider_utility_routes,
-        &create_ticket_routes(&tickets),
-        &create_ticket_project_routes(chats.executors().clone()),
-        &create_chat_ticket_source_routes(chats.registry(), chats.transcript_reader()),
-        &chats.routes,
-        &chats.command_routes()?,
-        &create_chat_tag_routes(chats.chat_tags()),
-        &create_chat_parent_routes(chats.parents.clone()),
-        &create_fork_handoff_routes(chats.fork_handoff.clone()),
-        &chats.search_routes,
-        &create_files_routes(chats.registry(), chats.executors().clone()),
-        &create_gh_routes(chats.executors().clone(), git_budget_ms),
-        &create_git_routes(chats.executors().clone(), git_budget_ms),
-        &generation_routes::create_git_generation_routes(chats, chats.settings.clone()),
-        &create_terminal_routes(chats.terminals.clone()),
-        &create_project_resolution_routes(chats.registry(), chats.executors().clone()),
-        &provider_catalog_routes,
-        &provider_routes,
-        &generation_routes,
-        &folder_routes,
-        &saved_search_routes,
-        &session_name_routes,
-        &scheduled.routes(),
-        &catalog_routes,
-        &create_chat_board_routes(&boards),
-        &create_canvas_routes(canvases),
-        features.routes(),
-        workflows.routes(),
-    ])?;
+    let tickets = bind_services(
+        &startup,
+        chats,
+        &stores,
+        &features,
+        prepared_tickets,
+        &mut resources.tickets,
+    )
+    .await?;
+    let routes = compose_workspace_routes(
+        &startup, chats, &stores, &catalogs, &features, &tickets, routes,
+    )?;
     #[cfg(test)]
     {
         resources.test.workspace_route_inventory = routes
@@ -790,72 +581,35 @@ async fn bind_controller(
             })
             .collect();
     }
-    let cli_routes = Rc::new(
-        HttpControllerCliRoutes::new(&routes)
-            .with_workspace_writes(chats.http_workspace_writes.clone()),
-    );
-    let router = HttpRouter::new(
+    let (router, cli_routes) = build_router(
+        &startup,
+        chats,
+        stores.auth.clone(),
+        features.executor_sockets,
         routes,
-        HttpRouteOptions {
-            base_path: config.base_path.clone(),
-            auth_disabled: config.auth_disabled,
-            compression_enabled: config.http_compression_enabled,
-            server_instance_id: Some(instance_id.clone()),
-            shutting_down: shutting_down.clone(),
-        },
-        Rc::new(HttpAuthentication::new(auth)),
-    )
-    .with_activity_tracker(activities.clone())
-    .with_workspace_writes(chats.http_workspace_writes.clone())
-    .with_browser_sockets(browser_sockets.clone())
-    .with_executor_sockets(executor_sockets.clone());
-    chats
-        .executors()
-        .set_cli_dispatcher(Rc::new(ControllerCliDispatcher::new(
-            cli_routes.clone(),
-            instance_id.clone(),
-            config.workspace_name.clone(),
-            Rc::new({
-                let shutting_down = shutting_down.clone();
-                move || shutting_down.get()
-            }),
-            activities.clone(),
-        )));
+    );
     #[cfg(test)]
     if resources.test.close_reviews_on_start {
-        features.reviews().close_blocking();
+        features.features.reviews().close_blocking();
     }
-    features.start()?;
+    features.features.start()?;
     #[cfg(test)]
     if let Some(observe) = resources.test.before_listener_bind.take() {
-        observe(tickets.clone(), features.reviews());
+        observe(tickets.clone(), features.features.reviews());
     }
-    let (listener, address) = bind(config).await?;
-    let cli_options = CliListenerOptions {
-        web_origin: cli_web_origin(address)?,
-        body_limit: config.max_request_body_size,
-        idle_timeout: config.http_idle_timeout,
-        quiescing: shutting_down,
-        routes: cli_routes,
-        activities: activities.clone(),
-    };
-    let cli_listener = CliListener::bind(
-        Path::new(&config.config_dir),
-        CliContext {
-            server_instance_id: instance_id.clone(),
-            default_executor_id: LOCAL_EXECUTOR_ID.into(),
-            workspace_name: config.workspace_name.clone(),
-        },
-        cli_options,
+    let BoundListeners {
+        listener,
+        address,
+        cli_listener,
+    } = bind_listeners(
+        &startup,
+        chats,
+        stores.providers,
+        cli_routes,
+        bind,
+        &mut resources.executor_changes,
     )
     .await?;
-    resources.executor_changes = Some(executor_routes::ExecutorChanges::observe(
-        chats.executors(),
-        &browser_sockets,
-        chats.settings.clone(),
-        providers.access().assignments.clone(),
-        chats.ownership.clone(),
-    ));
     Ok(BoundController {
         listener,
         cli_listener,

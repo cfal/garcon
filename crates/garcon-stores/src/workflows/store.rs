@@ -1,0 +1,526 @@
+use std::{cell::RefCell, collections::HashMap, error::Error, path::Path};
+
+use garcon_base::{
+    errors::{ErrorInput, diagnostic_error_code},
+    log::{Logger, create_logger},
+};
+use rusqlite::{
+    Connection, OptionalExtension, Params, Row, ToSql, Transaction, TransactionBehavior,
+    types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef},
+};
+use serde::{Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
+
+use crate::error::{StoreError, StoreResult};
+use crate::private_sqlite::{
+    configure_durable_sqlite, open_private_sqlite_database, secure_private_sqlite_sidecars,
+};
+
+use super::{
+    errors::{Fault, FaultResult, WorkflowResult, WorkflowStoreError},
+    limits::WORKFLOW_SCHEMA_VERSION,
+    records::{AttemptRef, AttemptReservation, JournalEventKind, OpenedJournal, RunReferences},
+    schema::WORKFLOW_SCHEMA_V1,
+};
+
+pub const WORKFLOW_DATABASE_FILE: &str = "workflow-journal.sqlite";
+pub(super) const RESTART_REASON: &str =
+    "The controller restarted before this attempt settled; its outcome is unknown.";
+
+type BeforeCommit = Box<dyn Fn() -> StoreResult<()> + Send>;
+
+#[derive(Default)]
+pub struct WorkflowStoreOptions {
+    pub after_database_open: Option<Box<dyn FnOnce() -> StoreResult<()> + Send>>,
+    pub before_commit: Option<BeforeCommit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowCommit {
+    pub revision: u64,
+    pub references: Vec<(String, Option<RunReferences>)>,
+}
+
+#[derive(Default)]
+pub(crate) struct Changes {
+    references: Vec<(String, Option<RunReferences>)>,
+}
+
+impl Changes {
+    pub(crate) fn references(&mut self, db: &Connection, run_id: &str) -> FaultResult<()> {
+        let references = run_references(db, run_id)?;
+        self.references.retain(|(id, _)| id != run_id);
+        self.references.push((run_id.to_owned(), references));
+        Ok(())
+    }
+}
+
+pub struct WorkflowStore {
+    database: RefCell<Option<Connection>>,
+    store_id: String,
+    before_commit: Option<BeforeCommit>,
+}
+
+pub(crate) struct Opened {
+    pub(crate) journal: OpenedJournal,
+    pub(crate) references: HashMap<String, RunReferences>,
+}
+
+impl WorkflowStore {
+    pub fn open(workspace_dir: &Path, options: WorkflowStoreOptions) -> WorkflowResult<Self> {
+        let WorkflowStoreOptions {
+            after_database_open,
+            before_commit,
+        } = options;
+        let path = workspace_dir.join(WORKFLOW_DATABASE_FILE);
+        match open(&path, after_database_open) {
+            Ok((database, store_id)) => Ok(Self {
+                database: RefCell::new(Some(database)),
+                store_id,
+                before_commit,
+            }),
+            Err(error) => {
+                log_fault("open failed", error);
+                Err(WorkflowStoreError::unavailable())
+            }
+        }
+    }
+
+    pub fn store_id(&self) -> &str {
+        &self.store_id
+    }
+
+    pub fn available(&self) -> bool {
+        self.database.borrow().is_some()
+    }
+
+    pub fn close(&self) {
+        self.database.take();
+    }
+
+    pub(crate) fn read<T>(
+        &self,
+        operation: impl FnOnce(&Connection) -> FaultResult<T>,
+    ) -> WorkflowResult<T> {
+        let outcome = {
+            let database = self.database.borrow();
+            let Some(database) = database.as_ref() else {
+                return Err(WorkflowStoreError::unavailable());
+            };
+            operation(database)
+        };
+        self.settle(outcome)
+    }
+
+    pub(crate) fn write<T>(
+        &self,
+        operation: impl FnOnce(&Connection, &mut Changes) -> FaultResult<T>,
+    ) -> (WorkflowResult<T>, Option<WorkflowCommit>) {
+        let outcome = {
+            let database = self.database.borrow();
+            let Some(database) = database.as_ref() else {
+                return (Err(WorkflowStoreError::unavailable()), None);
+            };
+            self.transaction(database, operation)
+        };
+        match self.settle(outcome) {
+            Ok((value, commit)) => (Ok(value), commit),
+            Err(error) => (Err(error), None),
+        }
+    }
+
+    fn transaction<T>(
+        &self,
+        database: &Connection,
+        operation: impl FnOnce(&Connection, &mut Changes) -> FaultResult<T>,
+    ) -> FaultResult<(T, Option<WorkflowCommit>)> {
+        let tx = Transaction::new_unchecked(database, TransactionBehavior::Immediate)?;
+        let before = database.total_changes();
+        let mut changes = Changes::default();
+        let value = operation(&tx, &mut changes)?;
+        let commit = if database.total_changes() == before {
+            None
+        } else {
+            tx.execute(
+                "UPDATE workflow_meta SET revision = revision + 1 WHERE singleton = 1",
+                [],
+            )?;
+            if let Some(before_commit) = &self.before_commit {
+                before_commit()?;
+            }
+            Some(WorkflowCommit {
+                revision: meta_revision(&tx)?,
+                references: changes.references,
+            })
+        };
+        tx.commit()?;
+        Ok((value, commit))
+    }
+
+    fn settle<T>(&self, outcome: FaultResult<T>) -> WorkflowResult<T> {
+        match outcome {
+            Ok(value) => Ok(value),
+            Err(Fault::Domain(error)) => Err(error),
+            Err(Fault::Storage(error)) => {
+                log_fault("fenced", error);
+                self.close();
+                Err(WorkflowStoreError::unavailable())
+            }
+        }
+    }
+
+    pub fn revision(&self) -> WorkflowResult<u64> {
+        self.read(meta_revision)
+    }
+
+    pub(crate) fn opened(&self, now: &str) -> WorkflowResult<Opened> {
+        let (recovered, _) = self.write(|db, changes| recover_claimed_attempts(db, changes, now));
+        let recovered = recovered?;
+        self.read(|db| {
+            let mut references = HashMap::new();
+            let ids: Vec<String> = rows(
+                db,
+                "SELECT id FROM workflow_runs WHERE archived = 0 ORDER BY sequence",
+                [],
+                |row| row.get(0),
+            )?;
+            for id in ids {
+                if let Some(run) = run_references(db, &id)? {
+                    references.insert(id, run);
+                }
+            }
+            Ok(Opened {
+                journal: OpenedJournal {
+                    revision: meta_revision(db)?,
+                    recovered,
+                },
+                references,
+            })
+        })
+    }
+}
+
+fn recover_claimed_attempts(
+    db: &Connection,
+    changes: &mut Changes,
+    now: &str,
+) -> FaultResult<Vec<AttemptRef>> {
+    let claimed = rows(
+        db,
+        &format!(
+            "SELECT run_id, operation_id, number, {RESERVATION_COLUMNS}
+             FROM workflow_attempts WHERE status = 'claimed' ORDER BY sequence"
+        ),
+        [],
+        |row| {
+            Ok(AttemptRef {
+                run_id: row.get(0)?,
+                operation_id: row.get(1)?,
+                number: row.get(2)?,
+                reservation: reservation(row, 3)?,
+            })
+        },
+    )?;
+    for attempt in &claimed {
+        db.execute(
+            "UPDATE workflow_attempts SET status = 'unknown', settled_at = ?, reason = ?
+             WHERE run_id = ? AND operation_id = ? AND number = ?",
+            rusqlite::params![
+                now,
+                RESTART_REASON,
+                attempt.run_id,
+                attempt.operation_id,
+                attempt.number
+            ],
+        )?;
+        db.execute(
+            "UPDATE workflow_operations SET status = 'unknown' WHERE run_id = ? AND id = ?",
+            [&attempt.run_id, &attempt.operation_id],
+        )?;
+        append_event(
+            db,
+            &attempt.run_id,
+            now,
+            Some(&attempt.operation_id),
+            &JournalEventKind::Unknown {
+                operation_id: attempt.operation_id.clone(),
+                attempt: attempt.number,
+                reason: RESTART_REASON.to_owned(),
+            },
+            false,
+        )?;
+        changes.references(db, &attempt.run_id)?;
+    }
+    Ok(claimed)
+}
+
+pub(crate) const RESERVATION_COLUMNS: &str =
+    "executor_id, chat_id, request_id, turn_id, client_message_id";
+
+pub(crate) fn reservation(row: &Row<'_>, start: usize) -> rusqlite::Result<AttemptReservation> {
+    Ok(AttemptReservation {
+        executor_id: row.get(start)?,
+        chat_id: row.get(start + 1)?,
+        request_id: row.get(start + 2)?,
+        turn_id: row.get(start + 3)?,
+        client_message_id: row.get(start + 4)?,
+    })
+}
+
+pub(crate) fn run_references(db: &Connection, run_id: &str) -> FaultResult<Option<RunReferences>> {
+    let archived: Option<bool> = db
+        .prepare_cached("SELECT archived FROM workflow_runs WHERE id = ?")?
+        .query_row([run_id], |row| row.get(0))
+        .optional()?;
+    if archived != Some(false) {
+        return Ok(None);
+    }
+    let mut references = RunReferences::default();
+    for (kind, id) in rows(
+        db,
+        "SELECT kind, target_id FROM workflow_run_targets WHERE run_id = ?",
+        [run_id],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )? {
+        if kind == "executor" {
+            references.executors.insert(id);
+        } else {
+            references.api_providers.insert(id);
+        }
+    }
+    for (executor, chat) in rows(
+        db,
+        "SELECT executor_id, chat_id FROM workflow_attempts WHERE run_id = ?",
+        [run_id],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+    )? {
+        references.executors.insert(executor);
+        references.chats.extend(chat);
+    }
+    references.chats.extend(rows(
+        db,
+        "SELECT chat_id FROM workflow_checkpoints WHERE run_id = ?",
+        [run_id],
+        |row| row.get(0),
+    )?);
+    Ok(Some(references))
+}
+
+pub(crate) fn append_event(
+    db: &Connection,
+    run_id: &str,
+    now: &str,
+    operation_id: Option<&str>,
+    event: &JournalEventKind,
+    enforce_journal_limit: bool,
+) -> FaultResult<(u64, u64)> {
+    let payload = serde_json::to_string(event)?;
+    let (last, version, bytes): (u64, u64, u64) = db
+        .prepare_cached(
+            "SELECT last_event, journal_version, journal_bytes FROM workflow_runs WHERE id = ?",
+        )?
+        .query_row([run_id], |row| {
+            Ok((uint(row, 0)?, uint(row, 1)?, uint(row, 2)?))
+        })?;
+    let bytes = bytes + payload.len() as u64;
+    if enforce_journal_limit {
+        super::validation::journal_bytes(bytes)?;
+    }
+    let (sequence, version) = (last + 1, version + 1);
+    db.prepare_cached(
+        "INSERT INTO workflow_events (run_id, sequence, version, kind, operation_id, at, payload_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )?
+    .execute(rusqlite::params![
+        run_id,
+        Int(sequence),
+        Int(version),
+        event_kind_name(event),
+        operation_id,
+        now,
+        payload
+    ])?;
+    db.prepare_cached(
+        "UPDATE workflow_runs SET last_event = ?, journal_version = ?, journal_bytes = ?, updated_at = ?
+         WHERE id = ?",
+    )?
+    .execute(rusqlite::params![Int(sequence), Int(version), Int(bytes), now, run_id])?;
+    Ok((sequence, version))
+}
+
+fn event_kind_name(event: &JournalEventKind) -> &'static str {
+    match event {
+        JournalEventKind::Succeeded { .. } => "succeeded",
+        JournalEventKind::Failed { .. } => "failed",
+        JournalEventKind::Unknown { .. } => "unknown",
+        JournalEventKind::Decided { .. } => "decided",
+        JournalEventKind::Signal { .. } => "signal",
+        JournalEventKind::IntakeClosed { .. } => "intake-closed",
+        JournalEventKind::RetryAdmitted { .. } => "retry-admitted",
+        JournalEventKind::OperationAdded { .. } => "operation-added",
+        JournalEventKind::BudgetExtended { .. } => "budget-extended",
+        JournalEventKind::Stopped { .. } => "stopped",
+        JournalEventKind::Abandoned { .. } => "abandoned",
+    }
+}
+
+fn open(
+    path: &Path,
+    after_database_open: Option<Box<dyn FnOnce() -> StoreResult<()> + Send>>,
+) -> StoreResult<(Connection, String)> {
+    let database = open_private_sqlite_database(path, || match after_database_open {
+        Some(after_open) => after_open(),
+        None => Ok(()),
+    })?;
+    let version = database.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
+    if version == 0 {
+        let count: i64 = database.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'",
+            [],
+            |row| row.get(0),
+        )?;
+        if count != 0 {
+            return Err("Unrecognized workflow database.".into());
+        }
+    } else if version == WORKFLOW_SCHEMA_VERSION {
+        require_schema(&database)?;
+    } else {
+        return Err("Unsupported workflow database version.".into());
+    }
+    configure_durable_sqlite(&database)?;
+    if version == 0 {
+        let tx = Transaction::new_unchecked(&database, TransactionBehavior::Immediate)?;
+        tx.execute_batch(&WORKFLOW_SCHEMA_V1.join(";\n"))?;
+        tx.execute(
+            "INSERT INTO workflow_meta VALUES (1, ?, 0)",
+            [uuid::Uuid::new_v4().to_string()],
+        )?;
+        tx.commit()?;
+    }
+    let store_id = database.query_row(
+        "SELECT store_id FROM workflow_meta WHERE singleton = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    secure_private_sqlite_sidecars(path)?;
+    Ok((database, store_id))
+}
+
+fn require_schema(database: &Connection) -> StoreResult<()> {
+    let mut expected: Vec<_> = WORKFLOW_SCHEMA_V1
+        .iter()
+        .copied()
+        .filter(|sql| sql.starts_with("CREATE "))
+        .collect();
+    expected.sort();
+    let mut statement = database.prepare(
+        "SELECT sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL",
+    )?;
+    let mut actual: Vec<String> = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    actual.sort();
+    if !actual.iter().map(|sql| sql.trim()).eq(expected) {
+        return Err("Unrecognized workflow schema.".into());
+    }
+    let integrity: String = database.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+    if integrity != "ok" {
+        return Err("Invalid workflow database integrity.".into());
+    }
+    Ok(())
+}
+
+fn meta_revision(db: &Connection) -> FaultResult<u64> {
+    Ok(db.query_row(
+        "SELECT revision FROM workflow_meta WHERE singleton = 1",
+        [],
+        |row| uint(row, 0),
+    )?)
+}
+
+fn log_fault(reason: &str, error: StoreError) {
+    let error: Box<dyn Error> = error.into();
+    create_logger("workflow-store").warn(&format!(
+        "Workflow storage {reason}. {{ errorCode: {} }}",
+        diagnostic_error_code(ErrorInput::Error(error.as_ref()))
+    ));
+}
+
+pub(crate) fn rows<T>(
+    db: &Connection,
+    sql: &str,
+    parameters: impl Params,
+    convert: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
+) -> FaultResult<Vec<T>> {
+    Ok(db
+        .prepare_cached(sql)?
+        .query_map(parameters, convert)?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn json_column<T: DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
+    let text: String = row.get(index)?;
+    garcon_js::json::from_str(&text).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            index,
+            rusqlite::types::Type::Text,
+            Box::new(error),
+        )
+    })
+}
+
+pub(crate) fn optional_json_column<T: DeserializeOwned>(
+    row: &Row<'_>,
+    index: usize,
+) -> rusqlite::Result<Option<T>> {
+    match row.get::<_, Option<String>>(index)? {
+        None => Ok(None),
+        Some(text) => garcon_js::json::from_str(&text).map(Some).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                index,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        }),
+    }
+}
+
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+pub(crate) fn fingerprint(kind: &str, request: &impl Serialize) -> FaultResult<String> {
+    Ok(sha256_hex(&serde_json::to_vec(&(kind, request))?))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Int(pub(crate) u64);
+
+impl ToSql for Int {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        i64::try_from(self.0)
+            .map(ToSqlOutput::from)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
+    }
+}
+
+impl FromSql for Int {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        let value = i64::column_result(value)?;
+        u64::try_from(value)
+            .map(Int)
+            .map_err(|_| FromSqlError::OutOfRange(value))
+    }
+}
+
+pub(crate) fn uint(row: &Row<'_>, index: usize) -> rusqlite::Result<u64> {
+    row.get::<_, Int>(index).map(|value| value.0)
+}
+
+pub(crate) fn optional_uint(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<u64>> {
+    row.get::<_, Option<Int>>(index)
+        .map(|value| value.map(|value| value.0))
+}

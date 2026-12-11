@@ -63,7 +63,9 @@
 	</div>
 	<div class="flex min-h-0 flex-1" class:flex-col={!wide}>
 		<div class="relative min-h-0 min-w-0 flex-1">
-			{#if showGraph}
+			{#if visible && model.nodes.length === 0}
+				<p class="p-3 text-xs text-muted-foreground" role="status">{m.workflow_trace_empty()}</p>
+			{:else if showGraph}
 				<SvelteFlowProvider>
 					<WorkflowTraceGraph {model} {viewState} flowId={`${traceId}-graph`} />
 				</SvelteFlowProvider>

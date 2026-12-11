@@ -1,5 +1,9 @@
 import type { JsonObject, JsonValue } from '$shared/json';
 import type {
+	WorkflowCaptureResponse,
+	WorkflowCapturedFile,
+} from '$shared/workflow-capture';
+import type {
 	WorkflowAction,
 	WorkflowActionKind,
 	WorkflowBundle,
@@ -289,10 +293,12 @@ function traceOperation(value: unknown, path: string): WorkflowTraceOperation {
 		attempts: list(source.attempts ?? [], `${path}.attempts`, (raw, attemptPath) => {
 			const attempt = record(raw, attemptPath);
 			const chatId = optional(attempt.chatId, `${attemptPath}.chatId`, text);
+			const reason = optional(attempt.reason, `${attemptPath}.reason`, text);
 			return {
 				number: integer(attempt.number, `${attemptPath}.number`),
 				status: operationStatus(attempt.status, `${attemptPath}.status`),
 				...(chatId ? { chatId } : {}),
+				...(reason ? { reason } : {}),
 			};
 		}),
 		causes: list(source.causes ?? [], `${path}.causes`, cause),
@@ -468,8 +474,10 @@ export function decodeRunDetail(value: unknown): WorkflowRunDetail {
 	const source = record(value, 'runDetail');
 	const nextCursor = optional(source.nextCursor, 'runDetail.nextCursor', text);
 	const result = source.result === undefined ? undefined : jsonValue(source.result, 'runDetail.result');
+	const runDiagnostic = optional(source.diagnostic, 'runDetail.diagnostic', diagnostic);
 	return {
 		run: run(source.run, 'runDetail.run'),
+		...(runDiagnostic ? { diagnostic: runDiagnostic } : {}),
 		inputs: jsonObject(source.inputs ?? {}, 'runDetail.inputs'),
 		budget: (() => {
 			const budget = record(source.budget, 'runDetail.budget');
@@ -482,5 +490,25 @@ export function decodeRunDetail(value: unknown): WorkflowRunDetail {
 		pending: list(source.pending ?? [], 'runDetail.pending', pendingFixture),
 		...(nextCursor ? { nextCursor } : {}),
 		...(result !== undefined ? { result } : {}),
+	};
+}
+
+function capturedFile(value: unknown, path: string): WorkflowCapturedFile {
+	const source = record(value, path);
+	return {
+		path: text(source.path, `${path}.path`),
+		revision: text(source.revision, `${path}.revision`),
+		origin: oneOf(['file', 'buffer'] as const)(source.origin, `${path}.origin`),
+	};
+}
+
+export function decodeCaptureResponse(value: unknown): WorkflowCaptureResponse {
+	const source = record(value, 'capture');
+	return {
+		executorId: text(source.executorId, 'capture.executorId'),
+		rootPath: text(source.rootPath, 'capture.rootPath'),
+		bundleDigest: text(source.bundleDigest, 'capture.bundleDigest'),
+		bundle: bundle(source.bundle, 'capture.bundle'),
+		files: list(source.files, 'capture.files', capturedFile),
 	};
 }

@@ -305,6 +305,7 @@
 		untrack(() => {
 			fileImages.setOwner(key);
 			modelCatalog.setOwner(key);
+			workflowWorkspace.setOwner(key);
 			if (key !== presentationOwnerKey) {
 				presentationOwnerKey = key;
 				ticketsInvalidations.publishAuthority(authenticated);

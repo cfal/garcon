@@ -1,0 +1,115 @@
+import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { WorkflowRunDetail } from '$shared/workflow-types';
+import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
+import { WorkflowRunSession, type WorkflowRunApi } from '$lib/workflows/runs/workflow-run-session.svelte.js';
+import { reviewLoopTrace } from '$lib/workflows/__tests__/workflow-fixtures.js';
+import WorkflowRunSurfaceTestHost from './WorkflowRunSurfaceTestHost.svelte';
+
+afterEach(cleanup);
+
+function detail(overrides: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail {
+	return {
+		run: {
+			runId: 'run-synthetic',
+			name: 'Synthetic run',
+			status: 'needs-attention',
+			archived: false,
+			bundleDigest: 'sha256:synthetic-review',
+			journalVersion: 2,
+			isDraftTest: false,
+			createdAt: '2026-12-11T00:00:00Z',
+			updatedAt: '2026-12-11T00:00:00Z',
+		},
+		inputs: {},
+		budget: { launchesUsed: 0, maxLaunches: 3 },
+		trace: [],
+		pending: [],
+		...overrides,
+	};
+}
+
+function mount(response: WorkflowRunDetail) {
+	const never = () => new Promise<never>(() => undefined);
+	const api: WorkflowRunApi = {
+		getRun: vi.fn(async () => response),
+		getBundle: never,
+		decide: never,
+		stop: never,
+		retry: never,
+		abandon: never,
+		archive: never,
+		previewBudget: never,
+		extendBudget: never,
+	};
+	const session = new WorkflowRunSession(
+		'run-synthetic',
+		api,
+		{ read: () => null, write: () => undefined, remove: () => undefined, removeAll: () => undefined },
+		{
+			loadEditorRuntime: never,
+			editorSettings: () => ({
+				editorThemeId: 'standard-light',
+				wordWrap: false,
+				showLineNumbers: true,
+				fontSize: 12,
+			}),
+		},
+	);
+	render(WorkflowRunSurfaceTestHost, {
+		workflows: { ownerReady: true, run: () => session },
+		workspace: {
+			closeSurface: vi.fn(),
+			showChatInWindow: vi.fn(),
+			showChatInCurrentWindow: vi.fn(),
+		},
+		settings: createLocalSettingsStore(),
+		runId: 'run-synthetic',
+	});
+	return session;
+}
+
+describe('WorkflowRunSurface', () => {
+	it('explains a terminal needs-attention run that has no operations', async () => {
+		const session = mount(
+			detail({
+				diagnostic: {
+					severity: 'error',
+					code: 'WORKFLOW_BUNDLE_UNSUPPORTED',
+					message: 'The pinned workflow uses an unsupported runtime version.',
+				},
+			}),
+		);
+		await waitFor(() =>
+			expect(screen.getByRole('alert').textContent).toContain('unsupported runtime version'),
+		);
+		expect(screen.getByText('No operations yet.')).toBeTruthy();
+		expect(screen.getByText('0 of 3 launches used')).toBeTruthy();
+		session.dispose();
+	});
+
+	it('falls back to a generic explanation when needs-attention has no diagnostic', async () => {
+		const session = mount(detail());
+		await waitFor(() => expect(screen.getByText(/This run needs attention/)).toBeTruthy());
+		session.dispose();
+	});
+
+	it('shows attempt reasons for the selected operation in the live inspector', async () => {
+		const trace = reviewLoopTrace().slice(0, 1);
+		trace[0] = {
+			...trace[0],
+			status: 'unknown',
+			attempts: [{ number: 1, status: 'unknown', reason: 'The executor disconnected after dispatch.' }],
+		};
+		const session = mount(detail({ run: { ...detail().run, status: 'running' }, trace }));
+		session.traceView.select('op-write');
+		await waitFor(() =>
+			expect(document.querySelector('[data-workflow-attempt-reason]')?.textContent).toBe(
+				'The executor disconnected after dispatch.',
+			),
+		);
+		expect(screen.getByRole('button', { name: 'Abandon run' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+		session.dispose();
+	});
+});

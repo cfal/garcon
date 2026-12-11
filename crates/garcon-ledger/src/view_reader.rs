@@ -2,11 +2,7 @@ use std::{cell::Cell, error::Error, future::Future, rc::Rc};
 
 use futures::future::LocalBoxFuture;
 pub use garcon_base::domain_error::TranscriptHistoryUnavailableError;
-use garcon_base::{
-    domain_error::DomainError,
-    errors::NamedError,
-    event_loop::{EventLoopSteps, microtask_hop},
-};
+use garcon_base::{domain_error::DomainError, errors::NamedError, event_loop::EventLoopSteps};
 use garcon_contract::{
     chat_view::{
         CHAT_MESSAGES_MAX_LIMIT, TranscriptAppend, TranscriptMessage, TranscriptPage,
@@ -369,9 +365,7 @@ impl TranscriptViewReader {
         let _slot = SnapshotSlot(&self.stored_snapshots);
         let result = async {
             let key = self.capture_chat_key(chat_id)?;
-            let view = self.adoption.ensure(&key, Some(signal)).await;
-            microtask_hop().await;
-            let view = view?;
+            let view = self.adoption.ensure(&key, Some(signal)).await?;
             signal.check()?;
             let pin = self.probe_existing_pinned(&key).await?;
             signal.check()?;

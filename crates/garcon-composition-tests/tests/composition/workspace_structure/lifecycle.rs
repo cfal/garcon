@@ -48,13 +48,20 @@ fn fences_agent_actions_synchronously_and_stops_handoff_recovery_before_shutdown
     assert!(fenced < first_await);
 
     let cleanup = Source::at("garcon-controller/src/server/cleanup.rs");
-    let quiesced = cleanup.binding("quiesced");
-    let [abort] = quiesced.method_calls(None, "abort_for_shutdown")[..] else {
-        panic!("the quiesced block aborts execution exactly once");
+    let quiesce = cleanup.function("quiesce");
+    let [abort] = quiesce.method_calls(None, "abort_for_shutdown")[..] else {
+        panic!("the quiesce phase aborts execution exactly once");
     };
-    assert!(quiesced.position("StartedChatSurface::quiesce_execution") < abort);
-    assert!(quiesced.awaits().iter().all(|position| abort < *position));
-    assert!(abort < quiesced.macro_position("drain", "browser socket drain"));
+    assert!(quiesce.position("StartedChatSurface::quiesce_execution") < abort);
+    assert!(quiesce.awaits().iter().all(|position| abort < *position));
+    let [browser_drain] = quiesce.method_calls(Some("sequence"), "drain")[..] else {
+        panic!("the quiesce phase drains the browser sockets exactly once");
+    };
+    assert_eq!(
+        quiesce.position(r#"sequence.drain("browser socket drain", browser_drain)"#),
+        browser_drain
+    );
+    assert!(abort < browser_drain);
 
     let surface = Source::at("garcon-controller/src/chat_surface/startup.rs");
     let quiesce = surface.function("quiesce_execution");

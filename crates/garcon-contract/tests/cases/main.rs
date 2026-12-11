@@ -46,5 +46,5 @@ mod transcript_page_cases;
 mod transcript_projection;
 mod transcript_seed_projection;
 mod transcript_seed_receipts;
-mod transcript_seed_titles;
+mod transcript_seed_rendering;
 mod usage;
