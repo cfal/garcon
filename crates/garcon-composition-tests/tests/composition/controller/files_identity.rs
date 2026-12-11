@@ -13,9 +13,7 @@ use tokio::{
 
 use super::*;
 
-#[path = "file_routes.rs"]
 mod file_routes;
-#[path = "file_service.rs"]
 mod file_service;
 
 const CHAT: &str = "1000000000000001";
