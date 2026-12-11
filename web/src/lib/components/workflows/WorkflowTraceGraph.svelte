@@ -6,7 +6,10 @@
 	import ZoomIn from '@lucide/svelte/icons/zoom-in';
 	import ZoomOut from '@lucide/svelte/icons/zoom-out';
 	import type { WorkflowTraceModel } from '$lib/workflows/trace/workflow-trace-model.js';
-	import type { WorkflowTraceViewState } from '$lib/workflows/trace/workflow-trace-view-state.svelte.js';
+	import type {
+		WorkflowCamera,
+		WorkflowTraceViewState,
+	} from '$lib/workflows/trace/workflow-trace-view-state.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import { workflowFlowEdges, workflowFlowNodes, type WorkflowFlowNode } from './workflow-trace-flow.js';
 	import WorkflowTraceNodeView from './WorkflowTraceNodeView.svelte';
@@ -28,6 +31,8 @@
 	let width = $state(0);
 	let height = $state(0);
 	let viewportApplied = false;
+	let mounted = true;
+	let liveCamera: WorkflowCamera | null = null;
 
 	$effect(() => {
 		const current = model;
@@ -43,18 +48,44 @@
 		const frame = requestAnimationFrame(() => {
 			viewportApplied = true;
 			const camera = untrack(() => viewState.camera);
-			if (camera) void flow.setViewport(camera);
-			else void flow.fitView({ padding: 0.2, maxZoom: 1, minZoom: 0.5 });
+			if (camera) {
+				liveCamera = camera;
+				void flow.setViewport(camera);
+			} else {
+				void flow.fitView({ padding: 0.2, maxZoom: 1, minZoom: 0.5 }).then(recordCurrent);
+			}
 		});
 		return () => cancelAnimationFrame(frame);
 	});
 
-	function rememberViewport(_event: unknown, viewport: { x: number; y: number; zoom: number }) {
-		if (viewportApplied) viewState.setCamera(viewport);
+	function record(viewport: WorkflowCamera): void {
+		if (!mounted || !viewportApplied) return;
+		liveCamera = { x: viewport.x, y: viewport.y, zoom: viewport.zoom };
+	}
+
+	function recordCurrent(): void {
+		if (!mounted) return;
+		record(flow.getViewport());
+		commitCamera();
+	}
+
+	function commitCamera(): void {
+		if (liveCamera) viewState.setCamera(liveCamera);
+	}
+
+	function userMoved(event: unknown, viewport: WorkflowCamera): void {
+		if (event) record(viewport);
+	}
+
+	function userMoveEnded(event: unknown, viewport: WorkflowCamera): void {
+		if (!event) return;
+		record(viewport);
+		commitCamera();
 	}
 
 	onDestroy(() => {
-		if (viewportApplied) viewState.setCamera(flow.getViewport());
+		mounted = false;
+		commitCamera();
 	});
 </script>
 
@@ -78,7 +109,8 @@
 			oninit={() => (initialized = true)}
 			onnodeclick={({ node }) => viewState.select(node.id)}
 			onpaneclick={() => viewState.select(null)}
-			onmoveend={rememberViewport}
+			onmove={userMoved}
+			onmoveend={userMoveEnded}
 		>
 			<Background patternColor="hsl(var(--border))" gap={24} />
 		</SvelteFlow>
@@ -89,21 +121,21 @@
 			class="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			aria-label={m.workflow_graph_zoom_in()}
 			title={m.workflow_graph_zoom_in()}
-			onclick={() => void flow.zoomIn()}><ZoomIn class="h-3.5 w-3.5" /></button
+			onclick={() => void flow.zoomIn().then(recordCurrent)}><ZoomIn class="h-3.5 w-3.5" /></button
 		>
 		<button
 			type="button"
 			class="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			aria-label={m.workflow_graph_zoom_out()}
 			title={m.workflow_graph_zoom_out()}
-			onclick={() => void flow.zoomOut()}><ZoomOut class="h-3.5 w-3.5" /></button
+			onclick={() => void flow.zoomOut().then(recordCurrent)}><ZoomOut class="h-3.5 w-3.5" /></button
 		>
 		<button
 			type="button"
 			class="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			aria-label={m.workflow_graph_fit()}
 			title={m.workflow_graph_fit()}
-			onclick={() => void flow.fitView({ padding: 0.2, maxZoom: 1 })}
+			onclick={() => void flow.fitView({ padding: 0.2, maxZoom: 1 }).then(recordCurrent)}
 			><Maximize class="h-3.5 w-3.5" /></button
 		>
 	</div>

@@ -219,9 +219,19 @@
 		if (presentation) untrack(() => workflowWorkspace.setThemePresentation(presentation));
 	});
 	$effect(() => {
-		const flush = () => workflowWorkspace.persistAll();
-		window.addEventListener('pagehide', flush);
-		return () => window.removeEventListener('pagehide', flush);
+		const hide = () => {
+			workflowWorkspace.persistAll();
+			workflowWorkspace.suspendRequests();
+		};
+		const show = (event: PageTransitionEvent) => {
+			if (event.persisted) workflowWorkspace.resumeRequests();
+		};
+		window.addEventListener('pagehide', hide);
+		window.addEventListener('pageshow', show);
+		return () => {
+			window.removeEventListener('pagehide', hide);
+			window.removeEventListener('pageshow', show);
+		};
 	});
 	const sidebarSearch = createSidebarSearchStore({
 		getChats: () => chatSessions.orderedChats,
