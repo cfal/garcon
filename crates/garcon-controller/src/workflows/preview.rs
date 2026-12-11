@@ -20,7 +20,7 @@ pub(crate) struct PreviewContext<'a> {
     pub(crate) program: &'a WorkflowProgram,
     pub(crate) target: &'a WorkflowTarget,
     pub(crate) defaults: &'a RemoteExecutionDefaults,
-    pub(crate) catalogs: &'a BTreeMap<String, Value>,
+    pub(crate) catalogs: &'a BTreeMap<(String, String), Value>,
     pub(crate) budget: &'a WorkflowBudget,
 }
 
@@ -84,22 +84,15 @@ fn resolve_action(
     let declared = &action.settings;
     let target = context.target;
     let mut inherited = Vec::new();
-    let mut envelope = |field: &str, declared: &Option<String>, approved: &str| {
-        match declared {
-            None => inherited.push(field.to_owned()),
-            Some(value) if value == approved => {}
-            Some(_) => diagnostics.push(error(
-                "workflow-target-override",
-                format!(
-                    "Action {} declares a {field} outside the launch target.",
-                    action.id
-                ),
-            )),
+    let mut defaulted = |field: &str, declared: &Option<String>, default: &str| match declared {
+        Some(value) => value.clone(),
+        None => {
+            inherited.push(field.to_owned());
+            default.to_owned()
         }
-        approved.to_owned()
     };
-    let executor_id = envelope("executorId", &declared.executor_id, &target.executor_id);
-    let project_path = envelope("projectPath", &declared.project_path, &target.project_path);
+    let executor_id = defaulted("executorId", &declared.executor_id, &target.executor_id);
+    let project_path = defaulted("projectPath", &declared.project_path, &target.project_path);
     let mut requires_bypass = false;
     let mut shown = WorkflowSettings {
         executor_id: Some(executor_id.clone()),
@@ -115,7 +108,7 @@ fn resolve_action(
                     target.agent_id.clone()
                 }
             };
-            let previewed = resolve_agent(context, action, &agent_id, &mut inherited)
+            let previewed = resolve_agent(context, action, &executor_id, &agent_id, &mut inherited)
                 .map_err(|message| diagnostics.push(error("workflow-agent-selection", message)))
                 .ok()?;
             requires_bypass = previewed.requires_bypass_confirmation();
@@ -167,14 +160,15 @@ fn resolve_action(
 fn resolve_agent(
     context: &PreviewContext<'_>,
     action: &WorkflowAction,
+    executor_id: &str,
     agent_id: &str,
     inherited: &mut Vec<String>,
 ) -> Result<PreviewStartSelection, String> {
     let declared = &action.settings;
     let catalog = context
         .catalogs
-        .get(agent_id)
-        .ok_or_else(|| format!("Agent {agent_id} is not available on the launch executor."))?;
+        .get(&(executor_id.to_owned(), agent_id.to_owned()))
+        .ok_or_else(|| format!("Agent {agent_id} is not available on executor {executor_id}."))?;
     let agent = require_catalog_agent(catalog, agent_id).map_err(|error| error.message)?;
     let model = match &declared.model {
         Some(model) => model.clone(),
@@ -265,7 +259,7 @@ fn fork_support(
     }
     let agent = context
         .catalogs
-        .get(source_agent)
+        .get(&(source.executor_id.clone(), source_agent.clone()))
         .and_then(|catalog| require_catalog_agent(catalog, source_agent).ok());
     let capability = |name: &str| {
         agent

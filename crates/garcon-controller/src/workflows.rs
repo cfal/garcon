@@ -1,12 +1,16 @@
 mod authoring;
 mod evaluation_worker;
 mod evaluator;
-mod limits;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "the live launch service composes preview next")
 )]
 mod preview;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the live run service replays journals next")
+)]
+mod replay;
 
 use std::{rc::Rc, sync::Arc};
 
