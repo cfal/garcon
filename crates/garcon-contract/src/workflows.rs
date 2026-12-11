@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::chat_modes::{PermissionMode, ThinkingMode};
 use crate::request_json::RequestJson;
@@ -41,6 +42,52 @@ fn bounded_depth(value: &Value, remaining: usize) -> bool {
 pub struct WorkflowBundle {
     pub entry: String,
     pub files: BTreeMap<String, String>,
+}
+
+impl WorkflowBundle {
+    pub fn byte_len(&self) -> usize {
+        self.files
+            .iter()
+            .map(|(path, text)| path.len() + text.len())
+            .sum()
+    }
+
+    pub fn digest(&self) -> String {
+        let files: BTreeMap<_, _> = self
+            .files
+            .iter()
+            .map(|(path, source)| {
+                (
+                    path,
+                    format!("sha256:{:x}", Sha256::digest(source.as_bytes())),
+                )
+            })
+            .collect();
+        let manifest = serde_json::json!({ "entry": self.entry, "files": files });
+        format!(
+            "sha256:{:x}",
+            Sha256::digest(manifest.to_string().as_bytes())
+        )
+    }
+}
+
+pub fn validate_workflow_relative_path(path: &str) -> Result<(), &'static str> {
+    if path.is_empty() || path.len() > WORKFLOW_MAX_BUNDLE_PATH_BYTES {
+        return Err("must be nonempty and within the workflow path byte limit");
+    }
+    if path
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\\' | ':'))
+    {
+        return Err("contains a backslash, colon or control character");
+    }
+    if path
+        .split('/')
+        .any(|s| s.is_empty() || matches!(s, "." | ".."))
+    {
+        return Err("must be relative with no empty, . or .. segments");
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -671,6 +718,37 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn bundle_identity_pins_entry_path_and_original_source_bytes() {
+        let mut bundle = WorkflowBundle {
+            entry: "draft.lua".into(),
+            files: BTreeMap::from([
+                ("input.txt".into(), "topic".into()),
+                ("draft.lua".into(), "return 2\r\n".into()),
+            ]),
+        };
+        let pinned = bundle.digest();
+        assert_eq!(
+            pinned,
+            "sha256:ca232bb5dc95ed2907688fde2e3bfcb91f0832320657f4d9d82e45a5bc5ec501"
+        );
+        bundle.files.insert("draft.lua".into(), "return 2\n".into());
+        assert_ne!(pinned, bundle.digest());
+        for invalid in [
+            "",
+            "/a.lua",
+            "x/../a.lua",
+            "./a.lua",
+            "a//b",
+            "C:/a.lua",
+            "a\\b",
+            "a\0b",
+        ] {
+            assert!(validate_workflow_relative_path(invalid).is_err());
+        }
+        assert!(validate_workflow_relative_path("lib/review.lua").is_ok());
+    }
 
     #[test]
     fn fixtures_name_one_observation_without_live_identity_fields() {
