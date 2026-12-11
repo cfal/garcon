@@ -27,6 +27,59 @@ async fn scheduled_start_of_an_unknown_agent_creates_no_chat() {
     .await;
 }
 
+#[tokio::test]
+async fn managed_agent_start_refuses_command_mode_without_registering_or_starting_a_chat() {
+    use garcon_contract::{chat_command_contracts::ChatStartOrigin, error_codes::ErrorCode};
+    use garcon_execution::{
+        command_ledger::command_ledger_key,
+        command_validation_error::CommandValidationError,
+        managed_operation::{
+            ManagedAttemptFence, ManagedChatStart, ManagedDispatchError, ManagedStartKind,
+            dispatch::classify_dispatch_failure,
+        },
+    };
+
+    LocalSet::new()
+        .run_until(async {
+            let provider = Rc::new(Provider::default());
+            provider.command_model.set(Some(MODEL));
+            let f = Fixture::open_using(false, provider).await;
+            let start = &f.controller.chats().execution.start_commands;
+            let mut input: garcon_execution::start_commands::ChatStartInput =
+                garcon_contract::chat_command_contracts::parse_start_chat_command_request(
+                    &f.start_input(),
+                )
+                .unwrap()
+                .into();
+            input.origin = ChatStartOrigin::Scheduled;
+            let key = command_ledger_key("chat-start", &input.chat_id, &input.client_request_id);
+            let error = start
+                .submit_managed_start(ManagedChatStart {
+                    input,
+                    turn_id: "synthetic-managed-start".into(),
+                    kind: ManagedStartKind::Agent,
+                    fence: ManagedAttemptFence::new(),
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<CommandValidationError>().unwrap().code,
+                ErrorCode::VALIDATION_FAILED
+            );
+            assert!(error.to_string().contains("literal command mode"));
+            let record = start.ledger.get_record(&key).await;
+            assert!(record.is_none());
+            assert!(matches!(
+                classify_dispatch_failure(record.as_ref(), error),
+                ManagedDispatchError::Refused(_)
+            ));
+            f.assert_child_not_created(CHILD);
+            assert_eq!(f.provider.start_count.get(), 0);
+            f.close().await;
+        })
+        .await;
+}
+
 impl Fixture {
     fn start_input(&self) -> Value {
         json!({"origin":"interactive","clientRequestId":"start-request","clientMessageId":"start-message",

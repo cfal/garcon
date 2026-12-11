@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import type {
   WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunResponse,
 } from '../../../contract/workflow-types.js';
@@ -92,10 +94,10 @@ test('each review forks the chosen completion, not a later turn or the original 
   }
 }, 150_000);
 
-test('a reloaded source view refuses the point fork without a child, a first prompt or a fallback', async () => {
+test.each(['reloaded', 'relocated'] as const)('a %s source refuses the point fork without a child, a first prompt or a fallback', async (change) => {
   const env = await startScriptedClaudeTestEnvironment();
   try {
-    await withIntegrationFixture('workflow-point-fork-stale', async fixture => {
+    await withIntegrationFixture(`workflow-point-fork-${change}`, async fixture => {
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
       const previewRequest: WorkflowPreviewRequest = {
         source: { draft: { bundle: { entry, files: { [entry]: source } } } },
@@ -113,9 +115,22 @@ test('a reloaded source view refuses the point fork without a child, a first pro
       const sourceChatId = pending.trace.find(op => op.kind === 'agent')?.attempts.at(-1)?.chatId;
       if (!sourceChatId) throw new Error('Missing confirmed draft attempt');
       const before = await fixture.client.getMessages(sourceChatId);
-      await fixture.client.reloadChat(sourceChatId);
-      const after = await fixture.client.getMessages(sourceChatId);
-      expect(after.transcriptViewId).not.toBe(before.transcriptViewId);
+      if (change === 'reloaded') {
+        await fixture.client.reloadChat(sourceChatId);
+        const after = await fixture.client.getMessages(sourceChatId);
+        expect(after.transcriptViewId).not.toBe(before.transcriptViewId);
+      } else {
+        const beforeChat = (await fixture.client.getChatSnapshot(sourceChatId)).chat;
+        const projectPath = join(fixture.executionDirs.project, 'relocated');
+        await mkdir(projectPath);
+        expect(await fixture.client.updateProjectPath({ chatId: sourceChatId, projectPath }))
+          .toMatchObject({ success: true, projectPath });
+        const after = await fixture.client.getMessages(sourceChatId);
+        expect(after.transcriptViewId).toBe(before.transcriptViewId);
+        const afterChat = (await fixture.client.getChatSnapshot(sourceChatId)).chat;
+        expect(afterChat.agentOwnershipEpoch).toBe(beforeChat.agentOwnershipEpoch);
+      }
+      const chatIds = (await fixture.client.listChats()).sessions.map(chat => chat.id).sort();
       const mark = env.model.requests().length;
       await post('/runs/decide', { runId: run.runId, operationId: pending.pending[0].operationId,
         choice: 'revise', fields: { feedback: 'STALE_EDITS' }, requestId: crypto.randomUUID() });
@@ -125,8 +140,9 @@ test('a reloaded source view refuses the point fork without a child, a first pro
       expect(fork?.attempts).toHaveLength(1);
       expect(fork?.attempts[0].status).toBe('failed');
       expect(fork?.attempts[0].reason).toContain('The dispatch was refused');
-      expect(fork?.attempts[0].reason).toContain('view changed');
+      expect(fork?.attempts[0].reason).toContain(change === 'reloaded' ? 'view changed' : 'approved executor and project path');
       expect(fork?.attempts[0].chatId).toBeUndefined();
+      expect((await fixture.client.listChats()).sessions.map(chat => chat.id).sort()).toEqual(chatIds);
       expect(env.model.requestsSince(mark)).toHaveLength(0);
       expect(refused.run.status).toBe('needs-attention');
       expect(refused.pending).toEqual([]);
