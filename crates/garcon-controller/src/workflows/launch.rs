@@ -13,12 +13,17 @@ use garcon_contract::{
         WorkflowTarget, workflow_data_digest, workflow_json_digest,
     },
 };
+use garcon_base::domain_error::DomainError;
+use garcon_contract::error_codes::ErrorCode;
 use garcon_execution::agent_start_selection_service::AgentStartSelectionService;
+use garcon_remote_client::executor_manager::ExecutorManager;
+use garcon_stores::workflows::records::RunSnapshot;
 use garcon_stores::{settings::SettingsStore, workflows::records::RunTargets};
 use garcon_workflows::SEMANTICS_VERSION;
 use serde::Serialize;
 use serde_json::Value;
 
+use super::errors::{conflict, consent_required, not_found, preview_changed};
 use super::preview::{
     LaunchPreview, PreviewContext, ResolvedAction, ResolvedTarget, resolve_launch_preview,
 };
@@ -26,18 +31,24 @@ use super::preview::{
 #[async_trait(?Send)]
 pub(crate) trait LaunchContext {
     fn execution_defaults(&self) -> RemoteExecutionDefaults;
+    fn executor_ready(&self, executor_id: &str) -> bool;
     async fn catalog(&self, executor_id: &str, agent_id: &str) -> Option<Value>;
 }
 
 pub(crate) struct WorkspaceLaunchContext {
     pub(crate) settings: Rc<SettingsStore>,
     pub(crate) selection: Rc<AgentStartSelectionService>,
+    pub(crate) executors: Rc<ExecutorManager>,
 }
 
 #[async_trait(?Send)]
 impl LaunchContext for WorkspaceLaunchContext {
     fn execution_defaults(&self) -> RemoteExecutionDefaults {
         self.settings.snapshot().execution_defaults.clone()
+    }
+
+    fn executor_ready(&self, executor_id: &str) -> bool {
+        self.executors.is_ready(executor_id)
     }
 
     async fn catalog(&self, executor_id: &str, agent_id: &str) -> Option<Value> {
@@ -88,12 +99,11 @@ impl LaunchPlan {
         targets
     }
 
-    pub(crate) fn action(&self, action_id: &str) -> Option<&ResolvedTarget> {
+    pub(crate) fn action(&self, action_id: &str) -> Option<&ResolvedAction> {
         self.preview
             .resolved
             .iter()
-            .map(|action| &action.target)
-            .find(|target| target.action_id == action_id)
+            .find(|action| action.target.action_id == action_id)
     }
 
     pub(crate) fn preview_digest(&self, budget: &WorkflowBudget) -> String {
@@ -172,6 +182,58 @@ pub(crate) async fn plan_launch(
         inputs_digest,
         launch_identity,
     }
+}
+
+pub(crate) async fn verified_snapshot_plan(
+    context: &dyn LaunchContext,
+    snapshot: &RunSnapshot,
+) -> Result<LaunchPlan, DomainError> {
+    if snapshot.evaluator_version != SEMANTICS_VERSION {
+        return Err(conflict(
+            "This run was started by an unsupported workflow evaluator version.",
+        ));
+    }
+    let initial = WorkflowBudget {
+        max_launches: snapshot.budget.launches,
+    };
+    let plan = plan_launch(
+        context,
+        &LaunchRequest {
+            program: &snapshot.program,
+            bundle_digest: &snapshot.bundle_digest,
+            target: &snapshot.target,
+            inputs: &snapshot.inputs,
+            budget: &initial,
+        },
+    )
+    .await;
+    if !plan.is_launchable() || plan.preview_digest(&initial) != snapshot.consent.preview_digest {
+        return Err(preview_changed());
+    }
+    Ok(plan)
+}
+
+pub(crate) async fn admitted_target(
+    context: &dyn LaunchContext,
+    snapshot: &RunSnapshot,
+    action_id: &str,
+) -> Result<ResolvedTarget, DomainError> {
+    let plan = verified_snapshot_plan(context, snapshot).await?;
+    let action = plan
+        .action(action_id)
+        .ok_or_else(|| not_found("The workflow action is not declared by this run."))?;
+    if action.requires_bypass && !snapshot.consent.bypass_confirmed {
+        return Err(consent_required());
+    }
+    if !context.executor_ready(&action.target.executor_id) {
+        return Err(DomainError::new(
+            ErrorCode::EXECUTOR_UNAVAILABLE,
+            "The executor for this workflow action is not ready.",
+            503,
+            true,
+        ));
+    }
+    Ok(action.target.clone())
 }
 
 fn agent_targets(program: &WorkflowProgram, target: &WorkflowTarget) -> BTreeSet<(String, String)> {

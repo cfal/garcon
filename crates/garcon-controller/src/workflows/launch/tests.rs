@@ -34,6 +34,10 @@ impl LaunchContext for FakeContext {
         }
     }
 
+    fn executor_ready(&self, executor_id: &str) -> bool {
+        executor_id == "local"
+    }
+
     async fn catalog(&self, executor_id: &str, agent_id: &str) -> Option<Value> {
         (executor_id == "local").then(|| {
             json!({"catalog": {
@@ -238,9 +242,9 @@ async fn names_each_effectful_executor_and_provider_as_a_run_target() {
         targets.api_providers.iter().collect::<Vec<_>>(),
         ["provider-a"]
     );
-    let check = planned.action("check").unwrap();
+    let check = &planned.action("check").unwrap().target;
     assert_eq!(check.executor_id, "local");
     assert!(check.agent.is_none());
-    let routed = planned.action("routed").unwrap();
+    let routed = &planned.action("routed").unwrap().target;
     assert_eq!(routed.agent.as_ref().unwrap().provider_revision, Some(1));
 }
