@@ -24,19 +24,16 @@ pub type FreeSpaceProbe = dyn Fn(&Path) -> io::Result<u64> + Send + Sync;
 
 pub const FREE_SPACE_HEADROOM_BYTES: u64 = 64 * 1024 * 1024;
 
-#[derive(Clone)]
 pub(crate) struct WorkerSteps {
     pub builder: Arc<dyn MigrationBuilder>,
     pub verifier: Arc<dyn MigrationVerifier>,
     pub free_space: Arc<FreeSpaceProbe>,
 }
 
-pub(crate) enum Job {
-    Build {
-        request: BuildRequest,
-        control: Arc<BuildControl>,
-        reply: oneshot::Sender<Result<VerifiedLedger, MigrationFailure>>,
-    },
+pub(crate) struct BuildJob {
+    pub request: BuildRequest,
+    pub control: Arc<BuildControl>,
+    pub reply: oneshot::Sender<Result<VerifiedLedger, MigrationFailure>>,
 }
 
 pub(super) struct VerifiedLedger {
@@ -46,13 +43,13 @@ pub(super) struct VerifiedLedger {
 }
 
 pub(crate) struct MigrationWorker {
-    jobs: mpsc::Sender<Job>,
+    jobs: mpsc::Sender<BuildJob>,
     thread: JoinHandle<()>,
 }
 
 impl MigrationWorker {
     pub(crate) fn spawn(steps: WorkerSteps) -> io::Result<Self> {
-        let (jobs, receiver) = mpsc::channel::<Job>();
+        let (jobs, receiver) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("ledger-migration".into())
             .stack_size(SERVER_STACK_BYTES)
@@ -64,7 +61,7 @@ impl MigrationWorker {
         Ok(Self { jobs, thread })
     }
 
-    pub(crate) fn submit(&self, job: Job) -> bool {
+    pub(crate) fn submit(&self, job: BuildJob) -> bool {
         self.jobs.send(job).is_ok()
     }
 
@@ -75,27 +72,19 @@ impl MigrationWorker {
     }
 }
 
-fn run(steps: &WorkerSteps, job: Job) {
-    match job {
-        Job::Build {
-            request,
-            control,
-            reply,
-        } => {
-            let result = contained(|| build(steps, &request, &control));
-            if result
-                .as_ref()
-                .is_err_and(|failure| failure.code != TEMPORARY_NOT_CREATED)
-                && let Err(error) = remove_database(&request.temporary)
-            {
-                super::LOGGER.warn(&format!(
-                    "Could not remove the abandoned migration target for chat {}: {error}",
-                    request.chat_id
-                ));
-            }
-            let _ = reply.send(result);
-        }
+fn run(steps: &WorkerSteps, BuildJob { request, control, reply }: BuildJob) {
+    let result = contained(|| build(steps, &request, &control));
+    if result
+        .as_ref()
+        .is_err_and(|failure| failure.code != TEMPORARY_NOT_CREATED)
+        && let Err(error) = remove_database(&request.temporary)
+    {
+        super::LOGGER.warn(&format!(
+            "Could not remove the abandoned migration target for chat {}: {error}",
+            request.chat_id
+        ));
     }
+    let _ = reply.send(result);
 }
 
 fn contained<T>(work: impl FnOnce() -> Result<T, MigrationFailure>) -> Result<T, MigrationFailure> {

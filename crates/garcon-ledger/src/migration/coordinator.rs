@@ -34,7 +34,7 @@ use super::{
     progress::{MigratedChat, MigrationProgress, large_on_demand},
     recovery::{RecoveryOutcome, recover_under_custody},
     scan::{ItemKind, ScannedChat, scan_ledger_root},
-    worker::{Job, MigrationWorker, VerifiedLedger, WorkerSteps},
+    worker::{BuildJob, MigrationWorker, VerifiedLedger, WorkerSteps},
 };
 
 const CHECKOUT_WAIT: Duration = Duration::from_secs(10);
@@ -233,7 +233,6 @@ pub struct LedgerMigration {
     store: Weak<TranscriptLedgerStore>,
     ports: LedgerMigrationPorts,
     options: LedgerMigrationOptions,
-    steps: WorkerSteps,
     state: RefCell<State>,
     wake: Notify,
     tasks: TaskTracker,
@@ -246,16 +245,10 @@ impl LedgerMigration {
         ports: LedgerMigrationPorts,
         options: LedgerMigrationOptions,
     ) -> Rc<Self> {
-        let steps = WorkerSteps {
-            builder: options.builder.clone(),
-            verifier: options.verifier.clone(),
-            free_space: options.free_space.clone(),
-        };
         let migration = Rc::new(Self {
             store: Rc::downgrade(store),
             ports,
             options,
-            steps,
             state: RefCell::default(),
             wake: Notify::new(),
             tasks: TaskTracker::new(),
@@ -1062,12 +1055,16 @@ impl LedgerMigration {
         {
             let mut state = self.state.borrow_mut();
             if state.worker.is_none() {
-                let worker = MigrationWorker::spawn(self.steps.clone())?;
+                let worker = MigrationWorker::spawn(WorkerSteps {
+                    builder: self.options.builder.clone(),
+                    verifier: self.options.verifier.clone(),
+                    free_space: self.options.free_space.clone(),
+                })?;
                 self.worker_starts.set(self.worker_starts.get() + 1);
                 state.worker = Some(worker);
             }
             let submitted = state.worker.as_ref().is_some_and(|worker| {
-                worker.submit(Job::Build {
+                worker.submit(BuildJob {
                     request,
                     control: control.clone(),
                     reply,

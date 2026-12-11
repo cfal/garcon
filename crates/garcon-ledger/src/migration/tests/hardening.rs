@@ -33,7 +33,7 @@ use crate::{
         prepare::{FinalName, claim_final_name},
         recovery::{RecoveryOutcome, recover_under_custody},
         verifier::IndependentVerifier,
-        worker::{Job, MigrationWorker, WorkerSteps},
+        worker::{BuildJob, MigrationWorker, WorkerSteps},
     },
     store::ProbeFailure,
 };
@@ -1268,7 +1268,7 @@ async fn the_worker_keeps_a_temporary_name_whose_exclusive_creation_failed() {
     })
     .unwrap();
     let (reply, outcome) = tokio::sync::oneshot::channel();
-    assert!(worker.submit(Job::Build {
+    assert!(worker.submit(BuildJob {
         request: request.clone(),
         control: Arc::new(BuildControl::new(100)),
         reply,
