@@ -150,7 +150,7 @@ fn an_extension_before_an_exhausted_probe_only_charges_the_real_dispatch() {
             })
             .await
             .expect("the budget extension commits before the probe");
-        assert_eq!(extended.budget.launches_used, 0);
+        assert_eq!(extended.result.budget.launches_used, 0);
         let next = harness
             .driver
             .limit_exhausted(RUN, admitted.into_iter())
