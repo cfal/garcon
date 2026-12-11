@@ -116,6 +116,43 @@ async fn abandons_an_evaluator_that_ignores_its_deadline_and_recovers() {
 }
 
 #[tokio::test]
+async fn an_abandoned_evaluation_that_panics_releases_the_worker_for_the_next_job() {
+    let (release, held) = mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let worker = EvaluationWorker::new(
+        "workflow-test",
+        "Workflow test",
+        budget(20, 50, 2),
+        move |hold: bool, _| {
+            if hold {
+                let _ = held.lock().unwrap().recv_timeout(LIMIT);
+                panic!("synthetic abandoned evaluation failure");
+            }
+            hold
+        },
+    );
+    let signal = CancellationToken::new();
+    let error = tokio::time::timeout(LIMIT, worker.run(true, &signal))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(error.to_string().contains("did not stop"), "{error}");
+    release.send(()).unwrap();
+    let recovered = tokio::time::timeout(LIMIT, async {
+        loop {
+            match worker.run(false, &signal).await {
+                Ok(value) => break value,
+                Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+            }
+        }
+    })
+    .await
+    .expect("the next job runs once the abandoned evaluation unwinds");
+    assert!(!recovered);
+    worker.close_and_join().await;
+}
+
+#[tokio::test]
 async fn a_queued_caller_waits_at_most_its_queue_bound() {
     let (release, held) = mpsc::channel::<()>();
     let held = Mutex::new(held);

@@ -1,7 +1,7 @@
 use std::{
     error::Error,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicU8, AtomicUsize, Ordering},
     },
     time::Duration,
@@ -34,7 +34,20 @@ struct EvaluationJob<J> {
     job: J,
     interrupt: Interrupt,
     state: Arc<AtomicU8>,
-    started: Mutex<Option<oneshot::Sender<()>>>,
+    started: oneshot::Sender<()>,
+}
+
+struct CompletionOnDrop {
+    state: Arc<AtomicU8>,
+    stuck: Arc<AtomicUsize>,
+}
+
+impl Drop for CompletionOnDrop {
+    fn drop(&mut self) {
+        if self.state.swap(FINISHED, Ordering::SeqCst) == ABANDONED {
+            self.stuck.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
 }
 
 struct InterruptOnDrop(Interrupt);
@@ -65,20 +78,13 @@ impl<J: Send + 'static, O: Send + 'static> EvaluationWorker<J, O> {
             thread_name,
             label,
             move |job: EvaluationJob<J>, _: Vec<()>, _: &CancellationToken| {
+                let _completion = CompletionOnDrop {
+                    state: job.state.clone(),
+                    stuck: released.clone(),
+                };
                 job.state.store(RUNNING, Ordering::SeqCst);
-                if let Some(started) = job
-                    .started
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .take()
-                {
-                    let _ = started.send(());
-                }
-                let output = evaluate(job.job, &job.interrupt);
-                if job.state.swap(FINISHED, Ordering::SeqCst) == ABANDONED {
-                    released.fetch_sub(1, Ordering::SeqCst);
-                }
-                Ok(output)
+                let _ = job.started.send(());
+                Ok(evaluate(job.job, &job.interrupt))
             },
         );
         Self {
@@ -123,7 +129,7 @@ impl<J: Send + 'static, O: Send + 'static> EvaluationWorker<J, O> {
                 job,
                 interrupt: interrupt.0.clone(),
                 state: state.clone(),
-                started: Mutex::new(Some(started)),
+                started,
             },
             Vec::new(),
             Some(signal),
