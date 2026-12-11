@@ -2,7 +2,7 @@ use std::error::Error;
 
 use garcon_contract::error_codes::ErrorCode;
 
-use crate::{domain_error::DomainError, log::Logger, panic_containment::PanicReport};
+use garcon_base::{domain_error::DomainError, log::Logger, panic_containment::PanicReport};
 
 pub type ExecutionOperationResult<T> = Result<T, Box<dyn Error>>;
 

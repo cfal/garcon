@@ -5,7 +5,6 @@ use garcon_base::{
     domain_error::{DomainError, as_domain_error},
     errors::{abort_error, is_abort_error, is_timeout_error},
     executor_disconnect::as_agent_call_error,
-    generation_limits::{GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal},
     log::{Logger, create_logger},
 };
 use garcon_contract::{
@@ -33,6 +32,7 @@ use crate::token_fitting::{
 };
 
 use super::{check_signal, outcome::CarryOverOutcome};
+use crate::generation_limits::{GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal};
 
 pub const CARRYOVER_COMPACTION_TIMEOUT_MS: u64 = 15 * 60_000;
 pub const CARRYOVER_COMPACTION_STARTED_NOTICE: &str =

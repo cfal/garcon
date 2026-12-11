@@ -1,11 +1,11 @@
-pub(crate) use garcon_base::operation_result::contained_panic_error;
-pub use garcon_base::operation_result::{ExecutionOperationResult, contained_result};
 use garcon_base::{
     domain_error::DomainError,
     errors::{DiagnosticError, ErrorInput, ErrorMetadata},
     panic_containment::ScopeGuard,
 };
 use garcon_contract::{chat_stop::ChatStopOutcome, error_codes::ErrorCode};
+pub(crate) use garcon_remote_client::operation_result::contained_panic_error;
+pub use garcon_remote_client::operation_result::{ExecutionOperationResult, contained_result};
 use std::{error::Error, fmt, future::Future, pin::Pin, rc::Rc};
 
 use async_trait::async_trait;

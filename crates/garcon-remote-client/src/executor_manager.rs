@@ -19,7 +19,6 @@ use garcon_base::{
     domain_error::DomainError,
     listener_set::ListenerSet,
     log::Logger,
-    operation_result::{ExecutionOperationResult, contained_result},
     panic_containment::{contain_future, contain_sync, defer, test_fault},
     reference_retention::RetainReferences,
     subscription::Subscription,
@@ -55,6 +54,7 @@ use tokio::sync::oneshot;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use self::local::LocalSlot;
+use crate::operation_result::{ExecutionOperationResult, contained_result};
 use crate::{
     directory::ExecutionIntegrationDirectory,
     executor_manager_ports::{

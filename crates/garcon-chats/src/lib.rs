@@ -29,6 +29,7 @@ mod debounced_save;
 #[cfg(test)]
 mod deep_transcript_tests;
 mod diagnostics;
+pub mod generation_limits;
 pub mod handoff_artifact;
 mod inter_agent_message_composition;
 pub mod inter_agent_message_controller;

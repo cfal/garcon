@@ -11,6 +11,7 @@ use garcon_base::{
     log::{LogLevel, LogMethod, ScopedLogger, Sink},
 };
 use garcon_cases::{CaseError, replay, unknown};
+use garcon_chats::generation_limits::GENERATION_PROVIDER_TIMEOUT_MS;
 use garcon_contract::{
     agent_execution::{AgentAuthSource, AgentAuthStatus},
     agents::AgentCatalogEntry,
@@ -30,7 +31,6 @@ use garcon_execution::{
         AgentAuthMap, AgentReadinessMap, GenerationDiscoveryAgents, GenerationInventory,
         SettingsGenerationDiscovery,
     },
-    generation_limits::GENERATION_PROVIDER_TIMEOUT_MS,
     generation_model_test::test_generation_model,
     generation_services::{GenerationQuery, GenerationServices, GenerationUiSettings},
     refine_prompt::{PromptRefinementError, refine_prompt, refine_prompt_with_logger},
