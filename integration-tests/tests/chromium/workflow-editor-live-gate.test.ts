@@ -1,0 +1,176 @@
+import { expect as bunExpect, test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, type Locator, type Page } from 'playwright/test';
+import type { WorkflowRunDetail, WorkflowRunsResponse } from '../../../contract/workflow-types.js';
+import { withChromiumFixture } from '../../support/chromium-fixture.js';
+
+const CHOICE_SOURCE = `local check = user_decision { id = "choose", prompt = "Continue?", choices = { { id = "yes" }, { id = "no" } } }
+return workflow { name = "Synthetic choice", inputs = {}, run = function() return check:ask({}).choice end }
+`;
+
+async function openWorkspace(page: Page, baseUrl: string): Promise<void> {
+  await page.setViewportSize({ width: 2200, height: 1000 });
+  await page.goto(baseUrl);
+  const setup = page.getByRole('dialog', { name: 'Setup' });
+  if (await setup.isVisible({ timeout: 2_000 }).catch(() => false)) {
+    await setup.getByRole('button', { name: 'Close', exact: true }).last().click();
+  }
+  await expect(page.locator('[data-workflow-new]')).toBeEnabled();
+}
+
+async function newSurfaceId(page: Page, selector: string, attribute: string, open: () => Promise<void>): Promise<string> {
+  const before = new Set(await page.locator(selector).evaluateAll(
+    (elements, name) => elements.map((element) => element.getAttribute(name) ?? ''), attribute));
+  await open();
+  let opened = '';
+  await expect.poll(async () => {
+    const ids = await page.locator(selector).evaluateAll(
+      (elements, name) => elements.map((element) => element.getAttribute(name) ?? ''), attribute);
+    opened = ids.find((id) => !before.has(id)) ?? '';
+    return opened;
+  }).not.toBe('');
+  return opened;
+}
+
+async function replaceSource(page: Page, surface: Locator, source: string): Promise<void> {
+  const content = surface.locator('[data-workflow-source-editor] .cm-content');
+  await expect(content).toBeVisible();
+  await content.click();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.press('Delete');
+  await page.keyboard.insertText(source);
+}
+
+async function answerPendingChoice(surface: Locator, choice: string): Promise<void> {
+  const pending = surface.locator('[data-workflow-pending] [data-workflow-fixture-form]').first();
+  await pending.getByRole('radio', { name: choice, exact: true }).check();
+  await pending.getByRole('button', { name: 'Add response and continue', exact: true }).click();
+}
+
+async function nodeIds(scope: Locator): Promise<string[]> {
+  return scope.locator('[data-workflow-node]').evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute('data-workflow-node') ?? ''));
+}
+
+test('a decision-only draft validates, simulates, previews and starts one distinct live run', async () => {
+  await withChromiumFixture('workflow-editor-live-gate', async ({ page, integration, assertNoBrowserErrors }) => {
+    const runs = () => integration.client.get<WorkflowRunsResponse>('/api/v1/workflows/runs');
+    bunExpect((await runs()).runs).toHaveLength(0);
+    await openWorkspace(page, integration.garcon.baseUrl);
+
+    const draftId = await newSurfaceId(page, '[data-workflow-editor-surface]', 'data-workflow-editor-surface',
+      () => page.locator('[data-workflow-new]').click());
+    const draft = page.locator(`[data-workflow-editor-surface="${draftId}"]`);
+    await replaceSource(page, draft, CHOICE_SOURCE);
+    await expect(draft.locator('[data-workflow-validation-status]')).toHaveText('No problems');
+    await expect(draft.getByPlaceholder('Synthetic choice')).toBeVisible();
+
+    const simulation = draft.locator('[data-workflow-simulation]');
+    for (let remaining = await simulation.getByRole('button', { name: 'Remove', exact: true }).count(); remaining > 0; remaining -= 1) {
+      await simulation.getByRole('button', { name: 'Remove', exact: true }).first().click();
+    }
+    await simulation.locator('[data-workflow-simulate]').click();
+    await expect(simulation.locator('[data-workflow-simulation-status]')).toContainText('Awaiting scenario response');
+    await answerPendingChoice(simulation, 'yes');
+    await expect(simulation.locator('[data-workflow-simulation-status]')).toContainText('Complete');
+    const simulatedNodes = await nodeIds(simulation);
+    bunExpect(simulatedNodes).toHaveLength(1);
+    await simulation.locator('[data-workflow-node]').first().click();
+    await expect(simulation.locator('[data-workflow-inspector]')).toContainText('Simulation');
+    await expect(simulation.getByRole('button', { name: 'Open chat' })).toHaveCount(0);
+    bunExpect((await runs()).runs).toHaveLength(0);
+
+    await draft.locator('[data-workflow-test-draft]').click();
+    const launch = page.getByRole('dialog', { name: 'Test draft as a live run' });
+    await launch.getByLabel('Folder', { exact: true }).fill(integration.executionDirs.project);
+    const agent = launch.getByLabel('Agent', { exact: true });
+    if (await agent.locator('option[value="shell"]').count()) await agent.selectOption('shell');
+    await launch.locator('[data-workflow-preview]').click();
+    const summary = launch.locator('[data-workflow-preview-summary]');
+    await expect(summary).toContainText('choose');
+    await expect(summary.locator('[data-workflow-preview-simulation-match]')).toHaveAttribute(
+      'data-workflow-preview-simulation-match', 'true');
+    const start = launch.locator('[data-workflow-start]');
+    const runSurfaceId = await newSurfaceId(page, '[data-workflow-run-surface]', 'data-workflow-run-surface',
+      () => start.dblclick());
+    await expect(launch).toHaveCount(0);
+    const run = page.locator(`[data-workflow-run-surface="${runSurfaceId}"]`);
+    await expect(run.locator('[data-workflow-run-status]')).toHaveAttribute('data-workflow-run-status', 'awaiting-decision', { timeout: 20_000 });
+    await expect(run).toContainText('Live run');
+    await expect(run).toContainText('Draft test');
+
+    const listed = (await runs()).runs;
+    bunExpect(listed).toHaveLength(1);
+    bunExpect(listed[0]).toMatchObject({ isDraftTest: true, name: 'Synthetic choice' });
+    bunExpect(runSurfaceId).toBe(`workflow-run:${listed[0].runId}`);
+    const liveNodes = await nodeIds(run);
+    bunExpect(liveNodes).toHaveLength(1);
+    bunExpect(liveNodes[0]).not.toBe(simulatedNodes[0]);
+
+    await run.locator('[data-workflow-node]').first().click();
+    const actions = run.locator('[data-workflow-live-actions]');
+    await actions.getByRole('radio', { name: 'yes', exact: true }).check();
+    await actions.getByRole('button', { name: 'Record decision', exact: true }).click();
+    await expect(run.locator('[data-workflow-run-status]')).toHaveAttribute('data-workflow-run-status', 'completed', { timeout: 20_000 });
+    const detail = await integration.client.get<WorkflowRunDetail>(
+      `/api/v1/workflows/runs/detail?runId=${encodeURIComponent(listed[0].runId)}`);
+    bunExpect(detail).toMatchObject({ result: 'yes', run: { status: 'completed', isDraftTest: true } });
+    bunExpect(detail.trace).toHaveLength(1);
+    bunExpect((await runs()).runs).toHaveLength(1);
+    await page.locator(`[role="tab"][id$="-tab-${draftId}"]`).click();
+    await expect(simulation.locator('[data-workflow-simulation-status]')).toContainText('Complete');
+    await expect(simulation.locator('[data-workflow-node]')).toHaveCount(1);
+    bunExpect(await nodeIds(simulation)).toEqual(simulatedNodes);
+    await expect(simulation.getByRole('button', { name: 'Record decision' })).toHaveCount(0);
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+test('a file-backed draft captures unsaved Files edits and requires a recapture when they change', async () => {
+  await withChromiumFixture('workflow-editor-capture-gate', async ({ page, integration, assertNoBrowserErrors }) => {
+    const project = integration.executionDirs.project;
+    await mkdir(join(project, 'flows'), { recursive: true });
+    await writeFile(join(project, 'flows', 'choice.lua'), CHOICE_SOURCE);
+    await openWorkspace(page, integration.garcon.baseUrl);
+
+    const draftId = await newSurfaceId(page, '[data-workflow-editor-surface]', 'data-workflow-editor-surface', async () => {
+      await page.locator('[data-workflow-from-files-open]').click();
+      const dialog = page.locator('[data-workflow-from-files]');
+      await dialog.getByLabel('Folder', { exact: true }).fill(project);
+      await dialog.getByLabel('Entry file', { exact: true }).fill('flows/choice.lua');
+      await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+    });
+    const draft = page.locator(`[data-workflow-editor-surface="${draftId}"]`);
+    const manifest = draft.locator('[data-workflow-manifest]');
+    await expect(manifest.locator('[data-workflow-capture-status]')).toContainText('Captured');
+    await expect(draft.locator('[data-workflow-validation-status]')).toHaveText('No problems');
+    await expect(draft.locator('[data-workflow-simulate]')).toBeEnabled();
+
+    const fileSurfaceId = await newSurfaceId(page, '[data-workspace-surface-id^="file:"]', 'data-workspace-surface-id',
+      () => manifest.locator('[data-workflow-manifest-file="flows/choice.lua"]').getByRole('button', { name: 'Open', exact: true }).click());
+    const fileEditor = page.locator(`[data-workspace-surface-id="${fileSurfaceId}"] .cm-content`);
+    await expect(fileEditor).toContainText('Synthetic choice');
+    await fileEditor.click();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.insertText('-- synthetic unsaved edit\n');
+
+    await page.locator(`[role="tab"][id$="-tab-${draftId}"]`).click();
+    const row = manifest.locator('[data-workflow-manifest-file="flows/choice.lua"]');
+    await expect(row).toContainText('Unsaved edits');
+    await expect(row).toContainText('Changed');
+    await expect(draft.locator('[data-workflow-capture-required]')).toContainText('Files changed since the last capture');
+    await expect(draft.locator('[data-workflow-simulate]')).toBeDisabled();
+    await expect(draft.getByRole('button', { name: 'Check', exact: true })).toBeDisabled();
+    await expect(draft.locator('[data-workflow-test-draft]')).toBeDisabled();
+
+    await draft.locator('[data-workflow-capture-required]').getByRole('button', { name: 'Capture again', exact: true }).click();
+    await expect(draft.locator('[data-workflow-capture-required]')).toHaveCount(0);
+    await expect(row).toContainText('from editor');
+    await expect(row).not.toContainText('Changed');
+    await expect(draft.locator('[data-workflow-validation-status]')).toHaveText('No problems');
+    await expect(draft.locator('[data-workflow-simulate]')).toBeEnabled();
+    bunExpect((await integration.client.get<WorkflowRunsResponse>('/api/v1/workflows/runs')).runs).toHaveLength(0);
+    assertNoBrowserErrors();
+  });
+}, 180_000);
