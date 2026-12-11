@@ -11,7 +11,6 @@ use tokio::sync::Notify;
 
 use crate::{
     contracts::{LedgerRowDraft, TranscriptViewId},
-    directories::LedgerFormat,
     errors::{LedgerError, transcript_failure_metadata},
     ledger_v4,
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, run_transaction},
@@ -20,7 +19,6 @@ use crate::{
 
 pub(super) const BULK_WRITE_ROWS: usize = 500;
 pub(super) const BULK_WRITE_BYTES: usize = 2 * 1024 * 1024;
-pub(super) const BULK_DELETE_ROWS: usize = 2000;
 
 #[derive(Default)]
 pub(crate) struct StagingViews {
@@ -110,7 +108,6 @@ impl StagingViews {
         created_at: &str,
     ) -> LedgerResult<()> {
         store.write(chat_id, |entry| {
-            let format = entry.format;
             run_transaction(&entry.db, || {
                 entry
                     .db
@@ -127,9 +124,7 @@ impl StagingViews {
                         bind_ordinal(content_start_ordinal)
                     ])
                     .map_err(as_error)?;
-                if format == LedgerFormat::V4 {
-                    ledger_v4::require_unoccupied_view(&entry.db, view_id.as_str())?;
-                }
+                ledger_v4::require_unoccupied_view(&entry.db, view_id.as_str())?;
                 Ok(())
             })?;
             TranscriptLedgerStore::record_checkpoint_commit(entry, || 0);

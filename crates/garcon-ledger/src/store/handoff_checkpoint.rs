@@ -11,7 +11,6 @@ use crate::{
     connection_entry::ConnectionEntry,
     connection_setup::{OFF_LOOP_BUSY_TIMEOUT, restore_checked_out_writer},
     contracts::LedgerCheckpoint,
-    directories::LedgerFormat,
     errors::LedgerError,
     failure_fences::{ReadFence, StagedWriteError},
     ledger_v4::queries::CURRENT_VIEW_HEAD_SQL,
@@ -20,6 +19,7 @@ use crate::{
 
 use super::{
     LOGGER, LedgerKey, TranscriptLedgerStore, TranscriptWatermark, require_current,
+    require_writable_ledger,
     residency::CheckoutReason,
 };
 
@@ -49,7 +49,7 @@ impl TranscriptLedgerStore {
                 let (ticket, entry) = store.take_reserved_writer(ticket).await?;
                 let entry = entry.ok_or("Handoff checkpoint did not take a ledger writer")?;
                 if let Err(error) =
-                    require_writable_format(&entry).and_then(|()| require_current(&entry))
+                    require_writable_ledger(&entry).and_then(|()| require_current(&entry))
                 {
                     return store.finish_return(ticket, entry, Err(error));
                 }
@@ -109,20 +109,10 @@ impl TranscriptLedgerStore {
 impl TranscriptLedgerStore {
     fn require_writable_installed(&self, key: &LedgerKey) -> LedgerResult<()> {
         match self.state.borrow().connections.entries.get(key.chat_id()) {
-            Some(entry) => require_writable_format(entry),
+            Some(entry) => require_writable_ledger(entry),
             None => Ok(()),
         }
     }
-}
-
-fn require_writable_format(entry: &ConnectionEntry) -> LedgerResult<()> {
-    if entry.format == LedgerFormat::V4 {
-        return Ok(());
-    }
-    Err(LedgerError::LegacyLedgerReadOnly {
-        chat_id: entry.chat_id.clone(),
-    }
-    .into())
 }
 
 fn checkpoint_fault(cause: OpenFailure) -> StagedWriteError {
@@ -156,23 +146,11 @@ fn checkpoint_and_read_head(entry: &ConnectionEntry) -> rusqlite::Result<Checkpo
     if !matches!(frames, Some((0, log, done)) if log == done) {
         return Ok((frames, None));
     }
-    if entry.format == LedgerFormat::V4 {
-        let head = entry
-            .db
-            .query_row(CURRENT_VIEW_HEAD_SQL, [], |row| {
-                Ok((row.get(0)?, non_negative_integer(row.get(2)?, 2)?))
-            })
-            .optional()?;
-        return Ok((frames, head));
-    }
     let head = entry
         .db
-        .query_row(
-            "SELECT v.view_id, COALESCE((SELECT MAX(r.ordinal) FROM transcript_rows r \
-             WHERE r.view_id = v.view_id), 0) FROM transcript_views v WHERE v.status = 'current'",
-            [],
-            |row| Ok((row.get(0)?, non_negative_integer(row.get(1)?, 1)?)),
-        )
+        .query_row(CURRENT_VIEW_HEAD_SQL, [], |row| {
+            Ok((row.get(0)?, non_negative_integer(row.get(2)?, 2)?))
+        })
         .optional()?;
     Ok((frames, head))
 }

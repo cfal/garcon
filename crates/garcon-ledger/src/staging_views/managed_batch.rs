@@ -1,14 +1,11 @@
 use std::collections::HashSet;
 
-use rusqlite::params;
-
 use crate::{
     blocks::BlockEncoder,
     codec::{EncodedLedgerDraft, materialize_staged_row},
     connection_entry::LedgerDatabase,
     connection_setup::view_record,
     contracts::{LedgerRow, LedgerRowDraft, TranscriptViewId},
-    directories::LedgerFormat,
     errors::LedgerError,
     input_composition::ResendCache,
     ledger_v4::{NewRow, delete_view_storage_batch, require_view_seq, seal_complete_blocks},
@@ -16,8 +13,8 @@ use crate::{
 };
 
 use super::{
-    encode_draft, insert_rows,
-    state::{BULK_DELETE_ROWS, BULK_WRITE_BYTES, BULK_WRITE_ROWS},
+    encode_draft, insert_rows, require_writable_format,
+    state::{BULK_WRITE_BYTES, BULK_WRITE_ROWS},
 };
 
 pub(crate) struct Batch {
@@ -122,35 +119,13 @@ pub(crate) fn delete_staging_batch(
     database: LedgerDatabase<'_>,
     view: &TranscriptViewId,
 ) -> LedgerResult<(bool, Option<usize>)> {
+    require_writable_format(database)?;
     let db = database.db;
     if view_record(db, view, "staging")?.is_none() {
         return Ok((true, None));
     }
-    if database.format == LedgerFormat::V4 {
-        return run_transaction(db, || {
-            if !delete_view_storage_batch(db, require_view_seq(db, view.as_str())?)? {
-                return Ok((false, Some(0)));
-            }
-            db.prepare_cached(
-                "DELETE FROM transcript_views WHERE status = 'staging' AND view_id = ?",
-            )?
-            .execute([view.as_str()])?;
-            Ok((true, Some(0)))
-        });
-    }
     run_transaction(db, || {
-        let deleted = db
-            .prepare_cached(
-                "DELETE FROM transcript_rows WHERE view_id = ? AND ordinal IN (
-                SELECT ordinal FROM transcript_rows WHERE view_id = ? ORDER BY ordinal LIMIT ?
-            )",
-            )?
-            .execute(params![
-                view.as_str(),
-                view.as_str(),
-                BULK_DELETE_ROWS as i64
-            ])?;
-        if deleted >= BULK_DELETE_ROWS {
+        if !delete_view_storage_batch(db, require_view_seq(db, view.as_str())?)? {
             return Ok((false, Some(0)));
         }
         db.prepare_cached("DELETE FROM transcript_views WHERE status = 'staging' AND view_id = ?")?
