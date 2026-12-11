@@ -14,7 +14,16 @@ import type {
 	EditorPresentationSettings,
 } from '$lib/files/editor/code-editor-controller.svelte.js';
 import { WorkflowSourceView } from '../source/workflow-source-view.svelte.js';
-import { WorkflowIntentReceipt } from '../launch/workflow-intent-receipt.svelte.js';
+import {
+	WorkflowIntentReceipt,
+	type WorkflowIntentReceiptStorage,
+	type WorkflowIntentRefusal,
+} from '../launch/workflow-intent-receipt.svelte.js';
+import {
+	parseStartIntent,
+	type WorkflowIntentRecovery,
+	type WorkflowStartReceipt,
+} from '../launch/workflow-launch.svelte.js';
 import { createRandomId } from '$lib/utils/random-id.js';
 import {
 	WorkflowManifestState,
@@ -51,9 +60,45 @@ export interface WorkflowManifestFileRequest {
 
 const EMPTY_BUNDLE: WorkflowBundle = { entry: '', files: {} };
 
+export interface WorkflowPublishIntent {
+	readonly definitionId: string;
+	readonly expectedRevision: number | null;
+	readonly name: string;
+	readonly bundleDigest: string;
+}
+
 export type WorkflowPublishResult =
 	| { readonly ok: true; readonly definition: WorkflowDefinition }
-	| { readonly ok: false; readonly message: string; readonly outcomeUnknown: boolean };
+	| {
+			readonly ok: false;
+			readonly message: string;
+			readonly refusal: WorkflowIntentRefusal | null;
+	  };
+
+function parsePublishIntent(value: unknown): WorkflowPublishIntent | null {
+	if (typeof value !== 'object' || value === null) return null;
+	const source = value as Record<string, unknown>;
+	const expectedRevision = source.expectedRevision;
+	if (
+		typeof source.definitionId !== 'string' ||
+		typeof source.name !== 'string' ||
+		typeof source.bundleDigest !== 'string' ||
+		(expectedRevision !== null &&
+			(typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision)))
+	) {
+		return null;
+	}
+	return {
+		definitionId: source.definitionId,
+		expectedRevision,
+		name: source.name,
+		bundleDigest: source.bundleDigest,
+	};
+}
+
+function draftReceiptScope(ownerKey: string | null, draftId: string, intent: 'start' | 'publish'): string {
+	return JSON.stringify([ownerKey, 'draft', draftId, intent]);
+}
 
 export interface WorkflowDraftSessionDeps {
 	publishDefinition?(request: WorkflowPublishRequest): Promise<WorkflowDefinition>;
@@ -62,6 +107,7 @@ export interface WorkflowDraftSessionDeps {
 	validate(request: WorkflowValidateRequest, signal: AbortSignal): Promise<WorkflowValidateResponse>;
 	simulate(request: WorkflowSimulateRequest, signal: AbortSignal): Promise<WorkflowSimulateResponse>;
 	storage: WorkflowDraftStorage;
+	receiptStorage: WorkflowIntentReceiptStorage;
 	editorSettings(): EditorPresentationSettings;
 	loadEditorRuntime(): Promise<WorkflowEditorRuntimeModule>;
 	validationDelayMs?: number;
@@ -79,8 +125,8 @@ export class WorkflowDraftSession {
 	published = $state.raw<WorkflowPublishedLink | null>(null);
 	persistFailed = $state(false);
 	publishing = $state(false);
-	readonly startReceipt: WorkflowIntentReceipt;
-	readonly publishReceipt: WorkflowIntentReceipt;
+	readonly startReceipt: WorkflowStartReceipt;
+	readonly publishReceipt: WorkflowIntentReceipt<WorkflowPublishIntent>;
 	readonly source: WorkflowSourceBuffer;
 	readonly view: WorkflowSourceView;
 	readonly manifest: WorkflowManifestState | null;
@@ -107,11 +153,15 @@ export class WorkflowDraftSession {
 		this.source = new WorkflowSourceBuffer(record.entry, record.content);
 		this.source.baseline = record.baseline;
 		this.source.dirty = record.baseline !== record.content;
-		this.startReceipt = new WorkflowIntentReceipt(record.receipts?.start ?? null, () =>
-			this.persistNow(),
+		this.startReceipt = new WorkflowIntentReceipt(
+			deps.receiptStorage,
+			draftReceiptScope(this.ownerKey, this.id, 'start'),
+			parseStartIntent,
 		);
-		this.publishReceipt = new WorkflowIntentReceipt(record.receipts?.publish ?? null, () =>
-			this.persistNow(),
+		this.publishReceipt = new WorkflowIntentReceipt(
+			deps.receiptStorage,
+			draftReceiptScope(this.ownerKey, this.id, 'publish'),
+			parsePublishIntent,
 		);
 		this.manifest =
 			record.manifest && deps.manifest
@@ -243,25 +293,44 @@ export class WorkflowDraftSession {
 		this.schedulePersist();
 	}
 
+	#publishKey(name: string, asNew: boolean): string | null {
+		const digest = this.validation.result?.response.bundleDigest;
+		if (!digest || !this.canLaunch || !name) return null;
+		return stableJsonStringify([name, asNew ? null : this.published, digest]);
+	}
+
+	publishRecovery(name: string, asNew: boolean): WorkflowIntentRecovery {
+		if (!this.publishReceipt.pending) return 'none';
+		return this.publishReceipt.matches(this.#publishKey(name, asNew)) ? 'retry' : 'blocked';
+	}
+
 	async publish(name: string, asNew: boolean): Promise<WorkflowPublishResult> {
 		const publishDefinition = this.deps.publishDefinition;
 		const digest = this.validation.result?.response.bundleDigest;
-		if (this.publishing || !publishDefinition || !digest || !this.canLaunch || !name) {
-			return { ok: false, message: '', outcomeUnknown: false };
+		const key = this.#publishKey(name, asNew);
+		if (this.publishing || !publishDefinition || !digest || key === null) {
+			return { ok: false, message: '', refusal: null };
 		}
 		const existing = asNew ? null : this.published;
 		const bundle = this.bundle;
-		const receipt = this.publishReceipt.claim(
-			stableJsonStringify([name, existing, digest]),
-			() => existing?.definitionId ?? createRandomId(),
-		);
+		const shown = this.publishReceipt.pending?.requestId ?? null;
+		const claim = this.publishReceipt.claim(key, shown, () => ({
+			definitionId: existing?.definitionId ?? createRandomId(),
+			expectedRevision: existing?.revision ?? null,
+			name,
+			bundleDigest: digest,
+		}));
+		if (!claim.ok) return { ok: false, message: '', refusal: claim.refusal };
+		const { receipt } = claim;
 		this.publishing = true;
 		try {
 			const definition = await publishDefinition({
 				requestId: receipt.requestId,
-				definitionId: receipt.definitionId ?? existing?.definitionId ?? createRandomId(),
-				...(existing ? { expectedRevision: existing.revision } : {}),
-				name,
+				definitionId: receipt.intent.definitionId,
+				...(receipt.intent.expectedRevision === null
+					? {}
+					: { expectedRevision: receipt.intent.expectedRevision }),
+				name: receipt.intent.name,
 				bundle,
 			});
 			this.publishReceipt.settle(receipt);
@@ -273,7 +342,7 @@ export class WorkflowDraftSession {
 			return {
 				ok: false,
 				message: error instanceof Error ? error.message : String(error),
-				outcomeUnknown: this.publishReceipt.uncertainFor(receipt.key),
+				refusal: null,
 			};
 		} finally {
 			this.publishing = false;
@@ -346,7 +415,6 @@ export class WorkflowDraftSession {
 			sourceRatio: this.sourceRatio,
 			published: this.published,
 			manifest: this.manifest?.snapshot() ?? null,
-			receipts: { start: this.startReceipt.current, publish: this.publishReceipt.current },
 		};
 	}
 
@@ -364,6 +432,8 @@ export class WorkflowDraftSession {
 	discard(): void {
 		this.dispose();
 		this.deps.storage.remove(this.id);
+		this.deps.receiptStorage.remove(draftReceiptScope(this.ownerKey, this.id, 'start'));
+		this.deps.receiptStorage.remove(draftReceiptScope(this.ownerKey, this.id, 'publish'));
 	}
 
 	#syncMarkers(): void {

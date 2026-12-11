@@ -10,16 +10,54 @@ import type {
 	WorkflowTarget,
 } from '$shared/workflow-types';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
-import type { WorkflowIntentReceipt } from './workflow-intent-receipt.svelte.js';
+import type { WorkflowIntentReceipt, WorkflowIntentRefusal } from './workflow-intent-receipt.svelte.js';
 
 export const WORKFLOW_DEFAULT_LAUNCH_BUDGET = 20;
+
+export interface WorkflowStartIntent {
+	readonly target: WorkflowTarget;
+	readonly maxLaunches: number;
+	readonly previewDigest: string;
+	readonly confirmBypass: boolean;
+}
+
+export type WorkflowStartReceipt = WorkflowIntentReceipt<WorkflowStartIntent>;
+
+export type WorkflowIntentRecovery = 'none' | 'retry' | 'blocked';
+
+export function parseStartIntent(value: unknown): WorkflowStartIntent | null {
+	if (typeof value !== 'object' || value === null) return null;
+	const source = value as Record<string, unknown>;
+	const target = source.target as Record<string, unknown> | null | undefined;
+	if (
+		typeof target?.executorId !== 'string' ||
+		typeof target.projectPath !== 'string' ||
+		typeof target.agentId !== 'string' ||
+		typeof source.maxLaunches !== 'number' ||
+		!Number.isSafeInteger(source.maxLaunches) ||
+		typeof source.previewDigest !== 'string' ||
+		typeof source.confirmBypass !== 'boolean'
+	) {
+		return null;
+	}
+	return {
+		target: { executorId: target.executorId, projectPath: target.projectPath, agentId: target.agentId },
+		maxLaunches: source.maxLaunches,
+		previewDigest: source.previewDigest,
+		confirmBypass: source.confirmBypass,
+	};
+}
+
+function startIntentKey(previewDigest: string, confirmBypass: boolean): string {
+	return stableJsonStringify([previewDigest, confirmBypass]);
+}
 
 export interface WorkflowLaunchDeps {
 	preview(request: WorkflowPreviewRequest, signal: AbortSignal): Promise<WorkflowPreviewResponse>;
 	start(request: WorkflowStartRequest): Promise<WorkflowRunResponse>;
 	source(): WorkflowLaunchSource;
 	inputs(): JsonObject | null;
-	receipt: WorkflowIntentReceipt;
+	receipt: WorkflowStartReceipt;
 }
 
 export interface WorkflowLaunchPreview {
@@ -37,15 +75,19 @@ export class WorkflowLaunchState {
 	starting = $state(false);
 	confirmBypass = $state(false);
 	error = $state<string | null>(null);
+	refusal = $state<WorkflowIntentRefusal | null>(null);
 	#controller: AbortController | null = null;
 
 	constructor(
 		target: Partial<WorkflowTarget>,
 		private readonly deps: WorkflowLaunchDeps,
 	) {
-		this.executorId = target.executorId ?? '';
-		this.projectPath = target.projectPath ?? '';
-		this.agentId = target.agentId ?? '';
+		deps.receipt.refresh();
+		const original = deps.receipt.pending?.intent;
+		this.executorId = original?.target.executorId ?? target.executorId ?? '';
+		this.projectPath = original?.target.projectPath ?? target.projectPath ?? '';
+		this.agentId = original?.target.agentId ?? target.agentId ?? '';
+		if (original) this.maxLaunches = original.maxLaunches;
 	}
 
 	get target(): WorkflowTarget {
@@ -53,7 +95,21 @@ export class WorkflowLaunchState {
 	}
 
 	get outcomeUnknown(): boolean {
-		return this.deps.receipt.uncertain;
+		return this.deps.receipt.pending !== null;
+	}
+
+	get recovery(): WorkflowIntentRecovery {
+		if (!this.outcomeUnknown) return 'none';
+		return this.deps.receipt.matches(this.#startKey()) ? 'retry' : 'blocked';
+	}
+
+	#startKey(): string | null {
+		const preview = this.preview;
+		if (!preview || !this.previewCurrent) return null;
+		return startIntentKey(
+			preview.response.previewDigest,
+			preview.response.requiresBypassConfirmation && this.confirmBypass,
+		);
 	}
 
 	get targetComplete(): boolean {
@@ -91,6 +147,7 @@ export class WorkflowLaunchState {
 			preview !== null &&
 			this.previewCurrent &&
 			!this.starting &&
+			this.recovery !== 'blocked' &&
 			preview.response.diagnostics.every((diagnostic) => diagnostic.severity !== 'error') &&
 			preview.response.forkPairs.every((pair) => pair.status !== 'refused') &&
 			(!preview.response.requiresBypassConfirmation || this.confirmBypass)
@@ -105,6 +162,7 @@ export class WorkflowLaunchState {
 		this.#controller = controller;
 		this.previewing = true;
 		this.error = null;
+		this.refusal = null;
 		this.confirmBypass = false;
 		try {
 			const response = await this.deps.preview(request, controller.signal);
@@ -124,18 +182,27 @@ export class WorkflowLaunchState {
 	async start(): Promise<WorkflowRun | null> {
 		const preview = this.preview;
 		if (!preview || !this.canStart) return null;
+		const previewDigest = preview.response.previewDigest;
 		const confirmBypass = preview.response.requiresBypassConfirmation && this.confirmBypass;
-		const receipt = this.deps.receipt.claim(
-			stableJsonStringify([preview.response.previewDigest, confirmBypass]),
-		);
-		this.starting = true;
+		const shown = this.deps.receipt.pending?.requestId ?? null;
+		const claim = this.deps.receipt.claim(startIntentKey(previewDigest, confirmBypass), shown, () => ({
+			target: preview.request.target,
+			maxLaunches: preview.request.budget.maxLaunches,
+			previewDigest,
+			confirmBypass,
+		}));
 		this.error = null;
+		this.refusal = claim.ok ? null : claim.refusal;
+		if (!claim.ok) return null;
+		const { receipt } = claim;
+		this.starting = true;
 		try {
 			const response = await this.deps.start({
 				...preview.request,
+				target: receipt.intent.target,
 				requestId: receipt.requestId,
-				previewDigest: preview.response.previewDigest,
-				confirmBypass,
+				previewDigest: receipt.intent.previewDigest,
+				confirmBypass: receipt.intent.confirmBypass,
 			});
 			this.deps.receipt.settle(receipt);
 			return response.run;
@@ -146,6 +213,13 @@ export class WorkflowLaunchState {
 		} finally {
 			this.starting = false;
 		}
+	}
+
+	discardUnknownStart(): void {
+		if (this.starting) return;
+		this.deps.receipt.discard();
+		this.error = null;
+		this.refusal = null;
 	}
 
 	cancel(): void {

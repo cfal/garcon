@@ -8,6 +8,8 @@ import type {
 } from '$shared/workflow-types';
 import { ApiError } from '$lib/api/client.js';
 import { WorkflowIntentReceipt } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
+import { parseStartIntent } from '$lib/workflows/launch/workflow-launch.svelte.js';
+import { MemoryIntentReceiptStorage } from '$lib/workflows/__tests__/workflow-receipt-storage.js';
 import WorkflowPublishedLaunchTestHost from './WorkflowPublishedLaunchTestHost.svelte';
 
 const server = vi.hoisted(() => ({
@@ -54,25 +56,50 @@ vi.mock('$lib/api/workflows.js', () => ({
 	},
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	server.previews.length = 0;
+	server.starts.length = 0;
+	server.runs.clear();
+	server.failures.length = 0;
+});
 
-async function previewAndStart(): Promise<void> {
-	await fireEvent.input(screen.getByRole('textbox', { name: /topic/ }), { target: { value: 'Synthetic topic' } });
+function receiptFor(storage = new MemoryIntentReceiptStorage()) {
+	return new WorkflowIntentReceipt(storage, '["owner","published","definition-synthetic",1]', parseStartIntent);
+}
+
+function element(selector: string): HTMLElement {
+	const found = document.querySelector<HTMLElement>(selector);
+	if (!found) throw new Error(`missing ${selector}`);
+	return found;
+}
+
+async function preview(topic = 'Synthetic topic'): Promise<void> {
+	await fireEvent.input(screen.getByRole('textbox', { name: /topic/ }), { target: { value: topic } });
 	await fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
-	const start = screen.getByRole('button', { name: 'Start live run' });
+	await waitFor(() => expect(document.querySelector('[data-workflow-preview-summary]')).not.toBeNull());
+}
+
+async function previewAndStart(label = 'Start live run', topic?: string): Promise<void> {
+	await preview(topic);
+	const start = screen.getByRole('button', { name: label });
 	await waitFor(() => expect(start).toHaveProperty('disabled', false));
 	await fireEvent.click(start);
+}
+
+function folder(): HTMLInputElement {
+	return screen.getByRole('textbox', { name: 'Folder' }) as HTMLInputElement;
 }
 
 describe('published revision launch', () => {
 	it('previews and starts the exact revision and reuses its receipt after an ambiguous reply and reopen', async () => {
 		server.failures.push(new ApiError(503, 'Store unavailable', 'WORKFLOW_STORE_UNAVAILABLE'));
-		const receipt = new WorkflowIntentReceipt(null);
+		const receipt = receiptFor();
 		const onstarted = vi.fn();
 		const props = { receipt, revision: 1, inputSchema: { topic: 'text' as const }, onstarted };
 		const first = render(WorkflowPublishedLaunchTestHost, props);
 		await previewAndStart();
-		await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('may have started'));
+		await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('may already have created a run'));
 		expect(server.previews[0]).toMatchObject({
 			source: { published: { definitionId: 'definition-synthetic', revision: 1 } },
 			inputs: { topic: 'Synthetic topic' },
@@ -82,8 +109,8 @@ describe('published revision launch', () => {
 		first.unmount();
 
 		render(WorkflowPublishedLaunchTestHost, props);
-		expect(screen.getByRole('alert').textContent).toContain('may have started');
-		await previewAndStart();
+		expect(element('[data-workflow-start-uncertain]').dataset.workflowStartRecovery).toBe('blocked');
+		await previewAndStart('Retry start');
 		await waitFor(() => expect(onstarted).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-1' })));
 		expect(server.starts).toHaveLength(2);
 		expect(server.starts[1].requestId).toBe(server.starts[0].requestId);
@@ -92,5 +119,109 @@ describe('published revision launch', () => {
 			previewDigest: 'sha256:preview-1',
 		});
 		expect(server.runs.size).toBe(1);
+	});
+
+	it('replays the original folder spelling after an ambiguous start and a reload', async () => {
+		server.failures.push(new TypeError('Failed to fetch'));
+		const storage = new MemoryIntentReceiptStorage();
+		const onstarted = vi.fn();
+		const first = render(WorkflowPublishedLaunchTestHost, {
+			receipt: receiptFor(storage),
+			revision: 1,
+			inputSchema: { topic: 'text' as const },
+			onstarted,
+		});
+		await fireEvent.input(folder(), { target: { value: '/synthetic/project/' } });
+		await previewAndStart();
+		await waitFor(() => expect(document.querySelector('[data-workflow-start-uncertain]')).not.toBeNull());
+		first.unmount();
+
+		render(WorkflowPublishedLaunchTestHost, {
+			receipt: receiptFor(storage),
+			revision: 1,
+			inputSchema: { topic: 'text' as const },
+			onstarted,
+		});
+		expect(folder().value).toBe('/synthetic/project/');
+		await fireEvent.input(folder(), { target: { value: '/synthetic/project' } });
+		await preview();
+		expect(element('[data-workflow-start-uncertain]').dataset.workflowStartRecovery).toBe('retry');
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry start' }));
+		await waitFor(() => expect(onstarted).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-1' })));
+		expect(server.starts[1]).toEqual(server.starts[0]);
+		expect(server.starts[1].target.projectPath).toBe('/synthetic/project/');
+		expect(storage.entries.size).toBe(0);
+	});
+
+	it('blocks other inputs until the unknown start is explicitly discarded', async () => {
+		server.failures.push(new ApiError(409, 'Request was reused', 'IDEMPOTENCY_CONFLICT'));
+		const onstarted = vi.fn();
+		render(WorkflowPublishedLaunchTestHost, {
+			receipt: receiptFor(),
+			revision: 1,
+			inputSchema: { topic: 'text' as const },
+			onstarted,
+		});
+		await previewAndStart();
+		await waitFor(() => expect(document.querySelector('[data-workflow-start-uncertain]')).not.toBeNull());
+		await fireEvent.input(screen.getByRole('textbox', { name: /topic/ }), { target: { value: 'Other topic' } });
+		await waitFor(() =>
+			expect(element('[data-workflow-start-uncertain]').dataset.workflowStartRecovery).toBe('blocked'),
+		);
+		expect(element('[data-workflow-start]')).toHaveProperty('disabled', true);
+		await fireEvent.click(element('[data-workflow-start-discard]'));
+		expect(document.querySelector('[data-workflow-start-uncertain]')).toBeNull();
+		await previewAndStart('Start live run', 'Other topic');
+		await waitFor(() => expect(onstarted).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-2' })));
+		expect(server.starts[1].requestId).not.toBe(server.starts[0].requestId);
+	});
+
+	it('does not send a start that this browser could not record', async () => {
+		const storage = new MemoryIntentReceiptStorage();
+		storage.refuseWrites = true;
+		render(WorkflowPublishedLaunchTestHost, {
+			receipt: receiptFor(storage),
+			revision: 1,
+			inputSchema: { topic: 'text' as const },
+			onstarted: vi.fn(),
+		});
+		await previewAndStart();
+		await waitFor(() => expect(document.querySelector('[data-workflow-start-refused]')).not.toBeNull());
+		expect(server.starts).toHaveLength(0);
+	});
+
+	it('refuses a stale retry after another view resolved the original and needs a fresh click to start', async () => {
+		server.failures.push(new TypeError('Failed to fetch'));
+		const storage = new MemoryIntentReceiptStorage();
+		const onstarted = vi.fn();
+		const props = () => ({
+			receipt: receiptFor(storage),
+			revision: 1,
+			inputSchema: { topic: 'text' as const },
+			onstarted,
+		});
+		const first = render(WorkflowPublishedLaunchTestHost, props());
+		await previewAndStart();
+		await waitFor(() => expect(document.querySelector('[data-workflow-start-uncertain]')).not.toBeNull());
+		first.unmount();
+
+		render(WorkflowPublishedLaunchTestHost, props());
+		await preview();
+		expect(element('[data-workflow-start-uncertain]').dataset.workflowStartRecovery).toBe('retry');
+		const otherView = receiptFor(storage);
+		const original = otherView.pending!;
+		const resolved = otherView.claim(original.key, original.requestId, () => original.intent);
+		if (!resolved.ok) throw new Error('other view could not retry');
+		otherView.settle(resolved.receipt);
+		expect(storage.entries.size).toBe(0);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry start' }));
+		await waitFor(() => expect(document.querySelector('[data-workflow-start-changed]')).not.toBeNull());
+		expect(server.starts).toHaveLength(1);
+		expect(onstarted).not.toHaveBeenCalled();
+		expect(document.querySelector('[data-workflow-start-uncertain]')).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Start live run' }));
+		await waitFor(() => expect(onstarted).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-2' })));
+		expect(server.starts[1].requestId).not.toBe(server.starts[0].requestId);
 	});
 });

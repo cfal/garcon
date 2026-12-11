@@ -17,6 +17,7 @@ import {
 } from '../drafts/workflow-draft-storage.js';
 import { WORKFLOW_REVIEW_STARTER, workflowPreset } from '../simulation/workflow-presets.js';
 import { simulateResponse, validateResponse } from './workflow-fixtures.js';
+import { MemoryIntentReceiptStorage } from './workflow-receipt-storage.js';
 
 function memoryStorage(): WorkflowDraftStorage & { records: Map<string, string> } {
 	const records = new Map<string, string>();
@@ -59,6 +60,7 @@ function harness() {
 	const validations: { request: WorkflowValidateRequest; signal: AbortSignal; reply: Deferred<WorkflowValidateResponse> }[] = [];
 	const simulations: { request: WorkflowSimulateRequest; signal: AbortSignal; reply: Deferred<WorkflowSimulateResponse> }[] = [];
 	const storage = memoryStorage();
+	const receiptStorage = new MemoryIntentReceiptStorage();
 	const deps: WorkflowDraftSessionDeps = {
 		validate: (request, signal) => {
 			const reply = Promise.withResolvers<WorkflowValidateResponse>();
@@ -72,6 +74,7 @@ function harness() {
 			return reply.promise;
 		},
 		storage,
+		receiptStorage,
 		editorSettings: () => ({
 			editorThemeId: 'standard-light',
 			wordWrap: false,
@@ -82,7 +85,7 @@ function harness() {
 		validationDelayMs: 0,
 		persistDelayMs: 0,
 	};
-	return { deps, storage, validations, simulations };
+	return { deps, storage, receiptStorage, validations, simulations };
 }
 
 const sessions: WorkflowDraftSession[] = [];
@@ -452,17 +455,17 @@ describe('publish receipts', () => {
 		const server = committingPublisher([new ApiError(503, 'Store unavailable', 'WORKFLOW_STORE_UNAVAILABLE')]);
 		const { session, deps } = await validated(server.publish);
 		const failed = await session.publish('Synthetic review', true);
-		expect(failed).toMatchObject({ ok: false, outcomeUnknown: true });
-		expect(deps.storage.read(session.id)?.receipts?.publish?.uncertain).toBe(true);
+		expect(failed).toMatchObject({ ok: false, refusal: null });
+		expect(session.publishRecovery('Synthetic review', true)).toBe('retry');
+		const restored = new WorkflowDraftSession(session.record(), deps);
+		sessions.push(restored);
+		expect(restored.publishReceipt.pending?.intent).toMatchObject({ name: 'Synthetic review', expectedRevision: null });
 		const published = await session.publish('Synthetic review', true);
 		expect(published.ok).toBe(true);
 		expect(server.committed.size).toBe(1);
-		expect(server.requests[1]).toMatchObject({
-			requestId: server.requests[0].requestId,
-			definitionId: server.requests[0].definitionId,
-		});
+		expect(server.requests[1]).toEqual(server.requests[0]);
 		expect(session.published).toEqual({ definitionId: server.requests[0].definitionId, revision: 1 });
-		expect(session.publishReceipt.current).toBeNull();
+		expect(session.publishReceipt.pending).toBeNull();
 	});
 
 	it('retries a conditional revision publish with the same request after transport loss', async () => {
@@ -476,23 +479,52 @@ describe('publish receipts', () => {
 		expect(session.published).toEqual({ definitionId: 'definition-synthetic', revision: 5 });
 	});
 
-	it('starts a new publish request after a definite conflict or a changed name', async () => {
+	it('starts a new publish request after a definite conflict', async () => {
 		const server = committingPublisher([new ApiError(409, 'Revision conflict', 'WORKFLOW_REVISION_CONFLICT')]);
 		const { session } = await validated(server.publish);
 		const conflicted = await session.publish('Synthetic review', true);
-		expect(conflicted).toMatchObject({ ok: false, outcomeUnknown: false });
+		expect(conflicted).toMatchObject({ ok: false, refusal: null });
+		expect(session.publishRecovery('Renamed review', true)).toBe('none');
 		await session.publish('Renamed review', true);
 		expect(server.requests[1].requestId).not.toBe(server.requests[0].requestId);
 	});
 
-	it('restores an uncertain start receipt from browser storage', async () => {
-		const { deps } = harness();
+	it('blocks a different publish while an earlier one is unresolved until it is discarded', async () => {
+		const server = committingPublisher([new ApiError(409, 'Request was reused', 'IDEMPOTENCY_CONFLICT')]);
+		const { session } = await validated(server.publish);
+		await session.publish('Synthetic review', true);
+		expect(session.publishRecovery('Renamed review', true)).toBe('blocked');
+		expect(await session.publish('Renamed review', true)).toMatchObject({ ok: false, refusal: 'unresolved' });
+		expect(server.publish).toHaveBeenCalledTimes(1);
+		session.publishReceipt.discard();
+		expect((await session.publish('Renamed review', true)).ok).toBe(true);
+		expect(server.requests[1].requestId).not.toBe(server.requests[0].requestId);
+	});
+
+	it('sends nothing when the publish receipt cannot be recorded', async () => {
+		const server = committingPublisher([]);
+		const { session, deps } = await validated(server.publish);
+		(deps.receiptStorage as MemoryIntentReceiptStorage).refuseWrites = true;
+		expect(await session.publish('Synthetic review', true)).toMatchObject({ ok: false, refusal: 'unrecorded' });
+		expect(server.publish).not.toHaveBeenCalled();
+	});
+
+	it('restores an unresolved start receipt and removes both receipts when the draft is discarded', () => {
+		const { deps, receiptStorage } = harness();
 		const session = create(deps);
-		const receipt = session.startReceipt.claim('["sha256:preview",false]');
-		session.startReceipt.settle(receipt, new ApiError(503, 'Store unavailable', 'WORKFLOW_STORE_UNAVAILABLE'));
-		const restored = new WorkflowDraftSession(deps.storage.read(session.id)!, deps);
+		const claim = session.startReceipt.claim('["sha256:preview",false]', null, () => ({
+			target: { executorId: 'local', projectPath: '/synthetic/', agentId: 'shell' },
+			maxLaunches: 3,
+			previewDigest: 'sha256:preview',
+			confirmBypass: false,
+		}));
+		if (!claim.ok) throw new Error('claim refused');
+		session.startReceipt.settle(claim.receipt, new ApiError(503, 'Store unavailable', 'WORKFLOW_STORE_UNAVAILABLE'));
+		expect(session.record()).not.toHaveProperty('receipts');
+		const restored = new WorkflowDraftSession(session.record(), deps);
 		sessions.push(restored);
-		expect(restored.startReceipt.uncertain).toBe(true);
-		expect(restored.startReceipt.claim('["sha256:preview",false]').requestId).toBe(receipt.requestId);
+		expect(restored.startReceipt.pending).toEqual(claim.receipt);
+		restored.discard();
+		expect(receiptStorage.entries.size).toBe(0);
 	});
 });

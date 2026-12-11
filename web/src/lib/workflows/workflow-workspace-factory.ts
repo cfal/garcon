@@ -28,12 +28,10 @@ import {
 	setLocalStorageItem,
 	workflowRunReceiptStorageKey,
 	workflowRunViewStorageKey,
-	workflowStartReceiptStorageKey,
+	workflowIntentReceiptStorageKey,
 } from '$lib/utils/local-persistence.js';
-import {
-	parseIntentReceipt,
-	type WorkflowIntentReceiptStorage,
-} from './launch/workflow-intent-receipt.svelte.js';
+import { canPersistBrowserData } from '$lib/utils/browser-data-lifetime.js';
+import type { WorkflowIntentReceiptStorage } from './launch/workflow-intent-receipt.svelte.js';
 import { browserWorkflowDraftStorage } from './drafts/workflow-draft-storage.js';
 import {
 	parseRunViewSnapshot,
@@ -71,24 +69,13 @@ const browserRunViewStorage: WorkflowRunViewStorage = {
 	},
 };
 
-const browserStartReceiptStorage: WorkflowIntentReceiptStorage = {
-	read(scope) {
-		const raw = getLocalStorageItem(workflowStartReceiptStorageKey(scope));
-		if (!raw) return null;
-		try {
-			return parseIntentReceipt(JSON.parse(raw));
-		} catch {
-			return null;
-		}
+const browserIntentReceiptStorage: WorkflowIntentReceiptStorage = {
+	read: (scope) => getLocalStorageItem(workflowIntentReceiptStorageKey(scope)),
+	write(scope, value) {
+		if (canPersistBrowserData()) setLocalStorageItem(workflowIntentReceiptStorageKey(scope), value);
 	},
-	write(scope, snapshot) {
-		const key = workflowStartReceiptStorageKey(scope);
-		if (snapshot) setLocalStorageItem(key, JSON.stringify(snapshot));
-		else removeLocalStorageItem(key);
-	},
-	removeAll() {
-		removeLocalStorageItemsWithPrefix(LOCAL_STORAGE_PREFIXES.workflowStartReceipt);
-	},
+	remove: (scope) => removeLocalStorageItem(workflowIntentReceiptStorageKey(scope)),
+	removeAll: () => removeLocalStorageItemsWithPrefix(LOCAL_STORAGE_PREFIXES.workflowIntentReceipt),
 };
 
 export function createWorkflowWorkspace(
@@ -123,7 +110,7 @@ export function createWorkflowWorkspace(
 		loadEditorRuntime: () => import('./source/workflow-editor-runtime.js'),
 		draftStorage: browserWorkflowDraftStorage,
 		runViewStorage: browserRunViewStorage,
-		startReceiptStorage: browserStartReceiptStorage,
+		receiptStorage: browserIntentReceiptStorage,
 		runReceiptStorage: browserRunReceiptStorage,
 		listRuns: async (signal) => (await listWorkflowRuns(undefined, signal)).runs,
 		runApi: {
