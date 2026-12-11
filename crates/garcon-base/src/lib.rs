@@ -8,7 +8,6 @@ pub mod event_loop;
 pub mod event_loop_stalls;
 pub mod executor_connection_url;
 pub mod executor_disconnect;
-pub mod executor_path;
 pub mod file_stat;
 pub mod generation_limits;
 pub mod http_body;
@@ -23,7 +22,6 @@ pub mod owned_worker;
 pub mod panic_containment;
 pub mod path_boundary;
 pub mod persistence;
-pub mod portable_path;
 pub mod private_file;
 #[cfg(all(unix, feature = "test-support"))]
 pub mod process_test_gate;

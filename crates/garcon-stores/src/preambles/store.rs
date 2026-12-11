@@ -5,9 +5,9 @@ use std::{collections::HashSet, error::Error, rc::Rc};
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, js_string},
     json_file_store::{AtomicBytesWriter, JsonFileStore},
-    portable_path::is_canonical_executor_path,
     stored_json::parse_stored_json,
 };
+use garcon_contract::executor_path::is_canonical_executor_path;
 use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::preambles::{
     PREAMBLE_ID_LIFETIME_MAX_COUNT, PREAMBLE_MAX_COUNT, PREAMBLES_FILE_MAX_BYTES, Preamble,

@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::executor_path::{to_executor_path, to_native_path};
 use garcon_base::path_boundary::assert_real_within_base;
+use garcon_contract::executor_path::{to_executor_path, to_native_path};
 use garcon_contract::project_resolution::ProjectResolution;
 use garcon_contract::ticket_validation::{ticket_record, ticket_string};
 use garcon_contract::tickets::TicketProjectDefault;

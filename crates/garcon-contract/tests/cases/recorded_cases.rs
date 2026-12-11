@@ -25,7 +25,10 @@ use garcon_contract::chat_modes::{
     is_thinking_mode, normalize_permission_mode, normalize_thinking_mode,
 };
 use garcon_contract::error_codes::is_error_code;
-use garcon_contract::executor_path::is_within_executor_path;
+use garcon_contract::executor_path::{
+    is_canonical_executor_path, is_canonical_executor_path_utf16, is_within_executor_path,
+    parent_executor_path, to_executor_path, to_native_path,
+};
 use garcon_contract::executors::{
     effective_executor_id, is_executor_id, is_executor_secret, is_remote_executor_id,
     parse_create_executor_request, parse_executor_connection, parse_executor_id,
@@ -534,6 +537,36 @@ fn executor_path_cases_match() {
                     _ => Err(CaseError::unhandled(function)),
                 }
             }
+            "toExecutorPath" | "toNativePath" => {
+                let path = required_text(function, args.first())?;
+                let separator = args.get(1).and_then(Value::as_str);
+                Ok(if function == "toExecutorPath" {
+                    json!(to_executor_path(path, separator))
+                } else {
+                    json!(to_native_path(path, separator))
+                })
+            }
+            "isCanonicalExecutorPath"
+                if args
+                    .first()
+                    .is_some_and(|value| markers::kind(value) == Some("utf16")) =>
+            {
+                let units = args
+                    .first()
+                    .and_then(|value| {
+                        serde_json::from_value::<Vec<u16>>(value["value"].clone()).ok()
+                    })
+                    .ok_or_else(|| CaseError::unhandled(function))?;
+                Ok(json!(is_canonical_executor_path_utf16(&units)))
+            }
+            "isCanonicalExecutorPath" => Ok(json!(is_canonical_executor_path(required_text(
+                function,
+                args.first()
+            )?))),
+            "parentExecutorPath" => Ok(json!(parent_executor_path(required_text(
+                function,
+                args.first()
+            )?))),
             _ => Err(CaseError::unhandled(function)),
         },
     );
