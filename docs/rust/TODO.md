@@ -18,9 +18,6 @@ Native table tests now hold their expected outcomes directly; recorder
 manifests, overlays, and unused inputs are gone. Pure specification checks
 use frozen Rust assertions; live client and wire peers still use Bun.
 
-- Remove the roughly 25 to 30 `microtask_hop`s that only match port-era
-  scheduler timing. Use held barriers to prove ADR-033 order and shutdown
-  ownership still hold.
 - Replace hard-coded JavaScript engine diagnostics with native errors where
   the public contract permits it.
 - Replace byte-level lone-surrogate rewriting and the second parse with
