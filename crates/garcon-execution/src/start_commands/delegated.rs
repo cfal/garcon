@@ -154,7 +154,7 @@ impl StartCommands {
             user_message_presentation: None,
             ordered_preamble_ids: Some(vec![]),
         };
-        if let Some(record) = self.replay_start(&request, snapshot.as_ref()).await? {
+        if let Some(record) = self.replay_start(&request, snapshot.as_ref(), None).await? {
             let replay = self
                 .response(request.chat_id, record, CommandStatus::Duplicate)
                 .await?;

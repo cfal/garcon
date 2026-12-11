@@ -23,7 +23,7 @@ fn a_missing_settings_envelope_is_absent_from_replay_intent() {
         agent_settings: None,
         ..input
     };
-    let payload = start_payload(&omitted, "local", None, None);
+    let payload = start_payload(&omitted, "local", None, None, None);
     assert!(
         !payload
             .as_value()
@@ -78,6 +78,7 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
                 target,
                 signal: None,
                 fence: None,
+                project_check: None,
                 registered: Cell::new(false),
                 ledger_custody: Cell::new(StartLedgerCustody::Unowned),
                 title_owned: Cell::new(false),
@@ -171,6 +172,7 @@ async fn snapshot_start_promotes_the_seed_and_compensates_cancelled_registration
                 target,
                 signal: None,
                 fence: None,
+                project_check: None,
                 registered: Cell::new(false),
                 ledger_custody: Cell::new(StartLedgerCustody::Unowned),
                 title_owned: Cell::new(false),
@@ -254,7 +256,7 @@ fn start_acceptance_fingerprints_raw_intent_like_bun() {
             let executor = effective_executor_id(input.executor_id.as_deref());
             let title = requested_start_title(&input)
                 .map_err(|error| CaseError::undeliverable(error.to_string()))?;
-            let payload = start_payload(&input, &executor, title.as_deref(), None);
+            let payload = start_payload(&input, &executor, title.as_deref(), None, None);
             Ok(json!({ "payload": payload.as_value(), "hash": command_payload_hash(&payload) }))
         },
     );
@@ -300,6 +302,7 @@ async fn a_fenced_managed_start_stops_before_registering_the_chat() {
                 target,
                 signal: None,
                 fence: Some(fence.clone()),
+                project_check: None,
                 registered: Cell::new(false),
                 ledger_custody: Cell::new(StartLedgerCustody::Unowned),
                 title_owned: Cell::new(false),

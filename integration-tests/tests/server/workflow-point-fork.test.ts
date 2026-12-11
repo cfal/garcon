@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, realpath, symlink } from 'node:fs/promises';
+import { join, sep } from 'node:path';
 import type {
   WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunResponse,
 } from '../../../contract/workflow-types.js';
@@ -25,15 +25,25 @@ return workflow { name="Point-in-time revision", inputs={}, run=function()
   end
 end }`;
 
-test('each review forks the chosen completion, not a later turn or the original draft', async () => {
+test.each(['canonical', 'alias', 'trailing-slash'] as const)('each review forks the chosen completion in the approved %s folder', async (spelling) => {
   const env = await startScriptedClaudeTestEnvironment();
   try {
-    await withIntegrationFixture('workflow-point-fork', async fixture => {
+    await withIntegrationFixture(`workflow-point-fork-${spelling}`, async fixture => {
+      const folder = join(fixture.executionDirs.project, 'drafts');
+      await mkdir(folder);
+      const canonicalProjectPath = await realpath(folder);
+      let projectPath = canonicalProjectPath;
+      if (spelling === 'alias') {
+        projectPath = join(fixture.executionDirs.project, 'drafts-alias');
+        await symlink(folder, projectPath, 'junction');
+      } else if (spelling === 'trailing-slash') {
+        projectPath += sep;
+      }
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
       const previewRequest: WorkflowPreviewRequest = {
         source: { draft: { bundle: { entry, files: { [entry]: source } } } },
         inputs: {}, budget: { maxLaunches: 3 },
-        target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
+        target: { executorId: fixture.client.executorId, projectPath, agentId: 'claude' },
       };
       const preview = await post<WorkflowPreviewResponse>('/preview', previewRequest);
       expect(preview.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
@@ -42,14 +52,19 @@ test('each review forks the chosen completion, not a later turn or the original 
         ...previewRequest, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation,
         requestId: crypto.randomUUID(),
       });
-      const pendingReview = (index: number) => waitForRunDetail(fixture, run.runId, d =>
-        d.pending.some(p => p.actionId === 'review' && p.occurrence === index + 1));
+      const pendingReview = async (index: number) => {
+        const detail = await waitForRunDetail(fixture, run.runId, d =>
+          d.run.status === 'needs-attention' || d.pending.some(p => p.actionId === 'review' && p.occurrence === index + 1));
+        expect(detail.trace.flatMap(op => op.attempts.filter(attempt => attempt.status === 'failed').map(attempt => attempt.reason))).toEqual([]);
+        return detail;
+      };
       let current = await pendingReview(0);
       const chats = new Set<string>();
       for (const pass of [0, 1]) {
         const parent = current.trace.find(op => pass === 0 ? op.kind === 'agent' : op.kind === 'fork' && op.occurrence === pass);
         const chatId = parent?.attempts.at(-1)?.chatId;
         if (!parent || !chatId) throw new Error('Missing confirmed draft attempt');
+        expect((await fixture.client.getChatSnapshot(chatId)).chat.projectPath).toBe(canonicalProjectPath);
         expect(parent.result).toMatchObject({ text: `DRAFT_POINT_${pass}` });
         chats.add(chatId);
         env.model.scriptTurn([claudeText(`UNRELATED_REPLY_${pass}`)]);
@@ -69,6 +84,7 @@ test('each review forks the chosen completion, not a later turn or the original 
         expect(child?.attempts).toHaveLength(1);
         const childId = child?.attempts[0].chatId;
         if (!childId) throw new Error('Missing confirmed point fork');
+        expect((await fixture.client.getChatSnapshot(childId)).chat.projectPath).toBe(canonicalProjectPath);
         expect(chats.has(childId)).toBe(false);
         chats.add(childId);
         const requests = env.model.requestsSince(mark);

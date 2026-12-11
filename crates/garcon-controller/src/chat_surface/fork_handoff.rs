@@ -26,6 +26,7 @@ pub(super) fn bind_fork_handoff(opts: ForkHandoffOptions<'_>) -> ForkHandoffRout
     let fork = Rc::new(ForkCommands {
         session: session.clone(),
         projector: projector.clone(),
+        project_inspector: opts.execution.runtime.manager.clone(),
         fork: Rc::new(ForkChatService {
             registry: session.support.chats.clone(),
             settings: opts.settings.clone(),

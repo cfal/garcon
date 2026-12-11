@@ -104,6 +104,7 @@ fn fresh_start(dispatch: &Dispatch<'_>, command: String, kind: ManagedStartKind)
     let reservation = dispatch.reservation;
     ManagedRequest::Start(Box::new(ManagedChatStart {
         turn_id: reservation.turn_id.clone(),
+        approved_project_path: launch.project_path.clone(),
         input: ChatStartInput {
             origin: ChatStartOrigin::Scheduled,
             title: Some(format!("{}: {}", dispatch.run_name, dispatch.action.id)),
@@ -112,7 +113,7 @@ fn fresh_start(dispatch: &Dispatch<'_>, command: String, kind: ManagedStartKind)
             chat_id: reservation.chat_id.clone(),
             parent_chat_id: None,
             agent_id: launch.agent_id.clone(),
-            project_path: launch.project_path.clone(),
+            project_path: launch.requested_project_path.clone(),
             executor_id: Some(launch.executor_id.clone()),
             model: launch.selection.model_selection.model.clone(),
             routing: routing(launch),
@@ -152,6 +153,7 @@ fn point_fork(
         },
         executor_id: launch.executor_id.clone(),
         project_path: launch.project_path.clone(),
+        requested_project_path: launch.requested_project_path.clone(),
         chat_id: reservation.chat_id.clone(),
         client_request_id: reservation.request_id.clone(),
         client_message_id: reservation.client_message_id.clone(),
