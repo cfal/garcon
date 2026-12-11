@@ -1135,7 +1135,6 @@ dependencies = [
  "garcon-interface",
  "garcon-js",
  "indexmap",
- "serde",
  "serde_json",
  "tempfile",
  "tokio",

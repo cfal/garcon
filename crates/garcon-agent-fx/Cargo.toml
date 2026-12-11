@@ -19,7 +19,6 @@ garcon-contract.workspace = true
 garcon-interface.workspace = true
 garcon-js.workspace = true
 indexmap.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
