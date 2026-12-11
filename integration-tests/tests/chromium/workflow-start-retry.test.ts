@@ -113,6 +113,7 @@ test('published Start replays the original request after its committed reply is 
       ]);
       expect(first.status).toBe(200);
       await expect(launch.locator('[data-workflow-start-uncertain]')).toBeVisible();
+      await expect(launch.locator('[data-workflow-start]')).toBeEnabled();
     });
     await page.unroute(endpoint, dropAck);
     if (!first) throw new Error('No committed Start was observed');
