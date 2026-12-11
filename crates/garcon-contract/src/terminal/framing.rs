@@ -1,7 +1,5 @@
+use super::{TerminalEncodedOutputChunk, TerminalStreamServerMessage, TerminalStreamServerPayload};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use garcon_contract::terminal::{
-    TerminalEncodedOutputChunk, TerminalStreamServerMessage, TerminalStreamServerPayload,
-};
 use garcon_js::Number;
 
 pub const TERMINAL_STREAM_TARGET_MESSAGE_BYTES: usize = 64 * 1024;
@@ -132,7 +130,7 @@ fn fragment_base64(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use garcon_contract::terminal::{
+    use crate::terminal::{
         TerminalMetadata, TerminalOutputChunk, TerminalProcessStatus,
         TerminalServerAttachmentStatus,
     };

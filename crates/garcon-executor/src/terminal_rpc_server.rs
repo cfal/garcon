@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use garcon_base::log::create_logger;
 use garcon_base::panic_containment::{contain_sync, defer, test_fault};
-use garcon_base::terminal_framing::expand_terminal_message_for_delivery;
+use garcon_contract::terminal::framing::expand_terminal_message_for_delivery;
 use garcon_contract::terminal::{
     TerminalErrorCode as Code, TerminalStreamClientMessage, TerminalStreamClientPayload as Request,
     TerminalStreamServerMessage, TerminalStreamServerPayload as Message,
