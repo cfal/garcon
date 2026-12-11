@@ -261,6 +261,18 @@ export class WorkflowWorkspace {
 		this.deps.runViewStorage.removeAll();
 	}
 
+	suspendRequests(): void {
+		this.#runListController?.abort();
+		for (const session of Object.values(this.drafts)) {
+			session.validation.suspend();
+			session.simulation.cancel();
+		}
+	}
+
+	resumeRequests(): void {
+		for (const session of Object.values(this.drafts)) session.validation.resume();
+	}
+
 	persistAll(): void {
 		for (const session of Object.values(this.drafts)) session.persistNow();
 	}
