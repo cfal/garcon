@@ -42,6 +42,7 @@ export interface WorkflowDraftSessionDeps {
 
 export class WorkflowDraftSession {
 	readonly id: string;
+	readonly ownerKey: string | null;
 	readonly entry: string;
 	readonly helpers: Readonly<Record<string, string>>;
 	title = $state('');
@@ -63,6 +64,7 @@ export class WorkflowDraftSession {
 		private readonly deps: WorkflowDraftSessionDeps,
 	) {
 		this.id = record.draftId;
+		this.ownerKey = record.ownerKey;
 		this.entry = record.entry;
 		this.helpers = record.helpers;
 		this.title = record.title;
@@ -199,6 +201,7 @@ export class WorkflowDraftSession {
 		return {
 			version: 1,
 			draftId: this.id,
+			ownerKey: this.ownerKey,
 			title: this.title,
 			entry: this.entry,
 			helpers: this.helpers,

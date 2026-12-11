@@ -62,6 +62,7 @@ function harness(api: Partial<WorkflowRunApi> = {}) {
 			read: (runId) => views.get(runId) ?? null,
 			write: (runId, snapshot) => views.set(runId, snapshot),
 			remove: (runId) => views.delete(runId),
+			removeAll: () => views.clear(),
 		},
 		{
 			loadEditorRuntime: () => new Promise(() => undefined),
