@@ -277,17 +277,22 @@ impl fmt::Display for OpenFailure {
 
 impl OpenCause {
     fn capture(error: Box<dyn Error>) -> Self {
-        let error = match error.downcast::<io::Error>() {
-            Ok(error) => {
-                return Self::Io {
-                    kind: error.kind(),
-                    os_code: error.raw_os_error(),
-                    message: error.to_string(),
-                };
-            }
-            Err(error) => error,
+        let storage_cause = if error.is::<BlockReadFailure>()
+            || error.is::<ProbeFailure>()
+            || error.is::<SqliteError>()
+        {
+            error.source().unwrap_or(error.as_ref())
+        } else {
+            error.as_ref()
         };
-        if let Some(error) = error.downcast_ref::<SqliteError>() {
+        if let Some(error) = storage_cause.downcast_ref::<io::Error>() {
+            return Self::Io {
+                kind: error.kind(),
+                os_code: error.raw_os_error(),
+                message: error.to_string(),
+            };
+        }
+        if let Some(error) = storage_cause.downcast_ref::<rusqlite::Error>() {
             return Self::Sqlite(SqliteCause::capture(error));
         }
         let error = match error.downcast::<QueryFailure>() {
@@ -353,21 +358,18 @@ impl OpenCause {
 }
 
 impl SqliteCause {
-    fn capture(error: &SqliteError) -> Self {
-        match error
-            .source()
-            .and_then(|source| source.downcast_ref::<rusqlite::Error>())
-        {
-            Some(rusqlite::Error::SqliteFailure(failure, message)) => Self::Failure {
+    fn capture(error: &rusqlite::Error) -> Self {
+        match error {
+            rusqlite::Error::SqliteFailure(failure, message) => Self::Failure {
                 extended_code: failure.extended_code,
                 message: message.clone(),
             },
-            Some(rusqlite::Error::SqlInputError {
+            rusqlite::Error::SqlInputError {
                 error,
                 msg,
                 sql,
                 offset,
-            }) => Self::Input {
+            } => Self::Input {
                 extended_code: error.extended_code,
                 message: msg.clone(),
                 sql: sql.clone(),

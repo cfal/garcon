@@ -3,8 +3,8 @@ use std::{error::Error, io};
 use garcon_base::errors::{DiagnosticError, ErrorInput, diagnostic_error_code};
 
 use crate::{
-    errors::{BlockReadFailure, LedgerError, UNDECODABLE_LEDGER_ROW, UndecodableLedgerRowError},
-    sqlite_operations::{SqliteError, sqlite_code_name},
+    errors::{LedgerError, UNDECODABLE_LEDGER_ROW, UndecodableLedgerRowError},
+    sqlite_operations::{SqliteError, is_structural_sqlite_error, sqlite_code_name},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,10 +175,8 @@ impl Diagnosis {
     fn of(error: &(dyn Error + 'static)) -> Self {
         let mut first_code = None;
         let mut disk_full = false;
-        let mut block_read = false;
         let mut cause = Some(error);
         while let Some(current) = cause {
-            block_read |= current.is::<BlockReadFailure>();
             if current.is::<UndecodableLedgerRowError>() {
                 return Self {
                     code: UNDECODABLE_LEDGER_ROW.into(),
@@ -204,7 +202,7 @@ impl Diagnosis {
             if let Some(sqlite) = current.downcast_ref::<SqliteError>()
                 && let Some(code) = sqlite.diagnostic_metadata().code
             {
-                if !block_read && is_corrupt_sqlite_code(code) {
+                if is_corrupt_sqlite_code(code) {
                     return Self {
                         code: code.into(),
                         corrupt: true,
@@ -222,12 +220,7 @@ impl Diagnosis {
                     .sqlite_extended_error_code()
                     .and_then(sqlite_code_name);
                 let code_name = || name.map_or_else(|| format!("{code:?}"), str::to_owned);
-                if !block_read
-                    && matches!(
-                        code,
-                        rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
-                    )
-                {
+                if is_structural_sqlite_error(sqlite) {
                     return Self {
                         code: code_name(),
                         corrupt: true,

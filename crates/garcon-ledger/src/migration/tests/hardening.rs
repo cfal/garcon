@@ -2,6 +2,7 @@ use std::{
     cell::Cell,
     error::Error,
     fs,
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -16,8 +17,9 @@ use rusqlite::{Connection, OpenFlags};
 
 use super::*;
 use crate::{
+    blocking_store::OpenFailure,
     blocks::BLOCK_MAX_ROWS,
-    errors::LedgerError,
+    errors::{LedgerError, transcript_failure_metadata},
     fault_points,
     migration::{
         CustodyGate, CustodyPhase, LedgerMigration, LedgerMigrationOptions, LedgerMigrationPorts,
@@ -29,6 +31,7 @@ use crate::{
         failure::{FailureKind, MigrationFailure, TEMPORARY_NOT_CREATED},
         files::{fsync_directory, sha256_file_paced, sha256_file_unpaced, sqlite_sidecars},
         prepare::{FinalName, claim_final_name},
+        recovery::{RecoveryOutcome, recover_under_custody},
         verifier::IndependentVerifier,
         worker::{Job, MigrationWorker, WorkerSteps},
     },
@@ -105,6 +108,13 @@ async fn a_blob_read_fault_during_managed_cold_open_does_not_fence_the_ledger() 
             cause.sqlite_extended_error_code(),
             Some(rusqlite::ffi::SQLITE_IOERR_READ)
         );
+        let metadata = transcript_failure_metadata(error.as_ref());
+        assert_eq!(metadata.name, "SQLiteError");
+        assert_eq!(metadata.code, Some("SQLITE_IOERR_READ"));
+        let captured = OpenFailure::capture(error).to_error();
+        let metadata = transcript_failure_metadata(captured.as_ref());
+        assert_eq!(metadata.name, "SQLiteError");
+        assert_eq!(metadata.code, Some("SQLITE_IOERR_READ"));
         tokio::time::timeout(WAIT, fault.entered()).await.unwrap();
 
         let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
@@ -180,6 +190,166 @@ fn legacy_chat(root: &Path) -> (PathBuf, PathBuf, Vec<u8>) {
     let path = write_legacy(root, CHAT, VIEW, &transcript(VIEW, 3));
     let bytes = fs::read(&path).unwrap();
     (root.join(CHAT), path, bytes)
+}
+
+fn rows_with_overflow() -> Vec<crate::contracts::LedgerRowDraft> {
+    let mut seed = 1_u64;
+    (0..BLOCK_MAX_ROWS)
+        .map(|_| {
+            let content: String = (0..768)
+                .map(|_| {
+                    seed = seed
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1_442_695_040_888_963_407);
+                    char::from(b"0123456789abcdefghijklmnopqrstuv"[(seed >> 59) as usize])
+                })
+                .collect();
+            assistant(&content)
+        })
+        .collect()
+}
+
+fn break_overflow_chain(path: &Path) -> (u64, [u8; 4]) {
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let offset: i64 = db
+        .query_row(
+            "SELECT pgoffset FROM dbstat
+             WHERE name = 'transcript_blocks' AND pagetype = 'overflow'
+               AND path LIKE '%+000000'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    db.close().unwrap();
+    let offset = u64::try_from(offset).unwrap();
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    file.seek(SeekFrom::Start(offset)).unwrap();
+    let mut next_page = [0; 4];
+    file.read_exact(&mut next_page).unwrap();
+    assert_ne!(
+        next_page, [0; 4],
+        "fixture needs more than one overflow page"
+    );
+    file.seek(SeekFrom::Start(offset)).unwrap();
+    file.write_all(&[0; 4]).unwrap();
+    file.sync_all().unwrap();
+    (offset, next_page)
+}
+
+fn assert_sqlite_corruption(error: &(dyn Error + 'static)) {
+    let code = std::iter::successors(Some(error), |&cause| cause.source()).find_map(|cause| {
+        cause
+            .downcast_ref::<rusqlite::Error>()
+            .and_then(rusqlite::Error::sqlite_error_code)
+    });
+    assert_eq!(
+        code,
+        Some(rusqlite::ErrorCode::DatabaseCorrupt),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_broken_block_overflow_chain_is_cached_as_a_structural_open_failure() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        write_legacy(root.path(), CHAT, VIEW, &rows_with_overflow());
+        let files = publish_dual_file(&root.path().join(CHAT));
+        let path = files.v4();
+        let (offset, next_page) = break_overflow_chain(&path);
+        let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        assert_sqlite_corruption(
+            crate::ledger_v4::validated_next_ordinal(&db, VIEW)
+                .unwrap_err()
+                .as_ref(),
+        );
+        db.close().unwrap();
+
+        let store = new_store(root.path());
+        registered(&store, &[CHAT]);
+        let key = store.capture_chat_key(CHAT).unwrap();
+        let error = store.probe_existing_pinned(&key).await.err().unwrap();
+        assert!(matches!(
+            error.downcast_ref::<LedgerError>(),
+            Some(LedgerError::Fenced { .. })
+        ));
+        assert_sqlite_corruption(error.as_ref());
+
+        let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.seek(SeekFrom::Start(offset)).unwrap();
+        file.write_all(&next_page).unwrap();
+        file.sync_all().unwrap();
+        drop(file);
+        assert_eq!(v4_rows(&path).len(), BLOCK_MAX_ROWS);
+        let error = store.probe_existing_pinned(&key).await.err().unwrap();
+        assert!(matches!(
+            error.downcast_ref::<LedgerError>(),
+            Some(LedgerError::Fenced { .. })
+        ));
+        assert_sqlite_corruption(error.as_ref());
+        store.close_for_test().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_broken_block_overflow_chain_during_read_back_is_a_destination_conflict() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = write_legacy(root.path(), CHAT, VIEW, &rows_with_overflow());
+        let before = fs::read(&legacy).unwrap();
+        let store = new_store(root.path());
+        registered(&store, &[CHAT]);
+        let changed = Arc::new(AtomicBool::new(false));
+        let recorder = Arc::new(Recorder::default());
+        let sync = {
+            let changed = changed.clone();
+            move |directory: &Path| {
+                if !changed.swap(true, Ordering::AcqRel) {
+                    break_overflow_chain(&directory.join(V4_LEDGER_FILENAME));
+                }
+                fsync_directory(directory)
+            }
+        };
+        let migration = LedgerMigration::start(
+            &store,
+            Default::default(),
+            LedgerMigrationOptions {
+                startup_delay: Duration::from_secs(3600),
+                sync_directory: Arc::new(sync),
+                builder: recorder.clone(),
+                ..quick_options()
+            },
+        );
+        for _ in 0..2 {
+            let error = migration.ensure_migrated(CHAT).await.unwrap_err();
+            let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
+            assert_eq!((domain.status, domain.retryable), (422, false));
+        }
+        assert!(changed.load(Ordering::Acquire));
+        assert_eq!(recorder.built().len(), 1);
+        assert_eq!(fs::read(legacy).unwrap(), before);
+        migration.close().await;
+        store.close_for_test().await.unwrap();
+    })
+    .await;
+}
+
+#[test]
+fn recovery_keeps_both_ledgers_when_the_published_block_overflow_chain_is_broken() {
+    let root = tempfile::tempdir().unwrap();
+    let legacy = write_legacy(root.path(), CHAT, VIEW, &rows_with_overflow());
+    let files = publish_dual_file(&root.path().join(CHAT));
+    let before = fs::read(&legacy).unwrap();
+    break_overflow_chain(&files.v4());
+    let outcome = recover_under_custody(&files, &BuildControl::new(100), &fsync_directory).unwrap();
+    assert!(matches!(outcome, RecoveryOutcome::Kept(_)), "{outcome:?}");
+    assert!(files.v4().is_file());
+    assert_eq!(fs::read(legacy).unwrap(), before);
 }
 
 fn foreign_wal() -> Vec<u8> {

@@ -14,9 +14,10 @@ use garcon_interface::errors::AgentIntegrationError;
 use serde::Serialize;
 
 use crate::{
+    blocking_store::ProbeFailure,
     blocks::BlockError,
     failure_fences::SharedLedgerFailure,
-    sqlite_operations::{QueryFailure, SqliteError, TransactionFailure},
+    sqlite_operations::{QueryFailure, SqliteError, TransactionFailure, sqlite_error_metadata},
 };
 
 #[derive(Debug)]
@@ -211,6 +212,14 @@ pub fn transcript_failure_metadata<'a>(error: &'a (dyn Error + 'static)) -> Erro
 fn cause_metadata<'a>(cause: &'a (dyn Error + 'static)) -> ErrorMetadata<'a> {
     if let Some(error) = cause.downcast_ref::<SqliteError>() {
         return error.diagnostic_metadata();
+    }
+    if let Some(error) = cause.downcast_ref::<rusqlite::Error>() {
+        return sqlite_error_metadata(error);
+    }
+    if (cause.is::<BlockReadFailure>() || cause.is::<ProbeFailure>())
+        && let Some(source) = cause.source()
+    {
+        return cause_metadata(source);
     }
     if let Some(error) = cause.downcast_ref::<QueryFailure>() {
         return cause_metadata(error.0.as_ref());

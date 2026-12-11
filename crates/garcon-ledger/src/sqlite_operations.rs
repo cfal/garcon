@@ -194,6 +194,13 @@ pub fn as_error(error: impl Into<Box<dyn Error>>) -> Box<dyn Error> {
     }
 }
 
+pub(crate) fn is_structural_sqlite_error(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+    )
+}
+
 #[derive(Debug, Clone)]
 pub struct SqliteError(Rc<rusqlite::Error>);
 
@@ -226,18 +233,21 @@ impl Error for SqliteError {
 
 impl DiagnosticError for SqliteError {
     fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
-        let code = match self.0.as_ref() {
-            rusqlite::Error::SqlInputError { error, .. }
-            | rusqlite::Error::SqliteFailure(error, _) => Some(error.extended_code),
-            _ => None,
-        };
-        ErrorMetadata {
-            name: if code.is_some() {
-                "SQLiteError"
-            } else {
-                "Error"
-            },
-            code: code.and_then(sqlite_code_name),
+        sqlite_error_metadata(&self.0)
+    }
+}
+
+pub(crate) fn sqlite_error_metadata(error: &rusqlite::Error) -> ErrorMetadata<'static> {
+    match error {
+        rusqlite::Error::SqlInputError { error, .. } | rusqlite::Error::SqliteFailure(error, _) => {
+            ErrorMetadata {
+                name: "SQLiteError",
+                code: sqlite_code_name(error.extended_code),
+            }
         }
+        _ => ErrorMetadata {
+            name: "Error",
+            code: None,
+        },
     }
 }

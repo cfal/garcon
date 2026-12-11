@@ -9,7 +9,7 @@ use crate::{
     codec::StoredLedgerRow,
     errors::{BlockReadFailure, LedgerCodecError, UndecodableLedgerRowError},
     fault_points,
-    sqlite_operations::{LedgerResult, as_error, non_negative_integer},
+    sqlite_operations::{LedgerResult, as_error, is_structural_sqlite_error, non_negative_integer},
 };
 
 use super::{MAX_V4_ORDINAL, ViewSeq, corrupt_storage, ordinal_of_id, view_seq};
@@ -424,7 +424,7 @@ impl<'a> ViewRows<'a> {
             view_id: self.view_id,
         };
         open_block_kind_from(block.extent, payload).map_err(|error| match error {
-            BlockError::Read(error) => Box::new(BlockReadFailure(Arc::new(error))),
+            BlockError::Read(error) => block_read_error(error),
             error => undecodable(error),
         })
     }
@@ -486,4 +486,78 @@ fn undecodable(cause: BlockError) -> Box<dyn std::error::Error> {
     Box::new(UndecodableLedgerRowError {
         cause: LedgerCodecError::Block(cause),
     })
+}
+
+fn block_read_error(error: io::Error) -> Box<dyn std::error::Error> {
+    let error = if error
+        .get_ref()
+        .and_then(|cause| cause.downcast_ref::<rusqlite::Error>())
+        .is_some_and(is_structural_sqlite_error)
+    {
+        match error.downcast::<rusqlite::Error>() {
+            Ok(sqlite) => return as_error(sqlite),
+            Err(error) => error,
+        }
+    } else {
+        error
+    };
+    Box::new(BlockReadFailure(Arc::new(error)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        blocking_store::OpenFailure,
+        errors::transcript_failure_metadata,
+        migration::{FailureKind, MigrationFailure},
+        sqlite_operations::{SqliteError, sqlite_code_name},
+    };
+
+    #[test]
+    fn block_read_failures_keep_sqlites_structural_operational_and_low_disk_distinctions() {
+        for (code, kind) in [
+            (ffi::SQLITE_CORRUPT, FailureKind::SourceCorrupt),
+            (ffi::SQLITE_CORRUPT_INDEX, FailureKind::SourceCorrupt),
+            (ffi::SQLITE_NOTADB, FailureKind::SourceCorrupt),
+            (ffi::SQLITE_IOERR_READ, FailureKind::Transient),
+            (ffi::SQLITE_BUSY, FailureKind::Transient),
+            (ffi::SQLITE_FULL, FailureKind::LowDisk),
+        ] {
+            let cause = block_read_error(io::Error::other(rusqlite::Error::SqliteFailure(
+                ffi::Error::new(code),
+                None,
+            )));
+            let structural = kind == FailureKind::SourceCorrupt;
+            assert_eq!(cause.is::<SqliteError>(), structural, "{code}");
+            assert_eq!(cause.is::<BlockReadFailure>(), !structural, "{code}");
+            assert_eq!(MigrationFailure::from_source(cause.as_ref()).kind, kind);
+            let metadata = transcript_failure_metadata(cause.as_ref());
+            assert_eq!(metadata.name, "SQLiteError");
+            assert_eq!(metadata.code, sqlite_code_name(code));
+            let captured = OpenFailure::capture(cause).to_error();
+            assert!(captured.is::<SqliteError>());
+            let metadata = transcript_failure_metadata(captured.as_ref());
+            assert_eq!(metadata.name, "SQLiteError");
+            assert_eq!(metadata.code, sqlite_code_name(code));
+        }
+    }
+
+    #[test]
+    fn block_read_failures_keep_io_diagnostics_without_a_sqlite_error() {
+        let cause = block_read_error(io::ErrorKind::TimedOut.into());
+        assert_eq!(
+            transcript_failure_metadata(cause.as_ref()).code,
+            Some("ETIMEDOUT")
+        );
+        let captured = OpenFailure::capture(cause).to_error();
+        assert_eq!(
+            transcript_failure_metadata(captured.as_ref()).code,
+            Some("ETIMEDOUT")
+        );
+        assert_eq!(
+            captured.downcast_ref::<io::Error>().unwrap().kind(),
+            io::ErrorKind::TimedOut
+        );
+    }
 }
