@@ -273,10 +273,25 @@ export class WorkflowWorkspace {
 	}
 
 	#newRunSession(runId: string): WorkflowRunSession {
-		return new WorkflowRunSession(runId, this.deps.runApi, this.deps.runViewStorage, {
-			loadEditorRuntime: this.deps.loadEditorRuntime,
-			editorSettings: () => this.#editorSettings(),
-		});
+		return new WorkflowRunSession(
+			runId,
+			this.deps.runApi,
+			this.deps.runViewStorage,
+			{
+				loadEditorRuntime: this.deps.loadEditorRuntime,
+				editorSettings: () => this.#editorSettings(),
+			},
+			(run) => this.#applyCommittedRun(run),
+		);
+	}
+
+	#applyCommittedRun(run: WorkflowRun): void {
+		if (this.#runListController) void this.refreshRunList();
+		const index = this.runList.findIndex((entry) => entry.runId === run.runId);
+		if (index < 0 || this.runList[index].journalVersion > run.journalVersion) return;
+		this.runList = run.archived
+			? this.runList.filter((entry) => entry.runId !== run.runId)
+			: this.runList.with(index, run);
 	}
 
 	#editorSettings(): EditorPresentationSettings {

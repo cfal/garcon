@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { WorkflowRun, WorkflowRunDetail } from '$shared/workflow-types';
 import {
 	parsePersistedWorkflowDraft,
 	type WorkflowDraftStorage,
@@ -83,5 +84,52 @@ describe('workflow workspace ownership', () => {
 		expect(workspace.run('run-synthetic')).toBeNull();
 		expect(drafts.size).toBe(0);
 		expect(views.size).toBe(0);
+	});
+});
+
+function listedRun(runId: string, overrides: Partial<WorkflowRun> = {}): WorkflowRun {
+	return {
+		runId,
+		name: `Synthetic ${runId}`,
+		status: 'running',
+		archived: false,
+		bundleDigest: 'sha256:synthetic-review',
+		journalVersion: 3,
+		isDraftTest: false,
+		createdAt: '2026-12-11T00:00:00Z',
+		updatedAt: '2026-12-11T00:00:00Z',
+		...overrides,
+	};
+}
+
+describe('workflow workspace run list', () => {
+	it('applies committed run lifecycle mutations to the listed runs without polling', async () => {
+		const { workspace, deps } = harness();
+		const listRuns = vi.fn(async () => [listedRun('run-a'), listedRun('run-b')]);
+		deps.listRuns = listRuns;
+		deps.runApi.getRun = async (runId): Promise<WorkflowRunDetail> => ({
+			run: listedRun(runId),
+			inputs: {},
+			budget: { launchesUsed: 0, maxLaunches: 3 },
+			trace: [],
+			pending: [],
+		});
+		deps.runApi.stop = async (request) => ({ run: listedRun(request.runId, { status: 'stopped', journalVersion: 4 }) });
+		deps.runApi.archive = async (request) => ({
+			run: listedRun(request.runId, { status: 'stopped', archived: true, journalVersion: 4 }),
+		});
+		workspace.setOwner('owner-a');
+		await workspace.refreshRunList();
+		const session = workspace.openRun('run-a');
+		await session.refresh();
+		expect(await session.stop()).toBe(true);
+		expect(workspace.runList.map((run) => [run.runId, run.status])).toEqual([
+			['run-a', 'stopped'],
+			['run-b', 'running'],
+		]);
+		expect(await session.archive()).toBe(true);
+		expect(workspace.runList.map((run) => run.runId)).toEqual(['run-b']);
+		expect(listRuns).toHaveBeenCalledTimes(1);
+		workspace.destroy();
 	});
 });

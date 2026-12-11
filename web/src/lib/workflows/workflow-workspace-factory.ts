@@ -92,7 +92,7 @@ export function createWorkflowWorkspace(
 			retry: retryWorkflowOperation,
 			abandon: abandonWorkflowOperation,
 			archive: archiveWorkflowRun,
-			previewBudget: (request) => previewWorkflowBudget(request),
+			previewBudget: previewWorkflowBudget,
 			extendBudget: extendWorkflowBudget,
 		},
 		editorSettings: () => ({

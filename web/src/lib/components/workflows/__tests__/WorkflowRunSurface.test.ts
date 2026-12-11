@@ -1,9 +1,9 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkflowRunDetail } from '$shared/workflow-types';
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import { WorkflowRunSession, type WorkflowRunApi } from '$lib/workflows/runs/workflow-run-session.svelte.js';
-import { reviewLoopTrace } from '$lib/workflows/__tests__/workflow-fixtures.js';
+import { pendingDecision, reviewLoopTrace } from '$lib/workflows/__tests__/workflow-fixtures.js';
 import WorkflowRunSurfaceTestHost from './WorkflowRunSurfaceTestHost.svelte';
 
 afterEach(cleanup);
@@ -29,7 +29,7 @@ function detail(overrides: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail {
 	};
 }
 
-function mount(response: WorkflowRunDetail) {
+function mount(response: WorkflowRunDetail, overrides: Partial<WorkflowRunApi> = {}) {
 	const never = () => new Promise<never>(() => undefined);
 	const api: WorkflowRunApi = {
 		getRun: vi.fn(async () => response),
@@ -41,6 +41,7 @@ function mount(response: WorkflowRunDetail) {
 		archive: never,
 		previewBudget: never,
 		extendBudget: never,
+		...overrides,
 	};
 	const session = new WorkflowRunSession(
 		'run-synthetic',
@@ -56,7 +57,7 @@ function mount(response: WorkflowRunDetail) {
 			}),
 		},
 	);
-	render(WorkflowRunSurfaceTestHost, {
+	const rendered = render(WorkflowRunSurfaceTestHost, {
 		workflows: { ownerReady: true, run: () => session },
 		workspace: {
 			closeSurface: vi.fn(),
@@ -66,7 +67,31 @@ function mount(response: WorkflowRunDetail) {
 		settings: createLocalSettingsStore(),
 		runId: 'run-synthetic',
 	});
-	return session;
+	return Object.assign(session, { rendered });
+}
+
+function decisionForm(): HTMLFormElement {
+	const form = document.querySelector<HTMLFormElement>('[data-workflow-fixture-form]');
+	if (!form) throw new Error('decision form is not rendered');
+	return form;
+}
+
+async function requestChanges(feedback: string): Promise<void> {
+	const form = decisionForm();
+	await fireEvent.click(within(form).getByRole('radio', { name: 'changes_requested' }));
+	const field = within(form).getByRole('textbox', { name: 'feedback (text)' });
+	await fireEvent.input(field, { target: { value: feedback } });
+}
+
+function parallelDecisions(): WorkflowRunDetail {
+	const trace = reviewLoopTrace().slice(0, 4);
+	trace[1] = { ...trace[1], status: 'pending' };
+	trace[3] = { ...trace[3], status: 'pending' };
+	return detail({
+		run: { ...detail().run, status: 'awaiting-decision' },
+		trace,
+		pending: [pendingDecision('op-review-1', 1), pendingDecision('op-review-2', 2)],
+	});
 }
 
 describe('WorkflowRunSurface', () => {
@@ -110,6 +135,95 @@ describe('WorkflowRunSurface', () => {
 		);
 		expect(screen.getByRole('button', { name: 'Abandon run' })).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+		session.dispose();
+	});
+
+	it('keeps typed decision feedback per operation and submits only the selected operation', async () => {
+		const decide = vi.fn<WorkflowRunApi['decide']>(() => new Promise(() => undefined));
+		const session = mount(parallelDecisions(), { decide });
+		session.traceView.select('op-review-1');
+		await waitFor(() => decisionForm());
+		await requestChanges('Feedback for A');
+
+		session.traceView.select('op-review-2');
+		await waitFor(() =>
+			expect(decisionForm().getAttribute('data-workflow-fixture-form')).toContain('op-review-2'),
+		);
+		expect(within(decisionForm()).queryByRole('textbox', { name: 'feedback (text)' })).toBeNull();
+		await requestChanges('Feedback for B');
+
+		session.rendered.rerender({ visible: false });
+		await waitFor(() => expect(document.querySelector('[data-workflow-fixture-form]')).toBeNull());
+		session.rendered.rerender({ visible: true });
+		await waitFor(() => decisionForm());
+		expect(
+			(within(decisionForm()).getByRole('textbox', { name: 'feedback (text)' }) as HTMLInputElement).value,
+		).toBe('Feedback for B');
+
+		session.traceView.select('op-review-1');
+		await waitFor(() =>
+			expect(
+				(within(decisionForm()).getByRole('textbox', { name: 'feedback (text)' }) as HTMLInputElement).value,
+			).toBe('Feedback for A'),
+		);
+		session.traceView.select('op-review-2');
+		await waitFor(() =>
+			expect(decisionForm().getAttribute('data-workflow-fixture-form')).toContain('op-review-2'),
+		);
+		await fireEvent.click(within(decisionForm()).getByRole('button', { name: 'Record decision' }));
+		expect(decide).toHaveBeenCalledTimes(1);
+		expect(decide.mock.calls[0][0]).toMatchObject({
+			operationId: 'op-review-2',
+			choice: 'changes_requested',
+			fields: { feedback: 'Feedback for B' },
+		});
+
+		session.traceView.select('op-review-1');
+		await waitFor(() =>
+			expect(decisionForm().getAttribute('data-workflow-fixture-form')).toContain('op-review-1'),
+		);
+		const submit = within(decisionForm()).getByRole('button', { name: 'Record decision' }) as HTMLButtonElement;
+		expect(submit.disabled).toBe(true);
+		await fireEvent.submit(decisionForm());
+		expect(decide).toHaveBeenCalledTimes(1);
+		session.dispose();
+	});
+
+	it('offers abandon for an unknown attempt of a stopped run and withholds archive until attempts settle', async () => {
+		const trace = reviewLoopTrace().slice(0, 2);
+		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 1, status: 'unknown' }] };
+		trace[1] = { ...trace[1], status: 'running', attempts: [{ number: 1, status: 'running' }] };
+		const session = mount(detail({ run: { ...detail().run, status: 'stopped' }, trace }));
+		session.traceView.select('op-write');
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Abandon run' })).toBeTruthy());
+		expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
+		session.dispose();
+	});
+
+	it('enables budget extension only for a current preview without refusals', async () => {
+		const previewBudget = vi.fn<WorkflowRunApi['previewBudget']>(async () => ({
+			previewDigest: 'sha256:synthetic-budget',
+			bundleDigest: 'sha256:synthetic-review',
+			inputsDigest: 'sha256:synthetic-inputs',
+			semanticsVersion: 'synthetic-1',
+			actions: [],
+			forkPairs: [{ sourceActionId: 'write', targetActionId: 'fix', status: 'refused', reason: 'Unsupported' }],
+			requiresBypassConfirmation: false,
+			budget: { maxLaunches: 13 },
+			diagnostics: [],
+		}));
+		const extendBudget = vi.fn<WorkflowRunApi['extendBudget']>();
+		const session = mount(detail({ run: { ...detail().run, status: 'running' } }), { previewBudget, extendBudget });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Extend budget' }));
+		const dialog = await screen.findByRole('dialog');
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Preview' }));
+		await waitFor(() => expect(previewBudget).toHaveBeenCalledTimes(1));
+		expect(previewBudget.mock.calls[0][0]).toMatchObject({ journalVersion: 2, budget: { maxLaunches: 13 } });
+		const extend = within(dialog).getByRole('button', { name: 'Extend budget' }) as HTMLButtonElement;
+		await waitFor(() => expect(within(dialog).getByText(/Unsupported/)).toBeTruthy());
+		expect(extend.disabled).toBe(true);
+		await fireEvent.click(extend);
+		expect(extendBudget).not.toHaveBeenCalled();
 		session.dispose();
 	});
 });

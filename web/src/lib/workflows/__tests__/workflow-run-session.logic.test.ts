@@ -3,6 +3,7 @@ import type {
 	WorkflowRun,
 	WorkflowRunDetail,
 	WorkflowRunResponse,
+	WorkflowTraceOperation,
 } from '$shared/workflow-types';
 import { ApiError } from '$lib/api/client.js';
 import {
@@ -38,7 +39,27 @@ function detail(overrides: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail {
 	};
 }
 
-function harness(api: Partial<WorkflowRunApi> = {}) {
+function pagedServer(version: number, pages: WorkflowTraceOperation[][]) {
+	const state = { version, pages, pending: [pendingDecision('op-review-1', 1)] };
+	const getRun = vi.fn<WorkflowRunApi['getRun']>(async (_runId, cursor) => {
+		const index = cursor === undefined ? 0 : Number(cursor.replace('page-', ''));
+		return detail({
+			run: run({ journalVersion: state.version }),
+			trace: structuredClone(state.pages[index]),
+			pending: structuredClone(state.pending),
+			nextCursor: index + 1 < state.pages.length ? `page-${index + 1}` : undefined,
+		});
+	});
+	return { state, getRun };
+}
+
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>((done) => (resolve = done));
+	return { promise, resolve };
+}
+
+function harness(api: Partial<WorkflowRunApi> = {}, onRunCommitted?: (run: WorkflowRun) => void) {
 	const views = new Map<string, WorkflowRunViewSnapshot>();
 	const fullApi: WorkflowRunApi = {
 		getRun: vi.fn(async () => detail()),
@@ -73,6 +94,7 @@ function harness(api: Partial<WorkflowRunApi> = {}) {
 				fontSize: 12,
 			}),
 		},
+		onRunCommitted,
 	);
 	return { session, api: fullApi, views };
 }
@@ -145,5 +167,185 @@ describe('workflow run session', () => {
 			pane: 'source',
 			trace: { selectedId: 'op-write' },
 		});
+	});
+
+	it('rereads every loaded page so later status changes and a new tail page stay reachable', async () => {
+		const trace = reviewLoopTrace();
+		const server = pagedServer(3, [trace.slice(0, 2), [{ ...trace[2], status: 'running' }]]);
+		const { session } = harness({ getRun: server.getRun });
+		sessions.push(session);
+		await session.refresh();
+		expect(session.model.nodes.map((node) => node.id)).toEqual(['op-write', 'op-review-1']);
+		expect(session.hasMoreTrace).toBe(true);
+		await session.loadMoreTrace();
+		expect(session.model.byId.get('op-fix-1')?.status).toBe('running');
+		expect(session.hasMoreTrace).toBe(false);
+
+		server.state.version = 4;
+		server.state.pages = [trace.slice(0, 2), [trace[2]]];
+		await session.refresh();
+		expect(session.model.byId.get('op-fix-1')?.status).toBe('completed');
+
+		server.state.version = 5;
+		server.state.pages = [trace.slice(0, 2), [trace[2]], [trace[3]]];
+		await session.refresh();
+		expect(session.hasMoreTrace).toBe(true);
+		await session.loadMoreTrace();
+		expect(session.model.nodes.map((node) => node.id)).toEqual([
+			'op-write',
+			'op-review-1',
+			'op-fix-1',
+			'op-review-2',
+		]);
+		expect(session.hasMoreTrace).toBe(false);
+	});
+
+	it('rereads the chain instead of stitching a page from a newer journal version', async () => {
+		const trace = reviewLoopTrace();
+		const server = pagedServer(5, [[trace[0], { ...trace[1], status: 'pending' }], [trace[2]]]);
+		const getRun = vi.fn<WorkflowRunApi['getRun']>(async (runId, cursor, signal) => {
+			if (cursor !== undefined && server.state.version === 5) {
+				server.state.version = 6;
+				server.state.pages = [[trace[0], { ...trace[1], status: 'completed' }], [trace[2]]];
+			}
+			return server.getRun(runId, cursor, signal);
+		});
+		const { session } = harness({ getRun });
+		sessions.push(session);
+		await session.refresh();
+		expect(session.model.byId.get('op-review-1')?.status).toBe('pending');
+		await session.loadMoreTrace();
+		expect(session.run?.journalVersion).toBe(6);
+		expect(session.model.byId.get('op-review-1')?.status).toBe('completed');
+		expect(session.model.byId.has('op-fix-1')).toBe(true);
+	});
+
+	it('publishes only the first consistent pages while the journal keeps moving', async () => {
+		const trace = reviewLoopTrace();
+		const server = pagedServer(5, [trace.slice(0, 2), [trace[2]]]);
+		const getRun = vi.fn<WorkflowRunApi['getRun']>(async (runId, cursor, signal) => {
+			const page = await server.getRun(runId, cursor, signal);
+			if (cursor !== undefined) server.state.version += 1;
+			return cursor === undefined ? page : { ...page, run: run({ journalVersion: server.state.version }) };
+		});
+		const { session } = harness({ getRun });
+		sessions.push(session);
+		await session.refresh();
+		await session.loadMoreTrace();
+		expect(session.model.nodes.map((node) => node.id)).toEqual(['op-write', 'op-review-1']);
+		expect(session.hasMoreTrace).toBe(true);
+	});
+
+	it('keeps the published detail, and so the trace model, when a poll returns unchanged content', async () => {
+		const { session, api } = harness();
+		sessions.push(session);
+		await session.refresh();
+		const published = session.detail;
+		await session.refresh();
+		expect(api.getRun).toHaveBeenCalledTimes(2);
+		expect(session.detail).toBe(published);
+	});
+
+	it('coalesces overlapping reloads, skips polls while loading and aborts on dispose', async () => {
+		const replies: { signal: AbortSignal; reply: ReturnType<typeof deferred<WorkflowRunDetail>> }[] = [];
+		const getRun = vi.fn<WorkflowRunApi['getRun']>((_runId, _cursor, signal) => {
+			const reply = deferred<WorkflowRunDetail>();
+			replies.push({ signal, reply });
+			return reply.promise;
+		});
+		const { session } = harness({ getRun });
+		void session.refresh();
+		void session.refresh();
+		expect(getRun).toHaveBeenCalledTimes(1);
+		expect(replies[0].signal.aborted).toBe(false);
+		session.poll();
+		expect(getRun).toHaveBeenCalledTimes(1);
+		replies[0].reply.resolve(detail());
+		await vi.waitFor(() => expect(getRun).toHaveBeenCalledTimes(2));
+		expect(replies[0].signal.aborted).toBe(false);
+		session.dispose();
+		expect(replies[1].signal.aborted).toBe(true);
+	});
+
+	it('keeps decision drafts per operation and prunes them once the decision settles', async () => {
+		const pending = [pendingDecision('op-review-1', 1), pendingDecision('op-review-2', 2)];
+		const getRun = vi
+			.fn<WorkflowRunApi['getRun']>()
+			.mockResolvedValueOnce(detail({ trace: reviewLoopTrace(), pending }))
+			.mockResolvedValue(detail({ trace: reviewLoopTrace(), pending: [pending[0]], run: run({ journalVersion: 4 }) }));
+		const { session } = harness({ getRun });
+		sessions.push(session);
+		await session.refresh();
+		session.saveDecisionDraft('op-review-1', { choice: 'changes_requested', fields: { feedback: 'A' } });
+		session.saveDecisionDraft('op-review-2', { choice: 'changes_requested', fields: { feedback: 'B' } });
+		expect(session.decisionDraft('op-review-1')?.fields).toEqual({ feedback: 'A' });
+		expect(session.decisionDraft('op-review-2')?.fields).toEqual({ feedback: 'B' });
+		await session.refresh();
+		expect(session.decisionDraft('op-review-1')?.fields).toEqual({ feedback: 'A' });
+		expect(session.decisionDraft('op-review-2')).toBeNull();
+		expect(await session.decide('op-review-1', 'changes_requested', { feedback: 'A' })).toBe(true);
+		expect(session.decisionDraft('op-review-1')).toBeNull();
+	});
+
+	it('offers abandon for an unknown attempt of a stopped run and archive only once attempts settle', async () => {
+		const trace = reviewLoopTrace().slice(0, 2);
+		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 2, status: 'unknown' }] };
+		const stopped = detail({ run: run({ status: 'stopped' }), trace, pending: [] });
+		const getRun = vi.fn<WorkflowRunApi['getRun']>().mockResolvedValue(stopped);
+		const { session } = harness({ getRun });
+		sessions.push(session);
+		await session.refresh();
+		expect(session.model.byId.get('op-write')?.capabilities).toMatchObject({ abandonAttempt: 2 });
+		expect(session.canArchive).toBe(true);
+
+		const running = structuredClone(trace);
+		running[1] = { ...running[1], status: 'running', attempts: [{ number: 1, status: 'running' }] };
+		getRun.mockResolvedValue({ ...stopped, run: run({ status: 'stopped', journalVersion: 4 }), trace: running });
+		await session.refresh();
+		expect(session.canArchive).toBe(false);
+
+		getRun.mockResolvedValue({ ...stopped, run: run({ status: 'stopped', archived: true, journalVersion: 5 }) });
+		await session.refresh();
+		expect(session.model.byId.get('op-write')?.capabilities).toMatchObject({ abandonAttempt: null });
+		expect(session.canArchive).toBe(false);
+
+		getRun.mockResolvedValue({ ...stopped, run: run({ status: 'completed', journalVersion: 6 }) });
+		await session.refresh();
+		expect(session.model.byId.get('op-write')?.capabilities).toMatchObject({ abandonAttempt: null });
+	});
+
+	it('reports committed run lifecycle mutations to its owner', async () => {
+		const onRunCommitted = vi.fn();
+		const { session } = harness({}, onRunCommitted);
+		sessions.push(session);
+		await session.refresh();
+		await session.stop();
+		expect(onRunCommitted).toHaveBeenCalledWith(expect.objectContaining({ status: 'stopped', journalVersion: 4 }));
+	});
+
+	it('reveals the source reference column from its byte range once the pinned bundle is loaded', async () => {
+		const { session } = harness({
+			getBundle: vi.fn(async () => ({
+				bundleDigest: 'sha256:synthetic-review',
+				bundle: { entry: 'workflow.lua', files: { 'workflow.lua': 'local a = 1\nlocal é = review()\n' } },
+			})),
+		});
+		sessions.push(session);
+		const ref = {
+			bundleDigest: 'sha256:synthetic-review',
+			relativeFile: 'workflow.lua',
+			line: 2,
+			range: { start: 23, end: 29 },
+		};
+		expect(session.showSource(ref)).toBe(false);
+		await session.refresh();
+		await vi.waitFor(() => expect(session.bundle).not.toBeNull());
+		expect(session.showSource(ref)).toBe(true);
+		expect(session.pane).toBe('source');
+		expect(session.sourceView?.buffer.requestedLine).toBe(2);
+		expect(session.sourceView?.buffer.requestedColumn).toBe(11);
+		expect(session.canShowSource(ref)).toBe(true);
+		expect(session.canShowSource({ ...ref, bundleDigest: 'sha256:other' })).toBe(false);
+		expect(session.canShowSource({ ...ref, relativeFile: 'missing.lua' })).toBe(false);
 	});
 });

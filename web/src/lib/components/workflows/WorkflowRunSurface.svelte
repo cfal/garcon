@@ -4,7 +4,7 @@
 	import CircleStop from '@lucide/svelte/icons/circle-stop';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import X from '@lucide/svelte/icons/x';
-	import type { WorkflowSourceRef } from '$shared/workflow-types';
+	import type { WorkflowObservation, WorkflowSourceRef } from '$shared/workflow-types';
 	import { getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
 	import { startVisibilityPolling } from '$lib/components/shared/visibility-polling';
 	import { CompositeRendererProvider } from '$lib/workspace/composite-renderer-provider.js';
@@ -55,9 +55,7 @@
 		return startVisibilityPolling({
 			intervalMs: WORKFLOW_RUN_POLL_INTERVAL_MS,
 			pollImmediately: true,
-			poll: () => {
-				if (!current.detail || current.active) void current.refresh();
-			},
+			poll: () => current.poll(),
 		});
 	});
 
@@ -74,12 +72,13 @@
 		session?.showSource(ref);
 	}
 
-	function latestAttempt(node: WorkflowTraceNode): number {
-		return node.operation.attempts.at(-1)?.number ?? 1;
-	}
-
 	function pendingChoices(operationId: string) {
 		return detail?.pending.find((entry) => entry.operationId === operationId)?.choices ?? [];
+	}
+
+	function decisionDraft(operationId: string): WorkflowObservation | undefined {
+		const draft = session?.decisionDraft(operationId);
+		return draft ? { decision: { choice: draft.choice, fields: { ...draft.fields } } } : undefined;
 	}
 </script>
 
@@ -92,34 +91,40 @@
 			{/if}
 			{#if capabilities.canDecide}
 				<h4 class="font-medium">{m.workflow_decide_title()}</h4>
-				<WorkflowFixtureForm
-					formId={`${traceId}-decide-${node.id}`}
-					accepts={['decision']}
-					choices={pendingChoices(node.id)}
-					submitLabel={m.workflow_decide_submit()}
-					onsubmit={(observation) => {
-						if ('decision' in observation) {
-							void session.decide(node.id, observation.decision.choice, observation.decision.fields);
-						}
-					}}
-				/>
+				{#key node.id}
+					<WorkflowFixtureForm
+						formId={`${traceId}-decide-${node.id}`}
+						accepts={['decision']}
+						choices={pendingChoices(node.id)}
+						initial={decisionDraft(node.id)}
+						submitLabel={m.workflow_decide_submit()}
+						disabled={session.pendingAction !== null}
+						ondecisiondraft={(draft) => session.saveDecisionDraft(node.id, draft)}
+						onsubmit={(observation) => {
+							if ('decision' in observation) {
+								void session.decide(node.id, observation.decision.choice, observation.decision.fields);
+							}
+						}}
+					/>
+				{/key}
 			{/if}
 			<div class="flex flex-wrap gap-1.5">
-				{#if capabilities.canRetry}
+				{#if capabilities.retryAttempt !== null}
+					{@const attempt = capabilities.retryAttempt}
 					<button
 						type="button"
 						class="workflow-button"
 						disabled={session.pendingAction !== null}
-						onclick={() => void session.retry(node.id, latestAttempt(node))}>{m.workflow_retry()}</button
+						onclick={() => void session.retry(node.id, attempt)}>{m.workflow_retry()}</button
 					>
 				{/if}
-				{#if capabilities.canAbandon}
+				{#if capabilities.abandonAttempt !== null}
+					{@const attempt = capabilities.abandonAttempt}
 					<button
 						type="button"
 						class="workflow-button"
 						disabled={session.pendingAction !== null}
-						onclick={() =>
-							(dialog = { kind: 'abandon', operationId: node.id, attempt: latestAttempt(node) })}
+						onclick={() => (dialog = { kind: 'abandon', operationId: node.id, attempt })}
 						>{m.workflow_abandon()}</button
 					>
 				{/if}
@@ -184,7 +189,7 @@
 						data-workflow-stop
 						><CircleStop class="h-3.5 w-3.5" aria-hidden="true" />{m.workflow_stop()}</button
 					>
-				{:else if run && !run.archived}
+				{:else if session.canArchive}
 					<button type="button" class="workflow-button" disabled={session.pendingAction !== null} onclick={() => (dialog = { kind: 'archive' })}
 						><Archive class="h-3.5 w-3.5" aria-hidden="true" />{m.workflow_archive()}</button
 					>
@@ -199,7 +204,7 @@
 				data-workflow-run-diagnostic={diagnostic.code}
 			>
 				<span class="min-w-0 flex-1">{diagnostic.message}</span>
-				{#if diagnostic.source}
+				{#if diagnostic.source && session.canShowSource(diagnostic.source)}
 					{@const source = diagnostic.source}
 					<button type="button" class="workflow-button" onclick={() => showSource(source)}
 						>{m.workflow_inspector_show_source()}</button
@@ -252,13 +257,17 @@
 							>{m.workflow_trace_load_more()}</button
 						>
 					</div>
+				{:else if session.traceLimitReached}
+					<p role="status" class="border-b border-border px-3 py-1 text-xs text-muted-foreground">
+						{m.workflow_trace_page_limit({ count: session.model.nodes.length })}
+					</p>
 				{/if}
 				<WorkflowTrace
 					model={session.model}
 					viewState={session.traceView}
 					{visible}
 					{traceId}
-					onShowSource={showSource}
+					onShowSource={session.bundle ? showSource : undefined}
 					onOpenChat={openChat}
 					actions={liveActions}
 				/>

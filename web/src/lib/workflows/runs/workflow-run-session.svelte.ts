@@ -13,7 +13,7 @@ import type {
 	WorkflowRunDetail,
 	WorkflowRunResponse,
 	WorkflowRunStatus,
-	WorkflowTraceOperation,
+	WorkflowSourceRef,
 } from '$shared/workflow-types';
 import { isDefiniteMutationFailure } from '$lib/api/client.js';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
@@ -21,7 +21,7 @@ import { createRandomId } from '$lib/utils/random-id.js';
 import type { EditorPresentationSettings } from '$lib/files/editor/code-editor-controller.svelte.js';
 import type { WorkflowEditorRuntimeModule } from '../source/workflow-editor-runtime.js';
 import { WorkflowSourceBuffer } from '../source/workflow-source-buffer.svelte.js';
-import { canonicalLfText, sourceRefRange } from '../source/workflow-source-offsets.js';
+import { canonicalLfText, columnOf, sourceRefRange } from '../source/workflow-source-offsets.js';
 import { WorkflowSourceView } from '../source/workflow-source-view.svelte.js';
 import { buildWorkflowTraceModel, type WorkflowTraceModel } from '../trace/workflow-trace-model.js';
 import {
@@ -31,6 +31,8 @@ import {
 } from '../trace/workflow-trace-view-state.svelte.js';
 
 export const WORKFLOW_RUN_POLL_INTERVAL_MS = 4_000;
+export const WORKFLOW_RUN_MAX_TRACE_PAGES = 10;
+const TRACE_CHAIN_ATTEMPTS = 3;
 
 export type WorkflowRunAction =
 	| 'decide'
@@ -47,6 +49,11 @@ export interface WorkflowRunActionError {
 }
 
 export type WorkflowRunPane = 'trace' | 'source';
+
+export interface WorkflowDecisionDraft {
+	readonly choice: string;
+	readonly fields: Readonly<Record<string, string>>;
+}
 
 export interface WorkflowRunViewSnapshot {
 	readonly trace: WorkflowTraceViewSnapshot;
@@ -69,7 +76,7 @@ export interface WorkflowRunApi {
 	retry(request: WorkflowRetryRequest): Promise<WorkflowRunResponse>;
 	abandon(request: WorkflowAbandonRequest): Promise<WorkflowRunResponse>;
 	archive(request: WorkflowRunCommand): Promise<WorkflowRunResponse>;
-	previewBudget(request: WorkflowBudgetPreviewRequest): Promise<WorkflowPreviewResponse>;
+	previewBudget(request: WorkflowBudgetPreviewRequest, signal: AbortSignal): Promise<WorkflowPreviewResponse>;
 	extendBudget(request: WorkflowExtendBudgetRequest): Promise<WorkflowRunResponse>;
 }
 
@@ -84,6 +91,10 @@ export function isTerminalRunStatus(status: WorkflowRunStatus): boolean {
 	return TERMINAL_RUN_STATUSES.has(status);
 }
 
+function isAbandonable(run: WorkflowRun): boolean {
+	return !run.archived && (!isTerminalRunStatus(run.status) || run.status === 'stopped');
+}
+
 export function parseRunViewSnapshot(value: unknown): WorkflowRunViewSnapshot | null {
 	if (typeof value !== 'object' || value === null) return null;
 	const source = value as Record<string, unknown>;
@@ -94,12 +105,14 @@ export function parseRunViewSnapshot(value: unknown): WorkflowRunViewSnapshot | 
 	};
 }
 
-function mergeTrace(
-	first: readonly WorkflowTraceOperation[],
-	extra: readonly WorkflowTraceOperation[],
-): WorkflowTraceOperation[] {
-	const seen = new Set(first.map((operation) => operation.id));
-	return [...first, ...extra.filter((operation) => !seen.has(operation.id))];
+interface WorkflowTraceChain {
+	readonly detail: WorkflowRunDetail;
+	readonly pages: number;
+	readonly consistent: boolean;
+}
+
+function sameDetail(current: WorkflowRunDetail, next: WorkflowRunDetail): boolean {
+	return JSON.stringify(current) === JSON.stringify(next);
 }
 
 export interface WorkflowRunSourceDeps {
@@ -120,17 +133,21 @@ export class WorkflowRunSession {
 	sourceView = $state.raw<WorkflowSourceView | null>(null);
 	readonly traceView: WorkflowTraceViewState;
 	#bundleDigest: string | null = null;
-	#extraTrace: WorkflowTraceOperation[] = [];
-	#nextCursor = $state<string | null>(null);
+	#bundleRequest: string | null = null;
+	#pagesLoaded = $state(0);
+	#pageTarget = 1;
+	#reloadRequested = false;
+	#load: Promise<void> | null = null;
 	#controller: AbortController | null = null;
 	#bundleController: AbortController | null = null;
-	#generation = 0;
 	#disposed = false;
 	readonly #intentIds = new Map<string, string>();
+	readonly #decisionDrafts = new Map<string, WorkflowDecisionDraft>();
 	readonly #model = $derived.by(() => {
 		const detail = this.detail;
 		return buildWorkflowTraceModel('live', detail?.trace ?? [], detail?.pending ?? [], {
 			runActive: detail ? !isTerminalRunStatus(detail.run.status) : false,
+			runAbandonable: detail ? isAbandonable(detail.run) : false,
 		});
 	});
 
@@ -139,6 +156,7 @@ export class WorkflowRunSession {
 		private readonly api: WorkflowRunApi,
 		private readonly storage: WorkflowRunViewStorage,
 		private readonly sourceDeps: WorkflowRunSourceDeps,
+		private readonly onRunCommitted: (run: WorkflowRun) => void = () => {},
 	) {
 		const snapshot = storage.read(runId);
 		this.pane = snapshot?.pane ?? 'trace';
@@ -163,7 +181,19 @@ export class WorkflowRunSession {
 	}
 
 	get hasMoreTrace(): boolean {
-		return this.#nextCursor !== null;
+		return this.detail?.nextCursor !== undefined && this.#pagesLoaded < WORKFLOW_RUN_MAX_TRACE_PAGES;
+	}
+
+	get traceLimitReached(): boolean {
+		return this.detail?.nextCursor !== undefined && this.#pagesLoaded >= WORKFLOW_RUN_MAX_TRACE_PAGES;
+	}
+
+	get canArchive(): boolean {
+		const detail = this.detail;
+		if (!detail || detail.run.archived || !isTerminalRunStatus(detail.run.status)) return false;
+		return detail.trace.every((operation) =>
+			operation.attempts.every((attempt) => attempt.status !== 'running'),
+		);
 	}
 
 	setPane(pane: WorkflowRunPane): void {
@@ -179,62 +209,54 @@ export class WorkflowRunSession {
 		this.#persist();
 	}
 
-	showSource(ref: { relativeFile: string; line: number; bundleDigest: string }): boolean {
+	canShowSource(ref: WorkflowSourceRef): boolean {
 		const bundle = this.bundle;
-		if (!bundle || ref.bundleDigest !== this.#bundleDigest || !(ref.relativeFile in bundle.files)) {
-			return false;
-		}
+		return bundle !== null && ref.bundleDigest === this.#bundleDigest && ref.relativeFile in bundle.files;
+	}
+
+	showSource(ref: WorkflowSourceRef): boolean {
+		const bundle = this.bundle;
+		if (!bundle || !this.canShowSource(ref)) return false;
+		const text = canonicalLfText(bundle.files[ref.relativeFile]);
+		const range = sourceRefRange(text, ref);
 		this.selectFile(ref.relativeFile);
 		this.setPane('source');
-		this.sourceView?.revealLine(ref.line);
+		this.sourceView?.revealLine(ref.line, range ? columnOf(text, range.from) : 1);
 		return true;
 	}
 
-	async refresh(): Promise<void> {
-		if (this.#disposed) return;
-		this.#controller?.abort();
-		const controller = new AbortController();
-		this.#controller = controller;
-		const generation = ++this.#generation;
-		this.loading = true;
-		try {
-			const detail = await this.api.getRun(this.runId, undefined, controller.signal);
-			if (generation !== this.#generation || this.#disposed) return;
-			this.#publish(detail);
-			this.loadError = null;
-			void this.#ensureBundle(detail.run.bundleDigest);
-		} catch (error) {
-			if (generation !== this.#generation || this.#disposed || isAbortError(error)) return;
-			this.loadError = error instanceof Error ? error.message : String(error);
-		} finally {
-			if (generation === this.#generation) {
-				this.loading = false;
-				this.#controller = null;
-			}
-		}
+	refresh(): Promise<void> {
+		if (this.#disposed) return Promise.resolve();
+		this.#reloadRequested = true;
+		this.#load ??= this.#drainReloads();
+		return this.#load;
 	}
 
-	async loadMoreTrace(): Promise<void> {
-		const cursor = this.#nextCursor;
-		if (!cursor || this.#disposed) return;
-		const generation = this.#generation;
-		try {
-			const page = await this.api.getRun(this.runId, cursor, new AbortController().signal);
-			if (generation !== this.#generation || this.#disposed) return;
-			this.#extraTrace = mergeTrace(this.#extraTrace, page.trace);
-			this.#nextCursor = page.nextCursor ?? null;
-			const detail = this.detail;
-			if (detail) this.detail = { ...detail, trace: mergeTrace(detail.trace, page.trace) };
-		} catch (error) {
-			if (isAbortError(error)) return;
-			this.loadError = error instanceof Error ? error.message : String(error);
-		}
+	poll(): void {
+		if (this.#load || (this.detail && !this.active)) return;
+		void this.refresh();
 	}
 
-	decide(operationId: string, choice: string, fields: JsonObject): Promise<boolean> {
-		return this.#mutate('decide', ['decide', operationId, choice, fields], (requestId) =>
+	loadMoreTrace(): Promise<void> {
+		if (!this.hasMoreTrace) return Promise.resolve();
+		this.#pageTarget = this.#pagesLoaded + 1;
+		return this.refresh();
+	}
+
+	decisionDraft(operationId: string): WorkflowDecisionDraft | null {
+		return this.#decisionDrafts.get(operationId) ?? null;
+	}
+
+	saveDecisionDraft(operationId: string, draft: WorkflowDecisionDraft): void {
+		if (!this.#disposed) this.#decisionDrafts.set(operationId, draft);
+	}
+
+	async decide(operationId: string, choice: string, fields: JsonObject): Promise<boolean> {
+		const decided = await this.#mutate('decide', ['decide', operationId, choice, fields], (requestId) =>
 			this.api.decide({ requestId, runId: this.runId, operationId, choice, fields }),
 		);
+		if (decided) this.#decisionDrafts.delete(operationId);
+		return decided;
 	}
 
 	stop(): Promise<boolean> {
@@ -270,19 +292,26 @@ export class WorkflowRunSession {
 		);
 	}
 
-	previewBudget(maxLaunches: number): Promise<WorkflowPreviewResponse> {
-		const journalVersion = this.run?.journalVersion;
-		if (journalVersion === undefined) return Promise.reject(new Error('Run is not loaded'));
-		return this.api.previewBudget({ runId: this.runId, journalVersion, budget: { maxLaunches } });
+	previewBudget(
+		maxLaunches: number,
+		journalVersion: number,
+		signal: AbortSignal,
+	): Promise<WorkflowPreviewResponse> {
+		return this.api.previewBudget(
+			{ runId: this.runId, journalVersion, budget: { maxLaunches } },
+			signal,
+		);
 	}
 
-	extendBudget(preview: WorkflowPreviewResponse, confirmBypass: boolean): Promise<boolean> {
-		const journalVersion = this.run?.journalVersion;
-		if (journalVersion === undefined) return Promise.resolve(false);
+	extendBudget(
+		preview: WorkflowPreviewResponse,
+		journalVersion: number,
+		confirmBypass: boolean,
+	): Promise<boolean> {
 		const budget = preview.budget;
 		return this.#mutate(
 			'extend-budget',
-			['extend-budget', preview.previewDigest, budget.maxLaunches, confirmBypass],
+			['extend-budget', preview.previewDigest, journalVersion, budget.maxLaunches, confirmBypass],
 			(requestId) =>
 				this.api.extendBudget({
 					requestId,
@@ -301,9 +330,9 @@ export class WorkflowRunSession {
 
 	dispose(): void {
 		this.#disposed = true;
-		this.#generation += 1;
 		this.#controller?.abort();
 		this.#bundleController?.abort();
+		this.#decisionDrafts.clear();
 		this.sourceView?.dispose();
 		this.sourceView = null;
 	}
@@ -328,6 +357,7 @@ export class WorkflowRunSession {
 			const response = await send(requestId);
 			this.#intentIds.delete(key);
 			if (this.#disposed) return true;
+			this.onRunCommitted(response.run);
 			const detail = this.detail;
 			if (detail && response.run.journalVersion >= detail.run.journalVersion) {
 				this.detail = { ...detail, run: response.run };
@@ -351,19 +381,77 @@ export class WorkflowRunSession {
 		}
 	}
 
-	#publish(detail: WorkflowRunDetail): void {
+	async #drainReloads(): Promise<void> {
+		this.loading = true;
+		try {
+			while (this.#reloadRequested && !this.#disposed) {
+				this.#reloadRequested = false;
+				await this.#reload();
+			}
+		} finally {
+			this.#load = null;
+			this.loading = false;
+		}
+	}
+
+	async #reload(): Promise<void> {
+		const controller = new AbortController();
+		this.#controller = controller;
+		try {
+			let chain = await this.#readTraceChain(this.#pageTarget, controller.signal);
+			for (let attempt = 1; !chain.consistent && attempt < TRACE_CHAIN_ATTEMPTS; attempt += 1) {
+				chain = await this.#readTraceChain(this.#pageTarget, controller.signal);
+			}
+			if (this.#disposed) return;
+			this.#publish(chain);
+			this.loadError = null;
+			void this.#ensureBundle(chain.detail.run.bundleDigest);
+		} catch (error) {
+			if (this.#disposed || isAbortError(error)) return;
+			this.loadError = error instanceof Error ? error.message : String(error);
+		} finally {
+			if (this.#controller === controller) this.#controller = null;
+		}
+	}
+
+	async #readTraceChain(target: number, signal: AbortSignal): Promise<WorkflowTraceChain> {
+		const first = await this.api.getRun(this.runId, undefined, signal);
+		const trace = [...first.trace];
+		const pending = [...first.pending];
+		let cursor = first.nextCursor;
+		let pages = 1;
+		while (cursor !== undefined && pages < target) {
+			const page = await this.api.getRun(this.runId, cursor, signal);
+			if (page.run.journalVersion !== first.run.journalVersion) {
+				return { detail: { ...first, trace, pending, nextCursor: cursor }, pages, consistent: false };
+			}
+			trace.push(...page.trace);
+			const pendingIds = new Set(pending.map((entry) => entry.operationId));
+			pending.push(...page.pending.filter((entry) => !pendingIds.has(entry.operationId)));
+			cursor = page.nextCursor;
+			pages += 1;
+		}
+		return { detail: { ...first, trace, pending, nextCursor: cursor }, pages, consistent: true };
+	}
+
+	#publish({ detail, pages }: WorkflowTraceChain): void {
 		const current = this.detail;
 		if (current && detail.run.journalVersion < current.run.journalVersion) return;
-		if (detail.nextCursor === undefined) this.#extraTrace = [];
-		this.#nextCursor = this.#extraTrace.length > 0 ? this.#nextCursor : (detail.nextCursor ?? null);
-		this.detail = { ...detail, trace: mergeTrace(detail.trace, this.#extraTrace) };
+		this.#pagesLoaded = pages;
+		const pendingIds = new Set(detail.pending.map((entry) => entry.operationId));
+		for (const operationId of this.#decisionDrafts.keys()) {
+			if (!pendingIds.has(operationId)) this.#decisionDrafts.delete(operationId);
+		}
+		if (current && sameDetail(current, detail)) return;
+		this.detail = detail;
 	}
 
 	async #ensureBundle(digest: string): Promise<void> {
-		if (this.bundle && this.#bundleDigest === digest) return;
+		if ((this.bundle && this.#bundleDigest === digest) || this.#bundleRequest === digest) return;
 		this.#bundleController?.abort();
 		const controller = new AbortController();
 		this.#bundleController = controller;
+		this.#bundleRequest = digest;
 		try {
 			const response = await this.api.getBundle(digest, controller.signal);
 			if (this.#disposed || controller.signal.aborted) return;
@@ -377,6 +465,11 @@ export class WorkflowRunSession {
 		} catch (error) {
 			if (this.#disposed || isAbortError(error)) return;
 			this.bundleError = error instanceof Error ? error.message : String(error);
+		} finally {
+			if (this.#bundleController === controller) {
+				this.#bundleController = null;
+				this.#bundleRequest = null;
+			}
 		}
 	}
 
