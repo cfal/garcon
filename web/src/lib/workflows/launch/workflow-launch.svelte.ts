@@ -9,9 +9,8 @@ import type {
 	WorkflowStartRequest,
 	WorkflowTarget,
 } from '$shared/workflow-types';
-import { isDefiniteMutationFailure } from '$lib/api/client.js';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
-import { createRandomId } from '$lib/utils/random-id.js';
+import type { WorkflowIntentReceipt } from './workflow-intent-receipt.svelte.js';
 
 export const WORKFLOW_DEFAULT_LAUNCH_BUDGET = 20;
 
@@ -20,6 +19,7 @@ export interface WorkflowLaunchDeps {
 	start(request: WorkflowStartRequest): Promise<WorkflowRunResponse>;
 	source(): WorkflowLaunchSource;
 	inputs(): JsonObject | null;
+	receipt: WorkflowIntentReceipt;
 }
 
 export interface WorkflowLaunchPreview {
@@ -37,9 +37,7 @@ export class WorkflowLaunchState {
 	starting = $state(false);
 	confirmBypass = $state(false);
 	error = $state<string | null>(null);
-	outcomeUnknown = $state(false);
 	#controller: AbortController | null = null;
-	#startIntent: { key: string; requestId: string } | null = null;
 
 	constructor(
 		target: Partial<WorkflowTarget>,
@@ -52,6 +50,10 @@ export class WorkflowLaunchState {
 
 	get target(): WorkflowTarget {
 		return { executorId: this.executorId, projectPath: this.projectPath, agentId: this.agentId };
+	}
+
+	get outcomeUnknown(): boolean {
+		return this.deps.receipt.uncertain;
 	}
 
 	get targetComplete(): boolean {
@@ -123,25 +125,22 @@ export class WorkflowLaunchState {
 		const preview = this.preview;
 		if (!preview || !this.canStart) return null;
 		const confirmBypass = preview.response.requiresBypassConfirmation && this.confirmBypass;
-		const key = stableJsonStringify([preview.request, preview.response.previewDigest, confirmBypass]);
-		if (this.#startIntent?.key !== key) this.#startIntent = { key, requestId: createRandomId() };
-		const requestId = this.#startIntent.requestId;
+		const receipt = this.deps.receipt.claim(
+			stableJsonStringify([preview.response.previewDigest, confirmBypass]),
+		);
 		this.starting = true;
 		this.error = null;
-		this.outcomeUnknown = false;
 		try {
 			const response = await this.deps.start({
 				...preview.request,
-				requestId,
+				requestId: receipt.requestId,
 				previewDigest: preview.response.previewDigest,
 				confirmBypass,
 			});
-			this.#startIntent = null;
+			this.deps.receipt.settle(receipt);
 			return response.run;
 		} catch (error) {
-			const definite = isDefiniteMutationFailure(error);
-			if (definite) this.#startIntent = null;
-			this.outcomeUnknown = !definite;
+			this.deps.receipt.settle(receipt, error);
 			this.error = error instanceof Error ? error.message : String(error);
 			return null;
 		} finally {
