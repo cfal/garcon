@@ -25,13 +25,13 @@ pub struct AddRowCliCommand {
     pub title: Option<String>,
 }
 
-pub fn validate_add_row_content(content: &str) -> Result<(), CliError> {
+pub(crate) fn validate_add_row_content(content: &str) -> Result<(), CliError> {
     parse_chat_row_content(&json!(content))
         .map(|_| ())
         .map_err(|error| argument_error(error.to_string()).with_cause(error))
 }
 
-pub async fn add_row(
+pub(crate) async fn add_row(
     command: &AddRowCliCommand,
     content: &str,
     client: &GarconClient,
@@ -58,7 +58,7 @@ pub async fn add_row(
         .await
 }
 
-pub fn write_added_row(
+pub(crate) fn write_added_row(
     response: &AddChatRowResponse,
     output: &mut CliOutput<impl Write, impl Write>,
 ) -> Result<(), CliError> {

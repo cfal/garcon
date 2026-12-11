@@ -23,7 +23,7 @@ use crate::{
 
 const FORK_CHAT_ID_ATTEMPTS: usize = 3;
 
-pub struct ChatForkDependencies<'a> {
+pub(crate) struct ChatForkDependencies<'a> {
     pub create_id: &'a dyn Fn() -> String,
     pub create_chat_id: &'a dyn Fn() -> Result<ChatId, InvalidChatIdError>,
     pub poller: &'a dyn ReceiptPollerDependencies,
@@ -39,7 +39,7 @@ impl Default for ChatForkDependencies<'_> {
     }
 }
 
-pub struct ForkRunResult {
+pub(crate) struct ForkRunResult {
     pub source_chat_id: ChatId,
     pub accepted: ForkRunCommandResponse,
     pub turn_receipt: AgentTurnReceipt,
@@ -78,7 +78,7 @@ where
     .into())
 }
 
-pub async fn create_fork(
+pub(crate) async fn create_fork(
     source_chat_id: &ChatId,
     allow_handoff_fork: bool,
     client: &GarconClient,
@@ -108,7 +108,7 @@ pub async fn create_fork(
     .await
 }
 
-pub async fn submit_fork_run(
+pub(crate) async fn submit_fork_run(
     source_chat_id: &ChatId,
     allow_handoff_fork: bool,
     content: &str,
@@ -152,7 +152,7 @@ pub async fn submit_fork_run(
     .await
 }
 
-pub async fn settle_fork_run(
+pub(crate) async fn settle_fork_run(
     source_chat_id: ChatId,
     accepted: ForkRunCommandResponse,
     client: &GarconClient,

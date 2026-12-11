@@ -74,7 +74,7 @@ impl Drop for Exchange {
     }
 }
 
-pub async fn serve(
+pub(crate) async fn serve(
     root: &Path,
     role: &str,
     occupy_pipe: bool,
