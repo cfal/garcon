@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::error::Error;
 use std::io;
+use std::path::Path;
 use std::rc::Rc;
 
 use crate::error::{StoreError, StoreResult};
@@ -102,7 +103,7 @@ impl TelegramSettingsStore {
         let file_path = native::join(&[config_dir, "notifications.json"]);
         let snapshot = read(&file_path).await?;
         writer
-            .write_json(&file_path, &snapshot)
+            .write_json(Path::new(&file_path), &snapshot)
             .await
             .map_err(|error| error.cause)?;
         Ok(Self {
@@ -273,7 +274,7 @@ impl TelegramSettingsStore {
                 let (result, changed) = update(&mut snapshot.telegram)?;
                 if changed {
                     self.writer
-                        .write_json(&self.file_path, &snapshot)
+                        .write_json(Path::new(&self.file_path), &snapshot)
                         .await
                         .map_err(|error| error.cause)?;
                     self.snapshot.replace(snapshot.telegram);
@@ -361,7 +362,7 @@ fn normalize_snapshot(value: &Value) -> StoreResult<NotificationSecretsSnapshot>
 async fn read(path: &str) -> StoreResult<NotificationSecretsSnapshot> {
     Ok(JsonFileStore::default()
         .read_json_state_file(
-            path,
+            Path::new(path),
             || NotificationSecretsSnapshot {
                 version: 1,
                 telegram: TelegramSecrets::default(),
@@ -373,7 +374,7 @@ async fn read(path: &str) -> StoreResult<NotificationSecretsSnapshot> {
 
 #[cfg(feature = "test-support")]
 pub mod testing {
-    use std::{cell::RefCell, rc::Rc};
+    use std::{cell::RefCell, path::Path, rc::Rc};
 
     use garcon_js::Clock;
     use tokio::sync::oneshot;
@@ -437,7 +438,7 @@ pub mod testing {
     impl AtomicJsonWriter<NotificationSecretsSnapshot> for WriteGate {
         async fn write_json(
             &self,
-            path: &str,
+            path: &Path,
             candidate: &NotificationSecretsSnapshot,
         ) -> Result<(), AtomicWriteFailure> {
             let held = self.hold.borrow_mut().take();

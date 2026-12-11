@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::{cell::Cell, future::poll_fn, pin::pin, task::Poll};
 
 use garcon_base::errors::error_metadata;
@@ -25,7 +26,7 @@ struct PausedWriter {
 impl AtomicJsonWriter<ProjectSettings> for PausedWriter {
     async fn write_json(
         &self,
-        path: &str,
+        path: &Path,
         settings: &ProjectSettings,
     ) -> Result<(), AtomicWriteFailure> {
         if self.pause.get() {
@@ -148,7 +149,7 @@ struct FaultWriter {
 impl AtomicJsonWriter<ProjectSettings> for FaultWriter {
     async fn write_json(
         &self,
-        path: &str,
+        path: &Path,
         settings: &ProjectSettings,
     ) -> Result<(), AtomicWriteFailure> {
         self.writes.set(self.writes.get() + 1);
@@ -755,7 +756,7 @@ mod desired_archive_state {
     impl AtomicJsonWriter<ProjectSettings> for PausedFaultWriter {
         async fn write_json(
             &self,
-            path: &str,
+            path: &Path,
             settings: &ProjectSettings,
         ) -> Result<(), AtomicWriteFailure> {
             if let Some(renamed) = self.failure.get() {

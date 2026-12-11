@@ -524,7 +524,7 @@ struct FaultWriter {
 impl AtomicBytesWriter for FaultWriter {
     async fn write_bytes(
         &self,
-        path: &str,
+        path: &Path,
         payload: &[u8],
     ) -> std::result::Result<(), AtomicWriteFailure> {
         self.write_started.notify_one();

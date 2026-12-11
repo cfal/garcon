@@ -262,11 +262,7 @@ mod tests {
 
         async fn write_onto_directory(directory: &Path) -> WriteFileError {
             JsonFileStore::default()
-                .write_json_file_atomic(
-                    directory.to_str().unwrap(),
-                    &json!({}),
-                    JsonWriteOptions::default(),
-                )
+                .write_json_file_atomic(directory, &json!({}), JsonWriteOptions::default())
                 .await
                 .unwrap_err()
         }
@@ -298,7 +294,7 @@ mod tests {
             let read_corrupt = || async {
                 std::fs::write(&corrupt_path, "{").unwrap();
                 JsonFileStore::default()
-                    .read_json_state_file(corrupt_path.to_str().unwrap(), || (), |_| Ok(()))
+                    .read_json_state_file(&corrupt_path, || (), |_| Ok(()))
                     .await
                     .unwrap_err()
             };

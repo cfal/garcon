@@ -90,7 +90,7 @@ impl RegistryWriter for JsonFileStore {
         path: &Path,
         snapshot: &ChatRegistrySnapshot,
     ) -> Result<(), RegistryWriteFailure> {
-        self.write_json(&path.to_string_lossy(), snapshot).await
+        self.write_json(path, snapshot).await
     }
 }
 

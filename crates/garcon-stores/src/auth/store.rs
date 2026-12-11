@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::io;
+use std::path::Path;
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;
@@ -166,7 +167,7 @@ pub trait AuthWriter {
 #[async_trait::async_trait(?Send)]
 impl AuthWriter for JsonFileStore {
     async fn write(&self, path: &str, value: &Value) -> Result<(), AuthWriteFailure> {
-        self.write_json(path, value)
+        self.write_json(Path::new(path), value)
             .await
             .map_err(|failure| AuthWriteFailure {
                 renamed: failure.renamed,
@@ -215,7 +216,7 @@ impl AuthAccountStore {
         let disk = JsonFileStore::default();
         let parsed = disk
             .read_json_state_file(
-                &file_path,
+                Path::new(&file_path),
                 || ParsedAuth {
                     jwt_secret: None,
                     account: None,
@@ -225,7 +226,7 @@ impl AuthAccountStore {
             )
             .await?;
         let sessions = disk
-            .read_json_state_file(&sessions_file_path, Vec::new, |value| {
+            .read_json_state_file(Path::new(&sessions_file_path), Vec::new, |value| {
                 Ok(parse_stored_sessions(&value)?)
             })
             .await?;

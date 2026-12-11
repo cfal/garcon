@@ -286,7 +286,7 @@ struct FaultWriter {
 impl AtomicBytesWriter for FaultWriter {
     async fn write_bytes(
         &self,
-        path: &str,
+        path: &Path,
         payload: &[u8],
     ) -> std::result::Result<(), AtomicWriteFailure> {
         self.started.notify_one();
@@ -786,7 +786,7 @@ async fn keeps_a_post_rename_snippet_name_reserved_across_catalogs() {
     impl AtomicBytesWriter for SyncFailure {
         async fn write_bytes(
             &self,
-            path: &str,
+            path: &Path,
             payload: &[u8],
         ) -> std::result::Result<(), AtomicWriteFailure> {
             JsonFileStore::default().write_bytes(path, payload).await?;

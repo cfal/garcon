@@ -1,5 +1,6 @@
 use garcon_base::persistence::Persistence;
 use garcon_base::reference_retention::RetainReferences;
+use std::path::Path;
 use std::{collections::HashSet, error::Error, rc::Rc};
 
 use garcon_base::{
@@ -331,7 +332,7 @@ impl PreambleStore {
                         );
                     }
                     writer
-                        .write_bytes(&path, &payload)
+                        .write_bytes(Path::new(&path), &payload)
                         .await
                         .map_err(map_catalog_write_error::<PreamblePolicy>)?;
                 }

@@ -1,11 +1,11 @@
 use std::error::Error;
+use std::ffi::OsString;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use futures::future::LocalBoxFuture;
 use garcon_js::clock::{Clock, InvalidTimeValue, SystemClock, to_iso_string};
 use garcon_js::json::Opaque;
-use garcon_js::path::native;
 use serde::Serialize;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
@@ -31,8 +31,8 @@ pub struct CorruptStateFileError {
 }
 
 impl CorruptStateFileError {
-    fn new(file_path: &str, quarantine_path: Option<String>, cause: BoxError) -> Self {
-        let basename = native::basename(file_path);
+    fn new(file_path: &Path, quarantine_path: Option<PathBuf>, cause: BoxError) -> Self {
+        let basename = file_name_text(file_path);
         let message = if quarantine_path.is_some() {
             format!(
                 "State file {basename} is corrupt. Restore a valid state file before starting; keep the quarantine."
@@ -41,8 +41,8 @@ impl CorruptStateFileError {
             format!("State file {basename} is corrupt and could not be quarantined.")
         };
         Self {
-            file_path: file_path.into(),
-            quarantine_path,
+            file_path: file_path.display().to_string(),
+            quarantine_path: quarantine_path.map(|path| path.display().to_string()),
             message,
             cause,
         }
@@ -102,7 +102,7 @@ impl AtomicWriteFailure {
 pub trait AtomicJsonWriter<T: ?Sized> {
     fn write_json<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
-        path: &'life1 str,
+        path: &'life1 Path,
         value: &'life2 T,
     ) -> LocalBoxFuture<'async_trait, Result<(), AtomicWriteFailure>>
     where
@@ -115,7 +115,7 @@ pub trait AtomicJsonWriter<T: ?Sized> {
 pub trait AtomicBytesWriter {
     fn write_bytes<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
-        path: &'life1 str,
+        path: &'life1 Path,
         payload: &'life2 [u8],
     ) -> LocalBoxFuture<'async_trait, Result<(), AtomicWriteFailure>>
     where
@@ -156,7 +156,7 @@ impl<C: Clock, G: Fn() -> Uuid> JsonFileStore<C, G> {
 
     pub async fn read_json_state_file<T>(
         &self,
-        file_path: &str,
+        file_path: &Path,
         empty: impl FnOnce() -> T,
         normalize: impl FnOnce(Opaque) -> Result<T, BoxError>,
     ) -> Result<T, ReadJsonStateError> {
@@ -176,25 +176,27 @@ impl<C: Clock, G: Fn() -> Uuid> JsonFileStore<C, G> {
             Err(error) => return Err(error.into()),
         };
 
-        let parsed =
-            parse_stored_json(&String::from_utf8_lossy(&raw), &native::basename(file_path))
-                .map_err(BoxError::from)
-                .and_then(normalize);
+        let parsed = parse_stored_json(&String::from_utf8_lossy(&raw), &file_name_text(file_path))
+            .map_err(BoxError::from)
+            .and_then(normalize);
         match parsed {
             Ok(state) => Ok(state),
             Err(cause) => Err(self.quarantine_state_file(file_path, cause).await),
         }
     }
 
-    async fn quarantine_state_file(&self, file_path: &str, cause: BoxError) -> ReadJsonStateError {
+    async fn quarantine_state_file(&self, file_path: &Path, cause: BoxError) -> ReadJsonStateError {
         let logger = create_logger("json-file-store");
-        let dir = native::dirname(file_path);
+        let dir = containing_dir(file_path);
         let timestamp = match to_iso_string(self.clock.now_ms()) {
             Ok(timestamp) => timestamp.replace(['-', ':', '.'], ""),
             Err(error) => return error.into(),
         };
         let uuid = (self.uuid)().simple().to_string();
-        let path = format!("{file_path}{QUARANTINE_INFIX}{timestamp}-{}", &uuid[..8]);
+        let path = with_suffix(
+            file_path,
+            &format!("{QUARANTINE_INFIX}{timestamp}-{}", &uuid[..8]),
+        );
         if let Err(error) = fs::rename(file_path, &path).await {
             if error.kind() == io::ErrorKind::NotFound {
                 match newest_quarantine_path(file_path).await {
@@ -204,27 +206,32 @@ impl<C: Clock, G: Fn() -> Uuid> JsonFileStore<C, G> {
                     }
                     Ok(None) => {}
                     Err(lookup) => {
-                        logger.error(&format!("State file {file_path} is corrupt and its quarantine could not be located. {lookup}"));
+                        logger.error(&format!("State file {} is corrupt and its quarantine could not be located. {lookup}", file_path.display()));
                         return CorruptStateFileError::new(file_path, None, lookup.into()).into();
                     }
                 }
             }
             logger.error(&format!(
-                "State file {file_path} is corrupt and could not be quarantined. {error}"
+                "State file {} is corrupt and could not be quarantined. {error}",
+                file_path.display()
             ));
             return CorruptStateFileError::new(file_path, None, error.into()).into();
         }
         if let Err(error) = sync_directory(dir).await {
-            logger.error(&format!("State file {file_path} was quarantined to {path}, but the directory sync failed. {error}"));
+            logger.error(&format!(
+                "State file {} was quarantined to {}, but the directory sync failed. {error}",
+                file_path.display(),
+                path.display()
+            ));
             return CorruptStateFileError::new(file_path, Some(path), error.into()).into();
         }
-        logger.error(&format!("State file {file_path} is corrupt and was quarantined to {path}. Restore a valid state file before starting; keep the quarantine. {cause}"));
+        logger.error(&format!("State file {} is corrupt and was quarantined to {}. Restore a valid state file before starting; keep the quarantine. {cause}", file_path.display(), path.display()));
         CorruptStateFileError::new(file_path, Some(path), cause).into()
     }
 
     pub async fn write_json_file_atomic(
         &self,
-        file_path: &str,
+        file_path: &Path,
         value: &(impl Serialize + ?Sized),
         options: JsonWriteOptions,
     ) -> Result<(), WriteFileError> {
@@ -238,17 +245,16 @@ impl<C: Clock, G: Fn() -> Uuid> JsonFileStore<C, G> {
 
     pub async fn write_file_atomic(
         &self,
-        file_path: &str,
+        file_path: &Path,
         payload: &[u8],
         access: FileAccess,
     ) -> Result<(), WriteFileError> {
-        let dir = native::dirname(file_path);
-        let base = native::basename(file_path);
+        let dir = containing_dir(file_path);
+        let base = file_name_text(file_path);
         let temporary_name = format!(".{base}.{}.{}.tmp", std::process::id(), (self.uuid)());
-        let temporary_path = native::join(&[&dir, &temporary_name]);
-        fs::create_dir_all(&dir).await?;
-        let result =
-            write_candidate(&temporary_path, file_path, &dir, &base, payload, access).await;
+        let temporary_path = file_path.with_file_name(&temporary_name);
+        fs::create_dir_all(dir).await?;
+        let result = write_candidate(&temporary_path, file_path, dir, &base, payload, access).await;
         if result.is_err() {
             let _ = fs::remove_file(&temporary_path).await;
         }
@@ -259,7 +265,7 @@ impl<C: Clock, G: Fn() -> Uuid> JsonFileStore<C, G> {
 impl<C: Clock, G: Fn() -> Uuid, T: Serialize + ?Sized> AtomicJsonWriter<T> for JsonFileStore<C, G> {
     fn write_json<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
-        path: &'life1 str,
+        path: &'life1 Path,
         value: &'life2 T,
     ) -> LocalBoxFuture<'async_trait, Result<(), AtomicWriteFailure>>
     where
@@ -286,7 +292,7 @@ impl<C: Clock, G: Fn() -> Uuid, T: Serialize + ?Sized> AtomicJsonWriter<T> for J
 impl<C: Clock, G: Fn() -> Uuid> AtomicBytesWriter for JsonFileStore<C, G> {
     fn write_bytes<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
-        path: &'life1 str,
+        path: &'life1 Path,
         payload: &'life2 [u8],
     ) -> LocalBoxFuture<'async_trait, Result<(), AtomicWriteFailure>>
     where
@@ -316,10 +322,10 @@ pub async fn repair_private_permissions(
     }
 }
 
-async fn newest_quarantine_path(file_path: &str) -> io::Result<Option<String>> {
-    let dir = native::dirname(file_path);
-    let prefix = format!("{}{QUARANTINE_INFIX}", native::basename(file_path));
-    let mut entries = match fs::read_dir(&dir).await {
+async fn newest_quarantine_path(file_path: &Path) -> io::Result<Option<PathBuf>> {
+    let dir = containing_dir(file_path);
+    let prefix = format!("{}{QUARANTINE_INFIX}", file_name_text(file_path));
+    let mut entries = match fs::read_dir(dir).await {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
@@ -335,13 +341,33 @@ async fn newest_quarantine_path(file_path: &str) -> io::Result<Option<String>> {
             newest = Some(entry);
         }
     }
-    Ok(newest.map(|entry| native::join(&[&dir, &entry])))
+    Ok(newest.map(|entry| file_path.with_file_name(entry)))
+}
+
+fn containing_dir(file_path: &Path) -> &Path {
+    file_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+fn file_name_text(file_path: &Path) -> String {
+    file_path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn with_suffix(file_path: &Path, suffix: &str) -> PathBuf {
+    let mut path = OsString::from(file_path.as_os_str());
+    path.push(suffix);
+    PathBuf::from(path)
 }
 
 async fn write_candidate(
-    temporary_path: &str,
-    file_path: &str,
-    dir: &str,
+    temporary_path: &Path,
+    file_path: &Path,
+    dir: &Path,
     base: &str,
     payload: &[u8],
     access: FileAccess,
@@ -359,7 +385,7 @@ async fn write_candidate(
 
     async {
         #[cfg(feature = "test-support")]
-        testing::before_rename(Path::new(file_path)).await?;
+        testing::before_rename(file_path).await?;
         fs::rename(temporary_path, file_path).await
     }
     .await
@@ -369,7 +395,7 @@ async fn write_candidate(
         cause,
     })?;
     #[cfg(all(unix, feature = "test-support"))]
-    crate::process_test_gate::hold_at(Path::new(file_path), "after-rename");
+    crate::process_test_gate::hold_at(file_path, "after-rename");
     sync_directory(dir).await.map_err(|cause| AtomicJsonWriteError {
         renamed: true,
         message: format!("Atomic write of {base} renamed the candidate but could not confirm directory durability: {cause}"),

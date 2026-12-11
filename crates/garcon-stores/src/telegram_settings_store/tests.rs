@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::path::Path;
 
 use garcon_base::json_file_store::{QUARANTINE_INFIX, ReadJsonStateError};
 use garcon_js::clock::{ManualClock, SystemClock};
@@ -273,7 +274,7 @@ struct FailingWriter {
 impl AtomicJsonWriter<NotificationSecretsSnapshot> for FailingWriter {
     async fn write_json(
         &self,
-        path: &str,
+        path: &Path,
         candidate: &NotificationSecretsSnapshot,
     ) -> Result<(), AtomicWriteFailure> {
         if self.fail_before_write.replace(false) {

@@ -125,7 +125,7 @@ pub trait MetadataWriter {
 #[async_trait(?Send)]
 impl MetadataWriter for JsonFileStore {
     async fn write(&self, path: &Path, snapshot: &MetadataSnapshot) -> Result<(), BoxError> {
-        self.write_json(&path.to_string_lossy(), snapshot)
+        self.write_json(path, snapshot)
             .await
             .map_err(|failure| failure.cause)
     }

@@ -38,11 +38,7 @@ async fn failed_candidate_write_preserves_the_target_and_discards_the_candidate(
     if let Some(dir) = file_size_limited_test_dir() {
         let path = dir.join(TARGET);
         let result = JsonFileStore::default()
-            .write_file_atomic(
-                path.to_str().unwrap(),
-                b"{\"value\":2}\n",
-                FileAccess::ProcessDefault,
-            )
+            .write_file_atomic(&path, b"{\"value\":2}\n", FileAccess::ProcessDefault)
             .await;
         let bytes = fs::read(path).await.unwrap();
         assert!(
@@ -70,10 +66,7 @@ async fn atomic_writer_traits_persist_private_files_and_report_rename_phase() {
     let json_path = dir.path().join("state.json");
     let store = JsonFileStore::default();
     store
-        .write_json(
-            json_path.to_str().unwrap(),
-            &serde_json::json!({"ok": true}),
-        )
+        .write_json(&json_path, &serde_json::json!({"ok": true}))
         .await
         .unwrap();
     assert_eq!(
@@ -105,13 +98,85 @@ async fn atomic_writer_traits_persist_private_files_and_report_rename_phase() {
 
     let blocked = dir.path().join("blocked");
     fs::create_dir(&blocked).await.unwrap();
-    let pre_rename = store
-        .write_bytes(blocked.to_str().unwrap(), b"{}\n")
-        .await
-        .unwrap_err();
+    let pre_rename = store.write_bytes(&blocked, b"{}\n").await.unwrap_err();
     assert!(!pre_rename.renamed);
     assert!(matches!(
         pre_rename.cause.downcast_ref::<WriteFileError>(),
         Some(WriteFileError::Atomic(error)) if !error.renamed
     ));
+}
+
+#[test]
+fn path_operations_match_the_javascript_path_helpers_for_joined_state_files() {
+    use std::path::Path;
+
+    use garcon_js::path::native;
+
+    use super::{QUARANTINE_INFIX, containing_dir, file_name_text, with_suffix};
+
+    #[cfg(not(windows))]
+    let directories = [
+        "/",
+        "/workspace",
+        "/workspace/",
+        "/workspace//nested",
+        "/workspace/./nested",
+        "/workspace/a/../nested",
+        "/caf\u{e9}/d\u{f6}r",
+        "relative",
+        "relative/nested",
+        "./relative",
+        "../relative",
+        ".",
+        "",
+    ];
+    #[cfg(windows)]
+    let directories = [
+        "C:\\",
+        "C:\\workspace",
+        "C:/workspace",
+        "C:\\workspace\\\\nested",
+        "C:\\workspace\\.\\nested",
+        "C:\\workspace\\a\\..\\nested",
+        "\\\\server\\share",
+        "\\\\server\\share\\dir",
+        "relative\\nested",
+        ".\\relative",
+        "..\\relative",
+        ".",
+        "",
+    ];
+    for directory in directories {
+        for name in ["state.json", "caf\u{e9}.json"] {
+            let file = native::join(&[directory, name]);
+            let path = Path::new(&file);
+            let dirname = native::dirname(&file);
+            assert_eq!(
+                containing_dir(path).to_str(),
+                Some(dirname.as_str()),
+                "{file}"
+            );
+            assert_eq!(file_name_text(path), native::basename(&file), "{file}");
+            for sibling in [
+                format!("{name}{QUARANTINE_INFIX}20260101T000000000Z-abcdef12"),
+                format!(".{name}.4242.00000000-0000-4000-8000-000000000000.tmp"),
+            ] {
+                assert_eq!(
+                    path.with_file_name(&sibling).to_str(),
+                    Some(native::join(&[&dirname, &sibling]).as_str()),
+                    "{file} {sibling}"
+                );
+            }
+            let quarantine = with_suffix(
+                path,
+                &format!("{QUARANTINE_INFIX}20260101T000000000Z-abcdef12"),
+            );
+            assert_eq!(
+                quarantine.to_str(),
+                Some(format!("{file}{QUARANTINE_INFIX}20260101T000000000Z-abcdef12").as_str()),
+                "{file}"
+            );
+            assert_eq!(path.display().to_string(), file);
+        }
+    }
 }

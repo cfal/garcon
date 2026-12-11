@@ -6,6 +6,7 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_js::{json, path::native};
 use serde::Serialize;
 use serde_json::Value;
+use std::path::Path;
 
 const SECRET_FILE: &str = "executor-secret.json";
 
@@ -38,7 +39,11 @@ pub(crate) async fn load_listener_secret(data_dir: &str) -> ExecutorResult<Strin
     assert_private_file(&file).await?;
     let store = JsonFileStore::default();
     if let Some(secret) = store
-        .read_json_state_file(&file, || None, |value| parse_secret(&value).map(Some))
+        .read_json_state_file(
+            Path::new(&file),
+            || None,
+            |value| parse_secret(&value).map(Some),
+        )
         .await?
     {
         return Ok(secret);
@@ -51,7 +56,7 @@ pub(crate) async fn load_listener_secret(data_dir: &str) -> ExecutorResult<Strin
     }
     store
         .write_json_file_atomic(
-            &file,
+            Path::new(&file),
             &Credential {
                 version: 1,
                 secret: &secret,
