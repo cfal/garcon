@@ -33,7 +33,7 @@ use super::{
     prepare::{PreparedSource, prepare_source},
     progress::{MigratedChat, MigrationProgress, large_on_demand},
     recovery::{RecoveryOutcome, recover_under_custody},
-    scan::{ScannedChat, ScannedKind, scan_ledger_root},
+    scan::{ItemKind, ScannedChat, scan_ledger_root},
     worker::{Job, MigrationWorker, VerifiedLedger, WorkerSteps},
 };
 
@@ -42,12 +42,6 @@ const CHECKOUT_POLL: Duration = Duration::from_millis(20);
 const LIVE_TURN_POLL: Duration = Duration::from_millis(200);
 const ADMIT_BATCH: usize = 256;
 const BUSY_WALK_BATCH: usize = 256;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ItemKind {
-    Migrate,
-    Recover,
-}
 
 #[derive(Debug, Clone)]
 pub(super) struct Item {
@@ -635,10 +629,7 @@ impl LedgerMigration {
             {
                 continue;
             }
-            let kind = match kind {
-                ScannedKind::Recover => ItemKind::Recover,
-                ScannedKind::Migrate => ItemKind::Migrate,
-            };
+            let kind = *kind;
             state.count(chat_id, kind);
             state.queue.insert(
                 Item {

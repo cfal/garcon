@@ -10,19 +10,19 @@ use crate::{
 use super::files::{ChatFiles, non_empty_size, sidecar};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScannedKind {
+pub(super) enum ItemKind {
     Migrate,
     Recover,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScannedChat {
+pub(super) struct ScannedChat {
     pub chat_id: String,
-    pub kind: ScannedKind,
+    pub kind: ItemKind,
     pub source_bytes: u64,
 }
 
-pub fn scan_ledger_root(root: &Path) -> io::Result<Vec<ScannedChat>> {
+pub(super) fn scan_ledger_root(root: &Path) -> io::Result<Vec<ScannedChat>> {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -39,8 +39,8 @@ pub fn scan_ledger_root(root: &Path) -> io::Result<Vec<ScannedChat>> {
         }
     }
     found.sort_by(|left, right| {
-        (left.kind != ScannedKind::Recover)
-            .cmp(&(right.kind != ScannedKind::Recover))
+        (left.kind != ItemKind::Recover)
+            .cmp(&(right.kind != ItemKind::Recover))
             .then(right.source_bytes.cmp(&left.source_bytes))
             .then(left.chat_id.cmp(&right.chat_id))
     });
@@ -62,10 +62,9 @@ fn scan_entry(entry: io::Result<fs::DirEntry>) -> io::Result<Option<ScannedChat>
     if legacy_bytes == 0 {
         return Ok(None);
     }
-    let kind = if non_empty_size(&files.v4())? > 0 {
-        ScannedKind::Recover
-    } else {
-        ScannedKind::Migrate
+    let kind = match probe_regular_file(&files.v4())? {
+        RegularFileProbe::Regular(1..) => ItemKind::Recover,
+        _ => ItemKind::Migrate,
     };
     Ok(Some(ScannedChat {
         chat_id,
