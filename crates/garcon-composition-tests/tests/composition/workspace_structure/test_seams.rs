@@ -26,7 +26,7 @@ const TEST_SEAMS: [(&str, [usize; 3]); 32] = [
     ("garcon-chats", [0, 0, 0]),
     ("garcon-cli", [0, 0, 0]),
     ("garcon-contract", [1, 0, 0]),
-    ("garcon-controller", [40, 3, 6]),
+    ("garcon-controller", [39, 2, 6]),
     ("garcon-execution", [0, 0, 1]),
     ("garcon-executor", [8, 0, 3]),
     ("garcon-http", [13, 0, 7]),
@@ -40,7 +40,7 @@ const TEST_SEAMS: [(&str, [usize; 3]); 32] = [
     ("garcon-remote-client", [0, 0, 12]),
     ("garcon-runtime", [42, 0, 8]),
     ("garcon-search", [3, 0, 0]),
-    ("garcon-stores", [3, 0, 24]),
+    ("garcon-stores", [3, 0, 23]),
     ("garcon-tls", [0, 0, 0]),
 ];
 

@@ -12,7 +12,6 @@ use garcon_stores::tickets::{
     Facet,
     contracts::{TicketAuthority, TicketCaller, TicketMutationContext},
     service::{TicketService, TicketServiceOptions},
-    store::TicketStoreOptions,
 };
 use serde_json::Value;
 use tokio::{runtime::Runtime, task::LocalSet};
@@ -27,13 +26,13 @@ pub struct TestTicketService {
 }
 
 impl TestTicketService {
-    pub fn new(path: &Path, store: TicketStoreOptions, options: TicketServiceOptions) -> Self {
+    pub fn new(path: &Path, options: TicketServiceOptions) -> Self {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
         let local = LocalSet::new();
         let service = local
-            .block_on(&runtime, TicketService::open(path, store, options))
+            .block_on(&runtime, TicketService::open(path, options))
             .unwrap();
         Self {
             service,

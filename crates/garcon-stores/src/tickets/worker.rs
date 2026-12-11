@@ -11,7 +11,7 @@ use crate::private_sqlite::worker::{Class, Permit, Refused, Worker};
 use super::{
     errors::{Result, TicketFault, ticket_storage_unavailable},
     service::TicketInvalidation,
-    store::{TicketStore, TicketStoreOptions},
+    store::TicketStore,
 };
 use crate::error::StoreError;
 
@@ -28,7 +28,6 @@ pub(super) struct TicketPermit(Permit<TicketStore, u64>);
 impl TicketDb {
     pub(super) async fn open(
         path: &Path,
-        options: TicketStoreOptions,
         listener: Rc<OnceCell<TicketInvalidation>>,
     ) -> Result<Self> {
         let path = path.to_owned();
@@ -36,7 +35,7 @@ impl TicketDb {
             "garcon-tickets-db",
             (CAPACITY, 0),
             move || {
-                let store = TicketStore::open(&path, options).ok()?;
+                let store = TicketStore::open(&path).ok()?;
                 let store_id = store.store_id().to_owned();
                 Some((store, store_id))
             },

@@ -3,8 +3,7 @@ use std::{rc::Rc, time::Duration};
 use garcon_base::subscription::Subscription;
 use garcon_stores::{
     pull_request_reviews::store::ReviewStoreTestOptions,
-    telegram_settings_store::testing::WriteGate,
-    tickets::{setup::TicketRuntime, store::TicketStoreOptions},
+    telegram_settings_store::testing::WriteGate, tickets::setup::TicketRuntime,
 };
 
 use garcon_pull_request_reviews::setup_worker::PullRequestReviewsRuntime;
@@ -26,7 +25,6 @@ pub(crate) struct ControllerTestHooks {
     pub workspace_route_inventory: Vec<(String, bool)>,
     pub before_listener_bind: Option<ObserveStores>,
     pub review_store: ReviewStoreTestOptions,
-    pub ticket_store: TicketStoreOptions,
     pub telegram_settings_writes: Option<Rc<WriteGate>>,
     pub close_reviews_on_start: bool,
     pub local_hold_reap: bool,

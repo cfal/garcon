@@ -2,16 +2,22 @@ use std::{
     future::Future,
     io::{Read, Write},
     net::{SocketAddr, TcpStream as BlockingSocket},
+    path::PathBuf,
+    sync::mpsc::{RecvTimeoutError, SyncSender},
     task::Poll,
     time::Duration,
 };
 
+use garcon_base::{
+    panic_containment::test_fault::{self, Gate},
+    path_boundary::realpath,
+};
 use garcon_contract::{
     chat_search::{TranscriptSearchPhase, TranscriptSearchStatusV1},
     ws_events::{ServerWsMessage, TranscriptSearchStatusMessage, parse_server_ws_message},
 };
 use garcon_stores::{
-    pull_request_reviews::store::ReviewStoreTestOptions, tickets::store::TicketStoreOptions,
+    fault_points::TICKETS_AFTER_OPEN, pull_request_reviews::store::ReviewStoreTestOptions,
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -189,47 +195,81 @@ enum HeldDatabase {
     Reviews,
 }
 
+enum HeldOpen {
+    Gate(Gate),
+    Hook {
+        opened: oneshot::Receiver<()>,
+        release: SyncSender<()>,
+    },
+}
+
+impl HeldOpen {
+    async fn entered(&mut self) {
+        match self {
+            Self::Gate(gate) => gate.entered().await,
+            Self::Hook { opened, .. } => opened.await.unwrap(),
+        }
+    }
+
+    fn release(self) {
+        match self {
+            Self::Gate(gate) => gate.release(),
+            Self::Hook { release, .. } => release.send(()).unwrap(),
+        }
+    }
+}
+
 async fn start_with_held_database_open(
     config: ServerConfig,
     database: HeldDatabase,
 ) -> (Controller, TcpStream) {
-    let (opened, opening) = std::sync::mpsc::sync_channel(1);
-    let (release, held) = std::sync::mpsc::sync_channel(1);
     let bound = Duration::from_secs(10);
-    let hold = move || {
-        opened
-            .send(())
-            .map_err(Box::<dyn std::error::Error>::from)?;
-        held.recv_timeout(bound)
-            .map_err(Box::<dyn std::error::Error>::from)?;
-        Ok(())
-    };
     let mut hooks = ControllerTestHooks::default();
-    match database {
+    let mut held = match database {
         HeldDatabase::Tickets => {
-            hooks.ticket_store = TicketStoreOptions {
-                after_database_open: Some(Box::new(hold)),
-                ..Default::default()
-            };
+            let workspace = PathBuf::from(&config.workspace_dir);
+            std::fs::create_dir_all(&workspace).unwrap();
+            let database = realpath(&workspace).await.unwrap().join("tickets.sqlite");
+            HeldOpen::Gate(test_fault::hold(TICKETS_AFTER_OPEN, &database))
         }
         HeldDatabase::Reviews => {
+            let (opening, opened) = oneshot::channel();
+            let (release, held) = std::sync::mpsc::sync_channel(1);
             hooks.review_store = ReviewStoreTestOptions {
-                after_database_open: Some(Box::new(hold)),
+                after_database_open: Some(Box::new(move || {
+                    opening.send(()).map_err(|()| {
+                        Box::<dyn std::error::Error>::from("the review open hold was abandoned")
+                    })?;
+                    held.recv_timeout(bound)
+                        .map_err(Box::<dyn std::error::Error>::from)?;
+                    Ok(())
+                })),
                 ..Default::default()
             };
+            HeldOpen::Hook { opened, release }
         }
-    }
+    };
     let (address, target) = oneshot::channel();
     let browser =
         tokio::task::spawn_blocking(move || open_browser_socket(target.blocking_recv().unwrap()));
-    let startup = tokio::task::spawn_local(Controller::start_with_test_hooks(config, None, hooks));
-    tokio::task::spawn_blocking(move || opening.recv_timeout(bound))
-        .await
-        .unwrap()
-        .expect("the real SQLite open entered its hold");
+    let mut startup =
+        tokio::task::spawn_local(Controller::start_with_test_hooks(config, None, hooks));
+    let (holding, waiting) = std::sync::mpsc::channel::<()>();
+    let mut bound_elapsed = tokio::task::spawn_blocking(move || {
+        waiting.recv_timeout(bound) == Err(RecvTimeoutError::Timeout)
+    });
+    tokio::select! {
+        biased;
+        () = held.entered() => drop(holding),
+        started = &mut startup => panic!(
+            "controller startup ended before its database open was held (started: {})",
+            matches!(started, Ok(Ok(_)))
+        ),
+        _ = &mut bound_elapsed => panic!("the database open was not held within {bound:?}"),
+    }
     tokio::time::advance(Duration::from_secs(1)).await;
     tokio::task::yield_now().await;
-    release.send(()).unwrap();
+    held.release();
     let controller = startup.await.unwrap().unwrap();
     address
         .send(SocketAddr::from((

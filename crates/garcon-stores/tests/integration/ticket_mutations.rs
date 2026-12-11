@@ -24,7 +24,6 @@ use garcon_stores::tickets::{
         markup_ticket_context, ticket_authority_key,
     },
     service::TicketServiceOptions,
-    store::TicketStoreOptions,
 };
 use serde_json::{Value, json};
 
@@ -97,7 +96,6 @@ impl Fixture {
         ));
         let tickets = TicketService::new(
             root.path(),
-            TicketStoreOptions::default(),
             options(
                 chats.clone(),
                 commands_enabled.clone(),
@@ -244,7 +242,6 @@ impl Fixture {
         self.tickets.close();
         self.tickets = TicketService::new(
             self.root.path(),
-            TicketStoreOptions::default(),
             options(
                 self.chats.clone(),
                 self.commands_enabled.clone(),
