@@ -78,8 +78,9 @@ to maintain a second implementation or to keep unobservable JS quirks.
   histories, executor link frames, WebSocket client messages, other
   files) is read with `from_str` and `from_slice`, which replace a lone
   surrogate escape with U+FFFD; nothing downstream learns that a
-  replacement happened, except that a stored scheduled prompt whose prompt
-  text held one loads disabled, so a stored command never runs altered.
+  replacement happened, except that a stored scheduled prompt whose text
+  held a lone surrogate escape or invalid UTF-8 loads disabled, so a stored
+  command never runs altered.
   Never carry the original token past the boundary, never make a validator
   reject a genuine U+FFFD, and never add a lossless string type to carry
   surrogates. Functions that work on UTF-16 code units are tested on those
