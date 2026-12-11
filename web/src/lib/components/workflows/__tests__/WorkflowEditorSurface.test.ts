@@ -1,5 +1,15 @@
 import { cleanup, render, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const scrollRegions = vi.hoisted(() => ({ registered: 0, released: 0 }));
+vi.mock('$lib/workspace/workspace-scroll-region.js', () => ({
+	registerNativeWorkspaceScrollRegion: () => {
+		scrollRegions.registered += 1;
+		return () => {
+			scrollRegions.released += 1;
+		};
+	},
+}));
 import { CompositeRendererProvider } from '$lib/workspace/composite-renderer-provider.js';
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import { SurfaceFrameBridge } from '$lib/workspace/surface-frame-context.js';
@@ -9,7 +19,10 @@ import WorkflowEditorSurfaceTestHost from './WorkflowEditorSurfaceTestHost.svelt
 
 afterEach(cleanup);
 
-function workspace(): WorkflowWorkspace {
+function workspace(
+	loadEditorRuntime: () => Promise<typeof import('$lib/workflows/source/workflow-editor-runtime.js')> = () =>
+		import('$lib/workflows/source/workflow-editor-runtime.js'),
+): WorkflowWorkspace {
 	const drafts = new Map<string, string>();
 	const storage: WorkflowDraftStorage = {
 		read: (id) => parsePersistedWorkflowDraft(id, drafts.get(id) ?? null),
@@ -24,7 +37,7 @@ function workspace(): WorkflowWorkspace {
 	const result = new WorkflowWorkspace({
 		validate: never,
 		simulate: never,
-		loadEditorRuntime: () => import('$lib/workflows/source/workflow-editor-runtime.js'),
+		loadEditorRuntime,
 		draftStorage: storage,
 		runViewStorage: { read: () => null, write: () => undefined, remove: () => undefined, removeAll: () => undefined },
 		runApi: {
@@ -79,6 +92,11 @@ describe('WorkflowEditorSurface restored presentation', () => {
 			timeout: 3000,
 		});
 		expect(draft.editor?.isAttached).toBe(true);
+		expect(bridge.active).toBe(true);
+		expect(bridge.focusPrimary()).toBe(true);
+		await waitFor(() =>
+			expect(rendered.container.querySelector('.cm-editor')?.contains(document.activeElement)).toBe(true),
+		);
 		workflows.destroy();
 	});
 
@@ -95,6 +113,80 @@ describe('WorkflowEditorSurface restored presentation', () => {
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		expect(rendered.container.querySelector('.cm-content')).toBeNull();
 		expect(draft.editor?.isAttached ?? false).toBe(false);
+		workflows.destroy();
+	});
+});
+
+describe('WorkflowEditorSurface occlusion', () => {
+	it('does not attach a late editor while occluded and attaches with focus when shown again', async () => {
+		const runtime = Promise.withResolvers<typeof import('$lib/workflows/source/workflow-editor-runtime.js')>();
+		const workflows = workspace(() => runtime.promise);
+		const draft = workflows.createDraft();
+		const bridge = new SurfaceFrameBridge();
+		const settings = createLocalSettingsStore();
+		const rendered = render(WorkflowEditorSurfaceTestHost, {
+			workflows,
+			settings,
+			bridge,
+			draftId: draft.id,
+		});
+		await waitFor(() => expect(bridge.active).toBe(true));
+		await rendered.rerender({ workflows, settings, bridge, draftId: draft.id, visible: false });
+		expect(bridge.active).toBe(false);
+		runtime.resolve(await import('$lib/workflows/source/workflow-editor-runtime.js'));
+		await waitFor(() => expect(draft.editor).not.toBeNull());
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(draft.editor?.isAttached).toBe(false);
+		expect(rendered.container.querySelector('.cm-editor')).toBeNull();
+		await rendered.rerender({ workflows, settings, bridge, draftId: draft.id, visible: true });
+		await waitFor(() => expect(draft.editor?.isAttached).toBe(true));
+		expect(bridge.focusPrimary()).toBe(true);
+		await waitFor(() =>
+			expect(rendered.container.querySelector('.cm-editor')?.contains(document.activeElement)).toBe(true),
+		);
+		workflows.destroy();
+	});
+
+	it('detaches the editor and releases its scroll region exactly once when occluded', async () => {
+		const workflows = workspace();
+		const draft = workflows.createDraft();
+		const bridge = new SurfaceFrameBridge();
+		const settings = createLocalSettingsStore();
+		const before = { ...scrollRegions };
+		const rendered = render(WorkflowEditorSurfaceTestHost, {
+			workflows,
+			settings,
+			bridge,
+			draftId: draft.id,
+		});
+		await waitFor(() => expect(draft.editor?.isAttached).toBe(true));
+		expect(scrollRegions.registered - before.registered).toBe(1);
+		await rendered.rerender({ workflows, settings, bridge, draftId: draft.id, visible: false });
+		expect(draft.editor?.isAttached).toBe(false);
+		expect(scrollRegions.released - before.released).toBe(1);
+		rendered.unmount();
+		expect(scrollRegions.released - before.released).toBe(1);
+		workflows.destroy();
+	});
+
+	it('does not reattach a late editor load after a renderer transfer', async () => {
+		const runtime = Promise.withResolvers<typeof import('$lib/workflows/source/workflow-editor-runtime.js')>();
+		const workflows = workspace(() => runtime.promise);
+		const draft = workflows.createDraft();
+		const bridge = new SurfaceFrameBridge();
+		const rendered = render(WorkflowEditorSurfaceTestHost, {
+			workflows,
+			settings: createLocalSettingsStore(),
+			bridge,
+			draftId: draft.id,
+		});
+		await waitFor(() => expect(bridge.active).toBe(true));
+		draft.view.prepareRendererTransfer();
+		runtime.resolve(await import('$lib/workflows/source/workflow-editor-runtime.js'));
+		await waitFor(() => expect(draft.editor).not.toBeNull());
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(draft.editor?.isAttached).toBe(false);
+		rendered.unmount();
 		workflows.destroy();
 	});
 });

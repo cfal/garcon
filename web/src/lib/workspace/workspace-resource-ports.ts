@@ -32,9 +32,9 @@ export type WorkspaceSingletons = Pick<SingletonSurfaceRegistry,
 	chatCanvasIfPresent(): Pick<CanvasController, 'prepareClose'> | null;
 };
 
-type TransferableEditor = Pick<NonNullable<FileViewSession['editor']>, 'prepareRendererTransfer'>;
+type TransferableRenderer = { prepareRendererTransfer(): void };
 
 export type WorkspaceWorkflows = Pick<WorkflowWorkspace, 'needsCloseConfirmation' | 'disposeSurface'> & {
-	draft(draftId: string): { readonly editor: TransferableEditor | null } | null;
-	run(runId: string): { readonly sourceView: { readonly editor: TransferableEditor | null } | null } | null;
+	draft(draftId: string): { readonly view: TransferableRenderer } | null;
+	run(runId: string): { readonly sourceView: TransferableRenderer | null } | null;
 };
