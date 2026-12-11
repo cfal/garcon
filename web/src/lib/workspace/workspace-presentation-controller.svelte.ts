@@ -1,6 +1,11 @@
 import type { AppShellStore } from '$lib/stores/app-shell.svelte.js';
 import { tick } from 'svelte';
-import type { WorkspaceFiles, WorkspaceSingletons, WorkspaceTerminals } from './workspace-resource-ports.js';
+import type {
+	WorkspaceFiles,
+	WorkspaceSingletons,
+	WorkspaceTerminals,
+	WorkspaceWorkflows,
+} from './workspace-resource-ports.js';
 import type { SurfaceFrameRegistry } from './surface-frame-registry.js';
 import type { WorkspaceInteractionGate } from './workspace-interaction-gate.svelte.js';
 import type { TransientLayerRegistry } from './transient-layers.svelte.js';
@@ -38,6 +43,7 @@ interface WorkspacePresentationControllerDeps {
 	workspaceInteractionGate: WorkspaceInteractionGate;
 	transientLayers: TransientLayerRegistry;
 	files: Pick<WorkspaceFiles, 'get'>;
+	workflows: Pick<WorkspaceWorkflows, 'draft'>;
 	singletons: Pick<WorkspaceSingletons, 'disposeSurface' | 'setPresentationVisible'>;
 	surfaceFrames?: SurfaceFrameRegistry;
 	onLayoutChanged?(snapshot: WorkspaceLayoutSnapshot): void;
@@ -116,6 +122,7 @@ export class WorkspacePresentationController {
 			frames: deps.surfaceFrames,
 			terminals: deps.terminals,
 			files: deps.files,
+			workflows: deps.workflows,
 		});
 		this.#presentationMode = deps.appShell.isMobile ? 'mobile' : 'desktop';
 		this.#requestedPresentationMode = this.#presentationMode;

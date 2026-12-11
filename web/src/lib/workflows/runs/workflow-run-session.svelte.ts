@@ -1,0 +1,412 @@
+import type { JsonObject } from '$shared/json';
+import type {
+	WorkflowAbandonRequest,
+	WorkflowBudgetPreviewRequest,
+	WorkflowBundle,
+	WorkflowBundleResponse,
+	WorkflowDecideRequest,
+	WorkflowExtendBudgetRequest,
+	WorkflowPreviewResponse,
+	WorkflowRetryRequest,
+	WorkflowRun,
+	WorkflowRunCommand,
+	WorkflowRunDetail,
+	WorkflowRunResponse,
+	WorkflowRunStatus,
+	WorkflowTraceOperation,
+} from '$shared/workflow-types';
+import { isDefiniteMutationFailure } from '$lib/api/client.js';
+import { isAbortError } from '$lib/utils/is-abort-error.js';
+import { createRandomId } from '$lib/utils/random-id.js';
+import type { EditorPresentationSettings } from '$lib/files/editor/code-editor-controller.svelte.js';
+import type { WorkflowEditorRuntimeModule } from '../source/workflow-editor-runtime.js';
+import { WorkflowSourceBuffer } from '../source/workflow-source-buffer.svelte.js';
+import { canonicalLfText, sourceRefRange } from '../source/workflow-source-offsets.js';
+import { WorkflowSourceView } from '../source/workflow-source-view.svelte.js';
+import { buildWorkflowTraceModel, type WorkflowTraceModel } from '../trace/workflow-trace-model.js';
+import {
+	parseTraceViewSnapshot,
+	WorkflowTraceViewState,
+	type WorkflowTraceViewSnapshot,
+} from '../trace/workflow-trace-view-state.svelte.js';
+
+export const WORKFLOW_RUN_POLL_INTERVAL_MS = 4_000;
+
+export type WorkflowRunAction =
+	| 'decide'
+	| 'stop'
+	| 'retry'
+	| 'abandon'
+	| 'archive'
+	| 'extend-budget';
+
+export interface WorkflowRunActionError {
+	readonly action: WorkflowRunAction;
+	readonly message: string;
+	readonly outcomeUnknown: boolean;
+}
+
+export type WorkflowRunPane = 'trace' | 'source';
+
+export interface WorkflowRunViewSnapshot {
+	readonly trace: WorkflowTraceViewSnapshot;
+	readonly pane: WorkflowRunPane;
+	readonly selectedFile: string | null;
+}
+
+export interface WorkflowRunViewStorage {
+	read(runId: string): WorkflowRunViewSnapshot | null;
+	write(runId: string, snapshot: WorkflowRunViewSnapshot): void;
+	remove(runId: string): void;
+}
+
+export interface WorkflowRunApi {
+	getRun(runId: string, cursor: string | undefined, signal: AbortSignal): Promise<WorkflowRunDetail>;
+	getBundle(digest: string, signal: AbortSignal): Promise<WorkflowBundleResponse>;
+	decide(request: WorkflowDecideRequest): Promise<WorkflowRunResponse>;
+	stop(request: WorkflowRunCommand): Promise<WorkflowRunResponse>;
+	retry(request: WorkflowRetryRequest): Promise<WorkflowRunResponse>;
+	abandon(request: WorkflowAbandonRequest): Promise<WorkflowRunResponse>;
+	archive(request: WorkflowRunCommand): Promise<WorkflowRunResponse>;
+	previewBudget(request: WorkflowBudgetPreviewRequest): Promise<WorkflowPreviewResponse>;
+	extendBudget(request: WorkflowExtendBudgetRequest): Promise<WorkflowRunResponse>;
+}
+
+const TERMINAL_RUN_STATUSES = new Set<WorkflowRunStatus>([
+	'completed',
+	'failed',
+	'stopped',
+	'abandoned',
+]);
+
+export function isTerminalRunStatus(status: WorkflowRunStatus): boolean {
+	return TERMINAL_RUN_STATUSES.has(status);
+}
+
+export function parseRunViewSnapshot(value: unknown): WorkflowRunViewSnapshot | null {
+	if (typeof value !== 'object' || value === null) return null;
+	const source = value as Record<string, unknown>;
+	return {
+		trace: parseTraceViewSnapshot(source.trace) ?? { view: 'graph', selectedId: null, camera: null },
+		pane: source.pane === 'source' ? 'source' : 'trace',
+		selectedFile: typeof source.selectedFile === 'string' ? source.selectedFile : null,
+	};
+}
+
+function mergeTrace(
+	first: readonly WorkflowTraceOperation[],
+	extra: readonly WorkflowTraceOperation[],
+): WorkflowTraceOperation[] {
+	const seen = new Set(first.map((operation) => operation.id));
+	return [...first, ...extra.filter((operation) => !seen.has(operation.id))];
+}
+
+export interface WorkflowRunSourceDeps {
+	loadEditorRuntime(): Promise<WorkflowEditorRuntimeModule>;
+	editorSettings(): EditorPresentationSettings;
+}
+
+export class WorkflowRunSession {
+	detail = $state.raw<WorkflowRunDetail | null>(null);
+	loading = $state(false);
+	loadError = $state<string | null>(null);
+	bundle = $state.raw<WorkflowBundle | null>(null);
+	bundleError = $state<string | null>(null);
+	pane = $state<WorkflowRunPane>('trace');
+	selectedFile = $state<string | null>(null);
+	pendingAction = $state<WorkflowRunAction | null>(null);
+	actionError = $state.raw<WorkflowRunActionError | null>(null);
+	sourceView = $state.raw<WorkflowSourceView | null>(null);
+	readonly traceView: WorkflowTraceViewState;
+	#bundleDigest: string | null = null;
+	#extraTrace: WorkflowTraceOperation[] = [];
+	#nextCursor = $state<string | null>(null);
+	#controller: AbortController | null = null;
+	#bundleController: AbortController | null = null;
+	#generation = 0;
+	#disposed = false;
+	readonly #intentIds = new Map<string, string>();
+	readonly #model = $derived.by(() => {
+		const detail = this.detail;
+		return buildWorkflowTraceModel('live', detail?.trace ?? [], detail?.pending ?? [], {
+			runActive: detail ? !isTerminalRunStatus(detail.run.status) : false,
+		});
+	});
+
+	constructor(
+		readonly runId: string,
+		private readonly api: WorkflowRunApi,
+		private readonly storage: WorkflowRunViewStorage,
+		private readonly sourceDeps: WorkflowRunSourceDeps,
+	) {
+		const snapshot = storage.read(runId);
+		this.pane = snapshot?.pane ?? 'trace';
+		this.selectedFile = snapshot?.selectedFile ?? null;
+		this.traceView = new WorkflowTraceViewState(snapshot?.trace ?? null, () => {
+			this.sourceView?.syncMarkers();
+			this.#persist();
+		});
+	}
+
+	get model(): WorkflowTraceModel {
+		return this.#model;
+	}
+
+	get run(): WorkflowRun | null {
+		return this.detail?.run ?? null;
+	}
+
+	get active(): boolean {
+		const run = this.run;
+		return run !== null && !isTerminalRunStatus(run.status);
+	}
+
+	get hasMoreTrace(): boolean {
+		return this.#nextCursor !== null;
+	}
+
+	setPane(pane: WorkflowRunPane): void {
+		if (this.pane === pane) return;
+		this.pane = pane;
+		this.#persist();
+	}
+
+	selectFile(path: string): void {
+		if (this.selectedFile === path) return;
+		this.selectedFile = path;
+		this.#replaceSourceView();
+		this.#persist();
+	}
+
+	showSource(ref: { relativeFile: string; line: number; bundleDigest: string }): boolean {
+		const bundle = this.bundle;
+		if (!bundle || ref.bundleDigest !== this.#bundleDigest || !(ref.relativeFile in bundle.files)) {
+			return false;
+		}
+		this.selectFile(ref.relativeFile);
+		this.setPane('source');
+		this.sourceView?.revealLine(ref.line);
+		return true;
+	}
+
+	async refresh(): Promise<void> {
+		if (this.#disposed) return;
+		this.#controller?.abort();
+		const controller = new AbortController();
+		this.#controller = controller;
+		const generation = ++this.#generation;
+		this.loading = true;
+		try {
+			const detail = await this.api.getRun(this.runId, undefined, controller.signal);
+			if (generation !== this.#generation || this.#disposed) return;
+			this.#publish(detail);
+			this.loadError = null;
+			void this.#ensureBundle(detail.run.bundleDigest);
+		} catch (error) {
+			if (generation !== this.#generation || this.#disposed || isAbortError(error)) return;
+			this.loadError = error instanceof Error ? error.message : String(error);
+		} finally {
+			if (generation === this.#generation) {
+				this.loading = false;
+				this.#controller = null;
+			}
+		}
+	}
+
+	async loadMoreTrace(): Promise<void> {
+		const cursor = this.#nextCursor;
+		if (!cursor || this.#disposed) return;
+		const generation = this.#generation;
+		try {
+			const page = await this.api.getRun(this.runId, cursor, new AbortController().signal);
+			if (generation !== this.#generation || this.#disposed) return;
+			this.#extraTrace = mergeTrace(this.#extraTrace, page.trace);
+			this.#nextCursor = page.nextCursor ?? null;
+			const detail = this.detail;
+			if (detail) this.detail = { ...detail, trace: mergeTrace(detail.trace, page.trace) };
+		} catch (error) {
+			if (isAbortError(error)) return;
+			this.loadError = error instanceof Error ? error.message : String(error);
+		}
+	}
+
+	decide(operationId: string, choice: string, fields: JsonObject): Promise<boolean> {
+		return this.#mutate('decide', ['decide', operationId, choice, fields], (requestId) =>
+			this.api.decide({ requestId, runId: this.runId, operationId, choice, fields }),
+		);
+	}
+
+	stop(): Promise<boolean> {
+		return this.#mutate('stop', ['stop'], (requestId) =>
+			this.api.stop({ requestId, runId: this.runId }),
+		);
+	}
+
+	retry(operationId: string, attempt: number): Promise<boolean> {
+		return this.#mutate('retry', ['retry', operationId, attempt], (requestId) =>
+			this.api.retry({ requestId, runId: this.runId, operationId, attempt }),
+		);
+	}
+
+	abandon(operationId: string, attempt: number): Promise<boolean> {
+		const journalVersion = this.run?.journalVersion;
+		if (journalVersion === undefined) return Promise.resolve(false);
+		return this.#mutate('abandon', ['abandon', operationId, attempt, journalVersion], (requestId) =>
+			this.api.abandon({
+				requestId,
+				runId: this.runId,
+				operationId,
+				attempt,
+				journalVersion,
+				confirm: true,
+			}),
+		);
+	}
+
+	archive(): Promise<boolean> {
+		return this.#mutate('archive', ['archive'], (requestId) =>
+			this.api.archive({ requestId, runId: this.runId }),
+		);
+	}
+
+	previewBudget(maxLaunches: number): Promise<WorkflowPreviewResponse> {
+		const journalVersion = this.run?.journalVersion;
+		if (journalVersion === undefined) return Promise.reject(new Error('Run is not loaded'));
+		return this.api.previewBudget({ runId: this.runId, journalVersion, budget: { maxLaunches } });
+	}
+
+	extendBudget(preview: WorkflowPreviewResponse, confirmBypass: boolean): Promise<boolean> {
+		const journalVersion = this.run?.journalVersion;
+		if (journalVersion === undefined) return Promise.resolve(false);
+		const budget = preview.budget;
+		return this.#mutate(
+			'extend-budget',
+			['extend-budget', preview.previewDigest, budget.maxLaunches, confirmBypass],
+			(requestId) =>
+				this.api.extendBudget({
+					requestId,
+					runId: this.runId,
+					journalVersion,
+					budget,
+					previewDigest: preview.previewDigest,
+					confirmBypass,
+				}),
+		);
+	}
+
+	dismissActionError(): void {
+		this.actionError = null;
+	}
+
+	dispose(): void {
+		this.#disposed = true;
+		this.#generation += 1;
+		this.#controller?.abort();
+		this.#bundleController?.abort();
+		this.sourceView?.dispose();
+		this.sourceView = null;
+	}
+
+	forget(): void {
+		this.dispose();
+		this.storage.remove(this.runId);
+	}
+
+	async #mutate(
+		action: WorkflowRunAction,
+		intent: readonly unknown[],
+		send: (requestId: string) => Promise<WorkflowRunResponse>,
+	): Promise<boolean> {
+		if (this.pendingAction || this.#disposed) return false;
+		const key = JSON.stringify(intent);
+		const requestId = this.#intentIds.get(key) ?? createRandomId();
+		this.#intentIds.set(key, requestId);
+		this.pendingAction = action;
+		this.actionError = null;
+		try {
+			const response = await send(requestId);
+			this.#intentIds.delete(key);
+			if (this.#disposed) return true;
+			const detail = this.detail;
+			if (detail && response.run.journalVersion >= detail.run.journalVersion) {
+				this.detail = { ...detail, run: response.run };
+			}
+			void this.refresh();
+			return true;
+		} catch (error) {
+			const definite = isDefiniteMutationFailure(error);
+			if (definite) this.#intentIds.delete(key);
+			if (!this.#disposed) {
+				this.actionError = {
+					action,
+					message: error instanceof Error ? error.message : String(error),
+					outcomeUnknown: !definite,
+				};
+				if (!definite) void this.refresh();
+			}
+			return false;
+		} finally {
+			this.pendingAction = null;
+		}
+	}
+
+	#publish(detail: WorkflowRunDetail): void {
+		const current = this.detail;
+		if (current && detail.run.journalVersion < current.run.journalVersion) return;
+		if (detail.nextCursor === undefined) this.#extraTrace = [];
+		this.#nextCursor = this.#extraTrace.length > 0 ? this.#nextCursor : (detail.nextCursor ?? null);
+		this.detail = { ...detail, trace: mergeTrace(detail.trace, this.#extraTrace) };
+	}
+
+	async #ensureBundle(digest: string): Promise<void> {
+		if (this.bundle && this.#bundleDigest === digest) return;
+		this.#bundleController?.abort();
+		const controller = new AbortController();
+		this.#bundleController = controller;
+		try {
+			const response = await this.api.getBundle(digest, controller.signal);
+			if (this.#disposed || controller.signal.aborted) return;
+			this.#bundleDigest = response.bundleDigest;
+			this.bundle = response.bundle;
+			this.bundleError = null;
+			if (!this.selectedFile || !(this.selectedFile in response.bundle.files)) {
+				this.selectedFile = response.bundle.entry;
+			}
+			this.#replaceSourceView();
+		} catch (error) {
+			if (this.#disposed || isAbortError(error)) return;
+			this.bundleError = error instanceof Error ? error.message : String(error);
+		}
+	}
+
+	#replaceSourceView(): void {
+		const bundle = this.bundle;
+		const path = this.selectedFile;
+		if (this.sourceView?.buffer.relativePath === path) return;
+		this.sourceView?.dispose();
+		this.sourceView = null;
+		if (!bundle || !path || !(path in bundle.files) || this.#disposed) return;
+		const view = new WorkflowSourceView(new WorkflowSourceBuffer(path, bundle.files[path], true), {
+			...this.sourceDeps,
+			markers: () => {
+				const node = this.traceView.selectedId
+					? this.model.byId.get(this.traceView.selectedId)
+					: null;
+				const ref = node?.source;
+				if (!ref || ref.relativeFile !== path || ref.bundleDigest !== this.#bundleDigest) return [];
+				const range = sourceRefRange(canonicalLfText(bundle.files[path]), ref);
+				return range ? [{ ...range, kind: 'trace' as const, message: '' }] : [];
+			},
+		});
+		this.sourceView = view;
+	}
+
+	#persist(): void {
+		if (this.#disposed) return;
+		this.storage.write(this.runId, {
+			trace: this.traceView.snapshot(),
+			pane: this.pane,
+			selectedFile: this.selectedFile,
+		});
+	}
+}

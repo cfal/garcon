@@ -1,0 +1,218 @@
+<script lang="ts">
+	import { untrack } from 'svelte';
+	import type { JsonObject } from '$shared/json';
+	import type {
+		WorkflowChoice,
+		WorkflowObservation,
+		WorkflowObservationKind,
+		WorkflowSchema,
+	} from '$shared/workflow-types';
+	import { convertFieldValue } from '$lib/workflows/simulation/workflow-scenario.svelte.js';
+	import * as m from '$lib/paraglide/messages.js';
+
+	let {
+		formId,
+		accepts,
+		choices,
+		signals = {},
+		initial,
+		submitLabel,
+		onsubmit,
+		oncancel,
+	}: {
+		formId: string;
+		accepts: readonly WorkflowObservationKind[];
+		choices: readonly WorkflowChoice[];
+		signals?: Readonly<Record<string, WorkflowSchema>>;
+		initial?: WorkflowObservation;
+		submitLabel: string;
+		onsubmit: (observation: WorkflowObservation) => void;
+		oncancel?: () => void;
+	} = $props();
+
+	const seed = untrack(() => ({ initial, accepts, choices, signals }));
+	const initialKind = (seed.initial ? Object.keys(seed.initial)[0] : undefined) as
+		| WorkflowObservationKind
+		| undefined;
+	const start = seed.initial as
+		| Partial<Record<WorkflowObservationKind, Record<string, unknown>>>
+		| undefined;
+	let kind = $state<WorkflowObservationKind>(initialKind ?? seed.accepts[0] ?? 'agent');
+	let text = $state(String(start?.agent?.text ?? ''));
+	let exitCode = $state(String(start?.shell?.exitCode ?? '0'));
+	let output = $state(String(start?.shell?.output ?? ''));
+	let complete = $state(start?.shell?.complete !== false);
+	let choice = $state(String(start?.decision?.choice ?? seed.choices[0]?.id ?? ''));
+	let choiceFields = $state<Record<string, string>>(
+		Object.fromEntries(
+			Object.entries((start?.decision?.fields as JsonObject | undefined) ?? {}).map(([key, value]) => [
+				key,
+				typeof value === 'string' ? value : JSON.stringify(value),
+			]),
+		),
+	);
+	let signalId = $state(
+		String(start?.signal?.signalId ?? start?.close?.signalId ?? Object.keys(seed.signals)[0] ?? ''),
+	);
+	let signalKey = $state(String(start?.signal?.key ?? ''));
+	let signalData = $state(start?.signal?.data ? JSON.stringify(start.signal.data) : '{}');
+	let message = $state(
+		String(start?.failure?.message ?? start?.unknown?.message ?? start?.stopped?.message ?? ''),
+	);
+	let error = $state<string | null>(null);
+	const kinds = $derived(accepts.length > 0 ? accepts : (['agent'] as const));
+	const selectedChoice = $derived(choices.find((entry) => entry.id === choice) ?? null);
+
+	function kindLabel(value: WorkflowObservationKind): string {
+		switch (value) {
+			case 'agent':
+				return m.workflow_observation_agent();
+			case 'shell':
+				return m.workflow_observation_shell();
+			case 'decision':
+				return m.workflow_observation_decision();
+			case 'signal':
+				return m.workflow_observation_signal();
+			case 'close':
+				return m.workflow_observation_close();
+			case 'failure':
+				return m.workflow_observation_failure();
+			case 'unknown':
+				return m.workflow_observation_unknown();
+			case 'stopped':
+				return m.workflow_observation_stopped();
+		}
+	}
+
+	function build(): WorkflowObservation | string {
+		switch (kind) {
+			case 'agent':
+				return { agent: { text } };
+			case 'shell': {
+				const code = Number(exitCode.trim());
+				if (exitCode.trim() === '' || !Number.isInteger(code)) return m.workflow_fixture_invalid_exit();
+				return { shell: { exitCode: code, output, complete } };
+			}
+			case 'decision': {
+				if (!selectedChoice) return m.workflow_fixture_choice_required();
+				const fields: Record<string, JsonObject[string]> = {};
+				for (const [name, type] of Object.entries(selectedChoice.fields)) {
+					const converted = convertFieldValue(type, choiceFields[name] ?? '');
+					if (!converted.ok) return m.workflow_fixture_invalid_field({ field: name });
+					fields[name] = converted.value;
+				}
+				return { decision: { choice: selectedChoice.id, fields } };
+			}
+			case 'signal': {
+				let data: unknown;
+				try {
+					data = JSON.parse(signalData);
+				} catch {
+					return m.workflow_fixture_invalid_json();
+				}
+				if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+					return m.workflow_fixture_invalid_json();
+				}
+				if (!signalId || !signalKey) return m.workflow_fixture_signal_required();
+				return { signal: { signalId, key: signalKey, data: data as JsonObject } };
+			}
+			case 'close':
+				if (!signalId) return m.workflow_fixture_signal_required();
+				return { close: { signalId } };
+			case 'failure':
+				return { failure: { message } };
+			case 'unknown':
+				return { unknown: { message } };
+			case 'stopped':
+				return { stopped: { message } };
+		}
+	}
+
+	function submit(event: SubmitEvent): void {
+		event.preventDefault();
+		const result = build();
+		if (typeof result === 'string') {
+			error = result;
+			return;
+		}
+		error = null;
+		onsubmit(result);
+	}
+</script>
+
+<form class="space-y-2 text-xs" onsubmit={submit} data-workflow-fixture-form={formId}>
+	{#if kinds.length > 1}
+		<label class="flex items-center gap-2">
+			<span class="text-muted-foreground">{m.workflow_fixture_kind()}</span>
+			<select class="workflow-input" bind:value={kind}>
+				{#each kinds as value (value)}
+					<option {value}>{kindLabel(value)}</option>
+				{/each}
+			</select>
+		</label>
+	{/if}
+	{#if kind === 'agent'}
+		<label class="block">
+			<span class="text-muted-foreground">{m.workflow_fixture_agent_text()}</span>
+			<textarea class="workflow-input mt-1 block min-h-16 w-full" bind:value={text}></textarea>
+		</label>
+	{:else if kind === 'shell'}
+		<div class="flex flex-wrap items-center gap-3">
+			<label class="flex items-center gap-2">
+				<span class="text-muted-foreground">{m.workflow_fixture_exit_code()}</span>
+				<input class="workflow-input w-20" inputmode="numeric" bind:value={exitCode} />
+			</label>
+			<label class="flex items-center gap-2">
+				<input type="checkbox" bind:checked={complete} />
+				<span>{m.workflow_fixture_output_complete()}</span>
+			</label>
+		</div>
+		<label class="block">
+			<span class="text-muted-foreground">{m.workflow_fixture_output()}</span>
+			<textarea class="workflow-input mt-1 block min-h-12 w-full font-mono" bind:value={output}></textarea>
+		</label>
+	{:else if kind === 'decision'}
+		<fieldset class="space-y-1">
+			<legend class="text-muted-foreground">{m.workflow_fixture_choice()}</legend>
+			{#each choices as entry (entry.id)}
+				<label class="mr-3 inline-flex items-center gap-1.5">
+					<input type="radio" name={`${formId}-choice`} value={entry.id} bind:group={choice} />
+					<span>{entry.id}</span>
+				</label>
+			{/each}
+		</fieldset>
+		{#each Object.entries(selectedChoice?.fields ?? {}) as [name, type] (name)}
+			<label class="block">
+				<span class="text-muted-foreground">{m.workflow_fixture_field({ name, type })}</span>
+				<input class="workflow-input mt-1 block w-full" bind:value={choiceFields[name]} />
+			</label>
+		{/each}
+	{:else if kind === 'signal' || kind === 'close'}
+		<label class="flex items-center gap-2">
+			<span class="text-muted-foreground">{m.workflow_fixture_signal()}</span>
+			<input class="workflow-input" bind:value={signalId} />
+		</label>
+		{#if kind === 'signal'}
+			<label class="flex items-center gap-2">
+				<span class="text-muted-foreground">{m.workflow_fixture_signal_key()}</span>
+				<input class="workflow-input" bind:value={signalKey} />
+			</label>
+			<label class="block">
+				<span class="text-muted-foreground">{m.workflow_fixture_signal_data()}</span>
+				<textarea class="workflow-input mt-1 block min-h-12 w-full font-mono" bind:value={signalData}></textarea>
+			</label>
+		{/if}
+	{:else}
+		<label class="block">
+			<span class="text-muted-foreground">{m.workflow_fixture_message()}</span>
+			<input class="workflow-input mt-1 block w-full" bind:value={message} />
+		</label>
+	{/if}
+	{#if error}<p role="alert" class="text-destructive">{error}</p>{/if}
+	<div class="flex gap-2">
+		<button type="submit" class="workflow-button workflow-button-primary">{submitLabel}</button>
+		{#if oncancel}
+			<button type="button" class="workflow-button" onclick={oncancel}>{m.workflow_cancel()}</button>
+		{/if}
+	</div>
+</form>
