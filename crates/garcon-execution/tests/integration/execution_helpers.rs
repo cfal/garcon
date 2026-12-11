@@ -4,7 +4,6 @@ use async_trait::async_trait;
 use garcon_base::{
     domain_error::DomainError,
     errors::{ErrorInput, error_metadata},
-    executor_disconnect::ExecutorSessionLostError,
 };
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
@@ -44,6 +43,7 @@ use garcon_execution::{
         UserInputAdmissionOptions, execution_error_input,
     },
 };
+use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
 use garcon_interface::{
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,

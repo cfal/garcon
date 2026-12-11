@@ -4,7 +4,6 @@ use async_trait::async_trait;
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
     errors::{abort_error, is_abort_error, is_timeout_error},
-    executor_disconnect::as_agent_call_error,
     log::{Logger, create_logger},
 };
 use garcon_contract::{
@@ -19,6 +18,7 @@ use garcon_contract::{
     transcript_seed::CARRYOVER_INJECTION_MAX_CHARS,
 };
 use garcon_interface::errors::AgentIntegrationError;
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_js::trim;
 use tokio_util::sync::CancellationToken;
 

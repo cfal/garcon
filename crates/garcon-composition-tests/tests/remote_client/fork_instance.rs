@@ -4,10 +4,9 @@ use std::{cell::Cell, rc::Rc};
 
 use async_trait::async_trait;
 use futures::{StreamExt, poll, stream};
-use garcon_base::{
-    errors::abort_error, executor_disconnect::as_agent_call_error, subscription::Subscription,
-};
+use garcon_base::{errors::abort_error, subscription::Subscription};
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::{AgentDeliveryOutcome, AgentIntegrationErrorCode},
     execution_runtime::ExecutorAvailability,

@@ -183,7 +183,6 @@ mod tests {
         use garcon_base::{
             domain_error::{DomainError, TranscriptHistoryUnavailableError},
             errors::{NamedError, SharedDiagnosticError, abort_error, share_error, timeout_error},
-            executor_disconnect::ExecutorSessionLostError,
             http_body::MalformedJsonError,
             json_file_store::{
                 AtomicJsonWriteError, CorruptStateFileError, JsonFileStore, JsonWriteOptions,
@@ -209,6 +208,7 @@ mod tests {
             ticket_validation::TicketValidationError,
             tickets::TicketErrorCode,
         };
+        use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
         use garcon_interface::{
             errors::{
                 AgentCallError, AgentDeliveryOutcome, AgentIntegrationError,

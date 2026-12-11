@@ -32,7 +32,7 @@ use garcon_agents_common::{
         transcript_usage_scanner::TranscriptUsageScannerOptions,
     },
 };
-use garcon_base::{event_loop::microtask_hop, executor_disconnect::as_agent_integration_error};
+use garcon_base::event_loop::microtask_hop;
 use garcon_contract::{
     agent_auth::{AgentAuthLoginCompleteResult, AgentAuthLoginLaunchResult, AgentAuthLoginStatus},
     agent_execution::{AgentAuthSource, AgentAuthStatus, AgentEndpointSelection},
@@ -40,6 +40,7 @@ use garcon_contract::{
     attachments::FileAttachmentMimeTypes,
     slash_commands::SlashCommand,
 };
+use garcon_interface::errors::executor_disconnect::as_agent_integration_error;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     execution::{AgentConfigurationValidation, AgentSessionConfiguration},

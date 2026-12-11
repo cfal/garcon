@@ -1,9 +1,6 @@
 use std::{error::Error, future::Future, rc::Rc};
 
-use garcon_base::{
-    domain_error::DomainError, executor_disconnect::as_agent_integration_error,
-    http_error::json_error,
-};
+use garcon_base::{domain_error::DomainError, http_error::json_error};
 use garcon_contract::{
     agent_auth::{AgentAuthLoginHttpStatus, AgentAuthLoginStatus, LOGIN_INSTANCE_QUERY},
     agents::AgentCatalog,
@@ -13,6 +10,7 @@ use garcon_contract::{
 use garcon_execution::{
     generation_config_source::AgentGenerationSource, model_catalog_cache::ModelCatalogResponseCache,
 };
+use garcon_interface::errors::executor_disconnect::as_agent_integration_error;
 use garcon_interface::{errors::AgentIntegrationErrorCode, services::AgentAuthLoginCapabilities};
 use garcon_js::trim;
 use garcon_remote_client::executor_manager::ExecutorManager;

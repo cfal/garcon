@@ -12,7 +12,6 @@ use garcon_agents_common::execution::runtime_events::{
 use garcon_base::{
     detached_failures::DetachedFailures,
     domain_error::{DomainError, as_domain_error},
-    executor_disconnect::as_agent_call_error,
     interactive_deadline::interactive_deadline,
     log::create_logger,
     subscription::Subscription,
@@ -31,6 +30,7 @@ use garcon_execution::{
     },
     session_types::PersistedChatExecutionConfig,
 };
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::AgentIntegrationErrorCode,
     execution_runtime::ExecutorAvailability,

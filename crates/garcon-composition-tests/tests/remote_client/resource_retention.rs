@@ -4,7 +4,8 @@ use std::rc::Rc;
 
 use futures::poll;
 use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
-use garcon_base::{executor_disconnect::as_agent_call_error, subscription::Subscription};
+use garcon_base::subscription::Subscription;
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::{AgentDeliveryOutcome, AgentIntegrationErrorCode},
     execution_runtime::ExecutorAvailability,

@@ -5,7 +5,6 @@ use std::process::Stdio;
 use std::rc::Rc;
 use std::time::Duration;
 
-use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_contract::git::{
     GitCommitSnapshotOptions, GitCommitSnapshotResponse, GitReviewBodyPurpose,
     GitReviewDocumentFileBodiesResponse, GitReviewMode, GitWorkbenchSnapshotOptions,
@@ -15,6 +14,7 @@ use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode as Code};
 use garcon_contract::git_execution::{
     ExecutionGitReviewDocumentFileBodiesOptions, GitExecutorScope, GitReviewDocumentRef,
 };
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::git::ExecutionGitService;
 use garcon_js::{Number, OptionalNullable};
 use serde_json::json;

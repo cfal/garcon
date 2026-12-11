@@ -1,7 +1,6 @@
 use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_chats::chat_transient_feed::{ChatTransientFeedStore, TransientControlActionError};
 use garcon_contract::{
     ask_user_question_response::{
@@ -16,6 +15,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
 };
 use garcon_interface::errors::AgentDeliveryOutcome;
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_js::json::Opaque;
 use garcon_ledger::errors::LedgerError;
 use serde_json::json;

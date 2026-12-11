@@ -1,7 +1,6 @@
 use std::{cell::Cell, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::executor_disconnect::ExecutorSessionLostError;
 use garcon_cases::{CaseError, replay, text};
 use garcon_chats::chat_transient_feed::ChatTransientFeedStore;
 use garcon_contract::{
@@ -13,6 +12,7 @@ use garcon_execution::{
     command_validation_error::CommandValidationError, session_commands::PermissionCommandRouter,
     types::ExecutionOperationResult,
 };
+use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use serde_json::{Value, json};
 use tokio::task::LocalSet;

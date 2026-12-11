@@ -244,8 +244,8 @@ impl ExecutionProjectService for ProjectService {
 mod tests {
     use std::cell::Cell;
 
-    use garcon_base::executor_disconnect::as_agent_call_error;
     use garcon_contract::project_resolution::ProjectUnavailableReason;
+    use garcon_interface::errors::executor_disconnect::as_agent_call_error;
     use tokio::fs;
 
     use super::*;

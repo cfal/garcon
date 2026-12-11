@@ -4,7 +4,7 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use futures::channel::oneshot;
-use garcon_base::executor_disconnect::reconnect_timed_out;
+use garcon_interface::errors::executor_disconnect::reconnect_timed_out;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;

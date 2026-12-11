@@ -17,7 +17,6 @@ use std::{
 
 use garcon_base::{
     detached_failures::DetachedFailures,
-    executor_disconnect::as_agent_call_error,
     log::{Logger, create_logger},
 };
 use garcon_contract::{
@@ -25,6 +24,7 @@ use garcon_contract::{
     chat_transient_feed::ChatTransientControlAction, executors::effective_executor_id,
     slash_commands::SlashCommand,
 };
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::{AgentCallError, AgentDeliveryOutcome},
     producer::{AgentPermissionRespondRequest, AgentPermissions, AgentRunFailureDetail},

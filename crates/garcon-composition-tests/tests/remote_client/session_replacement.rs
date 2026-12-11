@@ -9,12 +9,10 @@ use std::{
 use async_trait::async_trait;
 use futures::{StreamExt, poll};
 use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
-use garcon_base::{
-    executor_disconnect::as_agent_call_error, panic_containment::test_fault,
-    subscription::Subscription,
-};
+use garcon_base::{panic_containment::test_fault, subscription::Subscription};
 use garcon_contract::chat_types::ChatMessage;
 use garcon_executor::testing::WorkerFixtureRelayOptions;
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,

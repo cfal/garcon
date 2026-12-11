@@ -1,6 +1,6 @@
 use std::{error::Error, future::Future};
 
-use garcon_base::executor_disconnect::ExecutorSessionLostError;
+use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
 use tokio_util::sync::CancellationToken;
 
 use crate::types::ExecutionOperationResult;

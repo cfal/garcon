@@ -4,13 +4,13 @@ use std::rc::Rc;
 
 use garcon_base::domain_error::{DomainError, as_domain_error};
 use garcon_base::errors::{SharedDiagnosticError, error_metadata};
-use garcon_base::executor_disconnect::ExecutorSessionLostError;
 use garcon_contract::error_codes::is_error_code;
 use garcon_contract::git_error::{GitServiceError, is_git_service_error_code};
 use garcon_contract::terminal::{
     TerminalStreamServerPayload, parse_terminal_stream_server_message,
 };
 use garcon_contract::terminal_error::TerminalError;
+use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
 use garcon_interface::errors::{
     AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, is_agent_integration_error_code,
 };

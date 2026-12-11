@@ -223,8 +223,8 @@ impl RemoteBrowserService {
         request: &BrowserWatchRequest,
         generation: &Rc<()>,
     ) -> ExecutorResult<()> {
-        use garcon_base::executor_disconnect::as_agent_call_error;
         use garcon_interface::errors::AgentDeliveryOutcome;
+        use garcon_interface::errors::executor_disconnect::as_agent_call_error;
         use std::time::Duration;
         let mut delay = Duration::from_millis(50);
         let id = &request.target.tab_id;

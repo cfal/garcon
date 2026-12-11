@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use garcon_base::domain_error::{DomainError, as_domain_error};
-use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_base::subscription::Subscription;
 use garcon_contract::browser::{
     BrowserEvent, BrowserFrame, BrowserHolder, BrowserInputEvent, BrowserInputRequest,
@@ -16,6 +15,7 @@ use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::executors::parse_executor_id;
 use garcon_interface::browser::{BrowserEventSink, BrowserFrameSink, ExecutionBrowserService};
 use garcon_interface::errors::AgentIntegrationErrorCode;
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::execution_runtime::ExecutorAvailability;
 use garcon_remote_client::executor_manager::ExecutorManager;
 use indexmap::IndexMap;

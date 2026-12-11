@@ -3,7 +3,7 @@ use crate::{remote_fault_test, support::remote_faults};
 use std::time::Duration;
 
 use futures::poll;
-use garcon_base::{domain_error::as_domain_error, executor_disconnect::as_agent_call_error};
+use garcon_base::domain_error::as_domain_error;
 use garcon_contract::{
     error_codes::ErrorCode,
     file_contracts::{
@@ -11,6 +11,7 @@ use garcon_contract::{
         MAX_FILE_VIEW_BYTES, SaveTextRequest,
     },
 };
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::AgentDeliveryOutcome,
     execution_runtime::ExecutorAvailability,

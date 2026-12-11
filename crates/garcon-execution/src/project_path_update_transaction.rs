@@ -1,9 +1,8 @@
 use std::{error::Error, future::Future, rc::Rc};
 
-use garcon_base::{
-    domain_error::DomainError, executor_disconnect::as_agent_integration_error, log::Logger,
-};
+use garcon_base::{domain_error::DomainError, log::Logger};
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::errors::executor_disconnect::as_agent_integration_error;
 use garcon_interface::{
     errors::AgentIntegrationErrorCode, execution::AgentProjectPathUpdatePreparation,
     transcript::AgentNativeSessionRef,

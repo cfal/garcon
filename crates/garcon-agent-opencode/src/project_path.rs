@@ -3,11 +3,9 @@ use std::{error::Error, rc::Rc};
 use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_agents_common::execution::project_path_adapter::PrepareProjectPathUpdate;
-use garcon_base::{
-    errors::{ErrorInput, error_message},
-    executor_disconnect::as_agent_call_error,
-};
+use garcon_base::errors::{ErrorInput, error_message};
 use garcon_interface::abort_signal::AbortSignal;
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     execution::AgentProjectPathUpdatePreparation,

@@ -175,8 +175,8 @@ mod tests {
     async fn every_replacement_attempt_gets_its_own_timeout_and_parent_cancellation() {
         use std::{cell::Cell, time::Duration};
 
-        use garcon_base::executor_disconnect::ExecutorSessionLostError;
         use garcon_interface::errors::AgentDeliveryOutcome;
+        use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
 
         tokio::task::LocalSet::new()
             .run_until(async {

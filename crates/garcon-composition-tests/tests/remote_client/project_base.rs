@@ -2,9 +2,9 @@ use crate::{remote_fault_test, support::remote_faults};
 
 use std::{rc::Rc, time::Duration};
 
-use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_base::panic_containment::test_fault;
 use garcon_base::subscription::Subscription;
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::AgentDeliveryOutcome, execution_runtime::ExecutorAvailability,
     services::AgentLiteralExecution,

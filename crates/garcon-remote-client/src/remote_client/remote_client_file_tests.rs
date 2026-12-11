@@ -1,10 +1,11 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use garcon_base::{domain_error::as_domain_error, executor_disconnect::as_agent_call_error};
+use garcon_base::domain_error::as_domain_error;
 use garcon_contract::{
     error_codes::ErrorCode,
     file_contracts::{FileSaveConflictResolution, MAX_FILE_SAVE_BYTES, SaveTextRequest},
 };
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::AgentDeliveryOutcome,
     files::{

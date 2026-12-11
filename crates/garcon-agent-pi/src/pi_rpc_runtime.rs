@@ -35,7 +35,6 @@ use garcon_agents_common::{
 use garcon_base::{
     errors::{ErrorInput, abort_error_with_message, js_string},
     event_loop::{microtask_hop, spawn_started},
-    executor_disconnect::as_agent_integration_error,
     log::create_logger,
     panic_containment::{contain_sync, test_fault},
 };
@@ -43,6 +42,7 @@ use garcon_contract::{
     agents::AgentModelOption,
     chat_types::{ChatMessage, ErrorMessage},
 };
+use garcon_interface::errors::executor_disconnect::as_agent_integration_error;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     execution::AgentRunningSession,

@@ -1,5 +1,5 @@
-use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_interface::errors::AgentDeliveryOutcome;
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 
 use super::*;
 

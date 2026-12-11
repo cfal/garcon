@@ -3,7 +3,7 @@ use crate::{
     support::remote_faults::{AGENT, in_both_directions_from_dial},
 };
 
-use garcon_base::executor_disconnect::as_agent_call_error;
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{errors::AgentDeliveryOutcome, execution_runtime::ExecutorAvailability};
 
 remote_fault_test! {

@@ -1,6 +1,5 @@
-use garcon_base::{
-    errors::abort_error_with_message, executor_disconnect::ExecutorSessionLostError,
-};
+use garcon_base::errors::abort_error_with_message;
+use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 
 use super::*;
