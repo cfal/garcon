@@ -22,7 +22,7 @@ use super::{
     receipts::with_receipt,
     records::{
         AddItemRequest, AddOperationRequest, AttemptOutcome, AttemptRecord, AttemptRef,
-        AttemptStatus, Checkpoint, CheckpointCapture, ClaimOutcome, ClaimRequest,
+        AttemptStatus, BudgetProbe, Checkpoint, CheckpointCapture, ClaimOutcome, ClaimRequest,
         CloseIntakeRequest, CommitOutcome, ConfirmLinkRequest, Cursor, DecideRequest, Decided,
         IntakeClosed, JournalCommit, JournalEvent, JournalEventKind, JournalPage, LinkedOperation,
         NewDelivery, NewOperation, OperationAdded, OperationOrigin, OperationRecord, Page,
@@ -563,8 +563,12 @@ fn block_on_mismatch(
     })
 }
 
-fn charge(db: &Connection, run_id: &str, action_id: &str) -> FaultResult<bool> {
-    let scopes = rows(
+fn budget_scopes(
+    db: &Connection,
+    run_id: &str,
+    action_id: &str,
+) -> FaultResult<Vec<(String, u32, u32)>> {
+    rows(
         db,
         "SELECT scope, launch_limit, used FROM workflow_budgets WHERE run_id = ? AND scope IN (?, ?)",
         [run_id, TOTAL_SCOPE, action_id],
@@ -575,8 +579,16 @@ fn charge(db: &Connection, run_id: &str, action_id: &str) -> FaultResult<bool> {
                 row.get::<_, u32>(2)?,
             ))
         },
-    )?;
-    if scopes.iter().any(|(_, limit, used)| used >= limit) {
+    )
+}
+
+fn exhausted(scopes: &[(String, u32, u32)]) -> bool {
+    scopes.iter().any(|(_, limit, used)| used >= limit)
+}
+
+fn charge(db: &Connection, run_id: &str, action_id: &str) -> FaultResult<bool> {
+    let scopes = budget_scopes(db, run_id, action_id)?;
+    if exhausted(&scopes) {
         return Ok(false);
     }
     for (scope, ..) in scopes {
@@ -586,6 +598,42 @@ fn charge(db: &Connection, run_id: &str, action_id: &str) -> FaultResult<bool> {
         .execute([run_id, &scope])?;
     }
     Ok(true)
+}
+
+pub(crate) fn limit_if_exhausted(
+    db: &Connection,
+    run_id: &str,
+    operation_id: &str,
+) -> FaultResult<BudgetProbe> {
+    run_state(db, run_id)?.require_admitting()?;
+    let operation = operation_state(db, run_id, operation_id)?;
+    if operation.kind == WorkflowOperationKind::UserDecision {
+        return Err(invalid("A user decision is not dispatched."));
+    }
+    if !matches!(
+        operation.status,
+        WorkflowOperationStatus::Pending | WorkflowOperationStatus::BudgetLimited
+    ) {
+        return Ok(BudgetProbe::Moved {
+            operation_id: operation_id.to_owned(),
+            status: operation.status,
+        });
+    }
+    let limited = exhausted(&budget_scopes(db, run_id, &operation.action_id)?);
+    let status = if limited {
+        WorkflowOperationStatus::BudgetLimited
+    } else {
+        WorkflowOperationStatus::Pending
+    };
+    if operation.status != status {
+        set_operation_status(db, run_id, operation_id, status)?;
+    }
+    let operation_id = operation_id.to_owned();
+    Ok(if limited {
+        BudgetProbe::Limited { operation_id }
+    } else {
+        BudgetProbe::Available { operation_id }
+    })
 }
 
 pub(crate) fn claim(
