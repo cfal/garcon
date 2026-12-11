@@ -46,7 +46,7 @@ fn deserialize_replacing_lone_surrogates<T: DeserializeOwned>(
     bytes: &[u8],
     limit: usize,
 ) -> Result<T, serde_json::Error> {
-    deserialize(&replace_lone_surrogates(bytes), limit)
+    deserialize(&replace_lone_surrogates(bytes, REPLACEMENT_ESCAPE), limit)
 }
 
 pub fn from_raw_str_in_transcript_envelope<'de, T: Deserialize<'de>>(
@@ -59,7 +59,7 @@ pub fn with_raw_transcript_envelope<T>(
     text: &str,
     parse: impl FnOnce(&str) -> Result<T, serde_json::Error>,
 ) -> Result<T, serde_json::Error> {
-    let bytes = replace_lone_surrogates(text.as_bytes());
+    let bytes = replace_lone_surrogates(text.as_bytes(), REPLACEMENT_ESCAPE);
     let normalized =
         std::str::from_utf8(&bytes).map_err(<serde_json::Error as serde::de::Error>::custom)?;
     parse(normalized)
@@ -249,7 +249,9 @@ pub fn to_value<T: Serialize + ?Sized>(value: &T) -> Result<Value, serde_json::E
     from_slice(&to_vec(value)?)
 }
 
-fn replace_lone_surrogates(input: &[u8]) -> Cow<'_, [u8]> {
+const REPLACEMENT_ESCAPE: &[u8; 6] = b"\\uFFFD";
+
+fn replace_lone_surrogates<'a>(input: &'a [u8], escape: &[u8; 6]) -> Cow<'a, [u8]> {
     let mut escapes = unpaired_surrogate_escapes(input);
     let Some(first) = escapes.next() else {
         return Cow::Borrowed(input);
@@ -258,7 +260,7 @@ fn replace_lone_surrogates(input: &[u8]) -> Cow<'_, [u8]> {
     let mut copied = 0;
     for start in std::iter::once(first).chain(escapes) {
         output.extend_from_slice(&input[copied..start]);
-        output.extend_from_slice(b"\\uFFFD");
+        output.extend_from_slice(escape);
         copied = start + 6;
     }
     output.extend_from_slice(&input[copied..]);
@@ -479,8 +481,19 @@ impl std::error::Error for WellFormedJsonError {
     }
 }
 
+pub fn parse_replacing_lone_surrogates_with(
+    text: &str,
+    escape: &[u8; 6],
+) -> Result<Value, serde_json::Error> {
+    deserialize::<Opaque>(
+        &replace_lone_surrogates(text.as_bytes(), escape),
+        MAX_JSON_DEPTH,
+    )
+    .map(Opaque::into_value)
+}
+
 pub fn parse_well_formed(text: &str) -> Result<Value, WellFormedJsonError> {
-    let bytes = replace_lone_surrogates(text.as_bytes());
+    let bytes = replace_lone_surrogates(text.as_bytes(), REPLACEMENT_ESCAPE);
     let value =
         deserialize::<Opaque>(&bytes, MAX_JSON_DEPTH).map_err(WellFormedJsonError::Syntax)?;
     if matches!(bytes, Cow::Owned(_)) {
@@ -963,8 +976,16 @@ mod tests {
             json!({ "\u{FFFD}": 1.0 })
         );
         assert!(parse(r#"[\ud800]"#).is_err());
-        let untouched = replace_lone_surrogates(br#"{"a":"b","c":"\\"}"#);
+        let untouched = replace_lone_surrogates(br#"{"a":"b","c":"\\"}"#, REPLACEMENT_ESCAPE);
         assert!(matches!(untouched, Cow::Borrowed(_)));
+        assert_eq!(
+            parse_replacing_lone_surrogates_with(
+                r#"{"a":"x\ud800","b":"�😃","x\udc00":1}"#,
+                b"\\uFFFF"
+            )
+            .unwrap(),
+            json!({ "a": "x\u{FFFF}", "b": "\u{FFFD}\u{1F603}", "x\u{FFFF}": 1.0 })
+        );
     }
 
     #[test]

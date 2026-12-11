@@ -570,6 +570,7 @@ async fn refuses_lone_surrogates_as_the_controller_does_without_forwarding() {
             let response = fixture.request(route, &headers(body), body.as_bytes()).await;
             assert_eq!(response.status, 400, "{body}");
             assert_eq!(response.body, refusal, "{body}");
+            assert_eq!(response.body["errorCode"], "VALIDATION_FAILED", "{body}");
         }
         assert_eq!(calls.get(), 0);
         let body = r#"{"rows":[{"text":"fixture\ufffd \ud83d\ude03"}]}"#;
