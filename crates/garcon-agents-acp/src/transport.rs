@@ -443,7 +443,7 @@ fn id_value(id: &AcpJsonRpcId) -> Value {
 
 fn validate_json_rpc_frame(message: &AcpJsonRpcMessage) -> ExecutorResult<()> {
     let invalid = || plain_error("ACP transport received a non-JSON-RPC frame");
-    let entries = message.as_object().ok_or_else(|| invalid())?;
+    let entries = message.as_object().ok_or_else(invalid)?;
     if entries.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
         return Err(invalid());
     }
@@ -474,7 +474,7 @@ fn validate_json_rpc_frame(message: &AcpJsonRpcMessage) -> ExecutorResult<()> {
         return Err(invalid());
     }
     if has_error {
-        let error = entries["error"].as_object().ok_or_else(|| invalid())?;
+        let error = entries["error"].as_object().ok_or_else(invalid)?;
         if !error
             .get("code")
             .and_then(as_number)

@@ -269,8 +269,9 @@ fn live_and_replay_use_the_same_non_user_normalization() {
         tool_start("call-1", "read_file"),
         title_patch("call-1", "Retitled synthetic call"),
         tool_patch("call-1", Some("in_progress"), Some("working")),
+        text("agent_message_chunk", "a2", "during"),
         tool_patch("call-1", Some("completed"), Some("done")),
-        text("agent_message_chunk", "a2", "after"),
+        text("agent_message_chunk", "a3", "after"),
     ];
     let converter = FxAcpEventConverter::default();
     converter.begin_turn(SESSION);
@@ -395,7 +396,10 @@ fn terminal_without_content_keeps_streamed_output_and_structured_command_result(
     let ChatMessage::ToolResult(result) = &rows[0] else {
         panic!("result expected");
     };
-    assert_eq!(result.content.as_value()["commandResult"]["exit_code"], 0);
+    assert_eq!(
+        garcon_js::json::as_number(&result.content.as_value()["commandResult"]["exit_code"]),
+        Some(0.0)
+    );
     assert!(!result.is_error);
 }
 

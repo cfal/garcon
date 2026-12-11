@@ -56,7 +56,7 @@ fn replay_stream(
             Ok(Some(rows)) => Ok(Some((rows, replay))),
             Ok(None) => Ok(None),
             Err(error) => {
-                replay.close_spool().await;
+                let _ = replay.close_spool().await;
                 Err(error)
             }
         }

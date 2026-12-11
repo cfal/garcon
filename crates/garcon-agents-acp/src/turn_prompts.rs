@@ -514,7 +514,8 @@ impl AcpTurnPrompts {
                 steer.written.set(true);
                 let terminal_failure = self.record_terminal_failure(result)?;
                 let stopped = result.get("stopReason").is_some_and(is_truthy);
-                let cancelled = result.get("stopReason").and_then(Value::as_str) == Some("cancelled");
+                let cancelled =
+                    result.get("stopReason").and_then(Value::as_str) == Some("cancelled");
                 match delivery.and_then(|delivery| delivery.delivered(result)) {
                     _ if echoed => AgentSteerResult::Accepted,
                     Some(AcpSteerDelivery::Absorbed) => AgentSteerResult::Accepted,

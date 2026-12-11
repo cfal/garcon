@@ -378,7 +378,7 @@ pub fn decode_older_page(
     if cursor.is_some_and(|next| !above.opens_older_page(next)) {
         return Err(FxHistoryProblem::Malformed("cursor-progress"));
     }
-    if cursor.is_some() && updates.is_empty() {
+    if updates.is_empty() {
         return Err(FxHistoryProblem::Malformed("empty-page"));
     }
     if continues

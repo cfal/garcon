@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import { existsSync, watch } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -17,13 +17,14 @@ export type FxProbeMarker =
   | 'steer-written'
   | 'steer-echo'
   | 'steer-absorbed'
+  | 'steer-queued'
   | 'original-reply'
   | 'release-steer'
   | 'fork-command';
 
 export function fxProbeEnvironment(
   binary: string,
-  options: { dieAfterSteer?: boolean; lateSteer?: boolean } = {},
+  options: { dieAfterSteer?: boolean; lateSteer?: boolean; queueProbe?: boolean } = {},
 ) {
   return {
     SCRIPTED_FX_REAL: binary,
@@ -31,6 +32,7 @@ export function fxProbeEnvironment(
     SCRIPTED_FX_PROBE_BUN: process.execPath,
     ...(options.dieAfterSteer ? { SCRIPTED_FX_DIE_AFTER_STEER: '1' } : {}),
     ...(options.lateSteer ? { SCRIPTED_FX_LATE_STEER: '1' } : {}),
+    ...(options.queueProbe ? { SCRIPTED_FX_QUEUE_PROBE: '1' } : {}),
   };
 }
 
@@ -50,7 +52,7 @@ export async function writeFxProbe(home: string): Promise<void> {
 export function fxProbeFixtureOptions(
   options: IntegrationFixtureOptions,
   binary: string,
-  behavior: { dieAfterSteer?: boolean; lateSteer?: boolean } = {},
+  behavior: { dieAfterSteer?: boolean; lateSteer?: boolean; queueProbe?: boolean } = {},
 ): IntegrationFixtureOptions {
   return {
     ...options,

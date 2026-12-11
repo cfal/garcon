@@ -185,7 +185,7 @@ async fn set_option(
     let result = client
         .set_session_config_option(session_id, id, value)
         .await?;
-    session_options(result.get("configOptions")).map(Value::clone)
+    session_options(result.get("configOptions")).cloned()
 }
 
 fn verify_fx_initialize(initialized: Option<&Value>) -> ExecutorResult<()> {
@@ -196,11 +196,15 @@ fn verify_fx_initialize(initialized: Option<&Value>) -> ExecutorResult<()> {
         )
     })?;
     let info = initialized.get("agentInfo");
-    let name = info.and_then(|info| info.get("name")).and_then(Value::as_str);
+    let name = info
+        .and_then(|info| info.get("name"))
+        .and_then(Value::as_str);
     let version = info
         .and_then(|info| info.get("version"))
         .and_then(Value::as_str);
-    if name != Some(FX_AGENT_NAME) || !version.is_some_and(|version| parse_fx_version(version).is_some()) {
+    if name != Some(FX_AGENT_NAME)
+        || !version.is_some_and(|version| parse_fx_version(version).is_some())
+    {
         return Err(integration_error(
             Code::BINARY_NOT_FOUND,
             "The initialized ACP agent is not a supported Vercel fx binary.",
@@ -279,9 +283,7 @@ async fn configure_session(context: AcpSessionConfigurationContext<'_>) -> Execu
         if session_model(&updated) != expected_model.as_str() {
             return Err(integration_error(
                 Code::PROVIDER_FAILURE,
-                format!(
-                    "fx changed the effective model while applying {effort} reasoning effort."
-                ),
+                format!("fx changed the effective model while applying {effort} reasoning effort."),
             ));
         }
         options = updated;
@@ -495,7 +497,7 @@ mod tests {
         let options = options("ask");
         assert_eq!(
             effort_selection(&options, ThinkingMode::None).unwrap(),
-            Some("auto")
+            None
         );
         assert_eq!(
             effort_selection(&options, ThinkingMode::Low).unwrap(),
@@ -516,8 +518,14 @@ mod tests {
         let automatic = json!([
             {"id": "effort", "currentValue": "auto", "options": [{"value": "auto"}, {"value": "high"}]}
         ]);
-        assert_eq!(effort_selection(&automatic, ThinkingMode::None).unwrap(), None);
-        assert_eq!(effort_selection(&json!([]), ThinkingMode::None).unwrap(), None);
+        assert_eq!(
+            effort_selection(&automatic, ThinkingMode::None).unwrap(),
+            None
+        );
+        assert_eq!(
+            effort_selection(&json!([]), ThinkingMode::None).unwrap(),
+            None
+        );
         let error = effort_selection(&options, ThinkingMode::Xhigh).unwrap_err();
         assert_eq!(code(error.as_ref()), Some(Code::OPERATION_UNSUPPORTED));
         assert_eq!(
@@ -550,24 +558,48 @@ mod tests {
             Some(Code::PROVIDER_FAILURE)
         );
         for (name, initialized) in [
-            ("wrong agent", json!({"agentCapabilities": valid["agentCapabilities"], "agentInfo": {"name": "other", "version": "0.0.20"}})),
-            ("missing version", json!({"agentCapabilities": valid["agentCapabilities"], "agentInfo": {"name": "fx"}})),
-            ("malformed version", json!({"agentCapabilities": valid["agentCapabilities"], "agentInfo": {"name": "fx", "version": "fx"}})),
+            (
+                "wrong agent",
+                json!({"agentCapabilities": valid["agentCapabilities"], "agentInfo": {"name": "other", "version": "0.0.20"}}),
+            ),
+            (
+                "missing version",
+                json!({"agentCapabilities": valid["agentCapabilities"], "agentInfo": {"name": "fx"}}),
+            ),
+            (
+                "malformed version",
+                json!({"agentCapabilities": valid["agentCapabilities"], "agentInfo": {"name": "fx", "version": "fx"}}),
+            ),
         ] {
             assert_eq!(
-                code(verify_fx_initialize(Some(&initialized)).unwrap_err().as_ref()),
+                code(
+                    verify_fx_initialize(Some(&initialized))
+                        .unwrap_err()
+                        .as_ref()
+                ),
                 Some(Code::BINARY_NOT_FOUND),
                 "{name}"
             );
         }
         for (name, capabilities) in [
             ("missing steering", json!({})),
-            ("disabled steering", json!({"_meta": {"fx": {"steering": false}}})),
-            ("malformed steering", json!({"_meta": {"fx": {"steering": "true"}}})),
+            (
+                "disabled steering",
+                json!({"_meta": {"fx": {"steering": false}}}),
+            ),
+            (
+                "malformed steering",
+                json!({"_meta": {"fx": {"steering": "true"}}}),
+            ),
         ] {
-            let initialized = json!({"agentCapabilities": capabilities, "agentInfo": valid["agentInfo"]});
+            let initialized =
+                json!({"agentCapabilities": capabilities, "agentInfo": valid["agentInfo"]});
             assert_eq!(
-                code(verify_fx_initialize(Some(&initialized)).unwrap_err().as_ref()),
+                code(
+                    verify_fx_initialize(Some(&initialized))
+                        .unwrap_err()
+                        .as_ref()
+                ),
                 Some(Code::OPERATION_UNSUPPORTED),
                 "{name}"
             );
@@ -578,22 +610,43 @@ mod tests {
     fn classifies_only_completed_or_cancelled_prompts_as_successful() {
         let terminal = FxTerminalStatus;
         for reason in ["end_turn", "cancelled"] {
-            assert_eq!(terminal.failure_reason(&json!({"stopReason": reason})), None);
+            assert_eq!(
+                terminal.failure_reason(&json!({"stopReason": reason})),
+                None
+            );
         }
         for (reason, message) in [
             ("refusal", "Vercel fx refused the prompt."),
-            ("max_tokens", "Vercel fx stopped after reaching the model output-token limit."),
-            ("max_turn_requests", "Vercel fx stopped after reaching the model turn limit."),
-            ("yielded", "Vercel fx yielded without completing the prompt."),
-            ("unknown", "Vercel fx returned an invalid terminal stop reason."),
+            (
+                "max_tokens",
+                "Vercel fx stopped after reaching the model output-token limit.",
+            ),
+            (
+                "max_turn_requests",
+                "Vercel fx stopped after reaching the model turn limit.",
+            ),
+            (
+                "yielded",
+                "Vercel fx yielded without completing the prompt.",
+            ),
+            (
+                "unknown",
+                "Vercel fx returned an invalid terminal stop reason.",
+            ),
         ] {
             assert_eq!(
-                terminal.failure_reason(&json!({"stopReason": reason})).as_deref(),
+                terminal
+                    .failure_reason(&json!({"stopReason": reason}))
+                    .as_deref(),
                 Some(message)
             );
         }
         assert!(terminal.failure_reason(&json!({})).is_some());
-        assert!(terminal.failure_reason(&json!({"stopReason": null})).is_some());
+        assert!(
+            terminal
+                .failure_reason(&json!({"stopReason": null}))
+                .is_some()
+        );
     }
 
     #[test]

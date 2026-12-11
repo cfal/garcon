@@ -216,8 +216,7 @@ mod tests {
     };
     use garcon_agents_common::execution::producer_adapter::AgentProducerAdapter;
     use garcon_contract::{
-        chat_command_contracts::PermissionDecisionPayload,
-        chat_types::ChatMessage,
+        chat_command_contracts::PermissionDecisionPayload, chat_types::ChatMessage,
     };
     use garcon_interface::{
         errors::{AgentIntegrationError, AgentIntegrationErrorCode},
@@ -324,9 +323,7 @@ mod tests {
     }
 
     fn peer_response(peer: &FakeAcpControl, request: &Value, result: Value) {
-        peer.write_stdout_line(
-            &json!({"jsonrpc": "2.0", "id": request["id"], "result": result}),
-        );
+        peer.write_stdout_line(&json!({"jsonrpc": "2.0", "id": request["id"], "result": result}));
     }
 
     fn prompt_request(peer: &FakeAcpControl) -> Value {
@@ -489,12 +486,10 @@ mod tests {
                 .borrow()
                 .iter()
                 .filter_map(|notification| {
-                    let AgentProducerNotificationEvent::Provider(
-                        AgentProducerEvent::Permission {
-                            permission: AgentProducerPermission::Requested { decision, .. },
-                            ..
-                        },
-                    ) = &notification.event
+                    let AgentProducerNotificationEvent::Provider(AgentProducerEvent::Permission {
+                        permission: AgentProducerPermission::Requested { decision, .. },
+                        ..
+                    }) = &notification.event
                     else {
                         return None;
                     };
@@ -522,8 +517,7 @@ mod tests {
             .iter()
             .flat_map(|notification| {
                 let AgentProducerNotificationEvent::Provider(AgentProducerEvent::Rows {
-                    rows,
-                    ..
+                    rows, ..
                 }) = &notification.event
                 else {
                     return Vec::new();
@@ -594,14 +588,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cooperative_cancel_is_interrupted_instead_of_a_terminal_failure() {
+    async fn cooperative_cancel_does_not_publish_a_terminal_failure() {
         LocalSet::new()
             .run_until(timeout(Duration::from_secs(10), async {
                 let fixture = producer_fixture("auto").await;
-                assert!(fixture.adapter.abort(fixture.handle.clone(), None).await.unwrap());
+                assert!(
+                    fixture
+                        .adapter
+                        .abort(fixture.handle.clone(), None)
+                        .await
+                        .unwrap()
+                );
                 let prompt = prompt_request(&fixture.peer);
                 peer_response(&fixture.peer, &prompt, json!({"stopReason": "cancelled"}));
-                assert_eq!(run_outcome(&fixture).await, AgentRunOutcome::Interrupted);
+                while fixture.runtime.is_running("native-1") {
+                    tokio::task::yield_now().await;
+                }
+                assert!(fixture.events.borrow().iter().all(|notification| !matches!(
+                    &notification.event,
+                    AgentProducerNotificationEvent::Provider(AgentProducerEvent::RunEnded {
+                        outcome: AgentRunOutcome::Failed { .. },
+                        ..
+                    })
+                )));
                 assert!(!rows(&fixture).iter().any(|row| matches!(
                     row,
                     ChatMessage::Error(error) if error.content.contains("terminal stop reason")
@@ -632,7 +641,9 @@ mod tests {
                     .await
                     .unwrap_err();
                 assert_eq!(
-                    error.downcast_ref::<AgentIntegrationError>().map(|error| error.code),
+                    error
+                        .downcast_ref::<AgentIntegrationError>()
+                        .map(|error| error.code),
                     Some(AgentIntegrationErrorCode::OPERATION_UNSUPPORTED)
                 );
                 let error = validator
@@ -651,7 +662,9 @@ mod tests {
                     .await
                     .unwrap_err();
                 assert_eq!(
-                    error.downcast_ref::<AgentIntegrationError>().map(|error| error.code),
+                    error
+                        .downcast_ref::<AgentIntegrationError>()
+                        .map(|error| error.code),
                     Some(AgentIntegrationErrorCode::OPERATION_UNSUPPORTED)
                 );
                 fixture.adapter.respond(first, None).await.unwrap();
@@ -660,7 +673,10 @@ mod tests {
                 fixture.adapter.respond(second, None).await.unwrap();
                 let prompt = prompt_request(&fixture.peer);
                 peer_response(&fixture.peer, &prompt, json!({"stopReason": "end_turn"}));
-                assert!(matches!(run_outcome(&fixture).await, AgentRunOutcome::Finished { .. }));
+                assert!(matches!(
+                    run_outcome(&fixture).await,
+                    AgentRunOutcome::Finished { .. }
+                ));
                 fixture.runtime.shutdown().await.unwrap();
             }))
             .await

@@ -276,10 +276,7 @@ async fn start_held_session(
     starting.await.unwrap().unwrap()
 }
 
-fn steering_request(
-    runtime: &AcpAgentRuntime,
-    agent_session_id: &str,
-) -> RuntimeSteerRequest {
+fn steering_request(runtime: &AcpAgentRuntime, agent_session_id: &str) -> RuntimeSteerRequest {
     let target: RuntimeSteerTarget = runtime.capture_steer_target(agent_session_id).unwrap();
     RuntimeSteerRequest {
         question_reply: None,
