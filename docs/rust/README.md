@@ -209,8 +209,8 @@ source of truth, and this table must change in the same commit as they do.
 Every other crate has no test run on that platform: on Windows, all workspace
 crates except `garcon-agent-codex`, `garcon-agent-direct`, `garcon-base`, `garcon-cli`,
 `garcon-controller`, `garcon-executor`, `garcon-ipc`, `garcon-ledger`,
-`garcon-pull-request-reviews` and `garcon-runtime`; on macOS, all except
-`garcon-contract` and `garcon-ipc`. Both smoke workflows also build the
+`garcon-pull-request-reviews`, `garcon-runtime`, `garcon-search` and
+`garcon-stores`; on macOS, all except `garcon-contract` and `garcon-ipc`. Both smoke workflows also build the
 controller, executor and CLI for Bun process smokes, and Rust Lint type-checks
 every target for `x86_64-pc-windows-gnu` without running it.
 
