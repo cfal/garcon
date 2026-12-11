@@ -312,12 +312,17 @@ impl StartCommands {
                 )
             })?;
         let literal = integration.literal_execution.is_some();
-        if workflow_input.is_some() && !literal {
+        if workflow_input.is_some()
+            && !integration
+                .literal_execution
+                .as_ref()
+                .is_some_and(|literal| literal.runs_commands(&input.model))
+        {
             return Err(validation(
                 ErrorCode::VALIDATION_FAILED,
                 format!(
-                    "Workflow input data is accepted only by a literal command agent, not {}",
-                    input.agent_id
+                    "Workflow input data is accepted only by a command mode, not {} {}",
+                    input.agent_id, input.model
                 ),
                 400,
             )
