@@ -123,15 +123,18 @@ test('honors an inherited checkJs setting and a local override', async () => {
   });
 });
 
-test('allows an excluded JavaScript file only when a checked root imports it', async () => {
+test('refuses JSDoc in excluded JavaScript even when a checked root imports it', async () => {
   await withProject({
     'tsconfig.json': '{"compilerOptions":{"checkJs":true},"include":["src"],"exclude":["src/*.js"]}',
     'src/entry.ts': 'export { choice } from "./indirect.js";',
     'src/indirect.js': typedChoice,
     'src/unreferenced.js': typedChoice,
   }, async (project) => {
-    expect(await verdicts('src/indirect.js', typedChoice, project)).toEqual([['/** @type {number} */', true]]);
+    expect(await verdicts('src/indirect.js', typedChoice, project)).toEqual([['/** @type {number} */', false]]);
     expect(await verdicts('src/unreferenced.js', typedChoice, project)).toEqual([['/** @type {number} */', false]]);
+    expect(await commentViolations(project, ['src/indirect.js'])).toEqual([
+      "src/indirect.js:1: /** @type {number} */ JSDoc type tags require a checkJs project root; add the file to the project's include (and remove any exclusion), or make it .ts.",
+    ]);
   });
 });
 
@@ -139,21 +142,17 @@ test('matches native Windows drive paths to canonical TypeScript paths', () => {
   const directory = 'C:/garcon/web';
   const source = `${directory}/choice.js`;
   const parsed = ts.parseJsonConfigFileContent({
-    compilerOptions: { checkJs: true, noLib: true, types: [] },
+    compilerOptions: { checkJs: true },
     files: ['choice.js'],
   }, { ...ts.sys, useCaseSensitiveFileNames: false }, directory);
   expect(parsed.errors).toEqual([]);
   expect(parsed.fileNames).toEqual([source]);
-  const checks = javaScriptProjectCheck(parsed, {
-    ...ts.createCompilerHost(parsed.options),
-    getCurrentDirectory: () => directory,
-    useCaseSensitiveFileNames: () => false,
-    getCanonicalFileName: (file) => file.toLowerCase(),
-    getSourceFile: (file) => file === source ? ts.createSourceFile(file, typedChoice, ts.ScriptTarget.Latest) : undefined,
-  });
+  const checks = javaScriptProjectCheck(parsed, false);
   expect(checks(win32.resolve(directory, 'choice.js'))).toBe(true);
   expect(checks(win32.resolve(directory, 'CHOICE.js'))).toBe(true);
   expect(checks(win32.resolve(directory, 'absent.js'))).toBe(false);
+  expect(javaScriptProjectCheck(parsed, true)(win32.resolve(directory, 'CHOICE.js'))).toBe(false);
+  expect(javaScriptProjectCheck({ ...parsed, options: { ...parsed.options, allowJs: false } })(source)).toBe(false);
 });
 
 test('gives locally configured JavaScript the same verdict with or without the generated SvelteKit base', async () => {
