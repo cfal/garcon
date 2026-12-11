@@ -13,5 +13,7 @@ pub const MAX_ATTEMPTS_PER_OPERATION: u32 = 32;
 pub const MAX_LAUNCH_BUDGET: u32 = 10_000;
 pub const MAX_LIVE_RUNS: u64 = 256;
 pub const PAGE_SIZE: usize = 100;
+pub const MAX_PENDING_BYTES: usize = 2 << 20;
+pub const PENDING_ENTRY_BYTES: usize = 256;
 pub const JOURNAL_PAGE_ROWS: usize = 256;
 pub const JOURNAL_PAGE_BYTES: usize = 4 * 1024 * 1024;
