@@ -470,6 +470,7 @@ pub(super) fn compose_workspace_routes(
         &create_fork_handoff_routes(chats.fork_handoff.clone()),
         &chats.search_routes,
         &create_files_routes(chats.registry(), chats.executors().clone()),
+        &create_workflow_capture_routes(chats.executors().clone()),
         &create_gh_routes(chats.executors().clone(), git_budget_ms),
         &create_git_routes(chats.executors().clone(), git_budget_ms),
         &generation_routes::create_git_generation_routes(chats, chats.settings.clone()),

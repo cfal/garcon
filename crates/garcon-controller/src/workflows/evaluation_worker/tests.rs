@@ -86,7 +86,10 @@ async fn abandons_an_evaluator_that_ignores_its_deadline_and_recovers() {
         .await
         .unwrap()
         .unwrap_err();
-    assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_EVALUATION_UNAVAILABLE);
+    assert_eq!(
+        code(error.as_ref()),
+        ErrorCode::WORKFLOW_EVALUATION_UNAVAILABLE
+    );
     assert!(error.downcast_ref::<DomainError>().unwrap().retryable);
     release.send(()).unwrap();
     let next = tokio::time::timeout(LIMIT, worker.run(false, &signal))
@@ -130,17 +133,18 @@ async fn a_cancelled_caller_interrupts_its_running_evaluation() {
     let observed = Arc::new(AtomicBool::new(false));
     let (entered, running) = mpsc::channel::<()>();
     let entered = Mutex::new(entered);
-    let worker = EvaluationWorker::new("workflow-test", "Workflow test", budget(5_000, 5_000, 2), {
-        let observed = observed.clone();
-        move |(), interrupt| {
-            entered.lock().unwrap().send(()).unwrap();
-            let started = Instant::now();
-            while !interrupt.is_cancelled() && started.elapsed() < LIMIT {
-                std::thread::yield_now();
+    let worker =
+        EvaluationWorker::new("workflow-test", "Workflow test", budget(5_000, 5_000, 2), {
+            let observed = observed.clone();
+            move |(), interrupt| {
+                entered.lock().unwrap().send(()).unwrap();
+                let started = Instant::now();
+                while !interrupt.is_cancelled() && started.elapsed() < LIMIT {
+                    std::thread::yield_now();
+                }
+                observed.store(interrupt.is_cancelled(), Ordering::SeqCst);
             }
-            observed.store(interrupt.is_cancelled(), Ordering::SeqCst);
-        }
-    });
+        });
     let signal = CancellationToken::new();
     let mut run = Box::pin(worker.run((), &signal));
     assert!(futures::poll!(&mut run).is_pending());
@@ -156,10 +160,18 @@ async fn a_cancelled_caller_interrupts_its_running_evaluation() {
 
 #[tokio::test]
 async fn refuses_new_work_after_close() {
-    let worker = EvaluationWorker::new("workflow-test", "Workflow test", budget(1_000, 1_000, 2), |(), _| ());
+    let worker = EvaluationWorker::new(
+        "workflow-test",
+        "Workflow test",
+        budget(1_000, 1_000, 2),
+        |(), _| (),
+    );
     worker.close_and_join().await;
     let error = worker.run((), &CancellationToken::new()).await.unwrap_err();
-    assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_EVALUATION_UNAVAILABLE);
+    assert_eq!(
+        code(error.as_ref()),
+        ErrorCode::WORKFLOW_EVALUATION_UNAVAILABLE
+    );
     let cancelled = CancellationToken::new();
     cancelled.cancel();
     let error = worker.run((), &cancelled).await.unwrap_err();

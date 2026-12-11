@@ -7,15 +7,15 @@ use garcon_contract::workflows::{
 };
 use garcon_http::routes::workflows::{WorkflowAuthoring, WorkflowRequest};
 use garcon_interface::resources::ExecutorResult;
+use garcon_workflows::Limits;
 
 use super::{
     evaluation_worker::{EvaluationBudget, EvaluationWorker, unavailable},
     evaluator::WorkflowEvaluator,
-    limits::{MAX_SIMULATED_OPERATIONS, check_bundle, check_scenario_length},
 };
 
 pub(crate) const AUTHORING_BUDGET: EvaluationBudget = EvaluationBudget {
-    deadline: Duration::from_secs(5),
+    deadline: Limits::SERVER.wall_clock,
     grace: Duration::from_secs(2),
     queued: 4,
 };
@@ -65,7 +65,6 @@ impl WorkflowAuthoring for WorkflowAuthoringService {
         request: &WorkflowRequest,
         body: WorkflowValidateRequest,
     ) -> ExecutorResult<WorkflowValidateResponse> {
-        check_bundle(&body.bundle)?;
         match self
             .worker
             .run(AuthoringJob::Validate(body), request.signal())
@@ -79,11 +78,8 @@ impl WorkflowAuthoring for WorkflowAuthoringService {
     async fn simulate(
         &self,
         request: &WorkflowRequest,
-        mut body: WorkflowSimulateRequest,
+        body: WorkflowSimulateRequest,
     ) -> ExecutorResult<WorkflowSimulateResponse> {
-        check_bundle(&body.bundle)?;
-        check_scenario_length(body.scenario.len())?;
-        body.limits.max_operations = body.limits.max_operations.min(MAX_SIMULATED_OPERATIONS);
         match self
             .worker
             .run(AuthoringJob::Simulate(body), request.signal())

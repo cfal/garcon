@@ -20,17 +20,29 @@ pub(crate) struct PreviewContext<'a> {
     pub(crate) program: &'a WorkflowProgram,
     pub(crate) target: &'a WorkflowTarget,
     pub(crate) defaults: &'a RemoteExecutionDefaults,
-    pub(crate) catalogs: &'a BTreeMap<String, Value>,
+    pub(crate) catalogs: &'a BTreeMap<(String, String), Value>,
     pub(crate) budget: &'a WorkflowBudget,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ResolvedAction {
+pub(crate) struct ResolvedAgent {
+    pub(crate) agent_id: String,
+    pub(crate) selection: ResolvedStartSelection,
+    pub(crate) provider_revision: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ResolvedTarget {
     pub(crate) action_id: String,
     pub(crate) kind: WorkflowActionKind,
     pub(crate) executor_id: String,
     pub(crate) project_path: String,
-    pub(crate) selection: Option<(String, ResolvedStartSelection)>,
+    pub(crate) agent: Option<ResolvedAgent>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ResolvedAction {
+    pub(crate) target: ResolvedTarget,
     pub(crate) requires_bypass: bool,
 }
 
@@ -84,22 +96,15 @@ fn resolve_action(
     let declared = &action.settings;
     let target = context.target;
     let mut inherited = Vec::new();
-    let mut envelope = |field: &str, declared: &Option<String>, approved: &str| {
-        match declared {
-            None => inherited.push(field.to_owned()),
-            Some(value) if value == approved => {}
-            Some(_) => diagnostics.push(error(
-                "workflow-target-override",
-                format!(
-                    "Action {} declares a {field} outside the launch target.",
-                    action.id
-                ),
-            )),
+    let mut defaulted = |field: &str, declared: &Option<String>, default: &str| match declared {
+        Some(value) => value.clone(),
+        None => {
+            inherited.push(field.to_owned());
+            default.to_owned()
         }
-        approved.to_owned()
     };
-    let executor_id = envelope("executorId", &declared.executor_id, &target.executor_id);
-    let project_path = envelope("projectPath", &declared.project_path, &target.project_path);
+    let executor_id = defaulted("executorId", &declared.executor_id, &target.executor_id);
+    let project_path = defaulted("projectPath", &declared.project_path, &target.project_path);
     let mut requires_bypass = false;
     let mut shown = WorkflowSettings {
         executor_id: Some(executor_id.clone()),
@@ -115,9 +120,10 @@ fn resolve_action(
                     target.agent_id.clone()
                 }
             };
-            let previewed = resolve_agent(context, action, &agent_id, &mut inherited)
-                .map_err(|message| diagnostics.push(error("workflow-agent-selection", message)))
-                .ok()?;
+            let (previewed, provider_revision) =
+                resolve_agent(context, action, &executor_id, &agent_id, &mut inherited)
+                    .map_err(|message| diagnostics.push(error("workflow-agent-selection", message)))
+                    .ok()?;
             requires_bypass = previewed.requires_bypass_confirmation();
             let selection = previewed.effective;
             let model = &selection.model_selection;
@@ -127,7 +133,11 @@ fn resolve_action(
             shown.model_endpoint_id = model.model_endpoint_id.clone();
             shown.permission_mode = Some(selection.permission_mode);
             shown.thinking_mode = Some(selection.thinking_mode);
-            Some((agent_id, selection))
+            Some(ResolvedAgent {
+                agent_id,
+                selection,
+                provider_revision,
+            })
         }
         WorkflowActionKind::Shell | WorkflowActionKind::UserDecision => None,
     };
@@ -154,11 +164,13 @@ fn resolve_action(
             },
         },
         ResolvedAction {
-            action_id: action.id.clone(),
-            kind: action.kind,
-            executor_id,
-            project_path,
-            selection,
+            target: ResolvedTarget {
+                action_id: action.id.clone(),
+                kind: action.kind,
+                executor_id,
+                project_path,
+                agent: selection,
+            },
             requires_bypass,
         },
     ))
@@ -167,14 +179,15 @@ fn resolve_action(
 fn resolve_agent(
     context: &PreviewContext<'_>,
     action: &WorkflowAction,
+    executor_id: &str,
     agent_id: &str,
     inherited: &mut Vec<String>,
-) -> Result<PreviewStartSelection, String> {
+) -> Result<(PreviewStartSelection, Option<i64>), String> {
     let declared = &action.settings;
     let catalog = context
         .catalogs
-        .get(agent_id)
-        .ok_or_else(|| format!("Agent {agent_id} is not available on the launch executor."))?;
+        .get(&(executor_id.to_owned(), agent_id.to_owned()))
+        .ok_or_else(|| format!("Agent {agent_id} is not available on executor {executor_id}."))?;
     let agent = require_catalog_agent(catalog, agent_id).map_err(|error| error.message)?;
     let model = match &declared.model {
         Some(model) => model.clone(),
@@ -209,24 +222,37 @@ fn resolve_agent(
     if selection.permission_mode_inherited {
         inherited.push("permissionMode".into());
     }
-    Ok(selection)
+    let provider_revision = selection
+        .effective
+        .model_selection
+        .api_provider_id
+        .as_deref()
+        .and_then(|provider| {
+            catalog["catalog"]["apiProviders"]
+                .as_array()?
+                .iter()
+                .find(|entry| entry["id"].as_str() == Some(provider))?["revision"]
+                .as_i64()
+        });
+    Ok((selection, provider_revision))
 }
 
 fn fork_pairs(context: &PreviewContext<'_>, resolved: &[ResolvedAction]) -> Vec<WorkflowForkPair> {
     let by_id = resolved
         .iter()
-        .map(|action| (action.action_id.as_str(), action))
+        .map(|action| (action.target.action_id.as_str(), &action.target))
         .collect::<BTreeMap<_, _>>();
     let mut pairs = Vec::new();
     for action in &context.program.actions {
         for source_id in &action.fork_sources {
-            let (status, reason) = match (by_id.get(source_id.as_str()), by_id.get(action.id.as_str())) {
-                (Some(source), Some(target)) => fork_support(context, source, target),
-                _ => (
-                    WorkflowForkSupport::Refused,
-                    Some("The fork source or target could not be resolved.".to_owned()),
-                ),
-            };
+            let (status, reason) =
+                match (by_id.get(source_id.as_str()), by_id.get(action.id.as_str())) {
+                    (Some(source), Some(target)) => fork_support(context, source, target),
+                    _ => (
+                        WorkflowForkSupport::Refused,
+                        Some("The fork source or target could not be resolved.".to_owned()),
+                    ),
+                };
             pairs.push(WorkflowForkPair {
                 source_action_id: source_id.clone(),
                 target_action_id: action.id.clone(),
@@ -240,12 +266,22 @@ fn fork_pairs(context: &PreviewContext<'_>, resolved: &[ResolvedAction]) -> Vec<
 
 fn fork_support(
     context: &PreviewContext<'_>,
-    source: &ResolvedAction,
-    target: &ResolvedAction,
+    source: &ResolvedTarget,
+    target: &ResolvedTarget,
 ) -> (WorkflowForkSupport, Option<String>) {
     let refused = |reason: &str| (WorkflowForkSupport::Refused, Some(reason.to_owned()));
-    let (Some((source_agent, source_selection)), Some((target_agent, target_selection))) =
-        (&source.selection, &target.selection)
+    let (
+        Some(ResolvedAgent {
+            agent_id: source_agent,
+            selection: source_selection,
+            ..
+        }),
+        Some(ResolvedAgent {
+            agent_id: target_agent,
+            selection: target_selection,
+            ..
+        }),
+    ) = (&source.agent, &target.agent)
     else {
         return refused("Only agent actions can supply or receive a conversation checkpoint.");
     };
@@ -254,6 +290,9 @@ fn fork_support(
     }
     if source.executor_id != target.executor_id {
         return refused("A fork must run on the executor of its source.");
+    }
+    if source.project_path != target.project_path {
+        return refused("A fork must use the folder of its source.");
     }
     if source_selection.model_selection != target_selection.model_selection {
         return refused("A fork cannot change the model route of its source.");
@@ -265,24 +304,17 @@ fn fork_support(
     }
     let agent = context
         .catalogs
-        .get(source_agent)
+        .get(&(source.executor_id.clone(), source_agent.clone()))
         .and_then(|catalog| require_catalog_agent(catalog, source_agent).ok());
     let capability = |name: &str| {
         agent
             .as_ref()
             .is_some_and(|agent| agent.as_value()[name].as_bool() == Some(true))
     };
-    if !capability("supportsFork") {
-        return refused("The agent does not support native forks.");
+    if !capability("supportsFork") || !capability("supportsForkAtMessage") {
+        return refused("The agent cannot fork a conversation at a specific turn.");
     }
-    if capability("supportsForkAtMessage") {
-        (WorkflowForkSupport::Supported, None)
-    } else {
-        (
-            WorkflowForkSupport::Unverified,
-            Some("The checkpoint can be forked only while it is still the source's latest turn.".into()),
-        )
-    }
+    (WorkflowForkSupport::Supported, None)
 }
 
 fn permission_rank(mode: PermissionMode) -> u8 {
