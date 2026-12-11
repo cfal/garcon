@@ -9,7 +9,10 @@ use std::{
 use async_trait::async_trait;
 use futures::{StreamExt, poll};
 use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
-use garcon_base::{executor_disconnect::as_agent_call_error, subscription::Subscription};
+use garcon_base::{
+    executor_disconnect::as_agent_call_error, panic_containment::test_fault,
+    subscription::Subscription,
+};
 use garcon_contract::chat_types::ChatMessage;
 use garcon_executor::testing::WorkerFixtureRelayOptions;
 use garcon_interface::{
@@ -29,6 +32,7 @@ use garcon_interface::{
     services::AgentLifecycle,
 };
 use garcon_js::json::parse;
+use garcon_link::fault_points;
 use garcon_test_doubles::{LogLevel, RecordingLogger};
 use remote_faults::{
     Fixture, FixtureLimits, NativeProvider, StartPause, assert_unknown, assistant_row, cancelled,
@@ -299,11 +303,8 @@ async fn a_binding_closed_before_start_disconnect_is_not_cancelled_through_the_r
 fn refuse_launch_reply(fixture: &Fixture, failure: Option<&'static str>) -> Rc<Cell<bool>> {
     let refused = Rc::new(Cell::new(false));
     fixture
-        .worker_link
-        .current()
-        .unwrap()
-        .channel
-        .refuse_test_admission_once(Rc::new({
+        .from_worker
+        .refuse_admission_once(&fixture.worker_link.current().unwrap().channel, {
             let refused = refused.clone();
             move |encoded| {
                 let frame = parse(encoded).unwrap();
@@ -316,7 +317,7 @@ fn refuse_launch_reply(fixture: &Fixture, failure: Option<&'static str>) -> Rc<C
                 }
                 matches
             }
-        }));
+        });
     refused
 }
 
@@ -613,16 +614,20 @@ async fn a_lost_relaunch_settles_once_after_its_earlier_replay_is_replaced() {
             .unwrap();
         native.end(0, ctx.run_id.clone());
         fixture.round_trip().await;
-        let hold = Rc::new(Cell::new(true));
-        let gate = hold.clone();
+        let refusals = Rc::new(RefCell::new(Some(Vec::new())));
         let _worker_session = fixture
             .worker_link
-            .on_session(Rc::new(move |session| {
-                let gate = gate.clone();
-                session.channel.set_test_offer_hook(Rc::new(move |body| {
-                    gate.get() && parse(body).unwrap()["type"] == "producer"
-                }));
-                Ok(())
+            .on_session(Rc::new({
+                let refusals = refusals.clone();
+                move |session| {
+                    if let Some(refusals) = refusals.borrow_mut().as_mut() {
+                        refusals.push(test_fault::fail_all(
+                            fault_points::PRODUCER_OFFER,
+                            &session.id,
+                        ));
+                    }
+                    Ok(())
+                }
             }))
             .unwrap();
         native.publish(
@@ -647,7 +652,7 @@ async fn a_lost_relaunch_settles_once_after_its_earlier_replay_is_replaced() {
         fixture.round_trip().await;
         assert!(notes.try_recv().is_err());
         assert_eq!(native.publishers.borrow().len(), 1);
-        hold.set(false);
+        refusals.borrow_mut().take();
         let second = fixture.controller.current().unwrap();
         second.close(None);
         fixture.ready_after(Some(&second.id)).await;

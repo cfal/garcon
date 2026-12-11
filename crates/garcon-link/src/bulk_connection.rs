@@ -1,4 +1,4 @@
-use garcon_base::subscription::Subscription;
+use garcon_base::{panic_containment::test_fault, subscription::Subscription};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::pending;
@@ -14,6 +14,7 @@ use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 
 use crate::failure_reason::{Failure, failure_reason};
+use crate::fault_points;
 use crate::limits::{BULK_ACQUIRE_TIMEOUT_MS, BULK_SETUP_TIMEOUT_MS};
 use crate::link_handshake::LinkRole;
 use crate::message_queue_budget::MessageQueueSnapshot;
@@ -436,7 +437,12 @@ impl BulkConnection {
         }));
         rpc.retain_subscription(failure);
         let weak = Rc::downgrade(self);
+        let ready_point = match self.link.role() {
+            LinkRole::Controller => fault_points::CONTROLLER_BULK_SESSION_READY,
+            LinkRole::Worker => fault_points::WORKER_BULK_SESSION_READY,
+        };
         spawn_local(async move {
+            test_fault::reach(ready_point, &transport.id).await;
             let ready = transport.ready().await;
             if let Some(bulk) = weak.upgrade() {
                 if let Err(error) = ready {

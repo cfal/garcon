@@ -1,6 +1,7 @@
 use garcon_js::json::from_slice;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use x25519_dalek::StaticSecret;
 
 use crate::noise_ws::cipher::NoiseCipher;
 use crate::noise_ws::handshake::NoiseHandshake;
@@ -29,8 +30,8 @@ fn item(value: &Value, name: &str, index: usize) -> Vec<u8> {
     unhex(value[name][index].as_str().expect("an item"))
 }
 
-fn key(bytes: Vec<u8>) -> [u8; 32] {
-    bytes.try_into().expect("a 32-byte key")
+fn key(bytes: Vec<u8>) -> StaticSecret {
+    StaticSecret::from(<[u8; 32]>::try_from(bytes).expect("a 32-byte key"))
 }
 
 #[test]
@@ -39,14 +40,14 @@ fn matches_the_published_cacophony_nnpsk0_handshake_hash_and_every_transport_cip
         from_slice(include_bytes!("fixtures/cacophony.json")).expect("the vector parses");
     assert_eq!(field(&vector, "protocol_name"), NOISE_PROTOCOL);
     let prologue = unhex(field(&vector, "init_prologue"));
-    let mut left = NoiseHandshake::with_ephemeral(
+    let mut left = NoiseHandshake::build(
         true,
         &item(&vector, "init_psks", 0),
         &prologue,
         key(unhex(field(&vector, "init_ephemeral"))),
     )
     .expect("the initiator builds");
-    let mut right = NoiseHandshake::with_ephemeral(
+    let mut right = NoiseHandshake::build(
         false,
         &item(&vector, "resp_psks", 0),
         &unhex(field(&vector, "resp_prologue")),
@@ -122,14 +123,14 @@ fn matches_flynn_noise_on_recorded_transcripts() {
         .enumerate()
     {
         let label = index.to_string();
-        let mut left = NoiseHandshake::with_ephemeral(
+        let mut left = NoiseHandshake::build(
             true,
             &unhex(field(case, "psk")),
             &unhex(field(case, "prologue")),
             key(unhex(field(case, "initiator"))),
         )
         .expect("the initiator builds");
-        let mut right = NoiseHandshake::with_ephemeral(
+        let mut right = NoiseHandshake::build(
             false,
             &unhex(field(case, "psk")),
             &unhex(field(case, "prologue")),

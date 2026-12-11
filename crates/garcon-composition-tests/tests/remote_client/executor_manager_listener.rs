@@ -404,9 +404,11 @@ async fn reverse_credential_policy(controller_dials: bool) {
     let store = ExecutorConfigStore::open(&config.workspace_dir.to_string_lossy())
         .await
         .unwrap();
+    let wire = Wire::new();
     let link_for = |secret| {
         let mut options = WebSocketLinkOptions::new(LinkRole::Worker, secret);
         options.no_tls = true;
+        wire.install(&mut options);
         WebSocketLink::new(options).unwrap()
     };
     let (remote, link) = if controller_dials {
@@ -432,7 +434,7 @@ async fn reverse_credential_policy(controller_dials: bool) {
         let link = link_for(remote.secret.clone());
         (remote, link)
     };
-    let wire = Wire::new(&link);
+    wire.watch_link(&link);
     let mut descriptions = wire.hold("result", "executor.describe");
     let mut synthetic_start = wire.hold("error", "lifecycle.start");
     let mut credential_requests = wire.hold("request", "credentials.resolve");

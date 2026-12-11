@@ -20,39 +20,15 @@ pub type SessionError = Rc<dyn Error>;
 pub type DeliverMessage = Rc<dyn Fn(String) -> Result<(), SessionError>>;
 pub type SessionFailed = Rc<dyn Fn(SessionError)>;
 pub type AvailabilityChanged = Rc<dyn Fn(bool)>;
-#[cfg(any(test, feature = "test-support"))]
-pub type TestSendHook = Rc<dyn Fn(&str) -> bool>;
 
 #[cfg(any(test, feature = "test-support"))]
-#[derive(Default)]
-struct TestHooks {
-    absorb_send: RefCell<Option<TestSendHook>>,
-    refuse_offer: RefCell<Option<TestSendHook>>,
-    refuse_admission_once: RefCell<Option<TestSendHook>>,
-    attach_failure: RefCell<Option<SessionError>>,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl TestHooks {
-    fn refuses_admission_once(&self, body: &str) -> bool {
-        let hook = self.refuse_admission_once.borrow().clone();
-        let refused = hook.is_some_and(|hook| hook(body));
-        if refused {
-            self.refuse_admission_once.take();
-        }
-        refused
+pub trait SessionFaults {
+    fn intercepts_send(&self, _session: &MessageSession, _body: &str) -> bool {
+        false
     }
 
-    fn refuses_offer(&self, body: &str) -> bool {
-        self.refuse_offer
-            .borrow()
-            .as_ref()
-            .is_some_and(|refuse| refuse(body))
-    }
-
-    fn absorbs_send(&self, body: &str) -> bool {
-        let hook = self.absorb_send.borrow().clone();
-        hook.is_some_and(|hook| hook(body))
+    fn refuses_admission(&self, _session: &MessageSession, _body: &str) -> bool {
+        false
     }
 }
 
@@ -76,6 +52,8 @@ pub struct MessageSessionOptions {
     pub max_frame_bytes: Option<usize>,
     pub budget: Option<Rc<MessageQueueBudget>>,
     pub lane: RpcLane,
+    #[cfg(any(test, feature = "test-support"))]
+    pub faults: Option<Rc<dyn SessionFaults>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -124,8 +102,6 @@ pub struct MessageSession {
     options: MessageSessionOptions,
     limits: Limits,
     state: RefCell<State>,
-    #[cfg(any(test, feature = "test-support"))]
-    test_hooks: TestHooks,
 }
 
 impl MessageSession {
@@ -145,8 +121,6 @@ impl MessageSession {
             options,
             limits,
             state: RefCell::default(),
-            #[cfg(any(test, feature = "test-support"))]
-            test_hooks: TestHooks::default(),
         }))
     }
 
@@ -186,7 +160,12 @@ impl MessageSession {
 
     pub fn can_admit(&self, body: &str) -> bool {
         #[cfg(any(test, feature = "test-support"))]
-        if self.test_hooks.refuses_admission_once(body) {
+        if self
+            .options
+            .faults
+            .as_ref()
+            .is_some_and(|faults| faults.refuses_admission(self, body))
+        {
             return false;
         }
         let bytes = body.len();
@@ -244,10 +223,6 @@ impl MessageSession {
     }
 
     pub fn offer(self: &Rc<Self>, body: String) -> bool {
-        #[cfg(any(test, feature = "test-support"))]
-        if self.test_hooks.refuses_offer(&body) {
-            return false;
-        }
         if !self.can_admit(&body) {
             return false;
         }
@@ -272,9 +247,10 @@ impl MessageSession {
             return false;
         };
         #[cfg(any(test, feature = "test-support"))]
-        if frames
-            .iter()
-            .any(|frame| self.test_hooks.refuses_admission_once(frame))
+        if let Some(faults) = &self.options.faults
+            && frames
+                .iter()
+                .any(|frame| faults.refuses_admission(self, frame))
         {
             return false;
         }
@@ -300,35 +276,13 @@ impl MessageSession {
 
     pub fn send(self: &Rc<Self>, body: String) -> Result<(), SessionError> {
         #[cfg(any(test, feature = "test-support"))]
-        if self.failure().is_none() && self.test_hooks.absorbs_send(&body) {
+        if let Some(faults) = &self.options.faults
+            && self.failure().is_none()
+            && faults.intercepts_send(self, &body)
+        {
             return Ok(());
         }
         self.send_frame(body)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_test_send_hook(&self, hook: TestSendHook) {
-        self.test_hooks.absorb_send.replace(Some(hook));
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_test_offer_hook(&self, refuse: TestSendHook) {
-        self.test_hooks.refuse_offer.replace(Some(refuse));
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn refuse_test_admission_once(&self, hook: TestSendHook) {
-        self.test_hooks.refuse_admission_once.replace(Some(hook));
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn send_test_held(self: &Rc<Self>, body: String) -> Result<(), SessionError> {
-        self.send_frame(body)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn fail_test_attachment(&self, error: SessionError) {
-        self.test_hooks.attach_failure.replace(Some(error));
     }
 
     fn send_frame(self: &Rc<Self>, body: String) -> Result<(), SessionError> {
@@ -378,10 +332,6 @@ impl MessageSession {
                 return Err(Rc::new(AlreadyAttached));
             }
             state.socket = Some(Rc::clone(&socket));
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        if let Some(error) = self.test_hooks.attach_failure.take() {
-            return Err(error);
         }
         if let Some(changed) = &self.options.availability_changed {
             changed(true);
@@ -567,6 +517,7 @@ mod tests {
             max_frame_bytes: None,
             budget: Some(Rc::clone(budget)),
             lane,
+            faults: None,
         })
         .unwrap();
         let socket = Rc::new(TestSocket {
@@ -895,6 +846,7 @@ mod tests {
                     max_frame_bytes: None,
                     budget: Some(Rc::clone(&budget)),
                     lane: RpcLane::Primary,
+                    faults: None,
                 })
                 .unwrap();
                 let socket = Rc::new(ReturningSocket::default());
@@ -965,6 +917,7 @@ mod tests {
                 availability_changed: None,
                 budget: None,
                 lane: RpcLane::Primary,
+                faults: None,
             })
             .unwrap()
         }
@@ -1122,6 +1075,7 @@ mod tests {
                         max_frame_bytes: None,
                         budget: Some(Rc::clone(budget)),
                         lane: RpcLane::Primary,
+                        faults: None,
                     })
                     .unwrap()
                 };
@@ -1192,6 +1146,7 @@ mod tests {
                         max_frame_bytes: None,
                         budget: Some(Rc::clone(&budget)),
                         lane: RpcLane::Primary,
+                        faults: None,
                     })
                     .unwrap();
                     let _connection = peer.attach(Rc::new(TestSocket::default())).unwrap();

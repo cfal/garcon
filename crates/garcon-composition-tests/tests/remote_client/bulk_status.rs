@@ -151,9 +151,11 @@ async fn mounted_worker(controller_dials: bool) {
     let store = ExecutorConfigStore::open(&config.workspace_dir.to_string_lossy())
         .await
         .unwrap();
+    let wire = Wire::new();
     let worker_link = |secret| {
         let mut options = WebSocketLinkOptions::new(LinkRole::Worker, secret);
         options.no_tls = true;
+        wire.install(&mut options);
         WebSocketLink::new(options).unwrap()
     };
     let (remote, link) = if controller_dials {
@@ -174,7 +176,7 @@ async fn mounted_worker(controller_dials: bool) {
         let link = worker_link(remote.secret.clone());
         (remote, link)
     };
-    let wire = Wire::new(&link);
+    wire.watch_link(&link);
     let mut held_bulk = wire.hold_bulk("result", "calls.reconcile");
     let mut native = None;
     let worker = WorkerFixture::start(

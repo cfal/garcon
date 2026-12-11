@@ -318,10 +318,10 @@ async fn a_start_whose_credential_read_the_controller_could_not_answer_fails_its
                 "headers":{},"credential":{"kind":"api-provider-endpoint","revision":1,
                 "apiProviderId":"provider","endpointId":"endpoint"}
             }"#).unwrap()));
-            fixture.controller.current().unwrap().channel.refuse_test_admission_once(Rc::new(|body| {
+            fixture.from_controller.refuse_admission_once(&fixture.controller.current().unwrap().channel, |body| {
                 let value = parse(body).unwrap();
                 value["type"] == "result" && value["value"]["value"] == KEY
-            }));
+            });
             let error = turns.start(start_options()).await.unwrap_err();
             let error = as_agent_call_error(error.as_ref()).unwrap();
             assert_eq!(error.outcome, AgentDeliveryOutcome::Rejected);
@@ -461,7 +461,7 @@ async fn a_start_whose_reply_the_worker_could_not_deliver_keeps_running_and_stop
         let turns = Turns::new(fixture).await;
         let old = fixture.worker_link.current().unwrap();
         let refused = Rc::new(Cell::new(false));
-        old.channel.refuse_test_admission_once(Rc::new({
+        fixture.from_worker.refuse_admission_once(&old.channel, {
             let refused = refused.clone();
             move |encoded| {
                 let value = parse(encoded).unwrap();
@@ -469,7 +469,7 @@ async fn a_start_whose_reply_the_worker_could_not_deliver_keeps_running_and_stop
                 refused.set(is_handle || refused.get());
                 is_handle
             }
-        }));
+        });
         let mut aborted = fixture.from_worker.observe("result", "execution.abort");
         turns.start(start_options()).await.unwrap();
         fixture.round_trip().await;

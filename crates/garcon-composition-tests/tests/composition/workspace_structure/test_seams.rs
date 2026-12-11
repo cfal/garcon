@@ -34,7 +34,7 @@ const TEST_SEAMS: [(&str, [usize; 3]); 32] = [
     ("garcon-ipc", [2, 0, 0]),
     ("garcon-js", [0, 0, 0]),
     ("garcon-ledger", [15, 1, 74]),
-    ("garcon-link", [7, 0, 28]),
+    ("garcon-link", [1, 0, 20]),
     ("garcon-outbound", [0, 0, 0]),
     ("garcon-pull-request-reviews", [9, 0, 6]),
     ("garcon-remote-client", [0, 0, 19]),
