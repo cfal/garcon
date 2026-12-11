@@ -96,6 +96,7 @@ use super::execution::LocalExecutor;
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
 use super::pull_request_reviews::setup_worker::PullRequestReviewsRuntime;
 use super::scheduled_prompts::{ScheduledPromptDeps, ScheduledPrompts};
+use super::workflows::open_workflow_journal;
 use super::workspace_features::{WorkspaceFeaturesOptions, compose_workspace_features};
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
 use super::workspace_version::open_workspace;
@@ -531,12 +532,20 @@ async fn bind_controller(
         },
     )
     .await?;
+    let workflow_journal = open_workflow_journal(
+        lease.workspace_dir(),
+        clock.clone(),
+        chats.retain_executor_references().clone(),
+        stores.providers.settings_options().retain_provider_references,
+    )
+    .await;
     let features = compose_features(
         &startup,
         chats,
         &stores,
         &catalogs,
         FeatureInputs {
+            workflow_journal,
             telegram,
             prepared_reviews,
             telegram_transport,
@@ -594,6 +603,7 @@ async fn bind_controller(
         features.features.reviews().close_blocking();
     }
     features.features.start()?;
+    features.workflows.start().await;
     #[cfg(test)]
     if let Some(observe) = resources.test.before_listener_bind.take() {
         observe(tickets.clone(), features.features.reviews());

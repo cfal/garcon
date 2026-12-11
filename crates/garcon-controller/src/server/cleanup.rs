@@ -231,6 +231,9 @@ impl ControllerResources {
         if let Some(features) = &mut self.features {
             features.stop();
         }
+        if let Some(workflows) = &self.workflows {
+            workflows.seal();
+        }
         if let (Some(chats), Some(quiesced)) = (&self.chats, &mut quiesced)
             && let Err(error) = chats.abort_for_shutdown(quiesced, sequence.timeout).await
         {

@@ -23,6 +23,7 @@ use garcon_workflows::SEMANTICS_VERSION;
 use serde::Serialize;
 use serde_json::Value;
 
+use super::driver::ports::{ApprovedLaunch, LaunchAdmission, LaunchCheck};
 use super::errors::{conflict, consent_required, not_found, preview_changed};
 use super::preview::{
     LaunchPreview, PreviewContext, ResolvedAction, ResolvedTarget, resolve_launch_preview,
@@ -234,6 +235,19 @@ pub(crate) async fn admitted_target(
         ));
     }
     Ok(action.target.clone())
+}
+
+pub(crate) struct WorkspaceLaunchAdmission;
+
+impl LaunchAdmission for WorkspaceLaunchAdmission {
+    fn recheck(&self, _check: &LaunchCheck<'_>) -> Result<ApprovedLaunch, DomainError> {
+        Err(DomainError::new(
+            ErrorCode::WORKFLOW_PREVIEW_CHANGED,
+            "Workflow launch admission is not available in this build.",
+            503,
+            true,
+        ))
+    }
 }
 
 fn agent_targets(program: &WorkflowProgram, target: &WorkflowTarget) -> BTreeSet<(String, String)> {

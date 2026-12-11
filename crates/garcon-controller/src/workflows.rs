@@ -1,53 +1,242 @@
 mod authoring;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the live run service composes the driver next")
-)]
 mod driver;
+mod errors;
 mod evaluation_worker;
 mod evaluator;
-#[expect(dead_code, reason = "the run service composes launch planning next")]
 mod launch;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the live launch service composes preview next")
-)]
 mod preview;
+mod projection;
 mod replay;
+mod runs;
 mod settlement;
+#[cfg(test)]
+mod test_support;
 
-use std::{rc::Rc, sync::Arc};
+use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
 
+use garcon_base::{
+    domain_error::DomainError,
+    log::{Logger, create_logger},
+    reference_retention::RetainReferences,
+    subscription::Subscription,
+};
+use garcon_chats::chat_id_allocator::ChatIdAllocator;
+use garcon_contract::error_codes::ErrorCode;
+use garcon_execution::{
+    agent_start_selection_service::AgentStartSelectionService,
+    executor_config_guards::executor_config_guards,
+    managed_operation::{dispatch::ManagedOperations, observer::ManagedTurnObserver},
+};
 use garcon_http::{
-    compose_routes::RouteMap, http_route_types::Route,
-    routes::workflows::create_workflow_authoring_routes,
+    compose_routes::{DuplicateRoute, RouteMap, compose_routes},
+    http_route_types::Route,
+    routes::workflows::{create_workflow_authoring_routes, create_workflow_run_routes},
+};
+use garcon_js::Clock;
+use garcon_remote_client::executor_manager::ExecutorConfigGuards;
+use garcon_stores::{
+    api_providers::service::ApiProviderService,
+    workflows::{WorkflowJournal, WorkflowJournalOptions, records::OpenedJournal},
 };
 
+use crate::chat_surface::StartedChatSurface;
 use authoring::{AUTHORING_BUDGET, WorkflowAuthoringService};
+use driver::{
+    DriverDeps, WorkflowDriver, dispatch::ManagedExecutionAdapter, ports::LaunchAdmission,
+};
 use evaluator::LuaWorkflowEvaluator;
+use launch::{WorkspaceLaunchContext, WorkspaceLaunchAdmission};
+use runs::{UnavailableRuns, WorkflowRunService};
+
+pub(crate) struct OpenedWorkflowJournal(Option<(WorkflowJournal, OpenedJournal)>);
+
+pub(crate) async fn open_workflow_journal(
+    workspace: &Path,
+    clock: Rc<dyn Clock>,
+    retain_executor_references: RetainReferences,
+    retain_provider_references: Option<RetainReferences>,
+) -> OpenedWorkflowJournal {
+    let opened = WorkflowJournal::open(
+        workspace,
+        WorkflowJournalOptions {
+            clock,
+            retain_executor_references: Some(retain_executor_references),
+            retain_provider_references,
+            store: Default::default(),
+        },
+    )
+    .await;
+    OpenedWorkflowJournal(match opened {
+        Ok(opened) => Some(opened),
+        Err(error) => {
+            create_logger("workflows").warn(&format!(
+                "Workflow storage is unavailable; workflow runs are fenced: {}",
+                error.message
+            ));
+            None
+        }
+    })
+}
+
+pub(crate) struct WorkflowDeps<'a> {
+    pub(crate) journal: OpenedWorkflowJournal,
+    pub(crate) chats: &'a StartedChatSurface,
+    pub(crate) chat_ids: Rc<ChatIdAllocator>,
+    pub(crate) api_providers: Rc<ApiProviderService>,
+    pub(crate) clock: Rc<dyn Clock>,
+}
+
+struct LiveWorkflows {
+    journal: Rc<WorkflowJournal>,
+    driver: Rc<WorkflowDriver>,
+    opened: RefCell<Option<OpenedJournal>>,
+    observer: RefCell<Option<Subscription>>,
+}
 
 pub(crate) struct WorkflowFeatures {
     authoring: Rc<WorkflowAuthoringService>,
+    live: Option<Rc<LiveWorkflows>>,
     routes: RouteMap<Route>,
 }
 
 impl WorkflowFeatures {
-    pub(crate) fn compose() -> Self {
+    pub(crate) fn compose(deps: WorkflowDeps<'_>) -> Result<Self, DuplicateRoute> {
+        let WorkflowDeps {
+            journal,
+            chats,
+            chat_ids,
+            api_providers,
+            clock,
+        } = deps;
         let authoring = Rc::new(WorkflowAuthoringService::new(
             Arc::new(LuaWorkflowEvaluator),
             AUTHORING_BUDGET,
         ));
-        Self {
-            routes: create_workflow_authoring_routes(authoring.clone()),
+        let live = journal
+            .0
+            .map(|(journal, opened)| compose_live(chats, journal, opened, chat_ids));
+        guard_executor_removal(chats, live.clone());
+        let runs = match &live {
+            Some(live) => create_workflow_run_routes(Rc::new(WorkflowRunService {
+                journal: live.journal.clone(),
+                driver: live.driver.clone(),
+                authoring: authoring.clone(),
+                launch: Rc::new(WorkspaceLaunchContext {
+                    settings: chats.settings.clone(),
+                    selection: Rc::new(AgentStartSelectionService {
+                        agents: chats.agent_catalog().clone(),
+                        api_providers,
+                    }),
+                    executors: chats.executors().clone(),
+                }),
+                clock,
+            })),
+            None => create_workflow_run_routes(Rc::new(UnavailableRuns)),
+        };
+        let routes = compose_routes([&create_workflow_authoring_routes(authoring.clone()), &runs])?;
+        Ok(Self {
             authoring,
-        }
+            live,
+            routes,
+        })
     }
 
     pub(crate) fn routes(&self) -> &RouteMap<Route> {
         &self.routes
     }
 
+    pub(crate) fn provider_references(&self) -> Rc<dyn Fn(&str) -> bool> {
+        let live = self.live.clone();
+        Rc::new(move |id| {
+            live.as_ref()
+                .is_none_or(|live| live.journal.references_api_provider(id))
+        })
+    }
+
+    pub(crate) async fn start(&self) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        let opened = live.opened.borrow_mut().take();
+        if let Some(opened) = opened {
+            live.driver.recover(&opened).await;
+        }
+    }
+
+    pub(crate) fn seal(&self) {
+        if let Some(live) = &self.live {
+            live.driver.seal();
+        }
+    }
+
     pub(crate) async fn close(&self) {
+        if let Some(live) = &self.live {
+            live.driver.drain().await;
+            live.observer.borrow_mut().take();
+            live.journal.close().await;
+        }
         self.authoring.close().await;
     }
+}
+
+fn compose_live(
+    chats: &StartedChatSurface,
+    journal: WorkflowJournal,
+    opened: OpenedJournal,
+    chat_ids: Rc<ChatIdAllocator>,
+) -> Rc<LiveWorkflows> {
+    let journal = Rc::new(journal);
+    let observer = ManagedTurnObserver::new(chats.registry(), chats.transcript_ledger().clone());
+    let subscription = observer.bind();
+    let managed = Rc::new(ManagedExecutionAdapter::new(
+        Rc::new(ManagedOperations {
+            start: chats.execution.start_commands.clone(),
+            fork: chats.fork_handoff.fork.clone(),
+            ledger: chats.execution.runtime.command_ledger.clone(),
+            execution: chats.execution.runtime.coordinator.clone(),
+        }),
+        observer,
+    ));
+    let registry = chats.registry();
+    let driver = WorkflowDriver::new(DriverDeps {
+        journal: journal.clone(),
+        managed,
+        admission: Rc::new(WorkspaceLaunchAdmission) as Rc<dyn LaunchAdmission>,
+        allocate_chat_id: Rc::new(move || chat_ids.allocate(|id| registry.has_chat(id))),
+        new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
+    });
+    Rc::new(LiveWorkflows {
+        journal,
+        driver,
+        opened: RefCell::new(Some(opened)),
+        observer: RefCell::new(Some(subscription)),
+    })
+}
+
+fn guard_executor_removal(chats: &StartedChatSurface, live: Option<Rc<LiveWorkflows>>) {
+    let base = executor_config_guards(
+        chats.registry(),
+        chats.execution.runtime.queries.clone(),
+        chats.ownership.clone(),
+    );
+    let assert_removable = base.assert_removable.clone();
+    chats.executors().set_guards(ExecutorConfigGuards {
+        assert_idle: base.assert_idle,
+        assert_removable: Rc::new(move |executor_id| {
+            assert_removable(executor_id)?;
+            if live
+                .as_ref()
+                .is_none_or(|live| live.journal.references_executor(executor_id))
+            {
+                return Err(DomainError::new(
+                    ErrorCode::EXECUTOR_IN_USE,
+                    "A workflow run references this executor. Archive or finish it before deleting the executor.",
+                    409,
+                    false,
+                )
+                .into());
+            }
+            Ok(())
+        }),
+    });
 }

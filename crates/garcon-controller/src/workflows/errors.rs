@@ -11,9 +11,6 @@ pub(crate) fn store_error(error: WorkflowStoreError) -> DomainError {
         }
         WorkflowStoreErrorKind::IdempotencyConflict => (ErrorCode::IDEMPOTENCY_CONFLICT, 409, false),
         WorkflowStoreErrorKind::LimitReached => (ErrorCode::WORKFLOW_LIMIT_REACHED, 409, false),
-        WorkflowStoreErrorKind::BudgetExhausted => {
-            (ErrorCode::WORKFLOW_BUDGET_EXHAUSTED, 409, false)
-        }
         WorkflowStoreErrorKind::Invalid => (ErrorCode::WORKFLOW_VALIDATION_FAILED, 400, false),
     };
     DomainError::new(code, error.message, status, retryable)

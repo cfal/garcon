@@ -35,6 +35,10 @@ impl StartedChatSurface {
         &self.execution.runtime.title_generator
     }
 
+    pub(crate) fn transcript_ledger(&self) -> &Rc<TranscriptLedgerService> {
+        &self.ledger
+    }
+
     pub(crate) fn retain_executor_references(&self) -> &RetainReferences {
         &self.execution.runtime.retain_executor_references
     }

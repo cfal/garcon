@@ -696,5 +696,126 @@ impl WorkflowRuns for WorkflowRunService {
     }
 }
 
+pub(crate) struct UnavailableRuns;
+
+fn storage_unavailable<T>() -> ExecutorResult<T> {
+    Err(DomainError::new(
+        ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE,
+        "Workflow storage is unavailable. Restart the server or restore a valid database.",
+        503,
+        true,
+    )
+    .into())
+}
+
+#[async_trait(?Send)]
+impl WorkflowRuns for UnavailableRuns {
+    async fn definitions(
+        &self,
+        _: &WorkflowRequest,
+        _: Option<String>,
+    ) -> ExecutorResult<WorkflowDefinitionsResponse> {
+        storage_unavailable()
+    }
+
+    async fn definition(
+        &self,
+        _: &WorkflowRequest,
+        _: String,
+        _: Option<String>,
+    ) -> ExecutorResult<WorkflowDefinitionResponse> {
+        storage_unavailable()
+    }
+
+    async fn publish(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowPublishRequest,
+    ) -> ExecutorResult<WorkflowDefinition> {
+        storage_unavailable()
+    }
+
+    async fn bundle(&self, _: &WorkflowRequest, _: String) -> ExecutorResult<WorkflowBundleResponse> {
+        storage_unavailable()
+    }
+
+    async fn preview(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowPreviewRequest,
+    ) -> ExecutorResult<WorkflowPreviewResponse> {
+        storage_unavailable()
+    }
+
+    async fn start(&self, _: &WorkflowRequest, _: WorkflowStartRequest) -> ExecutorResult<WorkflowRun> {
+        storage_unavailable()
+    }
+
+    async fn runs(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowRunsQuery,
+    ) -> ExecutorResult<WorkflowRunsResponse> {
+        storage_unavailable()
+    }
+
+    async fn run_detail(
+        &self,
+        _: &WorkflowRequest,
+        _: String,
+        _: Option<String>,
+    ) -> ExecutorResult<WorkflowRunDetail> {
+        storage_unavailable()
+    }
+
+    async fn decide(&self, _: &WorkflowRequest, _: WorkflowDecideRequest) -> ExecutorResult<WorkflowRun> {
+        storage_unavailable()
+    }
+
+    async fn add_item(&self, _: &WorkflowRequest, _: WorkflowItemRequest) -> ExecutorResult<WorkflowRun> {
+        storage_unavailable()
+    }
+
+    async fn add_operation(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowAddOperationRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        storage_unavailable()
+    }
+
+    async fn stop(&self, _: &WorkflowRequest, _: WorkflowRunCommand) -> ExecutorResult<WorkflowRun> {
+        storage_unavailable()
+    }
+
+    async fn retry(&self, _: &WorkflowRequest, _: WorkflowRetryRequest) -> ExecutorResult<WorkflowRun> {
+        storage_unavailable()
+    }
+
+    async fn abandon(&self, _: &WorkflowRequest, _: WorkflowAbandonRequest) -> ExecutorResult<WorkflowRun> {
+        storage_unavailable()
+    }
+
+    async fn archive(&self, _: &WorkflowRequest, _: WorkflowRunCommand) -> ExecutorResult<WorkflowRun> {
+        storage_unavailable()
+    }
+
+    async fn budget_preview(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowBudgetPreviewRequest,
+    ) -> ExecutorResult<WorkflowPreviewResponse> {
+        storage_unavailable()
+    }
+
+    async fn extend_budget(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowExtendBudgetRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        storage_unavailable()
+    }
+}
+
 #[cfg(test)]
 mod tests;
