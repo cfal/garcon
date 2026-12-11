@@ -18,10 +18,10 @@ import type {
 	WorkflowRunStatus,
 	WorkflowSourceRef,
 } from '$shared/workflow-types';
-import { isDefiniteMutationFailure } from '$lib/api/client.js';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
 import { createRandomId } from '$lib/utils/random-id.js';
 import type { EditorPresentationSettings } from '$lib/files/editor/code-editor-controller.svelte.js';
+import { isDefiniteWorkflowRejection } from '../launch/workflow-intent-receipt.svelte.js';
 import type { WorkflowEditorRuntimeModule } from '../source/workflow-editor-runtime.js';
 import { WorkflowSourceBuffer } from '../source/workflow-source-buffer.svelte.js';
 import { canonicalLfText, columnOf, sourceRefRange } from '../source/workflow-source-offsets.js';
@@ -407,7 +407,7 @@ export class WorkflowRunSession {
 			void this.refresh();
 			return true;
 		} catch (error) {
-			const definite = isDefiniteMutationFailure(error, { clientErrorOnly: 'coded' });
+			const definite = isDefiniteWorkflowRejection(error);
 			if (definite) this.#intentIds.delete(key);
 			if (!this.#disposed) {
 				this.actionError = {
