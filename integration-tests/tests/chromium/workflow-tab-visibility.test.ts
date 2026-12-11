@@ -16,6 +16,7 @@ import {
   contentShot,
   editorSurface,
   expectGraphNotPainted,
+  expectServedWebBuild,
   expectTabStopsOutside,
   hitsOutsideGraph,
   mockWorkflowAuthoring,
@@ -46,6 +47,7 @@ async function saveArtifact(name: string, image: Buffer): Promise<void> {
 
 test('a new workflow draft mounts its source editor on first open', async () => {
   await withChromiumFixture('workflow-editor-first-open', async ({ page, integration, assertNoBrowserErrors }) => {
+    await expectServedWebBuild(integration.garcon.baseUrl);
     await mockWorkflowAuthoring(page);
     await openWorkspace(page, integration);
     const draftId = await openNewWorkflow(page);

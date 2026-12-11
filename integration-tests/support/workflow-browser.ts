@@ -378,3 +378,16 @@ export async function openLiveRunById(page: Page, runId: string): Promise<string
   await expect(page.locator(`[data-workflow-run-surface="${surfaceId}"]`)).toBeVisible();
   return surfaceId;
 }
+
+export async function expectServedWebBuild(baseUrl: string): Promise<string[]> {
+  const buildDir = new URL('../../web/build/', import.meta.url);
+  const html = await (await fetch(`${baseUrl}/`)).text();
+  const assets = [...new Set([...html.matchAll(/\/(_app\/immutable\/[^"'?#\s]+\.js)/g)].map((match) => match[1]!))];
+  expect(assets.length).toBeGreaterThan(0);
+  for (const asset of assets) {
+    const served = Buffer.from(await (await fetch(`${baseUrl}/${asset}`)).arrayBuffer());
+    const local = Buffer.from(await Bun.file(new URL(asset, buildDir)).arrayBuffer());
+    expect({ asset, same: served.equals(local) }).toEqual({ asset, same: true });
+  }
+  return assets;
+}

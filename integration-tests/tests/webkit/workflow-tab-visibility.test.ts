@@ -17,6 +17,7 @@ import {
   contentShot,
   editorSurface,
   expectGraphNotPainted,
+  expectServedWebBuild,
   hitsOutsideGraph,
   mockWorkflowAuthoring,
   mockWorkflowRun,
@@ -69,6 +70,7 @@ async function saveArtifact(name: string, image: Buffer): Promise<void> {
 
 test('[fixture trace] WebKit stops painting a hidden simulation graph and restores its view', async () => {
   await withWebKitPage('webkit-workflow-simulation', async (page, integration) => {
+    await expectServedWebBuild(integration.garcon.baseUrl);
     await mockWorkflowAuthoring(page);
     const chatSurface = await openWorkspace(page, integration);
     const graphId = await openNewWorkflow(page);
