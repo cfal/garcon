@@ -30,7 +30,7 @@ fn fork_command_identities_match_bun_without_handoff_consent() {
                 }
                 Some("fork-run") => {
                     let request = parse_fork_run_command_request(&input).unwrap();
-                    fork_run_payload(&request, &request.client_message_id).unwrap()
+                    fork_run_payload(&request, &request.client_message_id, None).unwrap()
                 }
                 _ => return Err(CaseError::undeliverable("unknown fork request")),
             };
@@ -75,7 +75,9 @@ async fn fork_run_retry_defers_cleanup_to_the_recorded_native_instance_without_r
                     target_chat_id: target,
                     source: source.entry,
                     up_to_ordinal: None,
-                    allow_handoff_fork: false,
+                    fidelity: ForkFidelity::Ordinary {
+                        allow_handoff_fork: false,
+                    },
                 },
                 already_created: false,
                 result: RefCell::default(),

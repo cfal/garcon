@@ -35,7 +35,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 
-const SOURCE: &str = "1795810498301000";
+mod required_native_point;
+
+pub(crate) const SOURCE: &str = "1795810498301000";
 pub(crate) const TARGET: &str = "1795810498301001";
 const AT: &str = "2026-11-28T09:00:00.000Z";
 const CRASH_ARTIFACT: &str = "synthetic-native-fork.jsonl";
@@ -61,6 +63,7 @@ pub(crate) enum ForkMode {
     Native,
     DeepNative,
     Unmaterialized,
+    Unsupported,
     CancelAfterFork,
     MissingHistory,
     ExitBeforeRegistration,
@@ -114,6 +117,9 @@ impl ForkSessions for Sessions {
         }));
         if matches!(self.mode, ForkMode::Unmaterialized) {
             return Ok(Some(ForkedAgentSessionOutcome::Unmaterialized));
+        }
+        if matches!(self.mode, ForkMode::Unsupported) {
+            return Ok(None);
         }
         let session = StartedAgentSession {
             agent_session_id: "forked-session".into(),
@@ -234,7 +240,9 @@ fn fork_seeds_a_depth_limit_native_row_on_a_small_stack() {
                             target_chat_id: &target,
                             signal: TranscriptReadSignal::new(&CancellationToken::new()),
                             up_to_ordinal: Some(3),
-                            allow_handoff_fork: false,
+                            fidelity: ForkFidelity::Ordinary {
+                                allow_handoff_fork: false,
+                            },
                         })
                         .await
                         .unwrap();
@@ -461,7 +469,9 @@ async fn managed_fork_removes_a_failed_seed_before_retrying_the_same_chat_id() {
                     target_chat_id: &target,
                     signal: TranscriptReadSignal::new(&token),
                     up_to_ordinal: None,
-                    allow_handoff_fork: true,
+                    fidelity: ForkFidelity::Ordinary {
+                        allow_handoff_fork: true,
+                    },
                 })
             };
             let error = create().await.err().unwrap();
@@ -616,7 +626,7 @@ async fn tlv5_preamble_04_native_forks_refuse_unproven_prefixes_and_retry_after_
                     target_chat_id: &target,
                     signal: TranscriptReadSignal::new(&token),
                     up_to_ordinal: None,
-                    allow_handoff_fork: true,
+                    fidelity: ForkFidelity::Ordinary { allow_handoff_fork: true },
                 });
 
                 sessions.native_user_prompts.set(Some(prompts));
@@ -665,7 +675,7 @@ async fn tlv5_a15_a_crash_after_native_materialization_does_not_journal_an_unreg
                         target_chat_id: &target,
                         signal: TranscriptReadSignal::new(&token),
                         up_to_ordinal: None,
-                        allow_handoff_fork: false,
+                        fidelity: ForkFidelity::Ordinary { allow_handoff_fork: false },
                     })
                     .await;
                 panic!("Expected abrupt exit after materialization, got {:?}", result.err());
@@ -714,7 +724,9 @@ async fn tlv5_fork_03_seeds_from_the_forked_native_session_instead_of_source_row
                     target_chat_id: &target,
                     signal: TranscriptReadSignal::new(&token),
                     up_to_ordinal: Some(3),
-                    allow_handoff_fork: false,
+                    fidelity: ForkFidelity::Ordinary {
+                        allow_handoff_fork: false,
+                    },
                 })
                 .await
                 .unwrap();
@@ -795,7 +807,9 @@ async fn tlv5_fork_01_hands_the_facet_the_uncorrelated_row_not_an_older_position
                     target_chat_id: &parse_chat_id(&json!(TARGET)).unwrap(),
                     signal: TranscriptReadSignal::new(&CancellationToken::new()),
                     up_to_ordinal: Some(4),
-                    allow_handoff_fork: false,
+                    fidelity: ForkFidelity::Ordinary {
+                        allow_handoff_fork: false,
+                    },
                 })
                 .await
                 .unwrap();
@@ -821,7 +835,9 @@ async fn tlv5_adopt_08_discards_a_native_fork_when_its_selected_history_cannot_b
                     target_chat_id: &parse_chat_id(&json!(TARGET)).unwrap(),
                     signal: TranscriptReadSignal::new(&CancellationToken::new()),
                     up_to_ordinal: None,
-                    allow_handoff_fork: true,
+                    fidelity: ForkFidelity::Ordinary {
+                        allow_handoff_fork: true,
+                    },
                 })
                 .await;
             let Err(error) = result else {
@@ -923,7 +939,9 @@ async fn tlv5_fork_05_builds_the_target_ledger_before_registration_and_matches_b
                         target_chat_id: &target,
                         signal: TranscriptReadSignal::new(&token),
                         up_to_ordinal: Some(3),
-                        allow_handoff_fork: consent,
+                        fidelity: ForkFidelity::Ordinary {
+                            allow_handoff_fork: consent,
+                        },
                     })
                     .await
                     .unwrap();
@@ -965,7 +983,9 @@ async fn tlv5_fork_02_and_04_require_handoff_fork_consent_and_discard_on_cancell
                         target_chat_id: &target,
                         signal: TranscriptReadSignal::new(&token),
                         up_to_ordinal: None,
-                        allow_handoff_fork: consent,
+                        fidelity: ForkFidelity::Ordinary {
+                            allow_handoff_fork: consent,
+                        },
                     })
                     .await;
                 match (mode, consent, result) {
