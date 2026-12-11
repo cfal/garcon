@@ -115,7 +115,7 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
   test('reports signed-out authentication without treating catalog contents as evidence of sign-in', async () => {
     await withIntegrationFixture('fx-signed-out', async ({ client }) => {
       const fx = (await client.listAgentCatalog()).agents.find((agent) => agent.id === 'fx');
-      expect(fx?.models.some((model) => model.value === 'default')).toBe(true);
+      expect(fx).toBeDefined();
       expect(fx?.models.some((model) => model.value === FX_TEST_MODEL)).toBe(false);
       expect(await client.get<Record<string, AgentAuthStatus>>(fxAuthUrl(client.executorId)))
         .toMatchObject({ fx: { authenticated: false, source: 'none' } });
@@ -140,6 +140,9 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
       expect(fx.defaultModel).toBe('default');
       expect(fx.models.map((model) => model.value)).toEqual(['default', FX_TEST_MODEL]);
       expect(fx.supportsSteering).toBe(true);
+      expect(fx.supportsFork).toBe(true);
+      expect(fx.supportsForkAtMessage).toBe(false);
+      expect(fx.supportsForkWhileRunning).toBe(false);
       expect(fx.supportsImages).toBe(false);
       expect(fx.supportedPermissionModes).toEqual(['default']);
       expect(await fixture.client.get<Record<string, AgentAuthStatus>>(fxAuthUrl(fixture.client.executorId)))

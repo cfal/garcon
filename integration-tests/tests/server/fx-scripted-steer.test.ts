@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { assistantContents, countUserContent, userContents } from '../../support/chat-assertions.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import {
@@ -69,6 +71,10 @@ describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
         const pending = fixture.client.steer(request);
         await waitForFxProbeMarker(fixture.executionDirs.home, 'steer-written', LIVE_TURN_TIMEOUT_MS);
         held.release();
+        await Promise.all([
+          waitForFxProbeMarker(fixture.executionDirs.home, 'steer-echo', LIVE_TURN_TIMEOUT_MS),
+          waitForFxProbeMarker(fixture.executionDirs.home, 'steer-absorbed', LIVE_TURN_TIMEOUT_MS),
+        ]);
 
         expect(await pending).toMatchObject({ status: 'accepted', turnId: turn.turnId });
         expect(await fixture.client.steer(request)).toMatchObject({ status: 'duplicate', turnId: turn.turnId });
@@ -88,6 +94,61 @@ describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
       }, fxProbeFixtureOptions(testEnvironment.fixtureOptions, FX_BINARY));
     } finally {
       held.release();
+    }
+  }, TURN_TIMEOUT_MS);
+
+  test('distinguishes a late ordinary native turn from mid-turn absorption', async () => {
+    const testEnvironment = requireEnvironment();
+    const prompt = marker('LATE_PROMPT');
+    const steer = marker('LATE_GUIDANCE');
+    const firstReply = marker('LATE_FIRST_REPLY');
+    const lateReply = marker('LATE_ORDINARY_REPLY');
+    const held = testEnvironment.model.scriptHeldTurn([chatCompletionsText(firstReply)]);
+    testEnvironment.model.scriptTurn((request) => {
+      expect(request.userTexts.at(-1)).toBe(steer);
+      return [chatCompletionsText(lateReply)];
+    });
+
+    let probeHome: string | undefined;
+    try {
+      await withIntegrationFixture('fx-scripted-steer-late-ordinary', async (fixture) => {
+        probeHome = fixture.executionDirs.home;
+        const chatId = fixture.newChatId();
+        const cursor = fixture.client.markEvents();
+        const turn = await fixture.client.startChat(scriptedFxStartRequest({
+          chatId, projectPath: fixture.executionDirs.project, command: prompt,
+        }));
+        await held.requested;
+        const pending = fixture.client.steer({
+          clientRequestId: crypto.randomUUID(),
+          clientMessageId: crypto.randomUUID(),
+          chatId,
+          content: steer,
+        });
+        await waitForFxProbeMarker(fixture.executionDirs.home, 'steer-written', LIVE_TURN_TIMEOUT_MS);
+        held.release();
+        await waitForFxProbeMarker(fixture.executionDirs.home, 'original-reply', LIVE_TURN_TIMEOUT_MS);
+        await writeFile(join(fixture.executionDirs.home, 'release-steer'), '');
+
+        expect(await pending).toMatchObject({ status: 'accepted', turnId: turn.turnId });
+        expect((await fixture.client.waitForTurnTerminal(chatId, turn.turnId, {
+          afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+        })).type).toBe('agent-run-finished');
+        expect(await Bun.file(join(fixture.executionDirs.home, 'steer-echo')).exists()).toBe(false);
+        expect(await Bun.file(join(fixture.executionDirs.home, 'steer-absorbed')).exists()).toBe(false);
+
+        const transcript = (await fixture.client.getMessages(chatId)).messages;
+        expect(userContents(transcript)).toEqual([prompt, steer]);
+        expect(assistantContents(transcript).join('\n')).toContain(firstReply);
+        expect(assistantContents(transcript).join('\n')).toContain(lateReply);
+        expect(testEnvironment.model.requests()).toHaveLength(2);
+        expect(testEnvironment.model.requests()[0]?.userTexts.join('\n')).not.toContain(steer);
+        expect(testEnvironment.model.requests()[1]?.userTexts.filter(text => text === steer)).toHaveLength(1);
+        testEnvironment.model.assertSettled();
+      }, fxProbeFixtureOptions(testEnvironment.fixtureOptions, FX_BINARY, { lateSteer: true }));
+    } finally {
+      held.release();
+      if (probeHome) await writeFile(join(probeHome, 'release-steer'), '').catch(() => undefined);
     }
   }, TURN_TIMEOUT_MS);
 

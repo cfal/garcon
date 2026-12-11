@@ -268,10 +268,15 @@ pub fn decode_newest_page(
         || notifications[split]
             .get("_meta")
             .and_then(Value::as_object)
-            .and_then(|meta| meta.get("fx"))
-            .and_then(Value::as_object)
-            .is_none_or(|fx| {
-                fx.len() != 1 || fx.get("historyNewestEnd") != Some(&Value::Bool(true))
+            .is_none_or(|meta| {
+                meta.len() != 1
+                    || meta
+                        .get("fx")
+                        .and_then(Value::as_object)
+                        .is_none_or(|fx| {
+                            fx.len() != 1
+                                || fx.get("historyNewestEnd") != Some(&Value::Bool(true))
+                        })
             })
         || notifications[split]
             .get("update")
@@ -295,10 +300,17 @@ pub fn decode_newest_page(
             retitle(&mut updates, &call, &title);
         }
     }
-    let meta = match load_result.get("_meta").and_then(|meta| meta.get("fx")) {
-        None | Some(Value::Null) => None,
-        Some(Value::Object(fields)) => Some(fields),
-        Some(_) => return Err(FxHistoryProblem::Malformed("meta")),
+    let meta = match load_result {
+        Value::Object(fields) => match fields.get("_meta") {
+            None | Some(Value::Null) => None,
+            Some(Value::Object(meta)) => match meta.get("fx") {
+                None | Some(Value::Null) => None,
+                Some(Value::Object(fx)) => Some(fx),
+                Some(_) => return Err(FxHistoryProblem::Malformed("meta-fx")),
+            },
+            Some(_) => return Err(FxHistoryProblem::Malformed("meta")),
+        },
+        _ => return Err(FxHistoryProblem::Malformed("load-result")),
     };
     let damaged = match meta.and_then(|fields| fields.get("historyDamaged")) {
         None | Some(Value::Bool(false)) => false,
@@ -543,7 +555,7 @@ mod tests {
         })
     }
 
-    fn stage(error: &(dyn Error + 'static)) -> Option<&str> {
+    fn stage<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a str> {
         error
             .downcast_ref::<AgentIntegrationError>()?
             .details
@@ -634,13 +646,21 @@ mod tests {
         ]);
         let error = decode_newest_page(vec![foreign], &json!({}), SESSION).unwrap_err();
         assert_eq!(error, FxHistoryProblem::Malformed("marker-session"));
+        let mut extra_meta = marker();
+        extra_meta["_meta"]["other"] = Value::Bool(true);
+        let error = decode_newest_page(vec![extra_meta], &json!({}), SESSION).unwrap_err();
+        assert_eq!(error, FxHistoryProblem::Malformed("marker"));
+        let mut extra_update = marker();
+        extra_update["update"]["title"] = Value::String("not a marker".to_owned());
+        let error = decode_newest_page(vec![extra_update], &json!({}), SESSION).unwrap_err();
+        assert_eq!(error, FxHistoryProblem::Malformed("marker"));
     }
 
     #[test]
     fn every_history_update_must_belong_to_the_bound_session_and_be_shaped() {
         let mut foreign = user("m1", "elsewhere");
         foreign.insert("sessionId".to_owned(), "other-session".to_owned().into());
-        let error = decode_newest_page(vec![foreign, marker()], &json!({}), SESSION).unwrap_err();
+        let error = decode_newest_page(vec![foreign.clone(), marker()], &json!({}), SESSION).unwrap_err();
         assert_eq!(error, FxHistoryProblem::Malformed("update"));
         let shapeless = Map::from_iter([("sessionId".to_owned(), SESSION.to_owned().into())]);
         let error = decode_newest_page(vec![shapeless, marker()], &json!({}), SESSION).unwrap_err();
@@ -696,6 +716,10 @@ mod tests {
         assert_eq!(error, FxHistoryProblem::Malformed("cursor"));
         let error = decode_newest_page(vec![marker()], &json!({"_meta": []}), SESSION).unwrap_err();
         assert_eq!(error, FxHistoryProblem::Malformed("meta"));
+        let error = decode_newest_page(vec![marker()], &json!({"_meta": {"fx": []}}), SESSION).unwrap_err();
+        assert_eq!(error, FxHistoryProblem::Malformed("meta-fx"));
+        let error = decode_newest_page(vec![marker()], &json!([]), SESSION).unwrap_err();
+        assert_eq!(error, FxHistoryProblem::Malformed("load-result"));
     }
 
     #[test]
@@ -731,7 +755,7 @@ mod tests {
         assert_eq!(error, FxHistoryProblem::Damaged("page"));
         let error: Box<dyn Error> = error.into();
         assert_eq!(stage(error.as_ref()), Some("page"));
-        let error = decode_older_page(page(vec![], None, false, false).into(), SESSION, cursor(9, 0)).unwrap_err();
+        let error = decode_older_page(page(vec![], None, false, false), SESSION, cursor(9, 0)).unwrap_err();
         assert_eq!(error, FxHistoryProblem::Malformed("empty-page"));
         let error = decode_older_page(json!({"updates": [], "cursor": null, "damaged": "no", "continues": false}), SESSION, cursor(9, 0)).unwrap_err();
         assert_eq!(error, FxHistoryProblem::Malformed("damaged-flag"));
@@ -788,7 +812,7 @@ mod tests {
         assert_eq!(history_reason_of(error.as_ref()), Some("refused"));
         assert!(!error.downcast_ref::<AgentIntegrationError>().unwrap().retryable);
         let plain: Box<dyn Error> = "ACP transport closed".into();
-        assert!(load_problem(plain.clone()).downcast_ref::<AgentIntegrationError>().is_none());
+        assert!(load_problem(plain).downcast_ref::<AgentIntegrationError>().is_none());
     }
 
     #[test]

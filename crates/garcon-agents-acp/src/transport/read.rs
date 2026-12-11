@@ -53,7 +53,7 @@ impl TransportInner {
             Ok(json) => AcpJsonRpcMessage::new(json),
             Err(error) => {
                 let diagnostic = format!("ACP transport received invalid JSON: {error}");
-                if strict {
+                if strict || self.strict_frames.get() {
                     return Err(plain_error(diagnostic));
                 }
                 self.emit_stderr(&diagnostic);
@@ -64,6 +64,9 @@ impl TransportInner {
             return Err(plain_error(
                 "ACP transport received an invalid JSON-RPC message",
             ));
+        }
+        if self.strict_frames.get() {
+            validate_json_rpc_frame(&message)?;
         }
         if let Some(id) = message.read_id()? {
             let error = message.get("error");

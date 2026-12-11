@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import { existsSync, watch } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -13,14 +13,24 @@ import { superviseProbePipeline } from './supervised-probe-pipeline.js';
 
 const probePath = fileURLToPath(import.meta.url);
 
-export type FxProbeMarker = 'steer-written' | 'steer-echo' | 'fork-command';
+export type FxProbeMarker =
+  | 'steer-written'
+  | 'steer-echo'
+  | 'steer-absorbed'
+  | 'original-reply'
+  | 'release-steer'
+  | 'fork-command';
 
-export function fxProbeEnvironment(binary: string, options: { dieAfterSteer?: boolean } = {}) {
+export function fxProbeEnvironment(
+  binary: string,
+  options: { dieAfterSteer?: boolean; lateSteer?: boolean } = {},
+) {
   return {
     SCRIPTED_FX_REAL: binary,
     SCRIPTED_FX_PROBE: probePath,
     SCRIPTED_FX_PROBE_BUN: process.execPath,
     ...(options.dieAfterSteer ? { SCRIPTED_FX_DIE_AFTER_STEER: '1' } : {}),
+    ...(options.lateSteer ? { SCRIPTED_FX_LATE_STEER: '1' } : {}),
   };
 }
 
@@ -40,7 +50,7 @@ export async function writeFxProbe(home: string): Promise<void> {
 export function fxProbeFixtureOptions(
   options: IntegrationFixtureOptions,
   binary: string,
-  behavior: { dieAfterSteer?: boolean } = {},
+  behavior: { dieAfterSteer?: boolean; lateSteer?: boolean } = {},
 ): IntegrationFixtureOptions {
   return {
     ...options,
@@ -91,17 +101,35 @@ function frame(value: string): Record<string, unknown> | null {
   }
 }
 
-function isSteeringPrompt(value: Record<string, unknown> | null): boolean {
-  if (value?.method !== 'session/prompt' || !isRecord(value.params)) return false;
+function steeringPromptId(value: Record<string, unknown> | null): string | number | null {
+  if (value?.method !== 'session/prompt' || !isRecord(value.params)) return null;
   const meta = value.params._meta;
-  return isRecord(meta) && isRecord(meta.fx) && meta.fx.steer === true;
+  if (!isRecord(meta) || !isRecord(meta.fx) || meta.fx.steer !== true) return null;
+  return typeof value.id === 'string' || typeof value.id === 'number' ? value.id : null;
 }
 
-function isSteeringEcho(value: Record<string, unknown> | null): boolean {
-  if (value?.method !== 'session/update' || !isRecord(value.params)) return false;
+function steeringEchoId(value: Record<string, unknown> | null): string | number | null {
+  if (value?.method !== 'session/update' || !isRecord(value.params)) return null;
   const meta = value.params._meta;
-  return isRecord(meta) && isRecord(meta.fx) && isRecord(meta.fx.steering)
-    && meta.fx.steering.requestId !== undefined;
+  if (!isRecord(meta) || !isRecord(meta.fx) || !isRecord(meta.fx.steering)) return null;
+  const id = meta.fx.steering.requestId;
+  return typeof id === 'string' || typeof id === 'number' ? id : null;
+}
+
+function absorbedSteeringId(value: Record<string, unknown> | null): string | number | null {
+  if (!isRecord(value?.result) || !isRecord(value.result._meta)) return null;
+  const meta = value.result._meta;
+  if (!isRecord(meta.fx) || meta.fx.steering !== 'absorbed') return null;
+  return typeof value.id === 'string' || typeof value.id === 'number' ? value.id : null;
+}
+
+function isTurnTerminal(value: Record<string, unknown> | null): boolean {
+  return isRecord(value?.result) && typeof value.result.stopReason === 'string';
+}
+
+async function matchingSteeringId(home: string, id: string | number): Promise<boolean> {
+  const written = await readFile(join(home, 'steer-written'), 'utf8').catch(() => '');
+  return written.trim() === String(id);
 }
 
 async function relay(input: boolean): Promise<void> {
@@ -109,13 +137,27 @@ async function relay(input: boolean): Promise<void> {
   if (!home) throw new Error('fx probe requires HOME.');
   for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
     const parsed = frame(line);
-    const steering = input && isSteeringPrompt(parsed);
-    const echo = !input && isSteeringEcho(parsed);
-    if (steering) await writeFile(join(home, 'steer-written'), '');
-    if (echo) await writeFile(join(home, 'steer-echo'), '');
-    if (echo && process.env.SCRIPTED_FX_DIE_AFTER_STEER === '1') process.exit(88);
+    const steering = input ? steeringPromptId(parsed) : null;
+    const echo = input ? null : steeringEchoId(parsed);
+    const absorbed = input ? null : absorbedSteeringId(parsed);
+    if (steering !== null) {
+      await writeFile(join(home, 'steer-written'), String(steering));
+      if (process.env.SCRIPTED_FX_LATE_STEER === '1') {
+        await waitForFxProbeMarker(home, 'release-steer');
+      }
+    }
+    if (echo !== null && await matchingSteeringId(home, echo)) {
+      await writeFile(join(home, 'steer-echo'), String(echo));
+      if (process.env.SCRIPTED_FX_DIE_AFTER_STEER === '1') process.exit(88);
+    }
+    if (absorbed !== null && await matchingSteeringId(home, absorbed)) {
+      await writeFile(join(home, 'steer-absorbed'), String(absorbed));
+    }
     await forward(line);
-    if (steering && process.env.SCRIPTED_FX_DIE_AFTER_STEER === '1') process.exit(87);
+    if (steering !== null && process.env.SCRIPTED_FX_DIE_AFTER_STEER === '1') process.exit(87);
+    if (!input && process.env.SCRIPTED_FX_LATE_STEER === '1' && isTurnTerminal(parsed)) {
+      await writeFile(join(home, 'original-reply'), '');
+    }
   }
 }
 

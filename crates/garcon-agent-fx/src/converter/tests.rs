@@ -112,6 +112,7 @@ fn kind(message: &ChatMessage) -> &'static str {
         ChatMessage::ToolUse(_) => "tool-use",
         ChatMessage::ToolResult(_) => "tool-result",
         ChatMessage::Error(_) => "error",
+        ChatMessage::Notice(_) => "notice",
         _ => "other",
     }
 }
@@ -535,6 +536,173 @@ fn content_only_subagent_output_after_the_terminal_is_also_stitched() {
     let rows = push_replay(&mut FxHistoryReplay::new(SESSION), &updates);
     assert_eq!(kinds(&rows), ["tool-use", "tool-result"]);
     assert_eq!(result_texts(&rows[1]), ["sent", "late child output"]);
+}
+
+#[test]
+fn a_late_subagent_report_after_an_intervening_tool_is_not_a_second_result() {
+    let converter = FxAcpEventConverter::default();
+    converter.begin_turn(SESSION);
+    let mut rows = live_push(&converter, &tool_start("subagent-old", "subagent"), T1);
+    rows.extend(live_push(
+        &converter,
+        &tool_patch("subagent-old", Some("completed"), Some("initial result")),
+        T1,
+    ));
+    rows.extend(live_push(
+        &converter,
+        &tool_start("intervening", "read_file"),
+        T1,
+    ));
+    rows.extend(live_push(
+        &converter,
+        &tool_patch("intervening", Some("completed"), Some("other result")),
+        T1,
+    ));
+    let late = tool_patch(
+        "subagent-old",
+        Some("completed"),
+        Some("late child completion"),
+    );
+    rows.extend(live_push(&converter, &late, T1));
+    assert!(live_push(&converter, &late, T1).is_empty());
+    rows.extend(live_finish(&converter));
+
+    assert_eq!(
+        kinds(&rows),
+        [
+            "tool-use",
+            "tool-result",
+            "tool-use",
+            "tool-result",
+            "notice"
+        ]
+    );
+    let old_results = rows
+        .iter()
+        .filter(|row| matches!(row, ChatMessage::ToolResult(result) if result.tool_id == "subagent-old"))
+        .collect::<Vec<_>>();
+    assert_eq!(old_results.len(), 1);
+    assert_eq!(result_texts(old_results[0]), ["initial result"]);
+    let ChatMessage::Notice(notice) = &rows[4] else {
+        panic!("late report notice expected");
+    };
+    assert_eq!(notice.content, "late child completion");
+    assert_eq!(
+        notice.title.as_deref(),
+        Some("Late fx subagent report for call subagent-old")
+    );
+}
+
+#[test]
+fn a_late_subagent_report_after_a_turn_boundary_names_the_original_call() {
+    let converter = FxAcpEventConverter::default();
+    converter.begin_turn(SESSION);
+    assert_eq!(
+        live_push(&converter, &tool_start("subagent-old", "subagent"), T1).len(),
+        1
+    );
+    assert!(
+        live_push(
+            &converter,
+            &tool_patch("subagent-old", Some("completed"), Some("initial result")),
+            T1,
+        )
+        .is_empty()
+    );
+    let first = live_finish(&converter);
+    assert_eq!(kinds(&first), ["tool-result"]);
+
+    converter.begin_turn(SESSION);
+    let mut second = Vec::new();
+    assert!(
+        live_push(
+            &converter,
+            &text("user_message_chunk", "next-user", "next prompt"),
+            T1
+        )
+        .is_empty()
+    );
+    second.extend(live_push(
+        &converter,
+        &tool_patch(
+            "subagent-old",
+            Some("completed"),
+            Some("late child completion"),
+        ),
+        T1,
+    ));
+    second.extend(live_push(
+        &converter,
+        &text("agent_message_chunk", "follow-up", "follow-up answer"),
+        T1,
+    ));
+    second.extend(live_finish(&converter));
+    assert_eq!(kinds(&second), ["notice", "assistant"]);
+    let ChatMessage::Notice(notice) = &second[0] else {
+        panic!("late report notice expected");
+    };
+    assert_eq!(
+        notice.title.as_deref(),
+        Some("Late fx subagent report for call subagent-old")
+    );
+    assert_eq!(notice.content, "late child completion");
+    assert!(
+        !second
+            .iter()
+            .any(|row| matches!(row, ChatMessage::ToolResult(_)))
+    );
+}
+
+#[test]
+fn reused_subagent_ids_fail_closed_instead_of_attributing_late_updates() {
+    let converter = FxAcpEventConverter::default();
+    converter.begin_turn(SESSION);
+    assert_eq!(
+        live_push(&converter, &tool_start("reused-subagent", "subagent"), T1).len(),
+        1
+    );
+    assert!(
+        live_push(
+            &converter,
+            &tool_patch("reused-subagent", Some("completed"), Some("old result")),
+            T1,
+        )
+        .is_empty()
+    );
+    assert_eq!(kinds(&live_finish(&converter)), ["tool-result"]);
+
+    converter.begin_turn(SESSION);
+    let rows = live_push(&converter, &tool_start("reused-subagent", "subagent"), T1);
+    assert_eq!(kinds(&rows), ["tool-use", "error"]);
+    let ChatMessage::Error(error) = &rows[1] else {
+        panic!("attribution error expected");
+    };
+    assert!(error.content.contains("cannot be attributed safely"));
+    assert!(
+        live_push(
+            &converter,
+            &tool_patch(
+                "reused-subagent",
+                Some("completed"),
+                Some("late old report")
+            ),
+            T1,
+        )
+        .is_empty()
+    );
+    assert!(
+        live_push(
+            &converter,
+            &tool_patch(
+                "reused-subagent",
+                Some("completed"),
+                Some("ambiguous new result")
+            ),
+            T1,
+        )
+        .is_empty()
+    );
+    assert!(live_finish(&converter).is_empty());
 }
 
 #[test]

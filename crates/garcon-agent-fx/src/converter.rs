@@ -7,7 +7,8 @@ use garcon_agents_acp::event_converter::{
 use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
 use garcon_contract::chat_message_coercion::ChatImage;
 use garcon_contract::chat_types::{
-    AssistantMessage, ChatMessage, ErrorMessage, ThinkingMessage, ToolUseChatMessage, UserMessage,
+    AssistantMessage, ChatMessage, ErrorMessage, ThinkingMessage, ToolUseChatMessage,
+    TranscriptNoticeMessage, UserMessage,
 };
 use garcon_contract::file_mention_context::strip_resolved_file_mention_context;
 use garcon_contract::tool_result_message::{ToolResultMessage, tool_result_text_part};
@@ -76,12 +77,26 @@ impl PendingMessage {
     }
 }
 
+fn late_report_text(update: &Map<String, Value>) -> String {
+    update
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(tool_result_text_part)
+        .map(|part| part.text)
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 struct ToolState {
     snapshot: Map<String, Value>,
     content: Vec<Value>,
     hidden: bool,
     terminal: bool,
     result_emitted: bool,
+    ambiguous_reuse: bool,
     last_terminal: Option<Map<String, Value>>,
 }
 
@@ -93,6 +108,7 @@ impl ToolState {
             hidden,
             terminal: false,
             result_emitted: false,
+            ambiguous_reuse: false,
             last_terminal: None,
         }
     }
@@ -388,6 +404,8 @@ impl EventNormalizer {
             return Ok(());
         };
         let new_occurrence = start && self.tools.get(&id).is_some_and(|tool| tool.terminal);
+        let ambiguous_subagent_reuse =
+            new_occurrence && self.tools.get(&id).is_some_and(ToolState::is_subagent);
         if new_occurrence {
             self.flush_deferred_results(timestamp, rows);
             self.tools.shift_remove(&id);
@@ -405,8 +423,9 @@ impl EventNormalizer {
                 }
             };
             let hidden = converted.is_none();
-            self.tools
-                .insert(id.clone(), ToolState::new(snapshot.clone(), hidden));
+            let mut state = ToolState::new(snapshot.clone(), hidden);
+            state.ambiguous_reuse = ambiguous_subagent_reuse;
+            self.tools.insert(id.clone(), state);
             evict_oldest_tool_entry(&mut self.tools);
             if !hidden && start {
                 self.flush_deferred_results(timestamp, rows);
@@ -415,6 +434,14 @@ impl EventNormalizer {
                     rows.push(tool);
                 }
             }
+            if ambiguous_subagent_reuse {
+                rows.push(ChatMessage::Error(ErrorMessage {
+                    timestamp: timestamp.to_owned(),
+                    content: format!(
+                        "Vercel fx reused subagent tool call ID `{id}` after it completed; later updates for this ID cannot be attributed safely."
+                    ),
+                }));
+            }
         } else if let Some(tool) = self.tools.get_mut(&id) {
             tool.snapshot = snapshot;
         }
@@ -422,13 +449,13 @@ impl EventNormalizer {
         if hidden {
             return Ok(());
         }
+        if self.tools.get(&id).is_some_and(|tool| tool.ambiguous_reuse) {
+            return Ok(());
+        }
         let status = update.get("status").and_then(Value::as_str);
         let terminal = status.is_some_and(is_acp_terminal_tool_status);
         let subagent = self.tools.get(&id).is_some_and(ToolState::is_subagent);
         let subagent_report = subagent && self.tools.get(&id).is_some_and(|tool| tool.terminal);
-        if self.tools.get(&id).is_some_and(|tool| tool.result_emitted) {
-            return Ok(());
-        }
         if subagent_report
             && self
                 .tools
@@ -436,6 +463,25 @@ impl EventNormalizer {
                 .and_then(|tool| tool.last_terminal.as_ref())
                 == Some(update)
         {
+            return Ok(());
+        }
+        if self.tools.get(&id).is_some_and(|tool| tool.result_emitted) {
+            if subagent && matches!(status, None | Some("completed")) {
+                let content = late_report_text(update);
+                if !trim(&content).is_empty() {
+                    self.flush_deferred_results(timestamp, rows);
+                    self.take_pending(timestamp, rows);
+                    rows.push(ChatMessage::Notice(TranscriptNoticeMessage {
+                        timestamp: timestamp.to_owned(),
+                        content,
+                        detail: None,
+                        title: Some(format!("Late fx subagent report for call {id}")),
+                    }));
+                    if let Some(tool) = self.tools.get_mut(&id) {
+                        tool.last_terminal = Some(update.clone());
+                    }
+                }
+            }
             return Ok(());
         }
         if !subagent_report {
