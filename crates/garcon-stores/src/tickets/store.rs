@@ -1,15 +1,17 @@
 use std::cell::RefCell;
 use std::error::Error;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use garcon_base::{
     errors::{ErrorInput, diagnostic_error_code},
     log::{Logger, create_logger},
+    panic_containment::test_fault::{self, Reached},
 };
 use garcon_contract::ticket_validation::{MAX_SAFE_TICKET_INTEGER, ticket_uuid};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use serde_json::Value;
 
+use crate::fault_points::{TICKETS_AFTER_OPEN, TICKETS_BEFORE_COMMIT};
 use crate::private_sqlite::{
     configure_durable_sqlite, open_private_sqlite_database, secure_private_sqlite_sidecars,
 };
@@ -17,30 +19,20 @@ use crate::private_sqlite::{
 use super::errors::{Result, ticket_storage_unavailable};
 use super::schema::TICKET_SCHEMA_V1;
 
-#[derive(Default)]
-pub struct TicketStoreOptions {
-    pub after_database_open: Option<Box<dyn FnOnce() -> Result<()> + Send>>,
-    pub before_commit: Option<Box<dyn Fn() -> Result<()> + Send>>,
-}
-
 pub struct TicketStore {
     database: RefCell<Option<Connection>>,
     store_id: String,
-    before_commit: Option<Box<dyn Fn() -> Result<()> + Send>>,
+    path: PathBuf,
 }
 
 impl TicketStore {
-    pub fn open(workspace_dir: &Path, options: TicketStoreOptions) -> Result<Self> {
-        let TicketStoreOptions {
-            after_database_open,
-            before_commit,
-        } = options;
+    pub fn open(workspace_dir: &Path) -> Result<Self> {
         let path = workspace_dir.join("tickets.sqlite");
-        match open(&path, after_database_open) {
+        match open(&path) {
             Ok((database, store_id)) => Ok(Self {
                 database: RefCell::new(Some(database)),
                 store_id,
-                before_commit,
+                path,
             }),
             Err(error) => {
                 let error: Box<dyn Error> = error.into();
@@ -83,8 +75,8 @@ impl TicketStore {
         self.read(|database| {
             let tx = Transaction::new_unchecked(database, TransactionBehavior::Immediate)?;
             let result = operation(&tx)?;
-            if let Some(before_commit) = &self.before_commit {
-                before_commit()?;
+            if test_fault::reach_blocking(TICKETS_BEFORE_COMMIT, &self.path) == Reached::Fail {
+                return Err("Injected ticket commit failure".into());
             }
             tx.commit()?;
             Ok(result)
@@ -100,13 +92,10 @@ impl TicketStore {
     }
 }
 
-fn open(
-    path: &Path,
-    after_database_open: Option<Box<dyn FnOnce() -> Result<()> + Send>>,
-) -> Result<(Connection, String)> {
-    let database = open_private_sqlite_database(path, || match after_database_open {
-        Some(after_open) => after_open(),
-        None => Ok(()),
+fn open(path: &Path) -> Result<(Connection, String)> {
+    let database = open_private_sqlite_database(path, || {
+        test_fault::reach_blocking(TICKETS_AFTER_OPEN, path);
+        Ok(())
     })?;
     let version = database.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
     match version {

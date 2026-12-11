@@ -91,14 +91,14 @@ fn nfc(text: &str) -> String {
     ComposingNormalizer::new_nfc().normalize(text).into_owned()
 }
 
-pub fn claude_config_home_dir(options: &ClaudeNativePathOptions<'_>) -> String {
+pub(crate) fn claude_config_home_dir(options: &ClaudeNativePathOptions<'_>) -> String {
     match options.config_home_dir {
         Some(config) => nfc(config),
         None => nfc(&path::join(&[options.home_dir, ".claude"])),
     }
 }
 
-pub fn claude_projects_dir(options: &ClaudeNativePathOptions<'_>) -> String {
+pub(crate) fn claude_projects_dir(options: &ClaudeNativePathOptions<'_>) -> String {
     path::join(&[&claude_config_home_dir(options), "projects"])
 }
 

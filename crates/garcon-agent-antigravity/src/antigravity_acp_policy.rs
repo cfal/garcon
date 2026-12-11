@@ -34,7 +34,7 @@ use crate::{
     },
 };
 
-pub const ANTIGRAVITY_AGENT_ID: &str = "antigravity";
+pub(crate) const ANTIGRAVITY_AGENT_ID: &str = "antigravity";
 
 pub fn antigravity_mode_for_permission_mode(mode: PermissionMode) -> &'static str {
     match mode {
@@ -332,7 +332,7 @@ pub(crate) async fn apply_mode(
     }
 }
 
-pub fn create_antigravity_native_path(id: &str) -> Option<String> {
+pub(crate) fn create_antigravity_native_path(id: &str) -> Option<String> {
     create_artificial_native_path(Some(ANTIGRAVITY_AGENT_ID), Some(id))
 }
 

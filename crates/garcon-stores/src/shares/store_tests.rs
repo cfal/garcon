@@ -58,7 +58,8 @@ async fn share_revoke_reports_presence_under_the_chat_lock_and_drains_on_close()
                 text: b"synthetic text".to_vec(),
             })
         });
-        let mut publish = pin!(store.publish(CHAT, publication, render, None));
+        let chat = CHAT.parse().unwrap();
+        let mut publish = pin!(store.publish(&chat, publication, render, None));
         let (absent, ()) = tokio::join!(
             biased;
             store.revoke_share_by_chat_id(CHAT),

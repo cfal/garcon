@@ -156,7 +156,11 @@ async fn reuses_a_deleted_child_name_without_changing_the_source() {
     names.set_name(SOURCE, "Topic").await;
     assert_eq!(names.name_child(TARGET, SOURCE).await, "Topic (1)");
     names.drop_chat(TARGET);
-    names.settings.remove_session_name(TARGET).await.unwrap();
+    names
+        .settings
+        .remove_session_name(&TARGET.parse().unwrap())
+        .await
+        .unwrap();
     names.add_chat(THIRD);
 
     assert_eq!(names.name_child(THIRD, SOURCE).await, "Topic (1)");

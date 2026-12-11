@@ -11,7 +11,7 @@ use garcon_js::{Number, OptionalNullable};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-pub const ANTIGRAVITY_TOOL_NAMESPACE: &str = "antigravity";
+pub(crate) const ANTIGRAVITY_TOOL_NAMESPACE: &str = "antigravity";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -84,7 +84,7 @@ fn schedule_arguments(input: &Map<String, Value>) -> Option<Map<String, Value>> 
     Some(args)
 }
 
-pub fn antigravity_mcp_arguments(input: &Map<String, Value>) -> Option<&Map<String, Value>> {
+pub(crate) fn antigravity_mcp_arguments(input: &Map<String, Value>) -> Option<&Map<String, Value>> {
     ["arguments", "args", "Arguments"]
         .into_iter()
         .filter_map(|name| input.get(name))
@@ -92,7 +92,7 @@ pub fn antigravity_mcp_arguments(input: &Map<String, Value>) -> Option<&Map<Stri
         .as_object()
 }
 
-pub fn antigravity_tool_name(call: &AntigravityToolCall) -> Option<&str> {
+pub(crate) fn antigravity_tool_name(call: &AntigravityToolCall) -> Option<&str> {
     call.name
         .as_deref()
         .or_else(|| (call.plan_title == Some(PlanTitle::Matched)).then_some("update_steps"))
@@ -160,7 +160,7 @@ pub fn antigravity_tool_call(raw: &Map<String, Value>) -> Option<AntigravityTool
     })
 }
 
-pub fn reports_plan_or_schedule(name: Option<&str>) -> bool {
+pub(crate) fn reports_plan_or_schedule(name: Option<&str>) -> bool {
     matches!(
         name,
         Some("schedule" | "enter_plan_mode" | "exit_plan_mode")

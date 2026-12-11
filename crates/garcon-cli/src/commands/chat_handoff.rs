@@ -37,7 +37,10 @@ pub struct HandoffCliCommand {
     pub force: bool,
 }
 
-pub fn render_handoff_receipt(response: &ChatHandoffArtifactResponse, output_path: &str) -> String {
+pub(crate) fn render_handoff_receipt(
+    response: &ChatHandoffArtifactResponse,
+    output_path: &str,
+) -> String {
     let excluded_count: u64 = response
         .excluded_entry_counts
         .iter()
@@ -111,7 +114,7 @@ pub fn render_handoff_receipt(response: &ChatHandoffArtifactResponse, output_pat
     .join("\n")
 }
 
-pub async fn run_chat_handoff(
+pub(crate) async fn run_chat_handoff(
     command: &HandoffCliCommand,
     client: &GarconClient,
     output: &mut CliOutput<impl Write, impl Write>,

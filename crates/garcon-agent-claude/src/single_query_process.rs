@@ -19,11 +19,11 @@ use crate::{
     },
 };
 
-pub const MAX_SINGLE_QUERY_STDOUT_BYTES: usize = 4 * 1024 * 1024;
-pub const MAX_SINGLE_QUERY_STDERR_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_SINGLE_QUERY_STDOUT_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_SINGLE_QUERY_STDERR_BYTES: usize = 16 * 1024;
 const SINGLE_QUERY_EXIT_GRACE: Duration = Duration::from_secs(1);
 
-pub struct ClaudeSingleQueryProcessOptions<'a> {
+pub(crate) struct ClaudeSingleQueryProcessOptions<'a> {
     pub binary: OsString,
     pub args: Vec<OsString>,
     pub model: Option<&'a str>,
@@ -33,7 +33,7 @@ pub struct ClaudeSingleQueryProcessOptions<'a> {
     pub logger: &'a dyn AgentLogger,
 }
 
-pub async fn run_claude_single_query_process(
+pub(crate) async fn run_claude_single_query_process(
     options: ClaudeSingleQueryProcessOptions<'_>,
 ) -> ExecutorResult<String> {
     let environment = build_claude_cli_environment(

@@ -12,7 +12,7 @@ use garcon_interface::{
     resources::ExecutorResult,
 };
 
-pub const ANTIGRAVITY_AUTH_METHODS: [&str; 4] = [
+pub(crate) const ANTIGRAVITY_AUTH_METHODS: [&str; 4] = [
     "oauth-personal",
     "oauth-business",
     "gemini-api-key",

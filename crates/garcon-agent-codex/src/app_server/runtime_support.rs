@@ -13,8 +13,8 @@ use super::{
     runtime_session_state::{FinishSessionOptions, RunningStatus},
 };
 
-pub const MAX_CAPACITY_RETRIES: usize = 3;
-pub const CAPACITY_RETRY_DELAYS: [Duration; MAX_CAPACITY_RETRIES] = [
+pub(crate) const MAX_CAPACITY_RETRIES: usize = 3;
+pub(crate) const CAPACITY_RETRY_DELAYS: [Duration; MAX_CAPACITY_RETRIES] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
     Duration::from_secs(4),

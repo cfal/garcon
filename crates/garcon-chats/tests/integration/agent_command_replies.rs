@@ -55,7 +55,6 @@ const CHAT: &str = "1000000000000001";
 const VIEW: &str = "11111111-1111-4111-8111-111111111111";
 const STARTUP_TURN: &str = "startup-turn";
 
-#[path = "agent_command_replies/rejection_cases.rs"]
 mod rejection_cases;
 
 #[test]

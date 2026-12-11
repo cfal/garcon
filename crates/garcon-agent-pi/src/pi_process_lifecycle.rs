@@ -16,7 +16,7 @@ const PROCESS_EXIT_TERM_MS: u64 = 5_000;
 const PROCESS_EXIT_KILL_MS: u64 = 5_000;
 
 #[derive(Clone)]
-pub struct PiProcess {
+pub(crate) struct PiProcess {
     #[cfg(unix)]
     pid: u32,
     #[cfg(windows)]
@@ -26,7 +26,7 @@ pub struct PiProcess {
 }
 
 impl PiProcess {
-    pub fn supervise(mut child: ProcessGroupChild) -> Self {
+    pub(crate) fn supervise(mut child: ProcessGroupChild) -> Self {
         #[cfg(unix)]
         let pid = child.pid();
         let (exit, exited) = watch::channel(None);
@@ -60,11 +60,11 @@ impl PiProcess {
         }
     }
 
-    pub fn exit_receiver(&self) -> watch::Receiver<Option<i32>> {
+    pub(crate) fn exit_receiver(&self) -> watch::Receiver<Option<i32>> {
         self.exited.clone()
     }
 
-    pub fn killed_flag(&self) -> Rc<Cell<bool>> {
+    pub(crate) fn killed_flag(&self) -> Rc<Cell<bool>> {
         self.killed.clone()
     }
 
@@ -96,7 +96,7 @@ impl PiProcess {
     }
 }
 
-pub async fn terminate_pi_process(process: &PiProcess) -> ExecutorResult<()> {
+pub(crate) async fn terminate_pi_process(process: &PiProcess) -> ExecutorResult<()> {
     if !process.killed.get() {
         process.kill(false).await?;
     }
@@ -119,7 +119,7 @@ async fn wait_for_exit(mut exited: watch::Receiver<Option<i32>>, timeout_ms: u64
     .is_ok()
 }
 
-pub fn exit_code(status: ExitStatus) -> i32 {
+pub(crate) fn exit_code(status: ExitStatus) -> i32 {
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt;

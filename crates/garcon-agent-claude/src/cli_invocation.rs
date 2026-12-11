@@ -17,7 +17,7 @@ use garcon_interface::errors::AgentIntegrationError;
 
 use crate::model_context::resolve_claude_model;
 
-pub const CLAUDE_REMOVAL_TARGET_GUIDANCE: &str = concat!(
+pub(crate) const CLAUDE_REMOVAL_TARGET_GUIDANCE: &str = concat!(
     "Claude Code asks a person to approve an rm or rmdir",
     " whose target could expand to the filesystem root or another top-level directory, even when",
     " permissions are bypassed, and the turn waits for that answer. Write removal targets as",
@@ -26,7 +26,7 @@ pub const CLAUDE_REMOVAL_TARGET_GUIDANCE: &str = concat!(
 );
 
 #[derive(Default)]
-pub struct ClaudeCliArgOptions<'a> {
+pub(crate) struct ClaudeCliArgOptions<'a> {
     pub model: Option<&'a str>,
     pub permission_mode: Option<PermissionMode>,
     pub thinking_mode: Option<ThinkingMode>,
@@ -36,7 +36,7 @@ pub struct ClaudeCliArgOptions<'a> {
     pub stream_json: bool,
 }
 
-pub fn build_claude_cli_args(
+pub(crate) fn build_claude_cli_args(
     options: ClaudeCliArgOptions<'_>,
 ) -> Result<Vec<String>, AgentIntegrationError> {
     let mut args = if options.stream_json {
@@ -98,7 +98,7 @@ pub fn build_claude_cli_args(
 }
 
 #[derive(Default)]
-pub struct ClaudeSingleQueryOptions<'a> {
+pub(crate) struct ClaudeSingleQueryOptions<'a> {
     pub model: Option<String>,
     pub cwd: Option<PathBuf>,
     pub permission_mode: Option<PermissionMode>,
@@ -108,7 +108,7 @@ pub struct ClaudeSingleQueryOptions<'a> {
     pub signal: Option<AbortSignal>,
 }
 
-pub async fn run_single_query(
+pub(crate) async fn run_single_query(
     prompt: String,
     options: ClaudeSingleQueryOptions<'_>,
     executable: Rc<dyn Fn() -> ExecutorResult<OsString>>,

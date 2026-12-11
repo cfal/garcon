@@ -12,7 +12,7 @@ use garcon_contract::chat_types::ToolUseChatMessage as Message;
 use garcon_js::{OptionalNullable, json::Opaque};
 use serde_json::{Map, Value};
 
-pub const OPENCODE_BUILTIN_TOOL_IDS: &[&str] = &[
+pub(crate) const OPENCODE_BUILTIN_TOOL_IDS: &[&str] = &[
     "invalid",
     "question",
     "bash",

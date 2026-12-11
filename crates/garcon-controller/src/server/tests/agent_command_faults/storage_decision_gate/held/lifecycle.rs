@@ -73,12 +73,12 @@ pub(in super::super) struct BoundedScanEvidence {
 }
 
 pub(in super::super) fn observe_sqlite(
-    recorder: &'static Recorder,
+    recorder: &Recorder,
     path: PathBuf,
     kind: IoKind,
 ) -> Pin<Box<dyn Future<Output = EnteredHold> + Send>> {
     let (entered, receive) = mpsc::sync_channel(1);
-    recorder.arm(path, kind, entered);
+    recorder.observe_next_io(path, kind, entered);
     Box::pin(async move {
         EnteredHold {
             at: receive.recv_timeout(WAIT).expect("SQLite did not enter"),
@@ -276,7 +276,7 @@ async fn live_activity_reader_receipt_covers_physical_join() {
     LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
-            let recorder = Recorder::install();
+            let recorder = Recorder::install(dir.path());
             let _loop_marker = recorder.mark_controller_loop();
             let store = Rc::new(
                 TranscriptLedgerStore::new_managed(
@@ -430,7 +430,7 @@ impl ResultSet {
         let serialize = |probes: Vec<Probe>| {
             probes
                 .into_iter()
-                .map(|probe| probe.receipt(gate.recorder))
+                .map(|probe| probe.receipt(&gate.recorder))
                 .collect::<Vec<_>>()
         };
         let auth = serialize(self.auth);

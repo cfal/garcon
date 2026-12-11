@@ -10,7 +10,9 @@ use crate::app_server::{
     client::CodexAppServerClient,
     operation_routes::CodexOperation,
     request_builders::CodexConfirmedThreadSettings,
-    runtime_session_state::{CodexTurnRoutes, FinishSessionOptions, RunningStatus},
+    runtime_session_state::{
+        CodexTurnRoutes, DisplacedOperations, FinishSessionOptions, RunningStatus,
+    },
     runtime_support::has_terminal_pending_finish,
     turn_item_ledger::CodexTurnItemLedger,
 };
@@ -307,6 +309,8 @@ impl CodexSessionSource {
     }
 }
 
+pub type RetiredSource = (Rc<CodexSessionSource>, DisplacedOperations);
+
 #[derive(Default)]
 pub struct CodexSourceRegistry {
     active: IndexMap<String, Rc<CodexSessionSource>>,
@@ -369,7 +373,8 @@ impl CodexSourceRegistry {
         Some((source, operation))
     }
 
-    pub fn activate(&mut self, source: Rc<CodexSessionSource>) -> Vec<Rc<CodexSessionSource>> {
+    #[must_use = "drop retired sources only after releasing the registry borrow"]
+    pub fn activate(&mut self, source: Rc<CodexSessionSource>) -> Vec<RetiredSource> {
         let latest = self.latest_for_chat(&source.chat_id);
         let active = self.active(&source.thread_id);
         let mut retired = Vec::new();
@@ -397,7 +402,8 @@ impl CodexSourceRegistry {
         }
     }
 
-    pub fn retire(&mut self, client: &CodexAppServerClient) -> Option<Rc<CodexSessionSource>> {
+    #[must_use = "drop a retired source only after releasing the registry borrow"]
+    pub fn retire(&mut self, client: &CodexAppServerClient) -> Option<RetiredSource> {
         let source = self.sources.shift_remove(&client.identity())?;
         self.finish(&source);
         if self
@@ -408,11 +414,10 @@ impl CodexSourceRegistry {
             self.latest_by_chat.shift_remove(&source.chat_id);
         }
         let displaced = source.routes_mut(CodexTurnRoutes::retire);
-        drop(displaced);
         source.interrupt.clear();
         source.settings.retire();
         source.terminal.notify_waiters();
-        Some(source)
+        Some((source, displaced))
     }
 
     pub fn for_release(
@@ -553,10 +558,61 @@ mod tests {
         assert_eq!(reads.get(), 5);
 
         let mut registry = CodexSourceRegistry::default();
-        registry.activate(managed.clone());
+        assert!(registry.activate(managed.clone()).is_empty());
         assert!(managed.adopt_turn("turn-2", reading_operation("adopted-run")));
         assert!(registry.retire(&managed.client).is_some());
         assert_eq!(reads.get(), 6);
+    }
+
+    struct ReadsRegistryOnDrop {
+        registry: std::rc::Weak<RefCell<CodexSourceRegistry>>,
+        reads: Rc<std::cell::Cell<usize>>,
+    }
+
+    impl Drop for ReadsRegistryOnDrop {
+        fn drop(&mut self) {
+            if let Some(registry) = self.registry.upgrade() {
+                registry.borrow().active_sources().count();
+                self.reads.set(self.reads.get() + 1);
+            }
+        }
+    }
+
+    #[test]
+    fn retired_operations_drop_after_the_registry_borrow_is_released() {
+        let registry = Rc::new(RefCell::new(CodexSourceRegistry::default()));
+        let reads = Rc::new(std::cell::Cell::new(0));
+        let reading_operation = |run: &str| {
+            let guard = ReadsRegistryOnDrop {
+                registry: Rc::downgrade(&registry),
+                reads: reads.clone(),
+            };
+            codex_operation(
+                "chat",
+                run,
+                Rc::new(move |_| assert!(guard.registry.upgrade().is_some())),
+            )
+        };
+
+        let first = source("chat", "thread", "first-run");
+        let activated = registry.borrow_mut().activate(first.clone());
+        assert!(activated.is_empty());
+        assert!(first.adopt_turn("first-turn", reading_operation("first-adopted")));
+        let replacement = source("chat", "thread", "replacement-run");
+        let retired = registry.borrow_mut().activate(replacement.clone());
+        assert_eq!(retired.len(), 1);
+        assert_eq!(reads.get(), 0);
+        drop(retired);
+        assert_eq!(reads.get(), 1);
+
+        assert!(
+            replacement.adopt_turn("replacement-turn", reading_operation("replacement-adopted"))
+        );
+        let retired = registry.borrow_mut().retire(&replacement.client);
+        assert!(retired.is_some());
+        assert_eq!(reads.get(), 1);
+        drop(retired);
+        assert_eq!(reads.get(), 2);
     }
 
     #[test]
@@ -629,7 +685,7 @@ mod tests {
             &a
         ));
         assert!(registry.for_release("b", Some("thread-a")).is_empty());
-        registry.retire(&a.client);
+        assert!(registry.retire(&a.client).is_some());
         assert!(
             registry
                 .source_for_client_turn(&a.client, "thread-a", "turn-1")
@@ -645,11 +701,11 @@ mod tests {
         let new = source("a", "thread-a", "new-run");
         let sibling = source("b", "thread-b", "sibling-run");
         let mut registry = CodexSourceRegistry::default();
-        registry.activate(old.clone());
-        registry.activate(sibling.clone());
+        assert!(registry.activate(old.clone()).is_empty());
+        assert!(registry.activate(sibling.clone()).is_empty());
         let retired = registry.activate(new.clone());
         assert_eq!(retired.len(), 1);
-        assert!(Rc::ptr_eq(&retired[0], &old));
+        assert!(Rc::ptr_eq(&retired[0].0, &old));
         assert!(registry.retire(&old.client).is_none());
         assert!(Rc::ptr_eq(&registry.latest_for_chat("a").unwrap(), &new));
         assert!(Rc::ptr_eq(&registry.active("thread-b").unwrap(), &sibling));
@@ -660,7 +716,7 @@ mod tests {
      {
         let mut registry = CodexSourceRegistry::default();
         let peer = source("peer", "peer-thread", "peer-run");
-        registry.activate(peer.clone());
+        assert!(registry.activate(peer.clone()).is_empty());
 
         for generation in 0..32 {
             let managed = source("managed", "managed-thread", "initial-run");
@@ -720,7 +776,7 @@ mod tests {
             drop(counts);
 
             assert!(Rc::ptr_eq(
-                &registry.retire(&managed.client).unwrap(),
+                &registry.retire(&managed.client).unwrap().0,
                 &managed
             ));
             assert!(

@@ -47,19 +47,22 @@ pub fn ensure_ledger_chat_directory(
 }
 
 fn realpath(path: &str) -> io::Result<String> {
-    let path = fs::canonicalize(path)?;
-    let canonical = path.to_string_lossy();
+    Ok(without_verbatim_prefix(&fs::canonicalize(path)?))
+}
+
+pub(crate) fn without_verbatim_prefix(canonical: &std::path::Path) -> String {
+    let canonical = canonical.to_string_lossy();
     #[cfg(windows)]
     {
         if let Some(unc) = canonical.strip_prefix(r"\\?\UNC\") {
-            return Ok(format!(r"\\{unc}"));
+            return format!(r"\\{unc}");
         }
         if let Some(disk) = canonical
             .strip_prefix(r"\\?\")
             .filter(|tail| tail.as_bytes().get(1) == Some(&b':'))
         {
-            return Ok(disk.into());
+            return disk.into();
         }
     }
-    Ok(canonical.into_owned())
+    canonical.into_owned()
 }

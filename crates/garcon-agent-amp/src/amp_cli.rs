@@ -62,7 +62,7 @@ use crate::{
     config::AmpConfig,
 };
 
-pub const AMP_DEFAULT_FLAGS: &[&str] = &[
+pub(crate) const AMP_DEFAULT_FLAGS: &[&str] = &[
     "--no-ide",
     "--no-color",
     "--no-jetbrains",
@@ -73,7 +73,7 @@ fn default_model(model: &str) -> &str {
     if model.is_empty() { "medium" } else { model }
 }
 
-pub fn build_continue_args<'a>(id: &'a str, model: &'a str) -> Vec<&'a str> {
+pub(crate) fn build_continue_args<'a>(id: &'a str, model: &'a str) -> Vec<&'a str> {
     let mut args = vec!["threads", "continue", id];
     args.extend_from_slice(AMP_DEFAULT_FLAGS);
     args.extend([
@@ -87,7 +87,7 @@ pub fn build_continue_args<'a>(id: &'a str, model: &'a str) -> Vec<&'a str> {
     args
 }
 
-pub fn parse_amp_thread_id(raw: &str) -> Option<&str> {
+pub(crate) fn parse_amp_thread_id(raw: &str) -> Option<&str> {
     raw.as_bytes()
         .windows(38)
         .enumerate()

@@ -3,17 +3,17 @@ use crate::{remote_fault_test, support::remote_faults};
 use std::rc::Rc;
 
 use garcon_base::executor_disconnect::as_agent_call_error;
+use garcon_base::panic_containment::test_fault;
 use garcon_base::subscription::Subscription;
 use garcon_interface::{
     errors::AgentDeliveryOutcome, execution_runtime::ExecutorAvailability,
     services::AgentLiteralExecution,
 };
 use garcon_js::json::Opaque;
-use remote_faults::{
-    in_both_directions_with_initialization_barrier, in_both_directions_with_provider,
-};
+use garcon_remote_client::fault_points::CANDIDATE_INITIALIZED;
+use remote_faults::{in_both_directions_from_dial, in_both_directions_with_provider};
 use serde_json::json;
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::Notify;
 
 fn literal_execution() -> AgentLiteralExecution {
     AgentLiteralExecution {
@@ -149,27 +149,13 @@ async fn a_root_change_cannot_change_the_accepted_provider_manifest() {
 
 remote_fault_test! {
 async fn a_superseded_candidate_cannot_publish_over_the_accepted_session() {
-    let (entered, mut reached) = mpsc::unbounded_channel();
-    let barrier: garcon_remote_client::remote_client::AfterInitialize = Rc::new(move |info| {
-        let gate = (info.project_base_path == "/stale").then(|| {
-            let (release, paused) = oneshot::channel();
-            let (resumed, settled) = oneshot::channel();
-            entered.send((release, settled)).unwrap();
-            (paused, resumed)
-        });
-        Box::pin(async move {
-            if let Some((paused, resumed)) = gate {
-                paused.await.unwrap();
-                resumed.send(()).unwrap();
-            }
-        })
-    });
-    in_both_directions_with_initialization_barrier(barrier, async |fixture| {
+    in_both_directions_from_dial(async |fixture| {
+        let mut stale = test_fault::hold(CANDIDATE_INITIALIZED, "/stale");
         let mut descriptions = fixture.from_worker.hold("result", "executor.describe");
         descriptions.recv().await.unwrap().release_edited(|frame| {
             frame["value"]["info"]["projectBasePath"] = json!("/stale");
         });
-        let (release, settled) = reached.recv().await.unwrap();
+        stale.entered().await;
         let old = fixture.controller.current().unwrap();
         old.close(None);
         descriptions.recv().await.unwrap().release_edited(|frame| {
@@ -180,8 +166,7 @@ async fn a_superseded_candidate_cannot_publish_over_the_accepted_session() {
         assert_eq!(accepted.project_base_path, "/accepted");
         let integration = fixture.integration().await;
         assert!(!old.connected());
-        release.send(()).unwrap();
-        settled.await.unwrap();
+        stale.release();
         fixture.round_trip().await;
         assert_eq!(fixture.client.get_info(None).await.unwrap(), accepted);
         assert!(Rc::ptr_eq(&integration, &fixture.integration().await));

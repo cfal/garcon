@@ -36,9 +36,9 @@ use crate::{
     runtime_types::{ClaudeExecutionRequest, ClaudeResumeRequest, ClaudeStartRequest},
 };
 
-pub const CHAT_ID: &str = "chat-1";
-pub const PROJECT_PATH: &str = "/tmp";
-pub const RUN_ID: &str = "run-default";
+pub(crate) const CHAT_ID: &str = "chat-1";
+pub(crate) const PROJECT_PATH: &str = "/tmp";
+pub(crate) const RUN_ID: &str = "run-default";
 
 type ControlResponder = Box<dyn Fn(&Value, usize) -> Option<Value>>;
 type KillResponder = Box<dyn Fn(ClaudeProcessSignal) -> Option<i32>>;
@@ -52,10 +52,10 @@ struct OutputState {
 }
 
 #[derive(Clone, Default)]
-pub struct FakeOutput(Rc<RefCell<OutputState>>);
+pub(crate) struct FakeOutput(Rc<RefCell<OutputState>>);
 
 impl FakeOutput {
-    pub fn write(&self, text: &str) {
+    pub(crate) fn write(&self, text: &str) {
         let mut output = self.0.borrow_mut();
         if output.closed {
             return;
@@ -64,13 +64,13 @@ impl FakeOutput {
         wake(&mut output);
     }
 
-    pub fn close(&self) {
+    pub(crate) fn close(&self) {
         let mut output = self.0.borrow_mut();
         output.closed = true;
         wake(&mut output);
     }
 
-    pub fn fail(&self, message: &str) {
+    pub(crate) fn fail(&self, message: &str) {
         let mut output = self.0.borrow_mut();
         output.failure = Some(message.to_owned());
         wake(&mut output);
@@ -224,7 +224,7 @@ impl AsyncWrite for FakeInput {
     }
 }
 
-pub struct FakeClaude {
+pub(crate) struct FakeClaude {
     pub stdout: FakeOutput,
     stderr: FakeOutput,
     process: Rc<Process>,
@@ -233,7 +233,7 @@ pub struct FakeClaude {
 }
 
 impl FakeClaude {
-    pub fn new() -> Rc<Self> {
+    pub(crate) fn new() -> Rc<Self> {
         let stdout = FakeOutput::default();
         let stderr = FakeOutput::default();
         stderr.close();
@@ -280,23 +280,23 @@ impl FakeClaude {
         self
     }
 
-    pub fn with_controls(
+    pub(crate) fn with_controls(
         self: Rc<Self>,
         respond: impl Fn(&Value, usize) -> Option<Value> + 'static,
     ) -> Rc<Self> {
         self.set_controls(true, Some(Box::new(respond)))
     }
 
-    pub fn without_auto_controls(self: Rc<Self>) -> Rc<Self> {
+    pub(crate) fn without_auto_controls(self: Rc<Self>) -> Rc<Self> {
         self.set_controls(false, None)
     }
 
-    pub fn holding_exit(self: Rc<Self>) -> Rc<Self> {
+    pub(crate) fn holding_exit(self: Rc<Self>) -> Rc<Self> {
         self.process.hold_exit.set(true);
         self
     }
 
-    pub fn killing_with(
+    pub(crate) fn killing_with(
         self: Rc<Self>,
         on_kill: impl Fn(ClaudeProcessSignal) -> Option<i32> + 'static,
     ) -> Rc<Self> {
@@ -344,91 +344,91 @@ impl FakeClaude {
         }
     }
 
-    pub fn push(&self, message: Value) {
+    pub(crate) fn push(&self, message: Value) {
         self.stdout.write(&format!("{message}\n"));
     }
 
-    pub fn push_raw(&self, text: &str) {
+    pub(crate) fn push_raw(&self, text: &str) {
         self.stdout.write(text);
     }
 
-    pub fn close_stdout(&self) {
+    pub(crate) fn close_stdout(&self) {
         self.stdout.close();
     }
 
-    pub fn fail_stdout(&self, message: &str) {
+    pub(crate) fn fail_stdout(&self, message: &str) {
         self.stdout.fail(message);
     }
 
-    pub fn exit(&self, code: i32) {
+    pub(crate) fn exit(&self, code: i32) {
         self.process.finish(code);
     }
 
-    pub fn crash(&self, code: i32) {
+    pub(crate) fn crash(&self, code: i32) {
         if self.process.exited.replace(Some(code)).is_some() {
             return;
         }
         self.process.send(code);
     }
 
-    pub fn killed(&self) -> bool {
+    pub(crate) fn killed(&self) -> bool {
         self.process.killed.get()
     }
 
-    pub fn kill_signals(&self) -> Vec<ClaudeProcessSignal> {
+    pub(crate) fn kill_signals(&self) -> Vec<ClaudeProcessSignal> {
         self.process.signals.borrow().clone()
     }
 
-    pub fn end_count(&self) -> usize {
+    pub(crate) fn end_count(&self) -> usize {
         self.input.borrow().ends
     }
 
-    pub fn fails_next_write(&self, message: &str) {
+    pub(crate) fn fails_next_write(&self, message: &str) {
         self.input.borrow_mut().fail_next = Some(message.to_owned());
     }
 
-    pub fn rejects_writes_of(&self, subtype: &str) {
+    pub(crate) fn rejects_writes_of(&self, subtype: &str) {
         self.input
             .borrow_mut()
             .fail_subtypes
             .push(subtype.to_owned());
     }
 
-    pub fn writes(&self) -> Vec<Value> {
+    pub(crate) fn writes(&self) -> Vec<Value> {
         self.input.borrow().lines.clone()
     }
 
-    pub fn user_messages(&self) -> Vec<Value> {
+    pub(crate) fn user_messages(&self) -> Vec<Value> {
         self.writes()
             .into_iter()
             .filter(|message| message["type"] == "user")
             .collect()
     }
 
-    pub async fn wait_for_written_user_message(&self) -> Value {
+    pub(crate) async fn wait_for_written_user_message(&self) -> Value {
         until(|| !self.user_messages().is_empty()).await;
         self.user_messages().pop().unwrap()
     }
 
-    pub fn latest_input(&self) -> Value {
+    pub(crate) fn latest_input(&self) -> Value {
         self.user_messages()
             .pop()
             .filter(|input| input["uuid"].is_string())
             .expect("Claude input UUID was not written")
     }
 
-    pub fn push_latest_input_lifecycle(&self, state: &str) {
+    pub(crate) fn push_latest_input_lifecycle(&self, state: &str) {
         let input = self.latest_input();
         self.push(
             json!({ "type": "command_lifecycle", "command_uuid": input["uuid"], "state": state }),
         );
     }
 
-    pub fn start_latest_input(&self) {
+    pub(crate) fn start_latest_input(&self) {
         self.push_latest_input_lifecycle("started");
     }
 
-    pub fn latest_interrupt(&self) -> Value {
+    pub(crate) fn latest_interrupt(&self) -> Value {
         self.writes()
             .into_iter()
             .rev()
@@ -437,7 +437,7 @@ impl FakeClaude {
     }
 }
 
-pub async fn until(mut condition: impl FnMut() -> bool) {
+pub(crate) async fn until(mut condition: impl FnMut() -> bool) {
     for _ in 0..10_000 {
         if condition() {
             return;
@@ -447,7 +447,7 @@ pub async fn until(mut condition: impl FnMut() -> bool) {
     panic!("the fake Claude CLI did not reach the expected state");
 }
 
-pub async fn enqueue_input_started(fake: &FakeClaude) -> Value {
+pub(crate) async fn enqueue_input_started(fake: &FakeClaude) -> Value {
     let started = fake.started.borrow().clone();
     until(|| {
         fake.user_messages().last().is_some_and(|message| {
@@ -465,17 +465,17 @@ pub async fn enqueue_input_started(fake: &FakeClaude) -> Value {
     input
 }
 
-pub fn enqueue_provider_state(fake: &FakeClaude, state: &str) {
+pub(crate) fn enqueue_provider_state(fake: &FakeClaude, state: &str) {
     fake.push(json!({ "type": "system", "subtype": "session_state_changed", "state": state }));
 }
 
-pub async fn enqueue_result(fake: &FakeClaude) {
+pub(crate) async fn enqueue_result(fake: &FakeClaude) {
     enqueue_input_started(fake).await;
     fake.push(json!({ "type": "result", "is_error": false, "result": "done" }));
     enqueue_provider_state(fake, "idle");
 }
 
-pub fn enqueue_assistant_and_result(fake: &FakeClaude, input_uuid: &str, text: &str) {
+pub(crate) fn enqueue_assistant_and_result(fake: &FakeClaude, input_uuid: &str, text: &str) {
     fake.push(json!({
         "type": "assistant",
         "message": { "role": "assistant", "content": [{ "type": "text", "text": text }] },
@@ -499,7 +499,7 @@ struct Spawned {
     environment: IndexMap<String, String>,
 }
 
-pub struct Spawner {
+pub(crate) struct Spawner {
     next: RefCell<VecDeque<Step>>,
     always: RefCell<Option<Rc<FakeClaude>>>,
     version_probe: RefCell<Option<Rc<FakeClaude>>>,
@@ -507,7 +507,7 @@ pub struct Spawner {
 }
 
 impl Spawner {
-    pub fn shared() -> Rc<Self> {
+    pub(crate) fn shared() -> Rc<Self> {
         Rc::new(Self {
             next: RefCell::default(),
             always: RefCell::new(None),
@@ -516,36 +516,36 @@ impl Spawner {
         })
     }
 
-    pub fn then(&self, process: Rc<FakeClaude>) -> &Self {
+    pub(crate) fn then(&self, process: Rc<FakeClaude>) -> &Self {
         self.next.borrow_mut().push_back(Step::Process(process));
         self
     }
 
-    pub fn fails_next(&self, message: &str) {
+    pub(crate) fn fails_next(&self, message: &str) {
         self.next
             .borrow_mut()
             .push_back(Step::Failure(message.to_owned()));
     }
 
-    pub fn always(&self, process: Rc<FakeClaude>) {
+    pub(crate) fn always(&self, process: Rc<FakeClaude>) {
         *self.always.borrow_mut() = Some(process);
     }
 
-    pub fn holds_version_probe(&self) -> Rc<FakeClaude> {
+    pub(crate) fn holds_version_probe(&self) -> Rc<FakeClaude> {
         let probe = FakeClaude::new();
         *self.version_probe.borrow_mut() = Some(probe.clone());
         probe
     }
 
-    pub fn count(&self) -> usize {
+    pub(crate) fn count(&self) -> usize {
         self.spawns.borrow().len()
     }
 
-    pub fn arguments(&self, spawn: usize) -> Vec<String> {
+    pub(crate) fn arguments(&self, spawn: usize) -> Vec<String> {
         self.spawns.borrow()[spawn].arguments.clone()
     }
 
-    pub fn environment(&self, spawn: usize) -> IndexMap<String, String> {
+    pub(crate) fn environment(&self, spawn: usize) -> IndexMap<String, String> {
         self.spawns.borrow()[spawn].environment.clone()
     }
 
@@ -593,17 +593,17 @@ impl Spawner {
     }
 }
 
-pub async fn run<F: Future>(spawner: Rc<Spawner>, test: F) -> F::Output {
+pub(crate) async fn run<F: Future>(spawner: Rc<Spawner>, test: F) -> F::Output {
     let local = LocalSet::new();
     let _override = override_subprocess_spawn(Rc::new(move |options| spawner.spawn(options)));
     local.run_until(test).await
 }
 
-pub fn runtime(logger: Rc<dyn AgentLogger>) -> Rc<ClaudeCli> {
+pub(crate) fn runtime(logger: Rc<dyn AgentLogger>) -> Rc<ClaudeCli> {
     ClaudeCli::new(Rc::new(|| "not-spawned".into()), logger)
 }
 
-pub fn running(runtime: &ClaudeCli, agent_session_id: &str) -> bool {
+pub(crate) fn running(runtime: &ClaudeCli, agent_session_id: &str) -> bool {
     runtime
         .running_sessions()
         .iter()
@@ -626,7 +626,7 @@ fn execution_request(operation: AgentRuntimeOperation) -> ClaudeExecutionRequest
     }
 }
 
-pub fn start_request(
+pub(crate) fn start_request(
     agent_session_id: &str,
     operation: AgentRuntimeOperation,
 ) -> ClaudeStartRequest {
@@ -637,7 +637,7 @@ pub fn start_request(
     }
 }
 
-pub fn resume_request(
+pub(crate) fn resume_request(
     agent_session_id: &str,
     operation: AgentRuntimeOperation,
 ) -> ClaudeResumeRequest {
@@ -647,7 +647,7 @@ pub fn resume_request(
     }
 }
 
-pub fn start(
+pub(crate) fn start(
     runtime: &Rc<ClaudeCli>,
     request: ClaudeStartRequest,
 ) -> JoinHandle<ExecutorResult<String>> {
@@ -655,7 +655,7 @@ pub fn start(
     tokio::task::spawn_local(async move { runtime.start_claude_cli_session(request).await })
 }
 
-pub fn resume(
+pub(crate) fn resume(
     runtime: &Rc<ClaudeCli>,
     request: ClaudeResumeRequest,
 ) -> JoinHandle<ExecutorResult<()>> {
@@ -663,13 +663,16 @@ pub fn resume(
     tokio::task::spawn_local(async move { runtime.run_claude_turn(request).await })
 }
 
-pub fn abort(runtime: &Rc<ClaudeCli>, agent_session_id: &str) -> JoinHandle<ExecutorResult<bool>> {
+pub(crate) fn abort(
+    runtime: &Rc<ClaudeCli>,
+    agent_session_id: &str,
+) -> JoinHandle<ExecutorResult<bool>> {
     let runtime = runtime.clone();
     let agent_session_id = agent_session_id.to_owned();
     tokio::task::spawn_local(async move { runtime.abort_session(&agent_session_id).await })
 }
 
-pub fn steer_request(
+pub(crate) fn steer_request(
     target: Option<RuntimeSteerTarget>,
     prepare_delivery: PrepareDelivery,
 ) -> RuntimeSteerRequest {
@@ -687,7 +690,7 @@ pub fn steer_request(
 }
 
 #[derive(Clone, Default)]
-pub struct Preparation(Rc<PreparationState>);
+pub(crate) struct Preparation(Rc<PreparationState>);
 
 #[derive(Default)]
 struct PreparationState {
@@ -697,11 +700,11 @@ struct PreparationState {
 }
 
 impl Preparation {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    pub fn prepare(&self) -> PrepareDelivery {
+    pub(crate) fn prepare(&self) -> PrepareDelivery {
         let state = self.0.clone();
         Rc::new(move || {
             let state = state.clone();
@@ -716,35 +719,35 @@ impl Preparation {
         })
     }
 
-    pub fn calls(&self) -> usize {
+    pub(crate) fn calls(&self) -> usize {
         self.0.calls.get()
     }
 
-    pub fn release(&self) {
+    pub(crate) fn release(&self) {
         self.0.gate.cancel();
     }
 
-    pub fn fail(&self, message: &str) {
+    pub(crate) fn fail(&self, message: &str) {
         *self.0.failure.borrow_mut() = Some(message.to_owned());
         self.0.gate.cancel();
     }
 }
 
-pub fn prepared() -> PrepareDelivery {
+pub(crate) fn prepared() -> PrepareDelivery {
     Rc::new(|| Box::pin(async { Ok(()) }))
 }
 
 #[derive(Clone, Default)]
-pub struct Events(Rc<RefCell<Vec<AgentRuntimeEvent>>>);
+pub(crate) struct Events(Rc<RefCell<Vec<AgentRuntimeEvent>>>);
 
 #[derive(Debug, PartialEq)]
-pub enum Outcome {
+pub(crate) enum Outcome {
     Finished(Option<String>),
     Failed(String),
 }
 
 impl Events {
-    pub fn operation(&self, run_id: &str) -> AgentRuntimeOperation {
+    pub(crate) fn operation(&self, run_id: &str) -> AgentRuntimeOperation {
         let events = self.0.clone();
         runtime_operation(
             run_id.into(),
@@ -752,7 +755,7 @@ impl Events {
         )
     }
 
-    pub fn types(&self) -> Vec<&'static str> {
+    pub(crate) fn types(&self) -> Vec<&'static str> {
         self.0
             .borrow()
             .iter()
@@ -768,7 +771,7 @@ impl Events {
             .collect()
     }
 
-    pub fn terminal(&self) -> Vec<(String, Outcome)> {
+    pub(crate) fn terminal(&self) -> Vec<(String, Outcome)> {
         self.0
             .borrow()
             .iter()
@@ -802,14 +805,14 @@ impl Events {
             .collect()
     }
 
-    pub fn permission_kinds(&self) -> Vec<String> {
+    pub(crate) fn permission_kinds(&self) -> Vec<String> {
         self.permissions()
             .iter()
             .map(|lifecycle| lifecycle["kind"].as_str().unwrap_or_default().to_owned())
             .collect()
     }
 
-    pub fn failures(&self) -> Vec<String> {
+    pub(crate) fn failures(&self) -> Vec<String> {
         self.terminal()
             .into_iter()
             .filter_map(|(_, outcome)| match outcome {
@@ -819,7 +822,7 @@ impl Events {
             .collect()
     }
 
-    pub fn messages(&self) -> Vec<Value> {
+    pub(crate) fn messages(&self) -> Vec<Value> {
         self.0
             .borrow()
             .iter()
@@ -833,14 +836,14 @@ impl Events {
             .collect()
     }
 
-    pub fn contents(&self) -> Vec<Option<String>> {
+    pub(crate) fn contents(&self) -> Vec<Option<String>> {
         self.messages()
             .iter()
             .map(|message| message["content"].as_str().map(str::to_owned))
             .collect()
     }
 
-    pub fn permissions(&self) -> Vec<Value> {
+    pub(crate) fn permissions(&self) -> Vec<Value> {
         self.0
             .borrow()
             .iter()
@@ -853,7 +856,7 @@ impl Events {
             .collect()
     }
 
-    pub fn decision(&self, index: usize) -> Rc<dyn RuntimePermissionResponse> {
+    pub(crate) fn decision(&self, index: usize) -> Rc<dyn RuntimePermissionResponse> {
         self.0
             .borrow()
             .iter()
@@ -866,7 +869,7 @@ impl Events {
     }
 }
 
-pub fn matches(actual: &Value, expected: &Value) -> bool {
+pub(crate) fn matches(actual: &Value, expected: &Value) -> bool {
     match (actual, expected) {
         (Value::Object(actual), Value::Object(expected)) => expected
             .iter()
@@ -882,7 +885,7 @@ pub fn matches(actual: &Value, expected: &Value) -> bool {
     }
 }
 
-pub fn assert_matches(actual: &[Value], expected: &[Value]) {
+pub(crate) fn assert_matches(actual: &[Value], expected: &[Value]) {
     assert!(
         matches(
             &Value::Array(actual.to_vec()),
@@ -892,7 +895,7 @@ pub fn assert_matches(actual: &[Value], expected: &[Value]) {
     );
 }
 
-pub fn assert_logged(logger: &Recorder, level: &str, message: &str, expected: Value) {
+pub(crate) fn assert_logged(logger: &Recorder, level: &str, message: &str, expected: Value) {
     let fields = logger
         .fields(level, message)
         .unwrap_or_else(|| panic!("no {level} log named {message}"));
@@ -902,7 +905,7 @@ pub fn assert_logged(logger: &Recorder, level: &str, message: &str, expected: Va
     );
 }
 
-pub fn quiet() -> AgentRuntimeOperation {
+pub(crate) fn quiet() -> AgentRuntimeOperation {
     runtime_operation(RUN_ID.into(), Rc::new(|_| {}))
 }
 
@@ -913,7 +916,7 @@ struct Log {
 }
 
 #[derive(Default)]
-pub struct Recorder(Rc<RefCell<Vec<Log>>>);
+pub(crate) struct Recorder(Rc<RefCell<Vec<Log>>>);
 
 impl AgentLogger for Recorder {
     fn debug(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
@@ -944,7 +947,7 @@ impl Recorder {
         });
     }
 
-    pub fn at(&self, level: &str) -> Vec<(String, Value)> {
+    pub(crate) fn at(&self, level: &str) -> Vec<(String, Value)> {
         self.0
             .borrow()
             .iter()
@@ -960,14 +963,14 @@ impl Recorder {
             .collect()
     }
 
-    pub fn fields(&self, level: &str, message: &str) -> Option<Value> {
+    pub(crate) fn fields(&self, level: &str, message: &str) -> Option<Value> {
         self.at(level)
             .into_iter()
             .find(|(logged, _)| logged == message)
             .map(|(_, fields)| fields)
     }
 
-    pub fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         ["debug", "info", "warn", "error"]
             .iter()
             .map(|level| serde_json::to_string(&self.at(level)).unwrap())
@@ -975,6 +978,6 @@ impl Recorder {
     }
 }
 
-pub fn steer_outcome(result: ExecutorResult<AgentSteerResult>) -> Value {
+pub(crate) fn steer_outcome(result: ExecutorResult<AgentSteerResult>) -> Value {
     serde_json::to_value(result.unwrap()).unwrap()
 }

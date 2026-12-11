@@ -6,8 +6,7 @@ use std::process::Command;
 
 use garcon_cases::{CaseError, replay, round_tripped};
 use garcon_controller::config::{
-    ConfigEnvironment, ConfigError, HELP_OPTIONS, ServerConfig, help_text, is_help_requested,
-    parse_server_config,
+    ConfigEnvironment, ConfigError, ServerConfig, is_help_requested, parse_server_config,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -558,34 +557,27 @@ fn http_compression_defaults_to_enabled_and_accepts_false_like_values() {
 }
 
 #[test]
-fn help_is_only_for_the_controller_and_names_the_native_binaries() {
+fn help_is_only_for_the_controller() {
     assert!(is_help_requested(&owned_args(&["--port", "0", "--help"])));
     assert!(is_help_requested(&owned_args(&["-h"])));
     assert!(!is_help_requested(&owned_args(&["executor", "--help"])));
     assert!(!is_help_requested(&owned_args(&["--help=true"])));
-    assert_eq!(
-        help_text(),
-        format!("Garcon Server\n\nUsage:\n  garcon-controller [options]\n\n{HELP_OPTIONS}")
-    );
-    let output = Command::new(env!("CARGO_BIN_EXE_garcon-controller"))
-        .arg("--help")
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    assert!(output.stderr.is_empty());
-    let output = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(output.trim_end(), help_text().trim_end());
-    assert!(output.contains("  --bind-address <host-or-ip>    Bind hostname/address."));
-    for line in [
-        "  --with-local-executor          Start the managed Local executor (default).",
-        "  --without-local-executor       Start without a Local executor; only remote executors run chats.",
-        "  --executor-binary <path>       Local executor binary. Default: garcon-executor beside this binary.",
-        "  GARCON_LOCAL_EXECUTOR            Start the managed Local executor. Default: true",
-        "  GARCON_EXECUTOR_BINARY           Local executor binary; PATH is never searched.",
-    ] {
-        assert!(output.contains(line), "{line}");
+}
+
+#[test]
+fn help_output_matches_fixture() {
+    for flag in ["--help", "-h"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_garcon-controller"))
+            .arg(flag)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+        let output = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            output,
+            include_str!("../fixtures/config-help.txt"),
+            "{flag}"
+        );
     }
-    assert!(!output.contains("--no-local-executor"));
-    assert!(!output.contains("--rollback-carryover-migration"));
-    assert!(!output.contains("--runtime-origin"));
 }

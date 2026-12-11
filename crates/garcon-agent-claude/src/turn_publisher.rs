@@ -12,16 +12,21 @@ use serde_json::json;
 
 use crate::active_turn::ClaudeActiveTurn;
 
-pub struct ClaudeTurnPublisher {
+pub(crate) struct ClaudeTurnPublisher {
     logger: Rc<dyn AgentLogger>,
 }
 
 impl ClaudeTurnPublisher {
-    pub fn new(logger: Rc<dyn AgentLogger>) -> Self {
+    pub(crate) fn new(logger: Rc<dyn AgentLogger>) -> Self {
         Self { logger }
     }
 
-    pub fn event(&self, session_id: &str, turn: &ClaudeActiveTurn, event: AgentRuntimeEvent) {
+    pub(crate) fn event(
+        &self,
+        session_id: &str,
+        turn: &ClaudeActiveTurn,
+        event: AgentRuntimeEvent,
+    ) {
         let kind = match &event {
             AgentRuntimeEvent::Rows { .. } => "rows",
             AgentRuntimeEvent::Session { .. } => "session",
@@ -47,7 +52,7 @@ impl ClaudeTurnPublisher {
         }
     }
 
-    pub fn messages(
+    pub(crate) fn messages(
         &self,
         session_id: &str,
         turn: &ClaudeActiveTurn,
@@ -65,7 +70,7 @@ impl ClaudeTurnPublisher {
         );
     }
 
-    pub fn finished(&self, session_id: &str, turn: &ClaudeActiveTurn) {
+    pub(crate) fn finished(&self, session_id: &str, turn: &ClaudeActiveTurn) {
         let final_response = {
             let protocol = turn.protocol.borrow();
             if protocol.abort_requested() || protocol.clean_abort_result_seen() {
@@ -81,7 +86,7 @@ impl ClaudeTurnPublisher {
         );
     }
 
-    pub fn failed(&self, session_id: &str, turn: &ClaudeActiveTurn, message: String) {
+    pub(crate) fn failed(&self, session_id: &str, turn: &ClaudeActiveTurn, message: String) {
         self.run_ended(
             session_id,
             turn,

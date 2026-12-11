@@ -132,6 +132,38 @@ impl Fixture {
             .unwrap();
     }
 
+    fn input(&self, content: &str) {
+        use crate::{input_submission::input_detail, service::AppendInput};
+        use garcon_contract::chat_types::UserMessage;
+
+        let detail = input_detail(
+            UserMessage {
+                timestamp: AT.into(),
+                content: content.into(),
+                images: None,
+                metadata: None,
+                presentation: None,
+            },
+            vec![],
+            Some(content.into()),
+            false,
+        );
+        let appended = self
+            .service
+            .append_input_and_compose(
+                CHAT,
+                AppendInput {
+                    view_id: &transcript_view_id(VIEW).unwrap(),
+                    detail: &detail,
+                    excluded_ordinals: None,
+                    preamble_boundary: None,
+                    preambles: &[],
+                },
+            )
+            .unwrap();
+        assert!(appended.inserted);
+    }
+
     fn session(&self, id: &str) {
         self.sink
             .publish(AgentProducerEvent::Session {
@@ -205,6 +237,28 @@ async fn tlv5_l05_03_core_unit_01_commits_named_late_output_after_an_accepted_ru
                 ]
             );
             fixture.assert_session(4, "late-session");
+
+            fixture.input("next input");
+            fixture.begin(NEXT_RUN);
+            fixture
+                .sink
+                .publish(super::rows("after the next input"))
+                .unwrap();
+            let extended = fixture.assert_row_kinds(&[
+                "provider-row",
+                "run-ended",
+                "provider-row",
+                "session",
+                "user-input",
+                "provider-row",
+            ]);
+            assert!(
+                message_for_conversation_row(&extended[5]).is_some_and(|message| matches!(
+                    message,
+                    ChatMessage::Assistant(message) if message.content == "after the next input"
+                ))
+            );
+            assert!(fixture.service.is_run_active(CHAT, Some(NEXT_RUN)));
         })
         .await;
 }
@@ -313,37 +367,71 @@ async fn keeps_a_deleted_chat_sink_fenced_when_the_same_chat_id_is_recreated() {
 #[tokio::test]
 async fn tlv5_l05_04_core_unit_01_ignores_stale_terminals_while_retaining_late_content_and_session_facts()
  {
-    LocalSet::new()
-        .run_until(async {
-            let fixture = Fixture::new().await;
-            assert!(fixture.service.interrupt_run(CHAT).unwrap().is_none());
-            fixture.begin(RUN);
-            let terminal = fixture.service.interrupt_run(CHAT).unwrap().unwrap();
-            assert_eq!(fixture.service.active_run_id(CHAT), None);
-            assert_eq!((terminal.view_id.as_str(), terminal.ordinal), (VIEW, 1));
-            assert!(matches!(
-                terminal.data,
-                LedgerRowData::RunEnded {
-                    outcome: RunOutcome::Interrupted,
-                    origin: RunOrigin::Core,
-                    ..
+    for late_before_input in [true, false] {
+        LocalSet::new()
+            .run_until(async {
+                let fixture = Fixture::new().await;
+                assert!(fixture.service.interrupt_run(CHAT).unwrap().is_none());
+                fixture.begin(RUN);
+                let terminal = fixture.service.interrupt_run(CHAT).unwrap().unwrap();
+                assert_eq!(fixture.service.active_run_id(CHAT), None);
+                assert_eq!((terminal.view_id.as_str(), terminal.ordinal), (VIEW, 1));
+                assert!(matches!(
+                    terminal.data,
+                    LedgerRowData::RunEnded {
+                        outcome: RunOutcome::Interrupted,
+                        origin: RunOrigin::Core,
+                        ..
+                    }
+                ));
+                let next = || {
+                    fixture.input("recovery input");
+                    fixture.begin(NEXT_RUN);
+                };
+                let late = || {
+                    fixture.sink.publish(rows("late provider output")).unwrap();
+                    assert_eq!(
+                        fixture.service.active_run_id(CHAT).as_deref(),
+                        (!late_before_input).then_some(NEXT_RUN)
+                    );
+                };
+                if late_before_input {
+                    late();
+                    next();
+                } else {
+                    next();
+                    late();
                 }
-            ));
-            fixture.begin(NEXT_RUN);
-            fixture.terminal(
-                RUN,
-                AgentRunOutcome::Finished {
-                    final_response: None,
-                },
-            );
-            fixture.sink.publish(rows("late provider output")).unwrap();
-            fixture.session("late-session");
+                fixture.terminal(
+                    RUN,
+                    AgentRunOutcome::Finished {
+                        final_response: None,
+                    },
+                );
+                fixture
+                    .sink
+                    .publish(AgentProducerEvent::Notice {
+                        run_id: RUN.into(),
+                        content: "late interrupted notice".into(),
+                        title: None,
+                    })
+                    .unwrap();
+                fixture.session("late-session");
 
-            assert!(fixture.service.is_run_active(CHAT, Some(NEXT_RUN)));
-            fixture.assert_row_kinds(&["run-ended", "provider-row", "session"]);
-            fixture.assert_session(3, "late-session");
-        })
-        .await;
+                assert!(fixture.service.is_run_active(CHAT, Some(NEXT_RUN)));
+                let (kinds, late_index): (&[&str], usize) = if late_before_input {
+                    (&["run-ended", "provider-row", "user-input", "session"], 1)
+                } else {
+                    (&["run-ended", "user-input", "provider-row", "session"], 2)
+                };
+                let stored = fixture.assert_row_kinds(kinds);
+                let late_row = serde_json::to_value(&stored[late_index]).unwrap();
+                assert_eq!(late_row["message"]["content"], "late provider output");
+                assert!(late_row.get("runId").is_none());
+                fixture.assert_session(4, "late-session");
+            })
+            .await;
+    }
 }
 
 #[tokio::test]

@@ -90,43 +90,78 @@ async fn get_pinned_chat_ids_reads_from_persisted_settings() {
 
 #[tokio::test]
 async fn prepends_to_the_list() {
-    let (_root, store) = seeded_store(order(&[], &["a", "b"], &[])).await;
-    store.insert_normal_chat_id_top("c").await.unwrap();
+    let (_root, store) =
+        seeded_store(order(&[], &["1700000000000001", "1700000000000002"], &[])).await;
+    store
+        .insert_normal_chat_id_top(&"1700000000000003".parse().unwrap())
+        .await
+        .unwrap();
     assert_eq!(
         store.reload().await.unwrap().normal_chat_ids,
-        ["c", "a", "b"]
+        ["1700000000000003", "1700000000000001", "1700000000000002"]
     );
 }
 
 #[tokio::test]
 async fn moves_existing_entry_to_top_without_duplicating() {
-    let (_root, store) = seeded_store(order(&[], &["a", "b"], &[])).await;
-    store.insert_normal_chat_id_top("b").await.unwrap();
-    assert_eq!(store.reload().await.unwrap().normal_chat_ids, ["b", "a"]);
-    store.insert_normal_chat_id_top("b").await.unwrap();
-    assert_eq!(store.reload().await.unwrap().normal_chat_ids, ["b", "a"]);
+    let (_root, store) =
+        seeded_store(order(&[], &["1700000000000001", "1700000000000002"], &[])).await;
+    store
+        .insert_normal_chat_id_top(&"1700000000000002".parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        store.reload().await.unwrap().normal_chat_ids,
+        ["1700000000000002", "1700000000000001"]
+    );
+    store
+        .insert_normal_chat_id_top(&"1700000000000002".parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        store.reload().await.unwrap().normal_chat_ids,
+        ["1700000000000002", "1700000000000001"]
+    );
 }
 
 #[tokio::test]
 async fn removes_pinned_chats_bumps_the_remote_version_and_emits_changes() {
-    let (_root, store) = seeded_store(order(&["a"], &["b"], &[])).await;
+    let (_root, store) =
+        seeded_store(order(&["1700000000000001"], &["1700000000000002"], &[])).await;
     let (events, _stop) = order_events(&store);
-    store.ensure_in_normal("a").await.unwrap();
+    store
+        .ensure_in_normal(&"1700000000000001".parse().unwrap())
+        .await
+        .unwrap();
     let state = store.reload().await.unwrap();
     assert!(state.pinned_chat_ids.is_empty());
-    assert_eq!(state.normal_chat_ids, ["a", "b"]);
+    assert_eq!(
+        state.normal_chat_ids,
+        ["1700000000000001", "1700000000000002"]
+    );
     assert_eq!(state.remote_settings_version, 1);
-    assert_eq!(&*events.borrow(), &["remote", "chat-added:a"]);
+    assert_eq!(
+        &*events.borrow(),
+        &["remote", "chat-added:1700000000000001"]
+    );
 }
 
 #[tokio::test]
 async fn removes_the_id_from_pinned_normal_and_archived() {
-    let (_root, store) = seeded_store(order(&["a", "b"], &["c", "a"], &["a", "d"])).await;
+    let (_root, store) = seeded_store(order(
+        &["1700000000000001", "1700000000000002"],
+        &["1700000000000003", "1700000000000001"],
+        &["1700000000000001", "d"],
+    ))
+    .await;
     let (events, _stop) = order_events(&store);
-    store.remove_from_all_order_lists("a").await.unwrap();
+    store
+        .remove_from_all_order_lists(&"1700000000000001".parse().unwrap())
+        .await
+        .unwrap();
     let state = store.reload().await.unwrap();
-    assert_eq!(state.pinned_chat_ids, ["b"]);
-    assert_eq!(state.normal_chat_ids, ["c"]);
+    assert_eq!(state.pinned_chat_ids, ["1700000000000002"]);
+    assert_eq!(state.normal_chat_ids, ["1700000000000003"]);
     assert_eq!(state.archived_chat_ids, ["d"]);
     assert_eq!(state.remote_settings_version, 1);
     assert_eq!(&*events.borrow(), &["remote"]);
@@ -134,52 +169,82 @@ async fn removes_the_id_from_pinned_normal_and_archived() {
 
 #[tokio::test]
 async fn is_a_no_op_when_id_is_not_in_any_list() {
-    let (root, store) = seeded_store(order(&["a"], &["b"], &["c"])).await;
+    let (root, store) = seeded_store(order(
+        &["1700000000000001"],
+        &["1700000000000002"],
+        &["1700000000000003"],
+    ))
+    .await;
     let file = root.path().join("project-settings.json");
     let bytes = std::fs::read(&file).unwrap();
     let (events, _stop) = order_events(&store);
-    store.remove_from_all_order_lists("z").await.unwrap();
+    store
+        .remove_from_all_order_lists(&"1700000000000005".parse().unwrap())
+        .await
+        .unwrap();
     let state = store.snapshot();
-    assert_eq!(state.pinned_chat_ids, ["a"]);
-    assert_eq!(state.normal_chat_ids, ["b"]);
-    assert_eq!(state.archived_chat_ids, ["c"]);
+    assert_eq!(state.pinned_chat_ids, ["1700000000000001"]);
+    assert_eq!(state.normal_chat_ids, ["1700000000000002"]);
+    assert_eq!(state.archived_chat_ids, ["1700000000000003"]);
     assert_eq!(bytes, std::fs::read(file).unwrap());
     assert!(events.borrow().is_empty());
 }
 
 #[tokio::test]
 async fn adds_missing_chat_ids_to_normal_chat_ids() {
-    let (_root, store) = seeded_store(order(&["a"], &[], &[])).await;
+    let (_root, store) = seeded_store(order(&["1700000000000001"], &[], &[])).await;
     store
-        .reconcile_with_registry(&["a".into(), "b".into(), "c".into()])
+        .reconcile_with_registry(&[
+            "1700000000000001".parse().unwrap(),
+            "1700000000000002".parse().unwrap(),
+            "1700000000000003".parse().unwrap(),
+        ])
         .await
         .unwrap();
     let state = store.reload().await.unwrap();
-    assert_eq!(state.pinned_chat_ids, ["a"]);
-    assert_eq!(state.normal_chat_ids, ["c", "b"]);
+    assert_eq!(state.pinned_chat_ids, ["1700000000000001"]);
+    assert_eq!(
+        state.normal_chat_ids,
+        ["1700000000000003", "1700000000000002"]
+    );
 }
 
 #[tokio::test]
 async fn removes_unknown_ids_from_ordering_lists() {
-    let (_root, store) =
-        seeded_store(order(&["a", "gone"], &["also-gone"], &["archived-gone"])).await;
-    store.reconcile_with_registry(&["a".into()]).await.unwrap();
+    let (_root, store) = seeded_store(order(
+        &["1700000000000001", "gone"],
+        &["also-gone"],
+        &["archived-gone"],
+    ))
+    .await;
+    store
+        .reconcile_with_registry(&["1700000000000001".parse().unwrap()])
+        .await
+        .unwrap();
     let state = store.reload().await.unwrap();
-    assert_eq!(state.pinned_chat_ids, ["a"]);
+    assert_eq!(state.pinned_chat_ids, ["1700000000000001"]);
     assert!(state.normal_chat_ids.is_empty());
     assert!(state.archived_chat_ids.is_empty());
 }
 
 #[tokio::test]
 async fn resolves_cross_list_duplicates_by_precedence() {
-    let (_root, store) = seeded_store(order(&["a"], &["a", "b"], &["a"])).await;
+    let (_root, store) = seeded_store(order(
+        &["1700000000000001"],
+        &["1700000000000001", "1700000000000002"],
+        &["1700000000000001"],
+    ))
+    .await;
     store
-        .reconcile_with_registry(&["a".into(), "b".into()])
+        .reconcile_with_registry(&[
+            "1700000000000001".parse().unwrap(),
+            "1700000000000002".parse().unwrap(),
+        ])
         .await
         .unwrap();
     let state = store.reload().await.unwrap();
-    assert_eq!(state.pinned_chat_ids, ["a"]);
-    assert_eq!(state.normal_chat_ids, ["b"]);
+    assert_eq!(state.pinned_chat_ids, ["1700000000000001"]);
+    assert_eq!(state.normal_chat_ids, ["1700000000000002"]);
     assert!(state.archived_chat_ids.is_empty());
 }
 

@@ -3,14 +3,11 @@ use std::fs;
 use std::path::Path;
 use std::{
     rc::Rc,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
     time::{Duration, Instant},
 };
 
 use crate::{ticket_records, ticket_service};
+use garcon_base::panic_containment::test_fault;
 use garcon_base::ticket_error::TicketDomainError;
 use garcon_contract::{
     error_codes::ErrorCode,
@@ -26,6 +23,7 @@ use garcon_contract::{
 };
 use garcon_js::clock::ManualClock;
 use garcon_stores::{
+    fault_points::{TICKETS_AFTER_OPEN, TICKETS_BEFORE_COMMIT},
     private_sqlite::configure_durable_sqlite,
     tickets::{
         Facet,
@@ -34,7 +32,7 @@ use garcon_stores::{
             ticket_authority_key, ticket_fingerprint,
         },
         service::TicketServiceOptions,
-        store::{TicketStore, TicketStoreOptions},
+        store::TicketStore,
     },
 };
 use ticket_service::TestTicketService as TicketService;
@@ -64,7 +62,7 @@ fn options() -> TicketServiceOptions {
 }
 
 fn service(path: &Path) -> TicketService {
-    TicketService::new(path, TicketStoreOptions::default(), options())
+    TicketService::new(path, options())
 }
 
 fn request(
@@ -112,24 +110,9 @@ async fn queued_writes_return_their_own_receipts_and_publish_in_commit_order() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let bound = Duration::from_secs(10);
-            let (entered, held) = tokio::sync::oneshot::channel();
-            let (release, released) = std::sync::mpsc::sync_channel(1);
-            let entered = Cell::new(Some(entered));
             let revisions = Rc::new(RefCell::new(Vec::new()));
             let tickets = TicketService::open(
                 root.path(),
-                TicketStoreOptions {
-                    before_commit: Some(Box::new(move || {
-                        if let Some(entered) = entered.take() {
-                            entered.send(()).unwrap();
-                            released
-                                .recv_timeout(bound)
-                                .map_err(Box::<dyn std::error::Error>::from)?;
-                        }
-                        Ok(())
-                    })),
-                    ..Default::default()
-                },
                 TicketServiceOptions {
                     on_invalidated: Some(Rc::new({
                         let revisions = revisions.clone();
@@ -143,6 +126,8 @@ async fn queued_writes_return_their_own_receipts_and_publish_in_commit_order() {
             )
             .await
             .unwrap();
+            let mut commit =
+                test_fault::hold(TICKETS_BEFORE_COMMIT, &root.path().join("tickets.sqlite"));
             let token = CancellationToken::new();
             let first = request(tickets.store_id(), 1, create_payload(), None);
             let later = request(
@@ -161,7 +146,7 @@ async fn queued_writes_return_their_own_receipts_and_publish_in_commit_order() {
                 Poll::Ready(())
             })
             .await;
-            tokio::time::timeout(bound, held).await.unwrap().unwrap();
+            tokio::time::timeout(bound, commit.entered()).await.unwrap();
             let mut later =
                 std::pin::pin!(tickets.execute_http(later, caller(None), &token, || Ok(())));
             poll_fn(|cx| {
@@ -170,7 +155,7 @@ async fn queued_writes_return_their_own_receipts_and_publish_in_commit_order() {
             })
             .await;
             assert!(revisions.borrow().is_empty());
-            release.send(()).unwrap();
+            commit.release();
             let later = tokio::time::timeout(bound, later).await.unwrap().unwrap();
             assert_eq!(later.ticket.title, "Later title");
             let first = tokio::time::timeout(bound, first).await.unwrap().unwrap();
@@ -352,7 +337,7 @@ fn old_ownership_cached_results_history_and_comment_authority_survive_repeated_r
         payload.replace(r#""ownerKey":"#, r#""username":"#)
     });
     let snapshot = || {
-        TicketStore::open(root.path(), TicketStoreOptions::default())
+        TicketStore::open(root.path())
             .unwrap()
             .read(|database| {
                 let mut payloads = Vec::new();
@@ -790,7 +775,6 @@ fn checks_unknown_chats_after_admission_and_operation_lookup_without_consuming_s
     let payload = json!({"action":"create","input":{"project":"project","title":"Seeded","assignee":{"kind":"chat","chatId":chat}}});
     let first = TicketService::new(
         root.path(),
-        TicketStoreOptions::default(),
         TicketServiceOptions {
             chat_exists: Rc::new(move |id| id == chat),
             ..options()
@@ -808,7 +792,6 @@ fn checks_unknown_chats_after_admission_and_operation_lookup_without_consuming_s
     let clock = Rc::new(ManualClock::new(i64::MAX));
     let tickets = TicketService::new(
         root.path(),
-        TicketStoreOptions::default(),
         TicketServiceOptions {
             commands_enabled: Rc::new({
                 let flag = allow_commands.clone();
@@ -888,20 +871,6 @@ fn checks_unknown_chats_after_admission_and_operation_lookup_without_consuming_s
 #[test]
 fn rolls_back_domain_history_and_retry_record_together_and_fences_unknown_commit_failures() {
     let root = tempfile::tempdir().unwrap();
-    let fail = Arc::new(AtomicBool::new(false));
-    let store = TicketStoreOptions {
-        before_commit: Some(Box::new({
-            let flag = fail.clone();
-            move || {
-                if flag.load(Ordering::Relaxed) {
-                    Err("synthetic commit failure".into())
-                } else {
-                    Ok(())
-                }
-            }
-        })),
-        ..Default::default()
-    };
     let invalidations = Rc::new(RefCell::new(Vec::new()));
     let mut options = options();
     options.on_invalidated = Some(Rc::new({
@@ -911,7 +880,7 @@ fn rolls_back_domain_history_and_retry_record_together_and_fences_unknown_commit
             Ok(())
         }
     }));
-    let tickets = TicketService::new(root.path(), store, options);
+    let tickets = TicketService::new(root.path(), options);
     let first = write(&tickets, 1, create_payload());
     let close = request(
         tickets.store_id(),
@@ -920,7 +889,8 @@ fn rolls_back_domain_history_and_retry_record_together_and_fences_unknown_commit
         None,
     );
     let signal = CancellationToken::new();
-    fail.store(true, Ordering::Relaxed);
+    let commit_failure =
+        test_fault::fail(TICKETS_BEFORE_COMMIT, &root.path().join("tickets.sqlite"));
     assert_eq!(
         code(
             tickets
@@ -934,6 +904,7 @@ fn rolls_back_domain_history_and_retry_record_together_and_fences_unknown_commit
         ErrorCode::TICKET_STORAGE_UNAVAILABLE
     );
     assert_eq!(*invalidations.borrow(), [1]);
+    drop(commit_failure);
 
     let reopened = service(root.path());
     let detail = reopened
@@ -1051,11 +1022,7 @@ fn fences_a_normalized_label_without_repairing_canonical_records() {
         drop(db);
         let original = fs::read(&path).unwrap();
         assert_eq!(
-            code(
-                TicketStore::open(root.path(), TicketStoreOptions::default())
-                    .err()
-                    .unwrap()
-            ),
+            code(TicketStore::open(root.path()).err().unwrap()),
             ErrorCode::TICKET_STORAGE_UNAVAILABLE
         );
         assert_eq!(fs::read(path).unwrap(), original);
@@ -1102,7 +1069,7 @@ fn creates_only_the_ticket_database_and_ticket_owned_schema() {
     service(root.path());
     assert!(root.path().join("tickets.sqlite").exists());
     assert!(!root.path().join("issues.sqlite").exists());
-    let names: Vec<String> = TicketStore::open(root.path(), TicketStoreOptions::default())
+    let names: Vec<String> = TicketStore::open(root.path())
         .unwrap()
         .read(|database| {
             let names = database
@@ -1120,7 +1087,7 @@ fn creates_only_the_ticket_database_and_ticket_owned_schema() {
 #[test]
 fn verifies_requested_durability_settings_and_refuses_a_vfs_that_cannot_provide_wal() {
     let root = tempfile::tempdir().unwrap();
-    TicketStore::open(root.path(), TicketStoreOptions::default())
+    TicketStore::open(root.path())
         .unwrap()
         .read(|database| {
             let journal: String =
@@ -1150,11 +1117,7 @@ fn does_not_alter_the_journal_or_contents_of_an_unrecognized_sqlite_database_at_
         db.execute_batch(&format!("CREATE TABLE unrelated(value TEXT); INSERT INTO unrelated VALUES ('Synthetic'); PRAGMA user_version={version};")).unwrap();
         drop(db);
         assert_eq!(
-            code(
-                TicketStore::open(root.path(), TicketStoreOptions::default())
-                    .err()
-                    .unwrap()
-            ),
+            code(TicketStore::open(root.path()).err().unwrap()),
             ErrorCode::TICKET_STORAGE_UNAVAILABLE
         );
         let db = Connection::open(path).unwrap();
@@ -1208,21 +1171,17 @@ fn fences_a_regular_file_replacement_between_sqlite_open_and_pathname_validation
         root.path().join("tickets.sqlite"),
         root.path().join("original.sqlite"),
     ];
+    let mut opened = test_fault::hold(TICKETS_AFTER_OPEN, &path);
+    let open = std::thread::spawn({
+        let directory = other.path().to_owned();
+        move || TicketStore::open(&directory).err().map(code)
+    });
+    opened.entered_blocking();
+    replace_with_unrelated_database(&path, &moved).unwrap();
+    opened.release();
     assert_eq!(
-        code(
-            TicketStore::open(
-                other.path(),
-                TicketStoreOptions {
-                    after_database_open: Some(Box::new(move || {
-                        replace_with_unrelated_database(&path, &moved)
-                    })),
-                    ..Default::default()
-                },
-            )
-            .err()
-            .unwrap()
-        ),
-        ErrorCode::TICKET_STORAGE_UNAVAILABLE
+        open.join().unwrap(),
+        Some(ErrorCode::TICKET_STORAGE_UNAVAILABLE)
     );
 
     for candidate in candidates {
@@ -1240,19 +1199,13 @@ fn rejects_an_incomplete_ticket_schema_and_invalid_sentinel_before_persistent_jo
     ] {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("tickets.sqlite");
-        TicketStore::open(root.path(), TicketStoreOptions::default())
-            .unwrap()
-            .close();
+        TicketStore::open(root.path()).unwrap().close();
         let damaged = Connection::open(&path).unwrap();
         damaged.execute_batch("PRAGMA journal_mode=DELETE").unwrap();
         damaged.execute_batch(sql).unwrap();
         drop(damaged);
         assert_eq!(
-            code(
-                TicketStore::open(root.path(), TicketStoreOptions::default())
-                    .err()
-                    .unwrap()
-            ),
+            code(TicketStore::open(root.path()).err().unwrap()),
             ErrorCode::TICKET_STORAGE_UNAVAILABLE
         );
         verify_version_and_journal(&Connection::open(path).unwrap(), 1, "delete");
@@ -1306,7 +1259,7 @@ fn reopen_preserves_immutable_identity_and_creates_or_repairs_private_file_modes
         .unwrap();
     }
 
-    let repair = TicketStore::open(root.path(), TicketStoreOptions::default()).unwrap();
+    let repair = TicketStore::open(root.path()).unwrap();
     assert_eq!(ticket_file_modes(root.path()), [0o600; 3]);
     drop(repair);
     tickets.close();
@@ -1329,7 +1282,7 @@ fn permissive_umask_child() {
         libc::umask(0);
     }
     let directory = Path::new(&directory);
-    let store = TicketStore::open(directory, TicketStoreOptions::default()).unwrap();
+    let store = TicketStore::open(directory).unwrap();
     for mode in ticket_file_modes(directory) {
         assert_eq!(mode, 0o600);
     }
@@ -1377,11 +1330,7 @@ fn rejects_symlinked_or_nonregular_databases_and_sidecars() {
         fs::create_dir(&other).unwrap();
         symlink(&source, other.join(format!("tickets.sqlite{suffix}"))).unwrap();
         assert_eq!(
-            code(
-                TicketStore::open(&other, TicketStoreOptions::default())
-                    .err()
-                    .unwrap()
-            ),
+            code(TicketStore::open(&other).err().unwrap()),
             ErrorCode::TICKET_STORAGE_UNAVAILABLE
         );
         assert_eq!(
@@ -1395,11 +1344,7 @@ fn rejects_symlinked_or_nonregular_databases_and_sidecars() {
     fs::create_dir(&nonregular).unwrap();
     fs::create_dir(nonregular.join("tickets.sqlite")).unwrap();
     assert_eq!(
-        code(
-            TicketStore::open(&nonregular, TicketStoreOptions::default())
-                .err()
-                .unwrap()
-        ),
+        code(TicketStore::open(&nonregular).err().unwrap()),
         ErrorCode::TICKET_STORAGE_UNAVAILABLE
     );
 }
@@ -1409,7 +1354,7 @@ fn rejects_unknown_schema_and_inconsistent_normalized_records_without_rebuilding
     let root = tempfile::tempdir().unwrap();
     let tickets = service(root.path());
     let first = write(&tickets, 1, create_payload()).ticket;
-    TicketStore::open(root.path(), TicketStoreOptions::default())
+    TicketStore::open(root.path())
         .unwrap()
         .read(|database| {
             database.execute(
@@ -1429,11 +1374,7 @@ fn rejects_unknown_schema_and_inconsistent_normalized_records_without_rebuilding
         .execute_batch("PRAGMA user_version=99")
         .unwrap();
     assert_eq!(
-        code(
-            TicketStore::open(root.path(), TicketStoreOptions::default())
-                .err()
-                .unwrap()
-        ),
+        code(TicketStore::open(root.path()).err().unwrap()),
         ErrorCode::TICKET_STORAGE_UNAVAILABLE
     );
 }
@@ -1588,7 +1529,7 @@ fn combined_link_cap_includes_related_and_incoming_blocking_edges() {
 }
 
 fn edit_stored_payloads(root: &Path, columns: &[(&str, &str)], edit: impl Fn(&str) -> String) {
-    let store = TicketStore::open(root, TicketStoreOptions::default()).unwrap();
+    let store = TicketStore::open(root).unwrap();
     store
         .transaction(|database| {
             for (table, column) in columns {
@@ -1712,7 +1653,7 @@ fn reads_original_ticket_snapshots_comments_history_and_create_receipts_using_g_
         "expectedRevision":detail.ticket.revision,"patch":{"title":"Synthetic updated child"}}),
     );
     assert_eq!(updated.ticket.id, "G-2");
-    let stored = TicketStore::open(root.path(), TicketStoreOptions::default()).unwrap();
+    let stored = TicketStore::open(root.path()).unwrap();
     let payload = stored
         .read(|database| {
             Ok(database.query_row(
@@ -1733,7 +1674,7 @@ fn bounds_indexed_reads_on_a_synthetic_10k_ticket_50k_comment_workspace() {
     let root = tempfile::tempdir().unwrap();
     let tickets = service(root.path());
     let seed = serde_json::to_value(write(&tickets, 1, create_payload()).ticket).unwrap();
-    let store = TicketStore::open(root.path(), TicketStoreOptions::default()).unwrap();
+    let store = TicketStore::open(root.path()).unwrap();
     let authority_key = ticket_authority_key(&caller(None).authority);
     store
         .transaction(|database| {

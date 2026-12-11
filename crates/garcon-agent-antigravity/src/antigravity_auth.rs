@@ -75,7 +75,7 @@ pub(crate) struct AntigravityProbes {
 }
 
 impl AntigravityProbes {
-    pub fn new(config: AntigravityConfig) -> Self {
+    pub(crate) fn new(config: AntigravityConfig) -> Self {
         Self {
             config,
             authentication: Rc::default(),
@@ -131,7 +131,7 @@ impl AntigravityProbes {
         })
     }
 
-    pub async fn list_models(&self) -> ExecutorResult<AntigravityCliResult> {
+    pub(crate) async fn list_models(&self) -> ExecutorResult<AntigravityCliResult> {
         if let Some(shutdown) = &self.config.shutdown {
             shutdown.assert_open()?;
         }

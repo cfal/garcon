@@ -11,12 +11,12 @@ struct ProcessRetirementGroup {
 }
 
 #[derive(Default)]
-pub struct ClaudeProcessRetirementTracker {
+pub(crate) struct ClaudeProcessRetirementTracker {
     process_exits: Rc<RefCell<IndexMap<String, ProcessRetirementGroup>>>,
 }
 
 impl ClaudeProcessRetirementTracker {
-    pub fn track(
+    pub(crate) fn track(
         &self,
         agent_session_id: &str,
         chat_id: &str,
@@ -64,7 +64,7 @@ impl ClaudeProcessRetirementTracker {
         Ok(())
     }
 
-    pub async fn wait(&self, agent_session_id: &str, chat_id: &str) -> ExecutorResult<()> {
+    pub(crate) async fn wait(&self, agent_session_id: &str, chat_id: &str) -> ExecutorResult<()> {
         let process_exits = {
             let exits = self.process_exits.borrow();
             let Some(group) = exits.get(agent_session_id) else {
@@ -83,7 +83,7 @@ impl ClaudeProcessRetirementTracker {
         Ok(())
     }
 
-    pub async fn wait_all(&self) -> Result<(), ClaudeExitUnconfirmed> {
+    pub(crate) async fn wait_all(&self) -> Result<(), ClaudeExitUnconfirmed> {
         let process_exits = self
             .process_exits
             .borrow()

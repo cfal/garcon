@@ -17,7 +17,7 @@ pub enum CodexCommandSource {
     Path,
 }
 
-pub const CODEX_CLI_NOT_FOUND: &str = "Codex CLI was not found on this executor. Put Codex on the service PATH or set GARCON_CODEX_CLI to its executable (codex.exe on Windows).";
+pub(crate) const CODEX_CLI_NOT_FOUND: &str = "Codex CLI was not found on this executor. Put Codex on the service PATH or set GARCON_CODEX_CLI to its executable (codex.exe on Windows).";
 
 pub fn resolve_codex_cli(override_value: Option<&str>) -> ExecutorResult<ResolvedCodexCli> {
     let Some(command) = override_value.map(trim).filter(|value| !value.is_empty()) else {

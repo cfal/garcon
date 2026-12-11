@@ -243,10 +243,11 @@ impl Drop for Tally {
 
 impl Gate {
     pub async fn entered(&mut self) {
-        if let Some(entered) = self.entered.take() {
+        if let Some(entered) = self.entered.as_mut() {
             entered
                 .await
                 .expect("an armed gate is spent only by its point");
+            self.entered = None;
         }
     }
 
@@ -322,7 +323,9 @@ pub fn reach_blocking(site: &'static str, scope: &(impl AsRef<OsStr> + ?Sized)) 
     let settle = match take(site, scope.as_ref()) {
         None => Settle::Proceed,
         Some(GateAction::Settle(settle)) => settle,
-        Some(GateAction::Hold(release)) => release.blocking_recv().unwrap_or(Settle::Proceed),
+        Some(GateAction::Hold(release)) => {
+            futures::executor::block_on(release).unwrap_or(Settle::Proceed)
+        }
     };
     settle.reached(site)
 }

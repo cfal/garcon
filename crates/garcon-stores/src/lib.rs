@@ -6,6 +6,7 @@ pub mod chat_canvas;
 pub mod diagnostics;
 pub mod error;
 pub mod executors;
+pub mod fault_points;
 pub mod preambles;
 pub mod private_sqlite;
 pub mod pull_request_reviews;

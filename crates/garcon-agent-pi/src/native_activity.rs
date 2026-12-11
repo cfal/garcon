@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::message_converter::{ConvertPiMessageOptions, convert_pi_message};
 
-pub fn create_pi_native_activity_probe(
+pub(crate) fn create_pi_native_activity_probe(
     native_sessions: Rc<PathNativeSessionCodec>,
 ) -> Result<JsonlNativeActivityProbe, InvalidNativeActivityTail> {
     create_jsonl_native_activity_probe(JsonlNativeActivityProbeOptions {

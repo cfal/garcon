@@ -42,7 +42,7 @@ pub struct SearchCliCommand {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CliChatSearchHit<'a> {
+pub(crate) struct CliChatSearchHit<'a> {
     #[serde(flatten)]
     pub result: ChatSearchResult,
     pub chat: Option<CliChatSummary<'a>>,
@@ -50,7 +50,7 @@ pub struct CliChatSearchHit<'a> {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CliChatSearchResult<'a> {
+pub(crate) struct CliChatSearchResult<'a> {
     pub query: String,
     pub filter: &'a str,
     pub sort: ChatSearchSort,
@@ -62,7 +62,7 @@ pub struct CliChatSearchResult<'a> {
     pub results: Vec<CliChatSearchHit<'a>>,
 }
 
-pub fn build_chat_search_request(
+pub(crate) fn build_chat_search_request(
     command: &SearchCliCommand,
     chats: &ChatListResponse,
 ) -> Result<(ChatSearchRequest, usize), CliError> {
@@ -97,7 +97,7 @@ pub fn build_chat_search_request(
     ))
 }
 
-pub fn build_chat_search_result<'a>(
+pub(crate) fn build_chat_search_result<'a>(
     command: &'a SearchCliCommand,
     chats: &'a ChatListResponse,
     response: ChatSearchResponse,
@@ -130,7 +130,7 @@ pub fn build_chat_search_result<'a>(
     }
 }
 
-pub fn format_chat_search_result(
+pub(crate) fn format_chat_search_result(
     result: &CliChatSearchResult<'_>,
     as_json: bool,
     connection: &CliConnectionOptions,
@@ -205,7 +205,7 @@ pub fn format_chat_search_result(
         .join("\n"))
 }
 
-pub fn search_diagnostics(result: &CliChatSearchResult<'_>) -> Vec<String> {
+pub(crate) fn search_diagnostics(result: &CliChatSearchResult<'_>) -> Vec<String> {
     let index = &result.index;
     let mut diagnostics = Vec::new();
     if index.pending_chat_count > 0 {
@@ -284,7 +284,7 @@ pub fn search_diagnostics(result: &CliChatSearchResult<'_>) -> Vec<String> {
     diagnostics
 }
 
-pub async fn run_chat_search(
+pub(crate) async fn run_chat_search(
     command: &SearchCliCommand,
     client: &GarconClient,
     output: &mut CliOutput<impl Write, impl Write>,

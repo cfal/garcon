@@ -13,7 +13,7 @@ use crate::{
     cursor_native_path::{CURSOR_AGENT_ID, create_cursor_acp_native_path},
 };
 
-pub const CURSOR_AUTH_METHOD: &str = "cursor_login";
+pub(crate) const CURSOR_AUTH_METHOD: &str = "cursor_login";
 
 pub(crate) fn cursor_capabilities() -> Value {
     json!({"_meta":{"parameterizedModelPicker":true}})

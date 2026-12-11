@@ -210,7 +210,7 @@ impl CursorAgentIntegration {
     }
 }
 
-pub fn cursor_descriptor() -> AgentDescriptor {
+pub(crate) fn cursor_descriptor() -> AgentDescriptor {
     AgentDescriptor {
         id: CURSOR_AGENT_ID.into(),
         label: "Cursor".into(),

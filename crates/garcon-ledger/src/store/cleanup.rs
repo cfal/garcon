@@ -6,9 +6,14 @@ use std::{
     rc::Rc,
 };
 
-use garcon_base::{event_loop::EventLoopSteps, log::Logger, private_file};
+use garcon_base::{
+    event_loop::EventLoopSteps,
+    log::Logger,
+    panic_containment::test_fault::{self, Reached},
+    private_file,
+};
 
-use crate::sqlite_operations::LedgerResult;
+use crate::{fault_points, sqlite_operations::LedgerResult};
 
 use super::{
     LOGGER, LedgerKey, TranscriptLedgerStore, is_chat_directory_name,
@@ -114,20 +119,16 @@ impl TranscriptLedgerStore {
                     .map_err(PhysicalRetirementFailure::Close)?;
                 store.staging.abandon(&chat);
                 let result = async {
-                    #[cfg(feature = "test-support")]
-                    let inline = crate::storage_gate::is_inline_io_armed(
-                        crate::storage_gate::InlineIoKind::TrashRename,
+                    let inline = test_fault::reach_blocking(
+                        fault_points::TRASH_RENAME_INLINE,
                         &root.join(&chat),
-                    );
+                    ) == Reached::Fail;
                     let rename = move || rename_chat_to_trash(&root, &chat);
-                    #[cfg(feature = "test-support")]
                     let renamed = if inline {
                         rename()
                     } else {
                         tokio::task::spawn_blocking(rename).await?
                     };
-                    #[cfg(not(feature = "test-support"))]
-                    let renamed = tokio::task::spawn_blocking(rename).await?;
                     if let Some(target) = renamed? {
                         store.remove_trash_in_background(target);
                     }
@@ -205,13 +206,11 @@ fn rename_chat_to_trash(root: &Path, chat_id: &str) -> io::Result<Option<PathBuf
     let target = trash.join(format!("{chat_id}-{}", uuid::Uuid::new_v4()));
     let source = root.join(chat_id);
     #[cfg(feature = "test-support")]
-    let receipt =
-        crate::storage_gate::enter_path_io(crate::storage_gate::IoKind::TrashRename, &source);
+    let operation =
+        crate::storage_gate::enter_io(crate::storage_gate::IoKind::TrashRename, &source);
     let renamed = fs::rename(&source, &target);
     #[cfg(feature = "test-support")]
-    if let Some(receipt) = receipt {
-        receipt.finish(renamed.is_ok());
-    }
+    operation.finish(renamed.is_ok());
     match renamed {
         Ok(()) => Ok(Some(target)),
         Err(error) if error.kind() == io::ErrorKind::NotFound && entry_type(&source)?.is_none() => {

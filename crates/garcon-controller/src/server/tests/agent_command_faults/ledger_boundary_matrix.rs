@@ -6,7 +6,7 @@ use garcon_chats::{
 };
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_js::OptionalNullable;
-use garcon_ledger::storage_gate::{IoKind, Recorder, hold_io_for_test};
+use garcon_ledger::storage_gate::{IoKind, hold_io_for_test};
 use garcon_search::query::SEARCH_QUERY_MATCH_ROW_LIMIT;
 
 use super::{
@@ -100,7 +100,6 @@ async fn tlv5_search_09_serves_the_committed_prefix_while_a_rebuild_adopts_anoth
     }
     LocalSet::new()
         .run_until(async {
-            let _recorder = Recorder::install();
             let f = Fixture::open(false).await;
             timeout(Duration::from_secs(30), async {
                 let registry = f.controller.chats().registry();

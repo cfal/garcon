@@ -39,9 +39,7 @@ const PREAMBLE: &str = "3502b645-222b-49d2-ac39-1c91f9fb1174";
 const ID: &str = "synthetic-input";
 type Effects = Rc<RefCell<Vec<&'static str>>>;
 
-#[path = "registered_input/preamble_cases.rs"]
 mod preamble_cases;
-#[path = "registered_input/selection_durability.rs"]
 mod selection_durability;
 
 struct Adoption(Rc<TranscriptLedgerStore>, Effects);

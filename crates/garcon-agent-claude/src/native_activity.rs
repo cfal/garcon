@@ -12,7 +12,7 @@ use garcon_js::json::Opaque;
 
 use crate::history_loader::convert_claude_entries;
 
-pub fn create_claude_native_activity_probe(
+pub(crate) fn create_claude_native_activity_probe(
     native_sessions: Rc<PathNativeSessionCodec>,
 ) -> Result<JsonlNativeActivityProbe, InvalidNativeActivityTail> {
     create_jsonl_native_activity_probe(JsonlNativeActivityProbeOptions {

@@ -5,11 +5,7 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-        mpsc,
-    },
+    sync::{Arc, Mutex, atomic::Ordering, mpsc},
     time::{Duration, Instant},
 };
 
@@ -37,12 +33,13 @@ type Report = Arc<dyn Fn(&str) + Send + Sync>;
 pub(super) struct Probes {
     gates: Mutex<HashMap<String, Gate>>,
     report: Mutex<Option<Report>>,
-    submitted: AtomicUsize,
+    submitted: RefCell<Option<test_fault::Tally>>,
 }
 
 pub(super) struct OpenProbes {
     gate: Option<Gate>,
     report: Option<Report>,
+    shipping: ShippingObserver,
 }
 
 pub(super) struct Gate {
@@ -61,11 +58,8 @@ impl Probes {
         OpenProbes {
             gate: self.gates.lock().unwrap().remove(chat_id),
             report: self.report.lock().unwrap().clone(),
+            shipping: ShippingObserver::default(),
         }
-    }
-
-    pub(super) fn submitted(&self) {
-        self.submitted.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -78,14 +72,14 @@ impl OpenObserver for OpenProbes {
         if let Some(gate) = self.gate.take() {
             gate.hold();
         }
-        ShippingObserver.around_journal_mode(db, run)
+        self.shipping.around_journal_mode(db, run)
     }
 
     fn slow_open(&mut self, line: &str) {
         if let Some(report) = &self.report {
             report(line);
         }
-        ShippingObserver.slow_open(line);
+        self.shipping.slow_open(line);
     }
 }
 
@@ -164,7 +158,11 @@ impl LedgerOpener {
     }
 
     fn submitted_opens(&self) -> usize {
-        self.probes.submitted.load(Ordering::SeqCst)
+        self.probes
+            .submitted
+            .borrow()
+            .as_ref()
+            .map_or(0, test_fault::Tally::count)
     }
 
     pub(crate) fn panic_in_next_close(&self) -> test_fault::Gate {
@@ -316,11 +314,6 @@ fn on_both_runtimes<F: Future<Output = ()>>(case: impl Fn() -> F) {
 }
 
 #[cfg(feature = "test-support")]
-fn storage_gate() -> &'static crate::storage_gate::Recorder {
-    crate::storage_gate::Recorder::shared()
-}
-
-#[cfg(feature = "test-support")]
 fn loop_lifecycle(counts: crate::storage_gate::LoopIoCounts) -> [u64; 3] {
     [
         counts.opens_on_loop,
@@ -342,7 +335,13 @@ fn key(chat_id: &str) -> LedgerKey {
 }
 
 fn opener(root: &tempfile::TempDir) -> Rc<LedgerOpener> {
-    LedgerOpener::new(root.path().to_str().unwrap(), LedgerSynchronous::Normal).unwrap()
+    let opener =
+        LedgerOpener::new(root.path().to_str().unwrap(), LedgerSynchronous::Normal).unwrap();
+    opener.probes.submitted.replace(Some(test_fault::count(
+        fault_points::OPEN_SUBMITTED,
+        &opener.root_directory,
+    )));
+    opener
 }
 
 fn start(
@@ -920,11 +919,13 @@ fn drain_reports_a_lost_close_as_unknown() {
 fn cancelling_a_drain_mid_retry_keeps_the_entries_it_has_not_reached_in_custody() {
     const OTHER: &str = "synthetic-other";
     on_both_runtimes(|| async {
-        #[cfg(feature = "test-support")]
-        let _loop = storage_gate().mark_controller_loop();
-        #[cfg(feature = "test-support")]
-        let before = loop_lifecycle(storage_gate().loop_io());
         let root = tempfile::tempdir().unwrap();
+        #[cfg(feature = "test-support")]
+        let recorder = crate::storage_gate::Recorder::install(root.path());
+        #[cfg(feature = "test-support")]
+        let _loop = recorder.mark_controller_loop();
+        #[cfg(feature = "test-support")]
+        let before = loop_lifecycle(recorder.loop_io());
         let opener = opener(&root);
         let installer = Rc::new(Installer::default());
         let mut statements = Vec::new();
@@ -979,18 +980,20 @@ fn cancelling_a_drain_mid_retry_keeps_the_entries_it_has_not_reached_in_custody(
         assert_eq!(connection.handle, RetainedHandle::Unknown);
         assert_physically_closed(root.path(), kept);
         #[cfg(feature = "test-support")]
-        assert_eq!(loop_lifecycle(storage_gate().loop_io()), before);
+        assert_eq!(loop_lifecycle(recorder.loop_io()), before);
     });
 }
 
 #[test]
 fn dropping_an_undrained_opener_leaks_its_held_handles() {
     on_both_runtimes(|| async {
-        #[cfg(feature = "test-support")]
-        let _loop = storage_gate().mark_controller_loop();
-        #[cfg(feature = "test-support")]
-        let before = loop_lifecycle(storage_gate().loop_io());
         let root = tempfile::tempdir().unwrap();
+        #[cfg(feature = "test-support")]
+        let recorder = crate::storage_gate::Recorder::install(root.path());
+        #[cfg(feature = "test-support")]
+        let _loop = recorder.mark_controller_loop();
+        #[cfg(feature = "test-support")]
+        let before = loop_lifecycle(recorder.loop_io());
         let opener = opener(&root);
         let installer = Rc::new(Installer::default());
         let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
@@ -1012,7 +1015,7 @@ fn dropping_an_undrained_opener_leaks_its_held_handles() {
         #[cfg(target_os = "linux")]
         assert!(holds_files_open(root.path(), CHAT));
         #[cfg(feature = "test-support")]
-        assert_eq!(loop_lifecycle(storage_gate().loop_io()), before);
+        assert_eq!(loop_lifecycle(recorder.loop_io()), before);
     });
 }
 
@@ -1074,46 +1077,30 @@ fn a_close_settles_only_after_the_ledger_files_are_released() {
 #[ignore = "runs alone with the shared serving recorder"]
 fn cold_open_inverse_selects_only_the_armed_ledger() {
     use crate::{
-        storage_gate::{InlineIoKind, IoKind, is_inline_io_armed},
+        storage_gate::{InlineIoKind, IoKind},
         store::TranscriptLedgerStore,
     };
     use std::thread;
 
     let runtime = Builder::new_current_thread().enable_all().build().unwrap();
     LocalSet::new().block_on(&runtime, async {
-        let recorder = storage_gate();
-        let _controller_loop = recorder.mark_controller_loop();
         for forced in [false, true] {
             let root = tempfile::tempdir().unwrap();
+            let recorder = crate::storage_gate::Recorder::install(root.path());
+            let _controller_loop = recorder.mark_controller_loop();
             let directory = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
             let store = Rc::new(
                 TranscriptLedgerStore::new_managed(&directory, Default::default()).unwrap(),
             );
             let target = store.register_chat_key(CHAT).unwrap();
             let other = store.register_chat_key("other-chat").unwrap();
-            let target_path = Path::new(&directory).join(CHAT).join("ledger.sqlite");
-            let other_path = Path::new(&directory)
-                .join(other.chat_id())
-                .join("ledger.sqlite");
             let kind = InlineIoKind::ColdOpen;
-            assert!(!is_inline_io_armed(kind, &target_path));
             let mut held = if forced {
                 store.hold_next_io_on_loop_for_test(CHAT, kind)
             } else {
                 store.hold_next_cold_open_for_test(CHAT)
             }
             .unwrap();
-            assert_eq!(is_inline_io_armed(kind, &target_path), forced);
-            assert!(!is_inline_io_armed(
-                InlineIoKind::FullCheckpoint,
-                &target_path
-            ));
-            assert!(!is_inline_io_armed(kind, &other_path));
-            assert!(
-                store
-                    .hold_next_io_on_loop_for_test(other.chat_id(), kind)
-                    .is_err()
-            );
             let opened_on_loop = recorder.loop_io().opens_on_loop;
             drop(store.ensure_open_pinned(&other).await.unwrap());
             assert_eq!(recorder.loop_io().opens_on_loop, opened_on_loop);
@@ -1121,7 +1108,6 @@ fn cold_open_inverse_selects_only_the_armed_ledger() {
                 recorder.take_io().is_empty(),
                 "another chat consumed the hold"
             );
-            assert_eq!(is_inline_io_armed(kind, &target_path), forced);
 
             let (sample, poll_loop) = oneshot::channel();
             let (ack, reply) = mpsc::sync_channel(1);
@@ -1170,10 +1156,6 @@ fn cold_open_inverse_selects_only_the_armed_ledger() {
                 recorder.loop_io().opens_on_loop,
                 opened_on_loop + u64::from(forced)
             );
-            assert!(
-                !is_inline_io_armed(kind, &target_path),
-                "entry did not consume the hold"
-            );
             store.close_managed_for_shutdown().await.unwrap();
         }
     });
@@ -1189,12 +1171,12 @@ fn physical_close_only_plant_leaves_passive_off_loop() {
 
     let runtime = Builder::new_current_thread().enable_all().build().unwrap();
     LocalSet::new().block_on(&runtime, async {
-        let recorder = storage_gate();
-        let _controller_loop = recorder.mark_controller_loop();
         let loop_thread = thread::current().id();
 
         for forced in [false, true] {
             let root = tempfile::tempdir().unwrap();
+            let recorder = crate::storage_gate::Recorder::install(root.path());
+            let _controller_loop = recorder.mark_controller_loop();
             let opener = opener(&root);
             let installer = Rc::new(Installer::default());
             let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
@@ -1308,11 +1290,13 @@ fn a_refused_close_nobody_waits_for_stays_in_custody() {
 #[test]
 fn a_refused_close_delivered_to_a_dropped_flight_stays_in_custody() {
     on_both_runtimes(|| async {
-        #[cfg(feature = "test-support")]
-        let _loop = storage_gate().mark_controller_loop();
-        #[cfg(feature = "test-support")]
-        let before = loop_lifecycle(storage_gate().loop_io());
         let root = tempfile::tempdir().unwrap();
+        #[cfg(feature = "test-support")]
+        let recorder = crate::storage_gate::Recorder::install(root.path());
+        #[cfg(feature = "test-support")]
+        let _loop = recorder.mark_controller_loop();
+        #[cfg(feature = "test-support")]
+        let before = loop_lifecycle(recorder.loop_io());
         let opener = opener(&root);
         let installer = Rc::new(Installer::default());
         let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
@@ -1330,7 +1314,7 @@ fn a_refused_close_delivered_to_a_dropped_flight_stays_in_custody() {
         assert!(!opener.holds_failed_close(&key(CHAT)));
         drop(close);
         #[cfg(feature = "test-support")]
-        assert_eq!(loop_lifecycle(storage_gate().loop_io()), before);
+        assert_eq!(loop_lifecycle(recorder.loop_io()), before);
         assert!(opener.holds_failed_close(&key(CHAT)));
         #[cfg(target_os = "linux")]
         assert!(holds_files_open(root.path(), CHAT));
@@ -1344,7 +1328,7 @@ fn a_refused_close_delivered_to_a_dropped_flight_stays_in_custody() {
         assert_eq!(connection.key, key(CHAT));
         assert_eq!(connection.handle, RetainedHandle::LeftOpen);
         #[cfg(feature = "test-support")]
-        assert_eq!(loop_lifecycle(storage_gate().loop_io()), before);
+        assert_eq!(loop_lifecycle(recorder.loop_io()), before);
     });
 }
 

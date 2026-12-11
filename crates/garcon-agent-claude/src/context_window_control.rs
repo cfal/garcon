@@ -4,7 +4,7 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::{Opaque, as_number};
 use serde_json::{Map, Value, json};
 
-pub async fn update_claude_context_window<Fut: Future<Output = ExecutorResult<Opaque>>>(
+pub(crate) async fn update_claude_context_window<Fut: Future<Output = ExecutorResult<Opaque>>>(
     mut request: impl FnMut(Opaque) -> Fut,
     current_model: &str,
     model: &str,

@@ -68,6 +68,7 @@ use garcon_http::routes::{
 use garcon_http::ws::{
     BrowserSocketLimits, BrowserSocketOptions, BrowserSockets, CHAT_TOPIC, ExecutorSockets,
 };
+use garcon_ledger::store::TranscriptLedgerStoreOptions;
 use garcon_remote_client::remote_client::cli_dispatcher::ControllerCliDispatcher;
 use garcon_stores::auth::passwords::BunPasswords;
 use garcon_stores::auth::service::AuthService;
@@ -210,7 +211,6 @@ impl Controller {
             clock,
             logger,
             telegram_transport,
-            ledger_connection_cache_size,
             mut resources,
         } = options;
         if std::env::var_os("GARCON_AGENT_EXECUTOR_CONFIG").is_some_and(|value| !value.is_empty()) {
@@ -246,7 +246,6 @@ impl Controller {
                 logger: logger.clone(),
                 shutting_down: Rc::clone(&shutting_down),
                 telegram_transport,
-                ledger_connection_cache_size,
             },
             start_local,
             &mut startup.resources,
@@ -398,7 +397,6 @@ struct StartupCollaborators {
     logger: Rc<dyn Logger>,
     shutting_down: Rc<Cell<bool>>,
     telegram_transport: Option<crate::telegram::TelegramTransport>,
-    ledger_connection_cache_size: Option<usize>,
 }
 
 struct BoundController {
@@ -452,7 +450,6 @@ async fn bind_controller(
         logger,
         shutting_down,
         telegram_transport,
-        ledger_connection_cache_size,
     } = collaborators;
     let instance_id = uuid::Uuid::new_v4().to_string();
     let startup = StartupContext {
@@ -492,15 +489,8 @@ async fn bind_controller(
     let catalogs =
         open_catalogs(&startup, &mut resources.canvases, &mut resources.catalogs).await?;
     let local = start_local_executor(&startup, start_local, &mut resources.local_executor).await?;
-    #[cfg(not(test))]
     let prepared_tickets =
         garcon_stores::tickets::setup::prepare_tickets(lease.workspace_dir()).await;
-    #[cfg(test)]
-    let prepared_tickets = garcon_stores::tickets::setup::prepare_tickets_with_options(
-        lease.workspace_dir(),
-        std::mem::take(&mut resources.test.ticket_store),
-    )
-    .await;
     #[cfg(not(test))]
     let prepared_reviews = garcon_pull_request_reviews::setup_worker::prepare_reviews(
         lease.workspace_dir(),
@@ -531,7 +521,12 @@ async fn bind_controller(
             local,
             stores: &stores,
             catalogs: &catalogs,
-            ledger_connection_cache_size,
+            ledger_store: TranscriptLedgerStoreOptions {
+                activity_tracker: Some(startup.activities.clone()),
+                #[cfg(test)]
+                connection_cache_size: resources.test.ledger_connection_cache_size.take(),
+                ..Default::default()
+            },
         },
         ChatSlots {
             chats: &mut resources.chats,
@@ -720,7 +715,6 @@ mod tests {
             options.clock = clock;
         }
         options.telegram_transport = hooks.telegram_transport.take();
-        options.ledger_connection_cache_size = hooks.ledger_connection_cache_size.take();
         if let LocalExecutorStart::Managed(local) = &mut options.local {
             if let Some(timings) = hooks.local_timings.take() {
                 local.timings = timings;
@@ -1478,7 +1472,7 @@ mod tests {
                         head.push(socket.read_u8().await.unwrap());
                     }
                     assert!(head.starts_with(b"HTTP/1.1 101 "));
-                    controller.chats().settings.ensure_in_normal(CHAT).await.unwrap();
+                    controller.chats().settings.ensure_in_normal(&CHAT.parse().unwrap()).await.unwrap();
                     controller.chats().settings.toggle_pin(CHAT).await.unwrap();
                     let mut refreshes = Vec::new();
                     while refreshes.len() < 2 {

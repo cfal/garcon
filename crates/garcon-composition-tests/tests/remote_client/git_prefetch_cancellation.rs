@@ -1,11 +1,12 @@
 use crate::{remote_fault_test, support::remote_faults};
 
-use std::{cell::Cell, rc::Rc};
+use std::time::Duration;
 
 use futures::{
     poll,
     stream::{FuturesUnordered, StreamExt},
 };
+use garcon_base::panic_containment::test_fault::{self, Tally};
 use garcon_contract::{
     git::{
         GitReviewBodyPurpose, GitReviewDocumentFileBodiesResponse, GitReviewMode,
@@ -15,13 +16,9 @@ use garcon_contract::{
     git_execution::{ExecutionGitReviewDocumentFileBodiesOptions, GitReviewDocumentRef},
 };
 use garcon_js::optional_nullable::OptionalNullable;
-use garcon_runtime::git::review_document_service::testing::{PrefetchPhase, observe_prefetch};
+use garcon_runtime::fault_points::{PREFETCH_LOADING, PREFETCH_QUEUED, PREFETCH_SETTLED};
 use remote_faults::{cancelled, in_both_directions};
-use tokio::{
-    fs,
-    process::Command,
-    sync::{mpsc, oneshot},
-};
+use tokio::{fs, process::Command, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 async fn git(project: &str, args: &[&str]) {
@@ -41,6 +38,16 @@ async fn git(project: &str, args: &[&str]) {
         "git {args:?}: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+async fn reaches(points: &Tally, count: usize) {
+    timeout(Duration::from_secs(10), async {
+        while points.count() < count {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{} of {count} prefetch points reached", points.count()));
 }
 
 remote_fault_test! {
@@ -86,6 +93,7 @@ async fn cancelled_remote_prefetches_release_read_admission_while_the_first_load
         let GitWorkbenchSnapshotResponse::Ready(ready) = snapshot.result else {
             panic!("expected a live Git worktree");
         };
+        let document = ready.review_summary.document_id.clone();
         let request = ExecutionGitReviewDocumentFileBodiesOptions {
             project_path: fixture.project.clone(),
             files: vec!["example.txt".into()],
@@ -96,39 +104,21 @@ async fn cancelled_remote_prefetches_release_read_admission_while_the_first_load
                 document_id: ready.review_summary.document_id,
             },
         };
-        let (release, wait) = oneshot::channel();
-        let wait = Cell::new(Some(wait));
-        let loads = Rc::new(Cell::new(0usize));
-        let (reached, mut phases) = mpsc::unbounded_channel();
-        let _hook = observe_prefetch(Rc::new({
-            let loads = loads.clone();
-            move |phase| {
-                let loading = phase == PrefetchPhase::Loading;
-                if loading {
-                    loads.set(loads.get() + 1);
-                }
-                reached.send(phase).unwrap();
-                let wait = loading.then(|| wait.take()).flatten();
-                Box::pin(async move {
-                    if let Some(wait) = wait {
-                        wait.await.unwrap();
-                    }
-                })
-            }
-        }));
+        let queued = test_fault::count(PREFETCH_QUEUED, &document);
+        let settled = test_fault::count(PREFETCH_SETTLED, &document);
+        let mut loading = test_fault::hold(PREFETCH_LOADING, &document);
         let mut first = Box::pin(git.get_review_document_file_bodies(request.clone(), None));
         assert!(poll!(&mut first).is_pending());
-        assert_eq!(phases.recv().await.unwrap(), PrefetchPhase::Queued);
-        assert_eq!(phases.recv().await.unwrap(), PrefetchPhase::Loading);
+        timeout(Duration::from_secs(10), loading.entered()).await.unwrap();
+        assert_eq!(queued.count(), 1);
+        let later_loads = test_fault::count(PREFETCH_LOADING, &document);
         let signals: Vec<_> = (0..7).map(|_| CancellationToken::new()).collect();
         let mut pending: FuturesUnordered<_> = signals
             .iter()
             .map(|signal| git.get_review_document_file_bodies(request.clone(), cancelled(signal)))
             .collect();
         assert!(poll!(pending.next()).is_pending());
-        for _ in 0..7 {
-            assert_eq!(phases.recv().await.unwrap(), PrefetchPhase::Queued);
-        }
+        reaches(&queued, 8).await;
         let busy = git.get_status(target.clone(), None).await.unwrap_err();
         assert_eq!(
             busy.downcast_ref::<GitServiceError>().unwrap().code,
@@ -144,24 +134,22 @@ async fn cancelled_remote_prefetches_release_read_admission_while_the_first_load
                 GitServiceErrorCode::GIT_TIMEOUT
             );
         }
-        for _ in 0..7 {
-            assert_eq!(phases.recv().await.unwrap(), PrefetchPhase::Settled);
-        }
+        reaches(&settled, 7).await;
         assert_eq!(
             git.get_status(target, None).await.unwrap().result.branch,
             "main"
         );
-        assert_eq!(loads.get(), 1);
+        assert_eq!(later_loads.count(), 0);
         assert!(
             poll!(&mut first).is_pending(),
             "active prefetch released prematurely"
         );
-        release.send(()).unwrap();
+        loading.release();
         assert!(matches!(
             first.await.unwrap().result,
             GitReviewDocumentFileBodiesResponse::Ready { .. }
         ));
-        assert_eq!(phases.recv().await.unwrap(), PrefetchPhase::Settled);
+        reaches(&settled, 8).await;
     })
     .await;
 }

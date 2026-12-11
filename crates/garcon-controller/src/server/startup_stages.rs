@@ -112,7 +112,7 @@ pub(super) struct ChatStageInput<'a> {
     pub local: Option<LocalExecutor>,
     pub stores: &'a OpenedStores<'a>,
     pub catalogs: &'a OpenedCatalogs<'a>,
-    pub ledger_connection_cache_size: Option<usize>,
+    pub ledger_store: TranscriptLedgerStoreOptions,
 }
 
 pub(super) struct ChatSlots<'r> {
@@ -177,7 +177,7 @@ pub(super) async fn start_chats<'r>(
                     timer_resolution,
                 ));
             }),
-            ledger_connection_cache_size: input.ledger_connection_cache_size,
+            ledger_store: input.ledger_store,
             deletion_guard: input.deletion_guard,
             bind_browser: Box::new({
                 let instance_id = instance_id.to_owned();

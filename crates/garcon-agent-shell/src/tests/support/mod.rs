@@ -17,7 +17,7 @@ use garcon_interface::{
 use garcon_js::{SystemClock, json::Opaque};
 use indexmap::IndexMap;
 
-pub struct Host {
+pub(crate) struct Host {
     root: String,
     pub environment: RefCell<Option<String>>,
     pub storage_root: RefCell<Option<PathBuf>>,
@@ -88,7 +88,7 @@ impl AgentApiProviderReader for Host {
     }
 }
 
-pub fn host(root: &Path) -> (AgentHost, Rc<Host>) {
+pub(crate) fn host(root: &Path) -> (AgentHost, Rc<Host>) {
     let host = Rc::new(Host {
         root: root.to_str().unwrap().to_owned(),
         environment: RefCell::new(None),
@@ -112,7 +112,7 @@ pub fn host(root: &Path) -> (AgentHost, Rc<Host>) {
     )
 }
 
-pub fn store(host: &AgentHost) -> ShellNativeStore {
+pub(crate) fn store(host: &AgentHost) -> ShellNativeStore {
     ShellNativeStore::new(
         host.agent_id.clone(),
         host.storage.clone(),
@@ -120,7 +120,7 @@ pub fn store(host: &AgentHost) -> ShellNativeStore {
     )
 }
 
-pub fn entries(directory: impl AsRef<Path>) -> Vec<String> {
+pub(crate) fn entries(directory: impl AsRef<Path>) -> Vec<String> {
     let mut names = std::fs::read_dir(directory)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -129,7 +129,7 @@ pub fn entries(directory: impl AsRef<Path>) -> Vec<String> {
     names
 }
 
-pub fn integration_error<'a>(
+pub(crate) fn integration_error<'a>(
     error: &'a (dyn std::error::Error + 'static),
 ) -> &'a AgentIntegrationError {
     error

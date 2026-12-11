@@ -4,31 +4,31 @@ use garcon_agents_common::environment::read_environment::read_environment;
 use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
 
 #[derive(Clone)]
-pub struct ClaudeConfig {
+pub(crate) struct ClaudeConfig {
     environment: Rc<dyn AgentEnvironmentReader>,
 }
 
-pub fn create_claude_config(environment: Rc<dyn AgentEnvironmentReader>) -> ClaudeConfig {
+pub(crate) fn create_claude_config(environment: Rc<dyn AgentEnvironmentReader>) -> ClaudeConfig {
     ClaudeConfig { environment }
 }
 
 impl ClaudeConfig {
-    pub fn binary(&self) -> ExecutorResult<String> {
+    pub(crate) fn binary(&self) -> ExecutorResult<String> {
         Ok(
             read_environment(self.environment.as_ref(), "CLAUDE_BINARY")?
                 .unwrap_or_else(|| "claude".to_owned()),
         )
     }
 
-    pub fn anthropic_api_key(&self) -> ExecutorResult<Option<String>> {
+    pub(crate) fn anthropic_api_key(&self) -> ExecutorResult<Option<String>> {
         read_environment(self.environment.as_ref(), "ANTHROPIC_API_KEY")
     }
 
-    pub fn anthropic_base_url(&self) -> ExecutorResult<Option<String>> {
+    pub(crate) fn anthropic_base_url(&self) -> ExecutorResult<Option<String>> {
         read_environment(self.environment.as_ref(), "ANTHROPIC_BASE_URL")
     }
 
-    pub fn config_home_dir(&self) -> ExecutorResult<Option<String>> {
+    pub(crate) fn config_home_dir(&self) -> ExecutorResult<Option<String>> {
         read_environment(self.environment.as_ref(), "CLAUDE_CONFIG_DIR")
     }
 }

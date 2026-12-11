@@ -1,7 +1,7 @@
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{path::native, trim};
 
-pub fn get_factory_base_home(home_override: Option<&str>) -> ExecutorResult<String> {
+pub(crate) fn get_factory_base_home(home_override: Option<&str>) -> ExecutorResult<String> {
     if let Some(value) = home_override.map(trim).filter(|text| !text.is_empty()) {
         return Ok(value.to_owned());
     }

@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     cell::{Cell, RefCell},
     collections::HashSet,
     io,
@@ -13,7 +14,7 @@ use garcon_base::{
     persistence::Persistence,
     private_file,
     reference_retention::{ReferenceLease, RetainReferences},
-    stored_json::parse_stored_json,
+    stored_json::{MalformedStoredJsonError, parse_stored_json},
 };
 use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::{
@@ -203,7 +204,7 @@ fn normalize_legacy_scheduled_prompt(value: &Value, version: u64) -> Option<Sche
 
 fn normalize_file(
     value: &Value,
-    lone_surrogate_probe: Option<&Value>,
+    unicode_probe: Option<&Value>,
 ) -> Result<NormalizedScheduledPromptsFile> {
     let Some(raw) = value.as_object() else {
         return Ok(NormalizedScheduledPromptsFile {
@@ -226,7 +227,7 @@ fn normalize_file(
     let mut prompts = Vec::new();
     let mut ignored_prompt_count = 0;
     let mut disabled_prompt_ids = Vec::new();
-    let probed_entries = lone_surrogate_probe
+    let probed_entries = unicode_probe
         .and_then(|probe| probe.get("prompts"))
         .and_then(Value::as_array);
     for (index, entry) in entries.into_iter().flatten().enumerate() {
@@ -273,9 +274,26 @@ async fn read_file(file_path: &str) -> Result<(NormalizedScheduledPromptsFile, O
         Err(error) => return Err(error.into()),
     };
     let text = String::from_utf8_lossy(&source);
-    let value = parse_stored_json(&text, &native::basename(file_path))?;
+    let subject = native::basename(file_path);
+    let value = parse_stored_json(&text, &subject)?;
     let probe = if any_prompt_holds_a_replacement_character(&value) {
-        parse_replacing_lone_surrogates_with(&text, LONE_SURROGATE_PROBE).ok()
+        let probe_text = match text {
+            Cow::Borrowed(text) => Cow::Borrowed(text),
+            Cow::Owned(_) => {
+                let mut text = String::with_capacity(source.len());
+                for chunk in source.utf8_chunks() {
+                    text.push_str(chunk.valid());
+                    if !chunk.invalid().is_empty() {
+                        text.push('\u{ffff}');
+                    }
+                }
+                Cow::Owned(text)
+            }
+        };
+        Some(
+            parse_replacing_lone_surrogates_with(&probe_text, LONE_SURROGATE_PROBE)
+                .map_err(|_| MalformedStoredJsonError { subject })?,
+        )
     } else {
         None
     };
@@ -498,7 +516,7 @@ impl ScheduledPromptStore {
             logger.warn(&format!("Ignored {count} invalid or duplicate scheduled prompt record{plural} while loading scheduled-prompts.json.{backup}"));
         }
         for id in &loaded.disabled_prompt_ids {
-            logger.warn(&format!("Disabled scheduled prompt {id}: its stored prompt holds an unpaired UTF-16 surrogate that would run as U+FFFD. Edit the prompt and enable it again."));
+            logger.warn(&format!("Disabled scheduled prompt {id}: malformed Unicode in its stored prompt would be replaced with U+FFFD. Edit the prompt and enable it again."));
         }
         if migrated {
             self.write(&loaded.file).await?;

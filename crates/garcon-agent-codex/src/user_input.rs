@@ -14,7 +14,7 @@ use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-pub const CODEX_USER_INPUT_METHOD: &str = "item/tool/requestUserInput";
+pub(crate) const CODEX_USER_INPUT_METHOD: &str = "item/tool/requestUserInput";
 const USER_NOTE_PREFIX: &str = "user_note: ";
 const OTHER_OPTION_LABEL: &str = "None of the above";
 

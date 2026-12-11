@@ -3,12 +3,12 @@ use garcon_js::{Number, json::as_number, trim};
 use serde::Serialize;
 use serde_json::Value;
 
-pub const COMPACT_SUMMARY_PREAMBLE: &str =
+pub(crate) const COMPACT_SUMMARY_PREAMBLE: &str =
     "This session is being continued from a previous conversation";
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CompactionInfo {
+pub(crate) struct CompactionInfo {
     pub trigger: CompactionTrigger,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pre_tokens: Option<Number>,
@@ -16,7 +16,7 @@ pub struct CompactionInfo {
     pub post_tokens: Option<Number>,
 }
 
-pub fn parse_compact_metadata(metadata: &Value) -> CompactionInfo {
+pub(crate) fn parse_compact_metadata(metadata: &Value) -> CompactionInfo {
     let number = |snake, camel| {
         as_number(&metadata[snake])
             .or_else(|| as_number(&metadata[camel]))
@@ -33,11 +33,11 @@ pub fn parse_compact_metadata(metadata: &Value) -> CompactionInfo {
     }
 }
 
-pub fn extract_compaction_summary(text: &str) -> &str {
+pub(crate) fn extract_compaction_summary(text: &str) -> &str {
     trim(text.split_once("Summary:").map_or(text, |(_, body)| body))
 }
 
-pub fn is_compaction_summary_text(text: &str) -> bool {
+pub(crate) fn is_compaction_summary_text(text: &str) -> bool {
     text.starts_with(COMPACT_SUMMARY_PREAMBLE)
 }
 

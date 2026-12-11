@@ -5,14 +5,14 @@ use serde_json::{Value, json};
 
 use crate::active_turn::ClaudeActiveTurn;
 
-pub struct ClaudeInterruptSession<'a> {
+pub(crate) struct ClaudeInterruptSession<'a> {
     pub id: &'a str,
     pub chat_id: &'a str,
     pub process_id: Option<u32>,
     pub is_current: &'a dyn Fn(&ClaudeActiveTurn) -> bool,
 }
 
-pub struct ClaudeInterruptReceiptHandlers<'a> {
+pub(crate) struct ClaudeInterruptReceiptHandlers<'a> {
     pub logger: &'a dyn AgentLogger,
     pub finish: &'a dyn Fn(),
     pub clear_abort_timer: &'a dyn Fn(),
@@ -33,7 +33,7 @@ fn prefix(value: &str) -> String {
     String::from_utf16_lossy(&value.encode_utf16().take(8).collect::<Vec<_>>())
 }
 
-pub fn handle_claude_interrupt_receipt(
+pub(crate) fn handle_claude_interrupt_receipt(
     session: ClaudeInterruptSession<'_>,
     active_turn: &ClaudeActiveTurn,
     value: &Value,

@@ -78,8 +78,9 @@ to maintain a second implementation or to keep unobservable JS quirks.
   histories, executor link frames, WebSocket client messages, other
   files) is read with `from_str` and `from_slice`, which replace a lone
   surrogate escape with U+FFFD; nothing downstream learns that a
-  replacement happened, except that a stored scheduled prompt whose prompt
-  text held one loads disabled, so a stored command never runs altered.
+  replacement happened, except that a stored scheduled prompt whose text
+  held a lone surrogate escape or invalid UTF-8 loads disabled, so a stored
+  command never runs altered.
   Never carry the original token past the boundary, never make a validator
   reject a genuine U+FFFD, and never add a lossless string type to carry
   surrogates. Functions that work on UTF-16 code units are tested on those
@@ -381,8 +382,11 @@ to maintain a second implementation or to keep unobservable JS quirks.
   on any test-named file that no lane discovers, and it is part of the gate.
 
 - Layout of new tests: unit tests that reach private items live in `src/`
-  (an inline `tests` module or `src/<module>/tests.rs`), never reached through
-  a `#[path]` into `tests/`. Integration tests go into at most two binaries per
+  (an inline `tests` module of at most 400 lines, otherwise
+  `src/<module>/tests.rs` with its submodules in `src/<module>/tests/`), never
+  reached through a `#[path]` into `tests/`. The one exception is a crate's
+  property-test module, which stays a crate-level module named by subject (see
+  the next item). Integration tests go into at most two binaries per
   crate, `tests/<suite>/main.rs` with one module per subject, because each
   `tests/*.rs` file links the whole crate graph again. Assets that are not
   Rust live under `tests/cases`, `tests/inputs`, `tests/oracles` or

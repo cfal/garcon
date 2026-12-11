@@ -32,8 +32,8 @@ use super::{
     AgentExecutionContextV5, AgentProducerNotificationEvent, publish,
 };
 use crate::{
-    attention_tracker::original_event_wiring::StartupAttentionProbe,
-    telegram::original_event_wiring::RecordingTelegram,
+    attention_tracker::startup_probe::StartupAttentionProbe,
+    telegram::recording_transport::RecordingTelegram,
 };
 use garcon_interface::producer::{
     AgentFinalResponse, AgentProducerControlEvent, AgentRunFailureDetail, AgentRunOutcome,

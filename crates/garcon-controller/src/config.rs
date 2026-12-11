@@ -11,17 +11,128 @@ use garcon_js::path::native;
 use garcon_js::{is_integer, parse_int, trim};
 use garcon_stores::executors::public_url::parse_public_url;
 
-pub const HELP_OPTIONS: &str = include_str!("help.txt");
+const HELP_ENVIRONMENT: &str = include_str!("help.txt");
+const DESCRIPTION_COLUMN: usize = 33;
+const HELP: &str = "--help";
+const HELP_SHORT: &str = "-h";
+const TRUST_PROXY: &str = "--trust-proxy";
+const DISABLE_AUTH: &str = "--disable-auth";
+const WITH_LOCAL_EXECUTOR: &str = "--with-local-executor";
+const WITHOUT_LOCAL_EXECUTOR: &str = "--without-local-executor";
+
+enum HelpFlag {
+    Value(CliValueFlag),
+    Boolean(&'static str, Option<&'static str>),
+}
+
+struct OptionHelp {
+    flag: HelpFlag,
+    description: &'static str,
+}
+
+const OPTIONS: [OptionHelp; 14] = [
+    OptionHelp {
+        flag: HelpFlag::Boolean(HELP, Some(HELP_SHORT)),
+        description: "Show this help screen and exit.",
+    },
+    OptionHelp {
+        flag: HelpFlag::Value(CliValueFlag::Port),
+        description: "Listen port (0..65535). Use 0 for a random port.",
+    },
+    OptionHelp {
+        flag: HelpFlag::Value(CliValueFlag::BindAddress),
+        description: "Bind hostname/address.",
+    },
+    OptionHelp {
+        flag: HelpFlag::Value(CliValueFlag::PublicUrl),
+        description: "Public HTTP(S) base URL for executor onboarding.",
+    },
+    OptionHelp {
+        flag: HelpFlag::Value(CliValueFlag::BasePath),
+        description: "Mount the webapp and API beneath this path (default: /).",
+    },
+    OptionHelp {
+        flag: HelpFlag::Boolean(TRUST_PROXY, None),
+        description: "Trust X-Forwarded-For and X-Real-IP for client addresses.",
+    },
+    OptionHelp {
+        flag: HelpFlag::Boolean(DISABLE_AUTH, None),
+        description: "Disable all HTTP/WebSocket authentication checks.",
+    },
+    OptionHelp {
+        flag: HelpFlag::Value(CliValueFlag::ConfigDir),
+        description: "Override Garcon config directory.",
+    },
+    OptionHelp {
+        flag: HelpFlag::Value(CliValueFlag::WorkspaceDir),
+        description: "Use an explicit workspace directory path.",
+    },
+    OptionHelp {
+        flag: HelpFlag::Value(CliValueFlag::Workspace),
+        description: "Use workspace name under config dir (workspace-<name>).",
+    },
+    OptionHelp {
+        flag: HelpFlag::Value(CliValueFlag::ProjectBaseDir),
+        description: "Restrict file access to a project root directory.",
+    },
+    OptionHelp {
+        flag: HelpFlag::Boolean(WITH_LOCAL_EXECUTOR, None),
+        description: "Start the managed Local executor (default).",
+    },
+    OptionHelp {
+        flag: HelpFlag::Boolean(WITHOUT_LOCAL_EXECUTOR, None),
+        description: "Start without a Local executor; only remote executors run chats.",
+    },
+    OptionHelp {
+        flag: HelpFlag::Value(CliValueFlag::ExecutorBinary),
+        description: "Local executor binary. Default: garcon-executor beside this binary.",
+    },
+];
+
+impl OptionHelp {
+    fn name(&self) -> &'static str {
+        match self.flag {
+            HelpFlag::Value(flag) => flag.usage().0,
+            HelpFlag::Boolean(name, _) => name,
+        }
+    }
+
+    fn usage(&self) -> String {
+        match self.flag {
+            HelpFlag::Value(flag) => {
+                let (name, placeholder) = flag.usage();
+                let placeholder = match flag {
+                    CliValueFlag::BindAddress => "<host-or-ip>",
+                    _ => placeholder,
+                };
+                format!("{name} {placeholder}")
+            }
+            HelpFlag::Boolean(name, Some(alias)) => format!("{name}, {alias}"),
+            HelpFlag::Boolean(name, None) => name.to_owned(),
+        }
+    }
+}
 
 pub fn help_text() -> String {
-    format!("Garcon Server\n\nUsage:\n  garcon-controller [options]\n\n{HELP_OPTIONS}")
+    let mut help =
+        String::from("Garcon Server\n\nUsage:\n  garcon-controller [options]\n\nOptions:\n");
+    for option in &OPTIONS {
+        let usage = format!("  {}", option.usage());
+        help.push_str(&format!(
+            "{usage:<DESCRIPTION_COLUMN$}{}\n",
+            option.description
+        ));
+    }
+    help.push('\n');
+    help.push_str(HELP_ENVIRONMENT);
+    help
 }
 
 pub fn is_help_requested(args: &[String]) -> bool {
     args.first().is_none_or(|arg| arg != "executor")
         && args
             .iter()
-            .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
+            .any(|arg| matches!(arg.as_str(), HELP | HELP_SHORT))
 }
 
 #[derive(Debug, PartialEq)]
@@ -192,7 +303,7 @@ pub fn parse_server_config(
         http_idle_timeout: environment.seconds("GARCON_HTTP_IDLE_TIMEOUT_SECONDS", 2 * 60)?,
         max_sessions: environment.size("GARCON_MAX_SESSIONS", 50)?,
         auth_disabled: parse_auth_disabled(args, environment)?,
-        trust_proxy_enabled: has_flag(args, "--trust-proxy")
+        trust_proxy_enabled: has_flag(args, TRUST_PROXY)
             || environment.boolean("GARCON_TRUST_PROXY", false)?,
         http_compression_enabled: environment.boolean("GARCON_HTTP_COMPRESSION", true)?,
         web_build_dir: environment
@@ -225,22 +336,12 @@ enum CliValueFlag {
     ExecutorBinary,
 }
 
-const BOOLEAN_FLAGS: [&str; 5] = [
-    "--help",
-    "--trust-proxy",
-    "--disable-auth",
-    "--with-local-executor",
-    "--without-local-executor",
-];
-
 fn reject_unknown_options(args: &[String]) -> Result<(), ConfigError> {
     for argument in args.iter().filter(|argument| argument.starts_with("--")) {
         let name = argument
             .split_once('=')
             .map_or(argument.as_str(), |(name, _)| name);
-        let known = BOOLEAN_FLAGS.contains(&name)
-            || CliValueFlag::ALL.iter().any(|flag| flag.usage().0 == name);
-        if !known {
+        if !OPTIONS.iter().any(|option| option.name() == name) {
             return Err(ConfigError::Invalid(format!(
                 "Unknown option: {name}. Use --help for usage."
             )));
@@ -250,18 +351,6 @@ fn reject_unknown_options(args: &[String]) -> Result<(), ConfigError> {
 }
 
 impl CliValueFlag {
-    const ALL: [Self; 9] = [
-        Self::ConfigDir,
-        Self::WorkspaceDir,
-        Self::Workspace,
-        Self::Port,
-        Self::BindAddress,
-        Self::ProjectBaseDir,
-        Self::PublicUrl,
-        Self::BasePath,
-        Self::ExecutorBinary,
-    ];
-
     fn usage(self) -> (&'static str, &'static str) {
         match self {
             Self::ConfigDir => ("--config-dir", "<directory>"),
@@ -443,8 +532,8 @@ fn parse_local_executor_enabled(
     environment: &ConfigEnvironment<'_>,
 ) -> Result<bool, ConfigError> {
     match (
-        has_flag(args, "--with-local-executor"),
-        has_flag(args, "--without-local-executor"),
+        has_flag(args, WITH_LOCAL_EXECUTOR),
+        has_flag(args, WITHOUT_LOCAL_EXECUTOR),
     ) {
         (true, true) => Err(ConfigError::Invalid(
             "Choose only one of --with-local-executor or --without-local-executor.".into(),
@@ -459,7 +548,7 @@ fn parse_auth_disabled(
     args: &[String],
     environment: &ConfigEnvironment<'_>,
 ) -> Result<bool, ConfigError> {
-    if has_flag(args, "--disable-auth") {
+    if has_flag(args, DISABLE_AUTH) {
         return Ok(true);
     }
     if environment
@@ -538,46 +627,6 @@ impl ConfigEnvironment<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn declares(help: &str, option: &str) -> bool {
-        help.lines()
-            .skip_while(|line| *line != "Options:")
-            .skip(1)
-            .take_while(|line| !line.is_empty())
-            .any(|line| {
-                line.strip_prefix("  ")
-                    .and_then(|row| row.strip_prefix(option))
-                    .is_some_and(|rest| rest.starts_with([' ', ',']))
-            })
-    }
-
-    #[test]
-    fn every_option_appears_in_the_help() {
-        let missing = BOOLEAN_FLAGS
-            .into_iter()
-            .chain(CliValueFlag::ALL.map(|flag| flag.usage().0))
-            .filter(|option| !declares(HELP_OPTIONS, option))
-            .collect::<Vec<_>>();
-        assert!(missing.is_empty(), "help.txt does not declare {missing:?}");
-    }
-
-    #[test]
-    fn only_options_rows_declare_an_option() {
-        let help = "\
-Options:
-  --port <number>                Listen port.
-  --help, -h                     Show this help.
-                                 --wrapped continues a description.
-
-Notes:
-  --noted is mentioned in a note.
-";
-        assert!(declares(help, "--port"));
-        assert!(declares(help, "--help"));
-        assert!(!declares(help, "--wrapped"));
-        assert!(!declares(help, "--noted"));
-        assert!(!declares(help, "--por"));
-    }
 
     #[test]
     fn windows_environment_keys_are_ascii_case_insensitive() {

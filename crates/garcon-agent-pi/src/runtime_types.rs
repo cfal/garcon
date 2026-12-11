@@ -43,14 +43,14 @@ pub struct PiStartedSession {
     pub native_path: Option<String>,
 }
 
-pub fn assert_pi_execution_open(request: &PiExecutionRequest) -> ExecutorResult<()> {
+pub(crate) fn assert_pi_execution_open(request: &PiExecutionRequest) -> ExecutorResult<()> {
     if let Some(admission) = &request.execution_admission {
         assert_execution_open(admission.as_ref())?;
     }
     Ok(())
 }
 
-pub async fn mark_pi_execution_started(request: &PiExecutionRequest) -> ExecutorResult<()> {
+pub(crate) async fn mark_pi_execution_started(request: &PiExecutionRequest) -> ExecutorResult<()> {
     if let Some(admission) = &request.execution_admission {
         mark_execution_started(admission.as_ref()).await?;
     }

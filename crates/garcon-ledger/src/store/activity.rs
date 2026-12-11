@@ -231,10 +231,8 @@ impl TranscriptLedgerStore {
                     &token,
                     #[cfg(feature = "test-support")]
                     |db| {
-                        use crate::storage_gate::{IoKind, enter_io};
-                        if let Some(operation) = enter_io(IoKind::ActivityBetweenPages, db) {
-                            let _ = send_io.send(operation);
-                        }
+                        use crate::storage_gate::{IoKind, enter_db_io};
+                        let _ = send_io.send(enter_db_io(IoKind::ActivityBetweenPages, db));
                     },
                 )
             };

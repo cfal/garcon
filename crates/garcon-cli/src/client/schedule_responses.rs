@@ -20,7 +20,7 @@ fn has_explicit_enablement(value: &Value) -> bool {
     value.get("enabled").is_some_and(Value::is_boolean)
 }
 
-pub fn schedule_snapshot(value: &Value) -> Result<ScheduledPromptsSnapshot, CliError> {
+pub(crate) fn schedule_snapshot(value: &Value) -> Result<ScheduledPromptsSnapshot, CliError> {
     let snapshot =
         normalize_scheduled_prompts_snapshot(value).ok_or_else(invalid_schedule_response)?;
     if !value
@@ -45,7 +45,9 @@ pub fn schedule_snapshot(value: &Value) -> Result<ScheduledPromptsSnapshot, CliE
     Ok(snapshot)
 }
 
-pub fn schedule_mutation(value: &Value) -> Result<ScheduledPromptsMutationResponse, CliError> {
+pub(crate) fn schedule_mutation(
+    value: &Value,
+) -> Result<ScheduledPromptsMutationResponse, CliError> {
     if value.get("success").and_then(Value::as_bool) != Some(true) {
         return Err(invalid_schedule_response());
     }
@@ -55,7 +57,7 @@ pub fn schedule_mutation(value: &Value) -> Result<ScheduledPromptsMutationRespon
     })
 }
 
-pub fn schedule_creation(value: &Value) -> Result<CreateScheduledPromptResponse, CliError> {
+pub(crate) fn schedule_creation(value: &Value) -> Result<CreateScheduledPromptResponse, CliError> {
     if !value
         .get("scheduledPrompt")
         .is_some_and(has_explicit_enablement)

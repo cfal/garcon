@@ -10,7 +10,7 @@ use std::{
     sync::Arc,
 };
 
-use garcon_base::panic_containment::test_fault;
+use garcon_base::panic_containment::test_fault::{self, Reached};
 use tokio::sync::{Notify, Semaphore, oneshot};
 use tokio_util::task::TaskTracker;
 
@@ -356,28 +356,17 @@ impl LedgerOpener {
         let wanted =
             permit.is_some() && !self.sealed.get() && installer.wants(flight.ticket, &flight.key);
         let outcome = if wanted {
-            #[cfg(test)]
-            self.probes.submitted();
-            #[cfg(feature = "test-support")]
+            test_fault::reach_blocking(fault_points::OPEN_SUBMITTED, &request.root_directory);
+            let database = garcon_js::path::native::join(&[
+                &request.root_directory,
+                &request.chat_id,
+                "ledger.sqlite",
+            ]);
+            if test_fault::reach_blocking(fault_points::COLD_OPEN_INLINE, &database)
+                == Reached::Fail
             {
-                use crate::storage_gate::{InlineIoKind, is_inline_io_armed};
-                use std::path::Path;
-
-                let path = garcon_js::path::native::join(&[
-                    &request.root_directory,
-                    &request.chat_id,
-                    "ledger.sqlite",
-                ]);
-                if is_inline_io_armed(InlineIoKind::ColdOpen, Path::new(&path)) {
-                    request.run()
-                } else {
-                    tokio::task::spawn_blocking(move || request.run())
-                        .await
-                        .unwrap_or_else(OpenOutcome::lost)
-                }
-            }
-            #[cfg(not(feature = "test-support"))]
-            {
+                request.run()
+            } else {
                 tokio::task::spawn_blocking(move || request.run())
                     .await
                     .unwrap_or_else(OpenOutcome::lost)

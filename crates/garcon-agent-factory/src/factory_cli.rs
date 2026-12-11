@@ -80,7 +80,7 @@ const FACTORY_PLAN_PREFIX: &str = concat!(
 );
 const FACTORY_EFFORT_LADDER: &[&str] = &["max", "xhigh", "high", "medium", "low", "minimal"];
 
-pub fn map_factory_reasoning_effort(
+pub(crate) fn map_factory_reasoning_effort(
     mode: ThinkingMode,
     supported: &[String],
 ) -> Option<&'static str> {
@@ -104,7 +104,7 @@ pub fn map_factory_reasoning_effort(
         .or_else(|| ["off", "none"].into_iter().find(|level| supports(level)))
 }
 
-pub fn build_factory_args(
+pub(crate) fn build_factory_args(
     model: &str,
     session_id: Option<&str>,
     permission: PermissionMode,

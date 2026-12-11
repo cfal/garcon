@@ -64,7 +64,7 @@ use crate::{
     run_single_query::AntigravitySingleQuery,
 };
 
-pub fn antigravity_descriptor() -> AgentDescriptor {
+pub(crate) fn antigravity_descriptor() -> AgentDescriptor {
     AgentDescriptor {
         id: ANTIGRAVITY_AGENT_ID.into(), label: "Antigravity".into(), icon: None,
         supported_permission_modes: PERMISSION_MODE_VALUES.to_vec(), supported_thinking_modes: ANTIGRAVITY_THINKING_MODES.to_vec(),

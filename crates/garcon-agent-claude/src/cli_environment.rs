@@ -5,7 +5,7 @@ use indexmap::IndexMap;
 
 use crate::model_context::resolve_claude_model;
 
-pub fn build_claude_cli_environment(
+pub(crate) fn build_claude_cli_environment(
     model: &str,
     inherited: impl IntoIterator<Item = (OsString, OsString)>,
     overrides: impl IntoIterator<Item = (OsString, OsString)>,

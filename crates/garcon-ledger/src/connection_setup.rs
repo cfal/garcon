@@ -79,7 +79,7 @@ pub fn open_connection(
         chat_id,
         synchronous,
         retained_staging_views,
-        &mut ShippingObserver,
+        &mut ShippingObserver::default(),
         false,
     )
 }
@@ -93,7 +93,11 @@ pub(crate) trait OpenObserver {
     fn slow_open(&mut self, line: &str);
 }
 
-pub(crate) struct ShippingObserver;
+#[derive(Default)]
+pub(crate) struct ShippingObserver {
+    #[cfg(feature = "test-support")]
+    database: Option<std::path::PathBuf>,
+}
 
 impl OpenObserver for ShippingObserver {
     fn around_journal_mode(
@@ -102,20 +106,23 @@ impl OpenObserver for ShippingObserver {
         run: impl FnOnce() -> rusqlite::Result<()>,
     ) -> rusqlite::Result<()> {
         #[cfg(feature = "test-support")]
-        let timing = crate::storage_gate::enter_io(crate::storage_gate::IoKind::ColdOpen, db);
+        let operation = {
+            self.database = db.path().map(std::path::PathBuf::from);
+            crate::storage_gate::enter_db_io(crate::storage_gate::IoKind::ColdOpen, db)
+        };
         #[cfg(not(feature = "test-support"))]
         let _ = db;
         let result = run();
         #[cfg(feature = "test-support")]
-        if let Some(timing) = timing {
-            timing.finish(result.is_ok());
-        }
+        operation.finish(result.is_ok());
         result
     }
 
     fn slow_open(&mut self, line: &str) {
         #[cfg(feature = "test-support")]
-        crate::storage_gate::slow_open(line);
+        if let Some(database) = &self.database {
+            crate::storage_gate::slow_open(line, database);
+        }
         LOGGER.warn(line);
     }
 }
@@ -193,7 +200,7 @@ fn open_connection_timed(
             #[cfg(feature = "test-support")]
             {
                 crate::storage_gate::sqlite_open_started();
-                crate::storage_gate::sqlite_entry("open");
+                crate::storage_gate::sqlite_entry("open", std::path::Path::new(&database_path));
             }
             Connection::open(&database_path)
         })
@@ -251,7 +258,7 @@ pub(crate) fn restore_checked_out_writer(
 ) -> Result<(), crate::blocking_store::OpenFailure> {
     use crate::blocking_store::OpenFailure;
     match garcon_base::panic_containment::contain_sync("ledger.restore_warm_writer", || {
-        run_query(|| configure_warm_writer(db)).map_err(OpenFailure::capture)
+        run_query(db, configure_warm_writer).map_err(OpenFailure::capture)
     }) {
         Ok(result) => result,
         Err(report) => {
@@ -418,7 +425,7 @@ fn measure_open<T, O: OpenObserver>(
 mod tests;
 
 pub fn load_views(db: &Connection) -> LedgerResult<Vec<ViewRecord>> {
-    run_query(|| {
+    run_query(db, |db| {
         let mut statement = db.prepare_cached(
             "
       SELECT view_id, status, created_at, content_start_ordinal
@@ -480,7 +487,7 @@ pub fn view_record(
     view_id: &TranscriptViewId,
     status: &str,
 ) -> LedgerResult<Option<ViewRecord>> {
-    run_query(|| {
+    run_query(db, |db| {
         db.prepare_cached(
             "
       SELECT view_id, status, created_at, content_start_ordinal
@@ -555,26 +562,14 @@ pub(crate) fn close_connection_with_staging(
         ));
     }
     #[cfg(feature = "test-support")]
-    crate::storage_gate::sqlite_entry("passiveCheckpoint");
+    crate::storage_gate::sqlite_db_entry("passiveCheckpoint", &entry.db);
     let checkpoint_failure = entry
         .db
         .execute_batch("PRAGMA wal_checkpoint(PASSIVE)")
         .err()
         .map(as_error);
     #[cfg(feature = "test-support")]
-    let closed = (if crate::storage_gate::force_physical_close_inline(&entry.db) {
-        let (send, receive) = std::sync::mpsc::sync_channel(1);
-        let db = entry.db;
-        tokio::spawn(async move {
-            let _ = send.send(close_sqlite_handle(db));
-        });
-        receive
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .expect("physical close plant did not settle")
-    } else {
-        close_sqlite_handle(entry.db)
-    })
-    .map_err(|failure| *failure);
+    let closed = crate::storage_gate::close_handle(entry.db).map_err(|failure| *failure);
     #[cfg(not(feature = "test-support"))]
     let closed = entry.db.close();
     match closed {
@@ -584,15 +579,4 @@ pub(crate) fn close_connection_with_staging(
             failure: SqliteError::new(failure),
         },
     }
-}
-
-#[cfg(feature = "test-support")]
-fn close_sqlite_handle(db: Connection) -> Result<(), Box<(Connection, rusqlite::Error)>> {
-    let receipt = crate::storage_gate::enter_io(crate::storage_gate::IoKind::PhysicalClose, &db);
-    crate::storage_gate::sqlite_entry("closeHandle");
-    let result = db.close();
-    if let Some(receipt) = receipt {
-        receipt.finish(result.is_ok());
-    }
-    result.map_err(Box::new)
 }

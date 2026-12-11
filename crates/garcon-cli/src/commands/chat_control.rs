@@ -24,19 +24,19 @@ use crate::{
     output::AsyncDelivery,
 };
 
-pub struct ResumeChatAsyncInput<'a> {
+pub(crate) struct ResumeChatAsyncInput<'a> {
     pub chat_id: &'a ChatId,
     pub content: &'a str,
     pub allow_steer: bool,
     pub user_message_presentation: Option<UserMessagePresentation>,
 }
 
-pub struct ResumeChatAsyncResult {
+pub(crate) struct ResumeChatAsyncResult {
     pub delivery: AsyncDelivery,
     pub response: AgentTurnCommandResponse,
 }
 
-pub async fn resume_chat_async(
+pub(crate) async fn resume_chat_async(
     input: ResumeChatAsyncInput<'_>,
     client: &GarconClient,
     signal: Option<&CancellationToken>,
@@ -145,7 +145,7 @@ pub async fn resume_chat_async(
     .into())
 }
 
-pub async fn stop_chat(
+pub(crate) async fn stop_chat(
     chat_id: &ChatId,
     client: &GarconClient,
     signal: Option<&CancellationToken>,

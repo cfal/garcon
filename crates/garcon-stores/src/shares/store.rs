@@ -18,7 +18,7 @@ use garcon_base::{
     stored_json::parse_stored_json,
     task_worker::TaskWorkerResult,
 };
-use garcon_contract::{error_codes::ErrorCode, share_types::SharedChatOrigin};
+use garcon_contract::{chat_id::ChatId, error_codes::ErrorCode, share_types::SharedChatOrigin};
 use garcon_js::{
     clock::{Clock, SystemClock},
     utf16,
@@ -317,11 +317,12 @@ impl ShareStore {
 
     pub async fn publish(
         &self,
-        chat_id: &str,
+        chat_id: &ChatId,
         publication: SharePublication,
         render: RenderShareRows,
         signal: Option<&CancellationToken>,
     ) -> TaskWorkerResult<ShareIndexEntry> {
+        let chat_id = chat_id.as_str();
         {
             let state = self.state.borrow();
             state.available()?;

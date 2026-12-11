@@ -8,7 +8,7 @@ use crate::{
     cli_protocol::ClaudeTurnState, compaction::CompactionInfo, steering::ClaudeTurnSteeringState,
 };
 
-pub struct ClaudeActiveTurn {
+pub(crate) struct ClaudeActiveTurn {
     pub protocol: RefCell<ClaudeTurnState>,
     pub steering: ClaudeTurnSteeringState,
     pub started_at: Instant,
@@ -22,7 +22,7 @@ pub struct ClaudeActiveTurn {
 }
 
 impl ClaudeActiveTurn {
-    pub fn new(background_task_count: usize, operation: AgentRuntimeOperation) -> Self {
+    pub(crate) fn new(background_task_count: usize, operation: AgentRuntimeOperation) -> Self {
         Self {
             protocol: RefCell::new(ClaudeTurnState::new(
                 uuid::Uuid::new_v4().to_string(),
@@ -40,34 +40,34 @@ impl ClaudeActiveTurn {
         }
     }
 
-    pub async fn completion(&self) {
+    pub(crate) async fn completion(&self) {
         self.completion.cancelled().await;
     }
 
-    pub async fn pre_start_abort_confirmation(&self) {
+    pub(crate) async fn pre_start_abort_confirmation(&self) {
         self.pre_start_abort_confirmation.cancelled().await;
     }
 
-    pub fn finish(&self) {
+    pub(crate) fn finish(&self) {
         self.steering.clear();
         self.completion.cancel();
     }
 
-    pub fn confirm_pre_start_abort(&self) {
+    pub(crate) fn confirm_pre_start_abort(&self) {
         self.pre_start_abort_confirmation.cancel();
     }
 
-    pub fn mark_interrupt_request_failed(&self) {
+    pub(crate) fn mark_interrupt_request_failed(&self) {
         if self.protocol.borrow().abort_requested() {
             self.interrupt_request_failed.set(true);
         }
     }
 
-    pub fn interrupt_request_failed(&self) -> bool {
+    pub(crate) fn interrupt_request_failed(&self) -> bool {
         self.interrupt_request_failed.get()
     }
 
-    pub fn clear_abort_timer(&self) {
+    pub(crate) fn clear_abort_timer(&self) {
         if let Some(timer) = self.abort_timer.take() {
             timer.abort();
         }

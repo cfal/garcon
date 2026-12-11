@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::{cli_process, config::CursorConfig};
 
-pub fn parse_cursor_status(
+pub(crate) fn parse_cursor_status(
     stdout: &str,
     stderr: &str,
     exit_code: Option<i32>,

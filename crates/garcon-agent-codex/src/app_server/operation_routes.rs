@@ -91,7 +91,7 @@ pub fn publish_permission_requested(
     Ok(())
 }
 
-pub fn publish_permission_cancelled(
+pub(crate) fn publish_permission_cancelled(
     logger: &dyn AgentLogger,
     chat_id: &str,
     message: PermissionCancelledMessage,
@@ -112,7 +112,7 @@ pub fn publish_permission_cancelled(
     );
 }
 
-pub fn publish_permission_expired(
+pub(crate) fn publish_permission_expired(
     logger: &dyn AgentLogger,
     chat_id: &str,
     message: PermissionExpiredMessage,

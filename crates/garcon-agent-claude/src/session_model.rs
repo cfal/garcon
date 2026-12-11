@@ -16,7 +16,7 @@ use crate::{
     runtime_state::{ClaudeRunningSession, ClaudeSessionProcess},
 };
 
-pub struct ClaudeSessionModelOptions<'a> {
+pub(crate) struct ClaudeSessionModelOptions<'a> {
     pub execution_admission: Option<&'a dyn AgentExecutionAdmission>,
     pub control_broker: &'a ClaudeControlBroker,
     pub logger: &'a dyn AgentLogger,
@@ -25,7 +25,7 @@ pub struct ClaudeSessionModelOptions<'a> {
     pub resume_process: &'a dyn Fn() -> LocalBoxFuture<'a, ExecutorResult<()>>,
 }
 
-pub async fn configure_claude_session_model(
+pub(crate) async fn configure_claude_session_model(
     session: &ClaudeRunningSession,
     desired_model: &str,
     options: ClaudeSessionModelOptions<'_>,

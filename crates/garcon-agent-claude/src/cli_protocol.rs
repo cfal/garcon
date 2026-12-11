@@ -56,7 +56,7 @@ pub enum ClaudeTurnPhase {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ClaudeProviderSessionState {
+pub(crate) enum ClaudeProviderSessionState {
     #[default]
     Unknown,
     Running,

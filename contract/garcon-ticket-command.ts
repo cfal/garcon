@@ -3,6 +3,7 @@ import { TICKET_ACTIONS, parseMarkupTicketMutationPayload, type TicketAction,
 import { parseTicketHistoryQuery, parseTicketListQuery, parseTicketReadQuery } from './ticket-query.js';
 import { ticketId, ticketInteger, ticketRecord, ticketRef } from './ticket-validation.js';
 import { parseGarconCommandEnvelope } from './garcon-command-envelope.js';
+import { parseWellFormedJson } from './json.js';
 
 export interface GarconTicketMutationCommand {
   readonly type: 'ticket';
@@ -50,7 +51,7 @@ export function parseGarconTicketCommand(content: string): GarconTicketCommand |
     const { body, selfClosing } = envelope;
     const ref = envelope.attributes.ref === undefined ? undefined : ticketRef(envelope.attributes.ref);
     const target = action === 'create' || action === 'list' ? undefined : ticketId(envelope.attributes['ticket-id']);
-    const json = () => body ? JSON.parse(body) as unknown : {};
+    const json = () => body ? parseWellFormedJson(body) : {};
     if (isTicketReadAction(action)) {
       let payload: TicketReadPayload;
       if (action === 'list') payload = { action, query: parseTicketListQuery(json()) };

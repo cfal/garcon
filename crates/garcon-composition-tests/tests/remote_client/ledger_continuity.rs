@@ -68,9 +68,9 @@ async fn tlv5_remote_02_overflow_commits_one_gap_before_retained_rows_and_preser
         relay: WorkerFixtureRelayOptions { retained_bytes: Some(8192), ..Default::default() },
         ..Default::default()
     };
-    let recorder = Recorder::install();
-    let _controller_loop = recorder.mark_controller_loop();
     in_both_directions_with_limits(limits, NativeProvider::install, async |fixture, native| {
+        let recorder = Recorder::install(&fixture.project);
+        let _controller_loop = recorder.mark_controller_loop();
         let turns = Turns::new(fixture).await;
         turns.start(start_options()).await.unwrap();
         let run = turns.run_id();

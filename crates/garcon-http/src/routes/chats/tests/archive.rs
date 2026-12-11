@@ -30,7 +30,10 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let settings = seeded_settings(root.path()).await;
         for chat in [A, B, C] {
-            settings.ensure_in_normal(chat).await.unwrap();
+            settings
+                .ensure_in_normal(&chat.parse().unwrap())
+                .await
+                .unwrap();
         }
         let list = configure(root.path(), Rc::new(StoredSettings(settings.clone())), &[]).await;
         let metadata = MetadataIndex::open(

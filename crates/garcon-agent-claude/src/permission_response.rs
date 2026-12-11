@@ -21,7 +21,7 @@ use crate::{
     runtime_state::{ClaudeRunningSession, PendingPermission},
 };
 
-pub struct ClaudePermissionInput<'a> {
+pub(crate) struct ClaudePermissionInput<'a> {
     pub tool_name: Option<&'a str>,
     pub tool_input: Option<&'a Value>,
     pub tool_use_id: Option<&'a str>,
@@ -30,7 +30,7 @@ pub struct ClaudePermissionInput<'a> {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum AskUserQuestionAnswerError {
+pub(crate) enum AskUserQuestionAnswerError {
     #[error("Ask-user-question answers must be an array")]
     AnswersNotArray,
     #[error("Ask-user-question answer must not be null")]
@@ -39,13 +39,13 @@ pub enum AskUserQuestionAnswerError {
     SelectedOptionsNotArray,
 }
 
-pub struct ClaudePermissionDecision<'a> {
+pub(crate) struct ClaudePermissionDecision<'a> {
     pub allow: bool,
     pub always_allow: bool,
     pub response: Option<&'a Value>,
 }
 
-pub fn is_claude_ask_user_question_tool(tool: Option<&str>) -> bool {
+pub(crate) fn is_claude_ask_user_question_tool(tool: Option<&str>) -> bool {
     tool.unwrap_or_default()
         .to_lowercase()
         .chars()
@@ -53,7 +53,7 @@ pub fn is_claude_ask_user_question_tool(tool: Option<&str>) -> bool {
         .eq("askuserquestion".chars())
 }
 
-pub fn build_claude_permission_approval_response(
+pub(crate) fn build_claude_permission_approval_response(
     pending: ClaudePermissionInput<'_>,
     decision: ClaudePermissionDecision<'_>,
 ) -> Result<Opaque, AskUserQuestionAnswerError> {

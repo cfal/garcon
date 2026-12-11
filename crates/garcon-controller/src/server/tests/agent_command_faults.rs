@@ -232,13 +232,13 @@ impl Fixture {
             local = local.with_agent(target, id);
         }
         let local: Rc<dyn ExecutionRuntimeApi> = Rc::new(local);
-        let controller = Controller::start_with_resources(
+        let controller = Box::pin(Controller::start_with_resources(
             config,
             async move |_| Ok(Some(local)),
             resources,
             Rc::new(create_logger("server")),
             bind_listener,
-        )
+        ))
         .await
         .unwrap();
         if let Some(phases) = phases.as_deref_mut() {

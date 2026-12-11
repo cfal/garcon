@@ -16,7 +16,7 @@ use crate::tool_use_converter::{
 };
 
 #[derive(Debug, Clone)]
-pub struct TrackedCall {
+pub(crate) struct TrackedCall {
     pub call: AntigravityToolCall,
     pub raw_output: Option<Rc<Opaque>>,
     pub content: Option<Rc<Vec<Value>>>,
@@ -25,11 +25,11 @@ pub struct TrackedCall {
 }
 
 impl TrackedCall {
-    pub fn output(&self) -> Option<&Value> {
+    pub(crate) fn output(&self) -> Option<&Value> {
         self.raw_output.as_deref().map(Opaque::as_value)
     }
 
-    pub fn blocks(&self) -> &[Value] {
+    pub(crate) fn blocks(&self) -> &[Value] {
         self.content.as_deref().map_or(&[][..], Vec::as_slice)
     }
 }
@@ -194,7 +194,7 @@ fn agent_work_result(call: &TrackedCall, status: &str) -> Opaque {
     Value::Object(result).into()
 }
 
-pub fn tool_call_result(
+pub(crate) fn tool_call_result(
     timestamp: &str,
     call: &TrackedCall,
     terminal: &Map<String, Value>,
@@ -305,7 +305,7 @@ fn merge_arguments(
     (input.clone(), Some(Value::Object(input).into()))
 }
 
-pub fn merge_call(
+pub(crate) fn merge_call(
     previous: Option<&TrackedCall>,
     mut call: AntigravityToolCall,
     update: Option<&Map<String, Value>>,
@@ -373,7 +373,7 @@ pub fn merge_call(
     }
 }
 
-pub fn needs_more_evidence(call: &TrackedCall, row: &ToolUseChatMessage) -> bool {
+pub(crate) fn needs_more_evidence(call: &TrackedCall, row: &ToolUseChatMessage) -> bool {
     if call.input.is_empty() {
         return true;
     }

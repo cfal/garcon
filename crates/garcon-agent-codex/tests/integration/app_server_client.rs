@@ -1,15 +1,11 @@
 #![cfg(unix)]
 
-#[path = "app_server_client/containment.rs"]
 mod containment;
-#[path = "app_server_client/fork.rs"]
 mod fork;
 #[cfg(unix)]
 #[path = "pinned.rs"]
 mod pinned;
-#[path = "app_server_client/resume.rs"]
 mod resume;
-#[path = "app_server_client/transcript.rs"]
 mod transcript;
 
 use std::{
@@ -343,7 +339,8 @@ async fn native_turn_events_publish_rows_before_completion_and_keep_their_captur
                     admitted_tier: CodexServiceTier::Default,
                 },
             ));
-            registry.borrow_mut().activate(source.clone());
+            let retired = registry.borrow_mut().activate(source.clone());
+            assert!(retired.is_empty());
             source.adopt_turn("old-turn", old);
             let next = operation("next-run");
             drop(source.routes_mut(|routes| routes.reactivate(next)));

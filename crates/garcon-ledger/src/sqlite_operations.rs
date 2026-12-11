@@ -24,7 +24,7 @@ pub fn bind_ordinal(ordinal: u64) -> rusqlite::types::Value {
 }
 
 pub fn next_ordinal(db: &Connection, view_id: &str) -> LedgerResult<u64> {
-    run_query(|| {
+    run_query(db, |db| {
         db.prepare_cached(
             "
       SELECT max(ordinal) AS maximum FROM transcript_rows WHERE view_id = ?
@@ -83,12 +83,10 @@ pub(crate) fn with_warm_writer_io<T>(
     let _ = entry;
     #[cfg(feature = "test-support")]
     if entry.memory.checkpoint_key.is_some() {
-        let receipt =
-            crate::storage_gate::enter_io(crate::storage_gate::IoKind::WarmWriter, &entry.db);
+        let operation =
+            crate::storage_gate::enter_db_io(crate::storage_gate::IoKind::WarmWriter, &entry.db);
         let result = work();
-        if let Some(receipt) = receipt {
-            receipt.finish(result.is_ok());
-        }
+        operation.finish(result.is_ok());
         return result;
     }
     work()
@@ -107,7 +105,7 @@ fn run_transaction_with_timings<T>(
     let result: LedgerResult<T> = (|| {
         phase(WritePhase::Begin);
         #[cfg(feature = "test-support")]
-        crate::storage_gate::sqlite_entry("beginTransaction");
+        crate::storage_gate::sqlite_db_entry("beginTransaction", db);
         db.execute_batch("BEGIN IMMEDIATE").map_err(as_error)?;
         phase(WritePhase::Statements);
         let result = work().map_err(as_error)?;
@@ -117,8 +115,6 @@ fn run_transaction_with_timings<T>(
             garcon_base::process_test_gate::hold_at(path.as_ref(), "before-commit");
         }
         db.execute_batch("COMMIT").map_err(as_error)?;
-        #[cfg(feature = "test-support")]
-        crate::storage_gate::committed();
         #[cfg(all(unix, feature = "test-support"))]
         if let Some(path) = db.path() {
             garcon_base::process_test_gate::hold_at(path.as_ref(), "after-commit");
@@ -164,11 +160,12 @@ pub fn get_transaction_rollback_failure<'a>(
 pub struct QueryFailure(#[source] pub Box<dyn Error>);
 
 pub fn run_query<T, E: Into<Box<dyn Error>>>(
-    work: impl FnOnce() -> Result<T, E>,
+    db: &Connection,
+    work: impl FnOnce(&Connection) -> Result<T, E>,
 ) -> LedgerResult<T> {
     #[cfg(feature = "test-support")]
-    crate::storage_gate::sqlite_entry("query");
-    work().map_err(|error| Box::new(QueryFailure(as_error(error))) as Box<dyn Error>)
+    crate::storage_gate::sqlite_db_entry("query", db);
+    work(db).map_err(|error| Box::new(QueryFailure(as_error(error))) as Box<dyn Error>)
 }
 
 pub fn is_query_failure(error: &(dyn Error + 'static)) -> bool {

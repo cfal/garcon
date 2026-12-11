@@ -122,7 +122,7 @@ pub async fn build_codex_host_provider_config(
     }
 }
 
-pub fn build_codex_host_environment(
+pub(crate) fn build_codex_host_environment(
     config: &CodexConfig,
 ) -> ExecutorResult<IndexMap<String, String>> {
     Ok([

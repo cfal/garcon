@@ -12,11 +12,12 @@ use tokio_util::sync::CancellationToken;
 
 const DEFAULT_CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
 
-pub type ControlWriter = dyn Fn(String, String) -> LocalBoxFuture<'static, ExecutorResult<()>>;
-pub type CancellationError = dyn Fn() -> Box<dyn Error>;
+pub(crate) type ControlWriter =
+    dyn Fn(String, String) -> LocalBoxFuture<'static, ExecutorResult<()>>;
+pub(crate) type CancellationError = dyn Fn() -> Box<dyn Error>;
 
 #[derive(Default)]
-pub struct ClaudeControlRequestOptions {
+pub(crate) struct ClaudeControlRequestOptions {
     pub timeout: Option<Duration>,
     pub signal: Option<CancellationToken>,
     pub cancellation_error: Option<Rc<CancellationError>>,
@@ -61,18 +62,18 @@ impl PendingControls {
     }
 }
 
-pub struct ClaudeControlBroker {
+pub(crate) struct ClaudeControlBroker {
     pending: Rc<PendingControls>,
     write: Rc<ControlWriter>,
     new_request_id: Rc<dyn Fn() -> String>,
 }
 
 impl ClaudeControlBroker {
-    pub fn new(write: Rc<ControlWriter>) -> Self {
+    pub(crate) fn new(write: Rc<ControlWriter>) -> Self {
         Self::with_request_ids(write, || uuid::Uuid::new_v4().to_string())
     }
 
-    pub fn with_request_ids(
+    pub(crate) fn with_request_ids(
         write: Rc<ControlWriter>,
         new_request_id: impl Fn() -> String + 'static,
     ) -> Self {
@@ -83,7 +84,7 @@ impl ClaudeControlBroker {
         }
     }
 
-    pub fn request(
+    pub(crate) fn request(
         &self,
         agent_session_id: &str,
         request: Opaque,
@@ -168,7 +169,7 @@ impl ClaudeControlBroker {
         Box::pin(async move { result.await? })
     }
 
-    pub fn handle_response(&self, agent_session_id: &str, message: &Value) -> bool {
+    pub(crate) fn handle_response(&self, agent_session_id: &str, message: &Value) -> bool {
         let response = &message["response"];
         let Some(request_id) = response["request_id"].as_str().filter(|id| !id.is_empty()) else {
             return false;
@@ -209,7 +210,12 @@ impl ClaudeControlBroker {
         !cancelled
     }
 
-    pub fn reject_session(&self, agent_session_id: &str, reason: &str, subtype: Option<&str>) {
+    pub(crate) fn reject_session(
+        &self,
+        agent_session_id: &str,
+        reason: &str,
+        subtype: Option<&str>,
+    ) {
         let ids: Vec<_> = self
             .pending
             .0
@@ -228,7 +234,7 @@ impl ClaudeControlBroker {
         }
     }
 
-    pub fn shutdown(&self, reason: &str) {
+    pub(crate) fn shutdown(&self, reason: &str) {
         for (_, pending) in self.pending.0.take() {
             pending.timeout.abort();
             pending.respond(Err(reason.to_owned().into()));
