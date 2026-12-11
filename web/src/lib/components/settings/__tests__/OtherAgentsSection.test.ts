@@ -33,6 +33,8 @@ describe('OtherAgentsSection', () => {
 		expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
 		await fireEvent.click(screen.getByText('Cursor'));
 		expect(screen.getByText('cursor-agent login')).toBeTruthy();
+		await fireEvent.click(screen.getByText('Vercel fx'));
+		expect(screen.getByText('fx login')).toBeTruthy();
 	});
 
 	it('leaves Antigravity to Native Providers', () => {

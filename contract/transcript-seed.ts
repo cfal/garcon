@@ -634,6 +634,11 @@ function extractLegacyToolDetail(message: ToolUseChatMessage): string {
     case 'web-search-tool-use': return message.query;
     case 'web-fetch-tool-use': return message.url;
     case 'task-tool-use': return message.description || message.prompt || message.subagentType || '';
+    case 'fx-shell-tool-use': return `${message.action} ${message.sessionId}`;
+    case 'fx-monitor-tool-use': return message.label || message.command || message.id || message.action;
+    case 'fx-subagent-tool-use': return message.agent || message.message || message.action;
+    case 'fx-vision-tool-use': return message.focus;
+    case 'fx-install-skill-tool-use': return message.source;
     case 'external-tool-use': return message.name;
     case 'mcp-tool-use': return `${message.server}/${message.tool}`;
     case 'unknown-tool-use': return message.rawName;
@@ -667,6 +672,11 @@ function extractToolDetail(message: ToolUseChatMessage): string {
     case 'todo-write-tool-use': return summarizeTodos(message.todos);
     case 'ask-user-question-tool-use':
       return message.title || message.questions.map((prompt) => prompt.prompt).join('; ');
+    case 'fx-shell-tool-use': return `${message.action} ${message.sessionId}`;
+    case 'fx-monitor-tool-use': return message.label || message.command || message.id || message.action;
+    case 'fx-subagent-tool-use': return message.agent || message.message || message.action;
+    case 'fx-vision-tool-use': return message.focus;
+    case 'fx-install-skill-tool-use': return message.source;
     case 'wait-tool-use': return message.executionId;
     case 'external-tool-use': return message.name;
     case 'mcp-tool-use': return message.server ? `${message.server}/${message.tool}` : message.tool;

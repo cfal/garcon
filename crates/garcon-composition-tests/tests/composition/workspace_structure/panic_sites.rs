@@ -33,7 +33,7 @@ const PANIC_SITE_KINDS: [&str; 6] = [
     "unreachable!",
 ];
 
-const PANIC_SITES: [(&str, [usize; 6]); 32] = [
+const PANIC_SITES: [(&str, [usize; 6]); 33] = [
     ("garcon-agent-amp", [0, 0, 0, 0, 0, 0]),
     ("garcon-agent-antigravity", [0, 0, 2, 0, 0, 0]),
     ("garcon-agent-claude", [0, 0, 5, 0, 0, 0]),
@@ -41,6 +41,7 @@ const PANIC_SITES: [(&str, [usize; 6]); 32] = [
     ("garcon-agent-cursor", [0, 0, 5, 0, 0, 0]),
     ("garcon-agent-direct", [0, 0, 4, 0, 0, 0]),
     ("garcon-agent-factory", [0, 0, 5, 0, 0, 0]),
+    ("garcon-agent-fx", [0, 0, 0, 0, 0, 0]),
     ("garcon-agent-opencode", [0, 0, 13, 0, 0, 0]),
     ("garcon-agent-pi", [0, 0, 2, 0, 0, 0]),
     ("garcon-agent-shell", [0, 0, 1, 0, 0, 0]),

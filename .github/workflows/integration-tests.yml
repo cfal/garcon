@@ -116,6 +116,18 @@ jobs:
           test -x "$antigravity_bin"
           echo "ANTIGRAVITY_BIN=$antigravity_bin" >> "$GITHUB_ENV"
 
+      - name: Cache fx CLI
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/garcon-fx-cli
+          key: fx-cli-${{ hashFiles('scripts/install-fx-cli.ts') }}
+
+      - name: Install pinned fx CLI
+        run: |
+          fx_bin="$(bun scripts/install-fx-cli.ts)"
+          test -x "$fx_bin"
+          echo "FX_BIN=$fx_bin" >> "$GITHUB_ENV"
+
       - name: Run server integration tests
         working-directory: integration-tests
         env:

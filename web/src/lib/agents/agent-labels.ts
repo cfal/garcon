@@ -8,6 +8,7 @@ export function agentLabelFor(agentId: string, fallback?: string): string {
 	if (agentId === 'opencode') return m.agent_opencode();
 	if (agentId === 'amp') return m.agent_amp();
 	if (agentId === 'factory') return m.agent_factory();
+	if (agentId === 'fx') return m.agent_fx();
 	if (agentId === 'pi') return m.agent_pi();
 	if (agentId === 'antigravity') return m.agent_antigravity();
 	const directLabel = directAgentShortLabel(agentId);

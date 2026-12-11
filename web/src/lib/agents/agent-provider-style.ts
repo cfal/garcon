@@ -39,6 +39,11 @@ const PROVIDER_STYLES: Readonly<Record<string, AgentProviderStyle>> = {
 		leftBorderClass: 'border-l-provider-factory-border',
 		accentColor: 'var(--color-provider-factory-foreground)',
 	},
+	fx: {
+		pillClass: 'border-provider-fx-border bg-provider-fx-bg text-provider-fx-foreground',
+		leftBorderClass: 'border-l-provider-fx-border',
+		accentColor: 'var(--color-provider-fx-foreground)',
+	},
 	pi: {
 		pillClass: 'border-provider-pi-border bg-provider-pi-bg text-provider-pi-foreground',
 		leftBorderClass: 'border-l-provider-pi-border',

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ANTIGRAVITY_BINARY } from '../../support/scripted-antigravity.js';
+import { FX_BINARY } from '../../support/scripted-fx.js';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChatMessage } from '../../../contract/chat-types.js';
@@ -56,6 +57,7 @@ test('[TLV5-ADOPT.08-SACS-CAPABILITY-01] registers native import independently f
     ...(process.platform === 'linux' ? [['opencode', true]] : []),
     ['pi', true],
     ...(ANTIGRAVITY_BINARY ? [['antigravity', false]] : []),
+    ...(FX_BINARY ? [['fx', true]] : []),
   ]);
 });
 

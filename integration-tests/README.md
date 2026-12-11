@@ -1,6 +1,6 @@
 # Integration Tests
 
-Run `bun run setup:integration` from the repository root to install the exact Claude Code, Codex, OpenCode, and Pi versions in [package.json](./package.json). Normal Garcon setup skips these test dependencies. CI runs the real CLIs against scripted models: a PR that updates a pin and [lockfile](./bun.lock) tests the new version, while an upstream release alone does not. Antigravity has a [separately pinned installer](../scripts/install-antigravity-cli.ts).
+Run `bun run setup:integration` from the repository root to install the exact Claude Code, Codex, OpenCode, and Pi versions in [package.json](./package.json). Normal Garcon setup skips these test dependencies. CI runs the real CLIs against scripted models: a PR that updates a pin and [lockfile](./bun.lock) tests the new version, while an upstream release alone does not. [Antigravity](../scripts/install-antigravity-cli.ts) and [Vercel fx](../scripts/install-fx-cli.ts) have separately pinned installers.
 
 Integration fixtures default to Rust and fail if the binaries are missing. Build the server roles and CLI before running the suites:
 
@@ -9,6 +9,15 @@ cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon
 cargo build --locked --release -p garcon-cli --example ipc-restart-probe
 export GARCON_TEST_RUST_CLI_PROBE="$PWD/target/release/examples/ipc-restart-probe"
 ```
+
+To run only the pinned fx conformance cases on Linux x86_64, use the built binaries above:
+
+```sh
+export FX_BIN="$(bun scripts/install-fx-cli.ts)"
+GARCON_SACS_DRIVERS=fx bun run --cwd integration-tests test:sacs
+```
+
+Set `GARCON_TEST_EXECUTION_BACKEND` to `remote-controller-dials` or `remote-executor-dials` to exercise an executor link instead of managed Local. The fixture supplies its own fx profile and model endpoint; it does not use your login.
 
 This suite validates Garcon across real process and transport boundaries. It starts an isolated Garcon server, drives its HTTP and WebSocket contracts through a typed client, and uses deterministic OpenAI-compatible and Anthropic Messages fake providers. The E2E lane adds the production SPA and Lightpanda; the Chromium lane owns rendered layout and browser geometry.
 

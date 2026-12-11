@@ -115,6 +115,9 @@
 	--color-provider-factory-bg: hsl(var(--provider-factory-bg));
 	--color-provider-factory-foreground: hsl(var(--provider-factory-foreground));
 	--color-provider-factory-border: hsl(var(--provider-factory-border));
+	--color-provider-fx-bg: hsl(var(--secondary));
+	--color-provider-fx-foreground: hsl(var(--secondary-foreground));
+	--color-provider-fx-border: hsl(var(--border));
 	--color-provider-pi-bg: hsl(var(--provider-pi-bg));
 	--color-provider-pi-foreground: hsl(var(--provider-pi-foreground));
 	--color-provider-pi-border: hsl(var(--provider-pi-border));

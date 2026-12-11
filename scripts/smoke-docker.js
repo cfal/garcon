@@ -102,6 +102,8 @@ async function verifyControllerStartup() {
   assert.notEqual(uid.stdout.trim(), '0');
   await docker(['exec', controller, 'sh', '-exc', `
     test "$(command -v codex)" = "$HOME/.local/bin/codex"
+    test "$(command -v fx)" = "/usr/local/bin/fx"
+    fx --version
     test -w "$HOME/.local/bin"
     test -w "$HOME/.local/lib/node_modules/@openai"
   `]);

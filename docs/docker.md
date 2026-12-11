@@ -1,6 +1,6 @@
 # Docker
 
-Garcon's official container image is `ghcr.io/cfal/garcon:main`. It runs the native Rust server: `garcon-controller`, `garcon-executor`, and `garcon-cli` are on PATH, the default command is `garcon-controller`, which runs `garcon-executor` as its Local executor, and the image contains neither Bun nor the TypeScript server. It also includes Claude Code, Codex, Cursor Agent, Google Antigravity (`agy`), OpenCode, Amp, Factory Droid, Pi, Git, SSH, and the GitHub CLI. The same image runs a controller by default or an executor with an explicit command. CI publishes every commit on `main` to `ghcr.io/cfal/garcon` for `linux/amd64` and `linux/arm64`.
+Garcon's official container image is `ghcr.io/cfal/garcon:main`. It runs the native Rust server: `garcon-controller`, `garcon-executor`, and `garcon-cli` are on PATH, the default command is `garcon-controller`, which runs `garcon-executor` as its Local executor, and the image contains neither Bun nor the TypeScript server. It also includes Claude Code, Codex, Cursor Agent, Google Antigravity (`agy`), OpenCode, Amp, Factory Droid, Pi, Vercel fx, Git, SSH, and the GitHub CLI. The same image runs a controller by default or an executor with an explicit command. CI publishes every commit on `main` to `ghcr.io/cfal/garcon` for `linux/amd64` and `linux/arm64`.
 
 The amd64 image's binaries are built natively. The arm64 image's binaries are cross-compiled on amd64 (`aarch64-unknown-linux-gnu`); the rest of the arm64 image is assembled under emulation, and the published image is smoke-tested on a native arm64 runner before its aliases move. The Rust test suites, the recorded-case replays, and the evidence runs are x86-64 only, so arm64 assurance is that smoke.
 
@@ -185,6 +185,7 @@ Compose uses named volumes for credentials, configuration, and native history. T
 | `codex-home` | `/home/garcon/.codex` | Codex credentials and native history |
 | `cursor-home` | `/home/garcon/.cursor` | Cursor credentials and native history |
 | `factory-home` | `/home/garcon/.factory` | Factory credentials and native history |
+| `fx-home` | `/home/garcon/.fx` | Vercel fx profile and native sessions |
 | `gemini-home` | `/home/garcon/.gemini` | Antigravity settings and native history |
 | `pi-home` | `/home/garcon/.pi` | Pi credentials, settings, and native history |
 | `opencode-data` | `/home/garcon/.local/share/opencode` | OpenCode credentials and session database |

@@ -30,6 +30,13 @@ import {
   startScriptedAntigravityTestEnvironment,
 } from '../../support/scripted-antigravity.js';
 import {
+  FX_BINARY,
+  fxNativeSession,
+  scriptedFxRunRequest,
+  scriptedFxStartRequest,
+  startScriptedFxTestEnvironment,
+} from '../../support/scripted-fx.js';
+import {
   waitForPersistedChat,
   waitForPersistedNativeSession,
 } from '../../support/persisted-chat.js';
@@ -369,6 +376,35 @@ function heldTurn(held: { readonly requested: Promise<unknown>; release(): void 
   };
 }
 
+async function prepareFxHistorySource(
+  fixture: IntegrationFixture,
+  chatId: string,
+): Promise<SacsPreparedHistorySource> {
+  const { directory, logPath } = await fxNativeSession(fixture, chatId);
+  const original = await readFile(logPath);
+  const lines = original.toString('utf8').split('\n');
+  const firstTurn = lines.findIndex((line) => recordKind(line) === 'turn_started');
+  if (firstTurn <= 0) throw new Error(`SACS fx source ${logPath} has no turn to clear.`);
+  const writeLog = async (contents: string | Uint8Array) => {
+    await rm(logPath, { force: true });
+    await writeFile(logPath, contents, { mode: 0o600 });
+  };
+  return {
+    corrupt: () => writeLog('{ not a native fx record\n'),
+    empty: () => writeLog(`${lines.slice(0, firstTurn).join('\n')}\n`),
+    restore: () => writeLog(original),
+    remove: () => rm(directory, { recursive: true, force: true }),
+  };
+}
+
+function recordKind(line: string): unknown {
+  try {
+    return (JSON.parse(line) as { kind?: unknown }).kind;
+  } catch {
+    return undefined;
+  }
+}
+
 const claudeHistorySource = filesystemHistorySource('claude');
 const codexHistorySource = filesystemHistorySource('codex', retainCodexLegacySessionMetadata);
 const piHistorySource = filesystemHistorySource('pi', (original) => (
@@ -530,6 +566,36 @@ const antigravityDriver: SacsDriverFactory = {
   },
 };
 
+const fxDriver: SacsDriverFactory = {
+  id: 'fx',
+  label: 'Vercel fx',
+  steering: STEERING,
+  nativeSessions: NATIVE_SESSIONS,
+  nativeHistoryImport: nativeHistoryImport(prepareFxHistorySource),
+  forking: null,
+  async start() {
+    const environment = startScriptedFxTestEnvironment();
+    return {
+      id: 'fx',
+      label: 'Vercel fx',
+      fixtureOptions: environment.fixtureOptions,
+      startRequest: (_fixture, input) => scriptedFxStartRequest(input),
+      runRequest: (_fixture, input) => scriptedFxRunRequest(input),
+      holdAssistant: (_fixture, content) => heldTurn(environment.model.scriptHeldTurn([
+        chatCompletionsText(content),
+      ])),
+      holdInterruptibleAssistant: (_fixture, content) => heldTurn(
+        environment.model.scriptHeldTurn([chatCompletionsText(content)]),
+      ),
+      scriptAssistant: (_fixture, content) => environment.model.scriptTurn([
+        chatCompletionsText(content),
+      ]),
+      ...scriptedModelControls(environment.model),
+      dispose: () => environment.dispose(),
+    } satisfies SacsDriverEnvironment;
+  },
+};
+
 const openCodeDriver: SacsDriverFactory = {
   id: 'opencode',
   label: 'OpenCode',
@@ -667,6 +733,7 @@ export const allSacsScriptedDriverFactories: readonly SacsDriverFactory[] = [
   ...(process.platform === 'linux' ? [openCodeDriver] : []),
   piDriver,
   ...(ANTIGRAVITY_BINARY ? [antigravityDriver] : []),
+  ...(FX_BINARY ? [fxDriver] : []),
 ];
 
 function selectScriptedDrivers(selection: string | undefined): readonly SacsDriverFactory[] {
