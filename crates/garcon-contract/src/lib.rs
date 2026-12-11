@@ -146,6 +146,7 @@ pub mod transcript_seed;
 pub mod trimmed_string;
 pub mod usage;
 pub mod user_message_presentation;
+pub mod workflow_capture;
 pub mod workflows;
 pub mod workspace_layout;
 pub mod ws_auth;

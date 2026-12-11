@@ -38,6 +38,7 @@ members = [
   "crates/garcon-stores",
   "crates/garcon-test-doubles",
   "crates/garcon-tls",
+  "crates/garcon-workflows",
 ]
 
 [workspace.package]
@@ -83,6 +84,7 @@ garcon-search = { path = "crates/garcon-search" }
 garcon-stores = { path = "crates/garcon-stores" }
 garcon-test-doubles = { path = "crates/garcon-test-doubles" }
 garcon-tls = { path = "crates/garcon-tls" }
+garcon-workflows = { path = "crates/garcon-workflows" }
 async-trait = "0.1"
 base64 = "0.23"
 bytes = "1"
@@ -98,6 +100,7 @@ indexmap = { version = "2", features = ["serde"] }
 libc = "0.2"
 memchr = "2"
 mimalloc = { version = "=0.1.52", default-features = false }
+mlua = { version = "=0.12.3", features = ["lua54", "vendored"] }
 portable-pty = "0.9"
 proptest = { version = "1", default-features = false, features = ["std"] }
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
