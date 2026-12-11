@@ -71,12 +71,25 @@ fn preview(
     defaults: &RemoteExecutionDefaults,
     catalogs: &BTreeMap<(String, String), Value>,
 ) -> LaunchPreview {
+    preview_for(program, &target(), defaults, catalogs)
+}
+
+fn preview_for(
+    program: &WorkflowProgram,
+    target: &WorkflowTarget,
+    defaults: &RemoteExecutionDefaults,
+    catalogs: &BTreeMap<(String, String), Value>,
+) -> LaunchPreview {
     resolve_launch_preview(&PreviewContext {
         program,
-        target: &target(),
+        target,
         defaults,
         catalogs,
         literals: &literals(),
+        literal_commands: &BTreeMap::from([(
+            ("local".to_owned(), "literal-a".to_owned()),
+            vec!["bash".to_owned(), "zsh".to_owned()],
+        )]),
         budget: &WorkflowBudget { max_launches: 6 },
     })
 }
@@ -397,5 +410,165 @@ fn classifies_each_declared_fork_pair_before_launch() {
             ("agent-b", false, false)
         ]))[0],
         ("write->fix".to_owned(), Refused)
+    );
+}
+
+fn codes(preview: &LaunchPreview) -> Vec<&str> {
+    preview
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code.as_str())
+        .collect()
+}
+
+#[test]
+fn refuses_agent_actions_that_resolve_to_a_literal_integration() {
+    let mut catalogs = catalogs(&[("agent-a", true, true)]);
+    catalogs.insert(
+        ("local".to_owned(), "literal-a".to_owned()),
+        literal_catalog(&["notes", "bash"], "bash"),
+    );
+    let mut explicit = action("explicit", WorkflowActionKind::Agent);
+    explicit.settings.agent_id = Some("literal-a".into());
+    explicit.settings.model = Some("bash".into());
+    let explicit_preview = preview(
+        &program(vec![explicit]),
+        &defaults(PermissionMode::Default),
+        &catalogs,
+    );
+    assert!(!explicit_preview.is_launchable());
+    assert_eq!(codes(&explicit_preview), ["workflow-agent-command-mode"]);
+    assert_eq!(
+        explicit_preview.diagnostics[0].message,
+        "Action explicit: agent literal-a in mode bash on executor local runs literal Shell commands; declare a Shell action for commands or use a conversational agent."
+    );
+    let inherited_target = WorkflowTarget {
+        agent_id: "literal-a".into(),
+        ..target()
+    };
+    let mut fork = action("fork", WorkflowActionKind::Agent);
+    fork.fork_sources = vec!["inherited".into()];
+    let inherited_preview = preview_for(
+        &program(vec![action("inherited", WorkflowActionKind::Agent), fork]),
+        &inherited_target,
+        &defaults(PermissionMode::Default),
+        &catalogs,
+    );
+    assert!(!inherited_preview.is_launchable());
+    assert_eq!(
+        codes(&inherited_preview),
+        ["workflow-agent-command-mode", "workflow-agent-command-mode"]
+    );
+    assert!(inherited_preview.resolved.is_empty());
+    assert_eq!(
+        inherited_preview.fork_pairs[0].status,
+        WorkflowForkSupport::Refused
+    );
+    let mut notes = action("notes", WorkflowActionKind::Agent);
+    notes.settings.agent_id = Some("literal-a".into());
+    notes.settings.model = Some("notes".into());
+    let notes_preview = preview(
+        &program(vec![notes]),
+        &defaults(PermissionMode::Default),
+        &catalogs,
+    );
+    assert_eq!(codes(&notes_preview), ["workflow-agent-literal"]);
+    assert!(
+        !notes_preview.diagnostics[0]
+            .message
+            .contains("runs literal Shell commands")
+    );
+    assert!(
+        notes_preview.diagnostics[0]
+            .message
+            .contains("is a literal integration, not a conversational agent")
+    );
+}
+
+fn dense_program(actions: usize, id_bytes: usize) -> WorkflowProgram {
+    let ids = (0..actions)
+        .map(|index| format!("{index:0>width$}", width = id_bytes))
+        .collect::<Vec<_>>();
+    program(
+        ids.iter()
+            .map(|id| {
+                let mut declared = action(id, WorkflowActionKind::Agent);
+                declared.fork_sources = ids.clone();
+                declared
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn expands_dense_fork_pairs_up_to_the_ceiling_and_refuses_beyond_it() {
+    let available = catalogs(&[("agent-a", true, true)]);
+    let at_limit = preview(
+        &dense_program(32, 3),
+        &defaults(PermissionMode::Default),
+        &available,
+    );
+    assert!(at_limit.is_launchable(), "{:?}", at_limit.diagnostics);
+    assert_eq!(at_limit.fork_pairs.len(), MAX_FORK_PAIRS);
+    assert!(
+        at_limit
+            .fork_pairs
+            .iter()
+            .all(|pair| pair.status == WorkflowForkSupport::Supported && pair.reason.is_none())
+    );
+    let mut over = dense_program(32, 3);
+    over.actions[0].fork_sources.push("000".into());
+    let over_limit = preview(&over, &defaults(PermissionMode::Default), &available);
+    assert!(!over_limit.is_launchable());
+    assert!(over_limit.fork_pairs.is_empty());
+    assert_eq!(codes(&over_limit), ["workflow-fork-pairs-limit"]);
+    assert_eq!(
+        over_limit.diagnostics[0].message,
+        "The workflow declares 1025 fork sources; at most 1024 can be previewed."
+    );
+    let wide = preview(
+        &dense_program(23, 200),
+        &defaults(PermissionMode::Default),
+        &available,
+    );
+    assert!(wide.fork_pairs.is_empty());
+    assert_eq!(
+        wide.diagnostics[0].message,
+        "The workflow's fork pairs need 279312 bytes of detail; at most 262144 can be previewed."
+    );
+}
+
+#[test]
+fn collapses_repeated_fork_sources_and_keeps_refusal_feedback() {
+    let write = action("write", WorkflowActionKind::Agent);
+    let mut fix = action("fix", WorkflowActionKind::Agent);
+    fix.fork_sources = vec!["write".into(), "write".into(), "missing".into()];
+    let resolved = preview(
+        &program(vec![write, fix]),
+        &defaults(PermissionMode::Default),
+        &catalogs(&[("agent-a", true, true)]),
+    );
+    assert_eq!(
+        resolved
+            .fork_pairs
+            .iter()
+            .map(|pair| (
+                pair.source_action_id.as_str(),
+                pair.status,
+                pair.reason.as_deref()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("write", WorkflowForkSupport::Supported, None),
+            (
+                "missing",
+                WorkflowForkSupport::Refused,
+                Some("The fork source or target could not be resolved.")
+            ),
+        ]
+    );
+    assert_eq!(
+        resolved.fork_capabilities,
+        BTreeMap::from([(("local".to_owned(), "agent-a".to_owned()), true)])
     );
 }

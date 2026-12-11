@@ -189,3 +189,56 @@ async fn names_each_effectful_executor_and_provider_as_a_run_target() {
     let routed = &planned.action("routed").unwrap().target;
     assert_eq!(routed.agent.as_ref().unwrap().provider_revision, Some(1));
 }
+
+fn snapshot(target: WorkflowTarget, preview_digest: String, inputs: WorkflowData) -> RunSnapshot {
+    RunSnapshot {
+        snapshot_version: 1,
+        evaluator_version: SEMANTICS_VERSION.to_owned(),
+        bundle_digest: "sha256:bundle".into(),
+        target,
+        name: "Synthetic".into(),
+        inputs_digest: workflow_data_digest(&inputs),
+        inputs,
+        program: program(),
+        consent: garcon_stores::workflows::records::RunConsent {
+            preview_digest,
+            bypass_confirmed: false,
+            confirmed_by: "browser:local".into(),
+            confirmed_at: "2026-01-01T00:00:00.000Z".into(),
+        },
+        targets: RunTargets::default(),
+        budget: garcon_stores::workflows::records::RunBudget {
+            launches: 4,
+            per_action: Default::default(),
+        },
+    }
+}
+
+#[tokio::test]
+async fn admission_closes_for_an_agent_inheriting_a_literal_integration() {
+    let context = FakeContext::new();
+    let values = inputs(json!({"topic": "synthetic", "count": 2}));
+    let consented = plan(&context, &target(), &values, 4)
+        .await
+        .preview_digest(&WorkflowBudget { max_launches: 4 });
+    let admitted = admitted_target(
+        &context,
+        &snapshot(target(), consented.clone(), values.clone()),
+        "write",
+    )
+    .await
+    .unwrap();
+    assert_eq!(admitted.agent.unwrap().agent_id, "agent-a");
+    let literal_target = WorkflowTarget {
+        agent_id: "literal-a".into(),
+        ..target()
+    };
+    let refused = admitted_target(
+        &context,
+        &snapshot(literal_target, consented, values),
+        "write",
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::WORKFLOW_PREVIEW_CHANGED);
+}
