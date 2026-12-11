@@ -46,7 +46,7 @@ mod tests {
     }
 
     fn cause() -> Box<dyn Error> {
-        Box::new(std::fs::read("/nonexistent-garcon-store-diagnostic").unwrap_err())
+        std::io::Error::from(std::io::ErrorKind::NotFound).into()
     }
 
     #[test]
