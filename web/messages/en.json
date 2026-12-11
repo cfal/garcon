@@ -3403,6 +3403,7 @@
 	"workflow_add_item_title": "Add item",
 	"workflow_add_operation_submit": "Add action",
 	"workflow_add_operation_title": "Add declared action",
+	"workflow_add_operation_fresh": "Starts the action fresh after this operation. It never forks this operation's chat.",
 	"workflow_add_pending": "Adding…",
 	"workflow_add_problem_json": "Enter valid JSON.",
 	"workflow_add_problem_key_empty": "Enter an item key.",

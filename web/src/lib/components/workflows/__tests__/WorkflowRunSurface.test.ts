@@ -287,6 +287,40 @@ describe('WorkflowRunSurface', () => {
 		session.dispose();
 	});
 
+	it('adds a declared action fresh after a completed operation without fork fields', async () => {
+		const trace = reviewLoopTrace().slice(0, 3);
+		trace[0] = { ...trace[0], attempts: [{ number: 1, status: 'completed', chatId: 'chat-synthetic' }] };
+		const addOperation = vi.fn<WorkflowRunApi['addOperation']>(() => new Promise(() => undefined));
+		const session = mount(
+			detail({
+				run: { ...detail().run, status: 'running' },
+				trace,
+				additions: { actionIds: ['fix', 'check'], openSignals: {} },
+			}),
+			{ addOperation },
+		);
+		session.traceView.select('op-write');
+		const form = await waitFor(() => {
+			const element = document.querySelector<HTMLFormElement>('[data-workflow-add-operation="op-write"]');
+			if (!element) throw new Error('add operation form is not rendered');
+			return element;
+		});
+		expect(within(form).getByText(/never forks/)).toBeTruthy();
+		await fireEvent.change(within(form).getByRole('combobox', { name: 'Action' }), { target: { value: 'fix' } });
+		await fireEvent.input(within(form).getByRole('textbox', { name: 'Data (JSON object)' }), {
+			target: { value: '{"note":"Synthetic"}' },
+		});
+		await fireEvent.click(within(form).getByRole('button', { name: 'Add action' }));
+		expect(addOperation.mock.calls[0][0]).toEqual({
+			requestId: expect.any(String),
+			runId: 'run-synthetic',
+			causeOperationId: 'op-write',
+			actionId: 'fix',
+			data: { note: 'Synthetic' },
+		});
+		session.dispose();
+	});
+
 	it('removes addition controls when a newer page closes the intake or omits additions', async () => {
 		const trace = reviewLoopTrace().slice(0, 2);
 		trace[0] = { ...trace[0], status: 'running', attempts: [{ number: 1, status: 'running' }] };
