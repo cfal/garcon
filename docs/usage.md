@@ -98,8 +98,11 @@ Costs are API list-price estimates from the built-in table in
 `USAGE_PRICING_AS_OF`; they are not a bill and do not reflect subscription
 plans. Anthropic rates follow the official pricing page, including per-model
 cache-read rates, one-hour cache writes, fast mode, and Haiku 5.5's long-prompt
-tier. OpenAI rates follow LiteLLM's published table, including priority
-processing, flex processing, and the 272K-token long-context tier. Ultrafast estimates use
+tier. Most OpenAI rates follow LiteLLM's published table, including priority
+processing, flex processing, and the 272K-token long-context tier.
+[GPT-6.3-Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) uses
+OpenAI's Standard and Fast rates, with long-context rates above 272K prompt tokens.
+Ultrafast estimates use
 [OpenAI’s published regular API rates](https://developers.openai.com/api/docs/pricing) for the model,
 excluding promotional discounts. Usage days use the recorded completion time. Ultrafast usage without a
 published rate counts toward tokens but is reported as unpriced. Model names are matched after
