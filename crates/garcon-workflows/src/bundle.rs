@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use garcon_contract::workflows::{WORKFLOW_MAX_BUNDLE_PATH_BYTES, WorkflowBundle, WorkflowDiagnostic};
+use garcon_contract::workflows::{
+    WORKFLOW_MAX_BUNDLE_PATH_BYTES, WorkflowBundle, WorkflowDiagnostic,
+};
 use serde_json::{Map, Value};
 
 use crate::canonical::{digest_of, sha256};

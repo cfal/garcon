@@ -1,4 +1,8 @@
-import type { WorkspaceFiles, WorkspaceTerminals } from './workspace-resource-ports.js';
+import type {
+	WorkspaceFiles,
+	WorkspaceTerminals,
+	WorkspaceWorkflows,
+} from './workspace-resource-ports.js';
 import * as m from '$lib/paraglide/messages.js';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
 import type { FrameExpectation, SurfaceFrameRegistry } from './surface-frame-registry.js';
@@ -9,6 +13,7 @@ interface WorkspacePresentationFramesDeps {
 	frames?: SurfaceFrameRegistry;
 	terminals: Pick<WorkspaceTerminals, 'prepareRendererTransfer'>;
 	files: Pick<WorkspaceFiles, 'get'>;
+	workflows: Pick<WorkspaceWorkflows, 'draft'>;
 }
 
 export class WorkspacePresentationFrames {
@@ -143,6 +148,9 @@ export class WorkspacePresentationFrames {
 		}
 		if (surface?.type === 'file') {
 			this.deps.files.get(surface.fileSessionId)?.editor?.prepareRendererTransfer();
+		}
+		if (surface?.type === 'workflow-editor') {
+			this.deps.workflows.draft(surface.draftId)?.editor?.prepareRendererTransfer();
 		}
 	}
 

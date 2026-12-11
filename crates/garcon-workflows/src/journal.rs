@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use garcon_contract::workflows::{
-    WorkflowData, WorkflowObservation, WorkflowOperationKind, WorkflowTraceOperation,
+    WorkflowData, WorkflowObservation, WorkflowOperationKind, WorkflowOperationStatus,
+    WorkflowTraceOperation,
 };
 use garcon_contract::workflows::{WorkflowDiagnostic, WorkflowObservationKind, WorkflowProgram};
 use serde_json::Value;
@@ -65,6 +66,17 @@ pub struct OperationRequest {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct Delivery {
+    pub producer: OperationKey,
+    pub signal_id: String,
+    pub item_key: String,
+    pub occurrence_id: String,
+    pub subscriber: String,
+    pub branch_path: Vec<String>,
+    pub settled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct EvaluatedOperation {
     pub key: OperationKey,
     pub intent: IntentDigest,
@@ -72,6 +84,7 @@ pub struct EvaluatedOperation {
     pub accepts: Vec<WorkflowObservationKind>,
     pub next_attempt: u32,
     pub checkpoint: Option<Checkpoint>,
+    pub delivery: Option<usize>,
     pub trace: WorkflowTraceOperation,
 }
 
@@ -81,6 +94,7 @@ pub struct Evaluation {
     pub program: Option<WorkflowProgram>,
     pub status: EvaluationStatus,
     pub operations: Vec<EvaluatedOperation>,
+    pub deliveries: Vec<Delivery>,
     pub applied: usize,
     pub diagnostics: Vec<WorkflowDiagnostic>,
     pub result: Option<Value>,
@@ -90,6 +104,19 @@ impl Evaluation {
     pub fn frontier(&self) -> impl Iterator<Item = &EvaluatedOperation> {
         self.operations
             .iter()
-            .filter(|operation| !operation.accepts.is_empty())
+            .filter(|operation| operation.awaits())
+    }
+}
+
+impl EvaluatedOperation {
+    pub fn awaits(&self) -> bool {
+        !self.accepts.is_empty()
+            && matches!(
+                self.trace.status,
+                WorkflowOperationStatus::Pending
+                    | WorkflowOperationStatus::Running
+                    | WorkflowOperationStatus::Unknown
+                    | WorkflowOperationStatus::Completed
+            )
     }
 }

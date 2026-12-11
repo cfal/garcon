@@ -48,13 +48,15 @@
 	);
 	const showMobileNavigation = $derived(
 		presentation === 'mobile' &&
-			surface.type === 'singleton' &&
+			(surface.type === 'workflow-editor' ||
+				surface.type === 'workflow-run' ||
+				(surface.type === 'singleton' &&
 			(surface.kind === 'commit' ||
 				surface.kind === 'chat-board' ||
 				surface.kind === 'chat-map' ||
 				surface.kind === 'chat-canvas' ||
 				surface.kind === 'pull-requests' ||
-				surface.kind === 'usage'),
+				surface.kind === 'usage'))),
 	);
 	const attachFrame = fromAction(surfaceFrame, () => ({
 		registry: surfaceFrames,

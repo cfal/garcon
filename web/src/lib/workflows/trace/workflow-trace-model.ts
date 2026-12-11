@@ -1,0 +1,214 @@
+import type { JsonValue } from '$shared/json';
+import type {
+	WorkflowOperationKind,
+	WorkflowOperationStatus,
+	WorkflowPendingFixture,
+	WorkflowSourceRef,
+	WorkflowTraceOperation,
+} from '$shared/workflow-types';
+
+export const WORKFLOW_GRAPH_NODE_BUDGET = 400;
+export const WORKFLOW_GRAPH_LAYER_SPACING = 260;
+export const WORKFLOW_GRAPH_LANE_SPACING = 132;
+
+export type WorkflowTraceOrigin = 'simulation' | 'live';
+
+export type WorkflowTraceCapabilities =
+	| { readonly kind: 'simulation' }
+	| {
+			readonly kind: 'live';
+			readonly chatId: string | null;
+			readonly canDecide: boolean;
+			readonly canRetry: boolean;
+			readonly canAbandon: boolean;
+	  };
+
+export interface WorkflowTraceNode {
+	readonly id: string;
+	readonly kind: WorkflowOperationKind;
+	readonly actionId: string;
+	readonly branchPath: readonly string[];
+	readonly occurrence: number;
+	readonly status: WorkflowOperationStatus;
+	readonly awaiting: boolean;
+	readonly layer: number;
+	readonly lane: number;
+	readonly source: WorkflowSourceRef | null;
+	readonly forkFrom: string | null;
+	readonly resultText: string | null;
+	readonly capabilities: WorkflowTraceCapabilities;
+	readonly operation: WorkflowTraceOperation;
+}
+
+export type WorkflowTraceEdgeKind = 'cause' | 'fork';
+
+export interface WorkflowTraceEdge {
+	readonly id: string;
+	readonly source: string;
+	readonly target: string;
+	readonly kind: WorkflowTraceEdgeKind;
+	readonly label: string;
+}
+
+export interface WorkflowTraceModel {
+	readonly origin: WorkflowTraceOrigin;
+	readonly nodes: readonly WorkflowTraceNode[];
+	readonly edges: readonly WorkflowTraceEdge[];
+	readonly byId: ReadonlyMap<string, WorkflowTraceNode>;
+	readonly exceedsGraphBudget: boolean;
+}
+
+export interface WorkflowLiveTraceContext {
+	readonly runActive: boolean;
+}
+
+export function resultText(result: JsonValue | undefined): string | null {
+	if (result === undefined || result === null) return null;
+	if (typeof result !== 'object' || Array.isArray(result)) return null;
+	const text = (result as Readonly<Record<string, JsonValue>>).text;
+	return typeof text === 'string' ? text : null;
+}
+
+export function branchLabel(branchPath: readonly string[]): string {
+	return branchPath.length === 0 ? '' : branchPath.join(' / ');
+}
+
+function causeEdges(operation: WorkflowTraceOperation): WorkflowTraceEdge[] {
+	const edges: WorkflowTraceEdge[] = [];
+	operation.causes.forEach((cause, index) => {
+		const id = `${operation.id}:cause:${index}`;
+		switch (cause.kind) {
+			case 'entry':
+				return;
+			case 'completion':
+				edges.push({ id, source: cause.operationId, target: operation.id, kind: 'cause', label: '' });
+				return;
+			case 'choice':
+				edges.push({
+					id,
+					source: cause.operationId,
+					target: operation.id,
+					kind: 'cause',
+					label: cause.choiceId,
+				});
+				return;
+			case 'signal':
+				edges.push({
+					id,
+					source: cause.operationId,
+					target: operation.id,
+					kind: 'cause',
+					label: `${cause.signalId} ${cause.itemKey}`,
+				});
+				return;
+			case 'join':
+				cause.memberRefs.forEach((member, memberIndex) => {
+					edges.push({
+						id: `${id}:${memberIndex}`,
+						source: member,
+						target: operation.id,
+						kind: 'cause',
+						label: cause.groupId,
+					});
+				});
+		}
+	});
+	if (operation.forkFrom) {
+		edges.push({
+			id: `${operation.id}:fork`,
+			source: operation.forkFrom,
+			target: operation.id,
+			kind: 'fork',
+			label: '',
+		});
+	}
+	return edges;
+}
+
+function liveCapabilities(
+	operation: WorkflowTraceOperation,
+	awaiting: boolean,
+	context: WorkflowLiveTraceContext,
+): WorkflowTraceCapabilities {
+	const confirmedChat = [...operation.attempts].reverse().find((attempt) => attempt.chatId);
+	const latest = operation.attempts.at(-1);
+	return {
+		kind: 'live',
+		chatId: confirmedChat?.chatId ?? null,
+		canDecide: context.runActive && awaiting && operation.kind === 'user_decision',
+		canRetry: context.runActive && operation.status === 'failed' && latest?.status === 'failed',
+		canAbandon: context.runActive && operation.status === 'unknown',
+	};
+}
+
+export function buildWorkflowTraceModel(
+	origin: WorkflowTraceOrigin,
+	trace: readonly WorkflowTraceOperation[],
+	pending: readonly WorkflowPendingFixture[],
+	live: WorkflowLiveTraceContext = { runActive: false },
+): WorkflowTraceModel {
+	const operationIds = new Set(trace.map((operation) => operation.id));
+	const awaitingIds = new Set(pending.map((entry) => entry.operationId));
+	const edges: WorkflowTraceEdge[] = [];
+	const layers = new Map<string, number>();
+	const laneCounts = new Map<number, number>();
+	const nodes: WorkflowTraceNode[] = [];
+	const byId = new Map<string, WorkflowTraceNode>();
+	for (const operation of trace) {
+		const incoming = causeEdges(operation).filter((edge) => operationIds.has(edge.source));
+		edges.push(...incoming);
+		const layer = incoming.reduce(
+			(deepest, edge) => Math.max(deepest, (layers.get(edge.source) ?? -1) + 1),
+			0,
+		);
+		layers.set(operation.id, layer);
+		const lane = laneCounts.get(layer) ?? 0;
+		laneCounts.set(layer, lane + 1);
+		const awaiting = awaitingIds.has(operation.id);
+		const node: WorkflowTraceNode = {
+			id: operation.id,
+			kind: operation.kind,
+			actionId: operation.actionId,
+			branchPath: operation.branchPath,
+			occurrence: operation.occurrence,
+			status: operation.status,
+			awaiting,
+			layer,
+			lane,
+			source: operation.source ?? null,
+			forkFrom: operation.forkFrom ?? null,
+			resultText: resultText(operation.result),
+			capabilities:
+				origin === 'simulation' ? { kind: 'simulation' } : liveCapabilities(operation, awaiting, live),
+			operation,
+		};
+		nodes.push(node);
+		byId.set(node.id, node);
+	}
+	return {
+		origin,
+		nodes,
+		edges,
+		byId,
+		exceedsGraphBudget: nodes.length > WORKFLOW_GRAPH_NODE_BUDGET,
+	};
+}
+
+export function nodePosition(node: Pick<WorkflowTraceNode, 'layer' | 'lane'>): {
+	x: number;
+	y: number;
+} {
+	return { x: node.layer * WORKFLOW_GRAPH_LAYER_SPACING, y: node.lane * WORKFLOW_GRAPH_LANE_SPACING };
+}
+
+export function adjacentNodeId(
+	model: WorkflowTraceModel,
+	currentId: string | null,
+	direction: 1 | -1,
+): string | null {
+	if (model.nodes.length === 0) return null;
+	const index = currentId ? model.nodes.findIndex((node) => node.id === currentId) : -1;
+	if (index < 0) return model.nodes[direction === 1 ? 0 : model.nodes.length - 1].id;
+	const next = Math.max(0, Math.min(model.nodes.length - 1, index + direction));
+	return model.nodes[next].id;
+}

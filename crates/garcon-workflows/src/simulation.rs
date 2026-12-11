@@ -1,0 +1,231 @@
+use garcon_contract::workflows::{
+    WorkflowOperationKind, WorkflowOperationStatus, WorkflowPendingFixture,
+    WorkflowSimulateRequest, WorkflowSimulateResponse, WorkflowSimulationKind,
+    WorkflowSimulationStatus, WorkflowUnusedFixture,
+};
+use serde_json::json;
+
+use crate::SEMANTICS_VERSION;
+use crate::bundle::{Bundle, bundle_digest};
+use crate::canonical::digest_of;
+use crate::data::record_value;
+use crate::diagnostics::{DiagnosticCode, error};
+use crate::engine::Engine;
+use crate::identity::Domain;
+use crate::journal::{Evaluation, EvaluationStatus, JournalEntry, ReplayPrefix};
+use crate::limits::{Interrupt, Limits};
+
+pub struct SimulationRun {
+    pub response: WorkflowSimulateResponse,
+    pub evaluation: Evaluation,
+    pub prefix: ReplayPrefix,
+}
+
+pub fn simulation_status(status: EvaluationStatus) -> WorkflowSimulationStatus {
+    match status {
+        EvaluationStatus::Completed => WorkflowSimulationStatus::Completed,
+        EvaluationStatus::Waiting => WorkflowSimulationStatus::AwaitingFixture,
+        EvaluationStatus::Failed => WorkflowSimulationStatus::Failed,
+        EvaluationStatus::Unknown => WorkflowSimulationStatus::Unknown,
+        EvaluationStatus::Stopped => WorkflowSimulationStatus::Stopped,
+        EvaluationStatus::BudgetLimited => WorkflowSimulationStatus::BudgetLimited,
+        EvaluationStatus::Error => WorkflowSimulationStatus::Error,
+        EvaluationStatus::Invalid => WorkflowSimulationStatus::Invalid,
+        EvaluationStatus::Cancelled => WorkflowSimulationStatus::Cancelled,
+    }
+}
+
+pub fn scenario_digest(request: &WorkflowSimulateRequest) -> String {
+    let scenario = serde_json::to_value(&request.scenario).unwrap_or_default();
+    let limits = serde_json::to_value(&request.limits).unwrap_or_default();
+    digest_of(&json!({
+        "semantics": SEMANTICS_VERSION,
+        "inputs": record_value(&request.inputs),
+        "scenario": scenario,
+        "limits": limits,
+    }))
+}
+
+pub fn run_simulation(request: &WorkflowSimulateRequest, interrupt: &Interrupt) -> SimulationRun {
+    let limits = Limits::with_max_operations(request.limits.max_operations);
+    let digest = bundle_digest(&request.bundle);
+    let mut unused = Vec::new();
+    let mut prefix = ReplayPrefix::default();
+    let evaluation = match Bundle::capture(&request.bundle, &limits) {
+        Err(rejected) => Evaluation {
+            bundle_digest: digest.clone(),
+            program: None,
+            status: EvaluationStatus::Invalid,
+            operations: Vec::new(),
+            deliveries: Vec::new(),
+            applied: 0,
+            diagnostics: rejected.diagnostics,
+            result: None,
+        },
+        Ok(bundle) => match Engine::load(&bundle, Domain::Simulation, &limits, interrupt) {
+            Err(halt) => halt.into_evaluation(&digest),
+            Ok(mut engine) => {
+                if request.scenario.len() > limits.max_fixtures {
+                    let mut evaluation = engine.finish(0);
+                    evaluation.status = EvaluationStatus::Invalid;
+                    evaluation.operations.clear();
+                    evaluation.diagnostics.push(error(
+                        DiagnosticCode::FixtureLimit,
+                        format!(
+                            "The scenario has {} fixtures; at most {} are allowed.",
+                            request.scenario.len(),
+                            limits.max_fixtures
+                        ),
+                        None,
+                    ));
+                    evaluation
+                } else {
+                    simulate_fixtures(&mut engine, request, &mut prefix, &mut unused);
+                    let evaluation = engine.finish(prefix.journal.len());
+                    prefix.intents = evaluation
+                        .operations
+                        .iter()
+                        .map(|operation| (operation.key.clone(), operation.intent.clone()))
+                        .collect();
+                    evaluation
+                }
+            }
+        },
+    };
+    let response = respond(request, &digest, &evaluation, unused, &limits);
+    SimulationRun {
+        response,
+        evaluation,
+        prefix,
+    }
+}
+
+fn simulate_fixtures(
+    engine: &mut Engine,
+    request: &WorkflowSimulateRequest,
+    prefix: &mut ReplayPrefix,
+    unused: &mut Vec<WorkflowUnusedFixture>,
+) {
+    engine.begin(&request.inputs, Default::default());
+    engine.drive();
+    for (index, fixture) in request.scenario.iter().enumerate() {
+        let position = u32::try_from(index).unwrap_or(u32::MAX);
+        if engine.is_halted() {
+            unused.push(WorkflowUnusedFixture {
+                index: position,
+                reason: "The simulation stopped before this fixture.".to_owned(),
+            });
+            continue;
+        }
+        if engine.is_finished() {
+            unused.push(WorkflowUnusedFixture {
+                index: position,
+                reason: "The workflow finished before this fixture.".to_owned(),
+            });
+            continue;
+        }
+        let target =
+            engine.locate_fixture(&fixture.branch_path, &fixture.action_id, fixture.occurrence);
+        if let Some((_, _, _, WorkflowOperationStatus::BudgetLimited)) = target {
+            unused.push(WorkflowUnusedFixture {
+                index: position,
+                reason:
+                    "The operation was not started because the run reached its operation budget."
+                        .to_owned(),
+            });
+            continue;
+        }
+        let Some((operation, intent, attempt, _)) = target else {
+            let reason = if unused.is_empty() {
+                format!(
+                    "No pending operation matches {} occurrence {} on this branch; check the fixture order.",
+                    fixture.action_id, fixture.occurrence
+                )
+            } else {
+                "An earlier fixture was not applied.".to_owned()
+            };
+            unused.push(WorkflowUnusedFixture {
+                index: position,
+                reason,
+            });
+            continue;
+        };
+        if !unused.is_empty() {
+            unused.push(WorkflowUnusedFixture {
+                index: position,
+                reason: "An earlier fixture was not applied.".to_owned(),
+            });
+            continue;
+        }
+        let entry = JournalEntry {
+            operation,
+            intent,
+            attempt,
+            observation: fixture.observation.clone(),
+            checkpoint: None,
+            occurrence_id: None,
+        };
+        match engine.apply(&entry) {
+            Ok(()) => {
+                prefix.journal.push(entry);
+                engine.drive();
+            }
+            Err(rejection) => {
+                engine.reject(rejection, &format!("Fixture {index}: "));
+            }
+        }
+    }
+}
+
+fn respond(
+    request: &WorkflowSimulateRequest,
+    digest: &str,
+    evaluation: &Evaluation,
+    unused_fixtures: Vec<WorkflowUnusedFixture>,
+    limits: &Limits,
+) -> WorkflowSimulateResponse {
+    let program = evaluation.program.as_ref();
+    let pending = evaluation
+        .frontier()
+        .map(|operation| WorkflowPendingFixture {
+            operation_id: operation.trace.id.clone(),
+            branch_path: operation.key.branch_path.clone(),
+            action_id: operation.request.action_id.clone(),
+            occurrence: operation.request.occurrence,
+            kind: operation.request.kind,
+            choices: match operation.request.kind {
+                WorkflowOperationKind::UserDecision => program
+                    .and_then(|program| {
+                        program
+                            .actions
+                            .iter()
+                            .find(|action| action.id == operation.request.action_id)
+                    })
+                    .map(|action| action.choices.clone())
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            },
+            accepts: operation.accepts.clone(),
+        })
+        .collect();
+    let truncated = evaluation.operations.len() > limits.max_trace_operations;
+    let trace = evaluation
+        .operations
+        .iter()
+        .take(limits.max_trace_operations)
+        .map(|operation| operation.trace.clone())
+        .collect();
+    WorkflowSimulateResponse {
+        kind: WorkflowSimulationKind::Simulation,
+        draft_revision: request.draft_revision,
+        bundle_digest: digest.to_owned(),
+        scenario_digest: scenario_digest(request),
+        status: simulation_status(evaluation.status),
+        pending,
+        trace,
+        diagnostics: evaluation.diagnostics.clone(),
+        unused_fixtures,
+        truncated,
+        result: evaluation.result.clone(),
+    }
+}

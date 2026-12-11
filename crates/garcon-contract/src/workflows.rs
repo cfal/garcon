@@ -330,6 +330,8 @@ pub struct WorkflowTraceAttempt {
     pub status: WorkflowOperationStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -609,6 +611,8 @@ pub struct WorkflowRunsResponse {
 pub struct WorkflowRunDetail {
     pub run: WorkflowRun,
     pub budget: WorkflowBudgetUsage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostic: Option<WorkflowDiagnostic>,
     #[serde(deserialize_with = "read_data")]
     pub inputs: WorkflowData,
     pub trace: Vec<WorkflowTraceOperation>,

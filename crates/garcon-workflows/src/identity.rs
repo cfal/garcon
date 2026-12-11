@@ -67,9 +67,12 @@ impl Checkpoint {
     pub(crate) fn belongs_to(&self, domain: &Domain) -> bool {
         match (&self.origin, domain) {
             (CheckpointOrigin::Simulated, Domain::Simulation) => true,
-            (CheckpointOrigin::Live { run_id, .. }, Domain::Live { run_id: current, .. }) => {
-                run_id == current
-            }
+            (
+                CheckpointOrigin::Live { run_id, .. },
+                Domain::Live {
+                    run_id: current, ..
+                },
+            ) => run_id == current,
             _ => false,
         }
     }

@@ -96,7 +96,29 @@ pub struct ForkChatInput<'a> {
     pub target_chat_id: &'a ChatId,
     pub signal: TranscriptReadSignal<'a>,
     pub up_to_ordinal: Option<u64>,
-    pub allow_handoff_fork: bool,
+    pub fidelity: ForkFidelity,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForkFidelity {
+    Ordinary {
+        allow_handoff_fork: bool,
+    },
+    RequiredNativePoint {
+        transcript_view_id: String,
+        anchor_ordinal: u64,
+    },
+}
+
+impl ForkFidelity {
+    fn allows_handoff_fork(&self) -> bool {
+        matches!(
+            self,
+            Self::Ordinary {
+                allow_handoff_fork: true
+            }
+        )
+    }
 }
 
 fn warn_seed_cleanup(chat: &str, error: &dyn Error) {
@@ -162,8 +184,25 @@ impl ForkChatService {
             target_chat_id,
             signal,
             up_to_ordinal,
-            allow_handoff_fork,
+            fidelity,
         } = input;
+        let allow_handoff_fork = fidelity.allows_handoff_fork();
+        let required_point = match &fidelity {
+            ForkFidelity::RequiredNativePoint {
+                transcript_view_id,
+                anchor_ordinal,
+            } => {
+                if up_to_ordinal.is_none() {
+                    return Err(native_point_refused(
+                        ErrorCode::VALIDATION_FAILED,
+                        "A required native point fork needs a fork point",
+                    )
+                    .into());
+                }
+                Some((transcript_view_id.as_str(), *anchor_ordinal))
+            }
+            ForkFidelity::Ordinary { .. } => None,
+        };
         signal.check()?;
         let started_at = self.clock.now_ms();
         let source_key = self.ledger.capture_chat_key(source_chat_id)?;
@@ -177,6 +216,11 @@ impl ForkChatService {
             .ledger
             .current_view_for_pin(&source_key, &source_pin)?
             .ok_or_else(|| unavailable("Source transcript is unavailable"))?;
+        if let Some((expected_view, _)) = required_point
+            && source_view.view_id.as_str() != expected_view
+        {
+            return Err(stale_native_point().into());
+        }
         let watermark = self.ledger.high_watermark(source_chat_id)?;
         let ordinal = up_to_ordinal.unwrap_or(watermark.ordinal);
         if ordinal > watermark.ordinal {
@@ -212,6 +256,22 @@ impl ForkChatService {
                     .await?
             }
         };
+        if let Some((_, expected_anchor)) = required_point {
+            if source
+                .agent_session_id
+                .as_ref()
+                .is_none_or(|id| id.is_empty())
+            {
+                return Err(native_point_refused(
+                    ErrorCode::NATIVE_SESSION_NOT_FOUND,
+                    "The source chat has no native session to fork",
+                )
+                .into());
+            }
+            if anchor.is_none_or(|anchor| anchor.ordinal != expected_anchor) {
+                return Err(stale_native_point().into());
+            }
+        }
         let mut native = None;
         let mut cleanup = None;
         if source
@@ -238,6 +298,14 @@ impl ForkChatService {
                 })) => {
                     native = Some(session);
                     cleanup = Some(*owner);
+                }
+                Ok(None) if required_point.is_some() => {
+                    signal.check()?;
+                    return Err(native_point_refused(
+                        ErrorCode::OPERATION_UNSUPPORTED,
+                        "The source agent cannot fork natively at this point",
+                    )
+                    .into());
                 }
                 Ok(Some(ForkedAgentSessionOutcome::Unmaterialized)) if !allow_handoff_fork => {
                     signal.check()?;
@@ -635,6 +703,19 @@ async fn rollback_target(
 
 fn unavailable(message: &'static str) -> DomainError {
     DomainError::new(ErrorCode::TRANSCRIPT_UNAVAILABLE, message, 422, false)
+}
+
+fn native_point_refused(code: ErrorCode, message: &'static str) -> DomainError {
+    DomainError::new(code, message, 422, false)
+}
+
+fn stale_native_point() -> DomainError {
+    DomainError::new(
+        ErrorCode::STALE_TRANSCRIPT_VIEW,
+        "The fork checkpoint no longer names a native point in the source's current binding",
+        409,
+        false,
+    )
 }
 
 async fn native_fork_anchor<'a>(
