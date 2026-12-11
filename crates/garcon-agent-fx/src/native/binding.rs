@@ -124,12 +124,12 @@ impl FxNativeSessionCodec {
         if reference.owner_id != FX_AGENT_ID || reference.schema_version != SCHEMA_VERSION {
             return Err(FxBindingProblem::Foreign);
         }
-        if let Some(session_id) = fields.get(SESSION_ID) {
+        if Self::is_opaque(reference) {
             if fields.len() != 1 {
                 return Err(FxBindingProblem::Foreign);
             }
             return Ok(FxNativeBinding {
-                session_id: validated_root_id(session_id)?.to_owned(),
+                session_id: validated_root_id(&fields[SESSION_ID])?.to_owned(),
             });
         }
         if let Some(agent_session_id) = fields.get("agentSessionId") {
@@ -139,10 +139,10 @@ impl FxNativeSessionCodec {
             let session_id = validated_root_id(agent_session_id)?;
             let marker = create_fx_native_path(session_id);
             let only_live = fields.keys().all(|key| LIVE_KEYS.contains(&key.as_str()));
-            let valid_endpoint = match fields.get("modelEndpointId") {
-                None | Some(Value::Null) | Some(Value::String(_)) => true,
-                _ => false,
-            };
+            let valid_endpoint = matches!(
+                fields.get("modelEndpointId"),
+                None | Some(Value::Null) | Some(Value::String(_))
+            );
             if !only_live || !valid_endpoint || path.as_str() != marker.as_deref() {
                 return Err(FxBindingProblem::Foreign);
             }
@@ -303,7 +303,7 @@ mod tests {
         assert_eq!(encoded.value.as_value(), &json!({"sessionId": ROOT}));
         assert!(FxNativeSessionCodec::is_opaque(&encoded));
         let wire = serde_json::to_string(&encoded).unwrap();
-        let restored: AgentNativeSessionRef = serde_json::from_str(&wire).unwrap();
+        let restored: AgentNativeSessionRef = garcon_js::json::from_str(&wire).unwrap();
         assert_eq!(
             FxNativeSessionCodec::decode(Some(&restored)).unwrap(),
             binding
@@ -328,7 +328,6 @@ mod tests {
             json!({"path": "!fx:other-session", "agentSessionId": ROOT}),
             json!({"path": "/real/file.jsonl", "agentSessionId": ROOT}),
             json!({"path": format!("!claude:{ROOT}"), "agentSessionId": ROOT}),
-            json!({"path": format!("!fx:{ROOT}"), "agentSessionId": "last"}),
             json!({"path": format!("!fx:{ROOT}"), "agentSessionId": ROOT, "extra": 1}),
             json!({"agentSessionId": ROOT}),
             json!({"path": format!("!fx:{ROOT}")}),
@@ -343,6 +342,11 @@ mod tests {
                 "{value}"
             );
         }
+        let reserved = reference(json!({"path": format!("!fx:{ROOT}"), "agentSessionId": "last"}));
+        assert_eq!(
+            FxNativeSessionCodec::decode(Some(&reserved)).unwrap_err(),
+            FxBindingProblem::InvalidSessionId
+        );
         let mut foreign = live(ROOT);
         foreign.owner_id = "claude".to_owned();
         assert_eq!(

@@ -59,7 +59,7 @@ describe.skipIf(!FX_BINARY)('scripted fx handoff forks', () => {
       const source = await fixture.client.getMessages(sourceChatId);
       const sourceNative = await fxNativeSession(fixture, sourceChatId);
       const nativeRoot = join(fixture.executionDirs.home, '.fx', 'sessions', 'v2');
-      expect(await readdir(nativeRoot)).toEqual([sourceNative.agentSessionId]);
+      expect(await nativeSessionIds(nativeRoot)).toEqual([sourceNative.agentSessionId]);
 
       const chatId = fixture.newChatId();
       const request = {
@@ -93,7 +93,8 @@ describe.skipIf(!FX_BINARY)('scripted fx handoff forks', () => {
       });
       expect(binding.agentSessionId).toBeNull();
       expect(binding.nativeSession).toBeNull();
-      expect(await readdir(nativeRoot)).toEqual([sourceNative.agentSessionId]);
+      expect(binding.nativeSeedReceipt).toBeNull();
+      expect(await nativeSessionIds(nativeRoot)).toEqual([sourceNative.agentSessionId]);
       expect(await Bun.file(join(fixture.executionDirs.home, 'fork-command')).exists()).toBe(false);
       expect(await fixture.client.getMessages(sourceChatId)).toEqual(source);
       expect(testEnvironment.model.requests()).toHaveLength(2);
@@ -101,3 +102,10 @@ describe.skipIf(!FX_BINARY)('scripted fx handoff forks', () => {
     }, fxProbeFixtureOptions(testEnvironment.fixtureOptions, FX_BINARY));
   }, TURN_TIMEOUT_MS);
 });
+
+async function nativeSessionIds(nativeRoot: string): Promise<string[]> {
+  return (await readdir(nativeRoot, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && entry.name !== '.tmp')
+    .map(entry => entry.name)
+    .toSorted();
+}

@@ -141,8 +141,8 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
       expect(fx.models.map((model) => model.value)).toEqual(['default', FX_TEST_MODEL]);
       expect(fx.supportsSteering).toBe(true);
       expect(fx.supportsFork).toBe(true);
-      expect(fx.supportsForkAtMessage).toBe(false);
-      expect(fx.supportsForkWhileRunning).toBe(false);
+      expect(fx.supportsForkAtMessage).toBe(true);
+      expect(fx.supportsForkWhileRunning).toBe(true);
       expect(fx.supportsImages).toBe(false);
       expect(fx.supportedPermissionModes).toEqual(['default']);
       expect(await fixture.client.get<Record<string, AgentAuthStatus>>(fxAuthUrl(fixture.client.executorId)))

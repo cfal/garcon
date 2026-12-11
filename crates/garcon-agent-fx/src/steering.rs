@@ -21,12 +21,7 @@ impl AcpTurnSteering for FxSteering {
     }
 
     fn echoed_request(&self, update: &Map<String, Value>) -> Option<AcpJsonRpcId> {
-        if update
-            .get("update")?
-            .get("sessionUpdate")?
-            .as_str()?
-            != "user_message_chunk"
-        {
+        if update.get("update")?.get("sessionUpdate")?.as_str()? != "user_message_chunk" {
             return None;
         }
         AcpJsonRpcId::of(

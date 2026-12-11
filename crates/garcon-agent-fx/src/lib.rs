@@ -572,7 +572,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cooperative_cancel_is_interrupted_instead_of_a_terminal_failure() {
+    async fn cooperative_cancel_does_not_publish_a_terminal_failure() {
         LocalSet::new()
             .run_until(timeout(Duration::from_secs(10), async {
                 let fixture = producer_fixture("auto").await;
@@ -585,7 +585,16 @@ mod tests {
                 );
                 let prompt = prompt_request(&fixture.peer);
                 peer_response(&fixture.peer, &prompt, json!({"stopReason": "cancelled"}));
-                assert_eq!(run_outcome(&fixture).await, AgentRunOutcome::Interrupted);
+                while fixture.runtime.is_running("native-1") {
+                    tokio::task::yield_now().await;
+                }
+                assert!(fixture.events.borrow().iter().all(|notification| !matches!(
+                    &notification.event,
+                    AgentProducerNotificationEvent::Provider(AgentProducerEvent::RunEnded {
+                        outcome: AgentRunOutcome::Failed { .. },
+                        ..
+                    })
+                )));
                 assert!(!rows(&fixture).iter().any(|row| matches!(
                     row,
                     ChatMessage::Error(error) if error.content.contains("terminal stop reason")

@@ -57,7 +57,7 @@ impl FxHistoryReader {
             let _ = client.close_confirmed().await;
             return Err(error);
         }
-        Ok(Self { client })
+        Ok(Self::from_client(client))
     }
 
     pub(crate) fn from_client(client: Rc<AcpClient>) -> Self {
@@ -218,6 +218,7 @@ mod tests {
     use tokio::{
         fs,
         sync::mpsc::{UnboundedReceiver, unbounded_channel},
+        task::LocalSet,
     };
 
     use super::*;
@@ -360,6 +361,12 @@ mod tests {
 
     #[tokio::test]
     async fn real_acp_client_reads_and_spools_every_page_oldest_first() {
+        LocalSet::new()
+            .run_until(real_acp_client_reads_and_spools_every_page_oldest_first_on_local_set())
+            .await;
+    }
+
+    async fn real_acp_client_reads_and_spools_every_page_oldest_first_on_local_set() {
         let (client, control, mut received) = client();
         initialize(&client, &control, &mut received, initialization()).await;
         let root = tempfile::tempdir().unwrap();
@@ -419,6 +426,13 @@ mod tests {
 
     #[tokio::test]
     async fn external_busy_preserves_the_owner_and_existing_history_and_yields_no_pages() {
+        LocalSet::new()
+            .run_until(external_busy_preserves_the_owner_and_existing_history_and_yields_no_pages_on_local_set())
+            .await;
+    }
+
+    async fn external_busy_preserves_the_owner_and_existing_history_and_yields_no_pages_on_local_set()
+     {
         let (client, control, mut received) = client();
         initialize(&client, &control, &mut received, initialization()).await;
         let (_external_process, external) = FakeAcpProcess::create();
@@ -463,6 +477,13 @@ mod tests {
 
     #[tokio::test]
     async fn malformed_newest_metadata_yields_no_import_and_preserves_existing_history() {
+        LocalSet::new()
+            .run_until(malformed_newest_metadata_yields_no_import_and_preserves_existing_history_on_local_set())
+            .await;
+    }
+
+    async fn malformed_newest_metadata_yields_no_import_and_preserves_existing_history_on_local_set()
+     {
         let (client, control, mut received) = client();
         initialize(&client, &control, &mut received, initialization()).await;
         let root = tempfile::tempdir().unwrap();
@@ -495,6 +516,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_corrupt_frame_mixed_with_valid_history_yields_no_import_and_preserves_existing_history()
+     {
+        LocalSet::new()
+            .run_until(a_corrupt_frame_mixed_with_valid_history_yields_no_import_and_preserves_existing_history_on_local_set())
+            .await;
+    }
+
+    async fn a_corrupt_frame_mixed_with_valid_history_yields_no_import_and_preserves_existing_history_on_local_set()
      {
         let (client, control, mut received) = client();
         initialize(&client, &control, &mut received, initialization()).await;
@@ -529,6 +557,14 @@ mod tests {
 
     #[tokio::test]
     async fn refuses_a_wrong_agent_version_or_missing_page_capability_before_load() {
+        LocalSet::new()
+            .run_until(
+                refuses_a_wrong_agent_version_or_missing_page_capability_before_load_on_local_set(),
+            )
+            .await;
+    }
+
+    async fn refuses_a_wrong_agent_version_or_missing_page_capability_before_load_on_local_set() {
         let mut wrong_agent = initialization();
         wrong_agent["agentInfo"]["name"] = "other".into();
         let mut wrong_version = initialization();

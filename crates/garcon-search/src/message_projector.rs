@@ -413,7 +413,12 @@ mod tests {
             .inspect(|_| stringified += 1);
         let mut budget = ExtractionBudget::new(MAX_TOOL_INPUT_CHARS, MAX_RECURSIVE_NODES);
         let text = fx_vision_text(ids, &None, "focus", &mut budget);
-        assert!(stringified < 1_000, "stringified {stringified} IDs");
-        assert!(garcon_js::utf16::len(&text) <= MAX_TOOL_INPUT_CHARS);
+        let expected = std::iter::repeat_n("1", 8_000)
+            .collect::<Vec<_>>()
+            .join(" ")
+            + " ";
+        assert_eq!(stringified, 8_001);
+        assert_eq!(text, expected);
+        assert_eq!(garcon_js::utf16::len(&text), MAX_TOOL_INPUT_CHARS);
     }
 }

@@ -50,7 +50,8 @@ describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
     const steeredReply = marker('STEERED_REPLY');
     const held = testEnvironment.model.scriptHeldTurn([chatCompletionsText(firstReply)]);
     testEnvironment.model.scriptTurn((request) => {
-      expect(request.userTexts.at(-1)).toBe(steer);
+      expect(request.userTexts.at(-1)).toContain('<user_steering>');
+      expect(request.userTexts.at(-1)).toContain(steer);
       return [chatCompletionsText(steeredReply)];
     });
 
@@ -89,7 +90,7 @@ describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
         expect(assistantContents(transcript).join('\n')).toContain(steeredReply);
         expect(testEnvironment.model.requests()).toHaveLength(2);
         expect(testEnvironment.model.requests()[0]?.userTexts.join('\n')).not.toContain(steer);
-        expect(testEnvironment.model.requests()[1]?.userTexts.filter(text => text === steer)).toHaveLength(1);
+        expect(testEnvironment.model.requests()[1]?.userTexts.join('\n').split(steer)).toHaveLength(2);
         testEnvironment.model.assertSettled();
       }, fxProbeFixtureOptions(testEnvironment.fixtureOptions, FX_BINARY));
     } finally {
