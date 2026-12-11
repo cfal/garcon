@@ -303,7 +303,7 @@ fn tlv5_l01_04_ordinary_readers_do_not_reach_native_or_private_history() {
         ),
         (
             "export",
-            include_str!("../../../garcon-chats/src/transcript_export/mod.rs"),
+            include_str!("../../../garcon-chats/src/transcript_export.rs"),
             ".with_stored_snapshot(",
         ),
     ] {
