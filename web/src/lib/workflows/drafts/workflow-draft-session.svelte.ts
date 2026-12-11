@@ -67,6 +67,7 @@ export class WorkflowDraftSession {
 	pane = $state<WorkflowEditorPane>('source');
 	sourceRatio = $state(0.5);
 	published = $state.raw<WorkflowPublishedLink | null>(null);
+	persistFailed = $state(false);
 	readonly source: WorkflowSourceBuffer;
 	readonly view: WorkflowSourceView;
 	readonly manifest: WorkflowManifestState | null;
@@ -158,9 +159,32 @@ export class WorkflowDraftSession {
 		return this.title || this.validation.result?.response.program?.name || '';
 	}
 
+	get canSimulate(): boolean {
+		const manifest = this.manifest;
+		return (
+			this.simulation.activity !== 'running' &&
+			(!manifest || (manifest.bundle !== null && !manifest.capturing && !manifest.stale))
+		);
+	}
+
+	get canCheck(): boolean {
+		const manifest = this.manifest;
+		return !manifest || (manifest.bundle !== null && !manifest.capturing && !manifest.stale);
+	}
+
+	checkNow(): void {
+		if (this.canCheck) void this.validation.flush();
+	}
+
+	simulate(options: { pinned?: boolean } = {}): void {
+		if (this.canSimulate) void this.simulation.run(options);
+	}
+
 	get canLaunch(): boolean {
 		const result = this.validation.result;
-		if (this.manifest && (!this.manifest.bundle || this.manifest.stale)) return false;
+		if (this.manifest && (!this.manifest.bundle || this.manifest.capturing || this.manifest.stale)) {
+			return false;
+		}
 		return (
 			result !== null &&
 			this.validation.status === 'idle' &&
@@ -207,10 +231,11 @@ export class WorkflowDraftSession {
 		const manifest = this.manifest;
 		if (manifest) {
 			if (!manifest.paths.includes(ref.relativeFile) || !this.deps.openFile) return false;
+			const document = manifest.documentFor(ref.relativeFile);
 			this.deps.openFile({
 				executorId: manifest.executorId,
-				projectPath: manifest.rootPath ?? manifest.projectPath,
-				relativePath: ref.relativeFile,
+				projectPath: document?.canonicalFileRootPath ?? manifest.rootPath ?? manifest.projectPath,
+				relativePath: document?.relativePath ?? ref.relativeFile,
 				origin,
 				line: ref.line,
 			});
@@ -239,7 +264,7 @@ export class WorkflowDraftSession {
 		if (this.#disposed) return;
 		if (this.#persistTimer) clearTimeout(this.#persistTimer);
 		this.#persistTimer = null;
-		this.deps.storage.write(this.record());
+		this.persistFailed = !this.deps.storage.write(this.record());
 	}
 
 	record(): PersistedWorkflowDraft {

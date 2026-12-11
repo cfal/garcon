@@ -35,6 +35,10 @@
 		return m.workflow_validation_ok();
 	});
 
+	$effect(() => {
+		if (!visible) dialog = null;
+	});
+
 	function startedRun(run: WorkflowRun): void {
 		dialog = null;
 		workflows.openRun(run.runId);
@@ -74,8 +78,18 @@
 	{#if validation.status === 'failed' && validation.error}
 		<span class="sr-only">{validation.error}</span>
 	{/if}
+	{#if session.persistFailed}
+		<span role="alert" class="text-xs text-destructive" data-workflow-persist-failed>
+			{m.workflow_persist_failed()}
+		</span>
+	{/if}
 	<div class="ml-auto flex items-center gap-1.5">
-		<button type="button" class="workflow-button" onclick={() => void validation.flush()}>
+		<button
+			type="button"
+			class="workflow-button"
+			disabled={!session.canCheck}
+			onclick={() => session.checkNow()}
+		>
 			<CheckCheck class="h-3.5 w-3.5" aria-hidden="true" />{m.workflow_validate()}
 		</button>
 		<button

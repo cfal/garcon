@@ -138,7 +138,11 @@ describe('workflow manifest capture', () => {
 		const digest = manifest.captured?.bundleDigest;
 		fail = true;
 		expect(await manifest.capture()).toBe(false);
-		expect(manifest.failure).toEqual({ message: 'Synthetic conflict', code: 'FILE_REVISION_CONFLICT' });
+		expect(manifest.failure).toEqual({
+			kind: 'request',
+			message: 'Synthetic conflict',
+			code: 'FILE_REVISION_CONFLICT',
+		});
 		expect(manifest.captured?.bundleDigest).toBe(digest);
 		expect(manifest.bundle?.files['workflow.lua']).toBe('captured');
 	});
@@ -148,6 +152,7 @@ describe('workflow manifest capture', () => {
 		expect(manifest.addHelper('../escape.lua')).toBe('invalid');
 		expect(manifest.addHelper('/absolute.lua')).toBe('invalid');
 		expect(manifest.addHelper('helpers/a.lua')).toBe('duplicate');
+		expect(manifest.addHelper('Helpers/A.lua')).toBe('duplicate');
 		expect(manifest.addHelper(' helpers/c.lua ')).toBeNull();
 		expect(manifest.paths).toContain('helpers/c.lua');
 	});
@@ -167,7 +172,66 @@ describe('workflow manifest capture', () => {
 			},
 		});
 		expect(parsed?.helpers).toEqual(['ok.lua']);
+		expect(
+			parseManifestSnapshot({
+				executorId: 'local',
+				projectPath: '/p',
+				entry: 'Main.lua',
+				helpers: ['main.lua', 'Lib.lua', 'lib.lua'],
+			})?.helpers,
+		).toEqual(['Lib.lua']);
 		expect(parsed?.captured?.bundle.files['workflow.lua']).toBe('x');
 		expect(parseManifestSnapshot({ executorId: 'local', projectPath: '/p', entry: '../x.lua' })).toBeNull();
+	});
+});
+
+describe('workflow manifest Files buffers', () => {
+	it('overlays an unsaved buffer opened from a parent folder root', async () => {
+		const parent = document('project/workflow.lua', 'return workflow { name = "Parent buffer" }', {
+			canonicalFileRootPath: '/synthetic',
+			dirty: true,
+			loadedRevision: 'rev-parent',
+		});
+		const { manifest, requests } = harness([parent]);
+		expect(await manifest.capture()).toBe(true);
+		expect(requests[0].files[0]).toEqual({
+			path: 'workflow.lua',
+			expectedRevision: 'rev-parent',
+			buffer: {
+				identity: {
+					executorId: 'local',
+					canonicalFileRootPath: '/synthetic',
+					normalizedRelativePath: 'project/workflow.lua',
+				},
+				content: 'return workflow { name = "Parent buffer" }',
+			},
+		});
+		expect(manifest.documentFor('workflow.lua')).toBe(parent);
+		expect(manifest.unsavedPaths().has('workflow.lua')).toBe(true);
+	});
+
+	it('ignores documents from another executor', async () => {
+		const remote = document('workflow.lua', 'remote', { executorId: 'remote', dirty: true });
+		const { manifest, requests } = harness([remote]);
+		await manifest.capture();
+		expect(requests[0].files[0]).toEqual({ path: 'workflow.lua' });
+	});
+
+	it.each([
+		['loading', [document('workflow.lua', '', { loading: true })]],
+		['no-baseline', [document('workflow.lua', 'edited', { dirty: true, loadedRevision: null })]],
+		[
+			'ambiguous',
+			[
+				document('workflow.lua', 'one', { dirty: true }),
+				document('project/workflow.lua', 'two', { canonicalFileRootPath: '/synthetic' }),
+			],
+		],
+	] as const)('refuses to capture over a %s buffer without contacting the executor', async (reason, documents) => {
+		const { manifest, requests } = harness([...documents]);
+		expect(await manifest.capture()).toBe(false);
+		expect(requests).toHaveLength(0);
+		expect(manifest.failure).toEqual({ kind: 'buffer', reason, path: 'workflow.lua' });
+		expect(manifest.captured).toBeNull();
 	});
 });

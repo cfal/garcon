@@ -144,19 +144,21 @@ export class WorkflowScenarioState {
 		this.#changed();
 	}
 
-	replaceObservation(index: number, observation: WorkflowObservation): void {
-		const current = this.fixtures[index];
-		if (!current) return;
+	replaceObservationFor(key: string, observation: WorkflowObservation): boolean {
+		const index = this.fixtures.findIndex((fixture) => fixtureKey(fixture) === key);
+		if (index < 0) return false;
 		const next = [...this.fixtures];
-		next[index] = { ...current, observation };
+		next[index] = { ...next[index], observation };
 		this.fixtures = next;
 		this.presetId = null;
 		this.#changed();
+		return true;
 	}
 
-	removeFixture(index: number): void {
-		if (!this.fixtures[index]) return;
-		this.fixtures = this.fixtures.filter((_, entryIndex) => entryIndex !== index);
+	removeFixtureFor(key: string): void {
+		const next = this.fixtures.filter((fixture) => fixtureKey(fixture) !== key);
+		if (next.length === this.fixtures.length) return;
+		this.fixtures = next;
 		this.presetId = null;
 		this.#changed();
 	}

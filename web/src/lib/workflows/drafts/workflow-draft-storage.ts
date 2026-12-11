@@ -1,11 +1,12 @@
 import { WORKFLOW_MAX_BUNDLE_BYTES } from '$shared/workflow-types';
 import { WORKFLOW_UNTITLED_ENTRY } from '../simulation/workflow-presets.js';
+import { canPersistBrowserData } from '$lib/utils/browser-data-lifetime.js';
+import { setLocalStorageWithCacheRecovery } from '$lib/utils/local-storage-cache-recovery.js';
 import {
 	LOCAL_STORAGE_PREFIXES,
 	getLocalStorageItem,
 	removeLocalStorageItem,
 	removeLocalStorageItemsWithPrefix,
-	setLocalStorageItem,
 	workflowDraftStorageKey,
 } from '$lib/utils/local-persistence.js';
 import {
@@ -45,9 +46,11 @@ export interface PersistedWorkflowDraft {
 	readonly manifest: WorkflowManifestSnapshot | null;
 }
 
+export const WORKFLOW_PERSISTED_CAPTURE_BYTES = 256 * 1024;
+
 export interface WorkflowDraftStorage {
 	read(draftId: string): PersistedWorkflowDraft | null;
-	write(draft: PersistedWorkflowDraft): void;
+	write(draft: PersistedWorkflowDraft): boolean;
 	remove(draftId: string): void;
 	removeAll(): void;
 }
@@ -111,12 +114,35 @@ export function parsePersistedWorkflowDraft(
 	}
 }
 
+function capturedBytes(draft: PersistedWorkflowDraft): number {
+	const captured = draft.manifest?.captured;
+	if (!captured) return 0;
+	return Object.values(captured.bundle.files).reduce((total, content) => total + content.length, 0);
+}
+
+export function boundedDraft(draft: PersistedWorkflowDraft): PersistedWorkflowDraft {
+	if (!draft.manifest || capturedBytes(draft) <= WORKFLOW_PERSISTED_CAPTURE_BYTES) return draft;
+	return { ...draft, manifest: { ...draft.manifest, captured: null } };
+}
+
 export const browserWorkflowDraftStorage: WorkflowDraftStorage = {
 	read(draftId) {
 		return parsePersistedWorkflowDraft(draftId, getLocalStorageItem(workflowDraftStorageKey(draftId)));
 	},
 	write(draft) {
-		setLocalStorageItem(workflowDraftStorageKey(draft.draftId), JSON.stringify(draft));
+		if (!canPersistBrowserData()) return true;
+		try {
+			const storage = globalThis.localStorage;
+			if (!storage) return false;
+			setLocalStorageWithCacheRecovery(
+				storage,
+				workflowDraftStorageKey(draft.draftId),
+				JSON.stringify(boundedDraft(draft)),
+			);
+			return true;
+		} catch {
+			return false;
+		}
 	},
 	remove(draftId) {
 		removeLocalStorageItem(workflowDraftStorageKey(draftId));

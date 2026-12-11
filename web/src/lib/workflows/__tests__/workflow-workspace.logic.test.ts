@@ -12,7 +12,10 @@ function harness() {
 	const views = new Map<string, WorkflowRunViewSnapshot>();
 	const draftStorage: WorkflowDraftStorage = {
 		read: (draftId) => parsePersistedWorkflowDraft(draftId, drafts.get(draftId) ?? null),
-		write: (draft) => drafts.set(draft.draftId, JSON.stringify(draft)),
+		write: (draft) => {
+			drafts.set(draft.draftId, JSON.stringify(draft));
+			return true;
+		},
 		remove: (draftId) => drafts.delete(draftId),
 		removeAll: () => drafts.clear(),
 	};

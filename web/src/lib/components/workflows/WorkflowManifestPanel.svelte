@@ -25,6 +25,16 @@
 	const failureText = $derived.by(() => {
 		const failure = manifest.failure;
 		if (!failure) return null;
+		if (failure.kind === 'buffer') {
+			switch (failure.reason) {
+				case 'loading':
+					return m.workflow_capture_buffer_loading({ path: failure.path });
+				case 'ambiguous':
+					return m.workflow_capture_buffer_ambiguous({ path: failure.path });
+				case 'no-baseline':
+					return m.workflow_capture_buffer_no_baseline({ path: failure.path });
+			}
+		}
 		switch (failure.code) {
 			case 'FILE_REVISION_CONFLICT':
 			case 'FILE_CHANGED_DURING_READ':
