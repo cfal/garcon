@@ -4,7 +4,7 @@
 	import { WorkflowBudgetExtension } from '$lib/workflows/runs/workflow-budget-extension.svelte.js';
 	import type { WorkflowRunSession } from '$lib/workflows/runs/workflow-run-session.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
-	import { operationKindLabel, runActionErrorText } from './workflow-labels.js';
+	import { runActionErrorText } from './workflow-labels.js';
 	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
 
 	let {
@@ -67,7 +67,7 @@
 				{#if !extension.previewCurrent}
 					<p role="status" class="text-status-warning-foreground">{m.workflow_launch_preview_stale()}</p>
 				{/if}
-				<WorkflowPreviewSummary {preview} kindLabel={operationKindLabel} />
+				<WorkflowPreviewSummary {preview} />
 				{#if preview.requiresBypassConfirmation}
 					<label class="flex items-start gap-2 rounded border border-status-warning-border bg-status-warning p-2">
 						<input type="checkbox" bind:checked={extension.confirmBypass} disabled={!extension.previewCurrent} />

@@ -2,7 +2,6 @@ import { cleanup, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { WorkflowPreviewResponse } from '$shared/workflow-types';
 import WorkflowPreviewSummary from '../WorkflowPreviewSummary.svelte';
-import { operationKindLabel } from '../workflow-labels.js';
 
 afterEach(cleanup);
 
@@ -62,7 +61,6 @@ describe('WorkflowPreviewSummary', () => {
 		const rendered = render(WorkflowPreviewSummary, {
 			preview: preview(),
 			lastSimulationDigest: 'sha256:bundle-a',
-			kindLabel: operationKindLabel,
 		});
 		const text = rendered.container.textContent ?? '';
 		expect(rendered.container.querySelector('[data-workflow-preview-digest]')?.textContent).toContain(
@@ -74,6 +72,11 @@ describe('WorkflowPreviewSummary', () => {
 			),
 		).toBe('true');
 		expect(text).toContain('Budget: 7 launches');
+		expect(
+			[...rendered.container.querySelectorAll('tbody tr')].map((row) =>
+				row.querySelector('td span:nth-child(2)')?.textContent,
+			),
+		).toEqual(['Agent', 'Agent', 'Shell']);
 		expect(text).toContain('executor-remote (inherited)');
 		expect(text).toContain('/synthetic/project');
 		expect(text).toContain('Provider provider-one (inherited)');
@@ -93,7 +96,6 @@ describe('WorkflowPreviewSummary', () => {
 		const rendered = render(WorkflowPreviewSummary, {
 			preview: preview(),
 			lastSimulationDigest: 'sha256:bundle-b',
-			kindLabel: operationKindLabel,
 		});
 		expect(rendered.container.textContent).toContain('Source differs from the last simulation');
 	});

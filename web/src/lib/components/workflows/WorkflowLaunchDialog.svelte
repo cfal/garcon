@@ -11,7 +11,6 @@
 		type WorkflowStartReceipt,
 	} from '$lib/workflows/launch/workflow-launch.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
-	import { operationKindLabel } from './workflow-labels.js';
 	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
 
 	let {
@@ -163,7 +162,7 @@
 				{#if !launch.previewCurrent}
 					<p role="status" class="text-status-warning-foreground">{m.workflow_launch_preview_stale()}</p>
 				{/if}
-				<WorkflowPreviewSummary {preview} {lastSimulationDigest} kindLabel={operationKindLabel} />
+				<WorkflowPreviewSummary {preview} {lastSimulationDigest} />
 				{#if preview.requiresBypassConfirmation}
 					<label class="flex items-start gap-2 rounded border border-status-warning-border bg-status-warning p-2">
 						<input type="checkbox" bind:checked={launch.confirmBypass} disabled={!launch.previewCurrent} />

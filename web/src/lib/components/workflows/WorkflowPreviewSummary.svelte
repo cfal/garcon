@@ -1,17 +1,16 @@
 <script lang="ts">
 	import type { PermissionMode } from '$shared/chat-modes';
-	import type { WorkflowActionKind, WorkflowPreviewResponse } from '$shared/workflow-types';
+	import type { WorkflowPreviewResponse } from '$shared/workflow-types';
 	import * as m from '$lib/paraglide/messages.js';
+	import { operationKindLabel } from './workflow-labels.js';
 	import WorkflowProblems from './WorkflowProblems.svelte';
 
 	let {
 		preview,
 		lastSimulationDigest = null,
-		kindLabel,
 	}: {
 		preview: WorkflowPreviewResponse;
 		lastSimulationDigest?: string | null;
-		kindLabel: (kind: WorkflowActionKind) => string;
 	} = $props();
 
 	function inherited(field: string, inheritedFields: readonly string[]): string {
@@ -68,7 +67,7 @@
 					<tr class="border-b border-border align-top">
 						<td class="py-1 pr-2">
 							<span class="font-medium">{action.actionId}</span>
-							<span class="block text-muted-foreground">{kindLabel(action.kind)}</span>
+							<span class="block text-muted-foreground">{operationKindLabel(action.kind)}</span>
 							{#if action.script !== undefined}
 								<pre class="mt-1 max-h-24 overflow-auto whitespace-pre-wrap rounded bg-muted p-1 font-mono">{action.script}</pre>
 							{/if}
