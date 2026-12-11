@@ -71,6 +71,8 @@ const STDERR_LINE_SITE: &str = "codex.app_server.stderr_line";
 const EXIT_SITE: &str = "codex.app_server.exit";
 const START_SITE: &str = "codex.app_server.start";
 const SHUTDOWN_SITE: &str = "codex.app_server.shutdown";
+#[cfg(unix)]
+const EXIT_OBSERVATION_LOST: &str = "Codex app-server exit observation was lost";
 
 pub(crate) type CodexCliResolver = Rc<
     dyn Fn(&IndexMap<String, String>) -> LocalBoxFuture<'static, ExecutorResult<ResolvedCodexCli>>,
@@ -207,8 +209,11 @@ impl CodexAppServerProcess {
     fn signal(&self, signal: TerminationSignal) -> io::Result<()> {
         #[cfg(unix)]
         {
-            if self.exited.borrow().is_some() || self.exited.has_changed().is_err() {
+            if self.exited.borrow().is_some() {
                 return Ok(());
+            }
+            if self.exited.has_changed().is_err() {
+                return Err(io::Error::other(EXIT_OBSERVATION_LOST));
             }
             let pid = i32::try_from(self.pid).map_err(io::Error::other)?;
             let result = match signal {
@@ -228,10 +233,10 @@ impl CodexAppServerProcess {
 
     async fn exit_by(&self, deadline: Instant) -> Option<()> {
         let mut exited = self.exited.clone();
-        let exited = tokio::time::timeout_at(deadline, exited.wait_for(Option::is_some))
-            .await
-            .is_ok();
-        exited.then_some(())
+        match tokio::time::timeout_at(deadline, exited.wait_for(Option::is_some)).await {
+            Ok(Ok(_)) => Some(()),
+            Ok(Err(_)) | Err(_) => None,
+        }
     }
 }
 
@@ -337,6 +342,56 @@ mod tests {
                 assert_eq!(client.connect().await.unwrap_err().to_string(), message);
             })
             .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_lost_exit_observer_is_not_a_reaped_process() {
+        let (exit, exited) = watch::channel(None);
+        drop(exit);
+        let process = CodexAppServerProcess {
+            pid: u32::MAX,
+            stdin: mpsc::unbounded_channel().0,
+            exited,
+        };
+        assert!(
+            process
+                .exit_by(Instant::now() + Duration::from_secs(1))
+                .await
+                .is_none()
+        );
+        assert_eq!(
+            process
+                .signal(TerminationSignal::Sigkill)
+                .unwrap_err()
+                .to_string(),
+            EXIT_OBSERVATION_LOST
+        );
+        assert_eq!(
+            idle_client()
+                .shutdown_process(&process)
+                .await
+                .unwrap_err()
+                .to_string(),
+            EXIT_OBSERVATION_LOST
+        );
+
+        let (exit, exited) = watch::channel(None);
+        exit.send(Some(0)).unwrap();
+        drop(exit);
+        let reaped = CodexAppServerProcess {
+            pid: u32::MAX,
+            stdin: mpsc::unbounded_channel().0,
+            exited,
+        };
+        assert!(
+            reaped
+                .exit_by(Instant::now() + Duration::from_secs(1))
+                .await
+                .is_some()
+        );
+        reaped.signal(TerminationSignal::Sigkill).unwrap();
+        idle_client().shutdown_process(&reaped).await.unwrap();
     }
 
     #[tokio::test]
