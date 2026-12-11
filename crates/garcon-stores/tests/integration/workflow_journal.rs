@@ -17,7 +17,7 @@ use garcon_js::clock::ManualClock;
 use garcon_stores::workflows::{
     WorkflowJournal, WorkflowJournalOptions,
     errors::{WorkflowResult, WorkflowStoreErrorKind},
-    identity::operation_id,
+    identity::{checkpoint_id, checkpoint_source, operation_id},
     records::{
         AbandonRequest, AddItemRequest, AddOperationRequest, ArchiveRequest, AttemptOutcome,
         AttemptReservation, AttemptStatus, CheckpointCapture, ClaimOutcome, ClaimRequest,
@@ -1203,7 +1203,57 @@ fn reads_are_paged_and_payloads_are_bounded() {
     assert_eq!(rest.events.len(), 44);
     assert_eq!(rest.next_cursor, None);
     assert_eq!(rest.version, page.version);
+    let beyond = Some(u64::MAX);
+    assert!(
+        harness
+            .block(harness.journal.events(RUN.into(), beyond))
+            .unwrap()
+            .events
+            .is_empty()
+    );
+    assert!(
+        harness
+            .block(harness.journal.operations(RUN.into(), beyond))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert!(
+        harness
+            .block(harness.journal.attempts(RUN.into(), beyond))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert_eq!(
+        harness
+            .block(harness.journal.runs(RunFilter::Unarchived, beyond))
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    assert!(harness.journal.is_available());
     harness.close();
+}
+
+#[test]
+fn checkpoint_keys_resolve_to_their_exact_source_operation() {
+    let source = operation_id(RUN, &["0:checkpoint".into(), "checkpoint".into()], 4);
+    let key = checkpoint_id(&source, 12);
+    assert_eq!(checkpoint_source(&key), Some((source.as_str(), 12)));
+    for junk in [
+        "",
+        "/checkpoint/1",
+        "run/run-1/0/checkpoint/",
+        "run/run-1/0/checkpoint/01",
+        "run/run-1/0/checkpoint/+1",
+        "run/run-1/0/checkpoint/1a",
+        "run/run-1/0/checkpoint/99999999999",
+        "run/run-1/0",
+    ] {
+        assert_eq!(checkpoint_source(junk), None, "{junk}");
+    }
 }
 
 #[test]
