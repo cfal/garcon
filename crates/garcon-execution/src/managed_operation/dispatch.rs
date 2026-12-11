@@ -1,0 +1,102 @@
+use std::{error::Error, rc::Rc};
+
+use crate::{
+    command_ledger::{
+        CommandLedger, CommandLedgerRecord, CommandLedgerStatus, PRE_SCHEDULE_FAILURE_ERROR_CODE,
+        command_ledger_key,
+    },
+    fork_commands::ForkCommands,
+    start_commands::StartCommands,
+    turn_identity::TurnIdentity,
+    types::{ChatExecutionCommands, ExecutionOperationResult},
+};
+
+use super::{
+    ManagedChatStart, ManagedDispatch, ManagedDispatchError, ManagedPointFork, ManagedStopOutcome,
+    ManagedTurnKey,
+};
+
+pub struct ManagedOperations {
+    pub start: Rc<StartCommands>,
+    pub fork: Rc<ForkCommands>,
+    pub ledger: Rc<CommandLedger>,
+    pub execution: Rc<dyn ChatExecutionCommands>,
+}
+
+impl ManagedOperations {
+    pub async fn start_fresh(
+        &self,
+        request: ManagedChatStart,
+    ) -> Result<ManagedDispatch, ManagedDispatchError> {
+        let ManagedChatStart { turn_id, input } = request;
+        let turn = ManagedTurnKey {
+            chat_id: input.chat_id.clone(),
+            turn_id: turn_id.clone(),
+        };
+        let key = command_ledger_key("chat-start", &input.chat_id, &input.client_request_id);
+        match self.start.submit_managed_start(input, turn_id).await {
+            Ok(response) => Ok(ManagedDispatch {
+                turn,
+                accepted_at: response.accepted_at,
+            }),
+            Err(error) => Err(self.classify(&key, error).await),
+        }
+    }
+
+    pub async fn start_point_fork(
+        &self,
+        request: ManagedPointFork,
+    ) -> Result<ManagedDispatch, ManagedDispatchError> {
+        let turn = ManagedTurnKey {
+            chat_id: request.chat_id.clone(),
+            turn_id: request.turn_id.clone(),
+        };
+        let key = command_ledger_key("fork-run", &request.chat_id, &request.client_request_id);
+        match self.fork.submit_managed_point_fork_run(request).await {
+            Ok(response) => Ok(ManagedDispatch {
+                turn,
+                accepted_at: response.accepted.accepted_at,
+            }),
+            Err(error) => Err(self.classify(&key, error).await),
+        }
+    }
+
+    pub async fn stop(
+        &self,
+        turn: &ManagedTurnKey,
+    ) -> ExecutionOperationResult<ManagedStopOutcome> {
+        self.execution
+            .stop_exact_turn(
+                turn.chat_id.as_str(),
+                &TurnIdentity {
+                    turn_id: Some(turn.turn_id.clone()),
+                    client_request_id: None,
+                },
+            )
+            .await
+    }
+
+    async fn classify(&self, key: &str, error: Box<dyn Error>) -> ManagedDispatchError {
+        classify_dispatch_failure(self.ledger.get_record(key).await.as_ref(), error)
+    }
+}
+
+pub fn classify_dispatch_failure(
+    record: Option<&CommandLedgerRecord>,
+    error: Box<dyn Error>,
+) -> ManagedDispatchError {
+    let never_scheduled = record.is_none_or(|record| {
+        record.status == CommandLedgerStatus::Failed
+            && record
+                .error_code()
+                .is_some_and(|code| code == PRE_SCHEDULE_FAILURE_ERROR_CODE)
+    });
+    if never_scheduled {
+        ManagedDispatchError::Refused(error)
+    } else {
+        ManagedDispatchError::Uncertain(error)
+    }
+}
+
+#[cfg(test)]
+mod tests;

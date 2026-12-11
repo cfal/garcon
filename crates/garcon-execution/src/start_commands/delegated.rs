@@ -175,6 +175,7 @@ impl StartCommands {
                     ready,
                     progress_tasks,
                 }),
+                None,
             )
             .await?;
         let turn_id = record
