@@ -1,5 +1,8 @@
+import { stableJsonStringify } from '$shared/json';
 import type {
 	WorkflowBundle,
+	WorkflowDefinition,
+	WorkflowPublishRequest,
 	WorkflowSimulateRequest,
 	WorkflowSimulateResponse,
 	WorkflowSourceRef,
@@ -11,6 +14,8 @@ import type {
 	EditorPresentationSettings,
 } from '$lib/files/editor/code-editor-controller.svelte.js';
 import { WorkflowSourceView } from '../source/workflow-source-view.svelte.js';
+import { WorkflowIntentReceipt } from '../launch/workflow-intent-receipt.svelte.js';
+import { createRandomId } from '$lib/utils/random-id.js';
 import {
 	WorkflowManifestState,
 	type WorkflowManifestDeps,
@@ -46,7 +51,12 @@ export interface WorkflowManifestFileRequest {
 
 const EMPTY_BUNDLE: WorkflowBundle = { entry: '', files: {} };
 
+export type WorkflowPublishResult =
+	| { readonly ok: true; readonly definition: WorkflowDefinition }
+	| { readonly ok: false; readonly message: string; readonly outcomeUnknown: boolean };
+
 export interface WorkflowDraftSessionDeps {
+	publishDefinition?(request: WorkflowPublishRequest): Promise<WorkflowDefinition>;
 	manifest?: Omit<WorkflowManifestDeps, 'onCaptured' | 'onChange'>;
 	openFile?(request: WorkflowManifestFileRequest): void;
 	validate(request: WorkflowValidateRequest, signal: AbortSignal): Promise<WorkflowValidateResponse>;
@@ -68,6 +78,9 @@ export class WorkflowDraftSession {
 	sourceRatio = $state(0.5);
 	published = $state.raw<WorkflowPublishedLink | null>(null);
 	persistFailed = $state(false);
+	publishing = $state(false);
+	readonly startReceipt: WorkflowIntentReceipt;
+	readonly publishReceipt: WorkflowIntentReceipt;
 	readonly source: WorkflowSourceBuffer;
 	readonly view: WorkflowSourceView;
 	readonly manifest: WorkflowManifestState | null;
@@ -94,6 +107,12 @@ export class WorkflowDraftSession {
 		this.source = new WorkflowSourceBuffer(record.entry, record.content);
 		this.source.baseline = record.baseline;
 		this.source.dirty = record.baseline !== record.content;
+		this.startReceipt = new WorkflowIntentReceipt(record.receipts?.start ?? null, () =>
+			this.persistNow(),
+		);
+		this.publishReceipt = new WorkflowIntentReceipt(record.receipts?.publish ?? null, () =>
+			this.persistNow(),
+		);
 		this.manifest =
 			record.manifest && deps.manifest
 				? new WorkflowManifestState(record.manifest, {
@@ -224,6 +243,43 @@ export class WorkflowDraftSession {
 		this.schedulePersist();
 	}
 
+	async publish(name: string, asNew: boolean): Promise<WorkflowPublishResult> {
+		const publishDefinition = this.deps.publishDefinition;
+		const digest = this.validation.result?.response.bundleDigest;
+		if (this.publishing || !publishDefinition || !digest || !this.canLaunch || !name) {
+			return { ok: false, message: '', outcomeUnknown: false };
+		}
+		const existing = asNew ? null : this.published;
+		const bundle = this.bundle;
+		const receipt = this.publishReceipt.claim(
+			stableJsonStringify([name, existing, digest]),
+			() => existing?.definitionId ?? createRandomId(),
+		);
+		this.publishing = true;
+		try {
+			const definition = await publishDefinition({
+				requestId: receipt.requestId,
+				definitionId: receipt.definitionId ?? existing?.definitionId ?? createRandomId(),
+				...(existing ? { expectedRevision: existing.revision } : {}),
+				name,
+				bundle,
+			});
+			this.publishReceipt.settle(receipt);
+			this.setTitle(name);
+			this.setPublished({ definitionId: definition.definitionId, revision: definition.revision });
+			return { ok: true, definition };
+		} catch (error) {
+			this.publishReceipt.settle(receipt, error);
+			return {
+				ok: false,
+				message: error instanceof Error ? error.message : String(error),
+				outcomeUnknown: this.publishReceipt.uncertainFor(receipt.key),
+			};
+		} finally {
+			this.publishing = false;
+		}
+	}
+
 	setPublished(link: WorkflowPublishedLink): void {
 		this.published = link;
 		this.source.markBaseline();
@@ -290,6 +346,7 @@ export class WorkflowDraftSession {
 			sourceRatio: this.sourceRatio,
 			published: this.published,
 			manifest: this.manifest?.snapshot() ?? null,
+			receipts: { start: this.startReceipt.current, publish: this.publishReceipt.current },
 		};
 	}
 

@@ -13,7 +13,7 @@ import {
 	type WorkflowRunApi,
 	type WorkflowRunViewSnapshot,
 } from '../runs/workflow-run-session.svelte.js';
-import { pendingDecision, reviewLoopTrace } from './workflow-fixtures.js';
+import { outstanding, pendingDecision, reviewLoopTrace } from './workflow-fixtures.js';
 
 function run(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
 	return {
@@ -37,6 +37,7 @@ function detail(overrides: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail {
 		budget: { launchesUsed: 1, maxLaunches: 5 },
 		trace: reviewLoopTrace().slice(0, 2),
 		pending: [pendingDecision('op-review-1', 1)],
+		outstanding: outstanding(),
 		...overrides,
 	};
 }
@@ -295,42 +296,106 @@ describe('workflow run session', () => {
 		expect(session.actionsLocked).toBe(false);
 	});
 
-	it('keeps polling a stopped run until its running attempt settles, then stops', async () => {
-		const trace = reviewLoopTrace().slice(0, 2);
-		const running = structuredClone(trace);
-		running[1] = { ...running[1], status: 'running', attempts: [{ number: 1, status: 'running' }] };
-		const settled = structuredClone(trace);
-		settled[1] = { ...settled[1], status: 'unknown', attempts: [{ number: 1, status: 'unknown' }] };
-		const stopped = detail({ run: run({ status: 'stopped' }), trace: running, pending: [] });
+	it('keeps polling a stopped run while a claim beyond the loaded pages can settle, then stops', async () => {
+		const stopped = detail({
+			run: run({ status: 'stopped' }),
+			pending: [],
+			nextCursor: 'page-1',
+			outstanding: outstanding({ claimedAttempts: 1 }),
+		});
 		const getRun = vi.fn<WorkflowRunApi['getRun']>().mockResolvedValue(stopped);
 		const { session } = harness({ getRun });
 		sessions.push(session);
 		await session.refresh();
+		expect(session.model.nodes.every((node) => node.operation.attempts.every((attempt) => attempt.status !== 'running'))).toBe(true);
 		expect(session.canArchive).toBe(false);
 		session.poll();
 		await vi.waitFor(() => expect(getRun).toHaveBeenCalledTimes(2));
 
-		getRun.mockResolvedValue({ ...stopped, run: run({ status: 'stopped', journalVersion: 4 }), trace: settled });
+		getRun.mockResolvedValue({
+			...stopped,
+			run: run({ status: 'stopped', journalVersion: 4 }),
+			outstanding: outstanding({ canArchive: true }),
+		});
 		await vi.waitFor(() => expect(session.loading).toBe(false));
 		session.poll();
 		await vi.waitFor(() => expect(session.canArchive).toBe(true));
-		expect(session.model.byId.get('op-review-1')?.capabilities).toMatchObject({ abandonAttempt: 1 });
 		const reads = getRun.mock.calls.length;
 		session.poll();
 		expect(getRun).toHaveBeenCalledTimes(reads);
 	});
 
-	it('does not poll an archived terminal run even if an attempt still reads as running', async () => {
+	it('keeps polling a stopped run with an unresolved unknown until a later terminal reconciles it', async () => {
 		const trace = reviewLoopTrace().slice(0, 2);
-		trace[1] = { ...trace[1], status: 'running', attempts: [{ number: 1, status: 'running' }] };
-		const getRun = vi
-			.fn<WorkflowRunApi['getRun']>()
-			.mockResolvedValue(detail({ run: run({ status: 'stopped', archived: true }), trace, pending: [] }));
+		const unknown = structuredClone(trace);
+		unknown[1] = { ...unknown[1], status: 'unknown', attempts: [{ number: 1, status: 'unknown' }] };
+		const stopped = detail({
+			run: run({ status: 'stopped' }),
+			trace: unknown,
+			pending: [],
+			outstanding: outstanding({ unknownAttempts: 1, canAbandon: true }),
+		});
+		const getRun = vi.fn<WorkflowRunApi['getRun']>().mockResolvedValue(stopped);
 		const { session } = harness({ getRun });
 		sessions.push(session);
 		await session.refresh();
+		expect(session.canArchive).toBe(false);
+		expect(session.unresolvedUnknownAttempts).toBe(1);
+		expect(session.model.byId.get('op-review-1')?.capabilities).toMatchObject({ abandonAttempt: 1 });
 		session.poll();
-		expect(getRun).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(getRun).toHaveBeenCalledTimes(2));
+		await vi.waitFor(() => expect(session.loading).toBe(false));
+
+		const reconciled = structuredClone(trace);
+		reconciled[1] = { ...reconciled[1], status: 'completed', attempts: [{ number: 1, status: 'completed' }] };
+		getRun.mockResolvedValue({
+			...stopped,
+			run: run({ status: 'stopped', journalVersion: 4 }),
+			trace: reconciled,
+			outstanding: outstanding({ canArchive: true }),
+		});
+		session.poll();
+		await vi.waitFor(() => expect(session.canArchive).toBe(true));
+		expect(session.unresolvedUnknownAttempts).toBe(0);
+		expect(session.model.byId.get('op-review-1')?.capabilities).toMatchObject({ abandonAttempt: null });
+		const reads = getRun.mock.calls.length;
+		session.poll();
+		expect(getRun).toHaveBeenCalledTimes(reads);
+	});
+
+	it('never polls an archived run and polls an abandoned run only for live claims', async () => {
+		const archived = detail({
+			run: run({ status: 'stopped', archived: true }),
+			pending: [],
+			outstanding: outstanding({ claimedAttempts: 1, unknownAttempts: 1 }),
+		});
+		const archivedRun = harness({ getRun: vi.fn<WorkflowRunApi['getRun']>().mockResolvedValue(archived) });
+		sessions.push(archivedRun.session);
+		await archivedRun.session.refresh();
+		archivedRun.session.poll();
+		archivedRun.session.traceStale = true;
+		archivedRun.session.poll();
+		expect(archivedRun.api.getRun).toHaveBeenCalledTimes(1);
+
+		const retained = detail({
+			run: run({ status: 'abandoned' }),
+			pending: [],
+			outstanding: outstanding({ unknownAttempts: 1, canArchive: true }),
+		});
+		const abandoned = harness({ getRun: vi.fn<WorkflowRunApi['getRun']>().mockResolvedValue(retained) });
+		sessions.push(abandoned.session);
+		await abandoned.session.refresh();
+		expect(abandoned.session.canArchive).toBe(true);
+		expect(abandoned.session.unresolvedUnknownAttempts).toBe(0);
+		abandoned.session.poll();
+		expect(abandoned.api.getRun).toHaveBeenCalledTimes(1);
+
+		const claimed = { ...retained, outstanding: outstanding({ claimedAttempts: 1, unknownAttempts: 1 }) };
+		const settling = harness({ getRun: vi.fn<WorkflowRunApi['getRun']>().mockResolvedValue(claimed) });
+		sessions.push(settling.session);
+		await settling.session.refresh();
+		settling.session.poll();
+		await vi.waitFor(() => expect(settling.api.getRun).toHaveBeenCalledTimes(2));
 	});
 
 	it('keeps the published detail, and so the trace model, when a poll returns unchanged content', async () => {
@@ -384,31 +449,45 @@ describe('workflow run session', () => {
 		expect(session.decisionDraft('op-review-1')).toBeNull();
 	});
 
-	it('offers abandon for an unknown attempt of a stopped run and archive only once attempts settle', async () => {
+	it('takes abandon and archive eligibility from the whole-run outstanding counts', async () => {
 		const trace = reviewLoopTrace().slice(0, 2);
 		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 2, status: 'unknown' }] };
-		const stopped = detail({ run: run({ status: 'stopped' }), trace, pending: [] });
+		const stopped = detail({
+			run: run({ status: 'stopped' }),
+			trace,
+			pending: [],
+			outstanding: outstanding({ unknownAttempts: 1, canAbandon: true }),
+		});
 		const getRun = vi.fn<WorkflowRunApi['getRun']>().mockResolvedValue(stopped);
-		const { session } = harness({ getRun });
+		const abandon = vi.fn<WorkflowRunApi['abandon']>(async () => ({
+			run: run({ status: 'abandoned', journalVersion: 4 }),
+		}));
+		const archive = vi.fn<WorkflowRunApi['archive']>(async () => ({
+			run: run({ status: 'abandoned', archived: true, journalVersion: 4 }),
+		}));
+		const { session } = harness({ getRun, abandon, archive });
 		sessions.push(session);
 		await session.refresh();
 		expect(session.model.byId.get('op-write')?.capabilities).toMatchObject({ abandonAttempt: 2 });
-		expect(session.canArchive).toBe(true);
-
-		const running = structuredClone(trace);
-		running[1] = { ...running[1], status: 'running', attempts: [{ number: 1, status: 'running' }] };
-		getRun.mockResolvedValue({ ...stopped, run: run({ status: 'stopped', journalVersion: 4 }), trace: running });
-		await session.refresh();
 		expect(session.canArchive).toBe(false);
 
-		getRun.mockResolvedValue({ ...stopped, run: run({ status: 'stopped', archived: true, journalVersion: 5 }) });
-		await session.refresh();
+		getRun.mockReturnValue(new Promise(() => undefined));
+		expect(await session.abandon('op-write', 2)).toBe(true);
 		expect(session.model.byId.get('op-write')?.capabilities).toMatchObject({ abandonAttempt: null });
-		expect(session.canArchive).toBe(false);
 
-		getRun.mockResolvedValue({ ...stopped, run: run({ status: 'completed', journalVersion: 6 }) });
-		await session.refresh();
-		expect(session.model.byId.get('op-write')?.capabilities).toMatchObject({ abandonAttempt: null });
+		const settled = detail({
+			run: run({ status: 'abandoned', journalVersion: 4 }),
+			trace,
+			pending: [],
+			outstanding: outstanding({ unknownAttempts: 1, canArchive: true }),
+		});
+		const reopened = harness({ getRun: vi.fn<WorkflowRunApi['getRun']>().mockResolvedValue(settled), archive });
+		sessions.push(reopened.session);
+		await reopened.session.refresh();
+		expect(reopened.session.canArchive).toBe(true);
+		reopened.api.getRun = vi.fn(() => new Promise<never>(() => undefined));
+		expect(await reopened.session.archive()).toBe(true);
+		expect(reopened.session.canArchive).toBe(false);
 	});
 
 	it('reports committed run lifecycle mutations to its owner', async () => {
@@ -450,6 +529,8 @@ describe('workflow run session', () => {
 		['a transport failure', () => new TypeError('network')],
 		['a coded 5xx', () => new ApiError(503, 'Workflow storage is unavailable.', 'WORKFLOW_STORAGE_UNAVAILABLE')],
 		['an uncoded 5xx', () => new ApiError(502, 'Bad gateway')],
+		['a coded 408', () => new ApiError(408, 'The request timed out.', 'REQUEST_TIMEOUT')],
+		['a coded 425', () => new ApiError(425, 'Too early.', 'REQUEST_TOO_EARLY')],
 	])('retries an added operation under the same receipt after %s on the acknowledgement', async (_label, ackFailure) => {
 		const receipts = new Map<string, WorkflowRunResponse>();
 		const operations: string[] = [];

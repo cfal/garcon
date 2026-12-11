@@ -235,6 +235,13 @@
 				{m.workflow_run_trace_stale()}
 			</p>
 		{/if}
+		{#if !session.active && session.unresolvedUnknownAttempts > 0}
+			<p role="status" class="shrink-0 border-b border-status-warning-border bg-status-warning px-3 py-1.5 text-xs text-status-warning-foreground" data-workflow-unknown-outstanding>
+				{detail?.outstanding.canAbandon
+					? m.workflow_run_unknown_outstanding_abandonable({ count: session.unresolvedUnknownAttempts })
+					: m.workflow_run_unknown_outstanding({ count: session.unresolvedUnknownAttempts })}
+			</p>
+		{/if}
 		{#if detail?.pendingTruncated}
 			<p role="status" class="shrink-0 border-b border-border px-3 py-1.5 text-xs text-muted-foreground" data-workflow-pending-truncated>
 				{m.workflow_run_pending_truncated()}

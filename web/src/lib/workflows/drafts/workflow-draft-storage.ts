@@ -10,6 +10,10 @@ import {
 	workflowDraftStorageKey,
 } from '$lib/utils/local-persistence.js';
 import {
+	parseIntentReceipt,
+	type WorkflowIntentReceiptSnapshot,
+} from '../launch/workflow-intent-receipt.svelte.js';
+import {
 	parseManifestSnapshot,
 	type WorkflowManifestSnapshot,
 } from '../manifest/workflow-manifest.svelte.js';
@@ -44,6 +48,12 @@ export interface PersistedWorkflowDraft {
 	readonly sourceRatio: number;
 	readonly published: WorkflowPublishedLink | null;
 	readonly manifest: WorkflowManifestSnapshot | null;
+	readonly receipts?: WorkflowDraftReceipts;
+}
+
+export interface WorkflowDraftReceipts {
+	readonly start: WorkflowIntentReceiptSnapshot | null;
+	readonly publish: WorkflowIntentReceiptSnapshot | null;
 }
 
 export const WORKFLOW_PERSISTED_CAPTURE_BYTES = 256 * 1024;
@@ -68,6 +78,11 @@ function parseHelpers(value: unknown, entry: string): Record<string, string> {
 		if (path !== entry && typeof content === 'string') helpers[path] = content;
 	}
 	return helpers;
+}
+
+function parseReceipts(value: unknown): WorkflowDraftReceipts {
+	const source = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+	return { start: parseIntentReceipt(source.start), publish: parseIntentReceipt(source.publish) };
 }
 
 function parsePublished(value: unknown): WorkflowPublishedLink | null {
@@ -108,6 +123,7 @@ export function parsePersistedWorkflowDraft(
 			sourceRatio: clampRatio(value.sourceRatio),
 			published: parsePublished(value.published),
 			manifest: parseManifestSnapshot(value.manifest),
+			receipts: parseReceipts(value.receipts),
 		};
 	} catch {
 		return null;

@@ -18,10 +18,10 @@ import type {
 	WorkflowRunStatus,
 	WorkflowSourceRef,
 } from '$shared/workflow-types';
-import { isDefiniteMutationFailure } from '$lib/api/client.js';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
 import { createRandomId } from '$lib/utils/random-id.js';
 import type { EditorPresentationSettings } from '$lib/files/editor/code-editor-controller.svelte.js';
+import { isDefiniteWorkflowRejection } from '../launch/workflow-intent-receipt.svelte.js';
 import type { WorkflowEditorRuntimeModule } from '../source/workflow-editor-runtime.js';
 import { WorkflowSourceBuffer } from '../source/workflow-source-buffer.svelte.js';
 import { canonicalLfText, columnOf, sourceRefRange } from '../source/workflow-source-offsets.js';
@@ -126,13 +126,6 @@ function addOpenSignals(
 	}
 }
 
-function hasRunningAttempt(detail: WorkflowRunDetail): boolean {
-	return (
-		!detail.run.archived &&
-		detail.trace.some((operation) => operation.attempts.some((attempt) => attempt.status === 'running'))
-	);
-}
-
 function sameDetail(current: WorkflowRunDetail, next: WorkflowRunDetail): boolean {
 	return JSON.stringify(current) === JSON.stringify(next);
 }
@@ -170,7 +163,7 @@ export class WorkflowRunSession {
 		const detail = this.detail;
 		return buildWorkflowTraceModel('live', detail?.trace ?? [], detail?.pending ?? [], {
 			runActive: detail ? !isTerminalRunStatus(detail.run.status) : false,
-			runAbandonable: detail ? isAbandonable(detail.run) : false,
+			runAbandonable: detail ? detail.outstanding.canAbandon && isAbandonable(detail.run) : false,
 			additions: detail?.additions,
 		});
 	});
@@ -218,10 +211,13 @@ export class WorkflowRunSession {
 
 	get canArchive(): boolean {
 		const detail = this.detail;
-		if (!detail || detail.run.archived || !isTerminalRunStatus(detail.run.status)) return false;
-		return detail.trace.every((operation) =>
-			operation.attempts.every((attempt) => attempt.status !== 'running'),
-		);
+		return detail !== null && !detail.run.archived && detail.outstanding.canArchive;
+	}
+
+	get unresolvedUnknownAttempts(): number {
+		const detail = this.detail;
+		if (!detail || detail.run.archived || detail.run.status === 'abandoned') return 0;
+		return detail.outstanding.unknownAttempts;
 	}
 
 	setPane(pane: WorkflowRunPane): void {
@@ -261,9 +257,11 @@ export class WorkflowRunSession {
 	}
 
 	poll(): void {
-		if (this.#load) return;
 		const detail = this.detail;
-		if (detail && !this.active && !this.traceStale && !hasRunningAttempt(detail)) return;
+		if (this.#load || detail?.run.archived) return;
+		const settling =
+			detail !== null && (detail.outstanding.claimedAttempts > 0 || this.unresolvedUnknownAttempts > 0);
+		if (detail && !this.active && !this.traceStale && !settling) return;
 		void this.refresh();
 	}
 
@@ -407,7 +405,7 @@ export class WorkflowRunSession {
 			void this.refresh();
 			return true;
 		} catch (error) {
-			const definite = isDefiniteMutationFailure(error, { clientErrorOnly: 'coded' });
+			const definite = isDefiniteWorkflowRejection(error);
 			if (definite) this.#intentIds.delete(key);
 			if (!this.#disposed) {
 				this.actionError = {
