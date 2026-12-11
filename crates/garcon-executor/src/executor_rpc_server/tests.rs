@@ -46,7 +46,10 @@ async fn dispatches_every_declared_method() {
                 ProducerRelay::new(ProducerRelayOptions::default()),
                 TaskTracker::new(),
             );
-            let history = Rc::new(HistoryRpcServer::default());
+            let bulk = Rc::new(BulkSession {
+                history: Rc::new(HistoryRpcServer::default()),
+                frames: BrowserFrameRoute::new(&endpoint),
+            });
             let git = GIT_METHODS.iter().map(|method| RpcMethod::Git(*method));
             let gh = GH_METHODS.iter().map(|method| RpcMethod::Gh(*method));
             for method in RpcMethod::DECLARED.iter().copied().chain(git).chain(gh) {
@@ -67,7 +70,7 @@ async fn dispatches_every_declared_method() {
                     request: Opaque::from_value(request),
                 };
                 let result = server
-                    .handle(&call, CancellationToken::new(), Some(&history), Rc::new(|_| {}))
+                    .handle(&call, CancellationToken::new(), Some(&bulk), Rc::new(|_| {}))
                     .await;
                 let error = result.as_ref().err().and_then(|err| err.downcast_ref::<AgentCallError>());
                 assert_ne!(error.map(|err| err.message.as_str()), Some("Unknown integration"), "{name}");

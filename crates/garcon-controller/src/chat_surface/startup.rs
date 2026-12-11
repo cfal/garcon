@@ -40,6 +40,7 @@ use garcon_execution::{
     preamble_selection::StoredPreambleSelection,
     session_settings_service::SettingsCommitCallback,
 };
+use garcon_http::browser_hub::BrowserHub;
 use garcon_http::{
     compose_routes::{DuplicateRoute, RouteMap, compose_routes},
     http_route_types::{Route, WorkspaceWriteFence},
@@ -49,7 +50,7 @@ use garcon_http::{
     },
     server_event_wiring::ServerEventWiring,
     terminal_controller::TerminalController,
-    ws::{BrowserChatServices, BrowserSockets, CHAT_TOPIC},
+    ws::{BROWSER_TOPIC, BrowserChatServices, BrowserSockets, CHAT_TOPIC},
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, clock::performance_now_ms};
@@ -90,8 +91,11 @@ use super::{
     startup_events::{ChatSurfaceEvent, ChatSurfaceEvents},
 };
 
-type BindBrowser =
-    dyn FnOnce(BrowserChatServices, Rc<TerminalController>) -> ExecutorResult<Rc<BrowserSockets>>;
+type BindBrowser = dyn FnOnce(
+    BrowserChatServices,
+    Rc<TerminalController>,
+    Rc<BrowserHub>,
+) -> ExecutorResult<Rc<BrowserSockets>>;
 
 mod handles;
 mod shutdown;
@@ -136,6 +140,7 @@ pub(crate) struct StartedChatSurface {
     pub(crate) settings: Rc<SettingsStore>,
     pub(crate) sockets: Rc<BrowserSockets>,
     pub(crate) terminals: Rc<TerminalController>,
+    pub(crate) browser: Rc<BrowserHub>,
     pub(crate) boards: Rc<ChatBoardService>,
     pub(crate) execution: ExecutionHandles,
     pub(crate) parents: Rc<ChatParentMutationService>,
@@ -333,6 +338,7 @@ pub(crate) async fn start_chat_surface(
     }
     .compose();
     let terminals = TerminalController::new(execution.manager.clone());
+    let browser = BrowserHub::new(execution.manager.clone());
     let bound = bind_read_surface(
         surface,
         bind_browser,
@@ -349,6 +355,7 @@ pub(crate) async fn start_chat_surface(
             cancel_order_lock_waits: &cancel_order_lock_waits,
             detached_failures: &detached_failures,
             terminals: &terminals,
+            browser: &browser,
             mark_search_catalog_dirty: &mark_search_catalog_dirty,
             clock: &clock,
             activities: &activities,
@@ -497,6 +504,7 @@ pub(crate) async fn start_chat_surface(
         settings,
         sockets,
         terminals,
+        browser,
         boards,
         execution,
         parents,

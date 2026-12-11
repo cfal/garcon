@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::{
     args::{
         CLI_HELP, CliInput, Command, ParsedCommand,
+        browser::{apply_browser_stdin, read_browser_stdin},
         connection_options::CliConnectionOptions,
         executor::{apply_executor_connection_stdin, read_executor_connection_stdin},
         executor_path::is_absolute_executor_path,
@@ -26,6 +27,7 @@ use crate::{
         discovery::{RuntimeDiscoveryOptions, discover_runtime},
     },
     commands::{
+        browser::run_browser_command,
         catalog_query::run_catalog_query,
         chat_catalog::run_chat_catalog,
         chat_control::{ResumeChatAsyncInput, resume_chat_async, stop_chat},
@@ -77,6 +79,7 @@ enum InterruptedCommand {
     Schedule,
     Ticket,
     Executor,
+    Browser,
     Consultation,
     ChatMutation,
     Fork,
@@ -93,6 +96,8 @@ impl InterruptedCommand {
             Command::Schedule(_) => Self::Schedule,
             Command::Ticket(_) => Self::Ticket,
             Command::Executor(_) => Self::Executor,
+            Command::Browser(command) if command.operation.mutates() => Self::Browser,
+            Command::Browser(_) => Self::Read,
             Command::Start {
                 asynchronous: false,
                 ..
@@ -133,6 +138,8 @@ impl InterruptedCommand {
             Self::Ticket => "terminal interrupted; no ticket mutation was submitted",
             Self::Executor if started => "terminal interrupted; executor configuration may have committed. Inspect before retrying.",
             Self::Executor => "terminal interrupted; no executor mutation was submitted",
+            Self::Browser if started => "terminal interrupted; the browser action may have run. Inspect the tab before retrying.",
+            Self::Browser => "terminal interrupted; no browser action was submitted",
             Self::Consultation => "terminal interrupted; the command may have reached Garcon; any accepted work may continue without this CLI. Inspect the chat before retrying; no Stop was sent.",
             Self::ChatMutation => "terminal interrupted; the command may have reached Garcon; inspect the chat before retrying",
             Self::Fork => return progress.fork_target.as_ref().map_or_else(
@@ -248,6 +255,15 @@ async fn dispatch(
             }
             let client = connected_client(&mut command.connection, signal).await?;
             run_executor_command(&command, &client, output, signal_ref, mark_submission).await?;
+        }
+        Command::Browser(mut command) => {
+            if command.reads_stdin {
+                let input = read_browser_stdin(tokio::io::stdin(), signal_ref).await?;
+                apply_browser_stdin(&mut command, &input)?;
+            }
+            let client = connected_client(&mut command.connection, signal).await?;
+            run_browser_command(&command, &client, output, cwd, signal_ref, mark_submission)
+                .await?;
         }
         Command::Ticket(mut command) => {
             if command.reads_body_from_stdin {

@@ -1,6 +1,7 @@
 pub mod app_title;
 mod asset_cache;
 mod auth_body;
+pub mod browser_hub;
 pub mod cli_listener;
 pub mod compose_routes;
 pub mod compression;

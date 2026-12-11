@@ -71,21 +71,38 @@ pub(super) async fn open_stores<'r>(
     })
 }
 
+pub(super) struct CatalogSlots<'r> {
+    pub canvases: &'r mut Option<Rc<CanvasStore>>,
+    pub browser_policy: &'r mut Option<Rc<BrowserPolicyStore>>,
+    pub catalogs: &'r mut Option<CatalogConfiguration>,
+}
+
 pub(super) struct OpenedCatalogs<'r> {
     pub canvases: &'r Rc<CanvasStore>,
+    pub browser_policy: &'r Rc<BrowserPolicyStore>,
     pub catalogs: &'r CatalogConfiguration,
 }
 
 pub(super) async fn open_catalogs<'r>(
     startup: &StartupContext<'_>,
-    canvases: &'r mut Option<Rc<CanvasStore>>,
-    catalogs: &'r mut Option<CatalogConfiguration>,
+    slots: CatalogSlots<'r>,
 ) -> Result<OpenedCatalogs<'r>, Box<dyn Error>> {
     let workspace = startup.lease.workspace_dir().to_string_lossy();
-    let canvases = canvases.insert(CanvasStore::new(&workspace, startup.clock.clone()));
-    let catalogs =
-        catalogs.insert(CatalogConfiguration::open(&workspace, startup.clock.as_ref()).await?);
-    Ok(OpenedCatalogs { canvases, catalogs })
+    let config_dir = startup.config.config_dir.to_string_lossy();
+    let browser_policy = slots
+        .browser_policy
+        .insert(Rc::new(BrowserPolicyStore::open(&config_dir).await?));
+    let canvases = slots
+        .canvases
+        .insert(CanvasStore::new(&workspace, startup.clock.clone()));
+    let catalogs = slots
+        .catalogs
+        .insert(CatalogConfiguration::open(&workspace, startup.clock.as_ref()).await?);
+    Ok(OpenedCatalogs {
+        canvases,
+        browser_policy,
+        catalogs,
+    })
 }
 
 pub(super) async fn start_local_executor(
@@ -179,14 +196,14 @@ pub(super) async fn start_chats<'r>(
                 let instance_id = instance_id.to_owned();
                 let activities = activities.clone();
                 let (auth, clock) = (input.stores.auth.clone(), clock.clone());
-                move |chat, terminals| {
+                move |chat, terminals, browser| {
                     BrowserSockets::new_with_chat_services(
                         socket_options,
                         auth,
                         instance_id,
                         clock,
                         chat,
-                        terminals,
+                        ExecutorStreamServices { terminals, browser },
                         activities,
                     )
                 }
@@ -469,6 +486,7 @@ pub(super) fn compose_workspace_routes(
         &create_git_routes(chats.executors().clone(), git_budget_ms),
         &generation_routes::create_git_generation_routes(chats, chats.settings.clone()),
         &create_terminal_routes(chats.terminals.clone()),
+        &create_browser_routes(chats.browser.clone(), catalogs.browser_policy.clone()),
         &create_project_resolution_routes(chats.registry(), chats.executors().clone()),
         &routes.provider_catalogs,
         &routes.providers,

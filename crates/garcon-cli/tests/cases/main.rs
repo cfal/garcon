@@ -1,5 +1,6 @@
 mod args;
 mod automation_output;
+mod browser_args;
 mod catalog_query;
 mod catalog_selection;
 mod chat_catalog;

@@ -8,6 +8,11 @@ use futures::{StreamExt, stream};
 use garcon_cli::client::GarconClient;
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
+    browser::{
+        BrowserAutomateHttpRequest, BrowserAutomationAction, BrowserCloseHttpRequest,
+        BrowserControlAction, BrowserControlHttpRequest, BrowserDialogHttpRequest,
+        BrowserNavigateHttpRequest, BrowserNavigation, BrowserOpenHttpRequest,
+    },
     chat_command_contracts::{
         AgentRunCommandRequest, AgentStopCommandRequest, ClientChatStartOrigin,
         CommandRoutingOverrides, ForkChatCommandRequest, ForkRunCommandRequest,
@@ -331,6 +336,42 @@ async fn exercise(client: &GarconClient, routes: &RecordingRoutes) -> BTreeSet<S
     exercise!(set_chat_tags(&SetChatTagsRequest {
         chat_id: CHAT.into(),
         tags: vec!["fixture".into()]
+    }));
+    exercise!(list_browser_tabs(client.default_executor_id()));
+    exercise!(open_browser_tab(&BrowserOpenHttpRequest {
+        executor_id: TARGET.into(),
+        url: None,
+        viewport: None,
+    }));
+    exercise!(close_browser_tab(&BrowserCloseHttpRequest {
+        executor_id: TARGET.into(),
+        runtime_id: None,
+        tab_id: "tab".into(),
+    }));
+    exercise!(navigate_browser_tab(&BrowserNavigateHttpRequest {
+        executor_id: TARGET.into(),
+        runtime_id: None,
+        tab_id: "tab".into(),
+        navigation: BrowserNavigation::Reload,
+    }));
+    exercise!(control_browser_tab(&BrowserControlHttpRequest {
+        executor_id: TARGET.into(),
+        runtime_id: None,
+        tab_id: "tab".into(),
+        action: BrowserControlAction::Release,
+    }));
+    exercise!(answer_browser_dialog(&BrowserDialogHttpRequest {
+        executor_id: TARGET.into(),
+        runtime_id: None,
+        tab_id: "tab".into(),
+        accept: false,
+        prompt_text: None,
+    }));
+    exercise!(automate_browser_tab(&BrowserAutomateHttpRequest {
+        executor_id: TARGET.into(),
+        runtime_id: None,
+        tab_id: "tab".into(),
+        action: BrowserAutomationAction::Snapshot,
     }));
     exercise!(get_chat_row_target(&chat));
     exercise!(add_chat_row(&AddChatRowRequest {

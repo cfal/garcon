@@ -1,5 +1,6 @@
 pub mod api_providers;
 pub mod auth;
+pub mod browser_policy_store;
 mod catalog_timestamp;
 pub mod chat_boards;
 pub mod chat_canvas;

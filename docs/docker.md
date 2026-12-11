@@ -215,6 +215,19 @@ docker compose exec garcon sh -c 'ssh-keyscan github.com >> "$HOME/.ssh/known_ho
 
 The SSH step is needed only for SSH remotes. HTTPS remotes can use GitHub CLI authentication instead.
 
+The image does not include Chromium, so [browser tabs](executor/browser.md) report it as missing until you add one, for example in a derived image:
+
+```dockerfile
+FROM ghcr.io/cfal/garcon:main
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends chromium-headless-shell \
+    && rm -rf /var/lib/apt/lists/*
+USER garcon
+ENV GARCON_BROWSER_NO_SANDBOX=1
+```
+
+Containers usually cannot provide Chromium's sandbox, hence `GARCON_BROWSER_NO_SANDBOX`; the container remains the isolation boundary.
+
 ## Image Validation
 
 After building an image, run `bun run docker:smoke garcon:local`. The smoke test uses an isolated Docker network, fresh named volumes, and no provider credentials or model calls. It checks the packaged CLI version against this checkout (or `EXPECTED_VERSION`), that the image has no Bun, `node_modules`, or TypeScript server and the controller starts without them, controller web assets and authentication, both executor connection directions, explicit project roots, CLI grants, catalogs, restart persistence, and graceful shutdown. Only its own containers, volumes, and network are removed. CI runs this smoke on native amd64 and arm64 runners against the published digest, checking the pulled architecture before promoting aliases. PRs build and smoke a local amd64 candidate without registry credentials or publication.

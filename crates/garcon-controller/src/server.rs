@@ -43,6 +43,7 @@ use garcon_http::controller_cli_routes::HttpControllerCliRoutes;
 use garcon_http::http_request::HttpAuthentication;
 use garcon_http::http_route::{HttpRouteOptions, HttpRouter};
 use garcon_http::listener::Listener;
+use garcon_http::routes::browser::create_browser_routes;
 use garcon_http::routes::chat_boards::create_chat_board_routes;
 use garcon_http::routes::chat_canvases::create_canvas_routes;
 use garcon_http::routes::{
@@ -67,12 +68,14 @@ use garcon_http::routes::{
 };
 use garcon_http::ws::{
     BrowserSocketLimits, BrowserSocketOptions, BrowserSockets, CHAT_TOPIC, ExecutorSockets,
+    ExecutorStreamServices,
 };
 use garcon_remote_client::remote_client::cli_dispatcher::ControllerCliDispatcher;
 use garcon_stores::auth::passwords::BunPasswords;
 use garcon_stores::auth::service::AuthService;
 use garcon_stores::auth::store::AuthAccountStore;
 use garcon_stores::auth::token::AuthTokens;
+use garcon_stores::browser_policy_store::BrowserPolicyStore;
 use garcon_stores::chat_canvas::store::CanvasStore;
 use garcon_stores::executors::config_store::ExecutorConfigStore;
 use garcon_stores::telegram_settings_store::TelegramSettingsStore;
@@ -84,9 +87,10 @@ use self::cleanup::{ControllerResources, LedgerRetirement, RunningListener};
 use self::local_executor::LocalExecutorSupervisor;
 use self::options::LocalExecutorStart;
 use self::startup_stages::{
-    BoundListeners, ChatSlots, ChatStageInput, FeatureInputs, FeatureSlots, StartupContext,
-    StoreSlots, bind_listeners, bind_services, build_router, build_routes, compose_features,
-    compose_workspace_routes, open_catalogs, open_stores, start_chats, start_local_executor,
+    BoundListeners, CatalogSlots, ChatSlots, ChatStageInput, FeatureInputs, FeatureSlots,
+    StartupContext, StoreSlots, bind_listeners, bind_services, build_router, build_routes,
+    compose_features, compose_workspace_routes, open_catalogs, open_stores, start_chats,
+    start_local_executor,
 };
 use super::chat_surface::{ChatSurfaceOptions, start_chat_surface};
 use super::config::{ServerConfig, help_text};
@@ -488,8 +492,15 @@ async fn bind_controller(
         None => TelegramSettingsStore::open(&config_dir, clock.clone()).await?,
     };
     let telegram = Rc::new(telegram);
-    let catalogs =
-        open_catalogs(&startup, &mut resources.canvases, &mut resources.catalogs).await?;
+    let catalogs = open_catalogs(
+        &startup,
+        CatalogSlots {
+            canvases: &mut resources.canvases,
+            browser_policy: &mut resources.browser_policy,
+            catalogs: &mut resources.catalogs,
+        },
+    )
+    .await?;
     let local = start_local_executor(&startup, start_local, &mut resources.local_executor).await?;
     #[cfg(not(test))]
     let prepared_tickets =
@@ -1041,6 +1052,7 @@ mod tests {
                         "catalogs",
                         "boards",
                         "canvases",
+                        "browser_policy",
                         "workspace writes drain",
                         "features",
                         "tickets",

@@ -1,3 +1,4 @@
+mod browser_rpc_server;
 pub mod cli;
 mod cli_gateway;
 mod default_agent_integrations;

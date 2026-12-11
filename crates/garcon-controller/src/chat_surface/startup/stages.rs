@@ -62,6 +62,7 @@ pub(super) struct ReadSurfaceBinding<'a> {
     pub cancel_order_lock_waits: &'a CancellationToken,
     pub detached_failures: &'a Rc<DetachedFailures>,
     pub terminals: &'a Rc<TerminalController>,
+    pub browser: &'a Rc<BrowserHub>,
     pub mark_search_catalog_dirty: &'a Rc<dyn Fn(&str)>,
     pub clock: &'a Rc<dyn Clock>,
     pub activities: &'a Rc<ActivityTracker>,
@@ -95,6 +96,7 @@ pub(super) async fn bind_read_surface(
         cancel_order_lock_waits,
         detached_failures,
         terminals,
+        browser,
         mark_search_catalog_dirty,
         clock,
         activities,
@@ -132,7 +134,16 @@ pub(super) async fn bind_read_surface(
             reload: Some(reload.clone()),
         },
         terminals.clone(),
+        browser.clone(),
     )?;
+    browser.bind_broadcast(Rc::new({
+        let sockets = Rc::downgrade(&sockets);
+        move |payload| {
+            if let Some(sockets) = sockets.upgrade() {
+                sockets.publish(BROWSER_TOPIC, payload);
+            }
+        }
+    }));
     let boards = initialize_chat_board_service(
         &workspace.to_string_lossy(),
         Some(Rc::new({

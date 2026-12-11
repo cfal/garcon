@@ -6,6 +6,7 @@ import {
 import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
 import { isRecord } from '../../contract/json.js';
 import { isErrorCode, type ErrorCode } from '../../contract/error-codes.js';
+import type { BrowserStreamClientMessage } from '../../contract/browser.js';
 import type { TerminalStreamClientMessage } from '../../contract/terminal.js';
 import { parsePrimaryWsServerMessage as parseServerWsMessage, type PrimaryWsServerMessage as ServerWsMessage } from '../../contract/ws-protocol.js';
 import type { ApiProtocol, ApiProviderCatalogEntry } from '../../contract/api-providers.js';
@@ -1377,6 +1378,11 @@ export class GarconTestClient {
         }),
     });
     return { response, parsed };
+  }
+
+  sendBrowser(message: BrowserStreamClientMessage): void {
+    if (!this.#socket || this.#socket.readyState !== WEB_SOCKET_OPEN) throw new Error('Garcon WebSocket is not connected');
+    this.#socket.send(JSON.stringify(message));
   }
 
   sendTerminal(message: TerminalStreamClientMessage): void {

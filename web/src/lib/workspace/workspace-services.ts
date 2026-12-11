@@ -30,6 +30,7 @@ import { chatBoardApi } from '$lib/api/chat-boards.js';
 import { saveText } from '$lib/api/files.js';
 import { effectiveExecutorId } from '$shared/executors';
 import { TerminalRegistry } from '$lib/terminal/sessions/terminal-registry.svelte.js';
+import { BrowserTabRegistry } from '$lib/browser/tabs/browser-tab-registry.svelte.js';
 import type { PrimaryWsConnectionPort } from '$lib/ws/connection.svelte.js';
 import { createWorkspaceLayoutStore } from './workspace-layout.svelte.js';
 import { getLocalStorageItem, LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence.js';
@@ -137,6 +138,7 @@ export interface WorkspaceServices {
 	context: ReturnType<typeof createWorkspaceContextStore>;
 	projectResolution: ProjectResolutionStore;
 	terminals: TerminalRegistry;
+	browserTabs: BrowserTabRegistry;
 	workspaceInteractionGate: WorkspaceInteractionGate;
 	transientLayers: TransientLayerRegistry;
 	surfaceFrames: SurfaceFrameRegistry;
@@ -234,6 +236,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 			);
 		},
 	});
+	const browserTabs = new BrowserTabRegistry({ connection: deps.ws, executors: deps.executors });
 	const workspaceInteractionGate = new WorkspaceInteractionGate();
 	const hostGeometry: WorkspaceHostGeometryState = new WorkspaceHostGeometryState({
 		getSnapshot: () => layout.snapshot,
@@ -481,6 +484,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 	const coordinator = new WorkspaceCoordinator({
 		arbiter: new WorkspaceTransitionArbiter(layout, layout),
 		terminals,
+		browserTabs,
 		workspaceContext: context,
 		projectResolution,
 		appShell: deps.appShell,
@@ -560,6 +564,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		context,
 		projectResolution,
 		terminals,
+		browserTabs,
 		workspaceInteractionGate,
 		transientLayers,
 		surfaceFrames,
@@ -582,6 +587,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 			domainBindings.destroy();
 			terminalLayoutBinding?.destroy();
 			terminals.destroy();
+			browserTabs.destroy();
 			void files.destroyAll();
 			surfaceFrames.destroy();
 			singletonSurfaces.destroy();

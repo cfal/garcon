@@ -3,7 +3,7 @@ import type { NavigationStore } from '$lib/stores/navigation.js';
 import type { WorkspaceCoordinator } from './workspace-coordinator.svelte.js';
 import type { TransientLayerRegistry } from './transient-layers.svelte.js';
 import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
-import type { FocusOwner } from './surface-types.js';
+import type { FocusOwner, SurfaceDescriptor } from './surface-types.js';
 import type { WorkbenchCommandRegistry } from './workbench-commands.svelte.js';
 import {
 	getEffectiveGlobalShortcut,
@@ -68,6 +68,10 @@ export interface WorkspaceShortcutDeps {
 	localSettings: Pick<LocalSettingsStore, 'globalShortcuts'>;
 	commands: Pick<WorkbenchCommandRegistry, 'execute' | 'isEnabled'>;
 	onError(error: unknown): void;
+}
+
+function ownsRawKeyboardInput(surface: SurfaceDescriptor | null | undefined): boolean {
+	return surface?.type === 'terminal' || surface?.type === 'browser';
 }
 
 export class WorkspaceShortcutDispatcher {
@@ -192,21 +196,21 @@ export class WorkspaceShortcutDispatcher {
 				? this.deps.workspace.layout.surface(owner.surfaceId)
 				: null;
 		let ownerIsPresented: boolean | undefined;
-		const terminalOwnsInput =
+		const surfaceOwnsInput =
 			explicitOwner?.kind === 'surface' &&
-			ownerDescriptor?.type === 'terminal' &&
+			ownsRawKeyboardInput(ownerDescriptor) &&
 			(ownerIsPresented = this.deps.workspace.isSurfacePresented(explicitOwner.surfaceId));
-		if (matches('toggle-command-palette') && (!terminalOwnsInput || event.metaKey)) {
+		if (matches('toggle-command-palette') && (!surfaceOwnsInput || event.metaKey)) {
 			event.preventDefault();
 			this.#toggleCommandMenu?.();
 			return;
 		}
-		if (matches('open-settings') && (!terminalOwnsInput || event.metaKey)) {
+		if (matches('open-settings') && (!surfaceOwnsInput || event.metaKey)) {
 			event.preventDefault();
 			this.deps.appShell.openSettings();
 			return;
 		}
-		if (matches('new-chat') && !terminalOwnsInput) {
+		if (matches('new-chat') && !surfaceOwnsInput) {
 			event.preventDefault();
 			this.deps.appShell.requestNewChat();
 			return;
@@ -215,7 +219,7 @@ export class WorkspaceShortcutDispatcher {
 		if (matches('scroll-half-page-up')) halfPageDirection = 'earlier';
 		else if (matches('scroll-half-page-down')) halfPageDirection = 'later';
 		if (halfPageDirection) {
-			if (ownerDescriptor?.type === 'terminal') return;
+			if (ownsRawKeyboardInput(ownerDescriptor)) return;
 			event.preventDefault();
 			event.stopPropagation();
 			this.#scrollHalfPage(
@@ -259,7 +263,7 @@ export class WorkspaceShortcutDispatcher {
 		if (owner.kind === 'surface' || owner.kind === 'window-chrome') {
 			if (!(ownerIsPresented ?? this.deps.workspace.isSurfacePresented(owner.surfaceId))) return;
 			const descriptor = ownerDescriptor;
-			if (descriptor?.type === 'terminal') return;
+			if (ownsRawKeyboardInput(descriptor)) return;
 			if (descriptor?.type === 'file') {
 				const commandContext = { viewId: descriptor.fileSessionId, surfaceId: descriptor.id };
 				const fileCommand = FILE_SHORTCUT_COMMANDS.find(([id]) => matches(id))?.[1] ?? null;

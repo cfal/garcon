@@ -32,6 +32,8 @@
 	import BehaviorSettingsSection from './BehaviorSettingsSection.svelte';
 	import MousePointer from '@lucide/svelte/icons/mouse-pointer';
 	import KeyboardShortcutsSection from './KeyboardShortcutsSection.svelte';
+	import Globe from '@lucide/svelte/icons/globe';
+	import BrowserPolicySettingsSection from './BrowserPolicySettingsSection.svelte';
 
 	const appShell = getAppShell();
 	const remoteSettings = getRemoteSettings();
@@ -62,6 +64,7 @@
 				{ value: 'notifications', label: m.settings_tab_notifications(), icon: Bell },
 				{ value: 'github', label: m.settings_tab_github(), icon: GitPullRequest },
 				{ value: 'executors', label: m.settings_tab_executors(), icon: Network },
+				{ value: 'browser', label: m.settings_tab_browser(), icon: Globe },
 			],
 		},
 	]);
@@ -258,6 +261,12 @@
 					<Tabs.Content value="executors" class="mt-0 space-y-6">
 						{#if appShell.settingsTab === 'executors'}
 							<ExecutorsSection />
+						{/if}
+					</Tabs.Content>
+
+					<Tabs.Content value="browser" class="mt-0 space-y-6">
+						{#if appShell.settingsTab === 'browser'}
+							<BrowserPolicySettingsSection />
 						{/if}
 					</Tabs.Content>
 				</div>

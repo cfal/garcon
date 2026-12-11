@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     abort_signal::AbortSignal,
+    browser::ExecutionBrowserService,
     files::ExecutionFilesService,
     git::{ExecutionGhService, ExecutionGitService},
     integration::AgentIntegration,
@@ -93,6 +94,7 @@ pub struct ExecutorServices {
     pub gh: bool,
     pub terminals: bool,
     pub directory_creation: bool,
+    pub browser: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +142,10 @@ pub trait ExecutionRuntimeApi {
         &self,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>>;
+    async fn get_browser_service(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn ExecutionBrowserService>>;
     fn on_availability_changed(&self, listener: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()>;
     async fn dispose(&self) -> ExecutorResult<()>;
 }

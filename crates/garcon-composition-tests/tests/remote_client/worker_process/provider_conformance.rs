@@ -104,6 +104,7 @@ async fn assert_conforms(executor: &dyn ExecutionRuntimeApi) -> Vec<Reported> {
             terminals: true,
             directory_creation:
                 garcon_runtime::files::directory_creation::descriptor_paths_directory().is_some(),
+            browser: cfg!(unix),
         }
     );
     let mut roster = Vec::new();

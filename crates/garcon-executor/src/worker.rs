@@ -17,6 +17,7 @@ use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
 use garcon_contract::cli_runtime_paths::executor_data_directory;
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
 use garcon_contract::git_execution::GitExecutorScope;
+use garcon_interface::browser::ExecutionBrowserService;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use garcon_interface::execution_runtime::{
     ApiProviderDiscoveryRequest, ExecutionProjectService, ExecutionRuntimeApi,
@@ -47,6 +48,8 @@ use garcon_runtime::agents::integration_host::{
     ResolveIntegrationCredential, ResolveIntegrationCredentialRequest,
 };
 use garcon_runtime::agents::integration_registry::IntegrationRegistry;
+#[cfg(unix)]
+use garcon_runtime::browser::{BrowserRuntime, BrowserRuntimeOptions};
 use garcon_runtime::files::service::{FilesService, FilesServiceOptions};
 use garcon_runtime::git::review_document_registry::GitReviewDocumentRegistry;
 use garcon_runtime::git::runtime::{GitRuntime, GitRuntimeOptions};
@@ -140,6 +143,8 @@ pub(crate) struct ExecutorApi {
     git: Rc<GitRuntime>,
     terminals: Rc<TerminalService>,
     terminal_runtime: TerminalRuntime,
+    #[cfg(unix)]
+    browser: BrowserRuntime,
     lifetime: Rc<ExecutorLifetime>,
     #[cfg(test)]
     stop_logger: Option<Rc<dyn Logger>>,
@@ -162,6 +167,16 @@ impl ExecutorApi {
         self.terminals.clone()
     }
 
+    #[cfg(unix)]
+    pub(crate) fn browser(&self) -> Option<Rc<dyn ExecutionBrowserService>> {
+        Some(Rc::new(self.browser.clone()))
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) fn browser(&self) -> Option<Rc<dyn ExecutionBrowserService>> {
+        None
+    }
+
     pub(crate) fn integrations(&self) -> Vec<Rc<AgentIntegration>> {
         self.integrations.list()
     }
@@ -173,6 +188,8 @@ impl ExecutorApi {
         self.git.dispose();
         self.terminals.dispose();
         self.terminal_runtime.shutdown();
+        #[cfg(unix)]
+        self.browser.shutdown();
         let listeners = &self.lifetime.listeners;
         for listener in listeners.snapshot() {
             if listeners
@@ -262,6 +279,15 @@ impl ExecutionRuntimeApi for ExecutorApi {
     ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
         self.lifetime.available(options.as_ref())?;
         Ok(self.terminals())
+    }
+
+    async fn get_browser_service(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn ExecutionBrowserService>> {
+        self.lifetime.available(options.as_ref())?;
+        self.browser()
+            .ok_or_else(|| crate::browser_rpc_server::browser_unsupported().into())
     }
 
     fn on_availability_changed(&self, listener: Rc<AvailabilityListener>) -> Box<dyn Fn()> {
@@ -371,6 +397,17 @@ impl Executor {
         terminal_options.terminal_runtime_id = options.terminal_runtime_id;
         terminal_options.user_shell = options.user_shell;
         terminal_options.child_environment = options.child_environment.clone();
+        #[cfg(unix)]
+        let browser = BrowserRuntime::new({
+            let mut browser_options = BrowserRuntimeOptions::new(
+                terminal_options
+                    .terminal_runtime_id
+                    .clone()
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            );
+            browser_options.environment = options.child_environment.clone();
+            browser_options
+        });
         let terminal_runtime = TerminalRuntime::new(terminal_options);
         let terminals = Rc::new(terminal_runtime.service(&options.executor_id)?);
         let git = Rc::new(GitRuntime::new(GitRuntimeOptions {
@@ -398,6 +435,7 @@ impl Executor {
                 gh: true,
                 terminals: true,
                 directory_creation: files.can_create_directories(),
+                browser: cfg!(unix),
             },
         };
         let api = Rc::new(ExecutorApi {
@@ -408,6 +446,8 @@ impl Executor {
             git,
             terminals,
             terminal_runtime,
+            #[cfg(unix)]
+            browser,
             lifetime,
             #[cfg(test)]
             stop_logger: None,

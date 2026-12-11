@@ -50,6 +50,7 @@ async fn a_call_pinned_to_another_worker_instance_fails_as_not_dispatched_withou
                     gh: false,
                     terminals: false,
                     directory_creation: false,
+                    browser: false,
                 },
             }),
             rpc,

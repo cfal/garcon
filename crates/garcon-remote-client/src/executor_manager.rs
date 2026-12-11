@@ -427,6 +427,7 @@ impl ExecutorManager {
                 gh: local_info.is_some(),
                 terminals: local_info.is_some(),
                 directory_creation: local_info.is_some_and(|info| info.services.directory_creation),
+                browser: local_info.is_some_and(|info| info.services.browser),
             },
         };
         std::iter::once(local)
@@ -466,6 +467,7 @@ impl ExecutorManager {
                         gh: services.is_some_and(|s| s.gh),
                         terminals: services.is_some_and(|s| s.terminals),
                         directory_creation: services.is_some_and(|s| s.directory_creation),
+                        browser: services.is_some_and(|s| s.browser),
                     },
                 }
             }))

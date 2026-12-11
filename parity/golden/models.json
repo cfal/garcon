@@ -4623,6 +4623,7 @@
                 "direction": null,
                 "enabled": true,
                 "executorServices": {
+                  "browser": true,
                   "directoryCreation": true,
                   "files": true,
                   "gh": true,
@@ -21574,7 +21575,7 @@
         },
         "headers": {
           "cache-control": "no-store",
-          "content-length": "405",
+          "content-length": "420",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -21621,6 +21622,7 @@
                 "direction": null,
                 "enabled": true,
                 "executorServices": {
+                  "browser": true,
                   "directoryCreation": true,
                   "files": true,
                   "gh": true,
@@ -21707,6 +21709,7 @@
                 "direction": null,
                 "enabled": true,
                 "executorServices": {
+                  "browser": true,
                   "directoryCreation": true,
                   "files": true,
                   "gh": true,
