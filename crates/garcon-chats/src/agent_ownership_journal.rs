@@ -92,7 +92,7 @@ impl OwnershipJournalWriter for JsonFileStore {
         path: &Path,
         journal: &AgentOwnershipJournalFileV5,
     ) -> Result<(), RegistryWriteFailure> {
-        self.write_json(&path.to_string_lossy(), journal).await
+        self.write_json(path, journal).await
     }
 }
 

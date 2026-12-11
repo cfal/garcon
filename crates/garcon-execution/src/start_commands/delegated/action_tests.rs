@@ -697,11 +697,7 @@ async fn atomic_failure(f: &Fixture, renamed: bool) -> Box<dyn Error> {
     let directory = f.root.path().join("occupied");
     tokio::fs::create_dir(&directory).await.unwrap();
     let error = JsonFileStore::default()
-        .write_file_atomic(
-            directory.to_str().unwrap(),
-            b"{}",
-            FileAccess::ProcessDefault,
-        )
+        .write_file_atomic(&directory, b"{}", FileAccess::ProcessDefault)
         .await
         .unwrap_err();
     let WriteFileError::Atomic(mut error) = error else {

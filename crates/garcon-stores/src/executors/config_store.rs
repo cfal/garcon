@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::future::Future;
 use std::io;
+use std::path::Path;
 use std::rc::Rc;
 
 use garcon_base::executor_connection_url::{
@@ -161,7 +162,7 @@ impl ExecutorConfigStore {
         let path = native::join(&[workspace, "executors.json"]);
         assert_private_file(&path).await?;
         let executors = JsonFileStore::default()
-            .read_json_state_file(&path, Vec::new, |value| {
+            .read_json_state_file(Path::new(&path), Vec::new, |value| {
                 normalize_snapshot(&value).map_err(Into::into)
             })
             .await
@@ -386,7 +387,11 @@ impl ExecutorConfigStore {
             version: 1,
             executors: &candidate,
         };
-        if let Err(failure) = self.writer.write_json(&self.path, &snapshot).await {
+        if let Err(failure) = self
+            .writer
+            .write_json(Path::new(&self.path), &snapshot)
+            .await
+        {
             if failure.renamed {
                 self.state.replace(State {
                     executors: candidate,
@@ -588,7 +593,7 @@ mod tests {
     impl<'config> AtomicJsonWriter<StoredConfig<'config>> for FaultWriter {
         async fn write_json(
             &self,
-            path: &str,
+            path: &Path,
             config: &StoredConfig<'config>,
         ) -> std::result::Result<(), AtomicWriteFailure> {
             if let Some(renamed) = self.fail.take() {
@@ -696,7 +701,7 @@ mod tests {
     impl<'config> AtomicJsonWriter<StoredConfig<'config>> for StagedWriter {
         async fn write_json(
             &self,
-            path: &str,
+            path: &Path,
             config: &StoredConfig<'config>,
         ) -> std::result::Result<(), AtomicWriteFailure> {
             if !self.held.replace(true) {

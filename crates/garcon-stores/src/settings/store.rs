@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::error::Error;
+use std::path::Path;
 use std::rc::Rc;
 
 use garcon_base::persistence::{DetachedWrites, Persistence};
@@ -222,7 +223,7 @@ impl SettingsStore {
         let current = self.snapshot();
         let providers = self.retain_providers(&current, &current)?;
         self.writer
-            .write_json(&self.file_path, &current)
+            .write_json(Path::new(&self.file_path), &current)
             .await
             .map_err(|error| error.cause)?;
         drop(providers);
@@ -241,7 +242,11 @@ impl SettingsStore {
             &generation_references(&previous, "executorId"),
         )?;
         let providers = self.retain_providers(&candidate, &previous)?;
-        if let Err(error) = self.writer.write_json(&self.file_path, &candidate).await {
+        if let Err(error) = self
+            .writer
+            .write_json(Path::new(&self.file_path), &candidate)
+            .await
+        {
             if error.renamed {
                 let mut pending = self.pending.borrow_mut();
                 let pending = pending.get_or_insert_with(|| PendingDurability {
@@ -305,7 +310,7 @@ fn generation_references(settings: &ProjectSettings, field: &str) -> Vec<String>
 async fn read(file_path: &str) -> StoreResult<(ProjectSettings, bool)> {
     Ok(JsonFileStore::default()
         .read_json_state_file(
-            file_path,
+            Path::new(file_path),
             || (empty_settings(), false),
             |value| {
                 if !value.is_object() {

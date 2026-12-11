@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::path::Path;
 
 use garcon_base::{
     json_file_store::{AtomicBytesWriter, AtomicWriteFailure, JsonFileStore},
@@ -87,7 +88,7 @@ struct Writer {
 impl AtomicBytesWriter for Writer {
     async fn write_bytes(
         &self,
-        path: &str,
+        path: &Path,
         bytes: &[u8],
     ) -> std::result::Result<(), AtomicWriteFailure> {
         if self.refuse.get() {

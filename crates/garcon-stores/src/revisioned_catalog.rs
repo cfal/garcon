@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -169,7 +170,10 @@ impl<P: CatalogPolicy> RevisionedCatalog<P> {
                     return Err(over_limit());
                 }
                 let lease = retain(&draft, &before)?;
-                let write = inner.writer.write_bytes(&inner.path, &payload).await;
+                let write = inner
+                    .writer
+                    .write_bytes(Path::new(&inner.path), &payload)
+                    .await;
                 let result = match write {
                     Ok(()) => {
                         let draft = Rc::new(draft);

@@ -42,7 +42,7 @@ struct GatedWriter {
 impl<T: Serialize> AtomicJsonWriter<T> for GatedWriter {
     async fn write_json(
         &self,
-        path: &str,
+        path: &Path,
         value: &T,
     ) -> std::result::Result<(), AtomicWriteFailure> {
         if self.hold_next.replace(false) {

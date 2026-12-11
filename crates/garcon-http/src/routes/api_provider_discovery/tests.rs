@@ -70,7 +70,7 @@ async fn reports_corrupt_provider_state_as_an_opaque_server_error_at_s() {
     tokio::fs::write(&file, "{broken").await.unwrap();
     let read_error = || async {
         JsonFileStore::default()
-            .read_json_state_file(file.to_str().unwrap(), || (), |_| Ok(()))
+            .read_json_state_file(&file, || (), |_| Ok(()))
             .await
             .unwrap_err()
     };

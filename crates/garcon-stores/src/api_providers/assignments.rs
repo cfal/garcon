@@ -139,7 +139,11 @@ impl ApiProviderAssignmentStore {
         let path = native::join(&[workspace, ASSIGNMENT_FILE]);
         let disk = JsonFileStore::default();
         let prior = disk
-            .read_json_state_file(&path, || None, |raw| Ok(parse_assignments(&raw).map(Some)?))
+            .read_json_state_file(
+                Path::new(&path),
+                || None,
+                |raw| Ok(parse_assignments(&raw).map(Some)?),
+            )
             .await?;
         let state = if let Some(prior) = prior {
             prior
@@ -152,7 +156,7 @@ impl ApiProviderAssignmentStore {
                 &serde_json::json!({ "version": 1, "revision": 0, "assignments": assignments }),
             )?
         };
-        disk.write_json(&path, &state)
+        disk.write_json(Path::new(&path), &state)
             .await
             .map_err(|error| error.cause.into())
     }
@@ -167,7 +171,11 @@ impl ApiProviderAssignmentStore {
     ) -> Result<Rc<Self>> {
         let path = native::join(&[workspace, ASSIGNMENT_FILE]);
         let state = JsonFileStore::default()
-            .read_json_state_file(&path, || None, |raw| Ok(parse_assignments(&raw).map(Some)?))
+            .read_json_state_file(
+                Path::new(&path),
+                || None,
+                |raw| Ok(parse_assignments(&raw).map(Some)?),
+            )
             .await?
             .ok_or("Provider assignments are missing. Restore api-provider-assignments.json.")?;
         Ok(Rc::new(Self {
@@ -360,7 +368,11 @@ impl ApiProviderAssignmentStore {
                 return Err("Invalid provider assignment".into());
             }
         }
-        if let Err(error) = self.writer.write_json(&self.path, &candidate).await {
+        if let Err(error) = self
+            .writer
+            .write_json(Path::new(&self.path), &candidate)
+            .await
+        {
             if error.renamed {
                 self.state.replace(None);
                 publish(&self.listeners)?;

@@ -82,7 +82,7 @@ pub async fn open_workspace(workspace_dir: &Path) -> Result<(), Box<dyn Error>> 
     let path = workspace_dir.join(VERSION_FILE);
     JsonFileStore::default()
         .write_json_file_atomic(
-            &path.to_string_lossy(),
+            &path,
             &json!({ "version": CURRENT_WORKSPACE_VERSION }),
             JsonWriteOptions::default(),
         )

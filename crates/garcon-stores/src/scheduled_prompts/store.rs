@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
@@ -423,7 +424,7 @@ impl<C: Clock, G: Fn() -> Uuid> ScheduledPromptWriter for JsonFileStore<C, G> {
         path: &str,
         file: &ScheduledPromptsFile,
     ) -> std::result::Result<(), ScheduledPromptWriteError> {
-        self.write_json(path, file).await
+        self.write_json(Path::new(path), file).await
     }
 }
 

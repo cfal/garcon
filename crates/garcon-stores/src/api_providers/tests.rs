@@ -356,7 +356,7 @@ struct FaultWriter {
 impl<T: Serialize> AtomicJsonWriter<T> for FaultWriter {
     async fn write_json(
         &self,
-        path: &str,
+        path: &Path,
         value: &T,
     ) -> std::result::Result<(), AtomicWriteFailure> {
         self.writes.set(self.writes.get() + 1);
@@ -477,7 +477,7 @@ async fn queued_assignment_changes_recheck_authority_and_hold_references_through
     impl<T: Serialize> AtomicJsonWriter<T> for PausedWriter {
         async fn write_json(
             &self,
-            path: &str,
+            path: &Path,
             value: &T,
         ) -> std::result::Result<(), AtomicWriteFailure> {
             self.started.notify_one();

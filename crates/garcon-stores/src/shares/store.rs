@@ -700,8 +700,8 @@ fn missing<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
-fn path_str(path: &Path) -> io::Result<&str> {
-    path.to_str().ok_or_else(|| {
+fn path_str(path: &Path) -> io::Result<&Path> {
+    path.to_str().map(Path::new).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             "Share storage path is not UTF-8",

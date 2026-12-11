@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::{collections::HashSet, error::Error, rc::Rc};
 
 use garcon_base::persistence::Persistence;
@@ -188,7 +189,7 @@ impl SnippetStore {
                     let payload =
                         serialize_pretty_json_bytes(&file).map_err(WriteFileError::from)?;
                     writer
-                        .write_bytes(&path, &payload)
+                        .write_bytes(Path::new(&path), &payload)
                         .await
                         .map_err(map_catalog_write_error::<SnippetPolicy>)?;
                 }

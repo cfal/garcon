@@ -19,7 +19,7 @@ async fn writes_and_reads_original_state_in_both_directions() {
     let store = JsonFileStore::default();
     fs::write(&original, ORIGINAL).await.unwrap();
     let state = store
-        .read_json_state_file(original.to_str().unwrap(), Opaque::default, Ok)
+        .read_json_state_file(&original, Opaque::default, Ok)
         .await
         .unwrap();
     assert_eq!(
@@ -29,7 +29,7 @@ async fn writes_and_reads_original_state_in_both_directions() {
 
     store
         .write_json_file_atomic(
-            rust.to_str().unwrap(),
+            &rust,
             &state,
             JsonWriteOptions {
                 access: FileAccess::OwnerOnly,
@@ -58,11 +58,7 @@ async fn writes_json_atomically_without_leaving_temp_files() {
     let path = root.path().join("settings.json");
     let payload = json!({"ok": true});
     JsonFileStore::default()
-        .write_json_file_atomic(
-            path.to_str().unwrap(),
-            &payload,
-            JsonWriteOptions::default(),
-        )
+        .write_json_file_atomic(&path, &payload, JsonWriteOptions::default())
         .await
         .unwrap();
     let bytes = fs::read(&path).await.unwrap();
@@ -87,11 +83,11 @@ async fn quarantines_malformed_state_without_losing_its_bytes_or_mode() {
     });
     let bytes = br#"{"synthetic": "#;
     store
-        .write_file_atomic(file_path, bytes, FileAccess::OwnerOnly)
+        .write_file_atomic(Path::new(file_path), bytes, FileAccess::OwnerOnly)
         .await
         .unwrap();
     let error = store
-        .read_json_state_file(file_path, Opaque::default, Ok)
+        .read_json_state_file(Path::new(file_path), Opaque::default, Ok)
         .await
         .unwrap_err();
     let ReadJsonStateError::Corrupt(error) = error else {
@@ -114,7 +110,7 @@ async fn quarantines_malformed_state_without_losing_its_bytes_or_mode() {
     );
     assert!(!path.exists());
     let error = JsonFileStore::default()
-        .read_json_state_file(file_path, Opaque::default, Ok)
+        .read_json_state_file(Path::new(file_path), Opaque::default, Ok)
         .await
         .unwrap_err();
     let ReadJsonStateError::Corrupt(error) = error else {
@@ -130,13 +126,17 @@ async fn returns_empty_state_only_when_no_canonical_file_or_quarantine_exists() 
     let file_path = path.to_str().unwrap();
     let store = JsonFileStore::default();
     let value = store
-        .read_json_state_file(file_path, || Opaque::from_value(json!({"fresh": true})), Ok)
+        .read_json_state_file(
+            Path::new(file_path),
+            || Opaque::from_value(json!({"fresh": true})),
+            Ok,
+        )
         .await
         .unwrap();
     assert_eq!(value["fresh"], true);
     fs::write(&path, br#"{"records":["a"]}"#).await.unwrap();
     let value = store
-        .read_json_state_file(file_path, Opaque::default, Ok)
+        .read_json_state_file(Path::new(file_path), Opaque::default, Ok)
         .await
         .unwrap();
     assert_eq!(value["records"], json!(["a"]));
@@ -148,7 +148,7 @@ async fn returns_empty_state_only_when_no_canonical_file_or_quarantine_exists() 
             .unwrap();
     }
     let error = store
-        .read_json_state_file(file_path, Opaque::default, Ok)
+        .read_json_state_file(Path::new(file_path), Opaque::default, Ok)
         .await
         .unwrap_err();
     let ReadJsonStateError::Corrupt(error) = error else {
@@ -166,7 +166,7 @@ async fn does_not_quarantine_state_after_non_enoent_read_failures() {
     let path = root.path().join("state.json");
     fs::create_dir(&path).await.unwrap();
     let result = JsonFileStore::default()
-        .read_json_state_file(path.to_str().unwrap(), Opaque::default, Ok)
+        .read_json_state_file(&path, Opaque::default, Ok)
         .await;
     assert!(matches!(result, Err(ReadJsonStateError::Io(ref error))
         if error.kind() == ErrorKind::IsADirectory));
@@ -202,7 +202,7 @@ async fn quarantines_state_that_is_not_json_without_logging_or_keeping_its_conte
         .await
         .unwrap();
     let result = JsonFileStore::default()
-        .read_json_state_file(path.to_str().unwrap(), Opaque::default, Ok)
+        .read_json_state_file(&path, Opaque::default, Ok)
         .await;
     let Err(ReadJsonStateError::Corrupt(error)) = result else {
         panic!("expected corrupt state, got {result:?}");
@@ -223,7 +223,7 @@ async fn rejects_concurrent_reads_without_creating_duplicate_quarantines() {
     let file_path = path.to_str().unwrap();
     let store = JsonFileStore::default();
     fs::write(&path, b"{").await.unwrap();
-    let read = || store.read_json_state_file(file_path, Opaque::default, Ok);
+    let read = || store.read_json_state_file(Path::new(file_path), Opaque::default, Ok);
     let (left, right) = tokio::join!(read(), read());
     let left = left.unwrap_err();
     let right = right.unwrap_err();
@@ -246,12 +246,16 @@ async fn keeps_the_target_directory_and_removes_the_candidate_on_rename_failure(
     let store = JsonFileStore::default();
     fs::create_dir(&path).await.unwrap();
     let read_error = store
-        .read_json_state_file(file_path, Opaque::default, Ok)
+        .read_json_state_file(Path::new(file_path), Opaque::default, Ok)
         .await
         .unwrap_err();
     assert!(matches!(read_error, ReadJsonStateError::Io(_)));
     let write_error = store
-        .write_json_file_atomic(file_path, &json!({"ok": true}), JsonWriteOptions::default())
+        .write_json_file_atomic(
+            Path::new(file_path),
+            &json!({"ok": true}),
+            JsonWriteOptions::default(),
+        )
         .await
         .unwrap_err();
     let WriteFileError::Atomic(error) = write_error else {
@@ -282,11 +286,7 @@ async fn opens_the_same_candidate_name_as_the_original() {
         .join(format!(".state.json.{}.{uuid}.tmp", std::process::id()));
     fs::create_dir(&candidate).await.unwrap();
     let error = store
-        .write_file_atomic(
-            file.to_str().unwrap(),
-            b"synthetic",
-            FileAccess::ProcessDefault,
-        )
+        .write_file_atomic(&file, b"synthetic", FileAccess::ProcessDefault)
         .await
         .unwrap_err();
     let WriteFileError::Io(error) = error else {

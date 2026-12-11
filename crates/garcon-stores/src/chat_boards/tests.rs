@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -159,7 +160,7 @@ struct UnconfirmedWrite;
 impl AtomicBytesWriter for UnconfirmedWrite {
     async fn write_bytes(
         &self,
-        path: &str,
+        path: &Path,
         payload: &[u8],
     ) -> std::result::Result<(), AtomicWriteFailure> {
         JsonFileStore::default().write_bytes(path, payload).await?;
@@ -176,7 +177,7 @@ struct RejectFirstWrite(Cell<bool>);
 impl AtomicBytesWriter for RejectFirstWrite {
     async fn write_bytes(
         &self,
-        path: &str,
+        path: &Path,
         payload: &[u8],
     ) -> std::result::Result<(), AtomicWriteFailure> {
         if self.0.replace(false) {

@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::rc::Rc;
 
 use garcon_base::persistence::{DetachedWrites, Persistence};
@@ -331,7 +332,7 @@ fn assert_revision(canvas: &ChatCanvas, expected: u64) -> Result<()> {
 async fn write(path: &str, canvas: &ChatCanvas) -> Result<()> {
     JsonFileStore::default()
         .write_json_file_atomic(
-            path,
+            Path::new(path),
             canvas,
             JsonWriteOptions {
                 access: FileAccess::OwnerOnly,

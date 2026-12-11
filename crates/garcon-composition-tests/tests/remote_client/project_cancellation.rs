@@ -51,10 +51,7 @@ impl RemoteExecutorFactory for Factory {
 async fn manager(project: &str, fixture: &Fixture) -> Rc<ExecutorManager> {
     JsonFileStore::default()
         .write_json_file_atomic(
-            std::path::Path::new(project)
-                .join("executors.json")
-                .to_str()
-                .unwrap(),
+            &std::path::Path::new(project).join("executors.json"),
             &json!({"version":1,"executors":[{
                 "id":fixture.client.id(), "secret":create_executor_secret().unwrap(),
                 "label":"Synthetic worker", "enabled":true, "noTls":true,

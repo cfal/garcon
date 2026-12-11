@@ -320,7 +320,7 @@ async fn read_corrupt(root: &Path) -> ReadJsonStateError {
     let path = root.join("corrupt.json");
     std::fs::write(&path, "{").unwrap();
     JsonFileStore::default()
-        .read_json_state_file(path.to_str().unwrap(), || (), |_| Ok(()))
+        .read_json_state_file(&path, || (), |_| Ok(()))
         .await
         .unwrap_err()
 }
@@ -329,11 +329,7 @@ async fn write_onto_directory(root: &Path) -> WriteFileError {
     let target = root.join("occupied");
     std::fs::create_dir_all(target.join("child")).unwrap();
     JsonFileStore::default()
-        .write_json_file_atomic(
-            target.to_str().unwrap(),
-            &json!({}),
-            JsonWriteOptions::default(),
-        )
+        .write_json_file_atomic(&target, &json!({}), JsonWriteOptions::default())
         .await
         .unwrap_err()
 }
