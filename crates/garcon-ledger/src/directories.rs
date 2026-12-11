@@ -142,6 +142,23 @@ fn validated_chat_directory(
 }
 
 pub(crate) fn prepare_v4_file(path: &Path, create: bool) -> io::Result<()> {
+    restrict_v4_file(path, create)?;
+    repair_sqlite_sidecars(path)
+}
+
+pub(crate) fn repair_sqlite_sidecars(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = path.as_os_str().to_owned();
+        sidecar.push(suffix);
+        private_file::repair_read_only(sidecar)?;
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+    Ok(())
+}
+
+fn restrict_v4_file(path: &Path, create: bool) -> io::Result<()> {
     if create {
         match private_file::file_options()
             .write(true)

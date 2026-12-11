@@ -8,7 +8,7 @@ use std::{
 use garcon_base::{
     event_loop_stalls::STALL_REPORT_THRESHOLD_MS,
     log::{Logger, ScopedLogger, create_logger},
-    private_file::{self, OwnerOnly},
+    private_file,
 };
 use indexmap::IndexMap;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, config::DbConfig, params};
@@ -20,8 +20,8 @@ use crate::{
     },
     contracts::{TranscriptView, TranscriptViewId, TranscriptViewStatus, transcript_view_id},
     directories::{
-        LedgerFormat, chmod, ensure_ledger_chat_directory, existing_ledger_chat_directory,
-        resolve_ledger_file,
+        LedgerFormat, ensure_ledger_chat_directory, existing_ledger_chat_directory,
+        prepare_v4_file, repair_sqlite_sidecars, resolve_ledger_file,
     },
     errors::LedgerError,
     input_composition::ResendCache,
@@ -411,12 +411,18 @@ fn configure_read_only(db: &Connection) -> rusqlite::Result<()> {
         .map(|_| ())
 }
 
-fn upgrade_legacy_indexes(path: &str, version: i64) -> LedgerResult<()> {
-    let db = Connection::open_with_flags(
+pub(crate) fn open_legacy_writer(path: &std::path::Path) -> LedgerResult<Connection> {
+    private_file::repair_read_only(path)?;
+    repair_sqlite_sidecars(path)?;
+    Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
-    .map_err(as_error)?;
+    .map_err(as_error)
+}
+
+fn upgrade_legacy_indexes(path: &str, version: i64) -> LedgerResult<()> {
+    let db = open_legacy_writer(std::path::Path::new(path))?;
     db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT).map_err(as_error)?;
     migrate_schema(&db, version)?;
     db.close().map_err(|(_, error)| as_error(error))

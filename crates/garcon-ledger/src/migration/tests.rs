@@ -715,6 +715,55 @@ async fn a_dual_file_state_with_a_mismatched_receipt_keeps_both_ledgers() {
     .await;
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn read_only_windows_dual_file_recovery_retires_the_legacy_file_and_sidecars() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let path = write_legacy(
+            root.path(),
+            "crash",
+            "crash-view",
+            &transcript("crash-view", 4),
+        );
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA journal_mode = DELETE").unwrap();
+        db.close().unwrap();
+        let expected = legacy_rows(&path);
+        let files = publish_dual_file(&root.path().join("crash"));
+        let sidecars = files::sqlite_sidecars(&path);
+        for sidecar in &sidecars {
+            std::fs::write(sidecar, []).unwrap();
+        }
+        for file in std::iter::once(&path).chain(&sidecars) {
+            let mut permissions = std::fs::metadata(file).unwrap().permissions();
+            permissions.set_readonly(true);
+            std::fs::set_permissions(file, permissions).unwrap();
+        }
+
+        let store = new_store(root.path());
+        registered(&store, &["crash"]);
+        let recorder = Arc::new(Recorder::default());
+        let migration = LedgerMigration::start(
+            &store,
+            Default::default(),
+            LedgerMigrationOptions {
+                builder: recorder.clone(),
+                ..quick_options()
+            },
+        );
+        until("recovery", || migration.is_idle()).await;
+        assert!(recorder.built().is_empty());
+        for file in std::iter::once(&path).chain(&sidecars) {
+            assert!(!file.exists(), "{} survived recovery", file.display());
+        }
+        assert_eq!(v4_rows(&files.v4()), expected);
+        migration.close().await;
+        store.close_for_test().await.unwrap();
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn a_zero_byte_placeholder_is_replaced_and_a_broken_published_ledger_is_kept() {
     run_local(async {

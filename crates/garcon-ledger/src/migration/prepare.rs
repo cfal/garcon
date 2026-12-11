@@ -1,9 +1,9 @@
 use std::{io, time::Duration};
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 
 use crate::{
-    connection_setup::{check_legacy_schema, migrate_schema},
+    connection_setup::{check_legacy_schema, migrate_schema, open_legacy_writer},
     errors::LedgerError,
     sqlite_operations::as_error,
 };
@@ -58,11 +58,8 @@ pub fn prepare_source(
         FinalName::Occupied(reason) => return Err(MigrationFailure::destination_conflict(reason)),
     }
     let source_bytes = legacy_bytes + non_empty_size(&wal(&legacy))?;
-    let db = Connection::open_with_flags(
-        &legacy,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|error| MigrationFailure::from_source(as_error(error).as_ref()))?;
+    let db = open_legacy_writer(&legacy)
+        .map_err(|error| MigrationFailure::from_source(error.as_ref()))?;
     let recovered = control
         .watch(&db)
         .and_then(|()| recover_source(&db))

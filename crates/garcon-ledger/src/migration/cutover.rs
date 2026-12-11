@@ -189,7 +189,7 @@ fn retire_legacy(
             legacy_retired: false,
         });
     }
-    if let Err(error) = remove_database(&files.legacy()) {
+    if let Err(error) = files.remove_legacy() {
         LOGGER.warn(&format!(
             "Ledger migration could not remove {}; recovery retries it later: {error}",
             files.legacy().display()

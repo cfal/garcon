@@ -633,7 +633,7 @@ async fn never_recovers_old_correlation_from_an_imported_replacement_view() {
         .await;
 }
 
-fn ticket_outcome(view: &str, ordinal: u64) -> LedgerRowDraft {
+pub(super) fn ticket_outcome(view: &str, ordinal: u64) -> LedgerRowDraft {
     LedgerRowDraft {
         at: AT.into(),
         provider_meta: None,

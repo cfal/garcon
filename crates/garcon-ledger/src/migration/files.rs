@@ -192,6 +192,15 @@ impl ChatFiles {
             && non_empty_size(&sidecar(&legacy, JOURNAL_SUFFIX))? == 0
             && self.source_generation()?.as_ref() == Some(expected))
     }
+
+    pub(super) fn remove_legacy(&self) -> io::Result<()> {
+        let legacy = self.legacy();
+        for file in sqlite_sidecars(&legacy).into_iter().chain([legacy]) {
+            private_file::repair_read_only(&file)?;
+            remove_if_exists(&file)?;
+        }
+        Ok(())
+    }
 }
 
 fn is_generated_temporary_name(name: &str) -> bool {
