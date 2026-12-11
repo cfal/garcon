@@ -38,6 +38,7 @@ export function workflowFlowEdges(model: WorkflowTraceModel, forkLabel: string):
 		source: edge.source,
 		target: edge.target,
 		type: 'smoothstep',
+		...(edge.kind === 'fork' ? { sourceHandle: 'fork-out', targetHandle: 'fork-in' } : {}),
 		label: edge.kind === 'fork' ? forkLabel : edge.label || undefined,
 		markerEnd: { type: MarkerType.ArrowClosed },
 		selectable: false,
