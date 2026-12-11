@@ -71,6 +71,80 @@ fn feed(
     feed_into(&mut MessageAssembler::default(), records, max_bytes)
 }
 
+fn check_split_and_reassembly(
+    length: usize,
+    seed: u8,
+    as_text: bool,
+    next_length: usize,
+    next_as_text: bool,
+) -> Result<(), TestCaseError> {
+    let (bytes, message) = generated_message(length, seed, as_text);
+    prop_assert_eq!(bytes.len(), length);
+    let records: Vec<Vec<u8>> = message_records(&bytes, as_text).collect();
+    prop_assert_eq!(records.len(), record_count(bytes.len()));
+    prop_assert_eq!(&records[0][1..5], &(bytes.len() as u32).to_be_bytes()[..]);
+    let (final_record, full_records) = records.split_last().unwrap();
+    prop_assert!(
+        full_records
+            .iter()
+            .all(|record| record.len() + TAG_BYTES == MAX_FRAME_BYTES)
+    );
+    prop_assert!(final_record.len() + TAG_BYTES <= MAX_FRAME_BYTES);
+    let framed: usize = records
+        .iter()
+        .map(|record| record.len() + TAG_BYTES + WEB_SOCKET_HEADER_BYTES)
+        .sum();
+    prop_assert!(encoded_bytes(bytes.len()) >= framed);
+
+    let (next_bytes, next_message) = generated_message(next_length, seed ^ 0x5a, next_as_text);
+    let next_records: Vec<Vec<u8>> = message_records(&next_bytes, next_as_text).collect();
+    let max_bytes = length.max(next_length);
+    let mut assembler = MessageAssembler::default();
+    for (records, message) in [(&records, message), (&next_records, next_message)] {
+        let results = feed_into(&mut assembler, records, max_bytes);
+        let (last, rest) = results.split_last().unwrap();
+        prop_assert!(rest.iter().all(|result| *result == Ok(None)));
+        prop_assert_eq!(last, &Ok(Some(message)));
+        prop_assert!(!assembler.active());
+    }
+    Ok(())
+}
+
+fn check_refused_over_limit(length: usize, under: usize) -> Result<(), TestCaseError> {
+    let bytes = payload(length, 0);
+    let records: Vec<Vec<u8>> = message_records(&bytes, false).collect();
+    let results = feed(&records[..1], length.saturating_sub(under));
+    prop_assert_eq!(&results[0], &Err(NoiseErrorCode::MessageTooLarge));
+    Ok(())
+}
+
+fn check_text_reassembly(length: usize, corrupt: Option<usize>) -> Result<(), TestCaseError> {
+    let mut bytes = text(length).into_bytes();
+    if let Some(at) = corrupt.filter(|_| length > 0) {
+        bytes[at % length] = 0xff;
+    }
+    let records: Vec<Vec<u8>> = message_records(&bytes, true).collect();
+    let results = feed(&records, length);
+    let expected = match String::from_utf8(bytes) {
+        Ok(text) => Ok(Some(NoiseMessage::Text(text))),
+        Err(_) => Err(NoiseErrorCode::ProtocolError),
+    };
+    prop_assert_eq!(results.last().unwrap(), &expected);
+    Ok(())
+}
+
+fn record_edges() -> Vec<usize> {
+    let mut edges = vec![0, 1];
+    for records in 0..4 {
+        for offset in -1..=1_isize {
+            edges.push(
+                (FIRST_PAYLOAD_BYTES + records * NEXT_PAYLOAD_BYTES).saturating_add_signed(offset),
+            );
+        }
+    }
+    edges
+}
+
 #[derive(Clone, Debug)]
 enum Tamper {
     Truncate { record: usize, bytes: usize },
@@ -102,31 +176,7 @@ proptest! {
         next_length in payload_length(),
         next_as_text in any::<bool>(),
     ) {
-        let (bytes, message) = generated_message(length, seed, as_text);
-        prop_assert_eq!(bytes.len(), length);
-        let records: Vec<Vec<u8>> = message_records(&bytes, as_text).collect();
-        prop_assert_eq!(records.len(), record_count(bytes.len()));
-        prop_assert_eq!(&records[0][1..5], &(bytes.len() as u32).to_be_bytes()[..]);
-        let (final_record, full_records) = records.split_last().unwrap();
-        prop_assert!(full_records.iter().all(|record| record.len() + TAG_BYTES == MAX_FRAME_BYTES));
-        prop_assert!(final_record.len() + TAG_BYTES <= MAX_FRAME_BYTES);
-        let framed: usize = records
-            .iter()
-            .map(|record| record.len() + TAG_BYTES + WEB_SOCKET_HEADER_BYTES)
-            .sum();
-        prop_assert!(encoded_bytes(bytes.len()) >= framed);
-
-        let (next_bytes, next_message) = generated_message(next_length, seed ^ 0x5a, next_as_text);
-        let next_records: Vec<Vec<u8>> = message_records(&next_bytes, next_as_text).collect();
-        let max_bytes = length.max(next_length);
-        let mut assembler = MessageAssembler::default();
-        for (records, message) in [(&records, message), (&next_records, next_message)] {
-            let results = feed_into(&mut assembler, records, max_bytes);
-            let (last, rest) = results.split_last().unwrap();
-            prop_assert!(rest.iter().all(|result| *result == Ok(None)));
-            prop_assert_eq!(last, &Ok(Some(message)));
-            prop_assert!(!assembler.active());
-        }
+        check_split_and_reassembly(length, seed, as_text, next_length, next_as_text)?;
     }
 
     #[test]
@@ -135,10 +185,7 @@ proptest! {
         under in 1..=64_usize,
     ) {
         prop_assume!(length > 0);
-        let bytes = payload(length, 0);
-        let records: Vec<Vec<u8>> = message_records(&bytes, false).collect();
-        let results = feed(&records[..1], length.saturating_sub(under));
-        prop_assert_eq!(&results[0], &Err(NoiseErrorCode::MessageTooLarge));
+        check_refused_over_limit(length, under)?;
     }
 
     #[test]
@@ -149,17 +196,7 @@ proptest! {
             (FIRST_PAYLOAD_BYTES - 2..=FIRST_PAYLOAD_BYTES + 1),
         ]),
     ) {
-        let mut bytes = text(length).into_bytes();
-        if let Some(at) = corrupt.filter(|_| length > 0) {
-            bytes[at % length] = 0xff;
-        }
-        let records: Vec<Vec<u8>> = message_records(&bytes, true).collect();
-        let results = feed(&records, length);
-        let expected = match String::from_utf8(bytes) {
-            Ok(text) => Ok(Some(NoiseMessage::Text(text))),
-            Err(_) => Err(NoiseErrorCode::ProtocolError),
-        };
-        prop_assert_eq!(results.last().unwrap(), &expected);
+        check_text_reassembly(length, corrupt)?;
     }
 
     #[test]
@@ -202,4 +239,29 @@ proptest! {
         prop_assert!(accepted.iter().all(|result| *result == Ok(None)));
         prop_assert_eq!(refused, &Err(NoiseErrorCode::ProtocolError));
     }
+}
+
+#[test]
+fn messages_at_the_record_edges_split_and_reassemble() -> Result<(), TestCaseError> {
+    for length in record_edges() {
+        for as_text in [false, true] {
+            check_split_and_reassembly(length, 0, as_text, 0, !as_text)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_message_at_the_record_edges_one_byte_over_the_limit_is_refused() -> Result<(), TestCaseError> {
+    record_edges()
+        .into_iter()
+        .filter(|&length| length > 0)
+        .try_for_each(|length| check_refused_over_limit(length, 1))
+}
+
+#[test]
+fn text_corrupted_beside_the_first_record_edge_is_refused() -> Result<(), TestCaseError> {
+    let length = FIRST_PAYLOAD_BYTES + NEXT_PAYLOAD_BYTES;
+    (FIRST_PAYLOAD_BYTES - 2..=FIRST_PAYLOAD_BYTES + 1)
+        .try_for_each(|at| check_text_reassembly(length, Some(at)))
 }
