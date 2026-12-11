@@ -700,7 +700,6 @@
 			open={ui.snippetPalette.isOpen}
 			triggerPrefix={conversationInput ? localSettings.snippetTrigger : ''}
 			onOpenChange={(nextOpen) => {
-				// The hidden trigger remains available to the chained insertion.
 				if (!nextOpen) ui.snippetPalette.hide();
 			}}
 			initialQuery={ui.snippetPalette.initialQuery}

@@ -562,7 +562,6 @@
 						isMobile,
 						onSelect: (path) => {
 							if (form.isUpdatingPinnedPath) return;
-							// Rechecks a newly created directory even when the field's path is unchanged.
 							form.selectProjectPath(path);
 						},
 						onClose: async (reason) => {
@@ -701,7 +700,6 @@
 					open={snippetPalette.isOpen}
 					triggerPrefix={conversationInput ? localSettings.snippetTrigger : ''}
 					onOpenChange={(nextOpen) => {
-						// The hidden trigger remains available to the chained insertion.
 						if (!nextOpen) snippetPalette.hide();
 					}}
 					initialQuery={snippetPalette.initialQuery}

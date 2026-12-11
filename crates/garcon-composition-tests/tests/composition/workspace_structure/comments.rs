@@ -11,6 +11,8 @@ const LEGAL_HEADERS: [&str; 2] = [
     "garcon-js/src/date_parse/parser.rs",
 ];
 
+const OUTSIDE_DEPENDENCY_NOTES: [(&str, &str); 0] = [];
+
 const LEGAL_MARKERS: [&str; 3] = ["Copyright", "License", "SPDX-License-Identifier"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -332,7 +334,11 @@ impl<'ast> Visit<'ast> for Attributes {
     }
 }
 
-fn violations(source: &str, legal_header: bool) -> Result<Vec<(usize, String)>, syn::Error> {
+fn violations(
+    source: &str,
+    legal_header: bool,
+    notes: &[&str],
+) -> Result<Vec<(usize, String)>, syn::Error> {
     let mut attributes = Attributes::default();
     attributes.visit_file(&syn::parse_file(source)?);
     let mut found: Vec<(usize, String)> = attributes
@@ -346,9 +352,7 @@ fn violations(source: &str, legal_header: bool) -> Result<Vec<(usize, String)>, 
             Kind::Line => {
                 first.text.starts_with("// SAFETY:")
                     || (legal_header && is_legal_header(&block))
-                    || block
-                        .iter()
-                        .any(|comment| comment.text.contains("https://"))
+                    || notes.contains(&first.text.trim_end())
             }
             Kind::OuterDoc => {
                 first.text.trim_end() == "/// # Safety"
@@ -370,7 +374,11 @@ fn violations(source: &str, legal_header: bool) -> Result<Vec<(usize, String)>, 
 }
 
 fn refused_lines(source: &str, legal_header: bool) -> Vec<usize> {
-    violations(source, legal_header)
+    refused_with_notes(source, legal_header, &[])
+}
+
+fn refused_with_notes(source: &str, legal_header: bool, notes: &[&str]) -> Vec<usize> {
+    violations(source, legal_header, notes)
         .unwrap()
         .into_iter()
         .map(|(line, _)| line)
@@ -414,7 +422,12 @@ fn rust_sources_carry_no_comments_beyond_the_allowed_forms() {
         let path_name = relative(&path);
         let source = std::fs::read_to_string(&path).unwrap();
         let legal_header = LEGAL_HEADERS.contains(&path_name.as_str());
-        for (line, text) in violations(&source, legal_header)
+        let notes: Vec<&str> = OUTSIDE_DEPENDENCY_NOTES
+            .iter()
+            .filter(|(path, _)| *path == path_name)
+            .map(|(_, note)| *note)
+            .collect();
+        for (line, text) in violations(&source, legal_header, &notes)
             .unwrap_or_else(|error| panic!("{path_name} does not parse: {error}"))
         {
             found.push(format!("{path_name}:{line}: {text}"));
@@ -437,6 +450,19 @@ fn every_listed_legal_header_is_still_present() {
                 .first()
                 .is_some_and(|block| is_legal_header(block)),
             "{path} no longer starts with a legal header; remove it from LEGAL_HEADERS"
+        );
+    }
+}
+
+#[test]
+fn every_listed_outside_dependency_note_is_still_present() {
+    for (path, note) in OUTSIDE_DEPENDENCY_NOTES {
+        let source = std::fs::read_to_string(crates_root().join(path)).unwrap();
+        assert!(
+            blocks(comments(&source))
+                .iter()
+                .any(|block| block[0].text.trim_end() == note),
+            "{path} no longer carries {note:?}; remove it from OUTSIDE_DEPENDENCY_NOTES"
         );
     }
 }
@@ -500,13 +526,27 @@ fn a_shebang_is_skipped_but_an_inner_attribute_after_whitespace_or_comments_is_r
 }
 
 #[test]
-fn safety_blocks_safety_sections_legal_headers_and_linked_notes_are_allowed() {
-    let source = "// Copyright 2026 Example\n// Licensed under the MIT License.\n\nfn f() {\n    // SAFETY: the pointer is valid.\n    // It stays valid for the call.\n    unsafe {}\n}\n/// # Safety\n///\n/// The caller owns `fd`.\npub unsafe fn g() {}\n/// # Safety\n/// Implementors uphold the contract.\npub unsafe trait T {}\n// The vendor closes early: https://github.com/example/vendor/issues/1\n// so the read retries.\nfn h() {}\n";
+fn safety_blocks_safety_sections_and_legal_headers_are_allowed() {
+    let source = "// Copyright 2026 Example\n// Licensed under the MIT License.\n\nfn f() {\n    // SAFETY: the pointer is valid.\n    // It stays valid for the call.\n    unsafe {}\n}\n/// # Safety\n///\n/// The caller owns `fd`.\npub unsafe fn g() {}\n/// # Safety\n/// Implementors uphold the contract.\npub unsafe trait T {}\n";
     assert!(refused_lines(source, true).is_empty());
     assert_eq!(
         refused_lines(source, false),
         [1, 2],
         "a legal header is allowed only where listed"
+    );
+}
+
+#[test]
+fn a_linked_note_is_allowed_only_where_it_is_reviewed() {
+    let source = "fn f() {}\n// The vendor closes early: https://github.com/example/vendor/issues/1\n// so the read retries.\nfn h() {}\n";
+    assert_eq!(refused_lines(source, true), [2, 3]);
+    assert!(
+        refused_with_notes(
+            source,
+            false,
+            &["// The vendor closes early: https://github.com/example/vendor/issues/1"]
+        )
+        .is_empty()
     );
 }
 
@@ -520,9 +560,10 @@ fn trailing_comments_never_join_an_allowed_block() {
         [3, 4]
     );
     assert_eq!(
-        refused_lines(
+        refused_with_notes(
             "fn f() {\n    let a = 1; // arbitrary note\n    let b = 2; // another note\n    // https://example.com\n}\n",
-            false
+            false,
+            &["// https://example.com"]
         ),
         [2, 3]
     );
