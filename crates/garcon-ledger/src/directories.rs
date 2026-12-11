@@ -6,7 +6,7 @@ use garcon_base::{
 };
 use garcon_js::path::native;
 
-use crate::file_stat::stat_size_if_exists;
+use crate::file_stat::{regular_file_size_if_exists, require_regular_file, stat_size_if_exists};
 
 pub const LEGACY_LEDGER_FILENAME: &str = "ledger.sqlite";
 pub const V4_LEDGER_FILENAME: &str = "ledger-v4.sqlite";
@@ -40,7 +40,11 @@ pub fn ledger_file_path(chat_directory: &str, format: LedgerFormat) -> String {
 pub fn resolve_ledger_file(chat_directory: &str) -> io::Result<LedgerFile> {
     for format in [LedgerFormat::V4, LedgerFormat::Legacy] {
         let path = ledger_file_path(chat_directory, format);
-        if stat_size_if_exists(&path)?.unwrap_or(0) > 0 {
+        let size = match format {
+            LedgerFormat::V4 => regular_file_size_if_exists(Path::new(&path)),
+            LedgerFormat::Legacy => stat_size_if_exists(&path),
+        }?;
+        if size.unwrap_or(0) > 0 {
             return Ok(LedgerFile {
                 format,
                 path,
@@ -121,8 +125,40 @@ fn validated_chat_directory(
     Ok(canonical)
 }
 
-fn realpath(path: &str) -> io::Result<String> {
-    Ok(without_verbatim_prefix(&fs::canonicalize(path)?))
+pub(crate) fn prepare_v4_file(path: &Path, create: bool) -> io::Result<()> {
+    if create {
+        match private_file::file_options()
+            .write(true)
+            .create_new(true)
+            .open(path)
+        {
+            Ok(file) => {
+                require_regular_file(&file.metadata()?)?;
+                return private_file::restrict_open_file(&file);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    restrict_existing_v4_file(path)
+}
+
+#[cfg(unix)]
+fn restrict_existing_v4_file(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    require_regular_file(&file.metadata()?)?;
+    private_file::restrict_open_file(&file)
+}
+
+#[cfg(not(unix))]
+fn restrict_existing_v4_file(path: &Path) -> io::Result<()> {
+    require_regular_file(&fs::symlink_metadata(path)?)?;
+    OwnerOnly::File.restrict(path)
 }
 
 pub(crate) fn without_verbatim_prefix(canonical: &std::path::Path) -> String {

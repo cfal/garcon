@@ -61,6 +61,110 @@ fn a_ledger_root_name_may_contain_a_backslash() {
     assert!(Path::new(path).is_dir());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_directory_at_the_v4_path_is_rejected_without_changing_its_mode() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let root = tempfile::tempdir().unwrap();
+    let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
+    let chat = ensure_ledger_chat_directory(&root_path, "directory").unwrap();
+    let path = Path::new(&chat).join(V4_LEDGER_FILENAME);
+    fs::create_dir(&path).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert!(
+        open_connection(
+            &root_path,
+            "directory",
+            LedgerSynchronous::Full,
+            &HashSet::new()
+        )
+        .is_err()
+    );
+    assert!(path.is_dir());
+    assert_eq!(modes(Path::new(&chat), V4_LEDGER_FILENAME), (0o700, 0o700));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_at_the_v4_path_is_rejected_without_changing_its_target() {
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
+    let chat = ensure_ledger_chat_directory(&root_path, "symlink").unwrap();
+    let path = Path::new(&chat).join(V4_LEDGER_FILENAME);
+    let target = root.path().join("outside-chat");
+    fs::write(&target, b"synthetic outside file").unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+    symlink(&target, &path).unwrap();
+    let link_mode = |path| fs::symlink_metadata(path).unwrap().permissions().mode();
+    let before = link_mode(&path);
+
+    assert!(
+        open_connection(
+            &root_path,
+            "symlink",
+            LedgerSynchronous::Full,
+            &HashSet::new()
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read_link(&path).unwrap(), target);
+    assert_eq!(link_mode(&path), before);
+    assert_eq!(modes(Path::new(&chat), V4_LEDGER_FILENAME), (0o700, 0o640));
+    assert_eq!(fs::read(target).unwrap(), b"synthetic outside file");
+}
+
+#[cfg(unix)]
+#[test]
+fn reopening_a_regular_v4_file_restores_owner_only_permissions() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let root = tempfile::tempdir().unwrap();
+    let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
+    native(&root_path, "restored").db.close().unwrap();
+    let chat = Path::new(&root_path).join("restored");
+    fs::set_permissions(
+        chat.join(V4_LEDGER_FILENAME),
+        fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+
+    native(&root_path, "restored").db.close().unwrap();
+    assert_eq!(modes(&chat, V4_LEDGER_FILENAME), (0o700, 0o600));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_readonly_v4_file_is_restricted_before_opening_a_writer() {
+    let root = tempfile::tempdir().unwrap();
+    let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
+    native(&root_path, "restored").db.close().unwrap();
+    let path = Path::new(&root_path)
+        .join("restored")
+        .join(V4_LEDGER_FILENAME);
+    let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&path, permissions).unwrap();
+
+    let entry = native(&root_path, "restored");
+    assert!(!std::fs::metadata(path).unwrap().permissions().readonly());
+    entry
+        .db
+        .execute(
+            "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+             VALUES ('restored', 'current', 'synthetic-ts', 1)",
+            [],
+        )
+        .unwrap();
+    entry.db.close().unwrap();
+}
+
 #[test]
 fn schemas_pragmas_and_lazy_migrations_match_bun_in_both_directions() {
     let root = tempfile::tempdir().unwrap();

@@ -1,10 +1,32 @@
 use std::{fs, io, path::Path};
 
-use garcon_base::errors::{ErrorInput, has_node_error_code};
+use garcon_base::{
+    errors::{ErrorInput, has_node_error_code},
+    private_file,
+};
 
 pub(crate) fn stat_size_if_exists(path: impl AsRef<Path>) -> io::Result<Option<u64>> {
     let path = path.as_ref();
     optional_stat(path, fs::metadata(path)).map(|metadata| metadata.map(|metadata| metadata.len()))
+}
+
+pub(crate) fn regular_file_size_if_exists(path: &Path) -> io::Result<Option<u64>> {
+    optional_stat(path, fs::symlink_metadata(path))?
+        .map(|metadata| {
+            require_regular_file(&metadata)?;
+            Ok(metadata.len())
+        })
+        .transpose()
+}
+
+pub(crate) fn require_regular_file(metadata: &fs::Metadata) -> io::Result<()> {
+    if !private_file::is_regular_file(metadata) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Transcript ledger path is not a regular file",
+        ));
+    }
+    Ok(())
 }
 
 fn optional_stat(
