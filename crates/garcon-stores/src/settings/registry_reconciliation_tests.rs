@@ -47,7 +47,7 @@ fn reconciles_the_original_recorded_order_cases() {
                 &before.pinned_chat_ids,
                 &before.normal_chat_ids,
                 &before.archived_chat_ids,
-                &ids,
+                ids.iter().map(String::as_str),
             ))
             .map_err(|error| CaseError::undeliverable(error.to_string()))
         },
@@ -69,7 +69,7 @@ async fn bun_and_rust_reconcile_each_others_durable_order_without_notifying() {
     let bun_root = tempfile::tempdir().unwrap();
     let rust_root = tempfile::tempdir().unwrap();
     let [a, b, c, d] = IDS;
-    let known = IDS.map(str::to_owned);
+    let known = IDS.map(|id| ChatId::parse_str(id).unwrap());
     fs::write(
         bun_root.path().join("project-settings.json"),
         include_str!(concat!(
@@ -139,17 +139,23 @@ async fn duplicates_within_one_group_do_not_alone_trigger_a_write() {
     .unwrap();
     store
         .save_settings(
-            &json!({"pinnedChatIds":["a","a"],"normalChatIds":["b"],"remoteSettingsVersion":9}),
+            &json!({"pinnedChatIds":["1700000000000001","1700000000000001"],"normalChatIds":["1700000000000002"],"remoteSettingsVersion":9}),
         )
         .await
         .unwrap();
     let file = root.path().join("project-settings.json");
     let before = fs::read(&file).await.unwrap();
     store
-        .reconcile_with_registry(&["a".into(), "b".into()])
+        .reconcile_with_registry(&[
+            "1700000000000001".parse().unwrap(),
+            "1700000000000002".parse().unwrap(),
+        ])
         .await
         .unwrap();
-    assert_eq!(store.snapshot().pinned_chat_ids, ["a", "a"]);
+    assert_eq!(
+        store.snapshot().pinned_chat_ids,
+        ["1700000000000001", "1700000000000001"]
+    );
     assert_eq!(store.snapshot().remote_settings_version, 9);
     assert_eq!(fs::read(&file).await.unwrap(), before);
 }

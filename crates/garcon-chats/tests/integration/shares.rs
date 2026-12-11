@@ -106,7 +106,12 @@ async fn publish_for(store: &ShareStore, chat_id: &str, rows: &[StoredLedgerRow]
     let mut request = publication(rows.len() as u64);
     request.chat_id = chat_id.into();
     store
-        .publish(chat_id, request, render_share_rows(rows.to_vec()), None)
+        .publish(
+            &chat_id.parse().unwrap(),
+            request,
+            render_share_rows(rows.to_vec()),
+            None,
+        )
         .await
         .unwrap()
         .share_token
@@ -149,7 +154,7 @@ async fn retains_the_title_only_preamble_application_in_a_share_snapshot() {
     request.content_start_ordinal = 1;
     let token = shares
         .publish(
-            CHAT,
+            &CHAT.parse().unwrap(),
             request,
             render_share_rows(stored_rows(root.path()).await),
             None,
@@ -433,7 +438,7 @@ async fn both_stores_read_the_others_artifacts_and_revoke_without_the_ledger() {
             assert!(selected.messages[1].contains("withheld"));
             let entry = store
                 .publish(
-                    CHAT,
+                    &CHAT.parse().unwrap(),
                     publication(4),
                     render_share_rows(stored_rows(root.path()).await),
                     None,
@@ -525,7 +530,7 @@ async fn tlv5_chat_row_07_preserves_the_exact_published_cli_row_and_its_origin()
     request.content_start_ordinal = 1;
     let token = shares
         .publish(
-            CHAT,
+            &CHAT.parse().unwrap(),
             request,
             render_share_rows(stored_rows(root.path()).await),
             None,
@@ -620,7 +625,7 @@ async fn a_failed_index_rename_does_not_publish_or_revoke_a_share_in_memory() {
             assert!(
                 store
                     .publish(
-                        CHAT,
+                        &CHAT.parse().unwrap(),
                         publication(4),
                         render_share_rows(stored_rows(root.path()).await),
                         None
@@ -632,7 +637,7 @@ async fn a_failed_index_rename_does_not_publish_or_revoke_a_share_in_memory() {
             std::fs::remove_dir(&path).unwrap();
             let entry = store
                 .publish(
-                    CHAT,
+                    &CHAT.parse().unwrap(),
                     publication(4),
                     render_share_rows(stored_rows(root.path()).await),
                     None,

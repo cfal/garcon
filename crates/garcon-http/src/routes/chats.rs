@@ -388,7 +388,10 @@ mod tests {
     async fn returns_orphaned_chats_without_repairing_order_lists_during_a_read() {
         let dir = tempfile::tempdir().unwrap();
         let settings = seeded_settings(dir.path()).await;
-        settings.ensure_in_normal(A).await.unwrap();
+        settings
+            .ensure_in_normal(&A.parse().unwrap())
+            .await
+            .unwrap();
         let routes = configure(dir.path(), Rc::new(StoredSettings(settings.clone())), &[]).await;
         let reply = request(routes).await;
         assert_eq!(for_chat(&reply, A)["orderGroup"], "normal");
@@ -404,8 +407,14 @@ mod tests {
     async fn lists_mixed_owner_chats_without_resolving_project_paths() {
         let dir = tempfile::tempdir().unwrap();
         let settings = seeded_settings(dir.path()).await;
-        settings.ensure_in_normal(A).await.unwrap();
-        settings.ensure_in_normal(B).await.unwrap();
+        settings
+            .ensure_in_normal(&A.parse().unwrap())
+            .await
+            .unwrap();
+        settings
+            .ensure_in_normal(&B.parse().unwrap())
+            .await
+            .unwrap();
         let routes = configure(dir.path(), Rc::new(StoredSettings(settings.clone())), &[]).await;
         let reply = request(routes).await;
         let normal: Vec<_> = reply["sessions"]

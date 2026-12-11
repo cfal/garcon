@@ -240,7 +240,7 @@ async fn post_share(
                 };
                 deps.shares
                     .publish(
-                        chat,
+                        &chat_id,
                         publication,
                         render_share_rows(capture.rows),
                         Some(signal),

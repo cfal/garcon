@@ -44,7 +44,10 @@ pub(super) async fn seed(workspace: &Path, native: Option<&Path>) {
         .set_session_name(CHAT, "Custom title")
         .await
         .unwrap();
-    settings.ensure_in_normal(CHAT).await.unwrap();
+    settings
+        .ensure_in_normal(&CHAT.parse().unwrap())
+        .await
+        .unwrap();
 }
 
 async fn open_settings(workspace: &Path) -> Rc<SettingsStore> {

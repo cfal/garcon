@@ -47,19 +47,23 @@ async fn get_chat_name_returns_null_when_unset() {
 #[tokio::test]
 async fn does_not_lose_ensure_in_normal_when_set_session_name_runs_concurrently() {
     let root = tempfile::tempdir().unwrap();
-    write_raw(root.path(), json!({"normalChatIds": ["existing"]}));
+    write_raw(root.path(), json!({"normalChatIds": ["1700000000000002"]}));
     let store = open(root.path()).await;
+    let added = "1700000000000004".parse().unwrap();
     let (order, title) = tokio::join!(biased;
-        store.ensure_in_normal("new-chat"), store.set_session_name("existing", "title")
+        store.ensure_in_normal(&added), store.set_session_name("1700000000000002", "title")
     );
     order.unwrap();
     title.unwrap();
     let reopened = open(root.path()).await;
     assert_eq!(
         reopened.snapshot().normal_chat_ids,
-        ["new-chat", "existing"]
+        ["1700000000000004", "1700000000000002"]
     );
-    assert_eq!(reopened.chat_name("existing").as_deref(), Some("title"));
+    assert_eq!(
+        reopened.chat_name("1700000000000002").as_deref(),
+        Some("title")
+    );
 }
 
 #[tokio::test]
@@ -188,9 +192,15 @@ async fn remove_session_name_deletes_the_entry() {
     LocalSet::new()
         .run_until(async {
             let store = open(root.path()).await;
-            store.set_session_name("abc", "My Title").await.unwrap();
-            store.remove_session_name("abc").await.unwrap();
-            assert_eq!(store.chat_name("abc"), None);
+            store
+                .set_session_name("1700000000000001", "My Title")
+                .await
+                .unwrap();
+            store
+                .remove_session_name(&"1700000000000001".parse().unwrap())
+                .await
+                .unwrap();
+            assert_eq!(store.chat_name("1700000000000001"), None);
         })
         .await;
 }
@@ -201,7 +211,10 @@ async fn remove_session_name_is_a_no_op_for_missing_keys() {
     LocalSet::new()
         .run_until(async {
             let store = open(root.path()).await;
-            store.remove_session_name("nonexistent").await.unwrap();
+            store
+                .remove_session_name(&"1700000000000005".parse().unwrap())
+                .await
+                .unwrap();
             let settings = store.reload().await.unwrap();
             assert_eq!(
                 serde_json::to_value(&settings.chat_names).unwrap(),

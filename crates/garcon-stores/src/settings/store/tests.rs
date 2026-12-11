@@ -368,7 +368,10 @@ async fn only_pinned_order_changes_bump_remote_settings_and_chat_names_use_byte_
         })
     });
     let chat = "1000000000000001";
-    store.ensure_in_normal(chat).await.unwrap();
+    store
+        .ensure_in_normal(&chat.parse().unwrap())
+        .await
+        .unwrap();
     assert_eq!(store.snapshot().remote_settings_version, 0);
     assert!(store.toggle_pin(chat).await.unwrap());
     assert_eq!(store.snapshot().remote_settings_version, 1);

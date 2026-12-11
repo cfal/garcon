@@ -157,7 +157,7 @@ async fn publish(workspace: &Path, large: bool) -> String {
     shares.init().await.unwrap();
     shares
         .publish(
-            CHAT,
+            &CHAT.parse().unwrap(),
             SharePublication {
                 chat_id: CHAT.into(),
                 title: TITLE.into(),

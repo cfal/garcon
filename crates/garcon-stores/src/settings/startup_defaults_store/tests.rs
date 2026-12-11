@@ -178,12 +178,19 @@ async fn does_not_lose_ensure_in_normal_when_record_chat_startup_runs_concurrent
     let store = open(root.path()).await;
     let mut startup = codex_startup();
     startup["projectPath"] = json!("/workspace/chat-2");
+    let (first_chat, second_chat) = (
+        "1700000000000001".parse().unwrap(),
+        "1700000000000002".parse().unwrap(),
+    );
     let (first, (), second) = tokio::join!(biased;
-        store.ensure_in_normal("chat-1"), store.record_chat_startup(&startup), store.ensure_in_normal("chat-2")
+        store.ensure_in_normal(&first_chat), store.record_chat_startup(&startup), store.ensure_in_normal(&second_chat)
     );
     first.unwrap();
     second.unwrap();
     let reopened = open(root.path()).await;
-    assert_eq!(reopened.snapshot().normal_chat_ids, ["chat-2", "chat-1"]);
+    assert_eq!(
+        reopened.snapshot().normal_chat_ids,
+        ["1700000000000002", "1700000000000001"]
+    );
     assert_codex_startup(&reopened, "/workspace/chat-2");
 }
