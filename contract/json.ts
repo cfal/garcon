@@ -6,12 +6,25 @@ export interface JsonObject {
   readonly [key: string]: JsonValue;
 }
 
-const JSON_ESCAPE = /\\ud[89ab][\da-f]{2}\\ud[c-f][\da-f]{2}|(\\ud[89a-f][\da-f]{2})|\\./gisu;
+const MAX_JSON_DEPTH = 3_072;
+const JSON_TOKEN = /\\ud[89ab][\da-f]{2}\\ud[c-f][\da-f]{2}|(\\ud[89a-f][\da-f]{2})|\\.|[["\]{}]/gisu;
 
 export function parseWellFormedJson(text: string): unknown {
   if (!text.isWellFormed()) throw new SyntaxError('JSON contains an unpaired surrogate.');
-  for (const [, loneSurrogate] of text.matchAll(JSON_ESCAPE)) {
+  let quoted = false;
+  let depth = 0;
+  for (const [token, loneSurrogate] of text.matchAll(JSON_TOKEN)) {
     if (loneSurrogate !== undefined) throw new SyntaxError('JSON contains an unpaired surrogate.');
+    if (token === '"') {
+      quoted = !quoted;
+    } else if (!quoted) {
+      if (token === '[' || token === '{') {
+        depth += 1;
+        if (depth > MAX_JSON_DEPTH) throw new SyntaxError('JSON recursion limit exceeded.');
+      } else if (token === ']' || token === '}') {
+        depth = Math.max(0, depth - 1);
+      }
+    }
   }
   return JSON.parse(text) as unknown;
 }
