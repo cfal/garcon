@@ -24,6 +24,7 @@ import type {
 	WorkflowProgram,
 	WorkflowRun,
 	WorkflowRunAdditions,
+	WorkflowRunOutstanding,
 	WorkflowRunDetail,
 	WorkflowRunResponse,
 	WorkflowRunStatus,
@@ -471,6 +472,16 @@ export function decodeRunsResponse(value: unknown): WorkflowRunsResponse {
 	return { runs: list(source.runs, 'runs.runs', run), ...(nextCursor ? { nextCursor } : {}) };
 }
 
+function runOutstanding(value: unknown, path: string): WorkflowRunOutstanding {
+	const source = record(value, path);
+	return {
+		claimedAttempts: integer(source.claimedAttempts, `${path}.claimedAttempts`),
+		unknownAttempts: integer(source.unknownAttempts, `${path}.unknownAttempts`),
+		canArchive: flag(source.canArchive, `${path}.canArchive`),
+		canAbandon: flag(source.canAbandon, `${path}.canAbandon`),
+	};
+}
+
 function onlyTrue(value: unknown, path: string): true {
 	if (value !== true) throw new WorkflowDecodeError(path);
 	return true;
@@ -508,6 +519,7 @@ export function decodeRunDetail(value: unknown): WorkflowRunDetail {
 				maxLaunches: integer(budget.maxLaunches, 'runDetail.budget.maxLaunches'),
 			};
 		})(),
+		outstanding: runOutstanding(source.outstanding, 'runDetail.outstanding'),
 		trace: list(source.trace ?? [], 'runDetail.trace', traceOperation),
 		pending: list(source.pending ?? [], 'runDetail.pending', pendingFixture),
 		...(pendingTruncated ? { pendingTruncated } : {}),

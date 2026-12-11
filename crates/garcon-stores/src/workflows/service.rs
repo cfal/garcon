@@ -20,7 +20,7 @@ use super::{
     records::{
         AbandonRequest, AbandonedRun, Acknowledged, AddItemRequest, AddOperationRequest,
         ArchiveRequest, ArchivedRun, AttemptOutcome, AttemptRecord, AttemptRef, BudgetExtended,
-        Checkpoint, ClaimOutcome, ClaimRequest, CloseIntakeRequest, CommitOutcome,
+        BudgetProbe, Checkpoint, ClaimOutcome, ClaimRequest, CloseIntakeRequest, CommitOutcome,
         ConfirmLinkRequest, Cursor, DecideRequest, Decided, DefinitionSummary,
         DeleteDefinitionRequest, DeletedDefinition, ExtendBudgetRequest, IntakeClosed,
         JournalCommit, JournalPage, LinkedOperation, OpenedJournal, OperationAdded,
@@ -364,6 +364,17 @@ impl WorkflowJournal {
         })?;
         self.write_retaining(Class::Lifecycle, leases, move |db, changes, now| {
             journal::claim(db, changes, &request, now)
+        })
+        .await
+    }
+
+    pub async fn limit_if_exhausted(
+        &self,
+        run_id: String,
+        operation_id: String,
+    ) -> WorkflowResult<BudgetProbe> {
+        self.write(Class::Lifecycle, move |db, _, _| {
+            journal::limit_if_exhausted(db, &run_id, &operation_id)
         })
         .await
     }
