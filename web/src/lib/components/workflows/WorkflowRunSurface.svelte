@@ -106,7 +106,7 @@
 						choices={pendingChoices(node.id)}
 						initial={decisionDraft(node.id)}
 						submitLabel={m.workflow_decide_submit()}
-						disabled={session.pendingAction !== null}
+						disabled={session.actionsLocked}
 						ondecisiondraft={(draft) => session.saveDecisionDraft(node.id, draft)}
 						onsubmit={(observation) => {
 							if ('decision' in observation) {
@@ -122,7 +122,7 @@
 					<button
 						type="button"
 						class="workflow-button"
-						disabled={session.pendingAction !== null}
+						disabled={session.actionsLocked}
 						onclick={() => void session.retry(node.id, attempt)}>{m.workflow_retry()}</button
 					>
 				{/if}
@@ -131,7 +131,7 @@
 					<button
 						type="button"
 						class="workflow-button"
-						disabled={session.pendingAction !== null}
+						disabled={session.actionsLocked}
 						onclick={() => (dialog = { kind: 'abandon', operationId: node.id, attempt })}
 						>{m.workflow_abandon()}</button
 					>
@@ -189,7 +189,7 @@
 					onclick={() => void session.refresh()}><RefreshCw class="h-3.5 w-3.5" aria-hidden="true" /></button
 				>
 				{#if session.active}
-					<button type="button" class="workflow-button" disabled={session.pendingAction !== null} onclick={() => (dialog = { kind: 'budget' })}
+					<button type="button" class="workflow-button" disabled={session.actionsLocked} onclick={() => (dialog = { kind: 'budget' })}
 						>{m.workflow_budget_extend()}</button
 					>
 					<button
@@ -201,7 +201,7 @@
 						><CircleStop class="h-3.5 w-3.5" aria-hidden="true" />{m.workflow_stop()}</button
 					>
 				{:else if session.canArchive}
-					<button type="button" class="workflow-button" disabled={session.pendingAction !== null} onclick={() => (dialog = { kind: 'archive' })}
+					<button type="button" class="workflow-button" disabled={session.actionsLocked} onclick={() => (dialog = { kind: 'archive' })}
 						><Archive class="h-3.5 w-3.5" aria-hidden="true" />{m.workflow_archive()}</button
 					>
 				{/if}
@@ -228,6 +228,16 @@
 				class="shrink-0 border-b border-status-warning-border bg-status-warning px-3 py-1.5 text-xs text-status-warning-foreground"
 			>
 				{m.workflow_run_needs_attention()}
+			</p>
+		{/if}
+		{#if session.traceStale}
+			<p role="status" class="shrink-0 border-b border-border px-3 py-1.5 text-xs text-status-warning-foreground" data-workflow-trace-stale>
+				{m.workflow_run_trace_stale()}
+			</p>
+		{/if}
+		{#if detail?.pendingTruncated}
+			<p role="status" class="shrink-0 border-b border-border px-3 py-1.5 text-xs text-muted-foreground" data-workflow-pending-truncated>
+				{m.workflow_run_pending_truncated()}
 			</p>
 		{/if}
 		{#if session.loadError}

@@ -4,7 +4,6 @@ import {
 	WorkflowBudgetExtension,
 	type WorkflowBudgetSession,
 } from '../runs/workflow-budget-extension.svelte.js';
-import type { WorkflowRunAction } from '../runs/workflow-run-session.svelte.js';
 
 function previewResponse(overrides: Partial<WorkflowPreviewResponse> = {}): WorkflowPreviewResponse {
 	return {
@@ -32,7 +31,7 @@ function fakeSession() {
 	const session = {
 		run: { journalVersion: 3 } as WorkflowRun,
 		active: true as boolean,
-		pendingAction: null as WorkflowRunAction | null,
+		actionsLocked: false as boolean,
 		detail: { budget: { launchesUsed: 5, maxLaunches: 5 } } as WorkflowRunDetail,
 		previewBudget: vi.fn((maxLaunches: number, journalVersion: number, signal: AbortSignal) => {
 			const reply = deferred<WorkflowPreviewResponse>();
@@ -154,16 +153,16 @@ describe('workflow budget extension', () => {
 		);
 	});
 
-	it('refuses to extend while another run action is pending or the run has stopped', async () => {
+	it('refuses to extend while run actions are locked or the run has stopped', async () => {
 		const { session, previews } = fakeSession();
 		const extension = new WorkflowBudgetExtension(session);
 		void extension.runPreview();
 		previews[0].reply.resolve(previewResponse());
 		await settle();
 		expect(extension.canExtend).toBe(true);
-		session.pendingAction = 'decide';
+		session.actionsLocked = true;
 		expect(extension.canExtend).toBe(false);
-		session.pendingAction = null;
+		session.actionsLocked = false;
 		session.active = false;
 		expect(extension.canExtend).toBe(false);
 		expect(extension.canPreview).toBe(false);
