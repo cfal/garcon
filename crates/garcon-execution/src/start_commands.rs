@@ -31,7 +31,10 @@ use garcon_contract::{
     user_message_presentation::UserMessagePresentation,
     ws_requests::AgentCommandImage,
 };
-use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_interface::{
+    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+    execution_v5::WorkflowInputJson,
+};
 use garcon_js::{OptionalNullable, json::Opaque, trim};
 use garcon_ledger::{
     service::TranscriptLedgerService,
@@ -42,6 +45,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::managed_operation::{ManagedAttemptFence, ManagedChatStart, ManagedStartKind};
 use crate::{
     attachment_admission::{
         AttachmentSupportInput, CatalogCapabilities, assert_attachments_supported,
@@ -54,7 +58,9 @@ use crate::{
         LedgerAcceptInput, PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key,
         command_payload_hash,
     },
-    command_project_path::resolve_start_project_path,
+    command_project_path::{
+        ManagedProjectInspector, resolve_start_project_path, resolves_to_approved_project,
+    },
     command_support::{
         CommandSupport, accepted_record, assert_content, idempotency_conflict, validation,
     },
@@ -173,6 +179,7 @@ struct NormalizedChatStart {
     command: String,
     preamble_selection: ChatPreambleSelection,
     snapshot: Option<delegated::StartSnapshot>,
+    workflow_input: Option<WorkflowInputJson>,
 }
 
 impl StartCommands {
@@ -191,7 +198,45 @@ impl StartCommands {
         let owner = self.clone();
         self.support
             .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
-                owner.submit_start_locked(input, deadline).await
+                owner.submit_start_locked(input, deadline, None).await
+            })
+            .await
+    }
+
+    pub async fn submit_managed_start(
+        self: &Rc<Self>,
+        request: ManagedChatStart,
+    ) -> ExecutionOperationResult<StartChatResponse> {
+        let ManagedChatStart {
+            input,
+            turn_id,
+            approved_project_path,
+            kind,
+            fence,
+        } = request;
+        if input.origin == ChatStartOrigin::AgentCommand || turn_id.is_empty() {
+            return Err(validation(
+                ErrorCode::VALIDATION_FAILED,
+                "Managed starts require a reserved turn and a browser or scheduled origin",
+                400,
+            )
+            .into());
+        }
+        let owner = self.clone();
+        self.support
+            .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
+                owner
+                    .submit_start_locked(
+                        input,
+                        deadline,
+                        Some(ManagedStartAttempt {
+                            turn_id,
+                            approved_project_path,
+                            kind,
+                            fence,
+                        }),
+                    )
+                    .await
             })
             .await
     }
@@ -200,13 +245,34 @@ impl StartCommands {
         self: &Rc<Self>,
         input: ChatStartInput,
         deadline: f64,
+        managed: Option<ManagedStartAttempt>,
     ) -> ExecutionOperationResult<StartChatResponse> {
         let id = input.chat_id.clone();
-        if let Some(record) = self.replay_start(&input, None).await? {
+        if let Some(record) = self
+            .replay_start(
+                &input,
+                None,
+                managed
+                    .as_ref()
+                    .map(|attempt| attempt.approved_project_path.as_str()),
+            )
+            .await?
+        {
+            if managed
+                .as_ref()
+                .is_some_and(|managed| record.turn_id.as_ref() != Some(&managed.turn_id))
+            {
+                return Err(idempotency_conflict().into());
+            }
             return self.response(id, record, CommandStatus::Duplicate).await;
         }
-        let input = self.normalize_start(input, deadline, None).await?;
-        let record = self.admit_start(input, deadline, None).await?;
+        if let Some(managed) = &managed {
+            managed.fence.check()?;
+        }
+        let input = self
+            .normalize_start(input, deadline, None, managed.as_ref())
+            .await?;
+        let record = self.admit_start(input, deadline, None, managed).await?;
         self.response(id, record, CommandStatus::Accepted).await
     }
 
@@ -214,6 +280,7 @@ impl StartCommands {
         &self,
         input: &ChatStartInput,
         snapshot: Option<&delegated::StartSnapshot>,
+        approved_project_path: Option<&str>,
     ) -> ExecutionOperationResult<Option<CommandLedgerRecord>> {
         let existing = self
             .ledger
@@ -234,6 +301,7 @@ impl StartCommands {
                 &effective,
                 title.as_deref(),
                 snapshot,
+                approved_project_path,
             ))
         {
             return Err(idempotency_conflict().into());
@@ -256,6 +324,7 @@ impl StartCommands {
         input: ChatStartInput,
         deadline: f64,
         snapshot: Option<delegated::StartSnapshot>,
+        managed: Option<&ManagedStartAttempt>,
     ) -> ExecutionOperationResult<NormalizedChatStart> {
         let executor_id = effective_executor_id(input.executor_id.as_deref());
         let executor_id = parse_executor_id(&Value::String(executor_id))
@@ -273,6 +342,9 @@ impl StartCommands {
                 )
             })?;
         let literal = integration.literal_execution.is_some();
+        if let Some(managed) = managed {
+            managed.kind.validate_model(&integration, &input.model)?;
+        }
         if !is_thinking_mode_supported(
             input.thinking_mode,
             &integration.descriptor.supported_thinking_modes,
@@ -368,6 +440,9 @@ impl StartCommands {
                 .inspect_project(path, executor, Some(read_before(Some(deadline), None)))
         })
         .await?;
+        if managed.is_some_and(|managed| managed.approved_project_path != project_path) {
+            return Err(approved_start_project_changed().into());
+        }
         let preamble_selection = if literal {
             ChatPreambleSelection {
                 revision: 0,
@@ -399,6 +474,10 @@ impl StartCommands {
             command,
             preamble_selection,
             snapshot,
+            workflow_input: match managed.map(|attempt| &attempt.kind) {
+                Some(ManagedStartKind::Shell(input)) => Some(input.clone()),
+                _ => None,
+            },
         })
     }
 
@@ -407,6 +486,7 @@ impl StartCommands {
         start: NormalizedChatStart,
         deadline: f64,
         delegated: Option<delegated::DelegatedLaunch>,
+        managed: Option<ManagedStartAttempt>,
     ) -> ExecutionOperationResult<CommandLedgerRecord> {
         let input = &start.input;
         let chat_id = &input.chat_id;
@@ -430,7 +510,9 @@ impl StartCommands {
         } else {
             assert_plain_target_absent(&self.transcript_store, target.key()).await?;
         }
-        let turn_id = (self.new_id)();
+        let turn_id = managed
+            .as_ref()
+            .map_or_else(|| (self.new_id)(), |attempt| attempt.turn_id.clone());
         let (record, duplicate) = accepted_record(
             self.ledger
                 .accept(&LedgerAcceptInput {
@@ -444,6 +526,9 @@ impl StartCommands {
                         &start.executor_id,
                         start.title.as_deref(),
                         start.snapshot.as_ref(),
+                        managed
+                            .as_ref()
+                            .map(|attempt| attempt.approved_project_path.as_str()),
                     ),
                 })
                 .await?,
@@ -496,8 +581,20 @@ impl StartCommands {
             api_provider_id: OptionalNullable::ABSENT,
             model_endpoint_id: OptionalNullable::ABSENT,
             dispatch_deadline: (!delegated_start).then_some(deadline),
+            workflow_input: start.workflow_input.clone(),
         };
         let signal = delegated.as_ref().map(|launch| launch.signal.clone());
+        let (fence, project_check) = match managed {
+            Some(attempt) => (
+                Some(attempt.fence),
+                Some(ManagedStartProjectCheck {
+                    inspector: self.manager.clone(),
+                    requested: input.project_path.clone(),
+                    deadline,
+                }),
+            ),
+            None => (None, None),
+        };
         let preparation = Rc::new(StartPreparation {
             chats: self.support.chats.clone(),
             remove_failed_start: self.remove_failed_start.clone(),
@@ -514,6 +611,8 @@ impl StartCommands {
             snapshot: start.snapshot,
             target,
             signal,
+            fence,
+            project_check,
             registered: Cell::new(false),
             ledger_custody: Cell::new(StartLedgerCustody::Unowned),
             title_owned: Cell::new(false),
@@ -664,6 +763,19 @@ impl StartCommands {
     }
 }
 
+struct ManagedStartAttempt {
+    turn_id: String,
+    approved_project_path: String,
+    kind: ManagedStartKind,
+    fence: ManagedAttemptFence,
+}
+
+struct ManagedStartProjectCheck {
+    inspector: Rc<dyn ManagedProjectInspector>,
+    requested: String,
+    deadline: f64,
+}
+
 struct StartPreparation {
     chats: Rc<ChatRegistry>,
     remove_failed_start: Rc<RemoveFailedStart>,
@@ -680,6 +792,8 @@ struct StartPreparation {
     snapshot: Option<delegated::StartSnapshot>,
     target: ProspectiveLedger,
     signal: Option<CancellationToken>,
+    fence: Option<ManagedAttemptFence>,
+    project_check: Option<ManagedStartProjectCheck>,
     registered: Cell<bool>,
     ledger_custody: Cell<StartLedgerCustody>,
     title_owned: Cell<bool>,
@@ -778,6 +892,9 @@ impl DirectInputPreparation for StartPreparation {
         context: DirectInputPreparationContext<'_>,
     ) -> ExecutionOperationResult<()> {
         let id = &self.entry.id;
+        if let Some(fence) = &self.fence {
+            fence.check()?;
+        }
         delegated::check_signal(self.signal.as_ref())?;
         if let Some(snapshot) = &self.snapshot {
             if self.chats.has_chat(id) {
@@ -805,6 +922,22 @@ impl DirectInputPreparation for StartPreparation {
             self.seed_and_register(&rows, &context).await?;
         } else {
             assert_plain_target_absent(&self.transcript_store, self.target.key()).await?;
+            if let Some(check) = &self.project_check {
+                if !resolves_to_approved_project(
+                    check.inspector.as_ref(),
+                    &effective_executor_id(self.entry.entry.executor_id.as_deref()),
+                    &check.requested,
+                    &self.entry.entry.project_path,
+                    read_before(Some(check.deadline), Some(context.signal.clone())),
+                )
+                .await?
+                {
+                    return Err(approved_start_project_changed().into());
+                }
+                if let Some(fence) = &self.fence {
+                    fence.check()?;
+                }
+            }
             delegated::check_signal(self.signal.as_ref())?;
             delegated::check_signal(Some(context.signal))?;
             (context.assert_admission_active)()?;
@@ -939,6 +1072,7 @@ fn start_payload(
     executor_id: &str,
     title: Option<&str>,
     snapshot: Option<&delegated::StartSnapshot>,
+    approved_project_path: Option<&str>,
 ) -> Opaque {
     let mut payload = json!({
         "executorId": executor_id,
@@ -969,5 +1103,16 @@ fn start_payload(
             .expect("start payload object")
             .shift_remove("agentSettings");
     }
+    if let Some(approved_project_path) = approved_project_path {
+        payload["approvedProjectPath"] = json!(approved_project_path);
+    }
     Opaque::from_value(payload)
+}
+
+fn approved_start_project_changed() -> CommandValidationError {
+    validation(
+        ErrorCode::PROJECT_PATH_CHANGED,
+        "The workflow project no longer resolves to the approved folder.",
+        409,
+    )
 }

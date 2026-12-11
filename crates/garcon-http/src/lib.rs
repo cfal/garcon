@@ -9,6 +9,7 @@ pub mod file_response;
 pub mod http_request;
 pub mod http_route;
 pub mod http_route_types;
+pub mod json_codec;
 pub mod json_route;
 pub mod listener;
 pub mod rate_limit;

@@ -8,4 +8,5 @@ mod provider_tool_contracts;
 mod reconnect_state_wire;
 mod transcript_anchor_page;
 mod transcript_entry_categories;
+mod workflow_record_validation;
 mod ws_transcript_replay;

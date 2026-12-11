@@ -25,6 +25,7 @@ use super::{
 use crate::{
     chat_surface::{QuiescedChatSurface, StartedChatSurface},
     scheduled_prompts::ScheduledPrompts,
+    workflows::WorkflowFeatures,
     workspace_features::WorkspaceFeatures,
     workspace_lease::ControllerLease,
 };
@@ -53,6 +54,7 @@ pub(super) struct ControllerResources {
     pub chats: Option<StartedChatSurface>,
     pub scheduled: Option<Rc<ScheduledPrompts>>,
     pub features: Option<WorkspaceFeatures>,
+    pub workflows: Option<WorkflowFeatures>,
     pub executor_sockets: Option<Rc<ExecutorSockets>>,
     pub model_catalog_subscriptions: Option<[Subscription; 2]>,
     pub executor_changes: Option<executor_routes::ExecutorChanges>,
@@ -229,6 +231,9 @@ impl ControllerResources {
         if let Some(features) = &mut self.features {
             features.stop();
         }
+        if let Some(workflows) = &self.workflows {
+            workflows.seal();
+        }
         if let (Some(chats), Some(quiesced)) = (&self.chats, &mut quiesced)
             && let Err(error) = chats.abort_for_shutdown(quiesced, sequence.timeout).await
         {
@@ -397,6 +402,10 @@ impl ControllerResources {
         if let Some(features) = self.features.take() {
             features.close().await;
             sequence.closed("features");
+        }
+        if let Some(workflows) = self.workflows.take() {
+            workflows.close().await;
+            sequence.closed("workflows");
         }
         if let Some(tickets) = self.tickets.take() {
             tickets.close().await;

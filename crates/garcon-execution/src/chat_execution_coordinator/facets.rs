@@ -176,6 +176,19 @@ impl ChatExecutionCommands for ChatExecutionCoordinator {
             .await
     }
 
+    async fn stop_exact_turn(
+        &self,
+        chat: &str,
+        turn: &TurnIdentity,
+    ) -> ExecutionOperationResult<ManagedStopOutcome> {
+        let owner = self.owned();
+        let (chat, turn) = (chat.to_owned(), turn.clone());
+        self.owned_operation(Box::pin(async move {
+            owner.stop_exact_turn(&chat, &turn).await
+        }))
+        .await
+    }
+
     async fn interrupt_active_turn(&self, chat: &str) -> ExecutionOperationResult<ChatStopOutcome> {
         let owner = self.owned();
         let chat = chat.to_owned();

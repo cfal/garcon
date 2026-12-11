@@ -33,6 +33,12 @@
 	);
 	const ticketsRenderer = lazyRenderer(() => import('$lib/components/tickets/TicketsPanel.svelte'));
 	const usageRenderer = lazyRenderer(() => import('$lib/components/usage/UsagePanel.svelte'));
+	const workflowEditorRenderer = lazyRenderer(
+		() => import('$lib/components/workflows/WorkflowEditorSurface.svelte'),
+	);
+	const workflowRunRenderer = lazyRenderer(
+		() => import('$lib/components/workflows/WorkflowRunSurface.svelte'),
+	);
 </script>
 
 <script lang="ts">
@@ -126,6 +132,27 @@
 				</div>
 			</div>
 		{/if}
+	{:else if surface.type === 'workflow-editor'}
+		{#await workflowEditorRenderer()}
+			{#if visible}<div class="grid h-full place-items-center text-sm text-muted-foreground">
+					{m.workflow_loading()}
+				</div>{/if}
+		{:then WorkflowEditorSurface}
+			<WorkflowEditorSurface
+				surfaceId={surface.id}
+				draftId={surface.draftId}
+				{presentation}
+				{visible}
+			/>
+		{/await}
+	{:else if surface.type === 'workflow-run'}
+		{#await workflowRunRenderer()}
+			{#if visible}<div class="grid h-full place-items-center text-sm text-muted-foreground">
+					{m.workflow_loading()}
+				</div>{/if}
+		{:then WorkflowRunSurface}
+			<WorkflowRunSurface surfaceId={surface.id} runId={surface.runId} {presentation} {visible} />
+		{/await}
 	{:else if surface.type === 'singleton' && surface.kind === 'files'}
 		{#await filesRenderer()}
 			{@const controller = singletonSurfaces.files()}

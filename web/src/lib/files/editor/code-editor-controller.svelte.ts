@@ -16,6 +16,7 @@ import {
 	Compartment,
 	Prec,
 	type Extension,
+	type StateEffect,
 	type Text,
 } from '@codemirror/state';
 import {
@@ -61,13 +62,34 @@ import {
 	FileDocumentRuntime,
 	clampSelection,
 	documentPosition,
+	type FileDocumentRuntimeHost,
 	type FileDocumentViewAdapter,
 } from '$lib/files/editor/file-document-runtime.js';
 import { FileVimMode } from '$lib/files/editor/file-vim-mode.svelte.js';
 import { editorFont } from '$lib/theme/editor-font.js';
 import { SYSTEM_EDITOR_FONT } from '$lib/theme/fonts.js';
-import type { FileViewSession } from '$lib/files/sessions/file-view-session.svelte.js';
+import type { FileDocumentRuntimePort } from '$lib/files/documents/file-document-state.svelte.js';
 import { editorThemeExtension, type EditorThemeId } from '$lib/files/editor/editor-themes.js';
+
+export interface CodeEditorDocument extends FileDocumentRuntimeHost {
+	readonly editorRuntime: FileDocumentRuntimePort | null;
+}
+
+export interface CodeEditorViewState {
+	readonly id: string;
+	readonly document: CodeEditorDocument;
+	readonly content: string;
+	readonly relativePath: string;
+	readonly language?: string;
+	readonly readOnly: boolean;
+	readonly refreshing: boolean;
+	editorState: EditorState | null;
+	editorScrollSnapshot: StateEffect<unknown> | null;
+	textScrollLeft: number;
+	textScrollTop: number;
+	requestedLine: number | null;
+	requestedColumn: number | null;
+}
 
 export interface EditorPresentationSettings {
 	readonly editorThemeId: EditorThemeId;
@@ -215,9 +237,10 @@ export class CodeEditorController {
 	};
 
 	constructor(
-		readonly session: FileViewSession,
+		readonly session: CodeEditorViewState,
 		private readonly settings: EditorPresentationSettings,
 		private readonly onSave?: () => void,
+		private readonly ownerExtensions: Extension = [],
 	) {
 		const existing = session.document.editorRuntime;
 		this.#runtime =
@@ -401,6 +424,16 @@ export class CodeEditorController {
 		this.#view?.focus();
 	}
 
+	dispatchOwnerEffects(effects: readonly StateEffect<unknown>[]): void {
+		const view = this.#view;
+		if (view) {
+			view.dispatch({ effects });
+			return;
+		}
+		const current = this.session.editorState;
+		if (current) this.session.editorState = current.update({ effects }).state;
+	}
+
 	currentContent(): string {
 		return this.#runtime.content();
 	}
@@ -551,6 +584,7 @@ export class CodeEditorController {
 				this.#languageCompartment.of([]),
 				editorFont(SYSTEM_EDITOR_FONT),
 				editorChrome,
+				this.ownerExtensions,
 				this.#dynamicCompartment.of(this.dynamicExtensions()),
 			],
 		});
@@ -616,7 +650,10 @@ export class CodeEditorController {
 
 	private async applyLanguage(): Promise<void> {
 		const generation = ++this.#languageGeneration;
-		const loaded = await loadCodeMirrorLanguageForFile({ filePath: this.session.relativePath });
+		const loaded = await loadCodeMirrorLanguageForFile({
+			filePath: this.session.relativePath,
+			language: this.session.language,
+		});
 		if (generation !== this.#languageGeneration || !this.#view) return;
 		this.#syntaxLabel = loaded?.key ?? syntaxLabel(this.session.relativePath);
 		this.#view.dispatch({

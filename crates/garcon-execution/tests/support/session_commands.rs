@@ -20,7 +20,9 @@ use garcon_execution::{
     },
     command_support::CommandSupport,
     command_validation_error::CommandValidationError,
-    session_commands::{CommandExecutionControlError, ScheduleAcceptedHttpRun, SessionCommands},
+    session_commands::{
+        ChatDeletionGuard, CommandExecutionControlError, ScheduleAcceptedHttpRun, SessionCommands,
+    },
     session_types::RunAgentTurnOptions,
     turn_identity::TurnCommandType,
     turn_terminal_settlement::AgentTurnSettlementOutcome,
@@ -41,7 +43,7 @@ use super::{
     turn,
 };
 
-struct Unused;
+pub(super) struct Unused;
 
 impl CatalogEndpointResolver for Unused {
     fn model_supports_images(&self, _: ModelImageSupport<'_>) -> ExecutionOperationResult<bool> {
@@ -78,6 +80,14 @@ pub(super) async fn commands(
     root: &Path,
     queue: Rc<ChatExecutionCoordinator>,
 ) -> Rc<SessionCommands> {
+    commands_with_deletion_guard(root, queue, Rc::new(|_| Ok(()))).await
+}
+
+pub(super) async fn commands_with_deletion_guard(
+    root: &Path,
+    queue: Rc<ChatExecutionCoordinator>,
+    deletion_guard: Rc<ChatDeletionGuard>,
+) -> Rc<SessionCommands> {
     let chats = chat_registry(root).await.unwrap();
     let lock = Rc::new(KeyedLock::new());
     let directory = Rc::new(AgentDirectory::new(Rc::new(Offline)));
@@ -103,6 +113,7 @@ pub(super) async fn commands(
         tags: ChatTagMutationService::new(chats, lock, Rc::new(Unused), Rc::new(Unused)),
         transcripts,
         new_id: Rc::new(|| "turn-command".into()),
+        deletion_guard,
     })
 }
 

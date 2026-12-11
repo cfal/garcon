@@ -209,6 +209,32 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn file_reads_respect_smaller_caller_limits_before_returning_content() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let files = fixture.service(Default::default());
+            let read = |limit| {
+                files.read_bounded(
+                    garcon_interface::files::ExecutionFileReadRequest {
+                        target: fixture.target.clone(),
+                        max_bytes: Some(limit),
+                    },
+                    None,
+                )
+            };
+            assert_eq!(
+                as_domain_error(read(6).await.unwrap_err().as_ref())
+                    .unwrap()
+                    .code,
+                ErrorCode::FILE_TOO_LARGE
+            );
+            assert_eq!(read(7).await.unwrap().bytes, b"initial");
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn serializes_checked_saves_through_hard_link_aliases() {
     LocalSet::new()
         .run_until(async {

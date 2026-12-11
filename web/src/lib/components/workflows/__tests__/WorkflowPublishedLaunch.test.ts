@@ -1,0 +1,243 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type {
+	WorkflowPreviewRequest,
+	WorkflowPreviewResponse,
+	WorkflowRun,
+	WorkflowStartRequest,
+} from '$shared/workflow-types';
+import { ApiError } from '$lib/api/client.js';
+import { WorkflowIntentReceipt } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
+import { parseStartIntent } from '$lib/workflows/launch/workflow-launch.svelte.js';
+import { MemoryIntentReceiptStorage } from '$lib/workflows/__tests__/workflow-receipt-storage.js';
+import WorkflowPublishedLaunchTestHost from './WorkflowPublishedLaunchTestHost.svelte';
+
+const server = vi.hoisted(() => ({
+	previews: [] as WorkflowPreviewRequest[],
+	starts: [] as WorkflowStartRequest[],
+	runs: new Map<string, string>(),
+	failures: [] as unknown[],
+}));
+
+vi.mock('$lib/api/workflows.js', () => ({
+	previewWorkflow: async (request: WorkflowPreviewRequest): Promise<WorkflowPreviewResponse> => {
+		server.previews.push(request);
+		const source = request.source as { published: { definitionId: string; revision: number } };
+		return {
+			previewDigest: `sha256:preview-${source.published.revision}`,
+			bundleDigest: `sha256:bundle-${source.published.revision}`,
+			inputsDigest: 'sha256:inputs',
+			semanticsVersion: 'synthetic-1',
+			actions: [],
+			forkPairs: [],
+			requiresBypassConfirmation: false,
+			budget: request.budget,
+			diagnostics: [],
+		};
+	},
+	startWorkflow: async (request: WorkflowStartRequest): Promise<{ run: WorkflowRun }> => {
+		server.starts.push(request);
+		if (!server.runs.has(request.requestId)) server.runs.set(request.requestId, `run-${server.runs.size + 1}`);
+		const failure = server.failures.shift();
+		if (failure) throw failure;
+		return {
+			run: {
+				runId: server.runs.get(request.requestId)!,
+				name: 'Synthetic choice',
+				status: 'awaiting-decision',
+				archived: false,
+				bundleDigest: 'sha256:bundle-1',
+				journalVersion: 1,
+				isDraftTest: false,
+				createdAt: '2026-12-11T00:00:00Z',
+				updatedAt: '2026-12-11T00:00:00Z',
+			},
+		};
+	},
+}));
+
+afterEach(() => {
+	cleanup();
+	server.previews.length = 0;
+	server.starts.length = 0;
+	server.runs.clear();
+	server.failures.length = 0;
+});
+
+function receiptFor(storage = new MemoryIntentReceiptStorage()) {
+	return new WorkflowIntentReceipt(storage, '["owner","published","definition-synthetic",1]', parseStartIntent);
+}
+
+function element(selector: string): HTMLElement {
+	const found = document.querySelector<HTMLElement>(selector);
+	if (!found) throw new Error(`missing ${selector}`);
+	return found;
+}
+
+async function preview(topic = 'Synthetic topic'): Promise<void> {
+	await fireEvent.input(screen.getByRole('textbox', { name: /topic/ }), { target: { value: topic } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+	await waitFor(() => expect(document.querySelector('[data-workflow-preview-summary]')).not.toBeNull());
+}
+
+async function previewAndStart(label = 'Start live run', topic?: string): Promise<void> {
+	await preview(topic);
+	const start = screen.getByRole('button', { name: label });
+	await waitFor(() => expect(start).toHaveProperty('disabled', false));
+	await fireEvent.click(start);
+}
+
+function folder(): HTMLInputElement {
+	return screen.getByRole('textbox', { name: 'Folder' }) as HTMLInputElement;
+}
+
+describe('published revision launch', () => {
+	it('previews and starts the exact revision and reuses its receipt after an ambiguous reply and reopen', async () => {
+		server.failures.push(new ApiError(503, 'Store unavailable', 'WORKFLOW_STORE_UNAVAILABLE'));
+		const receipt = receiptFor();
+		const onstarted = vi.fn();
+		const props = { receipt, revision: 1, inputSchema: { topic: 'text' as const }, onstarted };
+		const first = render(WorkflowPublishedLaunchTestHost, props);
+		await previewAndStart();
+		await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('may already have created a run'));
+		expect(server.previews[0]).toMatchObject({
+			source: { published: { definitionId: 'definition-synthetic', revision: 1 } },
+			inputs: { topic: 'Synthetic topic' },
+			target: { executorId: 'local', projectPath: '/synthetic/project', agentId: 'shell' },
+		});
+		expect(onstarted).not.toHaveBeenCalled();
+		first.unmount();
+
+		render(WorkflowPublishedLaunchTestHost, props);
+		expect(element('[data-workflow-start-uncertain]').dataset.workflowStartRecovery).toBe('blocked');
+		await previewAndStart('Retry start');
+		await waitFor(() => expect(onstarted).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-1' })));
+		expect(server.starts).toHaveLength(2);
+		expect(server.starts[1].requestId).toBe(server.starts[0].requestId);
+		expect(server.starts[1]).toMatchObject({
+			source: { published: { definitionId: 'definition-synthetic', revision: 1 } },
+			previewDigest: 'sha256:preview-1',
+		});
+		expect(server.runs.size).toBe(1);
+	});
+
+	it('replays the original folder spelling after an ambiguous start and a reload', async () => {
+		server.failures.push(new TypeError('Failed to fetch'));
+		const storage = new MemoryIntentReceiptStorage();
+		const onstarted = vi.fn();
+		const first = render(WorkflowPublishedLaunchTestHost, {
+			receipt: receiptFor(storage),
+			revision: 1,
+			inputSchema: { topic: 'text' as const },
+			onstarted,
+		});
+		await fireEvent.input(folder(), { target: { value: '/synthetic/project/' } });
+		await previewAndStart();
+		await waitFor(() => expect(document.querySelector('[data-workflow-start-uncertain]')).not.toBeNull());
+		first.unmount();
+
+		render(WorkflowPublishedLaunchTestHost, {
+			receipt: receiptFor(storage),
+			revision: 1,
+			inputSchema: { topic: 'text' as const },
+			onstarted,
+		});
+		expect(folder().value).toBe('/synthetic/project/');
+		await fireEvent.input(folder(), { target: { value: '/synthetic/project' } });
+		await preview();
+		expect(element('[data-workflow-start-uncertain]').dataset.workflowStartRecovery).toBe('retry');
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry start' }));
+		await waitFor(() => expect(onstarted).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-1' })));
+		expect(server.starts[1]).toEqual(server.starts[0]);
+		expect(server.starts[1].target.projectPath).toBe('/synthetic/project/');
+		expect(storage.entries.size).toBe(0);
+	});
+
+	it('blocks other inputs until the unknown start is explicitly discarded', async () => {
+		server.failures.push(new ApiError(409, 'Request was reused', 'IDEMPOTENCY_CONFLICT'));
+		const onstarted = vi.fn();
+		render(WorkflowPublishedLaunchTestHost, {
+			receipt: receiptFor(),
+			revision: 1,
+			inputSchema: { topic: 'text' as const },
+			onstarted,
+		});
+		await previewAndStart();
+		await waitFor(() => expect(document.querySelector('[data-workflow-start-uncertain]')).not.toBeNull());
+		await fireEvent.input(screen.getByRole('textbox', { name: /topic/ }), { target: { value: 'Other topic' } });
+		await waitFor(() =>
+			expect(element('[data-workflow-start-uncertain]').dataset.workflowStartRecovery).toBe('blocked'),
+		);
+		expect(element('[data-workflow-start]')).toHaveProperty('disabled', true);
+		await fireEvent.click(element('[data-workflow-start-discard]'));
+		expect(document.querySelector('[data-workflow-start-uncertain]')).toBeNull();
+		await previewAndStart('Start live run', 'Other topic');
+		await waitFor(() => expect(onstarted).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-2' })));
+		expect(server.starts[1].requestId).not.toBe(server.starts[0].requestId);
+	});
+
+	it('does not send a start that this browser could not record', async () => {
+		const storage = new MemoryIntentReceiptStorage();
+		storage.refuseWrites = true;
+		render(WorkflowPublishedLaunchTestHost, {
+			receipt: receiptFor(storage),
+			revision: 1,
+			inputSchema: { topic: 'text' as const },
+			onstarted: vi.fn(),
+		});
+		await previewAndStart();
+		await waitFor(() => expect(document.querySelector('[data-workflow-start-refused]')).not.toBeNull());
+		expect(server.starts).toHaveLength(0);
+	});
+
+	it('refuses a stale retry after another view resolved the original and needs a fresh click to start', async () => {
+		server.failures.push(new TypeError('Failed to fetch'));
+		const storage = new MemoryIntentReceiptStorage();
+		const onstarted = vi.fn();
+		const props = () => ({
+			receipt: receiptFor(storage),
+			revision: 1,
+			inputSchema: { topic: 'text' as const },
+			onstarted,
+		});
+		const first = render(WorkflowPublishedLaunchTestHost, props());
+		await previewAndStart();
+		await waitFor(() => expect(document.querySelector('[data-workflow-start-uncertain]')).not.toBeNull());
+		first.unmount();
+
+		render(WorkflowPublishedLaunchTestHost, props());
+		await preview();
+		expect(element('[data-workflow-start-uncertain]').dataset.workflowStartRecovery).toBe('retry');
+		const otherView = receiptFor(storage);
+		const original = otherView.pending!;
+		const resolved = otherView.claim(original.key, original.requestId, () => original.intent);
+		if (!resolved.ok) throw new Error('other view could not retry');
+		otherView.settle(resolved.receipt);
+		expect(storage.entries.size).toBe(0);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry start' }));
+		await waitFor(() => expect(document.querySelector('[data-workflow-start-changed]')).not.toBeNull());
+		expect(server.starts).toHaveLength(1);
+		expect(onstarted).not.toHaveBeenCalled();
+		expect(document.querySelector('[data-workflow-start-uncertain]')).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Start live run' }));
+		await waitFor(() => expect(onstarted).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-2' })));
+		expect(server.starts[1].requestId).not.toBe(server.starts[0].requestId);
+	});
+
+	it('names a JSON input that contains null and keeps Preview disabled until it is valid', async () => {
+		render(WorkflowPublishedLaunchTestHost, {
+			receipt: receiptFor(),
+			revision: 1,
+			inputSchema: { payload: 'json' as const },
+			onstarted: vi.fn(),
+		});
+		const payload = screen.getByRole('textbox', { name: 'payload (json)' });
+		await fireEvent.input(payload, { target: { value: '{"items":[null]}' } });
+		expect(element('[data-workflow-launch-input-invalid]').dataset.workflowLaunchInputInvalid).toBe('payload');
+		expect(screen.getByRole('button', { name: 'Preview' })).toHaveProperty('disabled', true);
+		await fireEvent.input(payload, { target: { value: '{"items":[1]}' } });
+		expect(document.querySelector('[data-workflow-launch-input-invalid]')).toBeNull();
+		expect(screen.getByRole('button', { name: 'Preview' })).toHaveProperty('disabled', false);
+	});
+});

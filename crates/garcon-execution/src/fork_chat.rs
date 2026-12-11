@@ -10,6 +10,8 @@ use futures::TryStreamExt;
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
     event_loop::EventLoopSteps,
+    executor_disconnect::as_agent_integration_error,
+    interactive_deadline::read_before,
     log::{Logger, create_logger},
 };
 use garcon_chats::{
@@ -24,10 +26,11 @@ use garcon_contract::{
     chat_id::ChatId,
     chat_parentage::{ChatLineage, ChatLineageKind},
     error_codes::ErrorCode,
+    executors::{ExecutorId, effective_executor_id},
     preambles::ChatPreambleSelection,
     transcript_notice_details::is_preamble_application_notice_detail,
 };
-use garcon_interface::producer::AgentEstablishedSession;
+use garcon_interface::{errors::AgentIntegrationErrorCode, producer::AgentEstablishedSession};
 use garcon_js::{Clock, clock::to_iso_string, json::Opaque};
 use garcon_ledger::{
     contracts::{
@@ -45,6 +48,9 @@ use garcon_stores::settings::SettingsStore;
 use uuid::Uuid;
 
 use crate::{
+    command_project_path::{ManagedProjectInspector, resolves_to_approved_project},
+    command_support::validation,
+    command_validation_error::CommandValidationError,
     fork_native_history_reader::ForkNativeHistoryInput,
     session_types::{ForkedAgentSessionOutcome, NativeForkCleanup, StartedAgentSession},
     types::ExecutionOperationResult,
@@ -96,7 +102,94 @@ pub struct ForkChatInput<'a> {
     pub target_chat_id: &'a ChatId,
     pub signal: TranscriptReadSignal<'a>,
     pub up_to_ordinal: Option<u64>,
-    pub allow_handoff_fork: bool,
+    pub fidelity: ForkFidelity,
+}
+
+pub(crate) struct ManagedForkProject {
+    pub(crate) inspector: Rc<dyn ManagedProjectInspector>,
+    pub(crate) executor_id: ExecutorId,
+    pub(crate) requested: String,
+    pub(crate) approved: String,
+    pub(crate) deadline: f64,
+}
+
+struct LockedForkProject<'a> {
+    approval: &'a ManagedForkProject,
+    source_chat_id: &'a ChatId,
+    source_epoch: &'a str,
+}
+
+impl LockedForkProject<'_> {
+    async fn check(
+        &self,
+        registry: &ChatRegistry,
+        signal: TranscriptReadSignal<'_>,
+        deadline: Option<f64>,
+    ) -> ExecutionOperationResult<()> {
+        let approval = self.approval;
+        let current_path = || {
+            registry
+                .get_chat(self.source_chat_id)
+                .filter(|source| {
+                    source.agent_ownership_epoch == self.source_epoch
+                        && effective_executor_id(source.executor_id.as_deref())
+                            == approval.executor_id
+                })
+                .map(|source| source.project_path)
+        };
+        let path = current_path().ok_or_else(stale_managed_fork_project)?;
+        for candidate in std::iter::once(path.as_str())
+            .chain((approval.requested != path).then_some(approval.requested.as_str()))
+        {
+            signal.check()?;
+            if !resolves_to_approved_project(
+                approval.inspector.as_ref(),
+                &approval.executor_id,
+                candidate,
+                &approval.approved,
+                read_before(deadline, Some(signal.token().clone())),
+            )
+            .await?
+            {
+                return Err(stale_managed_fork_project().into());
+            }
+        }
+        signal.check()?;
+        if current_path().as_deref() != Some(path.as_str()) {
+            return Err(stale_managed_fork_project().into());
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn stale_managed_fork_project() -> CommandValidationError {
+    validation(
+        ErrorCode::STALE_CHAT_OWNERSHIP,
+        "The fork source no longer uses the approved executor and project path.",
+        409,
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForkFidelity {
+    Ordinary {
+        allow_handoff_fork: bool,
+    },
+    RequiredNativePoint {
+        transcript_view_id: String,
+        anchor_ordinal: u64,
+    },
+}
+
+impl ForkFidelity {
+    fn allows_handoff_fork(&self) -> bool {
+        matches!(
+            self,
+            Self::Ordinary {
+                allow_handoff_fork: true
+            }
+        )
+    }
 }
 
 fn warn_seed_cleanup(chat: &str, error: &dyn Error) {
@@ -119,6 +212,17 @@ impl ForkedChat {
         self.rollback.run().await
     }
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("The native fork may exist on the source executor: {source}")]
+pub struct NativeForkMaterializationUnknown {
+    #[source]
+    source: Box<dyn Error>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("The native fork may still exist on the source executor")]
+pub struct UnresolvedNativeFork;
 
 #[derive(Debug, thiserror::Error)]
 #[error("{failure}")]
@@ -156,14 +260,39 @@ impl ForkCleanupErrors {
 
 impl ForkChatService {
     pub async fn create(&self, input: ForkChatInput<'_>) -> ExecutionOperationResult<ForkedChat> {
+        self.create_with_project_approval(input, None).await
+    }
+
+    pub(crate) async fn create_with_project_approval(
+        &self,
+        input: ForkChatInput<'_>,
+        approval: Option<&ManagedForkProject>,
+    ) -> ExecutionOperationResult<ForkedChat> {
         let ForkChatInput {
             source,
             source_chat_id,
             target_chat_id,
             signal,
             up_to_ordinal,
-            allow_handoff_fork,
+            fidelity,
         } = input;
+        let allow_handoff_fork = fidelity.allows_handoff_fork();
+        let required_point = match &fidelity {
+            ForkFidelity::RequiredNativePoint {
+                transcript_view_id,
+                anchor_ordinal,
+            } => {
+                if up_to_ordinal.is_none() {
+                    return Err(native_point_refused(
+                        ErrorCode::VALIDATION_FAILED,
+                        "A required native point fork needs a fork point",
+                    )
+                    .into());
+                }
+                Some((transcript_view_id.as_str(), *anchor_ordinal))
+            }
+            ForkFidelity::Ordinary { .. } => None,
+        };
         signal.check()?;
         let started_at = self.clock.now_ms();
         let source_key = self.ledger.capture_chat_key(source_chat_id)?;
@@ -177,6 +306,11 @@ impl ForkChatService {
             .ledger
             .current_view_for_pin(&source_key, &source_pin)?
             .ok_or_else(|| unavailable("Source transcript is unavailable"))?;
+        if let Some((expected_view, _)) = required_point
+            && source_view.view_id.as_str() != expected_view
+        {
+            return Err(stale_native_point().into());
+        }
         let watermark = self.ledger.high_watermark(source_chat_id)?;
         let ordinal = up_to_ordinal.unwrap_or(watermark.ordinal);
         if ordinal > watermark.ordinal {
@@ -212,6 +346,38 @@ impl ForkChatService {
                     .await?
             }
         };
+        if let Some((_, expected_anchor)) = required_point {
+            if source
+                .agent_session_id
+                .as_ref()
+                .is_none_or(|id| id.is_empty())
+            {
+                return Err(native_point_refused(
+                    ErrorCode::NATIVE_SESSION_NOT_FOUND,
+                    "The source chat has no native session to fork",
+                )
+                .into());
+            }
+            if anchor.is_none_or(|anchor| anchor.ordinal != expected_anchor) {
+                return Err(stale_native_point().into());
+            }
+        }
+        let locked_project = approval.map(|approval| LockedForkProject {
+            approval,
+            source_chat_id,
+            source_epoch: &source.agent_ownership_epoch,
+        });
+        let approved_source = if let Some(project) = &locked_project {
+            project
+                .check(&self.registry, signal, Some(project.approval.deadline))
+                .await?;
+            let mut approved = source.clone();
+            approved.project_path.clone_from(&project.approval.approved);
+            Some(approved)
+        } else {
+            None
+        };
+        let source = approved_source.as_ref().unwrap_or(source);
         let mut native = None;
         let mut cleanup = None;
         if source
@@ -239,12 +405,23 @@ impl ForkChatService {
                     native = Some(session);
                     cleanup = Some(*owner);
                 }
+                Ok(None) if required_point.is_some() => {
+                    signal.check()?;
+                    return Err(native_point_refused(
+                        ErrorCode::OPERATION_UNSUPPORTED,
+                        "The source agent cannot fork natively at this point",
+                    )
+                    .into());
+                }
                 Ok(Some(ForkedAgentSessionOutcome::Unmaterialized)) if !allow_handoff_fork => {
                     signal.check()?;
                     return Err(DomainError::new(ErrorCode::TRANSCRIPT_NOT_YET_PERSISTED,
                         "The native fork is not materialized yet. Try again shortly or confirm a handoff fork.", 409, true).into());
                 }
                 Ok(_) => {}
+                Err(error) if required_point.is_some() && reply_unknown(error.as_ref()) => {
+                    return Err(Box::new(NativeForkMaterializationUnknown { source: error }));
+                }
                 Err(error) => {
                     signal.check()?;
                     if !allow_handoff_fork
@@ -262,7 +439,7 @@ impl ForkChatService {
             .and_then(|()| validate_seed_receipt(source, native.as_ref()))
         {
             return Err(self
-                .discard_after_failure(error, cleanup.as_ref(), None)
+                .discard_after_failure(error, cleanup.as_ref(), None, &fidelity)
                 .await);
         }
         let collision =
@@ -288,7 +465,7 @@ impl ForkChatService {
             Ok(target) => target,
             Err(error) => {
                 return Err(self
-                    .discard_after_failure(error, cleanup.as_ref(), None)
+                    .discard_after_failure(error, cleanup.as_ref(), None, &fidelity)
                     .await);
             }
         };
@@ -320,7 +497,7 @@ impl ForkChatService {
                 Ok(seed) => seed,
                 Err(error) => {
                     return Err(self
-                        .discard_after_failure(error, cleanup.as_ref(), Some(signal))
+                        .discard_after_failure(error, cleanup.as_ref(), Some(signal), &fidelity)
                         .await);
                 }
             }
@@ -397,7 +574,7 @@ impl ForkChatService {
             Ok(seeded) => seeded,
             Err(error) => {
                 return Err(self
-                    .discard_after_failure(error, cleanup.as_ref(), None)
+                    .discard_after_failure(error, cleanup.as_ref(), None, &fidelity)
                     .await);
             }
         };
@@ -411,11 +588,17 @@ impl ForkChatService {
             entry,
         };
         let registered = self
-            .register_seeded_fork(target.key(), &seeded.view_id, entry, signal)
+            .register_seeded_fork(
+                target.key(),
+                &seeded.view_id,
+                entry,
+                signal,
+                locked_project.as_ref(),
+            )
             .await;
         if let Err(failure) = registered {
             return Err(self
-                .discard_after_failure(failure, cleanup.as_ref(), None)
+                .discard_after_failure(failure, cleanup.as_ref(), None, &fidelity)
                 .await);
         }
 
@@ -481,6 +664,7 @@ impl ForkChatService {
         view: &TranscriptViewId,
         entry: NewChatRegistryEntry,
         signal: TranscriptReadSignal<'_>,
+        project: Option<&LockedForkProject<'_>>,
     ) -> ExecutionOperationResult<()> {
         let chat = entry.id.clone();
         let collision = || -> Box<dyn Error> { format!("Chat ID collision: {chat}").into() };
@@ -490,6 +674,9 @@ impl ForkChatService {
                 .probe_existing_pinned(key)
                 .await?
                 .ok_or("Seeded fork target is no longer available")?;
+            if let Some(project) = project {
+                project.check(&self.registry, signal, None).await?;
+            }
             signal.check()?;
             if self.registry.has_chat(&chat) {
                 return Err(collision());
@@ -530,6 +717,7 @@ impl ForkChatService {
         error: Box<dyn Error>,
         cleanup: Option<&NativeForkCleanup>,
         signal: Option<TranscriptReadSignal<'_>>,
+        fidelity: &ForkFidelity,
     ) -> Box<dyn Error> {
         let failure = match cleanup {
             Some(cleanup) => self.sessions.discard(cleanup).await.err(),
@@ -538,13 +726,19 @@ impl ForkChatService {
         let error = signal
             .and_then(|signal| signal.check().err())
             .unwrap_or(error);
-        match failure {
-            Some(failure) => Box::new(ForkCleanupErrors {
-                message: error.to_string(),
-                primary: error,
-                other: vec![failure],
-            }),
-            None => error,
+        let Some(failure) = failure else {
+            return error;
+        };
+        let unresolved = Box::new(ForkCleanupErrors {
+            message: error.to_string(),
+            primary: error,
+            other: vec![failure],
+        });
+        match fidelity {
+            ForkFidelity::RequiredNativePoint { .. } => {
+                Box::new(NativeForkMaterializationUnknown { source: unresolved })
+            }
+            ForkFidelity::Ordinary { .. } => unresolved,
         }
     }
 
@@ -635,6 +829,24 @@ async fn rollback_target(
 
 fn unavailable(message: &'static str) -> DomainError {
     DomainError::new(ErrorCode::TRANSCRIPT_UNAVAILABLE, message, 422, false)
+}
+
+fn reply_unknown(error: &(dyn Error + 'static)) -> bool {
+    as_agent_integration_error(error)
+        .is_some_and(|error| error.code == AgentIntegrationErrorCode::OUTCOME_UNKNOWN)
+}
+
+fn native_point_refused(code: ErrorCode, message: &'static str) -> DomainError {
+    DomainError::new(code, message, 422, false)
+}
+
+fn stale_native_point() -> DomainError {
+    DomainError::new(
+        ErrorCode::STALE_TRANSCRIPT_VIEW,
+        "The fork checkpoint no longer names a native point in the source's current binding",
+        409,
+        false,
+    )
 }
 
 async fn native_fork_anchor<'a>(

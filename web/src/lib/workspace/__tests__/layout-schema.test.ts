@@ -13,7 +13,11 @@ import {
 	WORKSPACE_LAYOUT_MAX_TAB_REFS,
 	WORKSPACE_LAYOUT_MAX_UNPLACED_TERMINALS,
 } from '../layout-schema';
-import { portableSingletonDescriptor } from '../surface-types';
+import {
+	portableSingletonDescriptor,
+	workflowEditorSurface,
+	workflowRunSurface,
+} from '../surface-types';
 import { reduceWorkspaceLayout } from '../workspace-layout.svelte';
 import { collectWindowNodes, windowNodeById } from '../window-tree';
 import type {
@@ -771,4 +775,65 @@ it('bounds persisted tab references across the workspace rather than per window'
 	expect(
 		collectWindowNodes(parsed.snapshot.desktopRoot).flatMap((window) => window.tabs.order),
 	).toHaveLength(WORKSPACE_LAYOUT_MAX_TAB_REFS);
+});
+
+describe('workflow surface persistence', () => {
+	it('round-trips workflow editor and live run descriptors with tab order and focus', () => {
+		const editor = workflowEditorSurface('draft-synthetic');
+		const run = workflowRunSurface('run-synthetic');
+		const snapshot = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'register-surface', surface: editor, windowId: CANONICAL_WINDOW_ID },
+			{ type: 'register-surface', surface: run, windowId: CANONICAL_WINDOW_ID },
+			{ type: 'activate-window-tab', windowId: CANONICAL_WINDOW_ID, surfaceId: editor.id },
+		]);
+		const serialized = serializeWorkspaceLayout(snapshot);
+		const windows: Extract<PersistedWorkspaceLayoutNode, { type: 'window' }>[] = [];
+		const visit = (node: PersistedWorkspaceLayoutNode): void => {
+			if (node.type === 'window') windows.push(node);
+			else node.children.forEach(visit);
+		};
+		visit(serialized.root);
+		const window = windows.find((node) => node.id === CANONICAL_WINDOW_ID)!;
+		expect(window.order).toContainEqual({ type: 'workflow-editor', draftId: 'draft-synthetic' });
+		expect(window.order).toContainEqual({ type: 'workflow-run', runId: 'run-synthetic' });
+		expect(window.active).toEqual({ type: 'workflow-editor', draftId: 'draft-synthetic' });
+		const restored = parsePersistedWorkspaceLayout(JSON.stringify(serialized));
+		expect(restored.source).toBe('valid');
+		expect(restored.snapshot.surfaces[editor.id]).toEqual(editor);
+		expect(restored.snapshot.surfaces[run.id]).toEqual(run);
+		expect(windowNodeById(restored.snapshot.desktopRoot, CANONICAL_WINDOW_ID)?.tabs.activeId).toBe(
+			editor.id,
+		);
+	});
+
+	it('drops malformed workflow references without discarding the layout', () => {
+		const restored = parsePersistedWorkspaceLayout(
+			JSON.stringify({
+				version: 2,
+				root: {
+					type: 'window',
+					id: CANONICAL_WINDOW_ID,
+					order: [
+						{ type: 'chat', chatId: null },
+						{ type: 'workflow-editor', draftId: '' },
+						{ type: 'workflow-run' },
+					],
+					active: { type: 'chat', chatId: null },
+					mru: [],
+				},
+				unplacedTerminalIds: [],
+			}),
+		);
+		expect(restored.source).toBe('valid');
+		expect(Object.keys(restored.snapshot.surfaces)).toEqual([CANONICAL_CHAT_SURFACE_ID]);
+	});
+
+	it('allows workflow surfaces as mobile-only presentations', () => {
+		const editor = workflowEditorSurface('draft-mobile');
+		const snapshot = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'register-surface', surface: editor },
+			{ type: 'set-mobile-presentation', activeId: editor.id, returnStack: [] },
+		]);
+		expect(snapshot.mobileOnlySurfaceIds).toEqual([editor.id]);
+	});
 });

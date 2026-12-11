@@ -35,7 +35,8 @@ fn role(package: &str) -> Option<Role> {
         | "garcon-execution"
         | "garcon-http"
         | "garcon-pull-request-reviews"
-        | "garcon-remote-client" => Some(Role::Controller),
+        | "garcon-remote-client"
+        | "garcon-workflows" => Some(Role::Controller),
         "garcon-cli" => Some(Role::Client),
         "garcon-composition-tests" | "garcon-bench" => Some(Role::Composition),
         name if name.starts_with("garcon-agent-") => Some(Role::Executor),
@@ -127,6 +128,13 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
             }
             if !members.contains(&dependency_id) {
                 continue;
+            }
+            if name == "garcon-workflows"
+                && !matches!(dependency, "garcon-contract" | "garcon-cases")
+            {
+                violations.push(format!(
+                    "the pure workflow evaluator depends on {dependency}"
+                ));
             }
             if name == "garcon-remote-client"
                 && dependency != name

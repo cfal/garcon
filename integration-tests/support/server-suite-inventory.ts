@@ -34,6 +34,7 @@ export const SERVER_TITLE_PLATFORM_LIMITS = Object.freeze({
 
 export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze({
   'auth-request-bounds': 'Controller HTTP authentication body limits; no executor dispatch.',
+  'workflow-responsiveness': 'Measures controller WebSocket latency during purely simulated workflows.',
   'browser-logout': 'Owns its browser-session and Local/remote execution matrix.',
   'cli-ipc-grants': 'Exercises the delegated CLI grant and revocation in both remote dial directions.',
   'cli-row-admission-policy': 'Exercises Local validation and CLI row publication through both worker gateways.',
@@ -73,6 +74,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
     'executor-terminals', 'executor-ticket-defaults',
     'executor-unknown-agent', 'git-input-boundaries',
     'lazy-native-sessions', 'pull-request-reviews', 'shell-notes', 'shell-offline-fork', 'shell-schedules',
+    'workflow-bundle-capture',
   ].map(name => [name, 'Owns its Local/remote fixtures or explicit transport/management matrix.'])),
   ...Object.fromEntries([
     'scheduled-prompt-migration',

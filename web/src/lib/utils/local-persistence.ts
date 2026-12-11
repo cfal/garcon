@@ -30,6 +30,10 @@ export const LOCAL_STORAGE_KEYS = {
 
 export const LOCAL_STORAGE_PREFIXES = {
 	chatDraft: 'chat_draft_',
+	workflowDraft: 'workflow_draft_v1_',
+	workflowRunView: 'workflow_run_view_v1_',
+	workflowIntentReceipt: 'workflow_intent_receipt_v1_',
+	workflowRunReceipt: 'workflow_run_receipt_v1_',
 } as const;
 
 export const SESSION_STORAGE_KEYS = {
@@ -39,7 +43,15 @@ export const SESSION_STORAGE_KEYS = {
 } as const;
 
 export type ChatDraftStorageKey = `${typeof LOCAL_STORAGE_PREFIXES.chatDraft}${string}`;
-export type LocalStorageKey = ValueOf<typeof LOCAL_STORAGE_KEYS> | ChatDraftStorageKey;
+export type WorkflowStorageKey =
+	| `${typeof LOCAL_STORAGE_PREFIXES.workflowDraft}${string}`
+	| `${typeof LOCAL_STORAGE_PREFIXES.workflowRunView}${string}`
+	| `${typeof LOCAL_STORAGE_PREFIXES.workflowIntentReceipt}${string}`
+	| `${typeof LOCAL_STORAGE_PREFIXES.workflowRunReceipt}${string}`;
+export type LocalStorageKey =
+	| ValueOf<typeof LOCAL_STORAGE_KEYS>
+	| ChatDraftStorageKey
+	| WorkflowStorageKey;
 export type SessionStorageKey = ValueOf<typeof SESSION_STORAGE_KEYS>;
 
 type BrowserStorageKind = 'local' | 'session';
@@ -54,6 +66,39 @@ function getBrowserStorage(kind: BrowserStorageKind): Storage | null {
 
 export function chatDraftStorageKey(chatId: string): ChatDraftStorageKey {
 	return `${LOCAL_STORAGE_PREFIXES.chatDraft}${chatId}`;
+}
+
+export function workflowDraftStorageKey(draftId: string): WorkflowStorageKey {
+	return `${LOCAL_STORAGE_PREFIXES.workflowDraft}${draftId}`;
+}
+
+export function workflowIntentReceiptStorageKey(scope: string): WorkflowStorageKey {
+	return `${LOCAL_STORAGE_PREFIXES.workflowIntentReceipt}${scope}`;
+}
+
+export function workflowRunViewStorageKey(runId: string): WorkflowStorageKey {
+	return `${LOCAL_STORAGE_PREFIXES.workflowRunView}${runId}`;
+}
+
+export function workflowRunReceiptStorageKey(key: string): WorkflowStorageKey {
+	return `${LOCAL_STORAGE_PREFIXES.workflowRunReceipt}${key}`;
+}
+
+export function localStorageKeysWithPrefix(
+	prefix: (typeof LOCAL_STORAGE_PREFIXES)[keyof typeof LOCAL_STORAGE_PREFIXES],
+): string[] {
+	try {
+		const storage = getBrowserStorage('local');
+		if (!storage) return [];
+		const keys: string[] = [];
+		for (let index = 0; index < storage.length; index += 1) {
+			const key = storage.key(index);
+			if (key?.startsWith(prefix)) keys.push(key.slice(prefix.length));
+		}
+		return keys;
+	} catch {
+		return [];
+	}
 }
 
 export function getLocalStorageItem(key: LocalStorageKey): string | null {
@@ -76,6 +121,23 @@ export function removeLocalStorageItem(key: LocalStorageKey): void {
 	if (!canPersistBrowserData()) return;
 	try {
 		getBrowserStorage('local')?.removeItem(key);
+	} catch {
+	}
+}
+
+export function removeLocalStorageItemsWithPrefix(
+	prefix: (typeof LOCAL_STORAGE_PREFIXES)[keyof typeof LOCAL_STORAGE_PREFIXES],
+): void {
+	if (!canPersistBrowserData()) return;
+	try {
+		const storage = getBrowserStorage('local');
+		if (!storage) return;
+		const keys: string[] = [];
+		for (let index = 0; index < storage.length; index += 1) {
+			const key = storage.key(index);
+			if (key?.startsWith(prefix)) keys.push(key);
+		}
+		for (const key of keys) storage.removeItem(key);
 	} catch {
 	}
 }

@@ -15,7 +15,9 @@ use garcon_base::workspace_lease::{
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
 #[cfg(unix)]
-use garcon_interface::execution_v5::{AgentExecutionContextV5, AgentStartRequestV5};
+use garcon_interface::execution_v5::{
+    AgentExecutionContextV5, AgentExecutionSubmission, AgentStartRequestV5, WorkflowInputJson,
+};
 #[cfg(unix)]
 use garcon_interface::producer::AgentProducerBindRequest;
 #[cfg(unix)]
@@ -226,6 +228,37 @@ async fn start_shell_turn(
     projects: &Path,
     command: &str,
 ) -> mpsc::UnboundedReceiver<String> {
+    let (events, started) = launch_shell_turn(
+        connection,
+        description,
+        projects,
+        ShellTurn {
+            name: "managed-local",
+            model: "sh",
+            command,
+            workflow_input: None,
+        },
+    )
+    .await;
+    started.unwrap();
+    events
+}
+
+#[cfg(unix)]
+struct ShellTurn<'a> {
+    name: &'a str,
+    model: &'a str,
+    command: &'a str,
+    workflow_input: Option<WorkflowInputJson>,
+}
+
+#[cfg(unix)]
+async fn launch_shell_turn(
+    connection: &ExecutorRpcConnection,
+    description: &ExecutorDescription,
+    projects: &Path,
+    turn: ShellTurn<'_>,
+) -> (mpsc::UnboundedReceiver<String>, RpcResult) {
     let rpc = &connection.primary;
     let (send, events) = mpsc::unbounded_channel();
     rpc.set_producer_handler(Rc::new(move |frame| {
@@ -246,12 +279,12 @@ async fn start_shell_turn(
     let binding = AgentResourceRef {
         scope: manifest.scope.clone(),
         kind: AgentProducerBindingKind::Producer,
-        id: "managed-local-producer".into(),
+        id: format!("{}-producer", turn.name),
     };
-    let chat_id = "managed-local-chat";
+    let chat_id = format!("{}-chat", turn.name);
     let bind = AgentProducerBindRequest {
         binding: binding.clone(),
-        chat_id: chat_id.into(),
+        chat_id: chat_id.clone(),
     };
     call(
         rpc,
@@ -263,30 +296,37 @@ async fn start_shell_turn(
     .unwrap();
     let start = AgentStartRequestV5 {
         context: AgentExecutionContextV5 {
-            chat_id: chat_id.into(),
+            chat_id,
             project_path: projects.to_str().unwrap().into(),
-            model: "sh".into(),
+            model: turn.model.into(),
             permission_mode: PermissionMode::Default,
             thinking_mode: ThinkingMode::None,
             settings: manifest.settings.defaults.clone(),
             endpoint: None,
-            run_id: "managed-local-run".into(),
+            run_id: format!("{}-run", turn.name),
             producer_binding: binding,
-            submission: None,
+            submission: turn
+                .workflow_input
+                .map(|workflow_input| AgentExecutionSubmission {
+                    client_message_id: Some("managed-local-input".into()),
+                    timestamp: "2026-01-01T00:00:00.000Z".into(),
+                    presentation: None,
+                    question_reply: None,
+                    workflow_input_json: Some(workflow_input),
+                }),
         },
-        prompt: command.into(),
+        prompt: turn.command.into(),
         attachments: Vec::new(),
         carried_context: None,
     };
-    call(
+    let started = call(
         rpc,
         "shell",
         RpcMethod::ExecutionStart,
         serde_json::to_value(start).unwrap(),
     )
-    .await
-    .unwrap();
-    events
+    .await;
+    (events, started)
 }
 
 #[cfg(unix)]
@@ -445,6 +485,70 @@ async fn serves_local_storage_and_controller_cli_authority_under_the_controllers
                 Err(AcquireWorkspaceLeaseError::InUse(_))
             ));
             lease.release().await.unwrap();
+            controller.link.dispose().await;
+        })
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn delivers_workflow_input_over_the_link_only_to_a_literal_shell_command() {
+    LocalSet::new()
+        .run_until(async {
+            let paths = Paths::new();
+            let mut controller = Controller::listen().await;
+            let (child, stdin) = spawn_attached(&paths, &controller).await;
+            let connection = controller.connected().await;
+            let (_, description) = describe(&connection.primary).await;
+            let record = r#"{"topic":"$(touch substituted)","quote":"'\""}"#;
+            let workflow_input = || Some(WorkflowInputJson::parse(record).unwrap());
+
+            let (_, refused) = launch_shell_turn(
+                &connection,
+                &description,
+                &paths.projects,
+                ShellTurn {
+                    name: "refused-notes",
+                    model: "notes",
+                    command: "touch noted",
+                    workflow_input: workflow_input(),
+                },
+            )
+            .await;
+            let refused = refused.unwrap_err().to_string();
+            assert!(
+                refused.contains("Notes do not accept workflow input data"),
+                "{refused}"
+            );
+
+            let (mut events, started) = launch_shell_turn(
+                &connection,
+                &description,
+                &paths.projects,
+                ShellTurn {
+                    name: "workflow-command",
+                    model: "sh",
+                    command: r#"printf '%s\n' "$GARCON_WORKFLOW_INPUT_JSON" > workflow-input.txt"#,
+                    workflow_input: workflow_input(),
+                },
+            )
+            .await;
+            started.unwrap();
+            timeout(DEADLINE, async {
+                while events.recv().await.unwrap() != "run-ended" {}
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                read_when_present(&paths.projects.join("workflow-input.txt")).await,
+                format!("{record}\n")
+            );
+            assert_missing(&paths.projects.join("substituted"));
+            assert_missing(&paths.projects.join("noted"));
+
+            drop(stdin);
+            let exited = exited(child, PARENT_EXIT_BUDGET).await;
+            assert!(exited.status.success(), "{}", exited.stderr);
             controller.link.dispose().await;
         })
         .await;

@@ -1,4 +1,6 @@
-use garcon_contract::garcon_commands::GarconEdgeCommand;
+use garcon_contract::{
+    garcon_commands::GarconEdgeCommand, garcon_workflow_signal::GarconWorkflowSignal,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -13,6 +15,7 @@ const AGENT_RESUME_REQUEST: &str = "agent-resume-request";
 const AGENT_STOP_REQUEST: &str = "agent-stop-request";
 const AGENT_SCHEDULE_REQUEST: &str = "agent-schedule-request";
 const TICKET_COMMAND_REQUEST: &str = "ticket-command-request";
+const WORKFLOW_SIGNAL: &str = "workflow-signal";
 
 pub(crate) fn is_private_notice_detail(detail: &Value) -> bool {
     matches!(
@@ -25,6 +28,7 @@ pub(crate) fn is_private_notice_detail(detail: &Value) -> bool {
                 | AGENT_STOP_REQUEST
                 | AGENT_SCHEDULE_REQUEST
                 | TICKET_COMMAND_REQUEST
+                | WORKFLOW_SIGNAL
         )
     )
 }
@@ -72,6 +76,19 @@ pub(crate) fn request_notice(
         message,
         json!({ "type": kind, "command": evidence }),
     ))
+}
+
+pub(crate) fn workflow_signal_notice(at: &str, signal: &GarconWorkflowSignal) -> LedgerRowDraft {
+    notice(
+        at,
+        "Agent emitted a workflow signal",
+        json!({
+            "type": WORKFLOW_SIGNAL,
+            "signal": signal.signal,
+            "key": signal.key,
+            "payloadJson": signal.payload_json,
+        }),
+    )
 }
 
 pub(crate) fn notice(at: &str, message: impl Into<String>, detail: Value) -> LedgerRowDraft {

@@ -1,5 +1,6 @@
 import {
 	isTransientMobileSingletonKind,
+	isWorkflowSurface,
 	type WorkspaceLayoutMutation,
 	type WorkspaceLayoutSnapshot,
 } from './surface-types.js';
@@ -54,6 +55,10 @@ export function planDesktopReturnMutations(
 			} else {
 				mutations.push({ type: 'assign-to-window', surfaceId, destinationWindowId });
 			}
+			continue;
+		}
+		if (isWorkflowSurface(surface)) {
+			mutations.push({ type: 'assign-to-window', surfaceId, destinationWindowId });
 			continue;
 		}
 		if (surface.type !== 'singleton') continue;

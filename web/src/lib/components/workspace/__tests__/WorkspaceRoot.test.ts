@@ -55,6 +55,7 @@ vi.mock('$lib/context', () => ({
 	getAppShell: () => testContext.current?.appShell,
 	getChatSessions: () => testContext.current?.sessions,
 	getFileSessions: () => testContext.current?.fileSessions,
+	getWorkflowWorkspace: () => ({ draft: () => null, run: () => null }),
 	getGhCapability: () => testContext.current?.ghCapability,
 	getExecutors: () => testContext.current?.executors,
 	getWorkspaceContext: () =>

@@ -154,7 +154,7 @@ impl StartCommands {
             user_message_presentation: None,
             ordered_preamble_ids: Some(vec![]),
         };
-        if let Some(record) = self.replay_start(&request, snapshot.as_ref()).await? {
+        if let Some(record) = self.replay_start(&request, snapshot.as_ref(), None).await? {
             let replay = self
                 .response(request.chat_id, record, CommandStatus::Duplicate)
                 .await?;
@@ -163,7 +163,9 @@ impl StartCommands {
                 start: Box::new(|| {}),
             });
         }
-        let normalized = self.normalize_start(request, deadline, snapshot).await?;
+        let normalized = self
+            .normalize_start(request, deadline, snapshot, None)
+            .await?;
         check_signal(Some(signal))?;
         let (start, ready) = oneshot::channel();
         let record = self
@@ -175,6 +177,7 @@ impl StartCommands {
                     ready,
                     progress_tasks,
                 }),
+                None,
             )
             .await?;
         let turn_id = record

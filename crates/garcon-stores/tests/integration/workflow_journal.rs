@@ -1,0 +1,3139 @@
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
+    future::Future,
+    path::Path,
+    rc::Rc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::Duration,
+};
+
+use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
+use garcon_contract::workflows::{
+    WorkflowAction, WorkflowActionKind, WorkflowBundle, WorkflowCause, WorkflowChoice,
+    WorkflowFieldType, WorkflowOperationKind, WorkflowOperationStatus, WorkflowProgram,
+    WorkflowSourceRef, WorkflowTarget, workflow_data_digest, workflow_json_digest,
+};
+use garcon_js::clock::ManualClock;
+use garcon_stores::workflows::{
+    WorkflowJournal, WorkflowJournalOptions,
+    errors::{WorkflowResult, WorkflowStoreErrorKind},
+    identity::{checkpoint_id, checkpoint_source, operation_id},
+    limits::{MAX_PAYLOAD_BYTES, MAX_PENDING_BYTES},
+    records::{
+        AbandonRequest, AddItemRequest, AddOperationRequest, ArchiveRequest, AttemptOutcome,
+        AttemptReservation, AttemptStatus, BudgetExtended, BudgetProbe, CheckpointCapture,
+        ClaimOutcome, ClaimRequest, CloseIntakeRequest, CommitOutcome, DecideRequest, Decided,
+        DeleteDefinitionRequest, ExtendBudgetRequest, JournalCommit, JournalEventKind, NewDelivery,
+        NewOperation, NewSubscription, OpenedJournal, OperationOrigin, PinnedBundle,
+        PublishRequest, Receipt, ReconcileRequest, RetryRequest, RunAttention, RunBudget,
+        RunConsent, RunFilter, RunSnapshot, RunSource, RunStatus, RunTargets, RunTerminal,
+        SettleOutcome, SettleRequest, Settlement, SignalOutcome, SignalRequest, SignalSource,
+        StartRunRequest, StartedRun, StopRequest,
+    },
+    store::{WORKFLOW_DATABASE_FILE, WorkflowStoreOptions},
+};
+use serde_json::json;
+use tokio::{runtime::Runtime, task::LocalSet};
+
+const RUN: &str = "run-1";
+
+struct Harness {
+    journal: WorkflowJournal,
+    opened: OpenedJournal,
+    local: LocalSet,
+    runtime: Runtime,
+}
+
+impl Harness {
+    fn open(workspace: &Path) -> Self {
+        Self::try_open(workspace, WorkflowStoreOptions::default(), None).unwrap()
+    }
+
+    fn try_open(
+        workspace: &Path,
+        store: WorkflowStoreOptions,
+        retain_executor_references: Option<RetainReferences>,
+    ) -> WorkflowResult<Self> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let local = LocalSet::new();
+        let (journal, opened) = local.block_on(
+            &runtime,
+            WorkflowJournal::open(
+                workspace,
+                WorkflowJournalOptions {
+                    clock: Rc::new(ManualClock::new(1_735_776_000_000)),
+                    retain_executor_references,
+                    retain_provider_references: None,
+                    store,
+                },
+            ),
+        )?;
+        Ok(Self {
+            journal,
+            opened,
+            local,
+            runtime,
+        })
+    }
+
+    fn block<F: Future>(&self, future: F) -> F::Output {
+        self.local.block_on(&self.runtime, future)
+    }
+
+    fn close(self) {
+        self.block(self.journal.close());
+    }
+
+    fn start(&self, launches: u32) {
+        self.block(self.journal.start_run(StartRunRequest {
+            receipt: receipt("start"),
+            run_id: RUN.into(),
+            source: RunSource::Draft {
+                bundle: bundle("return 1"),
+            },
+            snapshot: snapshot(launches),
+        }))
+        .unwrap();
+    }
+
+    fn version(&self) -> u64 {
+        self.block(self.journal.run(RUN.into()))
+            .unwrap()
+            .unwrap()
+            .summary
+            .journal_version
+    }
+
+    fn commit(&self, operations: Vec<NewOperation>) -> CommitOutcome {
+        self.commit_with(JournalCommit {
+            expected_version: self.version(),
+            operations,
+            subscriptions: Vec::new(),
+            deliveries: Vec::new(),
+            terminal: None,
+        })
+    }
+
+    fn commit_with(&self, commit: JournalCommit) -> CommitOutcome {
+        self.block(self.journal.commit(RUN.into(), commit)).unwrap()
+    }
+
+    fn claim(&self, operation: &str, request: &str) -> ClaimOutcome {
+        self.block(self.journal.claim(ClaimRequest {
+            run_id: RUN.into(),
+            operation_id: operation.into(),
+            reservation: reservation(request),
+        }))
+        .unwrap()
+    }
+
+    fn settle(&self, operation: &str, attempt: u32, outcome: AttemptOutcome) -> SettleOutcome {
+        self.block(self.journal.settle(SettleRequest {
+            run_id: RUN.into(),
+            operation_id: operation.into(),
+            attempt,
+            outcome,
+        }))
+        .unwrap()
+    }
+
+    fn status(&self, operation: &str) -> WorkflowOperationStatus {
+        self.block(self.journal.operations(RUN.into(), None))
+            .unwrap()
+            .items
+            .into_iter()
+            .find(|record| record.id == operation)
+            .unwrap()
+            .status
+    }
+}
+
+fn receipt(operation: &str) -> Receipt {
+    receipt_for(operation, "intent")
+}
+
+fn receipt_for(operation: &str, intent: &str) -> Receipt {
+    Receipt {
+        actor: "user-a".into(),
+        operation_id: operation.into(),
+        intent_digest: workflow_json_digest(json!({ "operation": operation, "intent": intent })),
+    }
+}
+
+fn bundle(source: &str) -> PinnedBundle {
+    let bundle = WorkflowBundle {
+        entry: "main.lua".into(),
+        files: BTreeMap::from([("main.lua".into(), source.into())]),
+    };
+    PinnedBundle {
+        digest: bundle.digest(),
+        bundle,
+    }
+}
+
+fn snapshot(launches: u32) -> RunSnapshot {
+    RunSnapshot {
+        snapshot_version: 1,
+        evaluator_version: "lua-host-1".into(),
+        bundle_digest: bundle("return 1").digest,
+        target: WorkflowTarget {
+            executor_id: "remote-a".into(),
+            project_path: "/synthetic/project".into(),
+            agent_id: "agent-a".into(),
+        },
+        name: "Example".into(),
+        inputs: BTreeMap::from([("topic".into(), json!("synthetic"))]),
+        inputs_digest: "inputs-digest-1".into(),
+        program: WorkflowProgram {
+            name: "Example".into(),
+            inputs: BTreeMap::new(),
+            actions: vec![review_action()],
+        },
+        consent: RunConsent {
+            preview_digest: "preview-digest-1".into(),
+            bypass_confirmed: false,
+            confirmed_by: "user-a".into(),
+            confirmed_at: "2025-01-02T00:00:00.000Z".into(),
+        },
+        targets: RunTargets {
+            executors: BTreeSet::from(["remote-a".into()]),
+            api_providers: BTreeSet::from(["provider-a".into()]),
+        },
+        budget: RunBudget {
+            launches,
+            per_action: BTreeMap::new(),
+        },
+    }
+}
+
+fn review_action() -> WorkflowAction {
+    let choice = |id: &str, fields: &[(&str, WorkflowFieldType)]| WorkflowChoice {
+        id: id.into(),
+        fields: fields
+            .iter()
+            .map(|(name, kind)| ((*name).into(), *kind))
+            .collect(),
+    };
+    WorkflowAction {
+        id: "review".into(),
+        kind: WorkflowActionKind::UserDecision,
+        prompt: Some("Synthetic instruction.".into()),
+        script: None,
+        settings: Default::default(),
+        choices: vec![
+            choice("approved", &[]),
+            choice(
+                "changes_requested",
+                &[("feedback", WorkflowFieldType::Json)],
+            ),
+            choice(
+                "rated",
+                &[
+                    ("note", WorkflowFieldType::Text),
+                    ("score", WorkflowFieldType::Number),
+                    ("urgent", WorkflowFieldType::Boolean),
+                    ("details", WorkflowFieldType::Json),
+                ],
+            ),
+        ],
+        fork_sources: Vec::new(),
+        signals: BTreeMap::new(),
+    }
+}
+
+fn operation(
+    path: &[&str],
+    sequence: u32,
+    action: &str,
+    kind: WorkflowOperationKind,
+) -> NewOperation {
+    let branch_path: Vec<String> = path.iter().map(|segment| (*segment).into()).collect();
+    NewOperation {
+        id: operation_id(RUN, &branch_path, sequence),
+        branch_path,
+        sequence,
+        action_id: action.into(),
+        occurrence: 1,
+        kind,
+        intent_digest: format!("intent-{action}-{sequence}"),
+        data: BTreeMap::from([("text".into(), json!("synthetic"))]),
+        fork_source: None,
+        causes: vec![WorkflowCause::Entry],
+        source: Some(source_ref(sequence)),
+    }
+}
+
+fn source_ref(line: u32) -> WorkflowSourceRef {
+    WorkflowSourceRef {
+        bundle_digest: bundle("return 1").digest,
+        relative_file: "main.lua".into(),
+        line: line + 1,
+        range: None,
+    }
+}
+
+fn agent(sequence: u32, action: &str) -> NewOperation {
+    operation(&[], sequence, action, WorkflowOperationKind::Agent)
+}
+
+fn reservation(request: &str) -> AttemptReservation {
+    AttemptReservation {
+        executor_id: "remote-a".into(),
+        chat_id: Some(format!("chat-{request}")),
+        request_id: format!("request-{request}"),
+        turn_id: format!("turn-{request}"),
+        client_message_id: format!("message-{request}"),
+    }
+}
+
+fn capture(chat: &str) -> CheckpointCapture {
+    CheckpointCapture {
+        executor_id: "remote-a".into(),
+        chat_id: chat.into(),
+        view_id: "view-1".into(),
+        ordinal: 7,
+        source_turn_id: "turn-source".into(),
+        anchor_ordinal: 6,
+        agent_ownership_epoch: "00000000-0000-4000-8000-000000000003".into(),
+    }
+}
+
+fn succeeded(chat: Option<&str>) -> AttemptOutcome {
+    AttemptOutcome::Settled {
+        settlement: Settlement::Succeeded {
+            result: json!({"text": "draft"}),
+            checkpoint: chat.map(capture),
+        },
+    }
+}
+
+fn failed() -> AttemptOutcome {
+    AttemptOutcome::Settled {
+        settlement: Settlement::Failed {
+            reason: "The provider refused the turn.".into(),
+        },
+    }
+}
+
+fn kind<T: std::fmt::Debug>(result: WorkflowResult<T>) -> WorkflowStoreErrorKind {
+    result.unwrap_err().kind
+}
+
+#[test]
+fn publishing_is_conditional_receipted_and_content_addressed() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    let publish = |operation: &str, name: &str, expected_head: Option<u32>, source: &str| {
+        harness.block(harness.journal.publish(PublishRequest {
+            receipt: receipt_for(operation, &format!("{name}/{source}/{expected_head:?}")),
+            definition_id: "review".into(),
+            name: name.into(),
+            expected_head,
+            bundle: bundle(source),
+        }))
+    };
+    let first = publish("publish-1", "Review", None, "one").unwrap();
+    assert_eq!(first.revision, 1);
+    assert_eq!(publish("publish-1", "Review", None, "one").unwrap(), first);
+    assert_eq!(
+        kind(publish("publish-1", "Renamed", None, "one")),
+        WorkflowStoreErrorKind::IdempotencyConflict
+    );
+    assert_eq!(
+        publish("publish-2", "Review", Some(1), "two")
+            .unwrap()
+            .revision,
+        2
+    );
+    assert_eq!(
+        kind(publish("publish-3", "Review", Some(1), "three")),
+        WorkflowStoreErrorKind::Conflict
+    );
+    let tampered = harness.block(harness.journal.publish(PublishRequest {
+        receipt: receipt("publish-4"),
+        definition_id: "review".into(),
+        name: "Review".into(),
+        expected_head: Some(2),
+        bundle: PinnedBundle {
+            digest: bundle("one").digest,
+            ..bundle("changed")
+        },
+    }));
+    assert_eq!(kind(tampered), WorkflowStoreErrorKind::Invalid);
+    let mut escaping = bundle("one");
+    escaping
+        .bundle
+        .files
+        .insert("lib/../x.lua".into(), "return 2".into());
+    escaping.digest = escaping.bundle.digest();
+    let escaping = harness.block(harness.journal.publish(PublishRequest {
+        receipt: receipt("publish-5"),
+        definition_id: "review".into(),
+        name: "Review".into(),
+        expected_head: Some(2),
+        bundle: escaping,
+    }));
+    assert_eq!(kind(escaping), WorkflowStoreErrorKind::Invalid);
+    let definitions = harness.block(harness.journal.definitions(None)).unwrap();
+    assert_eq!(definitions.items.len(), 1);
+    assert_eq!(definitions.items[0].head_revision, 2);
+    let revisions = harness
+        .block(harness.journal.revisions("review".into(), None))
+        .unwrap();
+    assert_eq!(
+        revisions
+            .items
+            .iter()
+            .map(|revision| revision.revision)
+            .collect::<Vec<_>>(),
+        [2, 1]
+    );
+    let stored = harness
+        .block(harness.journal.bundle(bundle("one").digest))
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.bundle, bundle("one").bundle);
+
+    harness
+        .block(harness.journal.start_run(StartRunRequest {
+            receipt: receipt("start"),
+            run_id: RUN.into(),
+            source: RunSource::Published {
+                definition_id: "review".into(),
+                revision: 1,
+            },
+            snapshot: RunSnapshot {
+                bundle_digest: bundle("one").digest,
+                ..snapshot(1)
+            },
+        }))
+        .unwrap();
+    harness
+        .block(harness.journal.delete_definition(DeleteDefinitionRequest {
+            receipt: receipt("delete"),
+            definition_id: "review".into(),
+            expected_head: 2,
+        }))
+        .unwrap();
+    let run = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.summary.bundle_digest, bundle("one").digest);
+    assert_eq!(run.summary.revision, Some(1));
+    assert!(
+        harness
+            .block(harness.journal.definitions(None))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    harness.close();
+}
+
+#[test]
+fn commits_compare_the_journal_version_and_block_on_a_changed_position() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let write = agent(0, "write");
+    assert_eq!(
+        harness.commit(vec![write.clone()]),
+        CommitOutcome::Committed {
+            version: 1,
+            admitted: vec![write.id.clone()],
+        }
+    );
+    let stale = harness.block(harness.journal.commit(
+        RUN.into(),
+        JournalCommit {
+            expected_version: 0,
+            operations: vec![agent(1, "fix")],
+            subscriptions: Vec::new(),
+            deliveries: Vec::new(),
+            terminal: None,
+        },
+    ));
+    assert_eq!(kind(stale), WorkflowStoreErrorKind::StaleVersion);
+    assert_eq!(
+        harness.commit(vec![write.clone()]),
+        CommitOutcome::Committed {
+            version: 1,
+            admitted: Vec::new(),
+        }
+    );
+    let mut forged = agent(1, "fix");
+    forged.id = operation_id("run-2", &[], 1);
+    let forged = harness.block(harness.journal.commit(
+        RUN.into(),
+        JournalCommit {
+            expected_version: 1,
+            operations: vec![forged],
+            subscriptions: Vec::new(),
+            deliveries: Vec::new(),
+            terminal: None,
+        },
+    ));
+    assert_eq!(kind(forged), WorkflowStoreErrorKind::Invalid);
+    let mut slash = operation(&["a/b"], 0, "write", WorkflowOperationKind::Agent);
+    slash.id = operation_id(RUN, &slash.branch_path, 0);
+    let slash = harness.block(harness.journal.commit(
+        RUN.into(),
+        JournalCommit {
+            expected_version: 1,
+            operations: vec![slash],
+            subscriptions: Vec::new(),
+            deliveries: Vec::new(),
+            terminal: None,
+        },
+    ));
+    assert_eq!(kind(slash), WorkflowStoreErrorKind::Invalid);
+
+    let changed = NewOperation {
+        intent_digest: "intent-changed".into(),
+        ..write.clone()
+    };
+    let outcome = harness.commit(vec![agent(1, "fix"), changed]);
+    assert_eq!(
+        outcome,
+        CommitOutcome::Mismatch {
+            version: 2,
+            operation_id: write.id.clone(),
+        }
+    );
+    let run = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.summary.status, RunStatus::Blocked);
+    assert!(matches!(run.terminal, Some(RunTerminal::Blocked { .. })));
+    let operations = harness
+        .block(harness.journal.operations(RUN.into(), None))
+        .unwrap();
+    assert_eq!(operations.items.len(), 1);
+    assert_eq!(
+        kind(harness.block(harness.journal.claim(ClaimRequest {
+            run_id: RUN.into(),
+            operation_id: write.id,
+            reservation: reservation("a"),
+        }))),
+        WorkflowStoreErrorKind::Conflict
+    );
+    harness.close();
+}
+
+#[test]
+fn each_claimed_attempt_is_charged_once_and_exhaustion_parks_the_intent() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(2);
+    let fix = agent(0, "fix");
+    harness.commit(vec![fix.clone()]);
+    let budget = || {
+        harness
+            .block(harness.journal.run(RUN.into()))
+            .unwrap()
+            .unwrap()
+            .summary
+            .budget
+            .launches_used
+    };
+    assert_eq!(budget(), 0);
+    for attempt in 1..=2 {
+        let ClaimOutcome::Claimed { attempt: claimed } =
+            harness.claim(&fix.id, &format!("{attempt}"))
+        else {
+            panic!("expected a claim");
+        };
+        assert_eq!(claimed.number, attempt);
+        assert_eq!(budget(), attempt);
+        harness.settle(&fix.id, attempt, failed());
+        let stale_retry = harness.block(harness.journal.retry(RetryRequest {
+            receipt: receipt(&format!("stale-retry-{attempt}")),
+            run_id: RUN.into(),
+            operation_id: fix.id.clone(),
+            attempt: attempt + 1,
+        }));
+        assert_eq!(kind(stale_retry), WorkflowStoreErrorKind::Conflict);
+        let retry = harness
+            .block(harness.journal.retry(RetryRequest {
+                receipt: receipt(&format!("retry-{attempt}")),
+                run_id: RUN.into(),
+                operation_id: fix.id.clone(),
+                attempt,
+            }))
+            .unwrap()
+            .result;
+        assert_eq!(retry.next_attempt, attempt + 1);
+        assert_eq!(budget(), attempt);
+    }
+    assert_eq!(
+        harness.claim(&fix.id, "3"),
+        ClaimOutcome::BudgetLimited {
+            operation_id: fix.id.clone()
+        }
+    );
+    assert_eq!(
+        harness.status(&fix.id),
+        WorkflowOperationStatus::BudgetLimited
+    );
+    let summary = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap()
+        .summary;
+    assert_eq!(summary.attention.budget_limited, 1);
+    let extend = |operation: &str, expected_version| {
+        harness.block(harness.journal.extend_budget(ExtendBudgetRequest {
+            receipt: receipt(operation),
+            run_id: RUN.into(),
+            expected_version,
+            budget: RunBudget {
+                launches: 3,
+                per_action: BTreeMap::new(),
+            },
+            consent: RunConsent {
+                preview_digest: "preview-digest-2".into(),
+                bypass_confirmed: false,
+                confirmed_by: "user-a".into(),
+                confirmed_at: "2025-01-02T00:00:00.000Z".into(),
+            },
+        }))
+    };
+    assert_eq!(
+        kind(extend("extend-stale", summary.journal_version - 1)),
+        WorkflowStoreErrorKind::StaleVersion
+    );
+    let extended = extend("extend", summary.journal_version).unwrap().result;
+    assert_eq!(extended.released, std::slice::from_ref(&fix.id));
+    assert_eq!(extended.budget.launch_limit, 3);
+    assert!(matches!(
+        harness.claim(&fix.id, "3"),
+        ClaimOutcome::Claimed { attempt } if attempt.number == 3
+    ));
+    assert_eq!(budget(), 3);
+    harness.close();
+}
+
+#[test]
+fn restart_turns_claimed_attempts_unknown_and_reconciles_them_once() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let (write, review) = (agent(0, "write"), agent(1, "review"));
+    harness.commit(vec![write.clone(), review.clone()]);
+    harness.claim(&write.id, "a");
+    harness.close();
+
+    let harness = Harness::open(workspace.path());
+    assert_eq!(harness.opened.recovered.len(), 1);
+    assert_eq!(harness.opened.recovered[0].operation_id, write.id);
+    assert_eq!(harness.opened.recovered[0].reservation, reservation("a"));
+    assert_eq!(harness.status(&write.id), WorkflowOperationStatus::Unknown);
+    assert_eq!(harness.status(&review.id), WorkflowOperationStatus::Pending);
+    let attempts = harness
+        .block(harness.journal.attempts(RUN.into(), None))
+        .unwrap();
+    assert_eq!(attempts.items[0].status, AttemptStatus::Unknown);
+    let run = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.summary.budget.launches_used, 1);
+    assert_eq!(run.summary.attention.unknown, 1);
+    assert_eq!(
+        kind(harness.block(harness.journal.retry(RetryRequest {
+            receipt: receipt("retry"),
+            run_id: RUN.into(),
+            operation_id: write.id.clone(),
+            attempt: 1,
+        }))),
+        WorkflowStoreErrorKind::Conflict
+    );
+    assert_eq!(
+        harness.settle(&write.id, 1, succeeded(None)),
+        SettleOutcome::AlreadySettled {
+            status: AttemptStatus::Unknown
+        }
+    );
+    let reconcile = || {
+        harness.block(harness.journal.reconcile(ReconcileRequest {
+            run_id: RUN.into(),
+            operation_id: write.id.clone(),
+            attempt: 1,
+            settlement: Settlement::Succeeded {
+                result: json!({"text": "draft"}),
+                checkpoint: Some(capture("chat-a")),
+            },
+        }))
+    };
+    let SettleOutcome::Recorded {
+        checkpoint_id: Some(checkpoint_id),
+        ..
+    } = reconcile().unwrap()
+    else {
+        panic!("expected a reconciled checkpoint");
+    };
+    assert_eq!(
+        reconcile().unwrap(),
+        SettleOutcome::AlreadySettled {
+            status: AttemptStatus::Succeeded
+        }
+    );
+    assert_eq!(
+        harness.status(&write.id),
+        WorkflowOperationStatus::Completed
+    );
+    let checkpoint = harness
+        .block(
+            harness
+                .journal
+                .checkpoint(RUN.into(), checkpoint_id.clone()),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(checkpoint.capture, capture("chat-a"));
+    let events = harness
+        .block(harness.journal.events(RUN.into(), None))
+        .unwrap();
+    assert!(matches!(
+        events.events.last().unwrap().event,
+        JournalEventKind::Succeeded {
+            reconciled: true,
+            ..
+        }
+    ));
+    let fork = NewOperation {
+        fork_source: Some(checkpoint_id),
+        ..operation(&[], 2, "fix", WorkflowOperationKind::Fork)
+    };
+    let unknown_source = NewOperation {
+        fork_source: Some(format!("{}/checkpoint/9", write.id)),
+        ..operation(&[], 3, "fix", WorkflowOperationKind::Fork)
+    };
+    assert_eq!(
+        kind(harness.block(harness.journal.commit(
+            RUN.into(),
+            JournalCommit {
+                expected_version: harness.version(),
+                operations: vec![unknown_source],
+                subscriptions: Vec::new(),
+                deliveries: Vec::new(),
+                terminal: None,
+            },
+        ))),
+        WorkflowStoreErrorKind::Invalid
+    );
+    assert!(matches!(
+        harness.commit(vec![fork]),
+        CommitOutcome::Committed { admitted, .. } if admitted.len() == 1
+    ));
+    harness.close();
+}
+
+#[test]
+fn abandonment_is_bound_to_the_unknown_attempt_and_fences_late_outcomes() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let (write, later) = (agent(0, "write"), agent(1, "later"));
+    harness.commit(vec![write.clone(), later.clone()]);
+    harness.claim(&write.id, "a");
+    harness.settle(
+        &write.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "The executor disconnected.".into(),
+        },
+    );
+    let version = harness.version();
+    let abandon = |operation: &str, expected_version| {
+        harness.block(harness.journal.abandon(AbandonRequest {
+            receipt: receipt(operation),
+            run_id: RUN.into(),
+            operation_id: write.id.clone(),
+            attempt: 1,
+            expected_version,
+        }))
+    };
+    assert_eq!(
+        kind(abandon("abandon-stale", version - 1)),
+        WorkflowStoreErrorKind::StaleVersion
+    );
+    let abandoned = abandon("abandon", version).unwrap();
+    assert_eq!(abandon("abandon", version).unwrap(), abandoned);
+    let run = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.summary.status, RunStatus::Abandoned);
+    assert_eq!(harness.status(&later.id), WorkflowOperationStatus::Stopped);
+    let late = harness
+        .block(harness.journal.reconcile(ReconcileRequest {
+            run_id: RUN.into(),
+            operation_id: write.id.clone(),
+            attempt: 1,
+            settlement: Settlement::Succeeded {
+                result: json!({"text": "late"}),
+                checkpoint: None,
+            },
+        }))
+        .unwrap();
+    assert_eq!(late, SettleOutcome::RecordedLate);
+    let attempt = harness
+        .block(harness.journal.attempts(RUN.into(), None))
+        .unwrap()
+        .items
+        .remove(0);
+    assert_eq!(attempt.status, AttemptStatus::Unknown);
+    assert!(attempt.late_outcome.is_some());
+    assert_eq!(harness.status(&write.id), WorkflowOperationStatus::Unknown);
+    assert_eq!(
+        kind(harness.block(harness.journal.claim(ClaimRequest {
+            run_id: RUN.into(),
+            operation_id: later.id,
+            reservation: reservation("b"),
+        }))),
+        WorkflowStoreErrorKind::Conflict
+    );
+    harness.close();
+}
+
+#[test]
+fn reconciliation_refuses_a_stale_abandonment() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let write = agent(0, "write");
+    harness.commit(vec![write.clone()]);
+    harness.claim(&write.id, "a");
+    harness.settle(
+        &write.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "The executor disconnected.".into(),
+        },
+    );
+    let observed = harness.version();
+    harness
+        .block(harness.journal.reconcile(ReconcileRequest {
+            run_id: RUN.into(),
+            operation_id: write.id.clone(),
+            attempt: 1,
+            settlement: Settlement::Failed {
+                reason: "The turn failed.".into(),
+            },
+        }))
+        .unwrap();
+    let stale = harness.block(harness.journal.abandon(AbandonRequest {
+        receipt: receipt("abandon"),
+        run_id: RUN.into(),
+        operation_id: write.id.clone(),
+        attempt: 1,
+        expected_version: observed,
+    }));
+    assert_eq!(kind(stale), WorkflowStoreErrorKind::StaleVersion);
+    assert_eq!(harness.status(&write.id), WorkflowOperationStatus::Failed);
+    harness.close();
+}
+
+#[test]
+fn signal_items_are_keyed_per_producer_and_close_once() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(10);
+    let research = agent(0, "research");
+    let subscription = |subscriber: &str| NewSubscription {
+        producer_operation_id: research.id.clone(),
+        signal_id: "finding".into(),
+        subscription_id: subscriber.into(),
+    };
+    harness.commit_with(JournalCommit {
+        expected_version: 0,
+        operations: vec![research.clone()],
+        subscriptions: vec![subscription("verify"), subscription("audit")],
+        deliveries: Vec::new(),
+        terminal: None,
+    });
+    let manual = |operation: &str, key: &str| {
+        harness.block(harness.journal.add_item(AddItemRequest {
+            receipt: receipt(operation),
+            run_id: RUN.into(),
+            producer_operation_id: research.id.clone(),
+            signal_id: "finding".into(),
+            item_key: key.into(),
+            data: BTreeMap::from([("text".into(), json!("manual"))]),
+            digest: workflow_data_digest(&BTreeMap::from([("text".into(), json!("manual"))])),
+        }))
+    };
+    assert_eq!(
+        kind(manual("early", "F-1")),
+        WorkflowStoreErrorKind::Conflict
+    );
+    harness.claim(&research.id, "a");
+    let signal = |key: &str, text: &str, attempt: u32| {
+        let data = BTreeMap::from([("text".into(), json!(text))]);
+        harness.block(harness.journal.record_signal(SignalRequest {
+            run_id: RUN.into(),
+            producer_operation_id: research.id.clone(),
+            attempt,
+            signal_id: "finding".into(),
+            item_key: key.into(),
+            digest: workflow_data_digest(&data),
+            data,
+        }))
+    };
+    let SignalOutcome::Recorded {
+        occurrence_id,
+        sequence,
+        ..
+    } = signal("F-7", "first", 1).unwrap()
+    else {
+        panic!("expected a new item");
+    };
+    assert_eq!(
+        signal("F-7", "first", 1).unwrap(),
+        SignalOutcome::Duplicate {
+            occurrence_id: occurrence_id.clone(),
+            sequence,
+        }
+    );
+    assert_eq!(
+        kind(signal("F-7", "changed", 1)),
+        WorkflowStoreErrorKind::Conflict
+    );
+    assert_eq!(
+        kind(signal("F-8", "other", 2)),
+        WorkflowStoreErrorKind::NotFound
+    );
+    let forged = harness.block(harness.journal.record_signal(SignalRequest {
+        run_id: RUN.into(),
+        producer_operation_id: research.id.clone(),
+        attempt: 1,
+        signal_id: "finding".into(),
+        item_key: "F-forged".into(),
+        data: BTreeMap::from([("text".into(), json!("payload"))]),
+        digest: workflow_data_digest(&BTreeMap::from([("text".into(), json!("other"))])),
+    }));
+    assert_eq!(kind(forged), WorkflowStoreErrorKind::Invalid);
+    assert!(harness.journal.is_available());
+    assert!(matches!(
+        manual("manual", "F-9").unwrap().result,
+        SignalOutcome::Recorded { .. }
+    ));
+    let late_subscription = harness.block(harness.journal.commit(
+        RUN.into(),
+        JournalCommit {
+            expected_version: harness.version(),
+            operations: Vec::new(),
+            subscriptions: vec![subscription("summary")],
+            deliveries: Vec::new(),
+            terminal: None,
+        },
+    ));
+    assert_eq!(kind(late_subscription), WorkflowStoreErrorKind::Conflict);
+    let children: Vec<_> = ["verify", "audit"]
+        .iter()
+        .map(|subscriber| {
+            operation(
+                &[&format!("0:{subscriber}:F-7")],
+                0,
+                subscriber,
+                WorkflowOperationKind::Agent,
+            )
+        })
+        .collect();
+    let deliveries = children
+        .iter()
+        .zip(["verify", "audit"])
+        .map(|(child, subscriber)| NewDelivery {
+            producer_operation_id: research.id.clone(),
+            signal_id: "finding".into(),
+            item_key: "F-7".into(),
+            subscription_id: subscriber.into(),
+            operation_id: child.id.clone(),
+        })
+        .collect();
+    assert!(matches!(
+        harness.commit_with(JournalCommit {
+            expected_version: harness.version(),
+            operations: children,
+            subscriptions: Vec::new(),
+            deliveries,
+            terminal: None,
+        }),
+        CommitOutcome::Committed { admitted, .. } if admitted.len() == 2
+    ));
+    let close = |attempt| {
+        harness.block(harness.journal.close_intake(CloseIntakeRequest {
+            run_id: RUN.into(),
+            producer_operation_id: research.id.clone(),
+            attempt,
+            signal_id: "finding".into(),
+        }))
+    };
+    assert_eq!(kind(close(2)), WorkflowStoreErrorKind::NotFound);
+    assert_eq!(kind(close(1)), WorkflowStoreErrorKind::Conflict);
+    harness.settle(&research.id, 1, succeeded(None));
+    let closed = close(1).unwrap();
+    assert_eq!(closed.items, 2);
+    assert_eq!(close(1).unwrap(), closed);
+    assert_eq!(
+        kind(signal("F-10", "after", 1)),
+        WorkflowStoreErrorKind::Conflict
+    );
+    let events = harness
+        .block(harness.journal.events(RUN.into(), None))
+        .unwrap();
+    let history: Vec<_> = events
+        .events
+        .iter()
+        .map(|event| match &event.event {
+            JournalEventKind::Signal { item_key, .. } => format!("signal {item_key}"),
+            JournalEventKind::Succeeded { attempt, .. } => format!("succeeded {attempt}"),
+            JournalEventKind::IntakeClosed { attempt, items, .. } => {
+                format!("closed {attempt} with {items}")
+            }
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        history,
+        ["signal F-7", "signal F-9", "succeeded 1", "closed 1 with 2"]
+    );
+    let sources: Vec<_> = events
+        .events
+        .iter()
+        .filter_map(|event| match &event.event {
+            JournalEventKind::Signal { source, .. } => Some(source.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            SignalSource::Attempt { number: 1 },
+            SignalSource::Manual {
+                actor: "user-a".into(),
+                producer_attempt: 1,
+            },
+        ]
+    );
+    let recorded = harness
+        .block(harness.journal.operations(RUN.into(), None))
+        .unwrap()
+        .items
+        .len();
+    let stray = agent(9, "stray");
+    let reassigned = harness.commit_with(JournalCommit {
+        expected_version: harness.version(),
+        operations: vec![stray.clone()],
+        subscriptions: Vec::new(),
+        deliveries: vec![NewDelivery {
+            producer_operation_id: research.id.clone(),
+            signal_id: "finding".into(),
+            item_key: "F-7".into(),
+            subscription_id: "verify".into(),
+            operation_id: stray.id.clone(),
+        }],
+        terminal: None,
+    });
+    assert!(matches!(reassigned, CommitOutcome::Mismatch { .. }));
+    assert_eq!(
+        harness
+            .block(harness.journal.operations(RUN.into(), None))
+            .unwrap()
+            .items
+            .len(),
+        recorded
+    );
+    harness.close();
+}
+
+#[test]
+fn a_decision_is_recorded_exactly_once() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(1);
+    let review = operation(&[], 0, "review", WorkflowOperationKind::UserDecision);
+    harness.commit(vec![review.clone()]);
+    let decide = |operation: &str, choice: &str| {
+        harness.block(harness.journal.decide(DecideRequest {
+            receipt: receipt_for(operation, choice),
+            run_id: RUN.into(),
+            operation_id: review.id.clone(),
+            choice_id: choice.into(),
+            fields: BTreeMap::new(),
+        }))
+    };
+    assert_eq!(
+        kind(harness.block(harness.journal.claim(ClaimRequest {
+            run_id: RUN.into(),
+            operation_id: review.id.clone(),
+            reservation: reservation("a"),
+        }))),
+        WorkflowStoreErrorKind::Invalid
+    );
+    let decided = decide("decide", "approved").unwrap();
+    assert_eq!(decide("decide", "approved").unwrap(), decided);
+    assert_eq!(
+        kind(decide("decide", "changes_requested")),
+        WorkflowStoreErrorKind::IdempotencyConflict
+    );
+    assert_eq!(
+        kind(decide("decide-again", "approved")),
+        WorkflowStoreErrorKind::Conflict
+    );
+    assert_eq!(
+        harness.status(&review.id),
+        WorkflowOperationStatus::Completed
+    );
+    harness.close();
+}
+
+#[test]
+fn stop_fences_admission_and_archive_waits_for_settlement() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let (write, review) = (agent(0, "write"), agent(1, "review"));
+    harness.commit(vec![write.clone(), review.clone()]);
+    harness.claim(&write.id, "a");
+    assert!(harness.journal.references_executor("remote-a"));
+    assert!(harness.journal.references_api_provider("provider-a"));
+    assert!(harness.journal.references_chat("chat-a"));
+    assert!(!harness.journal.references_chat("chat-other"));
+    let stop = |operation: &str| {
+        harness.block(harness.journal.stop(StopRequest {
+            receipt: receipt(operation),
+            run_id: RUN.into(),
+        }))
+    };
+    let stopped = stop("stop").unwrap().result;
+    assert_eq!(stopped.claimed.len(), 1);
+    assert_eq!(stopped.claimed[0].reservation, reservation("a"));
+    assert_eq!(stop("stop").unwrap().result, stopped);
+    assert_eq!(harness.status(&review.id), WorkflowOperationStatus::Stopped);
+    assert_eq!(
+        kind(harness.block(harness.journal.commit(
+            RUN.into(),
+            JournalCommit {
+                expected_version: harness.version(),
+                operations: vec![agent(2, "fix")],
+                subscriptions: Vec::new(),
+                deliveries: Vec::new(),
+                terminal: None,
+            },
+        ))),
+        WorkflowStoreErrorKind::Conflict
+    );
+    let archive = |operation: &str| {
+        harness.block(harness.journal.archive(ArchiveRequest {
+            receipt: receipt(operation),
+            run_id: RUN.into(),
+        }))
+    };
+    assert_eq!(
+        kind(archive("archive-early")),
+        WorkflowStoreErrorKind::Conflict
+    );
+    assert!(matches!(
+        harness.settle(&write.id, 1, succeeded(Some("chat-a"))),
+        SettleOutcome::Recorded { .. }
+    ));
+    let run = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.summary.status, RunStatus::Stopped);
+    archive("archive").unwrap();
+    assert!(!harness.journal.references_executor("remote-a"));
+    assert!(!harness.journal.references_api_provider("provider-a"));
+    assert!(!harness.journal.references_chat("chat-a"));
+    let archived = harness
+        .block(harness.journal.runs(RunFilter::Archived, None))
+        .unwrap();
+    assert_eq!(archived.items.len(), 1);
+    assert!(
+        harness
+            .block(harness.journal.runs(RunFilter::Unarchived, None))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    let events = harness
+        .block(harness.journal.events(RUN.into(), None))
+        .unwrap();
+    assert!(!events.events.is_empty());
+    harness.close();
+}
+
+#[test]
+fn run_only_operations_are_marked_and_hold_completion_open() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let write = agent(0, "write");
+    harness.commit(vec![write.clone()]);
+    harness.claim(&write.id, "a");
+    harness.settle(&write.id, 1, succeeded(None));
+    let mut extra = operation(&["run-only"], 0, "note", WorkflowOperationKind::Agent);
+    extra.causes = vec![WorkflowCause::Completion {
+        operation_id: write.id.clone(),
+    }];
+    let added = harness
+        .block(harness.journal.add_operation(AddOperationRequest {
+            receipt: receipt("add"),
+            run_id: RUN.into(),
+            cause_operation_id: write.id.clone(),
+            operation: extra.clone(),
+        }))
+        .unwrap()
+        .result;
+    assert_eq!(added.operation_id, extra.id);
+    let origin = harness
+        .block(harness.journal.operations(RUN.into(), None))
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|record| record.id == extra.id)
+        .unwrap()
+        .origin;
+    assert_eq!(origin, OperationOrigin::RunOnly);
+    let finish = || {
+        harness.block(harness.journal.commit(
+            RUN.into(),
+            JournalCommit {
+                expected_version: harness.version(),
+                operations: Vec::new(),
+                subscriptions: Vec::new(),
+                deliveries: Vec::new(),
+                terminal: Some(RunTerminal::Completed {
+                    result: json!({"text": "draft"}),
+                }),
+            },
+        ))
+    };
+    assert_eq!(kind(finish()), WorkflowStoreErrorKind::Conflict);
+    harness.claim(&extra.id, "b");
+    harness.settle(&extra.id, 1, succeeded(None));
+    assert!(matches!(finish().unwrap(), CommitOutcome::Committed { .. }));
+    let run = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.summary.status, RunStatus::Completed);
+    harness.close();
+}
+
+#[test]
+fn reads_are_paged_and_payloads_are_bounded() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let operations: Vec<_> = (0..150).map(|sequence| agent(sequence, "write")).collect();
+    harness.commit(operations);
+    let first = harness
+        .block(harness.journal.operations(RUN.into(), None))
+        .unwrap();
+    assert_eq!(first.items.len(), 100);
+    let second = harness
+        .block(harness.journal.operations(RUN.into(), first.next_cursor))
+        .unwrap();
+    assert_eq!(second.items.len(), 50);
+    assert_eq!(second.next_cursor, None);
+    assert_eq!(second.items[49].sequence, 149);
+
+    let mut oversized = agent(150, "write");
+    oversized.data = BTreeMap::from([("text".into(), json!("x".repeat(300 * 1024)))]);
+    let refused = harness.block(harness.journal.commit(
+        RUN.into(),
+        JournalCommit {
+            expected_version: harness.version(),
+            operations: vec![oversized],
+            subscriptions: Vec::new(),
+            deliveries: Vec::new(),
+            terminal: None,
+        },
+    ));
+    assert_eq!(kind(refused), WorkflowStoreErrorKind::LimitReached);
+
+    let producer = agent(200, "research");
+    harness.commit_with(JournalCommit {
+        expected_version: harness.version(),
+        operations: vec![producer.clone()],
+        subscriptions: vec![NewSubscription {
+            producer_operation_id: producer.id.clone(),
+            signal_id: "finding".into(),
+            subscription_id: "verify".into(),
+        }],
+        deliveries: Vec::new(),
+        terminal: None,
+    });
+    harness.claim(&producer.id, "a");
+    for item in 0..300 {
+        harness
+            .block(harness.journal.record_signal(SignalRequest {
+                run_id: RUN.into(),
+                producer_operation_id: producer.id.clone(),
+                attempt: 1,
+                signal_id: "finding".into(),
+                item_key: format!("F-{item}"),
+                data: BTreeMap::new(),
+                digest: workflow_data_digest(&BTreeMap::new()),
+            }))
+            .unwrap();
+    }
+    let page = harness
+        .block(harness.journal.events(RUN.into(), None))
+        .unwrap();
+    assert_eq!(page.events.len(), 256);
+    let rest = harness
+        .block(harness.journal.events(RUN.into(), page.next_cursor))
+        .unwrap();
+    assert_eq!(rest.events.len(), 44);
+    assert_eq!(rest.next_cursor, None);
+    assert_eq!(rest.version, page.version);
+    let beyond = Some(u64::MAX);
+    assert!(
+        harness
+            .block(harness.journal.events(RUN.into(), beyond))
+            .unwrap()
+            .events
+            .is_empty()
+    );
+    assert!(
+        harness
+            .block(harness.journal.operations(RUN.into(), beyond))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert!(
+        harness
+            .block(harness.journal.attempts(RUN.into(), beyond))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert_eq!(
+        harness
+            .block(harness.journal.runs(RunFilter::Unarchived, beyond))
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    assert!(harness.journal.is_available());
+    harness.close();
+}
+
+#[test]
+fn checkpoint_keys_resolve_to_their_exact_source_operation() {
+    let source = operation_id(RUN, &["0:checkpoint".into(), "checkpoint".into()], 4);
+    let key = checkpoint_id(&source, 12);
+    assert_eq!(checkpoint_source(&key), Some((source.as_str(), 12)));
+    for junk in [
+        "",
+        "/checkpoint/1",
+        "run/run-1/0/checkpoint/",
+        "run/run-1/0/checkpoint/01",
+        "run/run-1/0/checkpoint/+1",
+        "run/run-1/0/checkpoint/1a",
+        "run/run-1/0/checkpoint/99999999999",
+        "run/run-1/0",
+    ] {
+        assert_eq!(checkpoint_source(junk), None, "{junk}");
+    }
+}
+
+#[test]
+fn a_failed_commit_fences_the_store_holds_references_and_keeps_evidence() {
+    let workspace = tempfile::tempdir().unwrap();
+    let fail = Arc::new(AtomicBool::new(false));
+    let harness = Harness::try_open(
+        workspace.path(),
+        WorkflowStoreOptions {
+            after_database_open: None,
+            before_read: None,
+            before_commit: Some(Box::new({
+                let fail = fail.clone();
+                move || {
+                    if fail.load(Ordering::SeqCst) {
+                        Err("synthetic disk failure".into())
+                    } else {
+                        Ok(())
+                    }
+                }
+            })),
+        },
+        None,
+    )
+    .unwrap();
+    harness.start(5);
+    let write = agent(0, "write");
+    harness.commit(vec![write.clone()]);
+    harness.claim(&write.id, "a");
+    harness
+        .block(harness.journal.archive(ArchiveRequest {
+            receipt: receipt("archive-active"),
+            run_id: RUN.into(),
+        }))
+        .unwrap_err();
+    assert!(!harness.journal.references_executor("unrelated"));
+
+    fail.store(true, Ordering::SeqCst);
+    let failed = harness.block(harness.journal.settle(SettleRequest {
+        run_id: RUN.into(),
+        operation_id: write.id.clone(),
+        attempt: 1,
+        outcome: succeeded(None),
+    }));
+    assert_eq!(kind(failed), WorkflowStoreErrorKind::Unavailable);
+    assert!(!harness.journal.is_available());
+    assert!(harness.journal.references_executor("unrelated"));
+    assert!(harness.journal.references_api_provider("unrelated"));
+    assert!(harness.journal.references_chat("unrelated"));
+    assert_eq!(
+        kind(harness.block(harness.journal.run(RUN.into()))),
+        WorkflowStoreErrorKind::Unavailable
+    );
+    harness.close();
+
+    let harness = Harness::open(workspace.path());
+    assert_eq!(harness.opened.recovered.len(), 1);
+    let operations = harness
+        .block(harness.journal.operations(RUN.into(), None))
+        .unwrap();
+    assert_eq!(operations.items[0].status, WorkflowOperationStatus::Unknown);
+    assert!(harness.journal.references_executor("remote-a"));
+    harness.close();
+}
+
+#[test]
+fn an_unrecognized_database_is_left_untouched() {
+    let workspace = tempfile::tempdir().unwrap();
+    let path = workspace.path().join(WORKFLOW_DATABASE_FILE);
+    {
+        let database = rusqlite::Connection::open(&path).unwrap();
+        database
+            .execute_batch(
+                "CREATE TABLE workflow_runs (id TEXT PRIMARY KEY); PRAGMA user_version = 4;",
+            )
+            .unwrap();
+    }
+    let before = std::fs::read(&path).unwrap();
+    let opened = Harness::try_open(workspace.path(), WorkflowStoreOptions::default(), None);
+    assert_eq!(
+        kind(opened.map(|_| ())),
+        WorkflowStoreErrorKind::Unavailable
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = path.clone().into_os_string();
+        sidecar.push(suffix);
+        assert!(!Path::new(&sidecar).exists());
+    }
+}
+
+#[test]
+fn a_refused_external_reference_does_not_start_the_run() {
+    let workspace = tempfile::tempdir().unwrap();
+    let retain: RetainReferences = Rc::new(|next, _| {
+        if next.iter().any(|id| id == "remote-a") {
+            Err("The executor is being deleted.".into())
+        } else {
+            Ok(ReferenceLease::new(|| {}))
+        }
+    });
+    let harness = Harness::try_open(
+        workspace.path(),
+        WorkflowStoreOptions::default(),
+        Some(retain),
+    )
+    .unwrap();
+    let started = harness.block(harness.journal.start_run(StartRunRequest {
+        receipt: receipt("start"),
+        run_id: RUN.into(),
+        source: RunSource::Draft {
+            bundle: bundle("return 1"),
+        },
+        snapshot: snapshot(1),
+    }));
+    assert_eq!(kind(started), WorkflowStoreErrorKind::Conflict);
+    assert_eq!(
+        harness.block(harness.journal.run(RUN.into())).unwrap(),
+        None
+    );
+    assert!(!harness.journal.references_executor("remote-a"));
+    harness.close();
+}
+
+#[test]
+fn a_dropped_caller_keeps_reference_holds_until_the_commit_is_published() {
+    let workspace = tempfile::tempdir().unwrap();
+    let armed = Arc::new(AtomicBool::new(false));
+    let entered = Arc::new(AtomicBool::new(false));
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = Mutex::new(gate);
+    let (retained, released) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let retain: RetainReferences = Rc::new({
+        let (retained, released) = (retained.clone(), released.clone());
+        move |next, _| {
+            if next.iter().any(|id| id == "remote-a") {
+                retained.set(retained.get() + 1);
+                let released = released.clone();
+                return Ok(ReferenceLease::new(move || {
+                    released.set(released.get() + 1)
+                }));
+            }
+            Ok(ReferenceLease::new(|| {}))
+        }
+    });
+    let harness = Harness::try_open(
+        workspace.path(),
+        WorkflowStoreOptions {
+            after_database_open: None,
+            before_read: None,
+            before_commit: Some(Box::new({
+                let (armed, entered) = (armed.clone(), entered.clone());
+                move || {
+                    if armed.load(Ordering::SeqCst) {
+                        entered.store(true, Ordering::SeqCst);
+                        let _ = gate
+                            .lock()
+                            .map(|gate| gate.recv_timeout(Duration::from_secs(30)));
+                    }
+                    Ok(())
+                }
+            })),
+        },
+        Some(retain),
+    )
+    .unwrap();
+    armed.store(true, Ordering::SeqCst);
+    harness.block(async {
+        let start = harness.journal.start_run(StartRunRequest {
+            receipt: receipt("start"),
+            run_id: RUN.into(),
+            source: RunSource::Draft {
+                bundle: bundle("return 1"),
+            },
+            snapshot: snapshot(1),
+        });
+        tokio::pin!(start);
+        tokio::select! {
+            biased;
+            _ = &mut start => panic!("the commit is gated"),
+            () = async {
+                while !entered.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            } => {}
+        }
+    });
+    assert_eq!(retained.get(), 1);
+    assert_eq!(released.get(), 0);
+    assert!(harness.journal.references_executor("remote-a"));
+    assert!(harness.journal.references_api_provider("provider-a"));
+
+    armed.store(false, Ordering::SeqCst);
+    release.send(()).unwrap();
+    harness.block(async {
+        while released.get() == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    });
+    assert_eq!(released.get(), 1);
+    assert!(harness.journal.references_executor("remote-a"));
+    assert!(harness.journal.references_api_provider("provider-a"));
+    assert!(
+        harness
+            .block(harness.journal.run(RUN.into()))
+            .unwrap()
+            .is_some()
+    );
+    harness.close();
+}
+
+#[test]
+fn receipts_ignore_nested_key_order_but_not_array_order() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(1);
+    let review = operation(&[], 0, "review", WorkflowOperationKind::UserDecision);
+    harness.commit(vec![review.clone()]);
+    let decide = |fields: serde_json::Value| {
+        harness.block(harness.journal.decide(DecideRequest {
+            receipt: Receipt {
+                actor: "user-a".into(),
+                operation_id: "decide".into(),
+                intent_digest: workflow_json_digest(
+                    json!({"choice": "changes_requested", "fields": fields.clone()}),
+                ),
+            },
+            run_id: RUN.into(),
+            operation_id: review.id.clone(),
+            choice_id: "changes_requested".into(),
+            fields: serde_json::from_value(fields).unwrap(),
+        }))
+    };
+    let first =
+        decide(json!({"feedback": {"tone": "short", "items": [1, 2], "notes": {"a": 1, "b": 2}}}))
+            .unwrap();
+    let reordered: serde_json::Value = garcon_js::json::from_str(
+        r#"{"feedback": {"notes": {"b": 2, "a": 1}, "items": [1, 2], "tone": "short"}}"#,
+    )
+    .unwrap();
+    assert_eq!(decide(reordered).unwrap(), first);
+    assert_eq!(
+        kind(decide(
+            json!({"feedback": {"tone": "short", "items": [2, 1], "notes": {"a": 1, "b": 2}}})
+        )),
+        WorkflowStoreErrorKind::IdempotencyConflict
+    );
+    assert_eq!(
+        kind(decide(
+            json!({"feedback": {"tone": "short", "items": [1, 2], "notes": {"a": 1, "b": 3}}})
+        )),
+        WorkflowStoreErrorKind::IdempotencyConflict
+    );
+    harness.close();
+}
+
+#[test]
+fn a_snapshot_must_pin_the_bundle_its_source_resolves_to() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    let started = harness.block(harness.journal.start_run(StartRunRequest {
+        receipt: receipt("start"),
+        run_id: RUN.into(),
+        source: RunSource::Draft {
+            bundle: bundle("return 2"),
+        },
+        snapshot: snapshot(1),
+    }));
+    assert_eq!(kind(started), WorkflowStoreErrorKind::Invalid);
+    assert_eq!(
+        harness.block(harness.journal.run(RUN.into())).unwrap(),
+        None
+    );
+    harness.start(1);
+    let run = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.snapshot.bundle_digest, run.summary.bundle_digest);
+    assert_eq!(run.snapshot.target.agent_id, "agent-a");
+    harness.close();
+}
+
+#[test]
+fn malformed_requests_are_refused_without_fencing_the_store() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    let mut colliding = snapshot(1);
+    colliding.budget.per_action = BTreeMap::from([(String::new(), 1)]);
+    let started = harness.block(harness.journal.start_run(StartRunRequest {
+        receipt: receipt("start-empty-scope"),
+        run_id: RUN.into(),
+        source: RunSource::Draft {
+            bundle: bundle("return 1"),
+        },
+        snapshot: colliding,
+    }));
+    assert_eq!(kind(started), WorkflowStoreErrorKind::Invalid);
+    assert!(harness.journal.is_available());
+
+    let mut folded = bundle("return 1");
+    folded
+        .bundle
+        .files
+        .insert("Main.lua".into(), "return 2".into());
+    folded.digest = folded.bundle.digest();
+    let published = harness.block(harness.journal.publish(PublishRequest {
+        receipt: receipt("publish-folded"),
+        definition_id: "review".into(),
+        name: "Review".into(),
+        expected_head: None,
+        bundle: folded,
+    }));
+    assert_eq!(kind(published), WorkflowStoreErrorKind::Invalid);
+    assert!(harness.journal.is_available());
+
+    harness.start(5);
+    let research = agent(0, "research");
+    harness.commit_with(JournalCommit {
+        expected_version: 0,
+        operations: vec![research.clone()],
+        subscriptions: vec![NewSubscription {
+            producer_operation_id: research.id.clone(),
+            signal_id: "finding".into(),
+            subscription_id: "verify".into(),
+        }],
+        deliveries: Vec::new(),
+        terminal: None,
+    });
+    harness.claim(&research.id, "a");
+    let data = BTreeMap::from([("text".into(), json!("finding"))]);
+    harness
+        .block(harness.journal.record_signal(SignalRequest {
+            run_id: RUN.into(),
+            producer_operation_id: research.id.clone(),
+            attempt: 1,
+            signal_id: "finding".into(),
+            item_key: "F-1".into(),
+            digest: workflow_data_digest(&data),
+            data,
+        }))
+        .unwrap();
+    let (child, other) = (
+        operation(&["0:verify:F-1"], 0, "verify", WorkflowOperationKind::Agent),
+        operation(&["0:verify:F-1"], 1, "verify", WorkflowOperationKind::Agent),
+    );
+    let delivery = |operation: &NewOperation| NewDelivery {
+        producer_operation_id: research.id.clone(),
+        signal_id: "finding".into(),
+        item_key: "F-1".into(),
+        subscription_id: "verify".into(),
+        operation_id: operation.id.clone(),
+    };
+    let conflicting = harness.block(harness.journal.commit(
+        RUN.into(),
+        JournalCommit {
+            expected_version: harness.version(),
+            operations: vec![child.clone(), other.clone()],
+            subscriptions: Vec::new(),
+            deliveries: vec![delivery(&child), delivery(&other)],
+            terminal: None,
+        },
+    ));
+    assert_eq!(kind(conflicting), WorkflowStoreErrorKind::Invalid);
+    assert!(harness.journal.is_available());
+    assert!(matches!(
+        harness.commit_with(JournalCommit {
+            expected_version: harness.version(),
+            operations: vec![child.clone()],
+            subscriptions: Vec::new(),
+            deliveries: vec![delivery(&child), delivery(&child)],
+            terminal: None,
+        }),
+        CommitOutcome::Committed { admitted, .. } if admitted == [child.id.clone()]
+    ));
+    assert!(harness.journal.is_available());
+    harness.close();
+}
+
+fn large(sequence: u32, bytes: usize) -> NewOperation {
+    NewOperation {
+        data: BTreeMap::from([("text".into(), json!("x".repeat(bytes)))]),
+        ..agent(sequence, "write")
+    }
+}
+
+#[test]
+fn run_only_operations_are_charged_against_the_journal_cap() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let cause = agent(0, "write");
+    harness.commit(vec![cause.clone()]);
+    harness.claim(&cause.id, "a");
+    harness.settle(&cause.id, 1, succeeded(None));
+    harness.commit((1..=83).map(|sequence| large(sequence, 200_000)).collect());
+    let add = |operation: &str, sequence: u32, bytes: usize| {
+        let mut extra = NewOperation {
+            causes: vec![WorkflowCause::Completion {
+                operation_id: cause.id.clone(),
+            }],
+            ..large(sequence, bytes)
+        };
+        extra.branch_path = vec!["run-only".into()];
+        extra.id = operation_id(RUN, &extra.branch_path, sequence);
+        harness.block(harness.journal.add_operation(AddOperationRequest {
+            receipt: receipt(operation),
+            run_id: RUN.into(),
+            cause_operation_id: cause.id.clone(),
+            operation: extra,
+        }))
+    };
+    let before = harness
+        .block(harness.journal.events(RUN.into(), None))
+        .unwrap()
+        .events
+        .len();
+    assert_eq!(
+        kind(add("add-large", 0, 200_000)),
+        WorkflowStoreErrorKind::LimitReached
+    );
+    let count = |harness: &Harness| {
+        let (mut total, mut cursor) = (0, None);
+        loop {
+            let page = harness
+                .block(harness.journal.operations(RUN.into(), cursor))
+                .unwrap();
+            total += page.items.len();
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                return total;
+            }
+        }
+    };
+    assert_eq!(count(&harness), 84);
+    assert_eq!(
+        harness
+            .block(harness.journal.events(RUN.into(), None))
+            .unwrap()
+            .events
+            .len(),
+        before
+    );
+    add("add-small", 0, 10).unwrap();
+    assert_eq!(count(&harness), 85);
+    harness.close();
+}
+
+#[test]
+fn a_run_over_its_journal_cap_still_records_its_terminal_outcome() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(100);
+    let operations: Vec<_> = (0..70).map(|sequence| agent(sequence, "write")).collect();
+    harness.commit(operations.clone());
+    for operation in &operations {
+        harness.claim(&operation.id, "a");
+        harness.settle(
+            &operation.id,
+            1,
+            AttemptOutcome::Settled {
+                settlement: Settlement::Succeeded {
+                    result: json!({"text": "y".repeat(240_000)}),
+                    checkpoint: None,
+                },
+            },
+        );
+    }
+    let refused = harness.block(harness.journal.commit(
+        RUN.into(),
+        JournalCommit {
+            expected_version: harness.version(),
+            operations: vec![agent(70, "write")],
+            subscriptions: Vec::new(),
+            deliveries: Vec::new(),
+            terminal: None,
+        },
+    ));
+    assert_eq!(kind(refused), WorkflowStoreErrorKind::LimitReached);
+    assert!(matches!(
+        harness.commit_with(JournalCommit {
+            expected_version: harness.version(),
+            operations: Vec::new(),
+            subscriptions: Vec::new(),
+            deliveries: Vec::new(),
+            terminal: Some(RunTerminal::Completed {
+                result: json!({"text": "final"}),
+            }),
+        }),
+        CommitOutcome::Committed { .. }
+    ));
+    let run = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.summary.status, RunStatus::Completed);
+    harness.close();
+}
+
+#[test]
+fn a_budget_extension_must_raise_a_limit() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(2);
+    let extend = |operation: &str, launches| {
+        harness.block(harness.journal.extend_budget(ExtendBudgetRequest {
+            receipt: receipt(operation),
+            run_id: RUN.into(),
+            expected_version: harness.version(),
+            budget: RunBudget {
+                launches,
+                per_action: BTreeMap::new(),
+            },
+            consent: RunConsent {
+                preview_digest: "preview-digest-2".into(),
+                bypass_confirmed: false,
+                confirmed_by: "user-a".into(),
+                confirmed_at: "2025-01-02T00:00:00.000Z".into(),
+            },
+        }))
+    };
+    assert_eq!(kind(extend("same", 2)), WorkflowStoreErrorKind::Invalid);
+    assert_eq!(kind(extend("lower", 1)), WorkflowStoreErrorKind::Invalid);
+    assert_eq!(extend("raise", 3).unwrap().result.budget.launch_limit, 3);
+    let run = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.snapshot.budget.launches, 2);
+    assert_eq!(run.snapshot.consent.preview_digest, "preview-digest-1");
+    harness.close();
+}
+
+#[test]
+fn a_stopped_run_with_unknown_attempts_must_be_abandoned_before_archive() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let write = agent(0, "write");
+    harness.commit(vec![write.clone()]);
+    harness.claim(&write.id, "a");
+    harness
+        .block(harness.journal.stop(StopRequest {
+            receipt: receipt("stop"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    harness.close();
+
+    let harness = Harness::open(workspace.path());
+    assert_eq!(harness.opened.recovered.len(), 1);
+    assert!(harness.journal.references_chat("chat-a"));
+    let archive = |operation: &str| {
+        harness.block(harness.journal.archive(ArchiveRequest {
+            receipt: receipt(operation),
+            run_id: RUN.into(),
+        }))
+    };
+    assert_eq!(
+        kind(archive("archive-unknown")),
+        WorkflowStoreErrorKind::Conflict
+    );
+    assert!(harness.journal.references_chat("chat-a"));
+    harness
+        .block(harness.journal.abandon(AbandonRequest {
+            receipt: receipt("abandon"),
+            run_id: RUN.into(),
+            operation_id: write.id.clone(),
+            attempt: 1,
+            expected_version: harness.version(),
+        }))
+        .unwrap();
+    archive("archive").unwrap();
+    assert!(!harness.journal.references_chat("chat-a"));
+    let attempts = harness
+        .block(harness.journal.attempts(RUN.into(), None))
+        .unwrap();
+    assert_eq!(attempts.items[0].status, AttemptStatus::Unknown);
+    let run = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.summary.status, RunStatus::Abandoned);
+    assert!(run.abandoned.is_some());
+    harness.close();
+}
+
+#[test]
+fn a_late_settlement_on_an_abandoned_run_records_no_evidence_but_clears_the_claim() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let (lost, live) = (agent(0, "write"), agent(1, "review"));
+    harness.commit(vec![lost.clone(), live.clone()]);
+    harness.claim(&lost.id, "a");
+    harness.claim(&live.id, "b");
+    harness.settle(
+        &lost.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "The executor disconnected.".into(),
+        },
+    );
+    harness
+        .block(harness.journal.abandon(AbandonRequest {
+            receipt: receipt("abandon"),
+            run_id: RUN.into(),
+            operation_id: lost.id.clone(),
+            attempt: 1,
+            expected_version: harness.version(),
+        }))
+        .unwrap();
+    let events = |harness: &Harness| {
+        harness
+            .block(harness.journal.events(RUN.into(), None))
+            .unwrap()
+            .events
+            .len()
+    };
+    let (before, version) = (events(&harness), harness.version());
+    assert_eq!(
+        harness.settle(&live.id, 1, succeeded(Some("chat-b"))),
+        SettleOutcome::RecordedLate
+    );
+    assert_eq!(events(&harness), before);
+    assert_eq!(harness.version(), version);
+    assert_eq!(
+        harness
+            .block(
+                harness
+                    .journal
+                    .checkpoint(RUN.into(), checkpoint_id(&live.id, 1))
+            )
+            .unwrap(),
+        None
+    );
+    let attempts = harness
+        .block(harness.journal.attempts(RUN.into(), None))
+        .unwrap();
+    let settled = attempts
+        .items
+        .iter()
+        .find(|attempt| attempt.operation_id == live.id)
+        .unwrap();
+    assert_eq!(settled.status, AttemptStatus::Succeeded);
+    assert!(settled.late_outcome.is_some());
+    assert_eq!(harness.status(&live.id), WorkflowOperationStatus::Stopped);
+    harness
+        .block(harness.journal.archive(ArchiveRequest {
+            receipt: receipt("archive"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    harness.close();
+}
+
+#[test]
+fn a_mismatch_block_fences_pending_work() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let (write, review) = (
+        agent(0, "write"),
+        operation(&[], 1, "review", WorkflowOperationKind::UserDecision),
+    );
+    harness.commit(vec![write.clone(), review.clone()]);
+    let changed = NewOperation {
+        intent_digest: "intent-changed".into(),
+        ..write.clone()
+    };
+    assert!(matches!(
+        harness.commit(vec![changed]),
+        CommitOutcome::Mismatch { .. }
+    ));
+    assert_eq!(harness.status(&write.id), WorkflowOperationStatus::Stopped);
+    assert_eq!(harness.status(&review.id), WorkflowOperationStatus::Stopped);
+    let run = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.summary.status, RunStatus::Blocked);
+    assert_eq!(run.summary.attention, RunAttention::default());
+    harness.close();
+}
+
+#[test]
+fn operation_pages_are_bounded_by_bytes_as_well_as_rows() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    harness.commit((0..30).map(|sequence| large(sequence, 200_000)).collect());
+    let first = harness
+        .block(harness.journal.operations(RUN.into(), None))
+        .unwrap();
+    assert_eq!(first.items.len(), 20);
+    let second = harness
+        .block(harness.journal.operations(RUN.into(), first.next_cursor))
+        .unwrap();
+    assert_eq!(second.items.len(), 10);
+    assert_eq!(second.next_cursor, None);
+    assert_eq!(second.items[0].sequence, 20);
+    harness.close();
+}
+
+#[test]
+fn a_retry_returns_the_recorded_outcome_after_server_state_moves_on() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    let start = |snapshot: RunSnapshot| {
+        harness.block(harness.journal.start_run(StartRunRequest {
+            receipt: receipt("start"),
+            run_id: RUN.into(),
+            source: RunSource::Draft {
+                bundle: bundle("return 1"),
+            },
+            snapshot,
+        }))
+    };
+    assert_eq!(
+        harness
+            .block(harness.journal.recorded::<StartedRun>(receipt("start")))
+            .unwrap(),
+        None
+    );
+    let started = start(snapshot(2)).unwrap().result;
+    let mut later = snapshot(2);
+    later.consent.confirmed_at = "2025-01-02T00:05:00.000Z".into();
+    later.inputs_digest = "inputs-digest-derived-again".into();
+    assert_eq!(start(later).unwrap().result, started);
+    assert_eq!(
+        harness
+            .block(harness.journal.recorded::<StartedRun>(receipt("start")))
+            .unwrap(),
+        Some(started.clone())
+    );
+    assert_eq!(
+        kind(
+            harness.block(
+                harness
+                    .journal
+                    .recorded::<StartedRun>(receipt_for("start", "changed"))
+            )
+        ),
+        WorkflowStoreErrorKind::IdempotencyConflict
+    );
+    assert_eq!(
+        kind(harness.block(harness.journal.recorded::<BudgetExtended>(receipt("start")))),
+        WorkflowStoreErrorKind::IdempotencyConflict
+    );
+
+    let extend = |expected_version: u64| {
+        harness.block(harness.journal.extend_budget(ExtendBudgetRequest {
+            receipt: receipt("extend"),
+            run_id: RUN.into(),
+            expected_version,
+            budget: RunBudget {
+                launches: 3,
+                per_action: BTreeMap::new(),
+            },
+            consent: RunConsent {
+                preview_digest: "preview-digest-2".into(),
+                bypass_confirmed: false,
+                confirmed_by: "user-a".into(),
+                confirmed_at: format!("2025-01-02T00:0{expected_version}:00.000Z"),
+            },
+        }))
+    };
+    let extended = extend(harness.version()).unwrap().result;
+    harness.commit(vec![agent(0, "write")]);
+    assert_eq!(extend(harness.version()).unwrap().result, extended);
+    assert_eq!(
+        harness
+            .block(
+                harness
+                    .journal
+                    .recorded::<BudgetExtended>(receipt("extend"))
+            )
+            .unwrap(),
+        Some(extended)
+    );
+    harness.close();
+}
+
+#[test]
+fn stop_and_recovery_enumerate_outstanding_unknown_reservations() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(200);
+    let (lost, live) = (agent(0, "write"), agent(1, "review"));
+    let many: Vec<_> = (2..103).map(|sequence| agent(sequence, "probe")).collect();
+    harness.commit([vec![lost.clone(), live.clone()], many].concat());
+    harness.claim(&lost.id, "a");
+    harness.settle(
+        &lost.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "The executor disconnected.".into(),
+        },
+    );
+    harness.claim(&live.id, "b");
+    let stopped = harness
+        .block(harness.journal.stop(StopRequest {
+            receipt: receipt("stop"),
+            run_id: RUN.into(),
+        }))
+        .unwrap()
+        .result;
+    assert_eq!(
+        stopped
+            .claimed
+            .iter()
+            .map(|attempt| attempt.operation_id.clone())
+            .collect::<Vec<_>>(),
+        std::slice::from_ref(&live.id)
+    );
+    assert_eq!(stopped.unknown.len(), 1);
+    assert_eq!(stopped.unknown[0].operation_id, lost.id);
+    assert_eq!(stopped.unknown[0].reservation, reservation("a"));
+    assert_eq!(harness.status(&lost.id), WorkflowOperationStatus::Unknown);
+    harness.close();
+
+    let harness = Harness::open(workspace.path());
+    assert_eq!(harness.opened.recovered.len(), 1);
+    harness.close();
+    let harness = Harness::open(workspace.path());
+    assert!(harness.opened.recovered.is_empty());
+    let outstanding = harness
+        .block(harness.journal.outstanding_unknown_attempts(None))
+        .unwrap();
+    assert_eq!(
+        outstanding
+            .items
+            .iter()
+            .map(|attempt| attempt.operation_id.clone())
+            .collect::<Vec<_>>(),
+        [lost.id.clone(), live.id.clone()]
+    );
+    assert_eq!(outstanding.next_cursor, None);
+    harness
+        .block(harness.journal.reconcile(ReconcileRequest {
+            run_id: RUN.into(),
+            operation_id: lost.id.clone(),
+            attempt: 1,
+            settlement: Settlement::Failed {
+                reason: "The turn failed.".into(),
+            },
+        }))
+        .unwrap();
+    let outstanding = harness
+        .block(harness.journal.outstanding_unknown_attempts(None))
+        .unwrap();
+    assert_eq!(outstanding.items.len(), 1);
+    assert_eq!(outstanding.items[0].operation_id, live.id);
+    harness.close();
+}
+
+#[test]
+fn outstanding_unknown_reservations_are_paged() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(200);
+    let many: Vec<_> = (0..101).map(|sequence| agent(sequence, "probe")).collect();
+    harness.commit(many.clone());
+    for operation in &many {
+        harness.claim(&operation.id, "a");
+    }
+    harness.close();
+    let harness = Harness::open(workspace.path());
+    assert_eq!(harness.opened.recovered.len(), 101);
+    let first = harness
+        .block(harness.journal.outstanding_unknown_attempts(None))
+        .unwrap();
+    assert_eq!(first.items.len(), 100);
+    let rest = harness
+        .block(
+            harness
+                .journal
+                .outstanding_unknown_attempts(first.next_cursor),
+        )
+        .unwrap();
+    assert_eq!(rest.items.len(), 1);
+    assert_eq!(rest.items[0].operation_id, many[100].id);
+    assert_eq!(rest.next_cursor, None);
+    harness.close();
+}
+
+#[test]
+fn a_run_page_links_each_operation_to_its_own_evidence() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(200);
+    let research = agent(0, "research");
+    harness.commit_with(JournalCommit {
+        expected_version: 0,
+        operations: vec![research.clone()],
+        subscriptions: vec![NewSubscription {
+            producer_operation_id: research.id.clone(),
+            signal_id: "finding".into(),
+            subscription_id: "verify".into(),
+        }],
+        deliveries: Vec::new(),
+        terminal: None,
+    });
+    harness.claim(&research.id, "r");
+    for item in 0..300 {
+        let data = BTreeMap::from([("n".into(), json!(item))]);
+        harness
+            .block(harness.journal.record_signal(SignalRequest {
+                run_id: RUN.into(),
+                producer_operation_id: research.id.clone(),
+                attempt: 1,
+                signal_id: "finding".into(),
+                item_key: format!("F-{item}"),
+                digest: workflow_data_digest(&data),
+                data,
+            }))
+            .unwrap();
+    }
+    harness.settle(&research.id, 1, succeeded(Some("chat-r")));
+    let mut operations: Vec<_> = (1..120).map(|sequence| agent(sequence, "write")).collect();
+    let early = operation(&[], 120, "review", WorkflowOperationKind::UserDecision);
+    let late = operation(&[], 121, "review", WorkflowOperationKind::UserDecision);
+    operations.insert(2, early.clone());
+    operations.push(late.clone());
+    harness.commit(operations.clone());
+    harness.claim(&operations[0].id, "f");
+    harness.settle(&operations[0].id, 1, failed());
+    harness
+        .block(harness.journal.decide(DecideRequest {
+            receipt: receipt("decide"),
+            run_id: RUN.into(),
+            operation_id: early.id.clone(),
+            choice_id: "approved".into(),
+            fields: BTreeMap::new(),
+        }))
+        .unwrap();
+
+    let page = harness
+        .block(harness.journal.run_page(RUN.into(), None))
+        .unwrap()
+        .unwrap();
+    assert_eq!(page.operations.len(), 100);
+    assert!(page.next_cursor.is_some());
+    assert_eq!(page.detail.summary.id, RUN);
+    let by_id: BTreeMap<_, _> = page
+        .operations
+        .iter()
+        .map(|linked| (linked.record.id.clone(), linked))
+        .collect();
+    let produced = by_id[&research.id];
+    assert!(matches!(
+        &produced.result.as_ref().unwrap().event,
+        JournalEventKind::Succeeded { operation_id, .. } if *operation_id == research.id
+    ));
+    assert!(produced.result.as_ref().unwrap().sequence > 300);
+    assert_eq!(produced.record.source, Some(source_ref(0)));
+    assert_eq!(produced.attempts.len(), 1);
+    assert!(matches!(
+        &by_id[&early.id].result.as_ref().unwrap().event,
+        JournalEventKind::Decided { choice_id, .. } if choice_id == "approved"
+    ));
+    let failing = by_id[&operations[0].id];
+    assert_eq!(failing.result, None);
+    assert_eq!(failing.attempts[0].status, AttemptStatus::Failed);
+    assert!(!by_id.contains_key(&late.id));
+    assert_eq!(
+        page.pending_decisions
+            .iter()
+            .map(|pending| pending.operation_id.clone())
+            .collect::<Vec<_>>(),
+        std::slice::from_ref(&late.id)
+    );
+    let rest = harness
+        .block(harness.journal.run_page(RUN.into(), page.next_cursor))
+        .unwrap()
+        .unwrap();
+    assert_eq!(rest.operations.len(), 22);
+    assert_eq!(rest.next_cursor, None);
+    let single = harness
+        .block(harness.journal.operation(RUN.into(), research.id.clone()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(&single, produced);
+    assert_eq!(
+        harness
+            .block(
+                harness
+                    .journal
+                    .operation(RUN.into(), "run/run-1/missing".into())
+            )
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        harness
+            .block(harness.journal.run_page("run-missing".into(), None))
+            .unwrap(),
+        None
+    );
+    harness.close();
+}
+
+#[test]
+fn a_run_page_is_bounded_by_linked_bytes() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    harness.commit((0..30).map(|sequence| large(sequence, 200_000)).collect());
+    let first = harness
+        .block(harness.journal.run_page(RUN.into(), None))
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.operations.len(), 20);
+    let rest = harness
+        .block(harness.journal.run_page(RUN.into(), first.next_cursor))
+        .unwrap()
+        .unwrap();
+    assert_eq!(rest.operations.len(), 10);
+    assert_eq!(rest.next_cursor, None);
+    harness.close();
+}
+
+#[test]
+fn a_limit_sized_late_settlement_still_clears_its_claim_after_abandonment() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let (lost, live, other) = (agent(0, "write"), agent(1, "review"), agent(2, "probe"));
+    harness.commit(vec![lost.clone(), live.clone(), other.clone()]);
+    harness.claim(&lost.id, "a");
+    harness.claim(&live.id, "b");
+    harness.claim(&other.id, "c");
+    harness.settle(
+        &lost.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "The executor disconnected.".into(),
+        },
+    );
+    harness.settle(
+        &other.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "The executor disconnected.".into(),
+        },
+    );
+    harness
+        .block(harness.journal.abandon(AbandonRequest {
+            receipt: receipt("abandon"),
+            run_id: RUN.into(),
+            operation_id: lost.id.clone(),
+            attempt: 1,
+            expected_version: harness.version(),
+        }))
+        .unwrap();
+    let at_limit = || {
+        let overhead = json!({"text": ""}).to_string().len();
+        json!({"text": "x".repeat(MAX_PAYLOAD_BYTES - overhead)})
+    };
+    assert_eq!(at_limit().to_string().len(), MAX_PAYLOAD_BYTES);
+    assert_eq!(
+        harness.settle(
+            &live.id,
+            1,
+            AttemptOutcome::Settled {
+                settlement: Settlement::Succeeded {
+                    result: at_limit(),
+                    checkpoint: Some(capture("chat-b")),
+                },
+            },
+        ),
+        SettleOutcome::RecordedLate
+    );
+    assert_eq!(
+        harness
+            .block(harness.journal.reconcile(ReconcileRequest {
+                run_id: RUN.into(),
+                operation_id: other.id.clone(),
+                attempt: 1,
+                settlement: Settlement::Succeeded {
+                    result: at_limit(),
+                    checkpoint: Some(capture("chat-c")),
+                },
+            }))
+            .unwrap(),
+        SettleOutcome::RecordedLate
+    );
+    let attempts = harness
+        .block(harness.journal.attempts(RUN.into(), None))
+        .unwrap();
+    assert!(
+        attempts
+            .items
+            .iter()
+            .all(|attempt| attempt.status != AttemptStatus::Claimed)
+    );
+    harness
+        .block(harness.journal.archive(ArchiveRequest {
+            receipt: receipt("archive"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    harness.close();
+}
+
+#[test]
+fn linked_operations_list_open_intakes_only_while_the_producer_runs() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let research = agent(0, "research");
+    let subscribe = |signal: &str| NewSubscription {
+        producer_operation_id: research.id.clone(),
+        signal_id: signal.into(),
+        subscription_id: "verify".into(),
+    };
+    harness.commit_with(JournalCommit {
+        expected_version: 0,
+        operations: vec![research.clone()],
+        subscriptions: vec![subscribe("question"), subscribe("finding")],
+        deliveries: Vec::new(),
+        terminal: None,
+    });
+    let open = |harness: &Harness| {
+        harness
+            .block(harness.journal.operation(RUN.into(), research.id.clone()))
+            .unwrap()
+            .unwrap()
+            .open_signals
+    };
+    assert!(open(&harness).is_empty());
+    harness.claim(&research.id, "a");
+    assert_eq!(open(&harness), ["finding", "question"]);
+    harness.settle(&research.id, 1, succeeded(None));
+    assert!(open(&harness).is_empty());
+    harness.close();
+}
+
+#[test]
+fn an_uncertain_late_settlement_leaves_room_for_the_exact_terminal() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let (lost, producer) = (agent(0, "write"), agent(1, "research"));
+    harness.commit_with(JournalCommit {
+        expected_version: 0,
+        operations: vec![lost.clone(), producer.clone()],
+        subscriptions: vec![NewSubscription {
+            producer_operation_id: producer.id.clone(),
+            signal_id: "finding".into(),
+            subscription_id: "verify".into(),
+        }],
+        deliveries: Vec::new(),
+        terminal: None,
+    });
+    harness.claim(&lost.id, "a");
+    harness.claim(&producer.id, "b");
+    harness.settle(
+        &lost.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "The executor disconnected.".into(),
+        },
+    );
+    harness
+        .block(harness.journal.abandon(AbandonRequest {
+            receipt: receipt("abandon"),
+            run_id: RUN.into(),
+            operation_id: lost.id.clone(),
+            attempt: 1,
+            expected_version: harness.version(),
+        }))
+        .unwrap();
+    let events = |harness: &Harness| {
+        harness
+            .block(harness.journal.events(RUN.into(), None))
+            .unwrap()
+            .events
+            .len()
+    };
+    let before = events(&harness);
+    assert_eq!(
+        harness.settle(
+            &producer.id,
+            1,
+            AttemptOutcome::Unknown {
+                reason: "The worker restarted.".into(),
+            },
+        ),
+        SettleOutcome::RecordedLate
+    );
+    let attempt = |harness: &Harness| {
+        harness
+            .block(harness.journal.attempts(RUN.into(), None))
+            .unwrap()
+            .items
+            .into_iter()
+            .find(|attempt| attempt.operation_id == producer.id)
+            .unwrap()
+    };
+    let uncertain = attempt(&harness);
+    assert_eq!(uncertain.status, AttemptStatus::Unknown);
+    assert_eq!(uncertain.reason.as_deref(), Some("The worker restarted."));
+    assert_eq!(uncertain.late_outcome, None);
+    let outstanding = harness
+        .block(harness.journal.outstanding_unknown_attempts(None))
+        .unwrap();
+    assert!(
+        outstanding
+            .items
+            .iter()
+            .any(|attempt| attempt.operation_id == producer.id)
+    );
+    let exact = || {
+        harness.block(harness.journal.reconcile(ReconcileRequest {
+            run_id: RUN.into(),
+            operation_id: producer.id.clone(),
+            attempt: 1,
+            settlement: Settlement::Succeeded {
+                result: json!({"text": "late"}),
+                checkpoint: Some(capture("chat-b")),
+            },
+        }))
+    };
+    assert_eq!(exact().unwrap(), SettleOutcome::RecordedLate);
+    assert_eq!(exact().unwrap(), SettleOutcome::RecordedLate);
+    let conflicting = harness.block(harness.journal.reconcile(ReconcileRequest {
+        run_id: RUN.into(),
+        operation_id: producer.id.clone(),
+        attempt: 1,
+        settlement: Settlement::Failed {
+            reason: "A different ending.".into(),
+        },
+    }));
+    assert_eq!(kind(conflicting), WorkflowStoreErrorKind::Conflict);
+    let settled = attempt(&harness);
+    assert!(matches!(
+        settled.late_outcome,
+        Some(AttemptOutcome::Settled {
+            settlement: Settlement::Succeeded { .. }
+        })
+    ));
+    assert_eq!(events(&harness), before);
+    assert_eq!(
+        harness
+            .block(
+                harness
+                    .journal
+                    .checkpoint(RUN.into(), checkpoint_id(&producer.id, 1))
+            )
+            .unwrap(),
+        None
+    );
+    let data = BTreeMap::from([("text".into(), json!("finding"))]);
+    let signal = harness.block(harness.journal.record_signal(SignalRequest {
+        run_id: RUN.into(),
+        producer_operation_id: producer.id.clone(),
+        attempt: 1,
+        signal_id: "finding".into(),
+        item_key: "F-1".into(),
+        digest: workflow_data_digest(&data),
+        data,
+    }));
+    assert_eq!(kind(signal), WorkflowStoreErrorKind::Conflict);
+    assert!(
+        harness
+            .block(harness.journal.outstanding_unknown_attempts(None))
+            .unwrap()
+            .items
+            .iter()
+            .all(|attempt| attempt.operation_id != producer.id)
+    );
+    harness.close();
+}
+
+#[test]
+fn pending_decisions_are_a_byte_bounded_prefix_that_advances_as_decisions_settle() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    let wide = WorkflowChoice {
+        id: "changes_requested".into(),
+        fields: (0..15_000)
+            .map(|field| (format!("field-{field:05}"), WorkflowFieldType::Text))
+            .collect(),
+    };
+    let choices = vec![
+        WorkflowChoice {
+            id: "approved".into(),
+            fields: BTreeMap::new(),
+        },
+        wide,
+    ];
+    let choice_bytes = serde_json::to_string(&choices).unwrap().len();
+    let mut launch = snapshot(5);
+    launch.program.actions = vec![WorkflowAction {
+        id: "review".into(),
+        kind: WorkflowActionKind::UserDecision,
+        prompt: Some("Synthetic instruction.".into()),
+        script: None,
+        settings: Default::default(),
+        choices,
+        fork_sources: Vec::new(),
+        signals: BTreeMap::new(),
+    }];
+    harness
+        .block(harness.journal.start_run(StartRunRequest {
+            receipt: receipt("start"),
+            run_id: RUN.into(),
+            source: RunSource::Draft {
+                bundle: bundle("return 1"),
+            },
+            snapshot: launch,
+        }))
+        .unwrap();
+    let decisions: Vec<_> = (0..30)
+        .map(|sequence| NewOperation {
+            data: BTreeMap::from([("text".into(), json!("d".repeat(100_000)))]),
+            ..operation(&[], sequence, "review", WorkflowOperationKind::UserDecision)
+        })
+        .collect();
+    harness.commit(decisions.clone());
+    let fitting = MAX_PENDING_BYTES / choice_bytes;
+    assert!((1..30).contains(&fitting));
+    let pending = |harness: &Harness| {
+        let page = harness
+            .block(harness.journal.run_page(RUN.into(), None))
+            .unwrap()
+            .unwrap();
+        (
+            page.pending_decisions
+                .iter()
+                .map(|pending| pending.operation_id.clone())
+                .collect::<Vec<_>>(),
+            page.pending_truncated,
+        )
+    };
+    let (first, truncated) = pending(&harness);
+    assert!(truncated);
+    assert_eq!(first.len(), fitting);
+    assert_eq!(
+        first,
+        decisions[..fitting]
+            .iter()
+            .map(|decision| decision.id.clone())
+            .collect::<Vec<_>>()
+    );
+    for decision in &decisions[..2] {
+        harness
+            .block(harness.journal.decide(DecideRequest {
+                receipt: receipt(&format!("decide-{}", decision.sequence)),
+                run_id: RUN.into(),
+                operation_id: decision.id.clone(),
+                choice_id: "approved".into(),
+                fields: BTreeMap::new(),
+            }))
+            .unwrap();
+    }
+    let (next, truncated) = pending(&harness);
+    assert!(truncated);
+    assert_eq!(
+        next,
+        decisions[2..2 + fitting]
+            .iter()
+            .map(|decision| decision.id.clone())
+            .collect::<Vec<_>>()
+    );
+    harness.close();
+}
+
+#[test]
+fn a_duplicate_start_acknowledges_the_durable_run_not_its_own_generated_id() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    let start = |run_id: &str| {
+        harness.block(harness.journal.start_run(StartRunRequest {
+            receipt: receipt("start"),
+            run_id: run_id.into(),
+            source: RunSource::Draft {
+                bundle: bundle("return 1"),
+            },
+            snapshot: snapshot(2),
+        }))
+    };
+    let first = start(RUN).unwrap();
+    assert_eq!(first.result.run_id, RUN);
+    assert_eq!(first.run.id, RUN);
+    let duplicate = start("run-generated-by-a-racing-request").unwrap();
+    assert_eq!(duplicate.result, first.result);
+    assert_eq!(duplicate.run.id, RUN);
+    assert_eq!(duplicate.run.journal_version, first.run.journal_version);
+    assert_eq!(
+        harness
+            .block(
+                harness
+                    .journal
+                    .run("run-generated-by-a-racing-request".into())
+            )
+            .unwrap(),
+        None
+    );
+    let runs = harness
+        .block(harness.journal.runs(RunFilter::Unarchived, None))
+        .unwrap();
+    assert_eq!(runs.items.len(), 1);
+    let stop = || {
+        harness.block(harness.journal.stop(StopRequest {
+            receipt: receipt("stop"),
+            run_id: RUN.into(),
+        }))
+    };
+    let stopped = stop().unwrap();
+    assert_eq!(stopped.run.id, RUN);
+    assert_eq!(stopped.run.status, RunStatus::Stopped);
+    let readback = stop().unwrap();
+    assert_eq!(readback.result, stopped.result);
+    assert_eq!(readback.run, stopped.run);
+    harness.close();
+}
+
+#[test]
+fn a_budget_probe_marks_only_still_exhausted_work_and_never_charges() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(1);
+    let (first, second, third) = (agent(0, "write"), agent(1, "review"), agent(2, "probe"));
+    harness.commit(vec![first.clone(), second.clone(), third.clone()]);
+    let used = |harness: &Harness| {
+        harness
+            .block(harness.journal.run(RUN.into()))
+            .unwrap()
+            .unwrap()
+            .summary
+            .budget
+            .launches_used
+    };
+    let attempts = |harness: &Harness| {
+        harness
+            .block(harness.journal.attempts(RUN.into(), None))
+            .unwrap()
+            .items
+            .len()
+    };
+    let probe = |harness: &Harness, operation: &NewOperation| {
+        harness.block(
+            harness
+                .journal
+                .limit_if_exhausted(RUN.into(), operation.id.clone()),
+        )
+    };
+    assert_eq!(
+        probe(&harness, &second).unwrap(),
+        BudgetProbe::Available {
+            operation_id: second.id.clone()
+        }
+    );
+    assert_eq!(harness.status(&second.id), WorkflowOperationStatus::Pending);
+    assert_eq!((used(&harness), attempts(&harness)), (0, 0));
+    harness.claim(&first.id, "a");
+    assert_eq!(used(&harness), 1);
+    assert_eq!(
+        probe(&harness, &first).unwrap(),
+        BudgetProbe::Moved {
+            operation_id: first.id.clone(),
+            status: WorkflowOperationStatus::Running,
+        }
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            probe(&harness, &second).unwrap(),
+            BudgetProbe::Limited {
+                operation_id: second.id.clone()
+            }
+        );
+    }
+    assert_eq!(
+        harness.status(&second.id),
+        WorkflowOperationStatus::BudgetLimited
+    );
+    assert_eq!((used(&harness), attempts(&harness)), (1, 1));
+    let version = harness.version();
+    harness
+        .block(harness.journal.extend_budget(ExtendBudgetRequest {
+            receipt: receipt("extend"),
+            run_id: RUN.into(),
+            expected_version: version,
+            budget: RunBudget {
+                launches: 2,
+                per_action: BTreeMap::new(),
+            },
+            consent: RunConsent {
+                preview_digest: "preview-digest-2".into(),
+                bypass_confirmed: false,
+                confirmed_by: "user-a".into(),
+                confirmed_at: "2025-01-02T00:00:00.000Z".into(),
+            },
+        }))
+        .unwrap();
+    assert_eq!(
+        probe(&harness, &second).unwrap(),
+        BudgetProbe::Available {
+            operation_id: second.id.clone()
+        }
+    );
+    assert_eq!(harness.status(&second.id), WorkflowOperationStatus::Pending);
+    assert_eq!((used(&harness), attempts(&harness)), (1, 1));
+    assert!(matches!(
+        harness.claim(&second.id, "b"),
+        ClaimOutcome::Claimed { .. }
+    ));
+    assert_eq!(used(&harness), 2);
+    assert_eq!(
+        probe(&harness, &third).unwrap(),
+        BudgetProbe::Limited {
+            operation_id: third.id.clone()
+        }
+    );
+    harness
+        .block(harness.journal.stop(StopRequest {
+            receipt: receipt("stop"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    assert_eq!(
+        kind(probe(&harness, &third)),
+        WorkflowStoreErrorKind::Conflict
+    );
+    assert_eq!(harness.status(&third.id), WorkflowOperationStatus::Stopped);
+    harness.close();
+}
+
+#[test]
+fn whole_run_outstanding_counts_match_archive_and_abandon_rules() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let (lost, slow, late) = (agent(0, "write"), agent(1, "review"), agent(2, "probe"));
+    harness.commit(vec![lost.clone(), slow.clone(), late.clone()]);
+    let outstanding = |harness: &Harness| {
+        harness
+            .block(harness.journal.run(RUN.into()))
+            .unwrap()
+            .unwrap()
+            .outstanding
+    };
+    let archive = |harness: &Harness, operation: &str| {
+        harness.block(harness.journal.archive(ArchiveRequest {
+            receipt: receipt(operation),
+            run_id: RUN.into(),
+        }))
+    };
+    let expect = |harness: &Harness, claimed, unknown, can_archive, can_abandon| {
+        let current = outstanding(harness);
+        assert_eq!(
+            (
+                current.claimed_attempts,
+                current.unknown_attempts,
+                current.can_archive,
+                current.can_abandon
+            ),
+            (claimed, unknown, can_archive, can_abandon)
+        );
+        let page = harness
+            .block(harness.journal.run_page(RUN.into(), None))
+            .unwrap()
+            .unwrap();
+        assert_eq!(page.detail.outstanding, current);
+    };
+    expect(&harness, 0, 0, false, false);
+    harness.claim(&lost.id, "a");
+    harness.claim(&slow.id, "b");
+    harness.claim(&late.id, "c");
+    expect(&harness, 3, 0, false, false);
+    harness.settle(
+        &lost.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "The executor disconnected.".into(),
+        },
+    );
+    expect(&harness, 2, 1, false, true);
+    harness
+        .block(harness.journal.stop(StopRequest {
+            receipt: receipt("stop"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    expect(&harness, 2, 1, false, true);
+    assert_eq!(
+        kind(archive(&harness, "archive-claimed")),
+        WorkflowStoreErrorKind::Conflict
+    );
+    harness.settle(&slow.id, 1, succeeded(None));
+    expect(&harness, 1, 1, false, true);
+    harness
+        .block(harness.journal.abandon(AbandonRequest {
+            receipt: receipt("abandon"),
+            run_id: RUN.into(),
+            operation_id: lost.id.clone(),
+            attempt: 1,
+            expected_version: harness.version(),
+        }))
+        .unwrap();
+    expect(&harness, 1, 1, false, false);
+    assert_eq!(
+        kind(archive(&harness, "archive-late")),
+        WorkflowStoreErrorKind::Conflict
+    );
+    harness.settle(
+        &late.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "The worker restarted.".into(),
+        },
+    );
+    expect(&harness, 0, 2, true, false);
+    archive(&harness, "archive").unwrap();
+    expect(&harness, 0, 2, false, false);
+    harness.close();
+}
+
+#[test]
+fn a_stopped_run_becomes_archivable_once_unknown_work_is_reconciled() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let write = agent(0, "write");
+    harness.commit(vec![write.clone()]);
+    harness.claim(&write.id, "a");
+    harness.settle(
+        &write.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "The executor disconnected.".into(),
+        },
+    );
+    harness
+        .block(harness.journal.stop(StopRequest {
+            receipt: receipt("stop"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    let outstanding = || {
+        harness
+            .block(harness.journal.run(RUN.into()))
+            .unwrap()
+            .unwrap()
+            .outstanding
+    };
+    assert!(!outstanding().can_archive);
+    assert!(outstanding().can_abandon);
+    harness
+        .block(harness.journal.reconcile(ReconcileRequest {
+            run_id: RUN.into(),
+            operation_id: write.id.clone(),
+            attempt: 1,
+            settlement: Settlement::Failed {
+                reason: "The turn failed.".into(),
+            },
+        }))
+        .unwrap();
+    let settled = outstanding();
+    assert_eq!(
+        (
+            settled.unknown_attempts,
+            settled.can_archive,
+            settled.can_abandon
+        ),
+        (0, true, false)
+    );
+    harness
+        .block(harness.journal.archive(ArchiveRequest {
+            receipt: receipt("archive"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    harness.close();
+}
+
+#[test]
+fn an_invalid_decision_leaves_the_pending_decision_for_a_correction() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(1);
+    let review = operation(&[], 0, "review", WorkflowOperationKind::UserDecision);
+    let ghost = operation(&[], 1, "ghost", WorkflowOperationKind::UserDecision);
+    harness.commit(vec![review.clone(), ghost.clone()]);
+    let decide =
+        |intent: &str, operation: &NewOperation, choice: &str, fields: serde_json::Value| {
+            harness.block(harness.journal.decide(DecideRequest {
+                receipt: receipt_for("decide", intent),
+                run_id: RUN.into(),
+                operation_id: operation.id.clone(),
+                choice_id: choice.into(),
+                fields: serde_json::from_value(fields).unwrap(),
+            }))
+        };
+    let events = |harness: &Harness| {
+        harness
+            .block(harness.journal.events(RUN.into(), None))
+            .unwrap()
+            .events
+            .len()
+    };
+    let (version, revision, recorded) = (
+        harness.version(),
+        harness.journal.revision(),
+        events(&harness),
+    );
+    let invalid = [
+        ("unknown-choice", "skipped", json!({})),
+        (
+            "wrong-type",
+            "rated",
+            json!({"note": 4, "score": 2, "urgent": true, "details": {}}),
+        ),
+        (
+            "extra-field",
+            "rated",
+            json!({"note": "n", "score": 2, "urgent": true, "details": {}, "extra": 1}),
+        ),
+        (
+            "missing-field",
+            "rated",
+            json!({"note": "n", "score": 2, "urgent": true}),
+        ),
+        (
+            "nested-null",
+            "rated",
+            json!({"note": "n", "score": 2, "urgent": true, "details": {"items": [1, null]}}),
+        ),
+        ("null-json", "changes_requested", json!({"feedback": null})),
+    ];
+    for (intent, choice, fields) in invalid {
+        assert_eq!(
+            kind(decide(intent, &review, choice, fields)),
+            WorkflowStoreErrorKind::Invalid,
+            "{intent}"
+        );
+        assert_eq!(harness.status(&review.id), WorkflowOperationStatus::Pending);
+        assert_eq!(harness.version(), version);
+        assert_eq!(harness.journal.revision(), revision);
+        assert_eq!(events(&harness), recorded);
+        assert_eq!(
+            harness
+                .block(
+                    harness
+                        .journal
+                        .recorded::<Decided>(receipt_for("decide", intent))
+                )
+                .unwrap(),
+            None
+        );
+    }
+    assert_eq!(
+        kind(decide("undeclared", &ghost, "approved", json!({}))),
+        WorkflowStoreErrorKind::Invalid
+    );
+    assert_eq!(harness.status(&ghost.id), WorkflowOperationStatus::Pending);
+
+    let corrected =
+        json!({"note": "n", "score": 2.5, "urgent": false, "details": {"items": [1, 2]}});
+    let decided = decide("corrected", &review, "rated", corrected.clone()).unwrap();
+    assert_eq!(
+        harness.status(&review.id),
+        WorkflowOperationStatus::Completed
+    );
+    assert_eq!(events(&harness), recorded + 1);
+    assert_eq!(harness.version(), version + 1);
+    assert_eq!(
+        decide("corrected", &review, "rated", corrected).unwrap(),
+        decided
+    );
+    assert_eq!(
+        kind(harness.block(harness.journal.decide(DecideRequest {
+            receipt: receipt_for("decide-again", "invalid"),
+            run_id: RUN.into(),
+            operation_id: review.id.clone(),
+            choice_id: "skipped".into(),
+            fields: BTreeMap::new(),
+        }))),
+        WorkflowStoreErrorKind::Conflict
+    );
+    harness.close();
+}

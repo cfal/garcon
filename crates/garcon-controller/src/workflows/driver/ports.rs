@@ -1,0 +1,77 @@
+use async_trait::async_trait;
+use garcon_base::domain_error::DomainError;
+use garcon_contract::{start_selection::ResolvedStartSelection, workflows::WorkflowAction};
+use garcon_execution::managed_operation::{
+    ManagedChatStart, ManagedDispatch, ManagedDispatchError, ManagedPointFork, ManagedStopOutcome,
+    ManagedTurnEvent, ManagedTurnKey, observer::ManagedWatchError,
+};
+use garcon_remote_client::operation_result::ExecutionOperationResult;
+use garcon_stores::workflows::records::{CheckpointCapture, RunSnapshot};
+
+pub(crate) struct LaunchCheck<'a> {
+    pub(crate) run_id: &'a str,
+    pub(crate) snapshot: &'a RunSnapshot,
+    pub(crate) action: &'a WorkflowAction,
+    pub(crate) fork_source: Option<&'a CheckpointCapture>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct AdmissionGeneration {
+    pub(crate) settings: u64,
+    pub(crate) executor: u64,
+    pub(crate) grants: u64,
+    pub(crate) providers: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ApprovedLaunch {
+    pub(crate) executor_id: String,
+    pub(crate) project_path: String,
+    pub(crate) requested_project_path: String,
+    pub(crate) agent_id: String,
+    pub(crate) selection: ResolvedStartSelection,
+    pub(crate) generation: AdmissionGeneration,
+}
+
+impl ApprovedLaunch {
+    pub(crate) fn same_launch(&self, other: &ApprovedLaunch) -> bool {
+        self.executor_id == other.executor_id
+            && self.project_path == other.project_path
+            && self.requested_project_path == other.requested_project_path
+            && self.agent_id == other.agent_id
+            && self.selection == other.selection
+    }
+}
+
+#[async_trait(?Send)]
+pub(crate) trait LaunchAdmission {
+    async fn recheck(&self, check: &LaunchCheck<'_>) -> Result<ApprovedLaunch, DomainError>;
+
+    fn confirm(
+        &self,
+        check: &LaunchCheck<'_>,
+        approved: &ApprovedLaunch,
+    ) -> Result<(), DomainError>;
+}
+
+#[async_trait(?Send)]
+pub(crate) trait TurnEvents {
+    async fn next(&mut self) -> Option<ManagedTurnEvent>;
+}
+
+#[async_trait(?Send)]
+pub(crate) trait ManagedExecution {
+    fn watch(&self, turn: ManagedTurnKey) -> Result<Box<dyn TurnEvents>, ManagedWatchError>;
+
+    async fn start(
+        &self,
+        request: ManagedChatStart,
+    ) -> Result<ManagedDispatch, ManagedDispatchError>;
+
+    async fn fork(
+        &self,
+        request: ManagedPointFork,
+    ) -> Result<ManagedDispatch, ManagedDispatchError>;
+
+    async fn stop(&self, turn: &ManagedTurnKey) -> ExecutionOperationResult<ManagedStopOutcome>;
+}

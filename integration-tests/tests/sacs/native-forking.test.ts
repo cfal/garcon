@@ -107,6 +107,55 @@ for (const driverFactory of sacsScriptedDriverFactories) {
       }, activeDriver.fixtureOptions);
     }, SACS_TIMEOUT_MS);
 
+    test('[WF-POINT-01] forks at the settled boundary before a later turn and sends only that prefix to the model', async () => {
+      const activeDriver = requireDriver(driver, driverFactory.label);
+
+      await withIntegrationFixture(`${activeDriver.id}-sacs-fork-boundary`, async (fixture) => {
+        try {
+          const source = await twoTurnChat(fixture, activeDriver, 'BOUNDARY');
+          const transcript = await fixture.client.getMessages(source.chatId);
+          const laterTurn = transcript.messages.find((entry) => (
+            entry.message.type === 'user-message'
+            && entry.message.content.includes(source.secondPrompt)
+          ));
+          if (!laterTurn) throw new Error('Source transcript is missing the later user turn.');
+
+          const forkChatId = fixture.newChatId();
+          await forkChatOnceSettled(fixture, {
+            sourceChatId: source.chatId,
+            chatId: forkChatId,
+            upToOrdinal: laterTurn.ordinal - 1,
+            transcriptViewId: transcript.transcriptViewId,
+          });
+          expect(await readRegistryAgentSessionId(fixture, forkChatId)).not.toBeNull();
+
+          const prompt = marker(activeDriver.id, 'BOUNDARY_CONTINUATION');
+          const reply = marker(activeDriver.id, 'BOUNDARY_CONTINUATION_REPLY');
+          const cursor = activeDriver.markRequests(fixture);
+          activeDriver.scriptAssistant(fixture, reply);
+          const turn = await fixture.client.runChat(activeDriver.runRequest(fixture, {
+            chatId: forkChatId,
+            command: prompt,
+          }));
+          expect((await fixture.client.waitForTurnTerminal(forkChatId, turn.turnId)).type)
+            .toBe('agent-run-finished');
+          const requests = activeDriver.requestsSince(fixture, cursor);
+          expect(requests).toHaveLength(1);
+          const body = JSON.stringify(requests[0]!.body);
+          for (const included of [source.firstPrompt, source.firstReply, prompt]) {
+            expect(body).toContain(included);
+          }
+          expect(body).not.toContain(source.secondPrompt);
+          expect(body).not.toContain(source.secondReply);
+          expect(assistantContents((await fixture.client.getMessages(forkChatId)).messages))
+            .toEqual([source.firstReply, reply]);
+          activeDriver.assertSettled(fixture);
+        } finally {
+          activeDriver.reset();
+        }
+      }, activeDriver.fixtureOptions);
+    }, SACS_TIMEOUT_MS);
+
     test('[TLV5-FORK.01-SACS-NOTSETTLED-01] refuses an unsettled fork point until handoff consent', async () => {
       const activeDriver = requireDriver(driver, driverFactory.label);
 

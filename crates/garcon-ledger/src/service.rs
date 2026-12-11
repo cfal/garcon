@@ -37,8 +37,8 @@ pub use permissions::{
 pub(crate) use producer::LeaseWriter;
 use producer::ProducerState;
 pub use producer::{
-    GarconCommandSink, LedgerSyncListener, RunAbandonedListener, SessionCommitListener,
-    TranscriptRunRef, TranscriptSessionCommitEvent,
+    GarconCommandSink, LedgerSyncListener, ProviderRowsCommitEvent, ProviderRowsCommitListener,
+    RunAbandonedListener, SessionCommitListener, TranscriptRunRef, TranscriptSessionCommitEvent,
 };
 
 #[derive(Debug, Clone, PartialEq)]

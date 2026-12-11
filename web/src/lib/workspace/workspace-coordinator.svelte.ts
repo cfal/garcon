@@ -4,6 +4,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import type {
 	WorkspaceFiles,
 	WorkspaceSingletons,
+	WorkspaceWorkflows,
 	WorkspaceTerminals,
 } from './workspace-resource-ports.js';
 import type { WorkspaceContextStore } from './workspace-context.svelte.js';
@@ -23,6 +24,7 @@ import {
 	type WorkspaceLayoutSnapshot,
 	type WorkspacePartitionId,
 	type WorkspaceWindowEdge,
+	type WorkflowSurfaceDescriptor,
 	type WorkspaceWindowId,
 } from './surface-types.js';
 import { collectWindowNodes, windowIdOfSurface, windowNodeById } from './window-tree.js';
@@ -74,6 +76,7 @@ export interface WorkspaceCoordinatorDeps {
 	workspaceInteractionGate: WorkspaceInteractionGate;
 	transientLayers: TransientLayerRegistry;
 	files: WorkspaceFiles;
+	workflows: WorkspaceWorkflows;
 	singletons: WorkspaceSingletons;
 	gitMutations?: Pick<GitMutationCoordinator, 'pendingCount'>;
 	surfaceFrames?: SurfaceFrameRegistry;
@@ -114,6 +117,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			workspaceInteractionGate: deps.workspaceInteractionGate,
 			transientLayers: deps.transientLayers,
 			files: deps.files,
+			workflows: deps.workflows,
 			singletons: deps.singletons,
 			surfaceFrames: deps.surfaceFrames,
 			onLayoutChanged: deps.onLayoutChanged,
@@ -195,6 +199,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		this.#windowDestruction = new WorkspaceWindowDestructionService({
 			layout: deps.arbiter.layout,
 			files: deps.files,
+			workflows: deps.workflows,
 			singletons: deps.singletons,
 			gitMutations: deps.gitMutations,
 			surfaceReservations: this.#reservedSurfaceIds,
@@ -581,6 +586,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		this.#reservedSurfaceIds.add(surfaceId);
 		const lifecycle = {
 			files: this.#deps.files,
+			workflows: this.#deps.workflows,
 			singletons: this.#deps.singletons,
 			confirmClose: (request: NonNullable<WorkspaceCoordinator['closeGuardRequest']>) =>
 				this.#confirmClose(request),
@@ -781,6 +787,37 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			throw new Error(`File surface was not placed: ${surfaceId}`);
 		if (current) this.#presentation.presentSurface(surfaceId);
 		return 'placed';
+	}
+
+	async openWorkflowSurface(
+		surface: WorkflowSurfaceDescriptor,
+		windowId: WorkspaceWindowId = this.currentWindowId,
+	): Promise<void> {
+		if (this.#reservedSurfaceIds.has(surface.id)) return;
+		const existing = this.layout.surface(surface.id) !== null;
+		const mobileOnly = this.layout.snapshot.mobileOnlySurfaceIds.includes(surface.id);
+		if (existing && !this.isMobile && !mobileOnly) return this.focusSurface(surface.id);
+		this.#deps.workspaceInteractionGate.cancelBeforeInertTransition();
+		if (this.isMobile) {
+			const returnStack = this.#presentation.returnStackForTransient(surface.id);
+			const mutations: WorkspaceLayoutMutation[] = existing ? [] : [{ type: 'register-surface', surface }];
+			mutations.push({ type: 'set-mobile-presentation', activeId: surface.id, returnStack });
+			const current = await this.#presentation.commit(mutations);
+			if (current) this.#presentation.presentSurface(surface.id);
+			return;
+		}
+		const current = await this.#presentation.commit((latest) => {
+			const target = this.#resolveWindowId(latest, windowId);
+			if (this.#reservedWindowIds.has(target)) return [];
+			if (latest.surfaces[surface.id]) {
+				return [{ type: 'move-tab', surfaceId: surface.id, destinationWindowId: target }];
+			}
+			return [
+				{ type: 'register-surface', surface, windowId: target },
+				{ type: 'activate-window-tab', windowId: target, surfaceId: surface.id },
+			];
+		});
+		if (current && this.layout.surface(surface.id)) this.#presentation.presentSurface(surface.id);
 	}
 
 	async focusFileSession(sessionId: string): Promise<void> {

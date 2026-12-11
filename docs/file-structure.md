@@ -51,7 +51,8 @@ crates/
   garcon-remote-client/          Remote executor RPC client, continuity, target manager
   garcon-chats/                  Chat registry, metadata, carryover, ownership journal
   garcon-ledger/                 Authoritative per-chat SQLite transcript
-  garcon-stores/                 Other workspace stores; tickets and reviews on SQLite workers
+  garcon-stores/                 Other workspace stores; tickets, reviews and workflows on SQLite workers
+  garcon-workflows/              Pure Lua evaluation, journal replay and fixture-only simulation
   garcon-search/                 Derived, rebuildable transcript index
   garcon-runtime/                Executor host services: files, Git, terminals, projects
   garcon-agent-<id>/             One provider per crate
@@ -120,6 +121,10 @@ The controller owns chats, ledgers, queues, schedules, provider configuration/cr
   poster) over the SQLite store in
   `crates/garcon-stores/src/pull_request_reviews/`, which runs on a private
   SQLite worker thread.
+- [Workflows](workflow-engine.md) use the Lua evaluator in `crates/garcon-workflows/`
+  and the private journal in `crates/garcon-stores/src/workflows/`. The controller
+  owns admission and scheduling; `garcon-execution` supplies managed turns and
+  point forks. Simulation does not use these execution ports.
 - Executor Git operations, including review patch bodies and pull-request diff
   projection, are `crates/garcon-runtime/src/git/`.
 - Share HTTP adaptation lives in `crates/garcon-http/src/routes/shares.rs`.

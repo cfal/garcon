@@ -1,0 +1,20 @@
+[package]
+name = "garcon-workflows"
+version.workspace = true
+description = "The sandboxed Lua workflow evaluator, journal replay and simulation adapter."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+garcon-contract.workspace = true
+memchr.workspace = true
+mlua.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+garcon-cases.workspace = true

@@ -49,6 +49,7 @@ pub mod generation_services;
 pub mod handoff_commands;
 pub mod integration_chat_reference;
 pub mod listener_dispatch;
+pub mod managed_operation;
 pub mod model_catalog_cache;
 pub mod preamble_selection;
 pub mod producer_bindings;

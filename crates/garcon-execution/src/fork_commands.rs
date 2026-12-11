@@ -1,4 +1,7 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use async_trait::async_trait;
 use garcon_base::domain_error::DomainError;
@@ -11,6 +14,7 @@ use garcon_contract::{
     chat_modes::ThinkingMode,
     error_codes::ErrorCode,
     execution_defaults::{is_thinking_mode_supported, normalize_supported_thinking_mode},
+    executors::{ExecutorId, effective_executor_id},
 };
 use garcon_js::{OptionalNullable, json::Opaque};
 use garcon_ledger::store::TranscriptReadSignal;
@@ -27,11 +31,17 @@ use crate::{
         ForkPreparationPhase, ForkPreparationState, LedgerAcceptInput, LedgerAcceptResult,
         PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key,
     },
+    command_project_path::ManagedProjectInspector,
     command_support::{
         accepted_record, assert_content, require_message_id, require_request_id, validation,
     },
     fork_chat::{
-        ForkChatInput, ForkChatService, ForkCleanupErrors, ForkCreationCleanupError, ForkedChat,
+        ForkChatInput, ForkChatService, ForkCleanupErrors, ForkCreationCleanupError, ForkFidelity,
+        ForkedChat, ManagedForkProject, NativeForkMaterializationUnknown, UnresolvedNativeFork,
+        stale_managed_fork_project,
+    },
+    managed_operation::{
+        ManagedAttemptFence, ManagedCheckpoint, ManagedPointFork, ManagedStartKind,
     },
     session_commands::{ScheduleAcceptedHttpRun, SessionCommands},
     session_types::{NativeForkCleanup, RunAgentTurnOptions},
@@ -49,6 +59,16 @@ pub struct ForkCommands {
     pub session: Rc<SessionCommands>,
     pub fork: Rc<ForkChatService>,
     pub projector: Rc<CommandChatProjection>,
+    pub project_inspector: Rc<dyn ManagedProjectInspector>,
+}
+
+struct ManagedForkRun {
+    checkpoint: ManagedCheckpoint,
+    executor_id: ExecutorId,
+    project_path: String,
+    requested_project_path: String,
+    turn_id: String,
+    fence: ManagedAttemptFence,
 }
 
 struct ForkSelection {
@@ -56,7 +76,7 @@ struct ForkSelection {
     target_chat_id: ChatId,
     source: ChatRegistryEntry,
     up_to_ordinal: Option<u64>,
-    allow_handoff_fork: bool,
+    fidelity: ForkFidelity,
 }
 
 impl ForkCommands {
@@ -109,7 +129,7 @@ impl ForkCommands {
                     let selection = this
                         .validate_fork(&input, false, None, Some(signal))
                         .await?;
-                    selection.create(&this.fork, signal).await
+                    selection.create(&this.fork, signal, None).await
                 }
                 .await;
                 if let Some(key) = key {
@@ -158,7 +178,69 @@ impl ForkCommands {
         self.session
             .support
             .with_chat_mutation_locks(&keys, move |deadline| async move {
-                this.submit_fork_run_locked(input, deadline).await
+                this.submit_fork_run_locked(input, deadline, None).await
+            })
+            .await
+    }
+
+    pub async fn submit_managed_point_fork_run(
+        self: &Rc<Self>,
+        input: ManagedPointFork,
+    ) -> ExecutionOperationResult<ForkRunCommandResponse> {
+        if input.turn_id.is_empty() {
+            return Err(validation(
+                ErrorCode::VALIDATION_FAILED,
+                "Managed forks require a reserved turn",
+                400,
+            )
+            .into());
+        }
+        let ManagedPointFork {
+            checkpoint,
+            executor_id,
+            project_path,
+            requested_project_path,
+            chat_id,
+            client_request_id,
+            client_message_id,
+            turn_id,
+            command,
+            settings,
+            fence,
+        } = input;
+        let request = ForkRunCommandRequest {
+            client_request_id,
+            client_message_id,
+            source_chat_id: checkpoint.source.chat_id.clone(),
+            chat_id,
+            command,
+            allow_handoff_fork: None,
+            images: None,
+            permission_mode: settings.permission_mode,
+            thinking_mode: settings.thinking_mode,
+            agent_settings: settings.agent_settings,
+            model: settings.model,
+            routing: settings.routing,
+        };
+        assert_content(&request.command, None)?;
+        let keys = [request.source_chat_id.clone(), request.chat_id.clone()];
+        let this = self.clone();
+        self.session
+            .support
+            .with_chat_mutation_locks(&keys, move |deadline| async move {
+                this.submit_fork_run_locked(
+                    request,
+                    deadline,
+                    Some(ManagedForkRun {
+                        checkpoint,
+                        executor_id,
+                        project_path,
+                        requested_project_path,
+                        turn_id,
+                        fence,
+                    }),
+                )
+                .await
             })
             .await
     }
@@ -167,7 +249,11 @@ impl ForkCommands {
         &self,
         input: ForkRunCommandRequest,
         deadline: f64,
+        managed: Option<ManagedForkRun>,
     ) -> ExecutionOperationResult<ForkRunCommandResponse> {
+        if let Some(managed) = &managed {
+            managed.fence.check()?;
+        }
         let session = &self.session;
         let request = require_request_id(&input.client_request_id)?;
         let message = require_message_id(&input.client_message_id)?;
@@ -177,8 +263,12 @@ impl ForkCommands {
             command_type: "fork-run".into(),
             chat_id: input.chat_id.to_string(),
             client_request_id: request.into(),
-            payload: fork_run_payload(&input, message)?,
-            turn_id: Some((session.new_id)()),
+            payload: fork_run_payload(&input, message, managed.as_ref())?,
+            turn_id: Some(
+                managed
+                    .as_ref()
+                    .map_or_else(|| (session.new_id)(), |managed| managed.turn_id.clone()),
+            ),
             entry_id: None,
         };
         let terminal_retry = previous.as_ref().is_some_and(|record| {
@@ -198,14 +288,16 @@ impl ForkCommands {
             if !already_created && self.fork.ownership.has_pending(&input.chat_id) {
                 return Err(DomainError::new_ownership_transfer_pending().into());
             }
-            let selection = self
+            let checkpoint = managed.as_ref().map(|managed| &managed.checkpoint);
+            let mut selection = self
                 .validate_fork(
                     &ForkChatCommandRequest {
                         source_chat_id: input.source_chat_id.clone(),
                         chat_id: input.chat_id.clone(),
-                        up_to_ordinal: None,
+                        up_to_ordinal: checkpoint.map(|checkpoint| checkpoint.ordinal),
                         allow_handoff_fork: input.allow_handoff_fork,
-                        transcript_view_id: None,
+                        transcript_view_id: checkpoint
+                            .map(|checkpoint| checkpoint.transcript_view_id.clone()),
                         client_request_id: None,
                     },
                     already_created,
@@ -213,6 +305,17 @@ impl ForkCommands {
                     None,
                 )
                 .await?;
+            if let Some(managed) = &managed {
+                selection.require_native_point(managed)?;
+                let source = &selection.source;
+                let integration = session
+                    .directory
+                    .require(&source.agent_id, source.executor_id.as_deref())?;
+                ManagedStartKind::Agent.validate_model(
+                    &integration,
+                    input.model.as_deref().unwrap_or(&source.model),
+                )?;
+            }
             assert_agent_available(&session.directory, &selection.source)?;
             let mut attachments = AttachmentSupportInput::from_chat(
                 &selection.source,
@@ -237,6 +340,15 @@ impl ForkCommands {
                 command_key: key,
                 selection,
                 already_created,
+                fence: managed.as_ref().map(|managed| managed.fence.clone()),
+                project: managed.as_ref().map(|managed| ManagedForkProject {
+                    inspector: self.project_inspector.clone(),
+                    executor_id: managed.executor_id.clone(),
+                    requested: managed.requested_project_path.clone(),
+                    approved: managed.project_path.clone(),
+                    deadline,
+                }),
+                materialization_unknown: Cell::new(false),
                 result: RefCell::default(),
                 native_cleanup: RefCell::new(
                     prepared.and_then(|state| state.native_cleanup.as_option().cloned()),
@@ -351,7 +463,9 @@ impl ForkCommands {
             target_chat_id: input.chat_id.clone(),
             source,
             up_to_ordinal: input.up_to_ordinal,
-            allow_handoff_fork: input.allow_handoff_fork.unwrap_or(false),
+            fidelity: ForkFidelity::Ordinary {
+                allow_handoff_fork: input.allow_handoff_fork.unwrap_or(false),
+            },
         })
     }
 }
@@ -436,6 +550,7 @@ fn fork_chat_payload(input: &ForkChatCommandRequest) -> Opaque {
 fn fork_run_payload(
     input: &ForkRunCommandRequest,
     message: &str,
+    managed: Option<&ManagedForkRun>,
 ) -> ExecutionOperationResult<Opaque> {
     let mut payload = json!({
         "sourceChatId": input.source_chat_id, "chatId": input.chat_id, "clientMessageId": message,
@@ -455,25 +570,67 @@ fn fork_run_payload(
                     | "allowHandoffFork"
             )
         }));
+        if let Some(managed) = managed {
+            payload.insert(
+                "checkpoint".into(),
+                serde_json::to_value(&managed.checkpoint)?,
+            );
+            payload.insert("turnId".into(), json!(managed.turn_id));
+            payload.insert("executorId".into(), json!(managed.executor_id));
+            payload.insert("projectPath".into(), json!(managed.project_path));
+            payload.insert(
+                "requestedProjectPath".into(),
+                json!(managed.requested_project_path),
+            );
+        }
     }
     Ok(payload.into())
 }
 
 impl ForkSelection {
+    fn require_native_point(&mut self, managed: &ManagedForkRun) -> ExecutionOperationResult<()> {
+        let checkpoint = &managed.checkpoint;
+        if effective_executor_id(self.source.executor_id.as_deref()) != managed.executor_id {
+            return Err(stale_managed_fork_project().into());
+        }
+        if self.source.agent_ownership_epoch != checkpoint.agent_ownership_epoch {
+            return Err(
+                crate::command_validation_error::CommandValidationError::new(
+                    ErrorCode::STALE_TRANSCRIPT_VIEW,
+                    "The fork source changed owners since its checkpoint was captured.",
+                    409,
+                    false,
+                )
+                .into(),
+            );
+        }
+        self.fidelity = ForkFidelity::RequiredNativePoint {
+            transcript_view_id: checkpoint.transcript_view_id.clone(),
+            anchor_ordinal: checkpoint.anchor_ordinal,
+        };
+        Ok(())
+    }
+
     async fn create(
         &self,
         fork: &ForkChatService,
         signal: TranscriptReadSignal<'_>,
+        project: Option<&ManagedForkProject>,
     ) -> ExecutionOperationResult<ForkedChat> {
-        fork.create(ForkChatInput {
+        let input = ForkChatInput {
             source: &self.source,
             source_chat_id: &self.source_chat_id,
             target_chat_id: &self.target_chat_id,
             signal,
             up_to_ordinal: self.up_to_ordinal,
-            allow_handoff_fork: self.allow_handoff_fork,
-        })
-        .await
+            fidelity: self.fidelity.clone(),
+        };
+        if let Some(project) = project {
+            fork.create_with_project_approval(input, Some(project))
+                .await
+        } else {
+            fork.create(input).await
+        }
     }
 }
 
@@ -483,6 +640,9 @@ struct ForkRunPreparation {
     command_key: String,
     selection: ForkSelection,
     already_created: bool,
+    fence: Option<ManagedAttemptFence>,
+    project: Option<ManagedForkProject>,
+    materialization_unknown: Cell<bool>,
     result: RefCell<Option<ForkedChat>>,
     native_cleanup: RefCell<Option<NativeForkCleanup>>,
 }
@@ -522,11 +682,21 @@ impl DirectInputPreparation for ForkRunPreparation {
         if self.already_created {
             return Ok(());
         }
+        if let Some(fence) = &self.fence {
+            fence.check()?;
+        }
         self.record(ForkPreparationPhase::Creating, OptionalNullable::ABSENT)
             .await?;
+        if let Some(fence) = &self.fence {
+            fence.check()?;
+        }
         match self
             .selection
-            .create(&self.fork, TranscriptReadSignal::new(input.signal))
+            .create(
+                &self.fork,
+                TranscriptReadSignal::new(input.signal),
+                self.project.as_ref(),
+            )
             .await
         {
             Ok(result) => {
@@ -536,6 +706,9 @@ impl DirectInputPreparation for ForkRunPreparation {
                 Ok(())
             }
             Err(error) => {
+                if error.is::<NativeForkMaterializationUnknown>() {
+                    self.materialization_unknown.set(true);
+                }
                 if let Some(error) = error.downcast_ref::<ForkCreationCleanupError>() {
                     let cleanup = error.native_cleanup.clone();
                     self.native_cleanup.replace(Some(cleanup.clone()));
@@ -572,6 +745,9 @@ impl DirectInputPreparation for ForkRunPreparation {
                 format!("Failed to roll back fork {}", self.selection.target_chat_id),
                 local.err().into_iter().chain(native.err()),
             )?;
+            if self.materialization_unknown.get() {
+                return Err(Box::new(UnresolvedNativeFork));
+            }
         }
         self.native_cleanup.replace(None);
         Ok(())
