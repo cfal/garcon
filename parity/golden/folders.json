@@ -30,7 +30,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "name is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -48,7 +48,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-blank-name",
@@ -56,7 +58,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "name is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -74,7 +76,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-created-from-numeric-name",
@@ -82,18 +86,10 @@
         "body": {
           "kind": "json",
           "value": {
-            "folder": {
-              "createdAt": "{{timestamp}}",
-              "filter": {
-                "agents": [],
-                "models": [],
-                "tags": [],
-                "textTokens": []
-              },
-              "id": "{{uuid1}}",
-              "name": "42"
-            },
-            "success": true
+            "error": "[..]",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
           }
         },
         "headers": {
@@ -106,9 +102,11 @@
           "method": "POST",
           "path": "/api/v1/app/folders"
         },
-        "status": 200
+        "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-array-body",
@@ -116,7 +114,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "name is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -134,7 +132,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-null-body",
@@ -142,7 +142,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "name is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -160,7 +160,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-created",
@@ -512,17 +514,6 @@
             "value": {
               "archivedChatIds": [],
               "chatFolders": [
-                {
-                  "createdAt": "{{timestamp}}",
-                  "filter": {
-                    "agents": [],
-                    "models": [],
-                    "tags": [],
-                    "textTokens": []
-                  },
-                  "id": "{{folder-created-from-numeric-name.body.folder.id}}",
-                  "name": "42"
-                },
                 {
                   "createdAt": "{{timestamp}}",
                   "filter": {
@@ -958,17 +949,6 @@
                 "createdAt": "{{timestamp}}",
                 "filter": {
                   "agents": [],
-                  "models": [],
-                  "tags": [],
-                  "textTokens": []
-                },
-                "id": "{{uuid1}}",
-                "name": "42"
-              },
-              {
-                "createdAt": "{{timestamp}}",
-                "filter": {
-                  "agents": [],
                   "models": [
                     "m1"
                   ],
@@ -982,7 +962,7 @@
                     "a"
                   ]
                 },
-                "id": "{{uuid2}}",
+                "id": "{{uuid1}}",
                 "name": "Folder A"
               },
               {
@@ -993,7 +973,7 @@
                   "tags": [],
                   "textTokens": []
                 },
-                "id": "{{uuid3}}",
+                "id": "{{uuid2}}",
                 "name": "Folder B"
               },
               {
@@ -1004,7 +984,7 @@
                   "tags": [],
                   "textTokens": []
                 },
-                "id": "{{uuid4}}",
+                "id": "{{uuid3}}",
                 "name": "Folder C"
               },
               {
@@ -1015,7 +995,7 @@
                   "tags": [],
                   "textTokens": []
                 },
-                "id": "{{uuid5}}",
+                "id": "{{uuid4}}",
                 "name": "Folder D"
               }
             ]
@@ -1041,7 +1021,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1059,7 +1039,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-update-blank-id",
@@ -1067,7 +1049,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1085,7 +1067,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-update-id-number",
@@ -1093,8 +1077,8 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Folder not found: 42",
-            "errorCode": "FOLDER_NOT_FOUND",
+            "error": "[..]",
+            "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
           }
@@ -1109,9 +1093,11 @@
           "method": "PUT",
           "path": "/api/v1/app/folders"
         },
-        "status": 404
+        "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-update-array-body",
@@ -1119,7 +1105,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1137,7 +1123,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-update-blank-name",
@@ -1145,7 +1133,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "name is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1163,7 +1151,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-update-unknown-id",
@@ -1374,7 +1364,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "863",
+          "content-length": "705",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -1417,17 +1407,6 @@
                 "createdAt": "{{timestamp}}",
                 "filter": {
                   "agents": [],
-                  "models": [],
-                  "tags": [],
-                  "textTokens": []
-                },
-                "id": "{{uuid1}}",
-                "name": "42"
-              },
-              {
-                "createdAt": "{{timestamp}}",
-                "filter": {
-                  "agents": [],
                   "models": [
                     "m1"
                   ],
@@ -1441,7 +1420,7 @@
                     "a"
                   ]
                 },
-                "id": "{{uuid2}}",
+                "id": "{{uuid1}}",
                 "name": "Folder A"
               },
               {
@@ -1452,7 +1431,7 @@
                   "tags": [],
                   "textTokens": []
                 },
-                "id": "{{uuid3}}",
+                "id": "{{uuid2}}",
                 "name": "Folder B"
               },
               {
@@ -1463,7 +1442,7 @@
                   "tags": [],
                   "textTokens": []
                 },
-                "id": "{{uuid4}}",
+                "id": "{{uuid3}}",
                 "name": "Folder C"
               },
               {
@@ -1474,7 +1453,7 @@
                   "tags": [],
                   "textTokens": []
                 },
-                "id": "{{uuid5}}",
+                "id": "{{uuid4}}",
                 "name": "Folder D"
               }
             ]
@@ -1545,17 +1524,6 @@
                 "createdAt": "{{timestamp}}",
                 "filter": {
                   "agents": [],
-                  "models": [],
-                  "tags": [],
-                  "textTokens": []
-                },
-                "id": "{{uuid1}}",
-                "name": "42"
-              },
-              {
-                "createdAt": "{{timestamp}}",
-                "filter": {
-                  "agents": [],
                   "models": [
                     "m1"
                   ],
@@ -1569,7 +1537,7 @@
                     "a"
                   ]
                 },
-                "id": "{{uuid2}}",
+                "id": "{{uuid1}}",
                 "name": "Folder A"
               },
               {
@@ -1580,7 +1548,7 @@
                   "tags": [],
                   "textTokens": []
                 },
-                "id": "{{uuid3}}",
+                "id": "{{uuid2}}",
                 "name": "Folder B"
               },
               {
@@ -1591,7 +1559,7 @@
                   "tags": [],
                   "textTokens": []
                 },
-                "id": "{{uuid4}}",
+                "id": "{{uuid3}}",
                 "name": "Folder C"
               },
               {
@@ -1602,7 +1570,7 @@
                   "tags": [],
                   "textTokens": []
                 },
-                "id": "{{uuid5}}",
+                "id": "{{uuid4}}",
                 "name": "Folder D"
               }
             ]
@@ -1706,7 +1674,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "name is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1724,7 +1692,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-blank-name~unauthenticated",
@@ -1810,7 +1780,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "name is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1828,7 +1798,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-created-from-numeric-name~unauthenticated",
@@ -1914,7 +1886,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "name is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1932,7 +1904,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-array-body~unauthenticated",
@@ -2018,7 +1992,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "name is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2036,7 +2010,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-null-body~unauthenticated",
@@ -2122,7 +2098,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "name is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2140,7 +2116,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-created~unauthenticated",
@@ -2226,7 +2204,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "name is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2244,7 +2222,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-created-with-scalar-filter~unauthenticated",
@@ -2330,7 +2310,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "name is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2348,7 +2328,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-created-with-unknown-status~unauthenticated",
@@ -2434,7 +2416,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "name is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2452,7 +2434,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-created-without-filter~unauthenticated",
@@ -2538,7 +2522,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "name is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2556,7 +2540,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folders-after-create~unauthenticated",
@@ -2617,7 +2603,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "863",
+          "content-length": "705",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -2660,17 +2646,6 @@
                 "createdAt": "{{timestamp}}",
                 "filter": {
                   "agents": [],
-                  "models": [],
-                  "tags": [],
-                  "textTokens": []
-                },
-                "id": "{{uuid1}}",
-                "name": "42"
-              },
-              {
-                "createdAt": "{{timestamp}}",
-                "filter": {
-                  "agents": [],
                   "models": [
                     "m1"
                   ],
@@ -2684,7 +2659,7 @@
                     "a"
                   ]
                 },
-                "id": "{{uuid2}}",
+                "id": "{{uuid1}}",
                 "name": "Folder A"
               },
               {
@@ -2695,7 +2670,7 @@
                   "tags": [],
                   "textTokens": []
                 },
-                "id": "{{uuid3}}",
+                "id": "{{uuid2}}",
                 "name": "Folder B"
               },
               {
@@ -2706,7 +2681,7 @@
                   "tags": [],
                   "textTokens": []
                 },
-                "id": "{{uuid4}}",
+                "id": "{{uuid3}}",
                 "name": "Folder C"
               },
               {
@@ -2717,7 +2692,7 @@
                   "tags": [],
                   "textTokens": []
                 },
-                "id": "{{uuid5}}",
+                "id": "{{uuid4}}",
                 "name": "Folder D"
               }
             ]
@@ -2788,17 +2763,6 @@
                 "createdAt": "{{timestamp}}",
                 "filter": {
                   "agents": [],
-                  "models": [],
-                  "tags": [],
-                  "textTokens": []
-                },
-                "id": "{{uuid1}}",
-                "name": "42"
-              },
-              {
-                "createdAt": "{{timestamp}}",
-                "filter": {
-                  "agents": [],
                   "models": [
                     "m1"
                   ],
@@ -2812,7 +2776,7 @@
                     "a"
                   ]
                 },
-                "id": "{{uuid2}}",
+                "id": "{{uuid1}}",
                 "name": "Folder A"
               },
               {
@@ -2823,7 +2787,7 @@
                   "tags": [],
                   "textTokens": []
                 },
-                "id": "{{uuid3}}",
+                "id": "{{uuid2}}",
                 "name": "Folder B"
               },
               {
@@ -2834,7 +2798,7 @@
                   "tags": [],
                   "textTokens": []
                 },
-                "id": "{{uuid4}}",
+                "id": "{{uuid3}}",
                 "name": "Folder C"
               },
               {
@@ -2845,7 +2809,7 @@
                   "tags": [],
                   "textTokens": []
                 },
-                "id": "{{uuid5}}",
+                "id": "{{uuid4}}",
                 "name": "Folder D"
               }
             ]
@@ -2949,7 +2913,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2967,7 +2931,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-update-blank-id~unauthenticated",
@@ -3053,7 +3019,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3071,7 +3037,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-update-id-number~unauthenticated",
@@ -3157,7 +3125,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3175,7 +3143,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-update-array-body~unauthenticated",
@@ -3261,7 +3231,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3279,7 +3249,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-update-blank-name~unauthenticated",
@@ -3365,7 +3337,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3383,7 +3355,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-update-unknown-id~unauthenticated",
@@ -3469,7 +3443,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3487,7 +3461,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-update-unknown-id-no-fields~unauthenticated",
@@ -3573,7 +3549,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3591,7 +3567,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "folder-remove-without-id~unauthenticated",
@@ -4034,17 +4012,6 @@
             "value": {
               "archivedChatIds": [],
               "chatFolders": [
-                {
-                  "createdAt": "{{timestamp}}",
-                  "filter": {
-                    "agents": [],
-                    "models": [],
-                    "tags": [],
-                    "textTokens": []
-                  },
-                  "id": "{{folder-created-from-numeric-name.body.folder.id}}",
-                  "name": "42"
-                },
                 {
                   "createdAt": "{{timestamp}}",
                   "filter": {

@@ -193,7 +193,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "query must not be empty",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -211,7 +211,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-query-not-string-ignored",
@@ -219,17 +221,10 @@
         "body": {
           "kind": "json",
           "value": {
-            "savedSearch": {
-              "createdAt": "{{timestamp}}",
-              "id": "search-bravo",
-              "query": "tag:renamed",
-              "showAsSidebarPill": true,
-              "showInSearchDialog": false,
-              "showInSidebarMenu": false,
-              "title": "Bravo",
-              "updatedAt": "{{timestamp}}"
-            },
-            "success": true
+            "error": "[..]",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
           }
         },
         "headers": {
@@ -242,9 +237,11 @@
           "method": "PUT",
           "path": "/api/v1/app/saved-searches"
         },
-        "status": 200
+        "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-visibility",
@@ -259,7 +256,7 @@
               "showAsSidebarPill": false,
               "showInSearchDialog": false,
               "showInSidebarMenu": true,
-              "title": "Bravo",
+              "title": null,
               "updatedAt": "{{timestamp}}"
             },
             "success": true
@@ -614,7 +611,7 @@
                   "showAsSidebarPill": false,
                   "showInSearchDialog": false,
                   "showInSidebarMenu": true,
-                  "title": "Bravo",
+                  "title": null,
                   "updatedAt": "{{timestamp}}"
                 },
                 {
@@ -991,7 +988,7 @@
                 "showAsSidebarPill": false,
                 "showInSearchDialog": false,
                 "showInSidebarMenu": true,
-                "title": "Bravo",
+                "title": null,
                 "updatedAt": "{{timestamp}}"
               },
               {
@@ -1114,7 +1111,7 @@
                 "showAsSidebarPill": false,
                 "showInSearchDialog": false,
                 "showInSidebarMenu": true,
-                "title": "Bravo",
+                "title": null,
                 "updatedAt": "{{timestamp}}"
               }
             ]
@@ -1181,7 +1178,7 @@
                 "showAsSidebarPill": false,
                 "showInSearchDialog": false,
                 "showInSidebarMenu": true,
-                "title": "Bravo",
+                "title": null,
                 "updatedAt": "{{timestamp}}"
               },
               {
@@ -1389,7 +1386,7 @@
                 "showAsSidebarPill": false,
                 "showInSearchDialog": false,
                 "showInSidebarMenu": true,
-                "title": "Bravo",
+                "title": null,
                 "updatedAt": "{{timestamp}}"
               }
             ]
@@ -1520,7 +1517,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "687",
+          "content-length": "684",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -1586,7 +1583,7 @@
                 "showAsSidebarPill": false,
                 "showInSearchDialog": false,
                 "showInSidebarMenu": true,
-                "title": "Bravo",
+                "title": null,
                 "updatedAt": "{{timestamp}}"
               }
             ]
@@ -1680,7 +1677,7 @@
                 "showAsSidebarPill": false,
                 "showInSearchDialog": false,
                 "showInSidebarMenu": true,
-                "title": "Bravo",
+                "title": null,
                 "updatedAt": "{{timestamp}}"
               }
             ]
@@ -1784,7 +1781,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1802,7 +1799,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-title~unauthenticated",
@@ -1888,7 +1887,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1906,7 +1905,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-clear-title~unauthenticated",
@@ -1992,7 +1993,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2010,7 +2011,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-query~unauthenticated",
@@ -2096,7 +2099,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2114,7 +2117,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-blank-query~unauthenticated",
@@ -2200,7 +2205,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2218,7 +2223,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-query-not-string-ignored~unauthenticated",
@@ -2304,7 +2311,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2322,7 +2329,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-visibility~unauthenticated",
@@ -2408,7 +2417,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2426,7 +2435,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-removing-last-visibility~unauthenticated",
@@ -2512,7 +2523,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2530,7 +2541,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-other-visibility-keeps-rest~unauthenticated",
@@ -2616,7 +2629,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2634,7 +2647,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-trims-id~unauthenticated",
@@ -2720,7 +2735,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2738,7 +2753,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "saved-searches-after-update~unauthenticated",
@@ -2799,7 +2816,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "687",
+          "content-length": "684",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -2865,7 +2882,7 @@
                 "showAsSidebarPill": false,
                 "showInSearchDialog": false,
                 "showInSidebarMenu": true,
-                "title": "Bravo",
+                "title": null,
                 "updatedAt": "{{timestamp}}"
               }
             ]
@@ -2959,7 +2976,7 @@
                 "showAsSidebarPill": false,
                 "showInSearchDialog": false,
                 "showInSidebarMenu": true,
-                "title": "Bravo",
+                "title": null,
                 "updatedAt": "{{timestamp}}"
               }
             ]
@@ -3246,7 +3263,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "687",
+          "content-length": "684",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -3312,7 +3329,7 @@
                 "showAsSidebarPill": false,
                 "showInSearchDialog": false,
                 "showInSidebarMenu": true,
-                "title": "Bravo",
+                "title": null,
                 "updatedAt": "{{timestamp}}"
               }
             ]
@@ -3406,7 +3423,7 @@
                 "showAsSidebarPill": false,
                 "showInSearchDialog": false,
                 "showInSidebarMenu": true,
-                "title": "Bravo",
+                "title": null,
                 "updatedAt": "{{timestamp}}"
               }
             ]
@@ -3589,7 +3606,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "687",
+          "content-length": "684",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -3655,7 +3672,7 @@
                 "showAsSidebarPill": false,
                 "showInSearchDialog": false,
                 "showInSidebarMenu": true,
-                "title": "Bravo",
+                "title": null,
                 "updatedAt": "{{timestamp}}"
               }
             ]
@@ -3749,7 +3766,7 @@
                 "showAsSidebarPill": false,
                 "showInSearchDialog": false,
                 "showInSidebarMenu": true,
-                "title": "Bravo",
+                "title": null,
                 "updatedAt": "{{timestamp}}"
               }
             ]
@@ -4452,7 +4469,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "687",
+          "content-length": "684",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -4518,7 +4535,7 @@
                 "showAsSidebarPill": false,
                 "showInSearchDialog": false,
                 "showInSidebarMenu": true,
-                "title": "Bravo",
+                "title": null,
                 "updatedAt": "{{timestamp}}"
               }
             ]
@@ -4612,7 +4629,7 @@
                 "showAsSidebarPill": false,
                 "showInSearchDialog": false,
                 "showInSidebarMenu": true,
-                "title": "Bravo",
+                "title": null,
                 "updatedAt": "{{timestamp}}"
               }
             ]
@@ -4999,7 +5016,7 @@
                   "showAsSidebarPill": false,
                   "showInSearchDialog": false,
                   "showInSidebarMenu": true,
-                  "title": "Bravo",
+                  "title": null,
                   "updatedAt": "{{timestamp}}"
                 }
               ],

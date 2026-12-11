@@ -1,11 +1,12 @@
 use std::rc::Rc;
 
-use garcon_base::errors::{ErrorInput, js_string};
-use garcon_contract::error_codes::ErrorCode;
-use garcon_js::{Clock, clock::to_iso_string, json::is_truthy, trim};
+use garcon_contract::{
+    error_codes::ErrorCode, request_json::RequestJson, trimmed_string::NonEmptyTrimmedString,
+};
+use garcon_js::{Clock, clock::to_iso_string};
 use garcon_stores::settings::{ChatFolder, FolderPatch, SettingsStore, sanitize_folder_filter};
 use http::{Method, StatusCode};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
 use uuid::Uuid;
@@ -14,7 +15,8 @@ use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_request, unknown_error_response},
+    listener::HttpRequest,
 };
 
 use super::executor_target::query_value;
@@ -24,6 +26,22 @@ enum Mutation {
     Create,
     Update,
     Remove,
+}
+
+#[derive(Deserialize)]
+struct CreateFolderRequest {
+    name: NonEmptyTrimmedString,
+    #[serde(default)]
+    filter: Option<RequestJson>,
+}
+
+#[derive(Deserialize)]
+struct UpdateFolderRequest {
+    id: NonEmptyTrimmedString,
+    #[serde(default)]
+    name: Option<NonEmptyTrimmedString>,
+    #[serde(default)]
+    filter: Option<RequestJson>,
 }
 
 #[derive(Serialize)]
@@ -54,17 +72,7 @@ pub fn create_folder_routes(settings: &Rc<SettingsStore>, clock: Rc<dyn Clock>) 
         let (settings, clock) = (settings.clone(), clock.clone());
         Route::new(Default::default(), move |request, url, _| {
             let (settings, clock) = (settings.clone(), clock.clone());
-            async move {
-                let body = if matches!(operation, Mutation::Remove) {
-                    Value::Null
-                } else {
-                    read_json_body(request).await?
-                };
-                match mutate(&settings, clock.as_ref(), operation, &body, &url).await {
-                    Ok(reply) => Ok(reply),
-                    Err(error) => unknown_error_response(error.as_ref()),
-                }
-            }
+            async move { mutate(&settings, clock.as_ref(), operation, request, &url).await }
         })
         .workspace_mutation()
     };
@@ -84,80 +92,87 @@ async fn mutate(
     settings: &Rc<SettingsStore>,
     clock: &dyn Clock,
     operation: Mutation,
-    body: &Value,
+    request: HttpRequest,
     url: &Url,
 ) -> RouteResult {
-    let folder = match operation {
+    let reply = match operation {
         Mutation::Create => {
-            let name = coerced_text(&body["name"]);
-            if name.is_empty() {
-                return Ok(route_error(
-                    "name is required",
-                    StatusCode::BAD_REQUEST,
-                    None,
-                    None,
-                ));
-            }
-            settings
-                .add_folder(ChatFolder {
-                    id: Uuid::new_v4().to_string(),
-                    name,
-                    filter: sanitize_folder_filter(&body["filter"]),
-                    created_at: to_iso_string(clock.now_ms())?,
-                })
-                .await?
+            let request = read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
+            create(settings, clock, request).await
         }
         Mutation::Update => {
-            let id = coerced_text(&body["id"]);
-            if id.is_empty() {
-                return Ok(route_error(
-                    "id is required",
-                    StatusCode::BAD_REQUEST,
-                    None,
-                    None,
-                ));
-            }
-            let name = body["name"].as_str().map(trim);
-            if name == Some("") {
-                return Ok(route_error(
-                    "name is required",
-                    StatusCode::BAD_REQUEST,
-                    None,
-                    None,
-                ));
-            }
-            let filter = &body["filter"];
-            settings
-                .update_folder(
-                    id,
-                    FolderPatch {
-                        name: name.map(str::to_owned),
-                        filter: matches!(filter, Value::Object(_) | Value::Array(_))
-                            .then(|| sanitize_folder_filter(filter)),
-                    },
-                )
-                .await?
+            let request = read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
+            update(settings, request).await
         }
-        Mutation::Remove => {
-            let Some(id) = query_value(url, "id").filter(|id| !id.is_empty()) else {
-                return Ok(route_error(
-                    "id query parameter is required",
-                    StatusCode::BAD_REQUEST,
-                    None,
-                    None,
-                ));
-            };
-            if !settings.remove_folder(id.into_owned()).await? {
-                return Ok(route_error(
-                    "Folder not found",
-                    StatusCode::NOT_FOUND,
-                    Some(ErrorCode::FOLDER_NOT_FOUND.as_str()),
-                    None,
-                ));
-            }
-            return Ok(json_response(StatusCode::OK, &Success { success: true })?);
-        }
+        Mutation::Remove => remove(settings, url).await,
     };
+    match reply {
+        Ok(reply) => Ok(reply),
+        Err(error) => unknown_error_response(error.as_ref()),
+    }
+}
+
+async fn create(
+    settings: &Rc<SettingsStore>,
+    clock: &dyn Clock,
+    request: CreateFolderRequest,
+) -> RouteResult {
+    let folder = settings
+        .add_folder(ChatFolder {
+            id: Uuid::new_v4().to_string(),
+            name: request.name.into_string(),
+            filter: sanitize_folder_filter(
+                request
+                    .filter
+                    .as_ref()
+                    .map_or(&Value::Null, RequestJson::as_value),
+            ),
+            created_at: to_iso_string(clock.now_ms())?,
+        })
+        .await?;
+    folder_mutation(folder)
+}
+
+async fn update(settings: &Rc<SettingsStore>, request: UpdateFolderRequest) -> RouteResult {
+    let filter = request.filter.filter(|filter| {
+        let filter = filter.as_value();
+        filter.is_object() || filter.is_array()
+    });
+    let folder = settings
+        .update_folder(
+            request.id.into_string(),
+            FolderPatch {
+                name: request.name.map(NonEmptyTrimmedString::into_string),
+                filter: filter
+                    .as_ref()
+                    .map(|filter| sanitize_folder_filter(filter.as_value())),
+            },
+        )
+        .await?;
+    folder_mutation(folder)
+}
+
+async fn remove(settings: &Rc<SettingsStore>, url: &Url) -> RouteResult {
+    let Some(id) = query_value(url, "id").filter(|id| !id.is_empty()) else {
+        return Ok(route_error(
+            "id query parameter is required",
+            StatusCode::BAD_REQUEST,
+            None,
+            None,
+        ));
+    };
+    if !settings.remove_folder(id.into_owned()).await? {
+        return Ok(route_error(
+            "Folder not found",
+            StatusCode::NOT_FOUND,
+            Some(ErrorCode::FOLDER_NOT_FOUND.as_str()),
+            None,
+        ));
+    }
+    Ok(json_response(StatusCode::OK, &Success { success: true })?)
+}
+
+fn folder_mutation(folder: ChatFolder) -> RouteResult {
     Ok(json_response(
         StatusCode::OK,
         &FolderMutation {
@@ -167,54 +182,149 @@ async fn mutate(
     )?)
 }
 
-fn coerced_text(value: &Value) -> String {
-    if !is_truthy(value) {
-        return String::new();
-    }
-    trim(&js_string(ErrorInput::Json(value))).to_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use garcon_js::clock::ManualClock;
+    use http::{Request, header::CONTENT_TYPE};
     use serde_json::json;
     use tokio::task::LocalSet;
 
+    use crate::{
+        http_route::invoke_raw_route,
+        http_route_types::{HttpRouteContext, RouteBody},
+        listener::RequestBody,
+    };
+
     use super::*;
+
+    const PATH: &str = "/api/v1/app/folders";
+
+    async fn request(routes: &RouteMap<Route>, method: &Method, body: &str) -> (StatusCode, Value) {
+        let url = Url::parse(&format!("http://fixture.test{PATH}")).unwrap();
+        let request = Request::builder()
+            .method(method)
+            .uri(url.as_str())
+            .header(CONTENT_TYPE, "application/json")
+            .body(RequestBody::buffered(
+                body.to_owned().into(),
+                Default::default(),
+            ))
+            .unwrap();
+        let reply = invoke_raw_route(
+            &routes[PATH][method],
+            request,
+            url,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 12345).into()),
+        )
+        .await
+        .unwrap();
+        let RouteBody::Buffered(Some(body)) = reply.body() else {
+            panic!("folder responses are buffered JSON");
+        };
+        (reply.status(), garcon_js::json::from_slice(body).unwrap())
+    }
+
+    async fn with_routes(test: impl AsyncFnOnce(&Rc<SettingsStore>, &RouteMap<Route>)) {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let workspace = root.path().to_str().unwrap();
+                let settings = SettingsStore::open(workspace, Default::default())
+                    .await
+                    .unwrap();
+                let routes = create_folder_routes(&settings, Rc::new(ManualClock::new(1_000)));
+                test(&settings, &routes).await;
+            })
+            .await;
+    }
 
     #[tokio::test]
     async fn sanitizes_folder_filters_on_create_and_update() {
-        LocalSet::new().run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let workspace = root.path().to_str().unwrap();
-            let settings = SettingsStore::open(workspace, Default::default()).await.unwrap();
-            let clock = ManualClock::new(1_000);
-            let url = Url::parse("http://fixture.test/api/v1/app/folders").unwrap();
-            let create = mutate(&settings, &clock, Mutation::Create, &json!({
+        with_routes(async |settings, routes| {
+            let create = json!({
                 "name":" Important review ",
                 "filter":{
                     "textTokens":[" bug ","",7],"tags":[" triage ",null],"agents":[" codex "],
                     "models":[" gpt-5.4 ",false],"status":" unread ","ignored":["value"]
                 }
-            }), &url).await.unwrap();
-            assert_eq!(create.status(), StatusCode::OK);
+            });
+            let (status, _) = request(routes, &Method::POST, &create.to_string()).await;
+            assert_eq!(status, StatusCode::OK);
             let folder = &settings.folders()[0];
             assert_eq!(folder.name, "Important review");
             assert_eq!(folder.created_at, "1970-01-01T00:00:01.000Z");
-            assert_eq!(serde_json::to_value(&folder.filter).unwrap(), json!({
-                "textTokens":["bug"],"tags":["triage"],"agents":["codex"],"models":["gpt-5.4"],"status":"unread"
-            }));
+            assert_eq!(
+                serde_json::to_value(&folder.filter).unwrap(),
+                json!({
+                    "textTokens":["bug"],"tags":["triage"],"agents":["codex"],
+                    "models":["gpt-5.4"],"status":"unread"
+                })
+            );
 
-            let update = mutate(&settings, &clock, Mutation::Update, &json!({
+            let update = json!({
                 "id":folder.id,
                 "filter":{"textTokens":[" one "],"tags":[" alpha ",""],"agents":[" codex "],
                     "models":[" gpt-5 "],"status":"invalid"}
-            }), &url).await.unwrap();
-            assert_eq!(update.status(), StatusCode::OK);
-            let disk = SettingsStore::open(workspace, Default::default()).await.unwrap();
-            assert_eq!(serde_json::to_value(&disk.folders()[0].filter).unwrap(), json!({
-                "textTokens":["one"],"tags":["alpha"],"agents":["codex"],"models":["gpt-5"]
-            }));
-        }).await;
+            });
+            let (status, _) = request(routes, &Method::PUT, &update.to_string()).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(
+                serde_json::to_value(&settings.folders()[0].filter).unwrap(),
+                json!({
+                    "textTokens":["one"],"tags":["alpha"],"agents":["codex"],"models":["gpt-5"]
+                })
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn refuses_a_body_that_is_not_a_folder_request() {
+        with_routes(async |settings, routes| {
+            for (method, body, field) in [
+                (Method::POST, r#"{"filter":{"tags":["x"]}}"#, "`name`"),
+                (Method::POST, r#"{"name":"   "}"#, "name"),
+                (Method::POST, r#"{"name":42}"#, "name"),
+                (Method::POST, r#"["x"]"#, "array"),
+                (Method::POST, "null", "null"),
+                (Method::PUT, r#"{"name":"Renamed"}"#, "`id`"),
+                (Method::PUT, r#"{"id":"  ","name":"Renamed"}"#, "id"),
+                (Method::PUT, r#"{"id":42,"name":"Renamed"}"#, "id"),
+                (Method::PUT, r#"{"id":"folder","name":" "}"#, "name"),
+                (Method::PUT, r#"{"id":"folder","name":7}"#, "name"),
+            ] {
+                let (status, reply) = request(routes, &method, body).await;
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+                assert_eq!(
+                    reply["errorCode"],
+                    ErrorCode::VALIDATION_FAILED.as_str(),
+                    "{body}"
+                );
+                let message = reply["error"].as_str().unwrap();
+                assert!(message.contains(field), "{body}: {message}");
+            }
+            assert!(settings.folders().is_empty());
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn trims_the_id_and_ignores_a_filter_that_is_not_a_container() {
+        with_routes(async |settings, routes| {
+            let create = r#"{"name":"Folder","filter":{"tags":["kept"]}}"#;
+            assert_eq!(
+                request(routes, &Method::POST, create).await.0,
+                StatusCode::OK
+            );
+            let id = settings.folders()[0].id.clone();
+            for filter in [r#""x""#, "null", "7"] {
+                let update = format!(r#"{{"id":"  {id}  ","name":" Renamed ","filter":{filter}}}"#);
+                let (status, reply) = request(routes, &Method::PUT, &update).await;
+                assert_eq!(status, StatusCode::OK, "{filter}");
+                assert_eq!(reply["folder"]["name"], "Renamed");
+                assert_eq!(reply["folder"]["filter"]["tags"], json!(["kept"]));
+            }
+        })
+        .await;
     }
 }
