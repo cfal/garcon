@@ -1,4 +1,5 @@
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
+use garcon_interface::resources::ExecutorResult;
 use garcon_stores::settings::SettingsStore;
 
 use super::*;
@@ -1130,4 +1131,99 @@ async fn normalizes_invalid_universal_modes_without_altering_integration_setting
         );
     })
     .await;
+}
+
+#[derive(Default)]
+struct HeldRelease {
+    entered: tokio::sync::Notify,
+    proceed: tokio::sync::Notify,
+    released: std::cell::Cell<usize>,
+}
+
+#[async_trait::async_trait(?Send)]
+impl garcon_interface::native_history::AgentNativeSessionAccess for HeldRelease {
+    async fn resolve_native_session(
+        &self,
+        request: garcon_interface::native_history::AgentHistoryImportRequest,
+    ) -> ExecutorResult<Option<garcon_interface::transcript::AgentNativeSessionRef>> {
+        Ok(request.chat.native_session)
+    }
+
+    async fn describe_source(
+        &self,
+        _: garcon_interface::native_history::AgentHistoryImportRequest,
+    ) -> ExecutorResult<Option<garcon_interface::transcript::AgentTranscriptSourceLocation>> {
+        Ok(None)
+    }
+
+    async fn release(
+        &self,
+        _: garcon_interface::native_history::AgentNativeSessionReleaseRequest,
+    ) -> ExecutorResult<()> {
+        self.entered.notify_one();
+        self.proceed.notified().await;
+        self.released.set(self.released.get() + 1);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_same_id_start_is_refused_until_the_deleted_chats_provider_release_settles() {
+    use super::transcript_publication::Browser;
+
+    LocalSet::new()
+        .run_until(async {
+            let provider = Rc::new(Provider::default());
+            let release = Rc::new(HeldRelease::default());
+            provider.native_sessions.replace(Some(release.clone()));
+            let f = Fixture::open_using(true, provider).await;
+            let surface = f.controller.chats();
+            let mut browser = Browser::connect(&f.controller).await;
+
+            let (status, _, deleted) = http_runs::request_response_at(
+                &f.controller,
+                "DELETE",
+                "/fixture/api/v1/chats",
+                &json!({"chatId": CHAT}).to_string(),
+            )
+            .await;
+            assert_eq!(status, 200, "{deleted}");
+            timeout(WAIT, release.entered.notified()).await.unwrap();
+            let event = timeout(WAIT, async {
+                loop {
+                    let event = browser.next_matching(&["chat-session-deleted"]).await;
+                    if event["chatId"] == CHAT {
+                        return event;
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(event["type"], "chat-session-deleted");
+            assert!(!surface.registry().has_chat(CHAT));
+            assert!(surface.ownership.has_pending(CHAT));
+
+            let mut input = f.start_input();
+            input["chatId"] = json!(CHAT);
+            input["title"] = json!("Replacement chat");
+            let (status, _, refused) = f.http("POST", "start", input.clone()).await;
+            assert_eq!(status, 409, "{refused}");
+            assert_eq!(refused["errorCode"], "OWNERSHIP_TRANSFER_PENDING");
+            assert_eq!(refused["retryable"], true);
+            assert!(!surface.registry().has_chat(CHAT));
+            assert_eq!(release.released.get(), 0);
+
+            release.proceed.notify_one();
+            timeout(WAIT, surface.ownership.wait_for_provider_cleanup())
+                .await
+                .unwrap();
+            assert_eq!(release.released.get(), 1);
+            assert!(!surface.ownership.has_pending(CHAT));
+            let (status, _, admitted) = f.http("POST", "start", input).await;
+            assert_eq!(status, 202, "{admitted}");
+            assert_eq!(admitted["chatId"], CHAT);
+            assert!(surface.registry().has_chat(CHAT));
+            f.close().await;
+        })
+        .await;
 }

@@ -22,7 +22,7 @@ use garcon_chats::{
     },
     registry_contracts::{CarryOverMigrationQuarantine, CarryOverSegmentRef, ChatRegistrySnapshot},
     store::{
-        ChatRegistry, ChatRegistryOptions, ChatRegistryPatch, NewChatRegistryEntry,
+        ChatRegistry, ChatRegistryOptions, ChatRegistryPatch, NewChatRegistryEntry, RegistryEvent,
         RegistryWriteFailure, RegistryWriter,
     },
 };
@@ -880,6 +880,55 @@ async fn provider_release_does_not_delay_other_controller_deletes_or_touch_recre
             );
             assert!(!registry.has_chat(B));
             assert_eq!(*ledger.calls.borrow(), [A, B]);
+            assert_eq!(read(directory.path()).await, EMPTY);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_removed_chat_stays_pending_until_its_provider_release_settles() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = workspace();
+            let registry = ChatRegistry::open(directory.path()).await.unwrap();
+            add(&registry, A, Some(EXECUTOR), "source-epoch");
+            registry.flush().await.unwrap();
+            let agents = Rc::new(Directory::default());
+            agents.online.borrow_mut().insert(EXECUTOR.to_owned());
+            let (entered, started) = oneshot::channel();
+            let (release, proceed) = oneshot::channel();
+            agents.native.gate.replace(Some((entered, proceed)));
+            let journal = AgentOwnershipJournal::open(
+                directory.path(),
+                registry.clone(),
+                agents.clone(),
+                Rc::new(Ledger::default()),
+                Rc::new(|_| true),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            let pending_at_removal = Rc::new(Cell::new(None));
+            let _subscription = registry.subscribe(Rc::new({
+                let journal = journal.clone();
+                let pending_at_removal = pending_at_removal.clone();
+                move |event| {
+                    if let RegistryEvent::ChatRemoved(chat, _) = event
+                        && chat.to_string() == A
+                    {
+                        pending_at_removal.set(Some(journal.has_pending(A)));
+                    }
+                    Ok(())
+                }
+            }));
+            journal.delete(A).await.unwrap();
+            started.await.unwrap();
+            assert_eq!(pending_at_removal.get(), Some(true));
+            assert!(!registry.has_chat(A));
+            assert!(journal.has_pending(A));
+            release.send(()).unwrap();
+            journal.drain().await;
+            assert!(!journal.has_pending(A));
             assert_eq!(read(directory.path()).await, EMPTY);
         })
         .await;
