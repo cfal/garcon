@@ -1,0 +1,564 @@
+use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
+
+use async_trait::async_trait;
+use futures::future::LocalBoxFuture;
+use garcon_base::keyed_lock::KeyedLock;
+use garcon_chats::{
+    agent_ownership_journal::{
+        AgentOwnershipJournal, OwnershipAgent, OwnershipAgentDirectory, OwnershipLedger,
+    },
+    chat_list_projector::{ChatListProjector, ChatListProjectorDeps, ChatListSettings},
+    chat_tag_mutation_service::ChatTagMutationService,
+    metadata_store::{MetadataIndex, ledger_transcript_source::LedgerMetadataSource},
+    registry_entry_codec::normalize_chat_registry_entry,
+    store::{ChatRegistry, NewChatRegistryEntry},
+};
+use garcon_contract::{
+    chat_command_contracts::CommandRoutingOverrides,
+    chat_id::{ChatId, parse_chat_id},
+    chat_types::parse_chat_message,
+    executors::AgentExecutionTarget,
+};
+use garcon_execution::{
+    catalog_service::AgentCatalogService,
+    command_chat_projection::CommandChatProjection,
+    command_ledger::{CommandLedger, command_ledger_key},
+    command_support::CommandSupport,
+    fork_chat::{ForkChatService, ForkSessionRequest, ForkSessions},
+    fork_commands::ForkCommands,
+    fork_native_history_reader::ForkNativeHistoryInput,
+    managed_operation::{
+        ManagedAttemptFence, ManagedAttemptFenced, ManagedCheckpoint, ManagedDispatchError,
+        ManagedForkSettings, ManagedPointFork, ManagedStopOutcome, ManagedTurnEvent,
+        ManagedTurnEvidence, ManagedTurnKey, dispatch::classify_dispatch_failure,
+        observer::ManagedTurnObserver,
+    },
+    session_commands::SessionCommands,
+    session_types::{ForkedAgentSessionOutcome, NativeForkCleanup, StartedAgentSession},
+    turn_identity::TurnIdentity,
+    types::{ChatExecutionCommands, ExecutionOperationResult},
+};
+use garcon_interface::{integration::AgentIntegration, resources::AgentResourceScope};
+use garcon_js::{OptionalNullable, clock::ManualClock, json::Opaque};
+use garcon_ledger::{
+    contracts::{
+        LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, TranscriptView, TranscriptViewStatus,
+        transcript_view_id,
+    },
+    service::TranscriptLedgerService,
+    sqlite_operations::LedgerResult,
+    store::{InitializeViewInput, LedgerKey, TranscriptLedgerStore, TranscriptReadSignal},
+    view_reader::TranscriptViewAdoption,
+};
+use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
+use garcon_stores::settings::SettingsStore;
+use serde_json::{Value, json};
+use tokio::{sync::Notify, task::LocalSet};
+
+use super::{ChatExecutionCoordinator, Ports, fixture};
+
+const SOURCE: &str = "1783725900000100";
+const CHILD: &str = "1783725900000101";
+const SOURCE_VIEW: &str = "source-view";
+const TURN: &str = "managed-first-turn";
+const AT: &str = "2026-12-01T09:00:00.000Z";
+
+struct Directory(Rc<AgentIntegration>);
+
+impl ExecutionIntegrationDirectory for Directory {
+    fn require_integration(
+        &self,
+        _: &AgentExecutionTarget,
+    ) -> ExecutionOperationResult<Rc<AgentIntegration>> {
+        Ok(self.0.clone())
+    }
+
+    fn known_integration(&self, _: &AgentExecutionTarget) -> Option<Rc<AgentIntegration>> {
+        Some(self.0.clone())
+    }
+
+    fn integrations_for(&self, _: &str) -> ExecutionOperationResult<Vec<Rc<AgentIntegration>>> {
+        Ok(vec![self.0.clone()])
+    }
+
+    fn is_ready(&self, _: &str) -> bool {
+        true
+    }
+}
+
+#[derive(Default)]
+struct Gate {
+    armed: std::cell::Cell<bool>,
+    parked: Notify,
+    released: Notify,
+}
+
+impl Gate {
+    async fn pass(&self) {
+        if self.armed.replace(false) {
+            self.parked.notify_one();
+            self.released.notified().await;
+        }
+    }
+}
+
+struct GatedAdoption(Rc<Gate>);
+
+impl TranscriptViewAdoption for GatedAdoption {
+    fn ensure<'a>(
+        &'a self,
+        _: &'a LedgerKey,
+        _: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        Box::pin(async move {
+            self.0.pass().await;
+            Ok(TranscriptView {
+                view_id: transcript_view_id(SOURCE_VIEW)?,
+                status: TranscriptViewStatus::Current,
+                created_at: AT.into(),
+                content_start_ordinal: 1,
+            })
+        })
+    }
+}
+
+#[derive(Default)]
+struct NativeForks {
+    calls: RefCell<Vec<Value>>,
+}
+
+#[async_trait(?Send)]
+impl ForkSessions for NativeForks {
+    async fn fork(
+        &self,
+        request: ForkSessionRequest<'_>,
+    ) -> ExecutionOperationResult<Option<ForkedAgentSessionOutcome>> {
+        self.calls.borrow_mut().push(json!({
+            "fork": request.point.as_ref().map(|point| point.ordinal),
+            "providerMeta": request.point.and_then(|point| point.provider_meta).map(Opaque::as_value),
+        }));
+        let session = StartedAgentSession {
+            agent_session_id: "child-native-session".into(),
+            native_session: None,
+            native_seed_receipt: None,
+        };
+        Ok(Some(ForkedAgentSessionOutcome::Materialized {
+            cleanup: Box::new(NativeForkCleanup {
+                scope: AgentResourceScope {
+                    executor_id: "local".into(),
+                    instance_id: "managed-fixture".into(),
+                    integration_id: "test".into(),
+                },
+                session: session.clone(),
+            }),
+            session,
+        }))
+    }
+
+    async fn discard(&self, cleanup: &NativeForkCleanup) -> ExecutionOperationResult<()> {
+        self.calls
+            .borrow_mut()
+            .push(json!({"discard": cleanup.session.agent_session_id}));
+        Ok(())
+    }
+
+    async fn read_history(
+        &self,
+        _: ForkNativeHistoryInput<'_>,
+    ) -> ExecutionOperationResult<Option<Vec<LedgerRowDraft>>> {
+        Ok(None)
+    }
+}
+
+struct NoAgents;
+
+impl OwnershipAgentDirectory for NoAgents {
+    fn get(&self, _: &str, _: Option<&str>) -> Option<OwnershipAgent> {
+        None
+    }
+}
+
+struct Ledger(Rc<TranscriptLedgerStore>);
+
+#[async_trait(?Send)]
+impl OwnershipLedger for Ledger {
+    async fn delete_chat(&self, chat_id: &str) -> ExecutionOperationResult<()> {
+        self.0.delete_chat_for_test(chat_id).await
+    }
+}
+
+struct Lists;
+
+impl ChatListSettings for Lists {
+    fn pinned_chat_ids(&self) -> Vec<String> {
+        vec![]
+    }
+
+    fn normal_chat_ids(&self) -> Vec<String> {
+        vec![]
+    }
+
+    fn archived_chat_ids(&self) -> Vec<String> {
+        vec![]
+    }
+
+    fn chat_name(&self, _: &ChatId) -> Option<String> {
+        None
+    }
+}
+
+struct Harness {
+    queue: Rc<ChatExecutionCoordinator>,
+    ports: Rc<Ports>,
+    forks: Rc<NativeForks>,
+    gate: Rc<Gate>,
+    chats: Rc<ChatRegistry>,
+    commands: Rc<ForkCommands>,
+    observer: Rc<ManagedTurnObserver>,
+    lock: Rc<KeyedLock>,
+}
+
+fn id(value: &str) -> ChatId {
+    parse_chat_id(&json!(value)).unwrap()
+}
+
+fn checkpoint() -> ManagedCheckpoint {
+    ManagedCheckpoint {
+        source: ManagedTurnKey {
+            chat_id: id(SOURCE),
+            turn_id: "source-turn".into(),
+        },
+        transcript_view_id: SOURCE_VIEW.into(),
+        ordinal: 2,
+        anchor_ordinal: 1,
+        agent_ownership_epoch: "owner".into(),
+    }
+}
+
+fn request(fence: &ManagedAttemptFence) -> ManagedPointFork {
+    ManagedPointFork {
+        checkpoint: checkpoint(),
+        chat_id: id(CHILD),
+        client_request_id: "managed-request".into(),
+        client_message_id: "managed-message".into(),
+        turn_id: TURN.into(),
+        command: "Revise the synthetic draft".into(),
+        settings: ManagedForkSettings {
+            permission_mode: None,
+            thinking_mode: None,
+            agent_settings: None,
+            model: None,
+            routing: CommandRoutingOverrides {
+                api_provider_id: OptionalNullable::ABSENT,
+                model_endpoint_id: OptionalNullable::ABSENT,
+                model_protocol: OptionalNullable::ABSENT,
+            },
+        },
+        fence: fence.clone(),
+    }
+}
+
+fn child_turn() -> TurnIdentity {
+    TurnIdentity {
+        turn_id: Some(TURN.into()),
+        client_request_id: None,
+    }
+}
+
+async fn harness(root: &Path, scenario: &str) -> Harness {
+    let (queue, ports) = fixture(scenario);
+    let chats = ChatRegistry::open(root).await.unwrap();
+    let row = json!({
+        "agentId": "test", "model": "test-model", "agentOwnershipEpoch": "owner",
+        "projectPath": "/project", "agentSessionId": "source-native-session",
+        "agentSettingsById": {"test": {"ownerId": "test", "schemaVersion": 1, "values": {}}},
+        "carryOverSegments": [], "carryOverMigrationQuarantine": null, "nativeSeedReceipt": null,
+        "parentChatId": null, "lineage": null,
+    });
+    chats
+        .add_chat(NewChatRegistryEntry {
+            id: id(SOURCE),
+            entry: normalize_chat_registry_entry(row.as_object().unwrap(), SOURCE).unwrap(),
+        })
+        .unwrap();
+    let store = Rc::new(
+        TranscriptLedgerStore::new_managed(root.to_str().unwrap(), Default::default()).unwrap(),
+    );
+    store
+        .seed_view_for_test(
+            SOURCE,
+            InitializeViewInput {
+                view_id: Some(transcript_view_id(SOURCE_VIEW).unwrap()),
+                content_start_ordinal: 1,
+                rows: &[
+                    LedgerRowDraft {
+                        at: AT.into(),
+                        provider_meta: Some(json!({"position": "source-reply"}).into()),
+                        data: LedgerRowData::ProviderRow {
+                            message: parse_chat_message(&json!({
+                                "type": "assistant-message", "timestamp": AT,
+                                "content": "Synthetic source reply",
+                            }))
+                            .unwrap()
+                            .unwrap(),
+                        },
+                    },
+                    LedgerRowDraft {
+                        at: AT.into(),
+                        provider_meta: None,
+                        data: LedgerRowData::RunEnded {
+                            outcome: RunOutcome::Finished,
+                            origin: RunOrigin::Provider,
+                            error: None,
+                        },
+                    },
+                ],
+            },
+        )
+        .await
+        .unwrap();
+    let settings = SettingsStore::open(root.to_str().unwrap(), Default::default())
+        .await
+        .unwrap();
+    let metadata = MetadataIndex::open(
+        chats.clone(),
+        Rc::new(LedgerMetadataSource::new(store.clone())),
+        Default::default(),
+    )
+    .await;
+    let ownership = AgentOwnershipJournal::open(
+        root,
+        chats.clone(),
+        Rc::new(NoAgents),
+        Rc::new(Ledger(store.clone())),
+        Rc::new(|id| id == "local"),
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    let integration = crate::adoption_adapters::fixture_integration(None, None);
+    let directory = Rc::new(AgentDirectory::new(Rc::new(Directory(integration))));
+    let gate = Rc::new(Gate::default());
+    let lock = Rc::new(KeyedLock::new());
+    let session = Rc::new(SessionCommands {
+        support: CommandSupport {
+            chats: chats.clone(),
+            adoption: Rc::new(GatedAdoption(gate.clone())),
+            transcripts: store.clone(),
+            chat_mutation_lock: lock.clone(),
+            now: Rc::new(|| 0.0),
+            tasks: Default::default(),
+        },
+        queue: queue.clone(),
+        ledger: Rc::new(
+            CommandLedger::new(Default::default(), Rc::new(ManualClock::new(60_123))).unwrap(),
+        ),
+        catalog: Rc::new(AgentCatalogService::new(
+            directory.clone(),
+            Rc::new(super::session_commands::Unused),
+        )),
+        directory,
+        tags: ChatTagMutationService::new(
+            chats.clone(),
+            lock.clone(),
+            Rc::new(super::session_commands::Unused),
+            Rc::new(super::session_commands::Unused),
+        ),
+        transcripts: store.clone(),
+        new_id: Rc::new(|| "unmanaged-turn".into()),
+    });
+    let forks = Rc::new(NativeForks::default());
+    let projector = Rc::new(CommandChatProjection {
+        projector: Rc::new(ChatListProjector::new(ChatListProjectorDeps {
+            registry: chats.clone(),
+            settings: Rc::new(Lists),
+            metadata: metadata.clone(),
+            processing_phase: Rc::new(|_| None),
+            has_pending_user_action: Rc::new(|_| false),
+            can_reload_from_native_history: Rc::new(|_, _| false),
+        })),
+        capture_fanout: Rc::new(|_| Box::pin(async {})),
+    });
+    let commands = Rc::new(ForkCommands {
+        session,
+        projector,
+        fork: Rc::new(ForkChatService {
+            registry: chats.clone(),
+            settings,
+            metadata,
+            ledger: store.clone(),
+            ownership,
+            sessions: forks.clone(),
+            clock: Rc::new(ManualClock::new(60_123)),
+            new_ownership_epoch: Some(Rc::new(|| "child-epoch".into())),
+        }),
+    });
+    let observer = ManagedTurnObserver::new(
+        chats.clone(),
+        Rc::new(TranscriptLedgerService::new(store, Default::default())),
+        queue.as_ref(),
+    );
+    Harness {
+        queue,
+        ports,
+        forks,
+        gate,
+        chats,
+        commands,
+        observer,
+        lock,
+    }
+}
+
+fn runs(ports: &Ports) -> usize {
+    ports
+        .effects
+        .borrow()
+        .iter()
+        .filter(|effect| effect[0] == "run")
+        .count()
+}
+
+async fn stop_while_parked(harness: &Harness, fence: &ManagedAttemptFence, park: &Notify) {
+    park.notified().await;
+    fence.close();
+    let stopped = harness
+        .queue
+        .stop_exact_turn(CHILD, &child_turn())
+        .await
+        .unwrap();
+    assert_eq!(stopped, ManagedStopOutcome::NotCurrent);
+}
+
+#[tokio::test]
+async fn a_stop_while_a_managed_fork_waits_for_locks_or_validation_prevents_native_work() {
+    LocalSet::new()
+        .run_until(async {
+            for parked_in_validation in [false, true] {
+                let root = tempfile::tempdir().unwrap();
+                let harness = harness(root.path(), "managed-fence").await;
+                let fence = ManagedAttemptFence::new();
+                let held = Rc::new(Notify::new());
+                let lock_parked = Rc::new(Notify::new());
+                let holder = (!parked_in_validation).then(|| {
+                    let (lock, held, lock_parked) =
+                        (harness.lock.clone(), held.clone(), lock_parked.clone());
+                    tokio::task::spawn_local(async move {
+                        lock.run_exclusive(
+                            &format!("chat:{SOURCE}"),
+                            || async {
+                                lock_parked.notify_one();
+                                held.notified().await;
+                            },
+                            None,
+                        )
+                        .await
+                    })
+                });
+                if parked_in_validation {
+                    harness.gate.armed.set(true);
+                } else {
+                    lock_parked.notified().await;
+                    lock_parked.notify_one();
+                }
+                let submitted = harness
+                    .commands
+                    .submit_managed_point_fork_run(request(&fence));
+                let race = async {
+                    if parked_in_validation {
+                        stop_while_parked(&harness, &fence, &harness.gate.parked).await;
+                        harness.gate.released.notify_one();
+                    } else {
+                        stop_while_parked(&harness, &fence, &lock_parked).await;
+                        held.notify_one();
+                    }
+                };
+                let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+                    tokio::join!(submitted, race)
+                })
+                .await
+                .unwrap();
+                if let Some(holder) = holder {
+                    holder.await.unwrap().unwrap();
+                }
+                let error = result.unwrap_err();
+                assert!(error.is::<ManagedAttemptFenced>(), "{error}");
+                let record = harness
+                    .commands
+                    .session
+                    .ledger
+                    .get_record(&command_ledger_key("fork-run", CHILD, "managed-request"))
+                    .await;
+                assert!(matches!(
+                    classify_dispatch_failure(record.as_ref(), error),
+                    ManagedDispatchError::Refused(_)
+                ));
+                harness.queue.wait_for_dispatches().await.unwrap();
+                assert!(harness.forks.calls.borrow().is_empty());
+                assert_eq!(runs(&harness.ports), 0);
+                assert!(!harness.chats.has_chat(CHILD));
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_first_child_turn_that_fails_before_starting_settles_its_watch_and_keeps_the_child() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let harness = harness(root.path(), "literal-admission-failed").await;
+            let mut watch = harness
+                .observer
+                .watch(ManagedTurnKey {
+                    chat_id: id(CHILD),
+                    turn_id: TURN.into(),
+                })
+                .unwrap();
+            let fence = ManagedAttemptFence::new();
+            let accepted = harness
+                .commands
+                .submit_managed_point_fork_run(request(&fence))
+                .await
+                .unwrap();
+            assert_eq!(accepted.accepted.turn_id, TURN);
+            harness.ports.launched.notified().await;
+            harness.ports.released.notify_one();
+            let settled = tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    match watch.next().await {
+                        Some(ManagedTurnEvent::Settled { evidence }) => return evidence,
+                        Some(_) => {}
+                        None => panic!("watch ended without settlement"),
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                settled,
+                ManagedTurnEvidence::Failed {
+                    code: "DISPATCH_FAILED".into(),
+                    message: Some("Unavailable executable".into()),
+                }
+            );
+            harness.queue.wait_for_dispatches().await.unwrap();
+            harness.queue.wait_for_execution_owners().await;
+            assert!(!harness.queue.owns_execution(CHILD));
+            assert_eq!(
+                *harness.forks.calls.borrow(),
+                [json!({"fork": 2, "providerMeta": {"position": "source-reply"}})]
+            );
+            let child = harness.chats.get_chat(CHILD).unwrap();
+            assert_eq!(
+                child.agent_session_id.as_deref(),
+                Some("child-native-session")
+            );
+            let lineage = child.lineage.unwrap();
+            assert_eq!(
+                (lineage.ordinal, lineage.transcript_view_id.as_str()),
+                (2, SOURCE_VIEW)
+            );
+        })
+        .await;
+}
