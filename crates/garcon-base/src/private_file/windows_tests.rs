@@ -66,3 +66,32 @@ async fn restricting_a_junction_refuses_it_and_leaves_its_target_read_only() {
     assert!(fs::metadata(&target).unwrap().permissions().readonly());
     set_read_only(&target, false);
 }
+
+#[tokio::test]
+async fn repairing_before_open_clears_a_read_only_file_and_ignores_a_missing_one() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("ledger.sqlite");
+    read_only_file(&file);
+
+    repair_read_only(&file).unwrap();
+    repair_read_only(root.path().join("ledger.sqlite-wal")).unwrap();
+
+    assert!(!fs::metadata(&file).unwrap().permissions().readonly());
+    fs::write(&file, "rewritten").unwrap();
+}
+
+#[tokio::test]
+async fn repairing_before_open_leaves_a_junction_and_its_target_untouched() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("external");
+    fs::create_dir(&target).unwrap();
+    set_read_only(&target, true);
+    let link = root.path().join("ledger.sqlite");
+    junction(&link, &target);
+
+    repair_read_only(&link).unwrap();
+
+    assert!(fs::metadata(&target).unwrap().permissions().readonly());
+    set_read_only(&target, false);
+}
