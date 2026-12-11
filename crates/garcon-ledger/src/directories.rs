@@ -14,6 +14,13 @@ use crate::file_stat::{
 pub const LEGACY_LEDGER_FILENAME: &str = "ledger.sqlite";
 pub const V4_LEDGER_FILENAME: &str = "ledger-v4.sqlite";
 
+pub(crate) fn is_chat_directory_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LedgerFormat {
     Legacy,

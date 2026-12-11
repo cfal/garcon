@@ -29,7 +29,7 @@ use crate::{
         LedgerUserInputDetail, PREAMBLES_UPDATED_MESSAGE, TranscriptNativeActivityState,
         TranscriptPage, TranscriptView, TranscriptViewId, transcript_view_id,
     },
-    directories::LedgerFormat,
+    directories::{LedgerFormat, is_chat_directory_name},
     errors::{LedgerCodecError, LedgerError},
     failure_fences::{LedgerFailureFences, SharedLedgerFailure},
     input_composition::{compose_input_prompt, read_resend_candidates},
@@ -698,13 +698,6 @@ fn validate_chat_directory_name(chat_id: &str) -> LedgerResult<()> {
         return Err(type_error("Chat ID is not a safe ledger directory name"));
     }
     Ok(())
-}
-
-fn is_chat_directory_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 pub(crate) fn validate_content_start_ordinal(value: u64, row_count: usize) -> LedgerResult<()> {

@@ -17,7 +17,7 @@ use tokio_util::task::TaskTracker;
 use crate::{
     connection_entry::{ConnectionCloseAttempt, ConnectionEntry},
     connection_setup::{CloseStaging, LedgerSynchronous},
-    directories::ensure_ledger_root_directory,
+    directories::{ensure_ledger_root_directory, is_chat_directory_name},
     fault_points,
 };
 
@@ -523,11 +523,4 @@ impl CloseOutcome {
             Self::Lost(failure) => Err(failure),
         }
     }
-}
-
-fn is_chat_directory_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }

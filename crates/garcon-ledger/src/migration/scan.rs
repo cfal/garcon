@@ -2,6 +2,11 @@ use std::{fs, io, path::Path};
 
 use garcon_base::log::Logger;
 
+use crate::{
+    directories::is_chat_directory_name,
+    file_stat::{RegularFileProbe, probe_regular_file},
+};
+
 use super::files::{ChatFiles, non_empty_size, sidecar};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,11 +72,4 @@ fn scan_entry(entry: io::Result<fs::DirEntry>) -> io::Result<Option<ScannedChat>
         kind,
         source_bytes: legacy_bytes + non_empty_size(&sidecar(&legacy, "-wal"))?,
     }))
-}
-
-fn is_chat_directory_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
