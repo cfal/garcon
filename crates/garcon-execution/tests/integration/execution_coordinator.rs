@@ -90,6 +90,8 @@ mod coordinator_control_terminal;
 mod cwd_write_failure;
 #[path = "../support/delete_command.rs"]
 mod delete_command;
+#[path = "../support/managed_operations.rs"]
+mod managed_operations;
 #[path = "../support/permission_commands.rs"]
 mod permission_commands;
 #[path = "../support/queue_commands.rs"]

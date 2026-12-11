@@ -273,7 +273,7 @@ impl ExecutionIntegrationDirectory for DirectoryFixture {
     }
 }
 
-fn fixture_integration(
+pub(crate) fn fixture_integration(
     native_history_import: Option<Rc<dyn AgentHistoryImport>>,
     native_sessions: Option<Rc<dyn AgentNativeSessionAccess>>,
 ) -> Rc<AgentIntegration> {
