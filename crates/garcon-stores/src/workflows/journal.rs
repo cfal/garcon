@@ -1179,17 +1179,18 @@ pub(crate) fn close_intake(
         });
     }
     state.require_admitting()?;
-    attempt_state(
+    let settled = attempt_state(
         db,
         &request.run_id,
         &request.producer_operation_id,
         request.attempt,
     )?;
-    if operation_state(db, &request.run_id, &request.producer_operation_id)?.attempts
-        != request.attempt
+    if settled != AttemptStatus::Succeeded
+        || operation_state(db, &request.run_id, &request.producer_operation_id)?.attempts
+            != request.attempt
     {
         return Err(conflict(
-            "Only the producer's latest attempt can close its intake.",
+            "Only the producer's latest successful attempt can close its intake.",
         ));
     }
     let (sequence, version) = append_event(

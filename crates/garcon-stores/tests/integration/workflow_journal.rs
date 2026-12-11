@@ -905,6 +905,8 @@ fn signal_items_are_keyed_per_producer_and_close_once() {
         }))
     };
     assert_eq!(kind(close(2)), WorkflowStoreErrorKind::NotFound);
+    assert_eq!(kind(close(1)), WorkflowStoreErrorKind::Conflict);
+    harness.settle(&research.id, 1, succeeded(None));
     let closed = close(1).unwrap();
     assert_eq!(closed.items, 2);
     assert_eq!(close(1).unwrap(), closed);
@@ -915,6 +917,22 @@ fn signal_items_are_keyed_per_producer_and_close_once() {
     let events = harness
         .block(harness.journal.events(RUN.into(), None))
         .unwrap();
+    let history: Vec<_> = events
+        .events
+        .iter()
+        .map(|event| match &event.event {
+            JournalEventKind::Signal { item_key, .. } => format!("signal {item_key}"),
+            JournalEventKind::Succeeded { attempt, .. } => format!("succeeded {attempt}"),
+            JournalEventKind::IntakeClosed { attempt, items, .. } => {
+                format!("closed {attempt} with {items}")
+            }
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        history,
+        ["signal F-7", "signal F-9", "succeeded 1", "closed 1 with 2"]
+    );
     let sources: Vec<_> = events
         .events
         .iter()
