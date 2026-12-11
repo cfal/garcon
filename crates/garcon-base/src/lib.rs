@@ -20,6 +20,7 @@ pub mod keyed_lock;
 pub mod listener_set;
 pub mod log;
 pub mod operation_result;
+pub mod owned_worker;
 pub mod panic_containment;
 pub mod path_boundary;
 pub mod persistence;

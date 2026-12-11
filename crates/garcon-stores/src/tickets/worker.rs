@@ -73,8 +73,7 @@ impl TicketDb {
 
     #[cfg(feature = "test-support")]
     pub(super) fn seal_observer_for_test(&self) -> impl Future<Output = ()> + Send + 'static {
-        let quota = self.db.normal_quota_for_test();
-        async move { assert!(quota.acquire_many_owned(CAPACITY as u32).await.is_err()) }
+        self.db.sealed().clone().cancelled_owned()
     }
 
     pub fn store_id(&self) -> &str {
