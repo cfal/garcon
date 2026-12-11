@@ -49,7 +49,10 @@ use tokio::{
 
 use super::{
     DriverDeps, WorkflowDriver,
-    ports::{ApprovedLaunch, LaunchAdmission, LaunchCheck, ManagedExecution, TurnEvents},
+    ports::{
+        AdmissionGeneration, ApprovedLaunch, LaunchAdmission, LaunchCheck, ManagedExecution,
+        TurnEvents,
+    },
 };
 
 mod races;
@@ -144,6 +147,7 @@ fn agent_launch(executor_id: &str, agent_id: &str, model: &str) -> ApprovedLaunc
             thinking_mode: ThinkingMode::None,
             agent_settings: create_empty_agent_settings("claude"),
         },
+        generation: AdmissionGeneration::default(),
     }
 }
 
@@ -158,8 +162,11 @@ pub(super) struct Checked {
 #[derive(Default)]
 pub(super) struct FakeAdmission {
     calls: Cell<usize>,
+    confirmed: Cell<usize>,
     checks: RefCell<Vec<Checked>>,
     refuse: Cell<bool>,
+    refuse_confirmation: Cell<bool>,
+    gate: RefCell<Option<(usize, oneshot::Receiver<()>)>>,
     scripted: RefCell<VecDeque<ApprovedLaunch>>,
     by_action: RefCell<HashMap<String, ApprovedLaunch>>,
 }
@@ -176,11 +183,35 @@ impl FakeAdmission {
     fn for_action(&self, action: &str, launch: ApprovedLaunch) {
         self.by_action.borrow_mut().insert(action.into(), launch);
     }
+
+    fn hold_call(&self, call: usize) -> oneshot::Sender<()> {
+        let (release, held) = oneshot::channel();
+        self.gate.replace(Some((call, held)));
+        release
+    }
 }
 
+fn revoked() -> DomainError {
+    DomainError::new(
+        ErrorCode::VALIDATION_FAILED,
+        "The executor grant was revoked.",
+        403,
+        false,
+    )
+}
+
+#[async_trait(?Send)]
 impl LaunchAdmission for FakeAdmission {
-    fn recheck(&self, check: &LaunchCheck<'_>) -> Result<ApprovedLaunch, DomainError> {
+    async fn recheck(&self, check: &LaunchCheck<'_>) -> Result<ApprovedLaunch, DomainError> {
         self.calls.set(self.calls.get() + 1);
+        let gated = self
+            .gate
+            .borrow()
+            .as_ref()
+            .is_some_and(|(call, _)| *call == self.calls.get());
+        if gated && let Some((_, held)) = self.gate.borrow_mut().take() {
+            let _ = held.await;
+        }
         self.checks.borrow_mut().push(Checked {
             run_id: check.run_id.into(),
             action_id: check.action.id.clone(),
@@ -188,12 +219,7 @@ impl LaunchAdmission for FakeAdmission {
             fork_chat: check.fork_source.map(|source| source.chat_id.clone()),
         });
         if self.refuse.get() {
-            return Err(DomainError::new(
-                ErrorCode::VALIDATION_FAILED,
-                "The executor grant was revoked.",
-                403,
-                false,
-            ));
+            return Err(revoked());
         }
         if let Some(scripted) = self.scripted.borrow_mut().pop_front() {
             return Ok(scripted);
@@ -204,6 +230,14 @@ impl LaunchAdmission for FakeAdmission {
             .get(&check.action.id)
             .cloned()
             .unwrap_or_else(|| launch(EXECUTOR, "synthetic-model")))
+    }
+
+    fn confirm(&self, _: &LaunchCheck<'_>, _: &ApprovedLaunch) -> Result<(), DomainError> {
+        self.confirmed.set(self.confirmed.get() + 1);
+        if self.refuse_confirmation.get() {
+            return Err(revoked());
+        }
+        Ok(())
     }
 }
 
