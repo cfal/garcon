@@ -28,7 +28,7 @@ thread_local! {
     static WATCHDOG: RefCell<Option<Arc<Watchdog>>> = const { RefCell::new(None) };
 }
 
-pub fn enter(direction: String, original_budget: Duration) {
+pub(crate) fn enter(direction: String, original_budget: Duration) {
     update(|p, now| {
         p.direction = direction;
         p.deadline = now + original_budget.max(LIMIT);
@@ -37,7 +37,7 @@ pub fn enter(direction: String, original_budget: Duration) {
     });
 }
 
-pub fn teardown() {
+pub(crate) fn teardown() {
     update(|p, now| {
         p.direction = "test".into();
         p.phase = "teardown";
@@ -46,7 +46,7 @@ pub fn teardown() {
     });
 }
 
-pub fn phase(phase: &'static str) {
+pub(crate) fn phase(phase: &'static str) {
     update(|p, _| {
         p.phase = phase;
         p.step.clear();
@@ -66,7 +66,7 @@ fn update(change: impl FnOnce(&mut Progress, Instant)) {
     });
 }
 
-pub fn mark(step: impl Into<String>) {
+pub(crate) fn mark(step: impl Into<String>) {
     WATCHDOG.with_borrow(|slot| {
         if let Some(watchdog) = slot {
             let mut p = watchdog.progress.lock().unwrap();
@@ -123,7 +123,7 @@ impl Watchdog {
     }
 }
 
-pub fn run_guarded(name: &'static str, test: impl FnOnce()) {
+pub(crate) fn run_guarded(name: &'static str, test: impl FnOnce()) {
     let now = Instant::now();
     let watchdog = Arc::new(Watchdog {
         name,

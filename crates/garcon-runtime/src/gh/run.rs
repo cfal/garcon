@@ -395,12 +395,12 @@ pub fn run_gh_mutation(
     })
 }
 
-pub fn parse_gh_json(stdout: &str, command: &str) -> ExecutorResult<Value> {
+pub(crate) fn parse_gh_json(stdout: &str, command: &str) -> ExecutorResult<Value> {
     json::from_str(stdout)
         .map_err(|_| format!("gh {command} returned malformed JSON output.").into())
 }
 
-pub async fn run_gh_json(
+pub(crate) async fn run_gh_json(
     cwd: &str,
     args: Vec<String>,
     options: GhCommandOptions,
@@ -410,7 +410,7 @@ pub async fn run_gh_json(
     parse_gh_json(&result.stdout, &command)
 }
 
-pub async fn assert_accessible_directory(project: &str) -> ExecutorResult<()> {
+pub(crate) async fn assert_accessible_directory(project: &str) -> ExecutorResult<()> {
     tokio::fs::metadata(project)
         .await
         .map_err(|_| format!("Unable to access project directory: {project}"))?;

@@ -65,7 +65,7 @@ async fn stale_temporary_git_indexes(
     Ok(paths)
 }
 
-pub async fn create_temporary_git_index(
+pub(crate) async fn create_temporary_git_index(
     project_path: &str,
     signal: Option<CancellationToken>,
     environment: &TemporaryGitIndexEnvironment,

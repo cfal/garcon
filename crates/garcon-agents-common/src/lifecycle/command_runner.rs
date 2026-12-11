@@ -216,7 +216,7 @@ impl CommandReaders {
     }
 }
 
-pub type Termination = Shared<LocalBoxFuture<'static, Result<bool, String>>>;
+pub(crate) type Termination = Shared<LocalBoxFuture<'static, Result<bool, String>>>;
 
 pub fn start_termination<F: Future<Output = bool> + 'static>(
     current: Option<Termination>,

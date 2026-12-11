@@ -1,4 +1,4 @@
-pub const LIST_QUERY: &str = "query($owner:String!,$name:String!,$endCursor:String){
+pub(crate) const LIST_QUERY: &str = "query($owner:String!,$name:String!,$endCursor:String){
   viewer{id login}
   repository(owner:$owner,name:$name){
     nameWithOwner url
@@ -17,28 +17,29 @@ pub const LIST_QUERY: &str = "query($owner:String!,$name:String!,$endCursor:Stri
   }
 }";
 
-pub const REQUESTED_QUERY: &str = "query($requested:String!,$endCursor:String){
+pub(crate) const REQUESTED_QUERY: &str = "query($requested:String!,$endCursor:String){
   viewer{id login}
   requested:search(query:$requested,type:ISSUE,first:100,after:$endCursor){
     issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number}}
   }
 }";
 
-pub const LABELS_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
+pub(crate) const LABELS_QUERY: &str =
+    "query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
   viewer{id login}
   repository(owner:$owner,name:$name){nameWithOwner url pullRequest(number:$number){
     labels(first:100,after:$endCursor){nodes{name} pageInfo{hasNextPage endCursor}}
   }}
 }";
 
-pub const REVIEW_REQUESTS_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
+pub(crate) const REVIEW_REQUESTS_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
   viewer{id login}
   repository(owner:$owner,name:$name){nameWithOwner url pullRequest(number:$number){
     reviewRequests(first:100,after:$endCursor){nodes{requestedReviewer{__typename ... on User{login}}} pageInfo{hasNextPage endCursor}}
   }}
 }";
 
-pub const REVIEW_TARGET_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
+pub(crate) const REVIEW_TARGET_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
   viewer{id login}
   repository(owner:$owner,name:$name){nameWithOwner url pullRequest(number:$number){
     number state headRefOid

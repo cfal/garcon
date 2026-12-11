@@ -285,7 +285,7 @@ impl Serialize for RpcMethod {
     }
 }
 
-pub const SESSION_INSTALLATION_METHODS: &[RpcMethod] = &[
+pub(crate) const SESSION_INSTALLATION_METHODS: &[RpcMethod] = &[
     RpcMethod::ExecutorDescribe,
     RpcMethod::LifecycleStart,
     RpcMethod::ProducersResume,
@@ -325,7 +325,7 @@ pub struct OutstandingCallState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename = "reply-ack", tag = "type")]
-pub struct ReplyAckFrame {
+pub(crate) struct ReplyAckFrame {
     pub ids: Vec<String>,
 }
 
@@ -361,6 +361,6 @@ pub struct ProducerResumeLaunch<Handle = Opaque> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename = "producer-ack", tag = "type")]
-pub struct ProducerAckFrame {
+pub(crate) struct ProducerAckFrame {
     pub acknowledgements: Vec<ProducerAcknowledgement>,
 }

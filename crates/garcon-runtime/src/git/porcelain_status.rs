@@ -2,7 +2,7 @@ use garcon_contract::git::GitChangeKind;
 use garcon_js::utf16;
 use serde::Serialize;
 
-pub const UNMERGED_STATUSES: &[&str] = &["UU", "AA", "DD", "AU", "UA", "DU", "UD"];
+pub(crate) const UNMERGED_STATUSES: &[&str] = &["UU", "AA", "DD", "AU", "UA", "DU", "UD"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

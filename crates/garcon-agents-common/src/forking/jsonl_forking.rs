@@ -36,11 +36,11 @@ use crate::{
     },
 };
 
-pub type ForkWholeSession =
+pub(crate) type ForkWholeSession =
     dyn Fn(
         AgentNativeForkRequest,
     ) -> LocalBoxFuture<'static, ExecutorResult<Option<AgentEstablishedSession>>>;
-pub type SemanticDigest =
+pub(crate) type SemanticDigest =
     dyn for<'a> Fn(&'a [ChatMessage]) -> LocalBoxFuture<'a, ExecutorResult<String>>;
 
 pub struct JsonlNativeForkingOptions {

@@ -211,7 +211,7 @@ pub fn is_git_cancellation(error: &(dyn std::error::Error + 'static)) -> bool {
             .is_some_and(|error| error.code == GitServiceErrorCode::GIT_TIMEOUT)
 }
 
-pub fn git_operation_signal() -> Option<CancellationToken> {
+pub(crate) fn git_operation_signal() -> Option<CancellationToken> {
     current().map(|context| context.signal.clone())
 }
 

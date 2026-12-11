@@ -36,7 +36,7 @@ pub(super) struct Worker {
 }
 
 impl Worker {
-    pub fn new(answer: Answer) -> Self {
+    pub(crate) fn new(answer: Answer) -> Self {
         Self::with_services(
             ExecutorServices {
                 files: true,
@@ -49,7 +49,7 @@ impl Worker {
         )
     }
 
-    pub fn with_services(services: ExecutorServices, answer: Answer) -> Self {
+    pub(crate) fn with_services(services: ExecutorServices, answer: Answer) -> Self {
         let sessions = Rc::new(RemoteSessions::default());
         let calls = Rc::new(RefCell::new(Vec::new()));
         let mut links = Vec::new();
@@ -90,7 +90,7 @@ impl Worker {
         }
     }
 
-    pub fn methods(&self) -> Vec<(RpcLane, String)> {
+    pub(crate) fn methods(&self) -> Vec<(RpcLane, String)> {
         self.calls
             .borrow()
             .iter()

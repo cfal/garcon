@@ -47,7 +47,8 @@ pub use listener::{ExecutorListenerTls, is_web_socket_upgrade};
 use listener::{Listener, accept_client, listener_connection};
 
 pub const EXECUTOR_NOISE_CONTEXT: &str = "garcon-executor/v1";
-pub const REDIAL_DELAYS_MS: &[u64] = &[0, 5000, 5000, 10000, 10000, 10000, 10000, 10000, 30000];
+pub(crate) const REDIAL_DELAYS_MS: &[u64] =
+    &[0, 5000, 5000, 10000, 10000, 10000, 10000, 10000, 30000];
 const LISTENER_ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 const LISTENER_MAX_PANICS: u32 = 5;
 const LISTENER_MAX_PANIC_BACKOFF: Duration = Duration::from_secs(2);

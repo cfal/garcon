@@ -35,7 +35,7 @@ pub(super) struct Fixture {
 }
 
 impl Fixture {
-    pub fn url(&self, scheme: &str, path: &str) -> String {
+    pub(crate) fn url(&self, scheme: &str, path: &str) -> String {
         format!("{scheme}://127.0.0.1:{}{path}", self.port)
     }
 }

@@ -39,7 +39,7 @@ mod platform {
     const SEPARATOR: u8 = b'/';
     const OWNER_EXECUTE: u32 = 0o100;
 
-    pub fn which_in(name: &OsStr, path: Option<&OsStr>, cwd: &Path) -> Option<PathBuf> {
+    pub(crate) fn which_in(name: &OsStr, path: Option<&OsStr>, cwd: &Path) -> Option<PathBuf> {
         let name = name.as_bytes();
         if name.is_empty() {
             return None;
@@ -103,7 +103,7 @@ mod platform {
 
     const DEFAULT_PATH_EXT: &[&str] = &[".com", ".exe", ".bat", ".cmd"];
 
-    pub fn which_in(name: &OsStr, path: Option<&OsStr>, cwd: &Path) -> Option<PathBuf> {
+    pub(crate) fn which_in(name: &OsStr, path: Option<&OsStr>, cwd: &Path) -> Option<PathBuf> {
         let name = name.encode_wide().collect::<Vec<_>>();
         if name.is_empty() {
             return None;

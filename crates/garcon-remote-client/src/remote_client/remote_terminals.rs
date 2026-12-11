@@ -45,14 +45,14 @@ pub(super) struct RemoteTerminalService {
 }
 
 impl RemoteTerminalService {
-    pub fn new(sessions: Rc<RemoteSessions>) -> Self {
+    pub(crate) fn new(sessions: Rc<RemoteSessions>) -> Self {
         Self {
             sessions,
             attachments: RefCell::default(),
         }
     }
 
-    pub fn receive(
+    pub(crate) fn receive(
         &self,
         frame: TerminalNotification,
         rpc: &Rc<ExecutorRpc>,

@@ -32,7 +32,7 @@ pub fn rpc_lane(
     })
 }
 
-pub fn assert_rpc_lane(
+pub(crate) fn assert_rpc_lane(
     method: RpcMethod,
     request: &Value,
     lane: RpcLane,

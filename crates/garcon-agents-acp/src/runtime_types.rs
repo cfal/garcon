@@ -61,7 +61,9 @@ pub fn assert_acp_execution_open(request: &AcpExecutionRequest) -> ExecutorResul
     Ok(())
 }
 
-pub async fn mark_acp_execution_started(request: &AcpExecutionRequest) -> ExecutorResult<()> {
+pub(crate) async fn mark_acp_execution_started(
+    request: &AcpExecutionRequest,
+) -> ExecutorResult<()> {
     if let Some(admission) = &request.execution_admission {
         admission::mark_execution_started(admission.as_ref()).await?;
     }

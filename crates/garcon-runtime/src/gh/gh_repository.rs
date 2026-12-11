@@ -9,7 +9,7 @@ use super::gh_mappers::{actor, text};
 use super::gh_types::GhCommandOptions;
 use super::run::run_gh_json;
 
-pub async fn resolve_checkout_repository(
+pub(crate) async fn resolve_checkout_repository(
     project: &str,
     expected: Option<&GhRepositoryIdentity>,
     signal: Option<&CancellationToken>,
@@ -37,7 +37,7 @@ pub async fn resolve_checkout_repository(
     Ok(identity)
 }
 
-pub fn repository_fields(repository: &GhRepositoryIdentity) -> Vec<String> {
+pub(crate) fn repository_fields(repository: &GhRepositoryIdentity) -> Vec<String> {
     let mut parts = repository.name_with_owner.split('/');
     let owner = parts.next().unwrap_or("undefined");
     let name = parts.next().unwrap_or("undefined");
@@ -49,7 +49,7 @@ pub fn repository_fields(repository: &GhRepositoryIdentity) -> Vec<String> {
     ]
 }
 
-pub fn require_gh_actor(raw: &Value) -> Result<GhActorIdentity, GitServiceError> {
+pub(crate) fn require_gh_actor(raw: &Value) -> Result<GhActorIdentity, GitServiceError> {
     actor(raw).ok_or_else(|| {
         GitServiceError::new(
             Code::GIT_INVALID_RESULT,
@@ -58,7 +58,7 @@ pub fn require_gh_actor(raw: &Value) -> Result<GhActorIdentity, GitServiceError>
     })
 }
 
-pub fn assert_gh_actor(
+pub(crate) fn assert_gh_actor(
     actual: &GhActorIdentity,
     expected: &GhActorIdentity,
 ) -> Result<(), GitServiceError> {
@@ -74,7 +74,7 @@ pub fn assert_gh_actor(
     Ok(())
 }
 
-pub async fn read_posting_actor(
+pub(crate) async fn read_posting_actor(
     project: &str,
     repository: &GhRepositoryIdentity,
     signal: Option<&CancellationToken>,

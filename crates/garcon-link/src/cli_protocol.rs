@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::limits::PRIMARY_SMALL_RPC_BYTES;
 use crate::rpc_lane::RpcLane;
 
-pub const CLI_REQUEST_BYTES: usize = 1024 * 1024;
+pub(crate) const CLI_REQUEST_BYTES: usize = 1024 * 1024;
 pub const CLI_REPLY_BYTES: usize = 8 * 1024 * 1024;
 pub const CLI_SMALL_REPLY_BYTES: usize = 64 * 1024;
 pub const CLI_ENVELOPE_BYTES: usize = 1024;

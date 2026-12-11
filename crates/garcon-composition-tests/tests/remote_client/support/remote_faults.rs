@@ -3,11 +3,11 @@
     reason = "each counterpart uses a different subset of the fixture"
 )]
 
-pub mod cli;
+pub(crate) mod cli;
 mod native_provider;
 mod provider;
 mod restart_listener;
-pub mod turns;
+pub(crate) mod turns;
 mod watchdog;
 
 use std::{
@@ -49,24 +49,24 @@ use tokio::{
     task::LocalSet,
 };
 
-pub use native_provider::{NativeProvider, ResumePause, StartPause, assistant_row};
-pub use provider::{
+pub(crate) use native_provider::{NativeProvider, ResumePause, StartPause, assistant_row};
+pub(crate) use provider::{
     AGENT, Provider, assert_unknown, cancelled, chat, context, context_for_chat, resume, session,
     start, unbound_context,
 };
 use restart_listener::RestartListener;
 use watchdog::enter;
-pub use watchdog::{mark, run_guarded};
+pub(crate) use watchdog::{mark, run_guarded};
 
 const ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-pub const LIMIT: Duration = Duration::from_secs(120);
+pub(crate) const LIMIT: Duration = Duration::from_secs(120);
 
-pub struct FrozenTime {
+pub(crate) struct FrozenTime {
     _until_drop: oneshot::Sender<()>,
 }
 
 impl FrozenTime {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         tokio::time::pause();
         let (until_drop, dropped) = oneshot::channel();
         tokio::task::spawn_blocking(move || {
@@ -87,7 +87,7 @@ impl Drop for FrozenTime {
 type ConfigureChildEnvironment = fn(&str, &mut Vec<(OsString, OsString)>);
 
 #[derive(Clone, Copy)]
-pub struct FixtureLimits {
+pub(crate) struct FixtureLimits {
     pub timeout: Duration,
     pub reconnect_grace_ms: Option<u64>,
     pub relay: WorkerFixtureRelayOptions,
@@ -107,7 +107,7 @@ impl Default for FixtureLimits {
     }
 }
 
-pub struct Fixture {
+pub(crate) struct Fixture {
     pub client: Rc<dyn ManagedRemoteExecutor>,
     pub controller: Rc<WebSocketLink>,
     pub worker_link: Rc<WebSocketLink>,
@@ -237,11 +237,11 @@ impl Fixture {
         (fixture, data.unwrap())
     }
 
-    pub async fn ready_after(&self, prior: Option<&str>) {
+    pub(crate) async fn ready_after(&self, prior: Option<&str>) {
         self.wait_for_ready(prior, true).await;
     }
 
-    pub async fn primary_ready_after(&self, prior: &str) {
+    pub(crate) async fn primary_ready_after(&self, prior: &str) {
         self.wait_for_ready(Some(prior), false).await;
     }
 
@@ -288,14 +288,14 @@ impl Fixture {
         }
     }
 
-    pub async fn integration(&self) -> Rc<AgentIntegration> {
+    pub(crate) async fn integration(&self) -> Rc<AgentIntegration> {
         self.client
             .get_agent_integration(AGENT, None)
             .await
             .unwrap()
     }
 
-    pub async fn hold_primary_replacement(&self) -> (String, Frame) {
+    pub(crate) async fn hold_primary_replacement(&self) -> (String, Frame) {
         let old = self.controller.current().unwrap();
         let mut holding = self.from_worker.hold("result", "executor.describe");
         old.close(None);
@@ -308,7 +308,7 @@ impl Fixture {
         (old.id.clone(), replacement)
     }
 
-    pub async fn round_trip(&self) {
+    pub(crate) async fn round_trip(&self) {
         mark("waiting for the primary running-sessions round trip");
         self.integration()
             .await
@@ -318,27 +318,27 @@ impl Fixture {
             .unwrap();
     }
 
-    pub async fn start_cli_gateway(&self) -> garcon_ipc::Endpoint {
+    pub(crate) async fn start_cli_gateway(&self) -> garcon_ipc::Endpoint {
         self.worker.start_cli_gateway(&self.project).await.unwrap()
     }
 
-    pub fn journal_size(&self) -> usize {
+    pub(crate) fn journal_size(&self) -> usize {
         self.worker.journal_size()
     }
 
-    pub fn running_journaled_calls(&self) -> usize {
+    pub(crate) fn running_journaled_calls(&self) -> usize {
         self.worker.running_journaled_calls()
     }
 
-    pub fn relay_binding_count(&self) -> usize {
+    pub(crate) fn relay_binding_count(&self) -> usize {
         self.worker.relay_binding_count()
     }
 
-    pub fn hold_redials(&self) -> impl Drop + '_ {
+    pub(crate) fn hold_redials(&self) -> impl Drop + '_ {
         self.restart_listener.as_ref().unwrap().hold()
     }
 
-    pub async fn stop_worker_for_restart(&self) {
+    pub(crate) async fn stop_worker_for_restart(&self) {
         mark("stopping the old worker before replacement");
         if self.controller_dials {
             self.restart_listener.as_ref().unwrap().pause();
@@ -346,7 +346,7 @@ impl Fixture {
         self.worker_link.dispose().await;
     }
 
-    pub async fn start_replacement_worker(
+    pub(crate) async fn start_replacement_worker(
         &self,
         configure: impl FnOnce(AgentResourceScope, &mut AgentIntegration),
     ) -> WorkerFixture {
@@ -386,7 +386,9 @@ impl Fixture {
         worker
     }
 
-    pub async fn restart_controller(&self) -> (Rc<dyn ManagedRemoteExecutor>, Rc<WebSocketLink>) {
+    pub(crate) async fn restart_controller(
+        &self,
+    ) -> (Rc<dyn ManagedRemoteExecutor>, Rc<WebSocketLink>) {
         mark("disposing the controller link for a restart");
         if !self.controller_dials {
             self.restart_listener.as_ref().unwrap().pause();
@@ -435,18 +437,18 @@ impl Fixture {
     }
 }
 
-pub async fn in_both_directions(mut test: impl AsyncFnMut(&Fixture)) {
+pub(crate) async fn in_both_directions(mut test: impl AsyncFnMut(&Fixture)) {
     in_both_directions_with_provider(|_, _| (), async |fixture, ()| test(fixture).await).await;
 }
 
-pub async fn in_both_directions_with_provider<T>(
+pub(crate) async fn in_both_directions_with_provider<T>(
     configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
     test: impl AsyncFnMut(&Fixture, T),
 ) {
     in_both_directions_with_grace(None, configure, test).await;
 }
 
-pub async fn in_both_directions_with_restarts<T>(
+pub(crate) async fn in_both_directions_with_restarts<T>(
     configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
     test: impl AsyncFnMut(&Fixture, T),
 ) {
@@ -461,7 +463,7 @@ pub async fn in_both_directions_with_restarts<T>(
     .await;
 }
 
-pub async fn in_both_directions_with_grace<T>(
+pub(crate) async fn in_both_directions_with_grace<T>(
     grace_ms: Option<u64>,
     configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
     test: impl AsyncFnMut(&Fixture, T),
@@ -481,7 +483,7 @@ pub async fn in_both_directions_with_grace<T>(
     .await;
 }
 
-pub async fn in_both_directions_with_limits<T>(
+pub(crate) async fn in_both_directions_with_limits<T>(
     limits: FixtureLimits,
     configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
     test: impl AsyncFnMut(&Fixture, T),
@@ -489,14 +491,14 @@ pub async fn in_both_directions_with_limits<T>(
     run_both_directions(limits, Rc::new(|_| {}), default_logger(), configure, test).await;
 }
 
-pub async fn in_both_directions_with_reverse_requests(
+pub(crate) async fn in_both_directions_with_reverse_requests(
     bind: BindReverseRequests,
     mut test: impl AsyncFnMut(&Fixture),
 ) {
     in_both_directions_with_ports(bind, |_, _| (), async |fixture, ()| test(fixture).await).await;
 }
 
-pub async fn in_both_directions_with_ports<T>(
+pub(crate) async fn in_both_directions_with_ports<T>(
     bind: BindReverseRequests,
     configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
     test: impl AsyncFnMut(&Fixture, T),
@@ -511,7 +513,7 @@ pub async fn in_both_directions_with_ports<T>(
     .await;
 }
 
-pub async fn in_both_directions_with_logger<T>(
+pub(crate) async fn in_both_directions_with_logger<T>(
     logger: Rc<dyn Logger>,
     configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
     test: impl AsyncFnMut(&Fixture, T),
@@ -545,7 +547,7 @@ async fn run_both_directions<T>(
     .await;
 }
 
-pub async fn in_both_directions_from_dial(mut test: impl AsyncFnMut(&Fixture)) {
+pub(crate) async fn in_both_directions_from_dial(mut test: impl AsyncFnMut(&Fixture)) {
     run_from_dial(
         FixtureLimits::default(),
         Rc::new(|_| {}),
@@ -604,14 +606,14 @@ enum Action {
     Disconnect,
 }
 
-pub struct Frames {
+pub(crate) struct Frames {
     kind: &'static str,
     method: &'static str,
     receive: mpsc::UnboundedReceiver<Frame>,
 }
 
 impl Frames {
-    pub async fn recv(&mut self) -> Option<Frame> {
+    pub(crate) async fn recv(&mut self) -> Option<Frame> {
         mark(format!(
             "waiting for a '{}' frame for '{}'",
             self.kind, self.method
@@ -619,12 +621,12 @@ impl Frames {
         self.receive.recv().await
     }
 
-    pub fn try_recv(&mut self) -> Result<Frame, mpsc::error::TryRecvError> {
+    pub(crate) fn try_recv(&mut self) -> Result<Frame, mpsc::error::TryRecvError> {
         self.receive.try_recv()
     }
 }
 
-pub struct Frame {
+pub(crate) struct Frame {
     pub session: Rc<SessionTransport>,
     pub body: Value,
     pub method: String,
@@ -633,15 +635,15 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub fn release(self) {
+    pub(crate) fn release(self) {
         self.faults.resend(&self.session.channel, self.encoded);
     }
 
-    pub fn replay_on(self, replacement: &SessionTransport) {
+    pub(crate) fn replay_on(self, replacement: &SessionTransport) {
         self.faults.resend(&replacement.channel, self.encoded);
     }
 
-    pub fn release_edited(self, edit: impl FnOnce(&mut Value)) {
+    pub(crate) fn release_edited(self, edit: impl FnOnce(&mut Value)) {
         let mut body = self.body;
         edit(&mut body);
         self.faults
@@ -658,7 +660,7 @@ struct WireSession {
 }
 
 #[derive(Default)]
-pub struct WireFaults {
+pub(crate) struct WireFaults {
     me: RefCell<Weak<WireFaults>>,
     rules: RefCell<Vec<Rule>>,
     sessions: RefCell<Vec<WireSession>>,
@@ -673,7 +675,7 @@ impl WireFaults {
         faults
     }
 
-    pub fn refuse_admission_once(
+    pub(crate) fn refuse_admission_once(
         &self,
         channel: &Rc<MessageSession>,
         refuse: impl Fn(&str) -> bool + 'static,
@@ -763,14 +765,14 @@ impl SessionFaults for WireFaults {
     }
 }
 
-pub struct Wire {
+pub(crate) struct Wire {
     faults: Rc<WireFaults>,
     links: RefCell<Vec<Subscription>>,
     sessions: Rc<RefCell<Vec<Subscription>>>,
 }
 
 impl Wire {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             faults: WireFaults::new(),
             links: RefCell::default(),
@@ -778,11 +780,11 @@ impl Wire {
         }
     }
 
-    pub fn install(&self, options: &mut WebSocketLinkOptions) {
+    pub(crate) fn install(&self, options: &mut WebSocketLinkOptions) {
         options.session_faults = Some(self.faults.clone());
     }
 
-    pub fn watch_link(&self, link: &WebSocketLink) {
+    pub(crate) fn watch_link(&self, link: &WebSocketLink) {
         let setup = Rc::new({
             let faults = Rc::downgrade(&self.faults);
             let sessions = self.sessions.clone();
@@ -818,11 +820,11 @@ impl Wire {
         ]);
     }
 
-    pub fn faults(&self) -> Rc<WireFaults> {
+    pub(crate) fn faults(&self) -> Rc<WireFaults> {
         self.faults.clone()
     }
 
-    pub fn refuse_admission_once(
+    pub(crate) fn refuse_admission_once(
         &self,
         channel: &Rc<MessageSession>,
         refuse: impl Fn(&str) -> bool + 'static,
@@ -830,15 +832,15 @@ impl Wire {
         self.faults.refuse_admission_once(channel, refuse);
     }
 
-    pub fn observe(&self, kind: &'static str, method: &'static str) -> Frames {
+    pub(crate) fn observe(&self, kind: &'static str, method: &'static str) -> Frames {
         self.watch(None, kind, method, usize::MAX, None)
     }
 
-    pub fn hold(&self, kind: &'static str, method: &'static str) -> Frames {
+    pub(crate) fn hold(&self, kind: &'static str, method: &'static str) -> Frames {
         self.watch(Some(Action::Hold), kind, method, usize::MAX, None)
     }
 
-    pub fn hold_bulk(&self, kind: &'static str, method: &'static str) -> Frames {
+    pub(crate) fn hold_bulk(&self, kind: &'static str, method: &'static str) -> Frames {
         self.watch(
             Some(Action::Hold),
             kind,
@@ -848,11 +850,16 @@ impl Wire {
         )
     }
 
-    pub fn disconnect_once(&self, kind: &'static str, method: &'static str) -> Frames {
+    pub(crate) fn disconnect_once(&self, kind: &'static str, method: &'static str) -> Frames {
         self.disconnect(kind, method, 1)
     }
 
-    pub fn disconnect(&self, kind: &'static str, method: &'static str, times: usize) -> Frames {
+    pub(crate) fn disconnect(
+        &self,
+        kind: &'static str,
+        method: &'static str,
+        times: usize,
+    ) -> Frames {
         self.watch(Some(Action::Disconnect), kind, method, times, None)
     }
 

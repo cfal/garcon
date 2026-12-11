@@ -21,7 +21,7 @@ impl Secret {
 }
 
 #[derive(Zeroize, ZeroizeOnDrop)]
-pub struct SplitKeys {
+pub(crate) struct SplitKeys {
     pub tx: [u8; KEY_BYTES],
     pub rx: [u8; KEY_BYTES],
     pub hash: [u8; KEY_BYTES],
@@ -60,7 +60,7 @@ fn derive<const OUTPUTS: usize>(chaining_key: &[u8], input: &[u8]) -> [Secret; O
     })
 }
 
-pub struct NoiseHandshake {
+pub(crate) struct NoiseHandshake {
     phase: Phase,
     initiator: bool,
     chaining_key: Secret,
@@ -71,7 +71,7 @@ pub struct NoiseHandshake {
 }
 
 impl NoiseHandshake {
-    pub fn new(initiator: bool, psk: &[u8], prologue: &[u8]) -> Result<Self, TypeError> {
+    pub(crate) fn new(initiator: bool, psk: &[u8], prologue: &[u8]) -> Result<Self, TypeError> {
         Self::build(initiator, psk, prologue, StaticSecret::random())
     }
 
@@ -109,11 +109,11 @@ impl NoiseHandshake {
         Ok(handshake)
     }
 
-    pub fn complete(&self) -> bool {
+    pub(crate) fn complete(&self) -> bool {
         self.phase == Phase::Complete
     }
 
-    pub fn write(&mut self, payload: &[u8]) -> Result<Vec<u8>, NoiseError> {
+    pub(crate) fn write(&mut self, payload: &[u8]) -> Result<Vec<u8>, NoiseError> {
         let written = self.write_inner(payload);
         if written.is_err() {
             self.destroy();
@@ -150,7 +150,7 @@ impl NoiseHandshake {
         Ok(message)
     }
 
-    pub fn read(&mut self, message: &[u8]) -> Result<Vec<u8>, NoiseError> {
+    pub(crate) fn read(&mut self, message: &[u8]) -> Result<Vec<u8>, NoiseError> {
         let read = self.read_inner(message);
         if read.is_err() {
             self.destroy();
@@ -185,7 +185,7 @@ impl NoiseHandshake {
         Ok(payload)
     }
 
-    pub fn finish(&mut self) -> Result<SplitKeys, NoiseError> {
+    pub(crate) fn finish(&mut self) -> Result<SplitKeys, NoiseError> {
         if !self.complete() {
             self.destroy();
             return Err(NoiseErrorCode::ProtocolError.into());
@@ -205,7 +205,7 @@ impl NoiseHandshake {
         Ok(result)
     }
 
-    pub fn destroy(&mut self) {
+    pub(crate) fn destroy(&mut self) {
         self.phase = Phase::Closed;
         self.chaining_key.zeroize();
         self.hash.zeroize();

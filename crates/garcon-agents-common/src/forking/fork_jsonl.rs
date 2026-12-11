@@ -54,7 +54,7 @@ pub type TransformEntries =
     dyn Fn(
         ForkTranscriptTransformInput,
     ) -> LocalBoxFuture<'static, ExecutorResult<ForkTranscriptTransformResult>>;
-pub type CreateTargetPath = dyn Fn(ForkJsonlTargetPathInput) -> ExecutorResult<String>;
+pub(crate) type CreateTargetPath = dyn Fn(ForkJsonlTargetPathInput) -> ExecutorResult<String>;
 
 pub struct ForkJsonlRequest {
     pub source_path: String,

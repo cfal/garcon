@@ -433,7 +433,7 @@ impl Executor {
         Ok((executor, api))
     }
 
-    pub async fn serve(
+    pub(crate) async fn serve(
         options: ExecutorWorkerOptions,
         environment: Vec<(OsString, OsString)>,
     ) -> ExecutorResult<()> {

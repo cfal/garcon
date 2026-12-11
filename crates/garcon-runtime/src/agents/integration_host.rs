@@ -33,7 +33,7 @@ pub type ResolveIntegrationCredential =
         ResolveIntegrationCredentialRequest,
     ) -> LocalBoxFuture<'static, ExecutorResult<Option<AgentResolvedCredential>>>;
 pub type ReadIntegrationEnvironment = dyn Fn(&str) -> Option<String>;
-pub type IntegrationLoggerFactory = dyn Fn(&str) -> Rc<dyn AgentLogger>;
+pub(crate) type IntegrationLoggerFactory = dyn Fn(&str) -> Rc<dyn AgentLogger>;
 
 pub struct IntegrationHostFactoryOptions {
     pub workspace_dir: String,

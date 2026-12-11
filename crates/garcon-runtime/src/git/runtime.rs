@@ -57,7 +57,8 @@ use super::service_errors::{gh_service_error, git_service_error};
 use super::types::{GitCommandOptions, GitCommandTrace};
 use super::worktrees::ProjectPathAllowed;
 
-pub type GitAvailabilityCheck = Rc<dyn Fn(Option<&ExecutorCallOptions>) -> ExecutorResult<()>>;
+pub(crate) type GitAvailabilityCheck =
+    Rc<dyn Fn(Option<&ExecutorCallOptions>) -> ExecutorResult<()>>;
 
 pub struct GitRuntimeOptions {
     pub scope: GitExecutorScope,

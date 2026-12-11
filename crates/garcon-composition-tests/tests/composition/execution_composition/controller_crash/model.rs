@@ -21,13 +21,13 @@ pub(super) struct HeldRequest {
 }
 
 impl HeldRequest {
-    pub fn finish(self, response: &'static str) {
+    pub(crate) fn finish(self, response: &'static str) {
         self.release.send(response).unwrap();
     }
 }
 
 impl Model {
-    pub async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let url = format!(
             "http://127.0.0.1:{}/v1",
@@ -73,18 +73,18 @@ impl Model {
         }
     }
 
-    pub async fn next(&mut self) -> HeldRequest {
+    pub(crate) async fn next(&mut self) -> HeldRequest {
         self.received.recv().await.unwrap()
     }
 
-    pub fn assert_idle(&mut self) {
+    pub(crate) fn assert_idle(&mut self) {
         assert!(matches!(
             self.received.try_recv(),
             Err(mpsc::error::TryRecvError::Empty)
         ));
     }
 
-    pub async fn configure(&self, workspace: &Workspace, chat: &str, executor: &str) {
+    pub(crate) async fn configure(&self, workspace: &Workspace, chat: &str, executor: &str) {
         let at = "2026-01-03T12:00:00.000Z";
         workspace.seed("config/api-providers.json", json!({
             "version": 2, "legacyProviderIds": [], "apiProviders": [{

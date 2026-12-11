@@ -1,9 +1,9 @@
 use garcon_cases::{CaseError, replay, unknown};
 use serde_json::Value;
 
-pub type Dispatcher = fn(&str, &[Value]) -> Result<Value, CaseError>;
+pub(crate) type Dispatcher = fn(&str, &[Value]) -> Result<Value, CaseError>;
 
-pub fn recorded_cases(directory: &str, module: &str, dispatch: Dispatcher) {
+pub(crate) fn recorded_cases(directory: &str, module: &str, dispatch: Dispatcher) {
     let stats = replay(directory, dispatch);
     assert_eq!(
         stats.with_wildcards, 0,
@@ -12,15 +12,15 @@ pub fn recorded_cases(directory: &str, module: &str, dispatch: Dispatcher) {
     assert_eq!(stats.passed, stats.total, "{module}: recorded cases differ");
 }
 
-pub fn optional<T>(value: Option<T>, to_json: impl FnOnce(T) -> Value) -> Value {
+pub(crate) fn optional<T>(value: Option<T>, to_json: impl FnOnce(T) -> Value) -> Value {
     value.map_or(Value::Null, to_json)
 }
 
-pub fn plain<T: serde::Serialize>(value: Option<T>) -> Value {
+pub(crate) fn plain<T: serde::Serialize>(value: Option<T>) -> Value {
     value.map_or(Value::Null, |value| serde_json::to_value(&value).unwrap())
 }
 
-pub fn typed<T>(
+pub(crate) fn typed<T>(
     function: &str,
     args: &[Value],
     parse: fn(&Value) -> Option<T>,

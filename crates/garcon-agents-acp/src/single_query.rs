@@ -23,9 +23,9 @@ use super::protocol::{AcpInitializeParams, AcpJsonRpcMessage, AcpSessionNewResul
 use super::runtime_helpers::{AcpPermissionChoice, permission_choice_outcome};
 use super::transport::{AcpRequestOptions, AcpSpawnSpec, AcpTransport, AcpTransportOptions};
 
-pub type ConfigureQuerySession =
+pub(crate) type ConfigureQuerySession =
     Rc<dyn Fn(Rc<AcpClient>, AcpSessionNewResult) -> LocalBoxFuture<'static, ExecutorResult<()>>>;
-pub type RespondToRequest = Rc<dyn Fn(&str) -> Option<Value>>;
+pub(crate) type RespondToRequest = Rc<dyn Fn(&str) -> Option<Value>>;
 
 pub struct AcpSingleQueryOptions {
     pub spawn: AcpSpawnSpec,

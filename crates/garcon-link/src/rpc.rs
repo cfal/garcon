@@ -58,12 +58,13 @@ pub type RpcHandler = Rc<
 >;
 pub type LateResultHandler =
     Rc<dyn Fn(Option<Opaque>) -> LocalBoxFuture<'static, Result<(), SessionError>>>;
-pub type ProducerHandler = Rc<dyn Fn(RawProducerFrame<'_>) -> Result<(), SessionError>>;
-pub type ProducerAckHandler = Rc<dyn Fn(Vec<ProducerAcknowledgement>) -> Result<(), SessionError>>;
-pub type TerminalHandler = Rc<dyn Fn(TerminalNotification) -> Result<(), SessionError>>;
-pub type TerminalDetachHandler =
+pub(crate) type ProducerHandler = Rc<dyn Fn(RawProducerFrame<'_>) -> Result<(), SessionError>>;
+pub(crate) type ProducerAckHandler =
+    Rc<dyn Fn(Vec<ProducerAcknowledgement>) -> Result<(), SessionError>>;
+pub(crate) type TerminalHandler = Rc<dyn Fn(TerminalNotification) -> Result<(), SessionError>>;
+pub(crate) type TerminalDetachHandler =
     Rc<dyn Fn(Opaque) -> LocalBoxFuture<'static, Result<(), SessionError>>>;
-pub type BulkControlHandler = Rc<dyn Fn(BulkConnectionControl) -> Result<(), SessionError>>;
+pub(crate) type BulkControlHandler = Rc<dyn Fn(BulkConnectionControl) -> Result<(), SessionError>>;
 
 pub struct RawProducerFrame<'a> {
     pub seq: u64,

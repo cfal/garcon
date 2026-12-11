@@ -45,13 +45,14 @@ use super::file_revision::{
 };
 
 pub type AssertAvailable = dyn Fn(Option<&ExecutorCallOptions>) -> ExecutorResult<()>;
-pub type ResolveSaveTarget =
+pub(crate) type ResolveSaveTarget =
     dyn for<'a> Fn(&'a str, &'a str) -> LocalBoxFuture<'a, Result<String, ProjectPathError>>;
-pub type ReadDirectory = dyn for<'a> Fn(
-    &'a str,
-    &'a str,
-    Option<&'a CancellationToken>,
-) -> LocalBoxFuture<'a, ExecutorResult<Vec<FileTreeEntry>>>;
+pub(crate) type ReadDirectory =
+    dyn for<'a> Fn(
+        &'a str,
+        &'a str,
+        Option<&'a CancellationToken>,
+    ) -> LocalBoxFuture<'a, ExecutorResult<Vec<FileTreeEntry>>>;
 
 #[derive(Default)]
 pub struct FilesServiceOptions {
