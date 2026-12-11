@@ -55,7 +55,6 @@ use tokio_util::sync::CancellationToken;
 
 use super::clear::{AdoptExisting, Execution, snapshot, store};
 
-#[path = "reload_cases.rs"]
 mod reload_cases;
 
 const CHAT: &str = "1795856400000000";

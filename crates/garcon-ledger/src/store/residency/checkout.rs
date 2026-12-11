@@ -14,10 +14,8 @@ use crate::store::LOGGER;
 #[path = "checkout_delete_tests.rs"]
 mod delete_tests;
 #[cfg(test)]
-#[path = "checkout_followup_tests.rs"]
 mod followup_tests;
 #[cfg(test)]
-#[path = "checkout_tests.rs"]
 mod tests;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
