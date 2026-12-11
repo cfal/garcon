@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use garcon_contract::{
     chat_modes::PermissionMode,
@@ -28,6 +28,7 @@ pub(crate) struct PreviewContext<'a> {
     pub(crate) defaults: &'a RemoteExecutionDefaults,
     pub(crate) catalogs: &'a BTreeMap<(String, String), Value>,
     pub(crate) literals: &'a BTreeMap<String, Result<LiteralAgent, String>>,
+    pub(crate) literal_commands: &'a BTreeMap<(String, String), Vec<String>>,
     pub(crate) budget: &'a WorkflowBudget,
 }
 
@@ -53,11 +54,18 @@ pub(crate) struct ResolvedAction {
     pub(crate) requires_bypass: bool,
 }
 
+pub(crate) const MAX_FORK_PAIRS: usize = 1_024;
+pub(crate) const MAX_FORK_PAIR_BYTES: usize = 256 << 10;
+const FORK_PAIR_DETAIL_BYTES: usize = 128;
+
+pub(crate) type ForkCapabilities = BTreeMap<(String, String), bool>;
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LaunchPreview {
     pub(crate) actions: Vec<WorkflowPreviewAction>,
     pub(crate) resolved: Vec<ResolvedAction>,
     pub(crate) fork_pairs: Vec<WorkflowForkPair>,
+    pub(crate) fork_capabilities: ForkCapabilities,
     pub(crate) requires_bypass_confirmation: bool,
     pub(crate) diagnostics: Vec<WorkflowDiagnostic>,
 }
@@ -79,6 +87,7 @@ pub(crate) fn resolve_launch_preview(context: &PreviewContext<'_>) -> LaunchPrev
         actions: Vec::new(),
         resolved: Vec::new(),
         fork_pairs: Vec::new(),
+        fork_capabilities: fork_capabilities(context.catalogs),
         requires_bypass_confirmation: false,
         diagnostics: Vec::new(),
     };
@@ -91,7 +100,13 @@ pub(crate) fn resolve_launch_preview(context: &PreviewContext<'_>) -> LaunchPrev
         preview.actions.push(shown);
         preview.resolved.push(resolved);
     }
-    preview.fork_pairs = fork_pairs(context, &preview.resolved);
+    match declared_fork_pairs(context.program) {
+        Ok(declared) => {
+            preview.fork_pairs =
+                fork_pairs(&declared, &preview.resolved, &preview.fork_capabilities);
+        }
+        Err(diagnostic) => preview.diagnostics.push(diagnostic),
+    }
     preview
 }
 
@@ -129,7 +144,7 @@ fn resolve_action(
             };
             let (previewed, provider_revision) =
                 resolve_agent(context, action, &executor_id, &agent_id, &mut inherited)
-                    .map_err(|message| diagnostics.push(error("workflow-agent-selection", message)))
+                    .map_err(|diagnostic| diagnostics.push(diagnostic))
                     .ok()?;
             requires_bypass = previewed.requires_bypass_confirmation();
             let selection = previewed.effective;
@@ -264,13 +279,19 @@ fn resolve_agent(
     executor_id: &str,
     agent_id: &str,
     inherited: &mut Vec<String>,
-) -> Result<(PreviewStartSelection, Option<i64>), String> {
+) -> Result<(PreviewStartSelection, Option<i64>), WorkflowDiagnostic> {
+    let selection_error = |message: String| error("workflow-agent-selection", message);
     let declared = &action.settings;
     let catalog = context
         .catalogs
         .get(&(executor_id.to_owned(), agent_id.to_owned()))
-        .ok_or_else(|| format!("Agent {agent_id} is not available on executor {executor_id}."))?;
-    let agent = require_catalog_agent(catalog, agent_id).map_err(|error| error.message)?;
+        .ok_or_else(|| {
+            selection_error(format!(
+                "Agent {agent_id} is not available on executor {executor_id}."
+            ))
+        })?;
+    let agent =
+        require_catalog_agent(catalog, agent_id).map_err(|error| selection_error(error.message))?;
     let model = match &declared.model {
         Some(model) => model.clone(),
         None => {
@@ -281,6 +302,35 @@ fn resolve_agent(
                 .to_owned()
         }
     };
+    let literal = context
+        .literal_commands
+        .get(&(executor_id.to_owned(), agent_id.to_owned()));
+    if let Some(commands) = literal {
+        let (code, behavior) = if commands.contains(&model) {
+            ("workflow-agent-command-mode", "runs literal Shell commands")
+        } else {
+            (
+                "workflow-agent-literal",
+                "is a literal integration, not a conversational agent",
+            )
+        };
+        return Err(error(
+            code,
+            format!(
+                "Action {}: agent {agent_id} in mode {model} on executor {executor_id} {behavior}; declare a Shell action for commands or use a conversational agent.",
+                action.id
+            ),
+        ));
+    }
+    if agent.as_value()["executionPolicy"].as_str() == Some(LITERAL_EXECUTION_POLICY) {
+        return Err(error(
+            "workflow-agent-literal",
+            format!(
+                "Action {}: agent {agent_id} in mode {model} on executor {executor_id} is a literal integration, not a conversational agent; declare a Shell action for commands or use a conversational agent.",
+                action.id
+            ),
+        ));
+    }
     if declared.thinking_mode.is_none() {
         inherited.push("thinkingMode".into());
     }
@@ -300,7 +350,7 @@ fn resolve_agent(
             },
         },
     )
-    .map_err(|error| format!("Action {}: {}", action.id, error.message))?;
+    .map_err(|error| selection_error(format!("Action {}: {}", action.id, error.message)))?;
     if selection.permission_mode_inherited {
         inherited.push("permissionMode".into());
     }
@@ -319,39 +369,108 @@ fn resolve_agent(
     Ok((selection, provider_revision))
 }
 
-fn fork_pairs(context: &PreviewContext<'_>, resolved: &[ResolvedAction]) -> Vec<WorkflowForkPair> {
+const LITERAL_EXECUTION_POLICY: &str = "literal";
+
+fn fork_capabilities(catalogs: &BTreeMap<(String, String), Value>) -> ForkCapabilities {
+    catalogs
+        .iter()
+        .map(|((executor_id, agent_id), catalog)| {
+            let capable = require_catalog_agent(catalog, agent_id).is_ok_and(|agent| {
+                let flag = |name: &str| agent.as_value()[name].as_bool() == Some(true);
+                flag("supportsFork") && flag("supportsForkAtMessage")
+            });
+            ((executor_id.clone(), agent_id.clone()), capable)
+        })
+        .collect()
+}
+
+struct DeclaredForkPair<'a> {
+    source: &'a str,
+    target: &'a str,
+}
+
+fn declared_fork_pairs(
+    program: &WorkflowProgram,
+) -> Result<Vec<DeclaredForkPair<'_>>, WorkflowDiagnostic> {
+    let declared = program.actions.iter().fold(0usize, |count, action| {
+        count.saturating_add(action.fork_sources.len())
+    });
+    if declared > MAX_FORK_PAIRS {
+        return Err(error(
+            "workflow-fork-pairs-limit",
+            format!(
+                "The workflow declares {declared} fork sources; at most {MAX_FORK_PAIRS} can be previewed."
+            ),
+        ));
+    }
+    let bytes = program
+        .actions
+        .iter()
+        .flat_map(|action| {
+            action
+                .fork_sources
+                .iter()
+                .map(|source| source.len() + action.id.len() + FORK_PAIR_DETAIL_BYTES)
+        })
+        .fold(0usize, usize::saturating_add);
+    if bytes > MAX_FORK_PAIR_BYTES {
+        return Err(error(
+            "workflow-fork-pairs-limit",
+            format!(
+                "The workflow's fork pairs need {bytes} bytes of detail; at most {MAX_FORK_PAIR_BYTES} can be previewed."
+            ),
+        ));
+    }
+    let mut pairs = Vec::with_capacity(declared);
+    for action in &program.actions {
+        let mut seen = BTreeSet::new();
+        for source in &action.fork_sources {
+            if seen.insert(source.as_str()) {
+                pairs.push(DeclaredForkPair {
+                    source,
+                    target: &action.id,
+                });
+            }
+        }
+    }
+    Ok(pairs)
+}
+
+fn fork_pairs(
+    declared: &[DeclaredForkPair<'_>],
+    resolved: &[ResolvedAction],
+    capabilities: &ForkCapabilities,
+) -> Vec<WorkflowForkPair> {
     let by_id = resolved
         .iter()
         .map(|action| (action.target.action_id.as_str(), &action.target))
         .collect::<BTreeMap<_, _>>();
-    let mut pairs = Vec::new();
-    for action in &context.program.actions {
-        for source_id in &action.fork_sources {
-            let (status, reason) =
-                match (by_id.get(source_id.as_str()), by_id.get(action.id.as_str())) {
-                    (Some(source), Some(target)) => fork_support(context, source, target),
-                    _ => (
-                        WorkflowForkSupport::Refused,
-                        Some("The fork source or target could not be resolved.".to_owned()),
-                    ),
-                };
-            pairs.push(WorkflowForkPair {
-                source_action_id: source_id.clone(),
-                target_action_id: action.id.clone(),
+    declared
+        .iter()
+        .map(|pair| {
+            let (status, reason) = match (by_id.get(pair.source), by_id.get(pair.target)) {
+                (Some(source), Some(target)) => fork_support(capabilities, source, target),
+                _ => refused("The fork source or target could not be resolved."),
+            };
+            WorkflowForkPair {
+                source_action_id: pair.source.to_owned(),
+                target_action_id: pair.target.to_owned(),
                 status,
-                reason,
-            });
-        }
-    }
-    pairs
+                reason: reason.map(str::to_owned),
+            }
+        })
+        .collect()
+}
+
+fn refused(reason: &'static str) -> (WorkflowForkSupport, Option<&'static str>) {
+    (WorkflowForkSupport::Refused, Some(reason))
 }
 
 fn fork_support(
-    context: &PreviewContext<'_>,
+    capabilities: &ForkCapabilities,
     source: &ResolvedTarget,
     target: &ResolvedTarget,
-) -> (WorkflowForkSupport, Option<String>) {
-    let refused = |reason: &str| (WorkflowForkSupport::Refused, Some(reason.to_owned()));
+) -> (WorkflowForkSupport, Option<&'static str>) {
     let (
         Some(ResolvedAgent {
             agent_id: source_agent,
@@ -367,6 +486,9 @@ fn fork_support(
     else {
         return refused("Only agent actions can supply or receive a conversation checkpoint.");
     };
+    if source.kind != WorkflowActionKind::Agent || target.kind != WorkflowActionKind::Agent {
+        return refused("Only agent actions can supply or receive a conversation checkpoint.");
+    }
     if source_agent != target_agent {
         return refused("A fork cannot change the agent of its source.");
     }
@@ -384,16 +506,11 @@ fn fork_support(
     {
         return refused("A fork cannot widen the permissions of its source.");
     }
-    let agent = context
-        .catalogs
+    let capable = capabilities
         .get(&(source.executor_id.clone(), source_agent.clone()))
-        .and_then(|catalog| require_catalog_agent(catalog, source_agent).ok());
-    let capability = |name: &str| {
-        agent
-            .as_ref()
-            .is_some_and(|agent| agent.as_value()[name].as_bool() == Some(true))
-    };
-    if !capability("supportsFork") || !capability("supportsForkAtMessage") {
+        .copied()
+        .unwrap_or(false);
+    if !capable {
         return refused("The agent cannot fork a conversation at a specific turn.");
     }
     (WorkflowForkSupport::Supported, None)

@@ -13,8 +13,8 @@ use garcon_contract::{
     start_selection::ResolvedStartSelection,
     workflows::{
         WorkflowActionKind, WorkflowBudget, WorkflowData, WorkflowDiagnostic, WorkflowFieldType,
-        WorkflowForkPair, WorkflowPreviewResponse, WorkflowProgram, WorkflowSeverity,
-        WorkflowTarget, workflow_json_digest,
+        WorkflowPreviewResponse, WorkflowProgram, WorkflowSeverity, WorkflowTarget,
+        workflow_json_digest,
     },
 };
 use garcon_execution::agent_start_selection_service::AgentStartSelectionService;
@@ -32,7 +32,7 @@ use serde_json::Value;
 use super::driver::ports::{AdmissionGeneration, ApprovedLaunch, LaunchAdmission, LaunchCheck};
 use super::errors::{conflict, consent_required, not_found, preview_changed};
 use super::preview::{
-    LaunchPreview, LiteralAgent, PreviewContext, ResolvedAction, ResolvedTarget,
+    ForkCapabilities, LaunchPreview, LiteralAgent, PreviewContext, ResolvedAction, ResolvedTarget,
     resolve_launch_preview,
 };
 
@@ -42,6 +42,7 @@ pub(crate) trait LaunchContext {
     fn executor_ready(&self, executor_id: &str) -> bool;
     fn generation(&self) -> AdmissionGeneration;
     fn literal_agent(&self, executor_id: &str) -> Result<LiteralAgent, String>;
+    fn literal_commands(&self, executor_id: &str, agent_id: &str) -> Option<Vec<String>>;
     async fn catalog(&self, executor_id: &str, agent_id: &str) -> Option<Value>;
 }
 
@@ -130,6 +131,17 @@ impl LaunchContext for WorkspaceLaunchContext {
 
     fn generation(&self) -> AdmissionGeneration {
         self.generations.current()
+    }
+
+    fn literal_commands(&self, executor_id: &str, agent_id: &str) -> Option<Vec<String>> {
+        let integration = self.directory.get(agent_id, Some(executor_id))?;
+        Some(
+            integration
+                .literal_execution
+                .as_ref()?
+                .command_models
+                .clone(),
+        )
     }
 
     fn literal_agent(&self, executor_id: &str) -> Result<LiteralAgent, String> {
@@ -270,8 +282,16 @@ pub(crate) async fn plan_launch(
     let literal_targets = literals.iter().filter_map(|(executor_id, literal)| {
         Some((executor_id.clone(), literal.as_ref().ok()?.agent_id.clone()))
     });
+    let agents = agent_targets(request.program, request.target);
+    let literal_commands = agents
+        .iter()
+        .filter_map(|(executor_id, agent_id)| {
+            let commands = context.literal_commands(executor_id, agent_id)?;
+            Some(((executor_id.clone(), agent_id.clone()), commands))
+        })
+        .collect::<BTreeMap<_, _>>();
     let mut catalogs = BTreeMap::new();
-    for pair in agent_targets(request.program, request.target)
+    for pair in agents
         .into_iter()
         .chain(literal_targets)
         .collect::<BTreeSet<_>>()
@@ -287,6 +307,7 @@ pub(crate) async fn plan_launch(
         defaults: &defaults,
         catalogs: &catalogs,
         literals: &literals,
+        literal_commands: &literal_commands,
         budget: request.budget,
     });
     preview
@@ -298,7 +319,7 @@ pub(crate) async fn plan_launch(
         &inputs_digest,
         request.target,
         &preview.resolved,
-        &preview.fork_pairs,
+        &preview.fork_capabilities,
     )
     .map_err(|error| {
         DomainError::new(
@@ -477,7 +498,7 @@ struct LaunchIdentity<'a> {
     inputs_digest: &'a str,
     target: &'a WorkflowTarget,
     actions: Vec<ActionIdentity<'a>>,
-    fork_pairs: &'a [WorkflowForkPair],
+    fork_capabilities: Vec<(&'a str, &'a str, bool)>,
 }
 
 #[derive(Serialize)]
@@ -497,7 +518,7 @@ fn launch_identity_digest(
     inputs_digest: &str,
     target: &WorkflowTarget,
     resolved: &[ResolvedAction],
-    fork_pairs: &[WorkflowForkPair],
+    fork_capabilities: &ForkCapabilities,
 ) -> Result<String, serde_json::Error> {
     let identity = LaunchIdentity {
         semantics_version: SEMANTICS_VERSION,
@@ -519,7 +540,12 @@ fn launch_identity_digest(
                 }
             })
             .collect(),
-        fork_pairs,
+        fork_capabilities: fork_capabilities
+            .iter()
+            .map(|((executor_id, agent_id), capable)| {
+                (executor_id.as_str(), agent_id.as_str(), *capable)
+            })
+            .collect(),
     };
     Ok(workflow_json_digest(serde_json::to_value(&identity)?))
 }

@@ -60,6 +60,10 @@ impl LaunchContext for FakeLaunchContext {
         *self.generation.borrow()
     }
 
+    fn literal_commands(&self, executor_id: &str, agent_id: &str) -> Option<Vec<String>> {
+        (executor_id == "local" && agent_id == "literal-a").then(|| vec!["bash".to_owned()])
+    }
+
     fn literal_agent(&self, executor_id: &str) -> Result<LiteralAgent, String> {
         if executor_id == "local" {
             Ok(LiteralAgent {

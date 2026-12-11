@@ -201,6 +201,7 @@ async fn shutdown_reaps_the_worker_before_it_releases_the_workspace_lease() {
                     "canvases",
                     "workspace writes drain",
                     "features",
+                    "workflows",
                     "tickets",
                 ]
             );
