@@ -1,4 +1,9 @@
 mod authoring;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the live run service composes the driver next")
+)]
+mod driver;
 mod evaluation_worker;
 mod evaluator;
 #[expect(dead_code, reason = "the run service composes launch planning next")]
@@ -8,11 +13,8 @@ mod launch;
     expect(dead_code, reason = "the live launch service composes preview next")
 )]
 mod preview;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the live run service replays journals next")
-)]
 mod replay;
+mod settlement;
 
 use std::{rc::Rc, sync::Arc};
 
