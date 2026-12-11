@@ -1,5 +1,6 @@
 use super::*;
 use garcon_base::reference_retention::ReferenceLease;
+use garcon_contract::agents::AgentId;
 use garcon_contract::api_providers::ApiProtocol;
 use garcon_stores::api_providers::{
     endpoint_resolver::ModelSelectionInput, service::ApiProviderService,
@@ -27,7 +28,7 @@ impl GenerationDiscoveryAgents for AvailableModels {
             "../../../../../../garcon-execution/tests/fixtures/generation-discovery-catalog.json"
         ))
         .unwrap();
-        entries[0].id = "amp".into();
+        entries[0].id = AgentId::new("amp");
         Ok(entries)
     }
 }

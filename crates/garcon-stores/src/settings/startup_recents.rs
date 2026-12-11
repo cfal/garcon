@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use garcon_contract::agent_integration::parse_agent_settings_by_id;
+use garcon_contract::agents::AgentId;
 use garcon_contract::api_providers::ApiProtocol;
 use garcon_contract::chat_modes::{
     DEFAULT_PERMISSION_MODE, DEFAULT_THINKING_MODE, normalize_permission_mode,
@@ -97,7 +98,7 @@ pub(super) fn sanitize_recent_agent_setting(raw: &Value) -> Option<RecentAgentSe
         } else {
             OptionalNullable::some(executor)
         },
-        agent_id: optional_string(&raw["agentId"])?.into(),
+        agent_id: AgentId::new(optional_string(&raw["agentId"])?),
         model: optional_string(&raw["model"])?.into(),
         api_provider_id: optional_string(&raw["apiProviderId"]).map(str::to_owned),
         model_endpoint_id: optional_string(&raw["modelEndpointId"]).map(str::to_owned),
@@ -117,7 +118,7 @@ pub(super) fn dedupe_recent_agent_settings(
             let protocol = entry.model_protocol.map_or("", ApiProtocol::as_str);
             let key = [
                 executor,
-                &entry.agent_id,
+                entry.agent_id.as_str(),
                 &entry.model,
                 entry.api_provider_id.as_deref().unwrap_or(""),
                 entry.model_endpoint_id.as_deref().unwrap_or(""),
@@ -211,7 +212,7 @@ pub(super) fn sanitize_execution_defaults_settings(raw: &Value) -> (RemoteExecut
                 json!(patch.thinking_mode),
             );
             if normalized != "__proto__" {
-                defaults.by_agent.insert(normalized.into(), patch);
+                defaults.by_agent.insert(AgentId::new(normalized), patch);
             }
         }
     } else {
@@ -223,9 +224,9 @@ pub(super) fn sanitize_execution_defaults_settings(raw: &Value) -> (RemoteExecut
 
 pub(super) fn order_execution_defaults_keys(defaults: &mut RemoteExecutionDefaults) {
     defaults.by_agent.sort_by(|left, _, right, _| {
-        array_index(left)
+        array_index(left.as_str())
             .unwrap_or(u64::MAX)
-            .cmp(&array_index(right).unwrap_or(u64::MAX))
+            .cmp(&array_index(right.as_str()).unwrap_or(u64::MAX))
     });
 }
 

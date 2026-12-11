@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use garcon_contract::agents::AgentModelOption;
+use garcon_contract::agents::{AgentId, AgentModelOption};
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 
 use super::*;
@@ -89,7 +89,7 @@ impl SelectedAgentModels for Fixture {
             .borrow_mut()
             .push(if strict { "strict" } else { "ordinary" });
         let mut entry = entry();
-        entry.id = self.agent.into();
+        entry.id = AgentId::new(self.agent);
         entry.requires_strict_model_discovery = self.strict.is_some();
         entry.models = vec![model(if strict {
             "strict-model"

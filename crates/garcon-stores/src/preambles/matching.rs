@@ -63,7 +63,10 @@ pub fn preamble_matches_new_chat_defaults(
     }
     let definition = &preamble.definition;
     if !definition.agent_ids.is_empty()
-        && !definition.agent_ids.iter().any(|id| id == context.agent_id)
+        && !definition
+            .agent_ids
+            .iter()
+            .any(|id| id.as_str() == context.agent_id)
     {
         return false;
     }
