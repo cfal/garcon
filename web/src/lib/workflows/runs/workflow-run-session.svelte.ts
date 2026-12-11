@@ -1,11 +1,13 @@
-import type { JsonObject } from '$shared/json';
+import { stableJsonStringify, type JsonObject } from '$shared/json';
 import type {
 	WorkflowAbandonRequest,
+	WorkflowAddOperationRequest,
 	WorkflowBudgetPreviewRequest,
 	WorkflowBundle,
 	WorkflowBundleResponse,
 	WorkflowDecideRequest,
 	WorkflowExtendBudgetRequest,
+	WorkflowItemRequest,
 	WorkflowPreviewResponse,
 	WorkflowRetryRequest,
 	WorkflowRun,
@@ -36,6 +38,8 @@ const TRACE_CHAIN_ATTEMPTS = 3;
 
 export type WorkflowRunAction =
 	| 'decide'
+	| 'add-item'
+	| 'add-operation'
 	| 'stop'
 	| 'retry'
 	| 'abandon'
@@ -72,6 +76,8 @@ export interface WorkflowRunApi {
 	getRun(runId: string, cursor: string | undefined, signal: AbortSignal): Promise<WorkflowRunDetail>;
 	getBundle(digest: string, signal: AbortSignal): Promise<WorkflowBundleResponse>;
 	decide(request: WorkflowDecideRequest): Promise<WorkflowRunResponse>;
+	addItem(request: WorkflowItemRequest): Promise<WorkflowRunResponse>;
+	addOperation(request: WorkflowAddOperationRequest): Promise<WorkflowRunResponse>;
 	stop(request: WorkflowRunCommand): Promise<WorkflowRunResponse>;
 	retry(request: WorkflowRetryRequest): Promise<WorkflowRunResponse>;
 	abandon(request: WorkflowAbandonRequest): Promise<WorkflowRunResponse>;
@@ -259,6 +265,18 @@ export class WorkflowRunSession {
 		return decided;
 	}
 
+	addItem(producerOperationId: string, signalId: string, key: string, data: JsonObject): Promise<boolean> {
+		return this.#mutate('add-item', ['add-item', producerOperationId, signalId, key, data], (requestId) =>
+			this.api.addItem({ requestId, runId: this.runId, producerOperationId, signalId, key, data }),
+		);
+	}
+
+	addOperation(causeOperationId: string, actionId: string, data: JsonObject): Promise<boolean> {
+		return this.#mutate('add-operation', ['add-operation', causeOperationId, actionId, data], (requestId) =>
+			this.api.addOperation({ requestId, runId: this.runId, causeOperationId, actionId, data }),
+		);
+	}
+
 	stop(): Promise<boolean> {
 		return this.#mutate('stop', ['stop'], (requestId) =>
 			this.api.stop({ requestId, runId: this.runId }),
@@ -348,7 +366,7 @@ export class WorkflowRunSession {
 		send: (requestId: string) => Promise<WorkflowRunResponse>,
 	): Promise<boolean> {
 		if (this.pendingAction || this.#disposed) return false;
-		const key = JSON.stringify(intent);
+		const key = stableJsonStringify(intent);
 		const requestId = this.#intentIds.get(key) ?? createRandomId();
 		this.#intentIds.set(key, requestId);
 		this.pendingAction = action;

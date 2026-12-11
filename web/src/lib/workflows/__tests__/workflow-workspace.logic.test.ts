@@ -33,6 +33,8 @@ function harness() {
 			getRun: never,
 			getBundle: never,
 			decide: never,
+			addItem: never,
+			addOperation: never,
 			stop: never,
 			retry: never,
 			abandon: never,

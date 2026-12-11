@@ -25,7 +25,7 @@ function workspace(): WorkflowWorkspace {
 		draftStorage: storage,
 		runViewStorage: { read: () => null, write: () => undefined, remove: () => undefined, removeAll: () => undefined },
 		runApi: {
-			getRun: never, getBundle: never, decide: never, stop: never, retry: never,
+			getRun: never, getBundle: never, decide: never, addItem: never, addOperation: never, stop: never, retry: never,
 			abandon: never, archive: never, previewBudget: never, extendBudget: never,
 		},
 		listRuns: never,

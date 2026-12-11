@@ -68,6 +68,8 @@ function harness(api: Partial<WorkflowRunApi> = {}, onRunCommitted?: (run: Workf
 			bundle: { entry: 'workflow.lua', files: { 'workflow.lua': 'return workflow {}' } },
 		})),
 		decide: vi.fn(async (): Promise<WorkflowRunResponse> => ({ run: run({ journalVersion: 4, status: 'running' }) })),
+		addItem: vi.fn(async () => ({ run: run({ journalVersion: 4, status: 'running' }) })),
+		addOperation: vi.fn(async () => ({ run: run({ journalVersion: 4, status: 'running' }) })),
 		stop: vi.fn(async () => ({ run: run({ status: 'stopped', journalVersion: 4 }) })),
 		retry: vi.fn(async () => ({ run: run() })),
 		abandon: vi.fn(async () => ({ run: run({ status: 'abandoned' }) })),
@@ -347,5 +349,37 @@ describe('workflow run session', () => {
 		expect(session.canShowSource(ref)).toBe(true);
 		expect(session.canShowSource({ ...ref, bundleDigest: 'sha256:other' })).toBe(false);
 		expect(session.canShowSource({ ...ref, relativeFile: 'missing.lua' })).toBe(false);
+	});
+
+	it('adds run-bound items and operations with a stable receipt and one pending action at a time', async () => {
+		const addItem = vi
+			.fn<WorkflowRunApi['addItem']>()
+			.mockRejectedValueOnce(new TypeError('network'))
+			.mockResolvedValue({ run: run({ journalVersion: 4, status: 'running' }) });
+		let releaseOperation!: (response: WorkflowRunResponse) => void;
+		const addOperation = vi.fn<WorkflowRunApi['addOperation']>(
+			() => new Promise((resolve) => (releaseOperation = resolve)),
+		);
+		const { session, api } = harness({ addItem, addOperation });
+		sessions.push(session);
+		await session.refresh();
+		expect(await session.addItem('op-write', 'drafts', 'item-1', { b: 2, a: 1 })).toBe(false);
+		expect(session.actionError).toMatchObject({ action: 'add-item', outcomeUnknown: true });
+		expect(await session.addItem('op-write', 'drafts', 'item-1', { a: 1, b: 2 })).toBe(true);
+		const [first, second] = addItem.mock.calls.map(([request]) => request);
+		expect(second.requestId).toBe(first.requestId);
+		expect(second).toMatchObject({ runId: 'run-synthetic', producerOperationId: 'op-write', signalId: 'drafts', key: 'item-1' });
+
+		const adding = session.addOperation('op-review-1', 'fix', { note: 'Synthetic' });
+		expect(session.pendingAction).toBe('add-operation');
+		expect(await session.decide('op-review-1', 'approved', {})).toBe(false);
+		expect(await session.addItem('op-write', 'drafts', 'item-2', {})).toBe(false);
+		expect(api.decide).not.toHaveBeenCalled();
+		expect(addItem).toHaveBeenCalledTimes(2);
+		const refreshes = vi.mocked(api.getRun).mock.calls.length;
+		releaseOperation({ run: run({ journalVersion: 5, status: 'running' }) });
+		expect(await adding).toBe(true);
+		expect(addOperation.mock.calls[0][0]).toMatchObject({ causeOperationId: 'op-review-1', actionId: 'fix', data: { note: 'Synthetic' } });
+		await vi.waitFor(() => expect(vi.mocked(api.getRun).mock.calls.length).toBeGreaterThan(refreshes));
 	});
 });
