@@ -52,6 +52,10 @@ mod writer {
     use super::{ScheduledPrompt, ScheduledPromptWriteError};
 
     #[derive(Clone, Serialize)]
+    #[cfg_attr(
+        not(feature = "test-support"),
+        expect(unreachable_pub, reason = "Re-exported only for test-support writers.")
+    )]
     pub struct ScheduledPromptsFile {
         pub(super) version: u64,
         pub(super) revision: u64,
@@ -69,6 +73,10 @@ mod writer {
     }
 
     #[async_trait::async_trait(?Send)]
+    #[cfg_attr(
+        not(feature = "test-support"),
+        expect(unreachable_pub, reason = "Re-exported only for test-support writers.")
+    )]
     pub trait ScheduledPromptWriter {
         async fn write(
             &self,
@@ -80,11 +88,9 @@ mod writer {
 
 #[cfg(feature = "test-support")]
 pub use writer::{ScheduledPromptWriter, ScheduledPromptsFile};
-#[cfg(not(feature = "test-support"))]
-use writer::{ScheduledPromptWriter, ScheduledPromptsFile};
 
 struct NormalizedScheduledPromptsFile {
-    file: ScheduledPromptsFile,
+    file: writer::ScheduledPromptsFile,
     source_version: u64,
     ignored_prompt_count: usize,
     invalid_container_shape: bool,
@@ -94,7 +100,7 @@ struct NormalizedScheduledPromptsFile {
 impl Default for NormalizedScheduledPromptsFile {
     fn default() -> Self {
         Self {
-            file: ScheduledPromptsFile::default(),
+            file: writer::ScheduledPromptsFile::default(),
             source_version: FILE_VERSION,
             ignored_prompt_count: 0,
             invalid_container_shape: false,
@@ -253,7 +259,7 @@ fn normalize_file(
         }
     }
     Ok(NormalizedScheduledPromptsFile {
-        file: ScheduledPromptsFile {
+        file: writer::ScheduledPromptsFile {
             version: FILE_VERSION,
             revision: revision.unwrap_or(0),
             prompts,
@@ -418,11 +424,11 @@ use crate::error::{StoreError, StoreResult};
 pub use garcon_base::json_file_store::AtomicWriteFailure as ScheduledPromptWriteError;
 
 #[async_trait::async_trait(?Send)]
-impl<C: Clock, G: Fn() -> Uuid> ScheduledPromptWriter for JsonFileStore<C, G> {
+impl<C: Clock, G: Fn() -> Uuid> writer::ScheduledPromptWriter for JsonFileStore<C, G> {
     async fn write(
         &self,
         path: &str,
-        file: &ScheduledPromptsFile,
+        file: &writer::ScheduledPromptsFile,
     ) -> std::result::Result<(), ScheduledPromptWriteError> {
         self.write_json(Path::new(path), file).await
     }
@@ -432,12 +438,12 @@ pub struct ScheduledPromptStore {
     file_path: String,
     lock: KeyedLock,
     persistence: Persistence,
-    file: RefCell<ScheduledPromptsFile>,
+    file: RefCell<writer::ScheduledPromptsFile>,
     durability_unknown: Cell<bool>,
     confirmed_providers: RefCell<Vec<String>>,
     uncertain_providers: RefCell<HashSet<String>>,
     options: ScheduledPromptStoreOptions,
-    writer: Rc<dyn ScheduledPromptWriter>,
+    writer: Rc<dyn writer::ScheduledPromptWriter>,
     clock: Rc<dyn Clock>,
 }
 
@@ -459,7 +465,7 @@ impl ScheduledPromptStore {
         workspace: &str,
         options: ScheduledPromptStoreOptions,
         clock: Rc<dyn Clock>,
-        writer: Rc<dyn ScheduledPromptWriter>,
+        writer: Rc<dyn writer::ScheduledPromptWriter>,
     ) -> Self {
         Self::build(workspace, options, clock, writer)
     }
@@ -468,7 +474,7 @@ impl ScheduledPromptStore {
         workspace: &str,
         options: ScheduledPromptStoreOptions,
         clock: Rc<dyn Clock>,
-        writer: Rc<dyn ScheduledPromptWriter>,
+        writer: Rc<dyn writer::ScheduledPromptWriter>,
     ) -> Self {
         Self {
             file_path: native::join(&[workspace, FILE_NAME]),
@@ -746,7 +752,7 @@ impl ScheduledPromptStore {
         expected_revision: Option<u64>,
         inherited_executors: &[String],
         inherited_providers: &[String],
-        change: impl FnOnce(&mut ScheduledPromptsFile) -> Result<(bool, T)>,
+        change: impl FnOnce(&mut writer::ScheduledPromptsFile) -> Result<(bool, T)>,
     ) -> Result<T> {
         self.persistence.run_exclusive(&self.lock, WRITE_LOCK, || async {
             if self.durability_unknown.get() {
@@ -801,7 +807,7 @@ impl ScheduledPromptStore {
 
     async fn publish(
         &self,
-        draft: ScheduledPromptsFile,
+        draft: writer::ScheduledPromptsFile,
         inherited_executors: &[String],
         inherited_providers: &[String],
     ) -> Result<()> {
@@ -824,14 +830,14 @@ impl ScheduledPromptStore {
         Ok(())
     }
 
-    fn initialize_providers(&self, file: &ScheduledPromptsFile) {
+    fn initialize_providers(&self, file: &writer::ScheduledPromptsFile) {
         self.confirmed_providers.replace(schedule_providers(file));
         self.uncertain_providers.borrow_mut().clear();
     }
 
     async fn write(
         &self,
-        file: &ScheduledPromptsFile,
+        file: &writer::ScheduledPromptsFile,
     ) -> std::result::Result<(), ScheduledPromptWriteError> {
         self.writer
             .write(&self.file_path, file)
@@ -845,7 +851,7 @@ impl ScheduledPromptStore {
 }
 
 fn new_chat_targets(
-    file: &ScheduledPromptsFile,
+    file: &writer::ScheduledPromptsFile,
 ) -> impl Iterator<Item = &garcon_contract::scheduled_prompts::NewChatScheduledPromptTarget> {
     file.prompts
         .iter()
@@ -855,13 +861,13 @@ fn new_chat_targets(
         })
 }
 
-fn schedule_executors(file: &ScheduledPromptsFile) -> Vec<String> {
+fn schedule_executors(file: &writer::ScheduledPromptsFile) -> Vec<String> {
     new_chat_targets(file)
         .map(|target| effective_executor_id(target.executor_id.as_deref()))
         .collect()
 }
 
-fn schedule_providers(file: &ScheduledPromptsFile) -> Vec<String> {
+fn schedule_providers(file: &writer::ScheduledPromptsFile) -> Vec<String> {
     new_chat_targets(file)
         .filter_map(|target| target.api_provider_id.as_ref())
         .filter(|id| !id.is_empty())

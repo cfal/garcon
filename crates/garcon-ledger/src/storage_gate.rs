@@ -64,7 +64,7 @@ pub enum InlineIoKind {
 }
 
 impl InlineIoKind {
-    pub fn io_kind(self) -> IoKind {
+    pub(crate) fn io_kind(self) -> IoKind {
         match self {
             Self::ColdOpen => IoKind::ColdOpen,
             Self::FullCheckpoint => IoKind::FullCheckpoint,
@@ -255,10 +255,6 @@ impl Recorder {
         ControllerLoopMarker {
             state: self.state.clone(),
         }
-    }
-
-    pub fn on_loop(&self) -> bool {
-        self.state.on_loop()
     }
 
     pub fn loop_io(&self) -> LoopIoCounts {

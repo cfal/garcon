@@ -5,6 +5,7 @@ use garcon_js::clock::ManualClock;
 use serde::Deserialize;
 use tempfile::TempDir;
 
+use super::writer::{ScheduledPromptWriter, ScheduledPromptsFile};
 use super::*;
 
 const CLAIM_TIME: i64 = 1_893_499_200_000;
