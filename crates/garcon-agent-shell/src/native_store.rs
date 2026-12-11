@@ -146,7 +146,7 @@ impl ShellNativeStore {
         .await;
         let result = match opened {
             Ok(db) => match persist_directory(directory).await {
-                Ok(()) => Ok(self.log(db)),
+                Ok(()) => Ok(self.log(db).await),
                 Err(error) => {
                     db.close().await?;
                     Err(error)
@@ -187,7 +187,7 @@ impl ShellNativeStore {
             Ok(db.query_row("SELECT 1 FROM records LIMIT 1", [], |_| Ok(()))
                 .optional()?.is_some())
         }).await?;
-        Ok(self.log(db))
+        Ok(self.log(db).await)
     }
 
     async fn acquire(&self, session_id: &str) -> ExecutorResult<Arc<SessionGuard>> {
@@ -199,13 +199,13 @@ impl ShellNativeStore {
         session.acquire().await
     }
 
-    fn log(&self, db: Database) -> NativeLog {
+    async fn log(&self, db: Database) -> NativeLog {
         let log = NativeLog {
             db,
             clock: self.clock.clone(),
         };
         #[cfg(test)]
-        testing::after_open(&log);
+        testing::after_open(&log).await;
         log
     }
 
@@ -234,12 +234,27 @@ async fn persist_directory(path: &str) -> ExecutorResult<()> {
 
 #[cfg(test)]
 pub mod testing {
-    use std::{cell::RefCell, rc::Rc};
+    use std::{cell::RefCell, future::ready, rc::Rc};
+
+    use futures::future::LocalBoxFuture;
 
     use super::NativeLog;
 
-    pub type AfterOpen = Rc<dyn Fn(&NativeLog)>;
+    pub type AfterOpen = Rc<dyn Fn(&NativeLog) -> LocalBoxFuture<'_, ()>>;
     pub type DirectorySync = Rc<dyn Fn(&str) -> Result<(), String>>;
+
+    pub fn on_open(action: impl Fn(&NativeLog) + 'static) -> AfterOpen {
+        on_open_async(move |log| {
+            action(log);
+            Box::pin(ready(()))
+        })
+    }
+
+    pub fn on_open_async(
+        hook: impl for<'a> Fn(&'a NativeLog) -> LocalBoxFuture<'a, ()> + 'static,
+    ) -> AfterOpen {
+        Rc::new(hook)
+    }
 
     thread_local! {
         static HOOKS: RefCell<(Option<AfterOpen>, Option<DirectorySync>)> =
@@ -260,12 +275,11 @@ pub mod testing {
         Reset
     }
 
-    pub(super) fn after_open(log: &NativeLog) {
-        HOOKS.with_borrow(|(after_open, _)| {
-            if let Some(after_open) = after_open {
-                after_open(log);
-            }
-        });
+    pub(super) async fn after_open(log: &NativeLog) {
+        let hook = HOOKS.with_borrow(|(after_open, _)| after_open.clone());
+        if let Some(hook) = hook {
+            hook(log).await;
+        }
     }
 
     pub(super) fn directory_sync() -> Option<DirectorySync> {
@@ -417,15 +431,16 @@ impl NativeLog {
     }
 
     #[cfg(test)]
-    pub fn execute_batch(&self, sql: &str) -> rusqlite::Result<()> {
+    pub async fn execute_batch(&self, sql: &str) -> ExecutorResult<()> {
         let sql = sql.to_owned();
-        self.db.query_for_test(move |db| db.execute_batch(&sql))
+        self.db.query(move |db| db.execute_batch(&sql)).await
     }
 
     #[cfg(test)]
-    pub fn synchronous(&self) -> rusqlite::Result<i64> {
+    pub async fn synchronous(&self) -> ExecutorResult<i64> {
         self.db
-            .query_for_test(|db| db.query_row("PRAGMA synchronous", [], |row| row.get(0)))
+            .query(|db| db.query_row("PRAGMA synchronous", [], |row| row.get(0)))
+            .await
     }
 
     async fn read_batch(&self, seq: i64) -> ExecutorResult<Vec<(i64, String)>> {

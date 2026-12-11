@@ -21,7 +21,7 @@ const TEST_SEAMS: [(&str, [usize; 3]); 34] = [
     ("garcon-agent-factory", [5, 0, 0]),
     ("garcon-agent-opencode", [7, 0, 0]),
     ("garcon-agent-pi", [0, 0, 0]),
-    ("garcon-agent-shell", [8, 0, 0]),
+    ("garcon-agent-shell", [7, 0, 0]),
     ("garcon-agents-acp", [2, 0, 0]),
     ("garcon-agents-common", [0, 0, 5]),
     ("garcon-base", [1, 0, 4]),
