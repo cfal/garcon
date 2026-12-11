@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { COMMENT_POLICY, candidateFiles, commentViolations, isAllowed, sourceComments } from '../source-comment-checks.ts';
 
 const root = resolve(import.meta.dir, '../..');
+const typedChoice = '/** @type {number} */\nexport const choice = 1;\n';
 
 async function verdicts(file: string, source: string, project = root): Promise<[string, boolean][]> {
   return (await sourceComments(project, file, source)).map((comment) => [comment.raw.split('\n')[0]!, isAllowed(project, file, comment)]);
@@ -109,16 +110,55 @@ test('allows JSDoc type tags only as whole blocks in JavaScript that checkJs typ
 });
 
 test('honors an inherited checkJs setting and a local override', async () => {
-  const types = '/** @type {number} */\nexport const choice = 1;\n';
   await withProject({
     'base.json': '{"compilerOptions":{"allowJs":true,"checkJs":true}}',
     'checked/tsconfig.json': '{"extends":"../base.json","include":["example.js"]}',
-    'checked/example.js': types,
+    'checked/example.js': typedChoice,
     'unchecked/tsconfig.json': '{"extends":"../base.json","compilerOptions":{"checkJs":false}}',
-    'unchecked/example.js': types,
+    'unchecked/example.js': typedChoice,
   }, async (project) => {
-    expect(await verdicts('checked/example.js', types, project)).toEqual([['/** @type {number} */', true]]);
-    expect(await verdicts('unchecked/example.js', types, project)).toEqual([['/** @type {number} */', false]]);
+    expect(await verdicts('checked/example.js', typedChoice, project)).toEqual([['/** @type {number} */', true]]);
+    expect(await verdicts('unchecked/example.js', typedChoice, project)).toEqual([['/** @type {number} */', false]]);
+  });
+});
+
+test('gives locally configured JavaScript the same verdict with or without the generated SvelteKit base', async () => {
+  const config = '{"extends":"$app/tsconfig","compilerOptions":{"checkJs":true},"include":["example.js"]}';
+  await withProject({
+    'synced/tsconfig.json': config,
+    'synced/node_modules/$app/tsconfig.json': '{"compilerOptions":{"allowJs":true,"checkJs":true}}',
+    'synced/example.js': typedChoice,
+    'synced/excluded.js': typedChoice,
+    'unsynced/tsconfig.json': config,
+    'unsynced/example.js': typedChoice,
+    'unsynced/excluded.js': typedChoice,
+  }, async (project) => {
+    for (const directory of ['synced', 'unsynced']) {
+      expect(await verdicts(`${directory}/example.js`, typedChoice, project)).toEqual([['/** @type {number} */', true]]);
+      expect(await verdicts(`${directory}/excluded.js`, typedChoice, project)).toEqual([['/** @type {number} */', false]]);
+    }
+  });
+});
+
+test('honors the real web checkJs project even before SvelteKit sync', async () => {
+  expect(await verdicts('web/eslint.config.js', typedChoice)).toEqual([['/** @type {number} */', true]]);
+});
+
+test('reports configuration errors rather than silently disabling the JSDoc exception', async () => {
+  await withProject({
+    'inherited/tsconfig.json': '{"extends":"$app/tsconfig","include":["example.js"]}',
+    'inherited/example.js': typedChoice,
+    'inherited-files/tsconfig.json': '{"extends":"$app/tsconfig","compilerOptions":{"checkJs":true}}',
+    'inherited-files/example.js': typedChoice,
+    'invalid/tsconfig.json': '{"extends":"$app/tsconfig","compilerOptions":{"checkJs":true,"exampleInvalidOption":true},"include":["example.js"]}',
+    'invalid/example.js': typedChoice,
+    'other-base/tsconfig.json': '{"extends":"missing-config/tsconfig","compilerOptions":{"checkJs":true},"include":["example.js"]}',
+    'other-base/example.js': typedChoice,
+  }, async (project) => {
+    await expect(verdicts('inherited/example.js', typedChoice, project)).rejects.toThrow("TS6053: File '$app/tsconfig' not found.");
+    await expect(verdicts('inherited-files/example.js', typedChoice, project)).rejects.toThrow("TS6053: File '$app/tsconfig' not found.");
+    await expect(verdicts('invalid/example.js', typedChoice, project)).rejects.toThrow("Unknown compiler option 'exampleInvalidOption'.");
+    await expect(verdicts('other-base/example.js', typedChoice, project)).rejects.toThrow("TS6053: File 'missing-config/tsconfig' not found.");
   });
 });
 
