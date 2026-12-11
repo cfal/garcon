@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::cell::Cell;
 use std::error::Error;
 
 use bytes::{Bytes, BytesMut};
@@ -6,6 +7,7 @@ use garcon_base::domain_error::DomainError;
 use garcon_base::errors::abort_error;
 use garcon_base::http_body::{fetch_header_value, parse_json_text_body};
 use garcon_base::task_worker::{TaskFailure, TaskWorker};
+use garcon_execution::execution_errors::server_shutting_down_error;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::drop_value;
 use garcon_js::trim;
@@ -215,6 +217,7 @@ type CodecJob = Box<dyn FnOnce() -> CodecOutput + Send>;
 
 pub struct JsonCodec {
     worker: TaskWorker<CodecJob, (), CodecOutput>,
+    closed: Cell<bool>,
 }
 
 impl Default for JsonCodec {
@@ -234,6 +237,7 @@ impl JsonCodec {
                  _: &CancellationToken|
                  -> Result<CodecOutput, TaskFailure> { Ok(job()) },
             ),
+            closed: Cell::new(false),
         }
     }
 
@@ -242,10 +246,18 @@ impl JsonCodec {
         job: CodecJob,
         signal: &CancellationToken,
     ) -> Result<T, Box<dyn Error>> {
-        let output = self
+        if self.closed.get() {
+            return Err(server_shutting_down_error().into());
+        }
+        let output = match self
             .worker
             .run_with_abort_reason(job, Vec::new(), Some(signal), abort_error)
-            .await?;
+            .await
+        {
+            Ok(output) => output,
+            Err(_) if self.closed.get() => return Err(server_shutting_down_error().into()),
+            Err(error) => return Err(error),
+        };
         let value = output.map_err(|error| -> Box<dyn Error> { error })?;
         value
             .downcast::<T>()
@@ -276,9 +288,25 @@ impl JsonCodec {
         limit: ByteLimit,
         signal: &CancellationToken,
     ) -> ExecutorResult<EncodedJson> {
+        self.encode_from(value, |value| value, limit, signal).await
+    }
+
+    pub async fn encode_from<I, R, F>(
+        &self,
+        input: I,
+        build: F,
+        limit: ByteLimit,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<EncodedJson>
+    where
+        I: Send + 'static,
+        R: Serialize,
+        F: FnOnce(I) -> R + Send + 'static,
+    {
         let bytes = limit.bytes;
         self.run::<EncodedJson>(
             Box::new(move || {
+                let value = build(input);
                 let encoded = encode_json_bounded(&value, bytes);
                 drop(value);
                 encoded
@@ -295,6 +323,7 @@ impl JsonCodec {
     }
 
     pub async fn close_and_join(&self) {
+        self.closed.set(true);
         self.worker.close_and_join().await;
     }
 }

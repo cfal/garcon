@@ -28,8 +28,8 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal},
     json_codec::{
-        BodyBudget, ByteLimit, EncodedJson, JsonBody, JsonCodec, decode_json_body,
-        json_bytes_response, read_bounded_body,
+        BodyBudget, ByteLimit, EncodedJson, JsonBody, JsonCodec, json_bytes_response,
+        read_bounded_body,
     },
     json_route::{InvalidRequestBody, unknown_error_response},
     listener::HttpRequest,
@@ -551,15 +551,6 @@ fn browser_required() -> DomainError {
 
 fn invalid_query(message: &str) -> Box<dyn Error> {
     DomainError::new(ErrorCode::WORKFLOW_VALIDATION_FAILED, message, 400, false).into()
-}
-
-async fn request_body<T: DeserializeOwned>(
-    request: HttpRequest,
-    limit: ByteLimit,
-) -> ExecutorResult<T> {
-    let body = read_bounded_body(request, limit, WORKFLOW_BODIES).await?;
-    decode_json_body(&body, ErrorCode::WORKFLOW_VALIDATION_FAILED.as_str())
-        .map_err(|error| -> Box<dyn Error> { error })
 }
 
 fn query_value(url: &Url, name: &str) -> Option<String> {

@@ -384,6 +384,8 @@ impl ExecutionRuntimeApi for Local {
 struct Fixture {
     _config: tempfile::TempDir,
     executors: Rc<ExecutorManager>,
+    codec: Rc<JsonCodec>,
+    deadline: Cell<Duration>,
     disk: Rc<Disk>,
 }
 
@@ -408,12 +410,18 @@ impl Fixture {
         Self {
             _config: config,
             executors,
+            codec: Rc::new(JsonCodec::new()),
+            deadline: Cell::new(CAPTURE_TIMEOUT),
             disk,
         }
     }
 
     async fn post_as(&self, body: &Value, context: HttpRouteContext) -> (StatusCode, Value) {
-        let routes = create_workflow_capture_routes(self.executors.clone());
+        let routes = capture_routes(
+            self.executors.clone(),
+            self.codec.clone(),
+            self.deadline.get(),
+        );
         let url = Url::parse(&format!("http://localhost{CAPTURE}")).unwrap();
         let request = Request::builder()
             .method(Method::POST)
@@ -439,6 +447,7 @@ impl Fixture {
     }
 
     async fn finish(self) {
+        self.codec.close_and_join().await;
         self.executors.dispose().await.unwrap();
     }
 }
@@ -536,6 +545,22 @@ async fn captures_exact_source_bytes_and_bound_unsaved_buffers_into_one_bundle()
                 );
             }
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn decodes_through_the_shared_codec_before_any_executor_call() {
+    run(async |f| {
+        f.disk.file("main.lua", b"return 1\n", "v1:main");
+        f.codec.close_and_join().await;
+        let reply = f
+            .post(&manifest(
+                json!([{"path": "main.lua", "expectedRevision": "v1:main"}]),
+            ))
+            .await;
+        assert_eq!(code(&reply), (503, "SERVER_SHUTTING_DOWN"), "{}", reply.1);
+        assert!(f.disk.calls().is_empty(), "{:?}", f.disk.calls());
     })
     .await;
 }
@@ -739,9 +764,10 @@ async fn refuses_stale_binary_and_oversized_sources() {
     .await;
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn the_whole_manifest_shares_one_deadline_and_cancels_outstanding_reads() {
     run(async |f| {
+        f.deadline.set(Duration::from_millis(300));
         f.disk.file("main.lua", b"return 1", "v1:main");
         f.disk.file("other.lua", b"return 2", "v1:other");
         f.disk.identity_delay.set(Duration::from_secs(20));
