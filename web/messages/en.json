@@ -3621,6 +3621,8 @@
 	"workflow_validation_failed": "Check failed",
 	"workflow_validation_ok": "No problems",
 	"workflow_validation_warnings": "{count} warnings",
+	"workflow_run_trace_stale": "The run kept changing while its pages loaded, so this is the last consistent view. Actions other than Stop are paused until it reloads.",
+	"workflow_run_pending_truncated": "More decisions are waiting than are listed. They become available as listed decisions are recorded.",
 	"workflow_run_needs_attention": "This run needs attention. Inspect the operations below before taking action.",
 	"workflow_permission_full_bypass": "Full bypass",
 	"workflow_permission_manual_bypass": "Manual bypass",

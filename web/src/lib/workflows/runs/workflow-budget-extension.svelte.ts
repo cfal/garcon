@@ -6,7 +6,7 @@ const DEFAULT_BUDGET_INCREASE = 10;
 
 export type WorkflowBudgetSession = Pick<
 	WorkflowRunSession,
-	'run' | 'active' | 'detail' | 'pendingAction' | 'previewBudget' | 'extendBudget'
+	'run' | 'active' | 'detail' | 'actionsLocked' | 'previewBudget' | 'extendBudget'
 >;
 
 export interface WorkflowBudgetPreview {
@@ -62,7 +62,7 @@ export class WorkflowBudgetExtension {
 			this.previewCurrent &&
 			!this.previewing &&
 			this.session.active &&
-			this.session.pendingAction === null &&
+			!this.session.actionsLocked &&
 			response.diagnostics.every((diagnostic) => diagnostic.severity !== 'error') &&
 			response.forkPairs.every((pair) => pair.status !== 'refused') &&
 			(!response.requiresBypassConfirmation || this.confirmBypass)

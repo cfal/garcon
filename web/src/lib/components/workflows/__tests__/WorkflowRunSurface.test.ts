@@ -115,6 +115,38 @@ describe('WorkflowRunSurface', () => {
 		session.dispose();
 	});
 
+	it('says more decisions are waiting only when the head page reports a truncated pending list', async () => {
+		const pending = [pendingDecision('op-review-1', 1)];
+		const trace = reviewLoopTrace().slice(0, 2);
+		const awaiting = { ...detail().run, status: 'awaiting-decision' as const };
+		const truncated = mount(detail({ run: awaiting, trace, pending, pendingTruncated: true }));
+		await waitFor(() =>
+			expect(screen.getByText(/More decisions are waiting than are listed/).getAttribute('role')).toBe('status'),
+		);
+		truncated.dispose();
+		cleanup();
+		const complete = mount(detail({ run: awaiting, trace, pending }));
+		await waitFor(() => expect(screen.getByText('Awaiting decision')).toBeTruthy());
+		expect(document.querySelector('[data-workflow-pending-truncated]')).toBeNull();
+		complete.dispose();
+	});
+
+	it('pauses every run action except Stop while the shown trace is stale', async () => {
+		const session = mount(parallelDecisions());
+		session.traceView.select('op-review-1');
+		await waitFor(() => decisionForm());
+		session.traceStale = true;
+		await waitFor(() => expect(document.querySelector('[data-workflow-trace-stale]')?.getAttribute('role')).toBe('status'));
+		const submit = within(decisionForm()).getByRole('button', { name: 'Record decision' }) as HTMLButtonElement;
+		expect(submit.disabled).toBe(true);
+		expect((screen.getByRole('button', { name: 'Extend budget' }) as HTMLButtonElement).disabled).toBe(true);
+		expect((document.querySelector('[data-workflow-stop]') as HTMLButtonElement).disabled).toBe(false);
+		session.traceStale = false;
+		await waitFor(() => expect(document.querySelector('[data-workflow-trace-stale]')).toBeNull());
+		expect(submit.disabled).toBe(false);
+		session.dispose();
+	});
+
 	it('falls back to a generic explanation when needs-attention has no diagnostic', async () => {
 		const session = mount(detail());
 		await waitFor(() => expect(screen.getByText(/This run needs attention/)).toBeTruthy());

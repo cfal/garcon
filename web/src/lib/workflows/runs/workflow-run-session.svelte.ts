@@ -115,7 +115,6 @@ export function parseRunViewSnapshot(value: unknown): WorkflowRunViewSnapshot | 
 interface WorkflowTraceChain {
 	readonly detail: WorkflowRunDetail;
 	readonly pages: number;
-	readonly consistent: boolean;
 }
 
 function addOpenSignals(
@@ -125,6 +124,13 @@ function addOpenSignals(
 	for (const [producerId, signals] of Object.entries(page?.openSignals ?? {})) {
 		target[producerId] = [...new Set([...(target[producerId] ?? []), ...signals])];
 	}
+}
+
+function hasRunningAttempt(detail: WorkflowRunDetail): boolean {
+	return (
+		!detail.run.archived &&
+		detail.trace.some((operation) => operation.attempts.some((attempt) => attempt.status === 'running'))
+	);
 }
 
 function sameDetail(current: WorkflowRunDetail, next: WorkflowRunDetail): boolean {
@@ -145,6 +151,7 @@ export class WorkflowRunSession {
 	pane = $state<WorkflowRunPane>('trace');
 	selectedFile = $state<string | null>(null);
 	pendingAction = $state<WorkflowRunAction | null>(null);
+	traceStale = $state(false);
 	actionError = $state.raw<WorkflowRunActionError | null>(null);
 	sourceView = $state.raw<WorkflowSourceView | null>(null);
 	readonly traceView: WorkflowTraceViewState;
@@ -205,6 +212,10 @@ export class WorkflowRunSession {
 		return this.detail?.nextCursor !== undefined && this.#pagesLoaded >= WORKFLOW_RUN_MAX_TRACE_PAGES;
 	}
 
+	get actionsLocked(): boolean {
+		return this.pendingAction !== null || this.traceStale;
+	}
+
 	get canArchive(): boolean {
 		const detail = this.detail;
 		if (!detail || detail.run.archived || !isTerminalRunStatus(detail.run.status)) return false;
@@ -250,7 +261,9 @@ export class WorkflowRunSession {
 	}
 
 	poll(): void {
-		if (this.#load || (this.detail && !this.active)) return;
+		if (this.#load) return;
+		const detail = this.detail;
+		if (detail && !this.active && !this.traceStale && !hasRunningAttempt(detail)) return;
 		void this.refresh();
 	}
 
@@ -428,12 +441,14 @@ export class WorkflowRunSession {
 		this.#controller = controller;
 		try {
 			let chain = await this.#readTraceChain(this.#pageTarget, controller.signal);
-			for (let attempt = 1; !chain.consistent && attempt < TRACE_CHAIN_ATTEMPTS; attempt += 1) {
+			for (let attempt = 1; chain === null && attempt < TRACE_CHAIN_ATTEMPTS; attempt += 1) {
 				chain = await this.#readTraceChain(this.#pageTarget, controller.signal);
 			}
 			if (this.#disposed) return;
-			this.#publish(chain);
 			this.loadError = null;
+			this.traceStale = chain === null;
+			if (chain === null) return;
+			this.#publish(chain);
 			void this.#ensureBundle(chain.detail.run.bundleDigest);
 		} catch (error) {
 			if (this.#disposed || isAbortError(error)) return;
@@ -443,29 +458,17 @@ export class WorkflowRunSession {
 		}
 	}
 
-	async #readTraceChain(target: number, signal: AbortSignal): Promise<WorkflowTraceChain> {
+	async #readTraceChain(target: number, signal: AbortSignal): Promise<WorkflowTraceChain | null> {
 		const first = await this.api.getRun(this.runId, undefined, signal);
 		const trace = [...first.trace];
 		const pending = [...first.pending];
 		const openSignals: Record<string, string[]> = {};
 		addOpenSignals(openSignals, first.additions);
-		const chain = (nextCursor: string | undefined): WorkflowRunDetail => {
-			const { additions, ...head } = first;
-			return {
-				...head,
-				trace,
-				pending,
-				nextCursor,
-				...(additions ? { additions: { actionIds: additions.actionIds, openSignals } } : {}),
-			};
-		};
 		let cursor = first.nextCursor;
 		let pages = 1;
 		while (cursor !== undefined && pages < target) {
 			const page = await this.api.getRun(this.runId, cursor, signal);
-			if (page.run.journalVersion !== first.run.journalVersion) {
-				return { detail: chain(cursor), pages, consistent: false };
-			}
+			if (page.run.journalVersion !== first.run.journalVersion) return null;
 			trace.push(...page.trace);
 			const pendingIds = new Set(pending.map((entry) => entry.operationId));
 			pending.push(...page.pending.filter((entry) => !pendingIds.has(entry.operationId)));
@@ -473,7 +476,15 @@ export class WorkflowRunSession {
 			cursor = page.nextCursor;
 			pages += 1;
 		}
-		return { detail: chain(cursor), pages, consistent: true };
+		const { additions, ...head } = first;
+		const detail: WorkflowRunDetail = {
+			...head,
+			trace,
+			pending,
+			nextCursor: cursor,
+			...(additions ? { additions: { actionIds: additions.actionIds, openSignals } } : {}),
+		};
+		return { detail, pages };
 	}
 
 	#publish({ detail, pages }: WorkflowTraceChain): void {

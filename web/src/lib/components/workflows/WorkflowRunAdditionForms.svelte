@@ -8,7 +8,7 @@
 	const capabilities = $derived(node.capabilities.kind === 'live' ? node.capabilities : null);
 	const actionIds = $derived(capabilities?.addActionIds ?? []);
 	const signalIds = $derived(capabilities?.openSignals ?? []);
-	const busy = $derived(session.pendingAction !== null);
+	const busy = $derived(session.actionsLocked);
 	let chosenAction = $state('');
 	let operationData = $state('{}');
 	let operationProblem = $state<string | null>(null);
