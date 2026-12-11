@@ -308,6 +308,22 @@ test('multi-line delegation arrows align with titles while single-line keeps tre
   });
 }, 120_000);
 
+test('an idle delegated chat read in another tab leaves the sidebar', async () => {
+  await withChromiumFixture('sidebar-idle-delegate-read', async ({ page, context, integration, assertNoBrowserErrors }) => {
+    const { a, a1 } = await createSidebarDelegationFixture(integration);
+    await page.addInitScript(seedLocalSettings, {
+      sidebarNestDelegatedChats: true, sidebarHideIdleDelegatedChats: true,
+    });
+    await page.goto(`${integration.garcon.baseUrl}/chat/${a}`);
+    const child = page.locator(`[data-sidebar-virtual-row="${a1}"]`);
+    await browserExpect(child.locator('[data-slot="sidebar-chat-unread-status"]')).toHaveCount(1);
+    const reader = await context.newPage();
+    await reader.goto(`${integration.garcon.baseUrl}/chat/${a1}`);
+    await browserExpect(child).toHaveCount(0, { timeout: 15_000 });
+    assertNoBrowserErrors();
+  });
+}, 120_000);
+
 for (const executionBackend of ['local', 'remote-controller-dials'] as const) {
   test(`sidebar layouts extend the single-line header (${executionBackend})`, async () => {
     await withChromiumFixture(`sidebar-chat-layout-${executionBackend}`, async ({ page, integration, assertNoBrowserErrors }, phase) => {
