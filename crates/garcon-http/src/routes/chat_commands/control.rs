@@ -5,10 +5,14 @@ use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal, chat_transient_feed::ChatTransientFeedStore,
     last_selected_chat_state::InMemoryLastSelectedChatState, store::ChatRegistry,
 };
-use garcon_contract::chat_command_contracts::{
-    PartialChatRelationships, parse_agent_interrupt_and_send_command_request,
-    parse_agent_stop_command_request, parse_compact_command_request,
-    parse_delete_chat_command_request, parse_permission_decision_command_request,
+use garcon_contract::{
+    chat_command_contracts::{
+        AgentInterruptAndSendCommandRequest, CompactCommandRequest, PartialChatRelationships,
+        parse_agent_stop_command_request, parse_delete_chat_command_request,
+        parse_permission_decision_command_request,
+    },
+    command_request_validation::{CommandChatId, CommandCorrelationId, TrimmedString},
+    error_codes::ErrorCode,
 };
 use garcon_execution::{
     agent_registry::AgentRegistry,
@@ -18,16 +22,54 @@ use garcon_execution::{
 use garcon_js::trim;
 use garcon_stores::settings::SettingsStore;
 use http::{Method, StatusCode};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::Route,
-    json_route::{json_response, read_json_body},
+    json_route::{json_response, read_json_body, read_json_request},
     routes::executor_target::query_value,
 };
 
 use super::{command_error, relationships, validation};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InterruptAndSendBody {
+    client_request_id: CommandCorrelationId,
+    chat_id: CommandChatId,
+    #[serde(default)]
+    agent_id: Option<TrimmedString>,
+}
+
+impl From<InterruptAndSendBody> for AgentInterruptAndSendCommandRequest {
+    fn from(body: InterruptAndSendBody) -> Self {
+        Self {
+            client_request_id: body.client_request_id.into_string(),
+            chat_id: body.chat_id.into_chat_id(),
+            agent_id: body.agent_id.map(TrimmedString::into_string),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CompactBody {
+    client_request_id: CommandCorrelationId,
+    chat_id: CommandChatId,
+    #[serde(default)]
+    instructions: Option<String>,
+}
+
+impl From<CompactBody> for CompactCommandRequest {
+    fn from(body: CompactBody) -> Self {
+        Self {
+            client_request_id: body.client_request_id.into_string(),
+            chat_id: body.chat_id.into_chat_id(),
+            instructions: body.instructions,
+        }
+    }
+}
 
 #[derive(Serialize)]
 struct StopReply {
@@ -77,11 +119,13 @@ pub fn create_chat_stop_routes(
         let commands = commands.clone();
         let cancel_handoff = cancel_handoff.clone();
         async move {
-            let body = read_json_body(request).await?;
-            let input = match parse_agent_interrupt_and_send_command_request(&body) {
-                Ok(input) => input,
-                Err(error) => return command_error(&validation(error)),
-            };
+            let input = AgentInterruptAndSendCommandRequest::from(
+                read_json_request::<InterruptAndSendBody>(
+                    request,
+                    ErrorCode::VALIDATION_FAILED.as_str(),
+                )
+                .await?,
+            );
             if let Err(error) = context.assert_current() {
                 return command_error(&error);
             }
@@ -148,9 +192,11 @@ pub fn create_chat_compact_routes(
         let agents = agents.clone();
         let runner = runner.clone();
         async move {
-            let body = read_json_body(request).await?;
+            let input = CompactCommandRequest::from(
+                read_json_request::<CompactBody>(request, ErrorCode::VALIDATION_FAILED.as_str())
+                    .await?,
+            );
             let result = async {
-                let input = parse_compact_command_request(&body).map_err(validation)?;
                 context.assert_current()?;
                 commands.submit_compact(input, agents, runner).await
             }

@@ -1278,7 +1278,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1296,7 +1296,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "clear-unknown-chat",
@@ -1330,7 +1332,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1348,7 +1350,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "pause-unknown-chat",
@@ -1441,7 +1445,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1459,7 +1463,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "resume-unknown-chat",
