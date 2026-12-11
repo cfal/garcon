@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     error_codes::ErrorCode,
@@ -15,8 +13,8 @@ use garcon_stores::workflows::{
     identity::checkpoint_source,
     records::{
         AttemptRecord, AttemptStatus, BudgetUsage, Cursor, DefinitionSummary, JournalEvent,
-        JournalEventKind, OperationRecord, PublishedRevision, RunDetail, RunStatus, RunSummary,
-        RunTerminal,
+        JournalEventKind, LinkedOperation, OperationRecord, PublishedRevision, RunDetail,
+        RunPageRecord, RunStatus, RunSummary, RunTerminal,
     },
 };
 use serde_json::{Map, Value, json};
@@ -25,9 +23,8 @@ const MAX_CURSOR_DIGITS: usize = 16;
 
 pub(crate) struct RunPage<'a> {
     pub detail: &'a RunDetail,
-    pub operations: &'a [OperationRecord],
-    pub attempts: &'a [AttemptRecord],
-    pub events: &'a [JournalEvent],
+    pub operations: &'a [LinkedOperation],
+    pub pending_decisions: &'a [OperationRecord],
     pub next_cursor: Option<Cursor>,
 }
 
@@ -93,40 +90,22 @@ pub(crate) fn budget_view(usage: &BudgetUsage) -> WorkflowBudgetUsage {
     }
 }
 
+pub(crate) fn run_page_view(record: &RunPageRecord) -> WorkflowRunDetail {
+    run_detail_view(RunPage {
+        detail: &record.detail,
+        operations: &record.operations,
+        pending_decisions: &record.pending_decisions,
+        next_cursor: record.next_cursor,
+    })
+}
+
 pub(crate) fn run_detail_view(page: RunPage<'_>) -> WorkflowRunDetail {
     let detail = page.detail;
     let summary = &detail.summary;
-    let evidence: BTreeMap<u64, &JournalEventKind> = page
-        .events
-        .iter()
-        .map(|event| (event.sequence, &event.event))
-        .collect();
-    let mut attempts: BTreeMap<&str, Vec<&AttemptRecord>> = BTreeMap::new();
-    for attempt in page.attempts {
-        attempts
-            .entry(attempt.operation_id.as_str())
-            .or_default()
-            .push(attempt);
-    }
-    for grouped in attempts.values_mut() {
-        grouped.sort_by_key(|attempt| attempt.number);
-    }
-    let trace = page
-        .operations
-        .iter()
-        .map(|operation| {
-            trace_operation(
-                operation,
-                attempts
-                    .get(operation.id.as_str())
-                    .map_or(&[][..], Vec::as_slice),
-                &evidence,
-            )
-        })
-        .collect();
+    let trace = page.operations.iter().map(trace_operation).collect();
     let accepting_decisions = summary.status == RunStatus::Active && summary.archived_at.is_none();
     let pending = if accepting_decisions {
-        pending_decisions(page.operations, &detail.snapshot.program.actions)
+        pending_decisions(page.pending_decisions, &detail.snapshot.program.actions)
     } else {
         Vec::new()
     };
@@ -170,11 +149,10 @@ fn run_status(summary: &RunSummary) -> WorkflowRunStatus {
     }
 }
 
-fn trace_operation(
-    operation: &OperationRecord,
-    attempts: &[&AttemptRecord],
-    evidence: &BTreeMap<u64, &JournalEventKind>,
-) -> WorkflowTraceOperation {
+fn trace_operation(linked: &LinkedOperation) -> WorkflowTraceOperation {
+    let operation = &linked.record;
+    let mut attempts: Vec<&AttemptRecord> = linked.attempts.iter().collect();
+    attempts.sort_by_key(|attempt| attempt.number);
     WorkflowTraceOperation {
         id: operation.id.clone(),
         kind: operation.kind,
@@ -183,7 +161,7 @@ fn trace_operation(
         occurrence: operation.occurrence,
         status: operation.status,
         data: operation.data.clone(),
-        result: operation_result(operation, attempts, evidence),
+        result: operation_result(operation, &attempts, linked.result.as_ref()),
         attempts: attempts
             .iter()
             .map(|attempt| WorkflowTraceAttempt {
@@ -202,17 +180,20 @@ fn trace_operation(
             .as_deref()
             .and_then(checkpoint_source)
             .map(|(source, _)| source.to_owned()),
-        source: None,
+        source: operation.source.clone(),
     }
 }
 
 fn operation_result(
     operation: &OperationRecord,
     attempts: &[&AttemptRecord],
-    evidence: &BTreeMap<u64, &JournalEventKind>,
+    evidence: Option<&JournalEvent>,
 ) -> Option<Value> {
     match operation.status {
-        WorkflowOperationStatus::Completed => match evidence.get(&operation.result_sequence?)? {
+        WorkflowOperationStatus::Completed => match &evidence
+            .filter(|event| Some(event.sequence) == operation.result_sequence)?
+            .event
+        {
             JournalEventKind::Succeeded {
                 operation_id,
                 result,
