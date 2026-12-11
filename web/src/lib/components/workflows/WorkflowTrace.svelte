@@ -11,6 +11,7 @@
 	import WorkflowTraceGraph from './WorkflowTraceGraph.svelte';
 	import WorkflowTraceInspector from './WorkflowTraceInspector.svelte';
 	import WorkflowTraceList from './WorkflowTraceList.svelte';
+	import { retainedLayoutWidth } from './workflow-layout-width.js';
 	import './workflows.css';
 
 	const WIDE_TRACE_PX = 640;
@@ -38,7 +39,7 @@
 	const showGraph = $derived(visible && graphAvailable && viewState.view === 'graph');
 </script>
 
-<div class="flex h-full min-h-0 flex-col" bind:clientWidth={width} data-workflow-trace={traceId}>
+<div class="flex h-full min-h-0 flex-col" {@attach retainedLayoutWidth((next) => (width = next))} data-workflow-trace={traceId}>
 	<div class="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1" role="toolbar" aria-label={m.workflow_trace_view_label()}>
 		<button
 			type="button"

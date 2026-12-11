@@ -3,6 +3,7 @@
 	import { getLocalSettings, getOptionalWorkspaceShortcuts } from '$lib/context';
 	import type { CompositeRendererProvider } from '$lib/workspace/composite-renderer-provider.js';
 	import { registerNativeWorkspaceScrollRegion } from '$lib/workspace/workspace-scroll-region.js';
+	import type { CodeEditorController } from '$lib/files/editor/code-editor-controller.svelte.js';
 	import type { WorkflowSourceView } from '$lib/workflows/source/workflow-source-view.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 
@@ -24,25 +25,34 @@
 	$effect(() => {
 		const element = container;
 		const sourceView = view;
+		const isPrimary = primary;
 		if (!element) return;
-		let lease: number | null = null;
+		let attached: { controller: CodeEditorController; lease: number } | null = null;
 		let unregisterScroll: (() => void) | null = null;
+		let generation = 0;
+		let disposed = false;
+		const release = () => {
+			unregisterScroll?.();
+			unregisterScroll = null;
+			if (attached) attached.controller.detach(attached.lease);
+			attached = null;
+		};
 		const detach = () =>
 			untrack(() => {
-				unregisterScroll?.();
-				unregisterScroll = null;
-				if (lease !== null) sourceView.editor?.detach(lease);
-				lease = null;
+				generation += 1;
+				release();
 			});
-		return host.register({
-			primary,
+		const unregister = host.register({
+			primary: isPrimary,
 			attach: async () => {
+				const current = ++generation;
 				await untrack(() => sourceView.ensureEditor());
+				if (disposed || current !== generation || !host.attached || !element.isConnected) return;
 				untrack(() => {
-					detach();
+					release();
 					const controller = sourceView.editor;
-					if (!controller || !element.isConnected) return;
-					lease = controller.attach(element);
+					if (!controller) return;
+					attached = { controller, lease: controller.attach(element) };
 					const scrollElement = controller.scrollElement;
 					if (scrollElement) {
 						unregisterScroll = registerNativeWorkspaceScrollRegion(scrollElement, 'primary');
@@ -52,6 +62,11 @@
 			detach,
 			focusPrimary: () => sourceView.editor?.focus(),
 		});
+		return () => {
+			disposed = true;
+			unregister();
+			detach();
+		};
 	});
 
 	$effect(() => {

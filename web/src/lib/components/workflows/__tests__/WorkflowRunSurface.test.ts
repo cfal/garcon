@@ -113,3 +113,51 @@ describe('WorkflowRunSurface', () => {
 		session.dispose();
 	});
 });
+
+describe('WorkflowRunSurface pinned source', () => {
+	it('attaches the read-only pinned source on first open after the frame is already active', async () => {
+		const never = () => new Promise<never>(() => undefined);
+		const runtimeModule = await import('$lib/workflows/source/workflow-editor-runtime.js');
+		const session = new WorkflowRunSession(
+			'run-synthetic',
+			{
+				getRun: async () => detail({ run: { ...detail().run, status: 'running' } }),
+				getBundle: async () => ({
+					bundleDigest: 'sha256:synthetic-review',
+					bundle: { entry: 'workflow.lua', files: { 'workflow.lua': 'return workflow { name = "Pinned" }' } },
+				}),
+				decide: never,
+				stop: never,
+				retry: never,
+				abandon: never,
+				archive: never,
+				previewBudget: never,
+				extendBudget: never,
+			},
+			{
+				read: () => ({ trace: { view: 'list', selectedId: null, camera: null }, pane: 'source', selectedFile: null }),
+				write: () => undefined,
+				remove: () => undefined,
+				removeAll: () => undefined,
+			},
+			{
+				loadEditorRuntime: async () => runtimeModule,
+				editorSettings: () => ({
+					editorThemeId: 'standard-light',
+					wordWrap: false,
+					showLineNumbers: true,
+					fontSize: 12,
+				}),
+			},
+		);
+		const rendered = render(WorkflowRunSurfaceTestHost, {
+			workflows: { ownerReady: true, run: () => session },
+			workspace: { closeSurface: vi.fn(), showChatInWindow: vi.fn(), showChatInCurrentWindow: vi.fn() },
+			settings: createLocalSettingsStore(),
+			runId: 'run-synthetic',
+		});
+		await waitFor(() => expect(rendered.container.querySelector('.cm-content')?.textContent).toContain('Pinned'));
+		expect(session.sourceView?.editor?.canRun('indent')).toBe(false);
+		session.dispose();
+	});
+});
