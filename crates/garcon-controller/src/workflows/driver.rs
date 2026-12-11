@@ -6,12 +6,15 @@ mod command;
 )]
 pub(crate) mod dispatch;
 mod evaluation;
+mod observe;
+mod pass;
 pub(crate) mod ports;
+mod recovery;
 mod snapshot;
 
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::HashMap,
     rc::{Rc, Weak},
     time::Duration,
 };
@@ -20,28 +23,22 @@ use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_chats::chat_id_allocator::AllocationError;
 use garcon_contract::{
     chat_id::ChatId,
-    workflows::{WorkflowDiagnostic, WorkflowOperationKind, WorkflowOperationStatus},
+    workflows::{WorkflowDiagnostic, WorkflowSeverity},
 };
 use garcon_execution::managed_operation::ManagedTurnKey;
 use garcon_stores::workflows::{
     WorkflowJournal,
     errors::{WorkflowStoreError, WorkflowStoreErrorKind},
-    records::{
-        AttemptRecord, AttemptRef, AttemptStatus, Checkpoint, CloseIntakeRequest, CommitOutcome,
-        JournalCommit, NewOperation, OpenedJournal, OperationRecord, RunFilter, RunSnapshot,
-        RunStatus, RunTerminal,
-    },
+    limits::MAX_REASON_BYTES,
+    records::{AttemptRef, AttemptReservation, JournalCommit, RunTerminal},
 };
-use garcon_workflows::Domain;
-use tokio::sync::{Notify, Semaphore, SemaphorePermit};
+use tokio::sync::{Notify, Semaphore};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::evaluation_worker::{EvaluationBudget, EvaluationWorker};
-use attempt::{LiveAttempt, Prepared};
-use evaluation::{Frontier, LiveJob, LiveReply, evaluate_live};
-use snapshot::{Loaded, LoadedRun, load};
-
-use ports::{LaunchAdmission, LaunchCheck, ManagedExecution};
+use attempt::LiveAttempt;
+use evaluation::{LiveJob, LiveReply, evaluate_live};
+use ports::{LaunchAdmission, ManagedExecution};
 
 pub(crate) const LIVE_EVALUATION_BUDGET: EvaluationBudget = EvaluationBudget {
     deadline: Duration::from_secs(15),
@@ -49,7 +46,6 @@ pub(crate) const LIVE_EVALUATION_BUDGET: EvaluationBudget = EvaluationBudget {
     queued: 2,
 };
 const DISPATCH_DRAIN_GRACE: Duration = Duration::from_secs(5);
-const LOAD_ATTEMPTS: usize = 3;
 
 pub(crate) struct DriverDeps {
     pub(crate) journal: Rc<WorkflowJournal>,
@@ -96,13 +92,6 @@ pub(crate) struct WorkflowDriver {
 enum PassEnd {
     Done,
     Again,
-}
-
-struct RunContext {
-    run_id: String,
-    snapshot: RunSnapshot,
-    version: u64,
-    attempts: Vec<AttemptRecord>,
 }
 
 impl WorkflowDriver {
@@ -191,6 +180,10 @@ impl WorkflowDriver {
         }
     }
 
+    fn is_fenced(&self, run_id: &str) -> bool {
+        self.fences.borrow().contains_key(run_id)
+    }
+
     async fn wait_unfenced(&self, run_id: &str) -> bool {
         loop {
             let Some(fence) = self.fences.borrow().get(run_id).cloned() else {
@@ -217,42 +210,10 @@ impl WorkflowDriver {
                     live.cancel();
                     live.dispatched_turn()
                 }
-                _ => reserved_turn(&attempt),
+                _ => reserved_turn(&attempt.reservation),
             };
             if let Some(turn) = turn {
                 self.stop_turn(&turn).await;
-            }
-        }
-    }
-
-    pub(crate) async fn recover(&self, opened: &OpenedJournal) {
-        if !opened.recovered.is_empty() {
-            self.logger.info(&format!(
-                "{} workflow attempts were claimed before restart and are now unknown",
-                opened.recovered.len()
-            ));
-        }
-        let mut cursor = None;
-        loop {
-            match self.deps.journal.runs(RunFilter::Unarchived, cursor).await {
-                Ok(page) => {
-                    for run in page.items {
-                        if run.status == RunStatus::Active {
-                            self.wake(&run.id);
-                        }
-                    }
-                    match page.next_cursor {
-                        Some(next) => cursor = Some(next),
-                        None => return,
-                    }
-                }
-                Err(error) => {
-                    self.logger.warn(&format!(
-                        "Workflow recovery could not list runs: {}",
-                        error.message
-                    ));
-                    return;
-                }
             }
         }
     }
@@ -269,285 +230,44 @@ impl WorkflowDriver {
         self.worker.close_and_join().await;
     }
 
-    async fn admit_evaluation(&self) -> Option<SemaphorePermit<'_>> {
-        tokio::select! {
-            biased;
-            () = self.cancel.cancelled() => None,
-            permit = self.gate.acquire() => permit.ok(),
-        }
-    }
-
-    async fn load_stable(&self, run_id: &str) -> Option<LoadedRun> {
-        for _ in 0..LOAD_ATTEMPTS {
-            match load(&self.deps.journal, run_id).await {
-                Ok(Loaded::Ready(run)) => return Some(*run),
-                Ok(Loaded::Inactive) => return None,
-                Ok(Loaded::Moved) => {}
-                Err(error) => {
-                    self.logger.warn(&format!(
-                        "Workflow run {run_id} could not be read: {}",
-                        error.message
-                    ));
-                    return None;
-                }
-            }
-        }
-        self.logger.warn(&format!(
-            "Workflow run {run_id} kept changing while it was read; waiting for the next wake"
-        ));
-        None
-    }
-
-    async fn pass(&self, run_id: &str) -> PassEnd {
-        if self.sealed.get() {
-            return PassEnd::Done;
-        }
-        let Some(permit) = self.admit_evaluation().await else {
-            return PassEnd::Done;
-        };
-        let Some(loaded) = self.load_stable(run_id).await else {
-            return PassEnd::Done;
-        };
-        let LoadedRun {
-            detail,
-            bundle,
-            operations,
-            events,
-            attempts,
-        } = loaded;
-        let version = detail.summary.journal_version;
-        let pending: Vec<OperationRecord> = operations
-            .iter()
-            .filter(|operation| {
-                operation.status == WorkflowOperationStatus::Pending
-                    && operation.kind != WorkflowOperationKind::UserDecision
-            })
-            .cloned()
-            .collect();
-        let attempt_counts: HashMap<String, u32> = operations
-            .iter()
-            .map(|operation| (operation.id.clone(), operation.attempts))
-            .collect();
-        let job = LiveJob {
-            domain: live_domain(run_id, &detail.snapshot),
-            evaluator_version: detail.snapshot.evaluator_version.clone(),
-            version,
-            bundle_digest: detail.summary.bundle_digest.clone(),
-            pinned_digest: detail.snapshot.bundle_digest.clone(),
-            bundle,
-            inputs: detail.snapshot.inputs.clone(),
-            operations,
-            events,
-        };
-        let reply = self.worker.run(job, &self.cancel).await;
-        drop(permit);
-        let mut frontier = match reply {
-            Ok(LiveReply::Frontier(frontier)) => frontier,
-            Ok(LiveReply::Blocked(diagnostic)) => {
-                return self.block(run_id, version, diagnostic).await;
-            }
-            Ok(LiveReply::Interrupted) => {
-                self.logger.warn(&format!(
-                    "Workflow run {run_id} evaluation was interrupted; waiting for the next wake"
-                ));
-                return PassEnd::Done;
-            }
-            Err(error) => {
-                if !self.cancel.is_cancelled() {
-                    self.logger.warn(&format!(
-                        "Workflow run {run_id} could not be evaluated: {error}"
-                    ));
-                }
-                return PassEnd::Done;
-            }
-        };
-        let mut version = version;
-        let mut admitted = Vec::new();
-        if let Some(commit) = frontier.commit.take() {
-            let proposed = commit.operations.clone();
-            match self.deps.journal.commit(run_id.to_owned(), commit).await {
-                Ok(CommitOutcome::Committed {
-                    version: committed,
-                    admitted: ids,
-                }) => {
-                    version = committed;
-                    let ids: HashSet<String> = ids.into_iter().collect();
-                    admitted = proposed
-                        .into_iter()
-                        .filter(|operation| ids.contains(&operation.id))
-                        .collect();
-                }
-                Ok(CommitOutcome::Mismatch { operation_id, .. }) => {
-                    self.logger.warn(&format!(
-                        "Workflow run {run_id} is blocked: {operation_id} no longer matches its recorded call"
-                    ));
-                    return PassEnd::Done;
-                }
-                Err(error) => return self.store_failure(run_id, &error),
-            }
-        }
-        if self.close_intakes(run_id, &frontier, &attempt_counts).await {
-            return PassEnd::Again;
-        }
-        if self.sealed.get() {
-            return PassEnd::Done;
-        }
-        let run = Rc::new(RunContext {
-            run_id: run_id.to_owned(),
-            snapshot: detail.snapshot,
-            version,
-            attempts,
-        });
-        let candidates = pending
-            .into_iter()
-            .map(Candidate::from_record)
-            .chain(admitted.into_iter().filter_map(Candidate::from_admitted))
-            .filter(|candidate| {
-                !self
-                    .attempts
-                    .borrow()
-                    .contains_key(&(run.run_id.clone(), candidate.operation_id.clone()))
-            })
-            .collect();
-        self.admit(run, candidates, &frontier.signals).await
-    }
-
-    async fn close_intakes(
-        &self,
-        run_id: &str,
-        frontier: &Frontier,
-        attempt_counts: &HashMap<String, u32>,
-    ) -> bool {
-        let mut closed = false;
-        for producer in &frontier.closable {
-            let (Some(attempt), Some(signal)) = (
-                attempt_counts.get(producer).copied(),
-                frontier.signals.get(producer).cloned(),
-            ) else {
-                continue;
-            };
-            match self
-                .deps
-                .journal
-                .close_intake(CloseIntakeRequest {
-                    run_id: run_id.to_owned(),
-                    producer_operation_id: producer.clone(),
-                    attempt,
-                    signal_id: signal,
-                })
-                .await
-            {
-                Ok(_) => closed = true,
-                Err(error) => self.logger.warn(&format!(
-                    "Workflow run {run_id} could not close the intake of {producer}: {}",
-                    error.message
-                )),
-            }
-        }
-        closed
-    }
-
-    async fn admit(
-        &self,
-        run: Rc<RunContext>,
-        candidates: Vec<Candidate>,
-        signals: &BTreeMap<String, String>,
-    ) -> PassEnd {
-        let mut prepared = Vec::new();
-        for candidate in candidates {
-            match self.prepare(&run, candidate, signals).await {
-                Ok(Some(ready)) => prepared.push(ready),
-                Ok(None) => return PassEnd::Done,
-                Err(diagnostic) => return self.block(&run.run_id, run.version, diagnostic).await,
-            }
-        }
-        if self.sealed.get() {
-            return PassEnd::Done;
-        }
-        for ready in prepared {
-            self.spawn_attempt(run.clone(), ready);
-        }
-        PassEnd::Done
-    }
-
-    async fn prepare(
-        &self,
-        run: &RunContext,
-        candidate: Candidate,
-        signals: &BTreeMap<String, String>,
-    ) -> Result<Option<Prepared>, WorkflowDiagnostic> {
-        let action = run
-            .snapshot
-            .program
-            .actions
-            .iter()
-            .find(|action| action.id == candidate.action_id)
-            .cloned()
-            .ok_or_else(|| blocked("A recorded operation names an undeclared action."))?;
-        let source = match &candidate.fork_source {
-            None if candidate.kind == WorkflowOperationKind::Fork => {
-                return Err(blocked("A fork operation has no checkpoint source."));
-            }
-            None => None,
-            Some(reference) => {
-                let checkpoint = match self
-                    .deps
-                    .journal
-                    .checkpoint(run.run_id.clone(), reference.clone())
-                    .await
-                {
-                    Ok(checkpoint) => checkpoint,
-                    Err(error) => {
-                        self.logger.warn(&format!(
-                            "Workflow run {} could not read a fork checkpoint: {}",
-                            run.run_id, error.message
-                        ));
-                        return Ok(None);
-                    }
-                };
-                Some(confirmed_source(run, checkpoint)?)
-            }
-        };
-        let launch = self
-            .deps
-            .admission
-            .recheck(&LaunchCheck {
-                run_id: &run.run_id,
-                snapshot: &run.snapshot,
-                action: &action,
-                fork_source: source.as_ref().map(|checkpoint| &checkpoint.capture),
-            })
-            .await
-            .map_err(|error| refused(&error.message))?;
-        if let Some(source) = &source
-            && source.capture.executor_id != launch.executor_id
-        {
-            return Err(blocked(
-                "A point fork must run on the executor that produced its checkpoint.",
-            ));
-        }
-        Ok(Some(Prepared {
-            signal: signals.get(&candidate.operation_id).cloned(),
-            operation_id: candidate.operation_id,
-            kind: candidate.kind,
-            data: candidate.data,
-            action,
-            source: source.map(|checkpoint| checkpoint.capture),
-            launch,
-        }))
-    }
-
     async fn block(&self, run_id: &str, version: u64, diagnostic: WorkflowDiagnostic) -> PassEnd {
         let commit = JournalCommit {
             expected_version: version,
             operations: Vec::new(),
             subscriptions: Vec::new(),
             deliveries: Vec::new(),
-            terminal: Some(RunTerminal::Blocked { diagnostic }),
+            terminal: Some(RunTerminal::Blocked {
+                diagnostic: WorkflowDiagnostic {
+                    message: bounded(&diagnostic.message),
+                    ..diagnostic
+                },
+            }),
         };
         match self.deps.journal.commit(run_id.to_owned(), commit).await {
             Ok(_) => PassEnd::Done,
             Err(error) => self.store_failure(run_id, &error),
+        }
+    }
+
+    async fn commit_refused(
+        &self,
+        run_id: &str,
+        version: u64,
+        error: &WorkflowStoreError,
+    ) -> PassEnd {
+        match error.kind {
+            WorkflowStoreErrorKind::Invalid
+            | WorkflowStoreErrorKind::LimitReached
+            | WorkflowStoreErrorKind::NotFound
+            | WorkflowStoreErrorKind::Conflict => {
+                self.block(
+                    run_id,
+                    version,
+                    diagnostic("workflow-commit-refused", &error.message),
+                )
+                .await
+            }
+            _ => self.store_failure(run_id, error),
         }
     }
 
@@ -572,92 +292,36 @@ impl WorkflowDriver {
     }
 }
 
-struct Candidate {
-    operation_id: String,
-    action_id: String,
-    kind: WorkflowOperationKind,
-    data: garcon_contract::workflows::WorkflowData,
-    fork_source: Option<String>,
-}
-
-impl Candidate {
-    fn from_record(record: OperationRecord) -> Self {
-        Self {
-            operation_id: record.id,
-            action_id: record.action_id,
-            kind: record.kind,
-            data: record.data,
-            fork_source: record.fork_source,
-        }
-    }
-
-    fn from_admitted(operation: NewOperation) -> Option<Self> {
-        (operation.kind != WorkflowOperationKind::UserDecision).then(|| Self {
-            operation_id: operation.id,
-            action_id: operation.action_id,
-            kind: operation.kind,
-            data: operation.data,
-            fork_source: operation.fork_source,
-        })
-    }
-}
-
-fn live_domain(run_id: &str, snapshot: &RunSnapshot) -> Domain {
-    Domain::Live {
-        run_id: run_id.to_owned(),
-        launch_digest: snapshot.consent.preview_digest.clone(),
-    }
-}
-
-fn confirmed_source(
-    run: &RunContext,
-    checkpoint: Option<Checkpoint>,
-) -> Result<Checkpoint, WorkflowDiagnostic> {
-    let checkpoint =
-        checkpoint.ok_or_else(|| blocked("The fork checkpoint is not recorded in this run."))?;
-    let capture = &checkpoint.capture;
-    let confirmed = checkpoint.run_id == run.run_id
-        && run.attempts.iter().any(|attempt| {
-            attempt.operation_id == checkpoint.operation_id
-                && attempt.number == checkpoint.attempt
-                && attempt.status == AttemptStatus::Succeeded
-                && attempt.chat_confirmed
-                && attempt.reservation.executor_id == capture.executor_id
-                && attempt.reservation.chat_id.as_deref() == Some(capture.chat_id.as_str())
-                && attempt.reservation.turn_id == capture.source_turn_id
-        });
-    if !confirmed {
-        return Err(blocked(
-            "The fork checkpoint is not linked to a confirmed successful turn of this run.",
-        ));
-    }
-    Ok(checkpoint)
-}
-
-fn reserved_turn(attempt: &AttemptRef) -> Option<ManagedTurnKey> {
-    let chat_id = ChatId::parse_str(attempt.reservation.chat_id.as_deref()?).ok()?;
+fn reserved_turn(reservation: &AttemptReservation) -> Option<ManagedTurnKey> {
+    let chat_id = ChatId::parse_str(reservation.chat_id.as_deref()?).ok()?;
     Some(ManagedTurnKey {
         chat_id,
-        turn_id: attempt.reservation.turn_id.clone(),
+        turn_id: reservation.turn_id.clone(),
     })
 }
 
-fn blocked(message: &str) -> WorkflowDiagnostic {
+fn bounded(message: &str) -> String {
+    if message.len() <= MAX_REASON_BYTES {
+        return message.to_owned();
+    }
+    let mut end = MAX_REASON_BYTES;
+    while !message.is_char_boundary(end) {
+        end -= 1;
+    }
+    message[..end].to_owned()
+}
+
+fn diagnostic(code: &str, message: &str) -> WorkflowDiagnostic {
     WorkflowDiagnostic {
-        severity: garcon_contract::workflows::WorkflowSeverity::Error,
-        code: "workflow-run-blocked".into(),
-        message: message.into(),
+        severity: WorkflowSeverity::Error,
+        code: code.into(),
+        message: bounded(message),
         source: None,
     }
 }
 
-fn refused(message: &str) -> WorkflowDiagnostic {
-    WorkflowDiagnostic {
-        severity: garcon_contract::workflows::WorkflowSeverity::Error,
-        code: "workflow-admission-refused".into(),
-        message: message.into(),
-        source: None,
-    }
+fn blocked(message: &str) -> WorkflowDiagnostic {
+    diagnostic("workflow-run-blocked", message)
 }
 
 #[cfg(test)]

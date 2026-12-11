@@ -117,3 +117,138 @@ fn drain_joins_observers_and_leaves_the_claim_for_restart_recovery() {
         harness.journal.close().await;
     });
 }
+
+async fn restart_with_watch(harness: Harness, turn: &ManagedTurnKey) -> Harness {
+    let (harness, opened) = harness.restart().await;
+    harness.driver.recover(&opened).await;
+    until("the recovered exact-turn watch", || {
+        harness
+            .managed
+            .watches
+            .borrow()
+            .contains_key(turn.chat_id.as_str())
+    })
+    .await;
+    harness
+}
+
+async fn dispatched_unknown(harness: &Harness) -> ManagedTurnKey {
+    harness.start(ONE_AGENT, 3).await;
+    harness.driver.wake(RUN);
+    harness.until_dispatched(1).await;
+    harness
+        .until_attempts("the confirmed chat", |attempts| {
+            attempts
+                .first()
+                .is_some_and(|attempt| attempt.chat_confirmed)
+        })
+        .await;
+    harness.managed.dispatched(0).turn
+}
+
+async fn abandon(harness: &Harness, version: u64) -> Result<(), WorkflowStoreErrorKind> {
+    let operation = harness.operations().await.remove(0);
+    harness
+        .journal
+        .abandon(AbandonRequest {
+            receipt: receipt(&format!("abandon-{version}")),
+            run_id: RUN.into(),
+            operation_id: operation.id,
+            attempt: 1,
+            expected_version: version,
+        })
+        .await
+        .map(|_| ())
+        .map_err(|error| error.kind)
+}
+
+#[test]
+fn trusted_exact_turn_evidence_after_two_restarts_reconciles_once_and_wins_over_a_stale_abandon() {
+    on_local(async {
+        let harness = Harness::open().await;
+        let turn = dispatched_unknown(&harness).await;
+        let harness = restart_with_watch(harness, &turn).await;
+        let stale = harness.run().await.summary.journal_version;
+        let (harness, opened) = harness.restart().await;
+        assert!(opened.recovered.is_empty());
+        harness.driver.recover(&opened).await;
+        until("the second recovered watch", || {
+            harness
+                .managed
+                .watches
+                .borrow()
+                .contains_key(turn.chat_id.as_str())
+        })
+        .await;
+        harness.managed.succeed(&turn, "Late draft");
+        let run = harness
+            .until_run("reconciled completion", |run| {
+                run.summary.status == RunStatus::Completed
+            })
+            .await;
+        assert_eq!(
+            run.terminal,
+            Some(RunTerminal::Completed {
+                result: json!("Late draft")
+            })
+        );
+        assert_eq!(
+            abandon(&harness, stale).await,
+            Err(WorkflowStoreErrorKind::Conflict)
+        );
+        let attempts = harness.attempts().await;
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0].status, AttemptStatus::Succeeded);
+        assert_eq!(harness.managed.count(), 0);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn an_abandon_before_late_evidence_keeps_the_run_abandoned_and_records_it_late() {
+    on_local(async {
+        let harness = Harness::open().await;
+        let turn = dispatched_unknown(&harness).await;
+        let harness = restart_with_watch(harness, &turn).await;
+        let version = harness.run().await.summary.journal_version;
+        assert_eq!(abandon(&harness, version).await, Ok(()));
+        harness.managed.succeed(&turn, "Late draft");
+        let attempts = harness
+            .until_attempts("the late outcome", |attempts| {
+                attempts[0].late_outcome.is_some()
+            })
+            .await;
+        assert_eq!(attempts[0].status, AttemptStatus::Unknown);
+        let run = harness.run().await;
+        assert_eq!(run.summary.status, RunStatus::Abandoned);
+        assert_eq!(run.terminal, None);
+        harness.driver.wake(RUN);
+        settle_quietly().await;
+        assert_eq!(harness.managed.count(), 0);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn incomplete_post_restart_evidence_stays_unknown_and_abandonable() {
+    on_local(async {
+        let harness = Harness::open().await;
+        let turn = dispatched_unknown(&harness).await;
+        let harness = restart_with_watch(harness, &turn).await;
+        harness.managed.emit(
+            &turn,
+            ManagedTurnEvent::Settled {
+                evidence: ManagedTurnEvidence::MissingResponse,
+            },
+        );
+        settle_quietly().await;
+        let attempts = harness.attempts().await;
+        assert_eq!(attempts[0].status, AttemptStatus::Unknown);
+        assert!(attempts[0].late_outcome.is_none());
+        let version = harness.run().await.summary.journal_version;
+        assert_eq!(abandon(&harness, version).await, Ok(()));
+        assert_eq!(harness.run().await.summary.status, RunStatus::Abandoned);
+        assert_eq!(harness.managed.count(), 0);
+        harness.close().await;
+    });
+}

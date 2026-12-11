@@ -1,0 +1,296 @@
+use std::rc::Rc;
+
+use garcon_base::log::Logger;
+use garcon_contract::workflows::{WorkflowData, WorkflowOperationKind, workflow_data_digest};
+use garcon_execution::managed_operation::{
+    ManagedSignalOccurrence, ManagedTurnEvent, ManagedTurnEvidence, ManagedTurnKey,
+};
+use garcon_stores::workflows::records::{
+    AttemptOutcome, ConfirmLinkRequest, ReconcileRequest, SettleOutcome, SettleRequest, Settlement,
+    SignalOutcome, SignalRequest,
+};
+use serde_json::Value;
+
+use super::{
+    super::settlement::attempt_outcome, WorkflowDriver, attempt::LiveAttempt, bounded,
+    pass::RunContext, ports::TurnEvents,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Recorded {
+    Claimed,
+    Unknown,
+}
+
+pub(super) struct SignalIntake {
+    pub(super) run: Rc<RunContext>,
+    pub(super) action_index: usize,
+    pub(super) signal: String,
+}
+
+pub(super) struct Watched {
+    pub(super) run_id: String,
+    pub(super) operation_id: String,
+    pub(super) number: u32,
+    pub(super) executor_id: String,
+    pub(super) kind: WorkflowOperationKind,
+    pub(super) turn: ManagedTurnKey,
+    pub(super) intake: Option<SignalIntake>,
+    pub(super) live: Option<Rc<LiveAttempt>>,
+}
+
+impl Watched {
+    pub(super) fn cancelled(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| live.is_cancelled())
+    }
+}
+
+#[derive(Default)]
+struct Intake {
+    invalid: bool,
+    gap: bool,
+}
+
+impl WorkflowDriver {
+    pub(super) async fn observe(
+        &self,
+        watched: &Watched,
+        mut events: Box<dyn TurnEvents>,
+        recorded: Recorded,
+    ) {
+        let mut intake = Intake::default();
+        loop {
+            let event = tokio::select! {
+                biased;
+                () = self.cancel.cancelled() => return,
+                event = events.next() => event,
+            };
+            match event {
+                None => return,
+                Some(ManagedTurnEvent::Signal { occurrence }) => {
+                    self.accept_signal(watched, recorded, &mut intake, occurrence)
+                        .await;
+                }
+                Some(ManagedTurnEvent::Settled { evidence }) => {
+                    self.finish(watched, recorded, &intake, evidence).await;
+                    return;
+                }
+            }
+        }
+    }
+
+    async fn accept_signal(
+        &self,
+        watched: &Watched,
+        recorded: Recorded,
+        intake: &mut Intake,
+        occurrence: ManagedSignalOccurrence,
+    ) {
+        if occurrence.turn != watched.turn || intake.invalid || intake.gap {
+            return;
+        }
+        if recorded == Recorded::Unknown {
+            intake.gap = true;
+            return;
+        }
+        let Some(spec) = &watched.intake else {
+            return;
+        };
+        let Some(action) = spec.run.action(spec.action_index) else {
+            intake.invalid = true;
+            return;
+        };
+        if spec.signal != occurrence.signal {
+            return;
+        }
+        let Some(data) = signal_data(&occurrence.payload_json) else {
+            intake.invalid = true;
+            return;
+        };
+        if garcon_workflows::check_signal(
+            &spec.run.snapshot.program,
+            &action.id,
+            &occurrence.signal,
+            &occurrence.key,
+            &data,
+        )
+        .is_err()
+        {
+            intake.invalid = true;
+            return;
+        }
+        let digest = workflow_data_digest(&data);
+        match self
+            .deps
+            .journal
+            .record_signal(SignalRequest {
+                run_id: watched.run_id.clone(),
+                producer_operation_id: watched.operation_id.clone(),
+                attempt: watched.number,
+                signal_id: occurrence.signal,
+                item_key: occurrence.key,
+                data,
+                digest,
+            })
+            .await
+        {
+            Ok(SignalOutcome::Recorded { .. }) => self.wake(&watched.run_id),
+            Ok(SignalOutcome::Duplicate { .. }) => {}
+            Err(error) => {
+                intake.gap = true;
+                if !watched.cancelled() {
+                    self.logger.warn(&format!(
+                        "Workflow run {} could not record a signal from {}: {}",
+                        watched.run_id, watched.operation_id, error.message
+                    ));
+                }
+            }
+        }
+    }
+
+    async fn finish(
+        &self,
+        watched: &Watched,
+        recorded: Recorded,
+        intake: &Intake,
+        evidence: ManagedTurnEvidence,
+    ) {
+        let outcome =
+            match attempt_outcome(&watched.executor_id, &watched.turn, watched.kind, evidence) {
+                AttemptOutcome::Settled {
+                    settlement: Settlement::Succeeded { .. },
+                } if intake.gap && !watched.cancelled() => {
+                    unknown("Some workflow signals from this turn could not be recorded.")
+                }
+                AttemptOutcome::Settled {
+                    settlement: Settlement::Succeeded { .. },
+                } if intake.invalid => failed(
+                    "The producer emitted a workflow signal that does not match its declaration.",
+                ),
+                outcome => outcome,
+            };
+        match (recorded, outcome) {
+            (Recorded::Claimed, outcome) => {
+                self.settle(watched, outcome).await;
+            }
+            (Recorded::Unknown, AttemptOutcome::Settled { settlement }) => {
+                self.reconcile(watched, settlement).await;
+            }
+            (Recorded::Unknown, AttemptOutcome::Unknown { .. }) => {}
+        }
+    }
+
+    pub(super) async fn settle(&self, watched: &Watched, outcome: AttemptOutcome) -> Recorded {
+        self.record_settlement(
+            &watched.run_id,
+            &watched.operation_id,
+            watched.number,
+            outcome,
+        )
+        .await
+    }
+
+    pub(super) async fn record_settlement(
+        &self,
+        run_id: &str,
+        operation_id: &str,
+        number: u32,
+        outcome: AttemptOutcome,
+    ) -> Recorded {
+        let marks_unknown = matches!(outcome, AttemptOutcome::Unknown { .. });
+        match self
+            .deps
+            .journal
+            .settle(SettleRequest {
+                run_id: run_id.to_owned(),
+                operation_id: operation_id.to_owned(),
+                attempt: number,
+                outcome,
+            })
+            .await
+        {
+            Ok(SettleOutcome::Recorded { .. }) => {
+                self.wake(run_id);
+                if marks_unknown {
+                    Recorded::Unknown
+                } else {
+                    Recorded::Claimed
+                }
+            }
+            Ok(SettleOutcome::AlreadySettled { .. } | SettleOutcome::RecordedLate) => {
+                Recorded::Unknown
+            }
+            Err(error) => {
+                self.logger.warn(&format!(
+                    "Workflow run {run_id} could not settle {operation_id}: {}",
+                    error.message
+                ));
+                Recorded::Claimed
+            }
+        }
+    }
+
+    async fn reconcile(&self, watched: &Watched, settlement: Settlement) {
+        if matches!(settlement, Settlement::Succeeded { .. }) {
+            self.confirm_link(watched).await;
+        }
+        match self
+            .deps
+            .journal
+            .reconcile(ReconcileRequest {
+                run_id: watched.run_id.clone(),
+                operation_id: watched.operation_id.clone(),
+                attempt: watched.number,
+                settlement,
+            })
+            .await
+        {
+            Ok(SettleOutcome::Recorded { .. }) => self.wake(&watched.run_id),
+            Ok(SettleOutcome::RecordedLate | SettleOutcome::AlreadySettled { .. }) => {}
+            Err(error) => self.logger.warn(&format!(
+                "Workflow run {} could not reconcile {}: {}",
+                watched.run_id, watched.operation_id, error.message
+            )),
+        }
+    }
+
+    pub(super) async fn confirm_link(&self, watched: &Watched) {
+        if let Err(error) = self
+            .deps
+            .journal
+            .confirm_link(ConfirmLinkRequest {
+                run_id: watched.run_id.clone(),
+                operation_id: watched.operation_id.clone(),
+                attempt: watched.number,
+                chat_id: watched.turn.chat_id.to_string(),
+            })
+            .await
+        {
+            self.logger.warn(&format!(
+                "Workflow run {} could not confirm the chat of {}: {}",
+                watched.run_id, watched.operation_id, error.message
+            ));
+        }
+    }
+}
+
+fn signal_data(payload: &str) -> Option<WorkflowData> {
+    match garcon_js::json::parse_well_formed(payload).ok()? {
+        Value::Object(fields) => Some(fields.into_iter().collect()),
+        _ => None,
+    }
+}
+
+pub(super) fn failed(reason: &str) -> AttemptOutcome {
+    AttemptOutcome::Settled {
+        settlement: Settlement::Failed {
+            reason: bounded(reason),
+        },
+    }
+}
+
+pub(super) fn unknown(reason: &str) -> AttemptOutcome {
+    AttemptOutcome::Unknown {
+        reason: bounded(reason),
+    }
+}

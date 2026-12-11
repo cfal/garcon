@@ -6,8 +6,7 @@ use garcon_contract::workflows::{
 };
 use garcon_stores::workflows::records::{JournalCommit, JournalEvent, OperationRecord};
 use garcon_workflows::{
-    Bundle, DiagnosticCode, Domain, EvaluationRequest, EvaluationStatus, Interrupt, Limits,
-    SEMANTICS_VERSION,
+    Bundle, Domain, EvaluationRequest, EvaluationStatus, Interrupt, Limits, SEMANTICS_VERSION,
 };
 
 use super::super::replay::{commit_frontier, history};
@@ -73,13 +72,7 @@ pub(super) fn evaluate_live(job: LiveJob, interrupt: &Interrupt) -> LiveReply {
         limits: &Limits::SERVER,
         interrupt,
     });
-    if interrupt.is_cancelled()
-        || evaluation.status == EvaluationStatus::Cancelled
-        || evaluation
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == DiagnosticCode::DeadlineExceeded.as_str())
-    {
+    if interrupt.is_cancelled() || evaluation.status == EvaluationStatus::Cancelled {
         return LiveReply::Interrupted;
     }
     let commit = match commit_frontier(&job.domain, job.version, &history, &evaluation) {

@@ -31,9 +31,10 @@ use garcon_execution::managed_operation::{
 use garcon_js::clock::ManualClock;
 use garcon_stores::workflows::{
     WorkflowJournal, WorkflowJournalOptions,
+    errors::WorkflowStoreErrorKind,
     identity::operation_id,
     records::{
-        AttemptRecord, AttemptStatus, CommitOutcome, DecideRequest, JournalCommit,
+        AbandonRequest, AttemptRecord, AttemptStatus, CommitOutcome, DecideRequest, JournalCommit,
         JournalEventKind, NewOperation, OpenedJournal, OperationRecord, PinnedBundle, Receipt,
         RetryRequest, RunBudget, RunConsent, RunDetail, RunSnapshot, RunSource, RunStatus,
         RunTargets, RunTerminal, StartRunRequest, StopRequest,
@@ -48,6 +49,7 @@ use tokio::{
 };
 
 use super::{
+    super::evaluation_worker::EvaluationBudget,
     DriverDeps, WorkflowDriver,
     ports::{
         AdmissionGeneration, ApprovedLaunch, LaunchAdmission, LaunchCheck, ManagedExecution,
@@ -55,6 +57,7 @@ use super::{
     },
 };
 
+mod bounds;
 mod races;
 mod recovery;
 mod signals;
@@ -489,7 +492,7 @@ async fn open_journal(dir: &Path) -> (Rc<WorkflowJournal>, OpenedJournal) {
     (Rc::new(journal), opened)
 }
 
-fn compose(journal: &Rc<WorkflowJournal>) -> Composed {
+fn compose(journal: &Rc<WorkflowJournal>, budget: Option<EvaluationBudget>) -> Composed {
     let managed = Rc::new(FakeManaged {
         journal: journal.clone(),
         replies: RefCell::default(),
@@ -502,7 +505,7 @@ fn compose(journal: &Rc<WorkflowJournal>) -> Composed {
     let allocation_fails = Rc::new(Cell::new(false));
     let next_chat = Rc::new(Cell::new(1_700_000_000_000_001u64));
     let next_id = Rc::new(Cell::new(0u64));
-    let driver = WorkflowDriver::new(DriverDeps {
+    let deps = DriverDeps {
         journal: journal.clone(),
         managed: managed.clone(),
         admission: admission.clone(),
@@ -521,7 +524,11 @@ fn compose(journal: &Rc<WorkflowJournal>) -> Composed {
             next_id.set(next_id.get() + 1);
             format!("id-{}", next_id.get())
         }),
-    });
+    };
+    let driver = match budget {
+        Some(budget) => WorkflowDriver::with_budget(deps, budget),
+        None => WorkflowDriver::new(deps),
+    };
     Composed {
         driver,
         managed,
@@ -532,18 +539,26 @@ fn compose(journal: &Rc<WorkflowJournal>) -> Composed {
 
 impl Harness {
     async fn open() -> Self {
-        let dir = tempfile::tempdir().expect("temporary workspace");
-        let (journal, _) = open_journal(dir.path()).await;
-        Self::composed(dir, journal)
+        Self::open_with(None).await
     }
 
-    fn composed(dir: tempfile::TempDir, journal: Rc<WorkflowJournal>) -> Self {
+    async fn open_with(budget: Option<EvaluationBudget>) -> Self {
+        let dir = tempfile::tempdir().expect("temporary workspace");
+        let (journal, _) = open_journal(dir.path()).await;
+        Self::composed(dir, journal, budget)
+    }
+
+    fn composed(
+        dir: tempfile::TempDir,
+        journal: Rc<WorkflowJournal>,
+        budget: Option<EvaluationBudget>,
+    ) -> Self {
         let Composed {
             driver,
             managed,
             admission,
             allocation_fails,
-        } = compose(&journal);
+        } = compose(&journal, budget);
         Self {
             dir,
             journal,
@@ -558,7 +573,7 @@ impl Harness {
         self.driver.drain().await;
         self.journal.close().await;
         let (journal, opened) = open_journal(self.dir.path()).await;
-        (Self::composed(self.dir, journal), opened)
+        (Self::composed(self.dir, journal, None), opened)
     }
 
     async fn close(self) {
