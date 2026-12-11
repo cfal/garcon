@@ -29,9 +29,10 @@ function detail(overrides: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail {
 	};
 }
 
-function mount(response: WorkflowRunDetail, overrides: Partial<WorkflowRunApi> = {}) {
-	const never = () => new Promise<never>(() => undefined);
-	const api: WorkflowRunApi = {
+const never = () => new Promise<never>(() => undefined);
+
+function runApi(response: WorkflowRunDetail, overrides: Partial<WorkflowRunApi>): WorkflowRunApi {
+	return {
 		getRun: vi.fn(async () => response),
 		getBundle: never,
 		decide: never,
@@ -45,9 +46,12 @@ function mount(response: WorkflowRunDetail, overrides: Partial<WorkflowRunApi> =
 		extendBudget: never,
 		...overrides,
 	};
+}
+
+function mount(response: WorkflowRunDetail, overrides: Partial<WorkflowRunApi> = {}) {
 	const session = new WorkflowRunSession(
 		'run-synthetic',
-		api,
+		runApi(response, overrides),
 		{ read: () => null, write: () => undefined, remove: () => undefined, removeAll: () => undefined },
 		{
 			loadEditorRuntime: never,
@@ -355,26 +359,15 @@ describe('WorkflowRunSurface', () => {
 
 describe('WorkflowRunSurface pinned source', () => {
 	it('attaches the read-only pinned source on first open after the frame is already active', async () => {
-		const never = () => new Promise<never>(() => undefined);
 		const runtimeModule = await import('$lib/workflows/source/workflow-editor-runtime.js');
 		const session = new WorkflowRunSession(
 			'run-synthetic',
-			{
-				getRun: async () => detail({ run: { ...detail().run, status: 'running' } }),
+			runApi(detail({ run: { ...detail().run, status: 'running' } }), {
 				getBundle: async () => ({
 					bundleDigest: 'sha256:synthetic-review',
 					bundle: { entry: 'workflow.lua', files: { 'workflow.lua': 'return workflow { name = "Pinned" }' } },
 				}),
-				decide: never,
-				addItem: never,
-				addOperation: never,
-				stop: never,
-				retry: never,
-				abandon: never,
-				archive: never,
-				previewBudget: never,
-				extendBudget: never,
-			},
+			}),
 			{
 				read: () => ({ trace: { view: 'list', selectedId: null, camera: null }, pane: 'source', selectedFile: null }),
 				write: () => undefined,
@@ -405,22 +398,13 @@ describe('WorkflowRunSurface pinned source', () => {
 
 describe('WorkflowRunSurface occlusion', () => {
 	it('keeps a pinned source that resolves while occluded detached until the surface is shown', async () => {
-		const never = () => new Promise<never>(() => undefined);
 		const runtimeModule = await import('$lib/workflows/source/workflow-editor-runtime.js');
 		const bundle = Promise.withResolvers<{ bundleDigest: string; bundle: { entry: string; files: Record<string, string> } }>();
 		const session = new WorkflowRunSession(
 			'run-synthetic',
-			{
-				getRun: async () => detail({ run: { ...detail().run, status: 'running' } }),
+			runApi(detail({ run: { ...detail().run, status: 'running' } }), {
 				getBundle: () => bundle.promise,
-				decide: never,
-				stop: never,
-				retry: never,
-				abandon: never,
-				archive: never,
-				previewBudget: never,
-				extendBudget: never,
-			},
+			}),
 			{
 				read: () => ({ trace: { view: 'list', selectedId: null, camera: null }, pane: 'source', selectedFile: null }),
 				write: () => undefined,
