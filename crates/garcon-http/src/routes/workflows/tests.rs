@@ -4,7 +4,7 @@ use garcon_base::errors::abort_error;
 use garcon_contract::{
     js_safe_u64::JsSafeU64,
     workflows::{
-        WorkflowBundle, WorkflowObservation, WorkflowRunStatus, WorkflowSimulationKind,
+        WorkflowBudgetUsage, WorkflowBundle, WorkflowObservation, WorkflowRunStatus, WorkflowSimulationKind,
         WorkflowSimulationStatus,
     },
 };
@@ -210,6 +210,10 @@ impl WorkflowRuns for Recorder {
         self.record(request, format!("detail:{run_id}:{cursor:?}"))?;
         Ok(WorkflowRunDetail {
             run: run(&run_id),
+            budget: WorkflowBudgetUsage {
+                launches_used: 1,
+                max_launches: 4,
+            },
             inputs: BTreeMap::new(),
             trace: Vec::new(),
             pending: Vec::new(),
@@ -285,6 +289,27 @@ impl WorkflowRuns for Recorder {
         body: WorkflowRunCommand,
     ) -> ExecutorResult<WorkflowRun> {
         self.record(request, format!("archive:{}", body.run_id))?;
+        Ok(run(&body.run_id))
+    }
+
+    async fn budget_preview(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowBudgetPreviewRequest,
+    ) -> ExecutorResult<WorkflowPreviewResponse> {
+        self.record(request, format!("budget-preview:{}", body.run_id))?;
+        Err(invalid_query("budget preview is not part of this fake"))
+    }
+
+    async fn extend_budget(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowExtendBudgetRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        self.record(
+            request,
+            format!("extend-budget:{}:{}", body.run_id, body.budget.max_launches),
+        )?;
         Ok(run(&body.run_id))
     }
 }
@@ -473,6 +498,13 @@ async fn refuses_malformed_bodies_before_reaching_the_service() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path} {body}");
         assert_eq!(reply["errorCode"], "WORKFLOW_VALIDATION_FAILED", "{path}");
     }
+    for (routes, path) in [
+        (&authoring, "/api/v1/workflows/simulate"),
+        (&runs, "/api/v1/workflows/runs/decide"),
+    ] {
+        let (status, _) = call(routes, Method::POST, path, Some("{"), browser()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
+    }
     assert!(recorder.calls.borrow().is_empty());
 }
 
@@ -594,6 +626,7 @@ fn marks_only_durable_run_actions_as_workspace_mutations() {
             "POST /api/v1/workflows/runs/retry",
             "POST /api/v1/workflows/runs/abandon",
             "POST /api/v1/workflows/runs/archive",
+            "POST /api/v1/workflows/runs/extend-budget",
         ]
     );
     let authoring = create_workflow_authoring_routes(Rc::new(Recorder::default()));

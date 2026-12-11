@@ -2,11 +2,10 @@ use std::collections::BTreeMap;
 
 use garcon_contract::{
     chat_modes::PermissionMode,
-    execution_defaults::execution_defaults_for_agent,
     settings::RemoteExecutionDefaults,
     start_selection::{
-        ExplicitModes, RequestedModelSelection, RequestedStartSelection, ResolvedStartSelection,
-        require_catalog_agent, resolve_start_selection,
+        ExplicitModes, PreviewStartSelection, RequestedModelSelection, RequestedStartSelection,
+        ResolvedStartSelection, preview_start_selection, require_catalog_agent,
     },
     workflows::{
         WorkflowAction, WorkflowActionKind, WorkflowBudget, WorkflowDiagnostic, WorkflowForkPair,
@@ -32,6 +31,7 @@ pub(crate) struct ResolvedAction {
     pub(crate) executor_id: String,
     pub(crate) project_path: String,
     pub(crate) selection: Option<(String, ResolvedStartSelection)>,
+    pub(crate) requires_bypass: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -68,21 +68,12 @@ pub(crate) fn resolve_launch_preview(context: &PreviewContext<'_>) -> LaunchPrev
         else {
             continue;
         };
-        if shown.settings.permission_mode.is_some_and(is_bypass) {
-            preview.requires_bypass_confirmation = true;
-        }
+        preview.requires_bypass_confirmation |= resolved.requires_bypass;
         preview.actions.push(shown);
         preview.resolved.push(resolved);
     }
     preview.fork_pairs = fork_pairs(context, &preview.resolved);
     preview
-}
-
-fn is_bypass(mode: PermissionMode) -> bool {
-    matches!(
-        mode,
-        PermissionMode::ManualBypass | PermissionMode::BypassPermissions
-    )
 }
 
 fn resolve_action(
@@ -109,6 +100,7 @@ fn resolve_action(
     };
     let executor_id = envelope("executorId", &declared.executor_id, &target.executor_id);
     let project_path = envelope("projectPath", &declared.project_path, &target.project_path);
+    let mut requires_bypass = false;
     let mut shown = WorkflowSettings {
         executor_id: Some(executor_id.clone()),
         project_path: Some(project_path.clone()),
@@ -123,9 +115,11 @@ fn resolve_action(
                     target.agent_id.clone()
                 }
             };
-            let selection = resolve_agent(context, action, &agent_id, &mut inherited)
+            let previewed = resolve_agent(context, action, &agent_id, &mut inherited)
                 .map_err(|message| diagnostics.push(error("workflow-agent-selection", message)))
                 .ok()?;
+            requires_bypass = previewed.requires_bypass_confirmation();
+            let selection = previewed.effective;
             let model = &selection.model_selection;
             shown.agent_id = Some(agent_id.clone());
             shown.model = Some(model.model.clone());
@@ -165,6 +159,7 @@ fn resolve_action(
             executor_id,
             project_path,
             selection,
+            requires_bypass,
         },
     ))
 }
@@ -174,7 +169,7 @@ fn resolve_agent(
     action: &WorkflowAction,
     agent_id: &str,
     inherited: &mut Vec<String>,
-) -> Result<ResolvedStartSelection, String> {
+) -> Result<PreviewStartSelection, String> {
     let declared = &action.settings;
     let catalog = context
         .catalogs
@@ -191,14 +186,10 @@ fn resolve_agent(
                 .to_owned()
         }
     };
-    let permission_mode = declared.permission_mode.unwrap_or_else(|| {
-        inherited.push("permissionMode".into());
-        execution_defaults_for_agent(Some(context.defaults), agent_id).permission_mode
-    });
     if declared.thinking_mode.is_none() {
         inherited.push("thinkingMode".into());
     }
-    resolve_start_selection(
+    let selection = preview_start_selection(
         catalog,
         Some(context.defaults),
         &RequestedStartSelection {
@@ -209,12 +200,16 @@ fn resolve_agent(
                 model,
             },
             modes: ExplicitModes {
-                permission_mode: Some(permission_mode),
+                permission_mode: declared.permission_mode,
                 thinking_mode: declared.thinking_mode.map(|mode| mode.as_str().to_owned()),
             },
         },
     )
-    .map_err(|error| format!("Action {}: {}", action.id, error.message))
+    .map_err(|error| format!("Action {}: {}", action.id, error.message))?;
+    if selection.permission_mode_inherited {
+        inherited.push("permissionMode".into());
+    }
+    Ok(selection)
 }
 
 fn fork_pairs(context: &PreviewContext<'_>, resolved: &[ResolvedAction]) -> Vec<WorkflowForkPair> {

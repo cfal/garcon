@@ -443,7 +443,7 @@ pub struct WorkflowTarget {
     pub agent_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowBudget {
     pub max_launches: u32,
@@ -561,6 +561,7 @@ pub struct WorkflowRunsResponse {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowRunDetail {
     pub run: WorkflowRun,
+    pub budget: WorkflowBudgetUsage,
     #[serde(deserialize_with = "read_data")]
     pub inputs: WorkflowData,
     pub trace: Vec<WorkflowTraceOperation>,
@@ -569,6 +570,32 @@ pub struct WorkflowRunDetail {
     pub next_cursor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowBudgetUsage {
+    pub launches_used: u32,
+    pub max_launches: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowBudgetPreviewRequest {
+    pub run_id: String,
+    pub journal_version: crate::js_safe_u64::JsSafeU64,
+    pub budget: WorkflowBudget,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowExtendBudgetRequest {
+    pub request_id: String,
+    pub run_id: String,
+    pub journal_version: crate::js_safe_u64::JsSafeU64,
+    pub budget: WorkflowBudget,
+    pub preview_digest: String,
+    pub confirm_bypass: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

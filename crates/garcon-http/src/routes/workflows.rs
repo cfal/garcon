@@ -1,13 +1,13 @@
 use std::{error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::{domain_error::DomainError, errors::is_abort_error};
+use garcon_base::{domain_error::DomainError, errors::is_abort_error, http_body::MalformedJsonError};
 use garcon_contract::{
     error_codes::ErrorCode,
     workflows::{
-        WorkflowAbandonRequest, WorkflowAddOperationRequest, WorkflowBundleResponse,
-        WorkflowDecideRequest, WorkflowDefinition, WorkflowDefinitionResponse,
-        WorkflowDefinitionsResponse, WorkflowItemRequest, WorkflowPreviewRequest,
+        WorkflowAbandonRequest, WorkflowAddOperationRequest, WorkflowBudgetPreviewRequest,
+        WorkflowBundleResponse, WorkflowDecideRequest, WorkflowDefinition, WorkflowDefinitionResponse,
+        WorkflowDefinitionsResponse, WorkflowExtendBudgetRequest, WorkflowItemRequest, WorkflowPreviewRequest,
         WorkflowPreviewResponse, WorkflowPublishRequest, WorkflowRetryRequest, WorkflowRun,
         WorkflowRunCommand, WorkflowRunDetail, WorkflowRunResponse, WorkflowRunsResponse,
         WorkflowSimulateRequest, WorkflowSimulateResponse, WorkflowStartRequest,
@@ -24,7 +24,7 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal},
-    json_route::{json_response, read_json_request, unknown_error_response},
+    json_route::{InvalidRequestBody, json_response, read_json_request, unknown_error_response},
     listener::HttpRequest,
 };
 
@@ -157,6 +157,16 @@ pub trait WorkflowRuns {
         request: &WorkflowRequest,
         body: WorkflowRunCommand,
     ) -> ExecutorResult<WorkflowRun>;
+    async fn budget_preview(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowBudgetPreviewRequest,
+    ) -> ExecutorResult<WorkflowPreviewResponse>;
+    async fn extend_budget(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowExtendBudgetRequest,
+    ) -> ExecutorResult<WorkflowRun>;
 }
 
 #[derive(Clone, Copy)]
@@ -182,6 +192,8 @@ enum RunAction {
     Retry,
     Abandon,
     Archive,
+    BudgetPreview,
+    ExtendBudget,
 }
 
 impl RunAction {
@@ -192,6 +204,7 @@ impl RunAction {
                 | Self::Definition
                 | Self::Bundle
                 | Self::Preview
+                | Self::BudgetPreview
                 | Self::Runs
                 | Self::RunDetail
         )
@@ -245,6 +258,8 @@ pub fn create_workflow_run_routes(runs: Rc<dyn WorkflowRuns>) -> RouteMap<Route>
         ("/runs/retry", Method::POST, Retry),
         ("/runs/abandon", Method::POST, Abandon),
         ("/runs/archive", Method::POST, Archive),
+        ("/runs/budget-preview", Method::POST, BudgetPreview),
+        ("/runs/extend-budget", Method::POST, ExtendBudget),
     ] {
         let runs = runs.clone();
         let route = browser_route(move |request, url, access| {
@@ -306,6 +321,14 @@ async fn handle_run_action(
         Retry => respond_run(runs.retry(access, request_body(request).await?).await),
         Abandon => respond_run(runs.abandon(access, request_body(request).await?).await),
         Archive => respond_run(runs.archive(access, request_body(request).await?).await),
+        BudgetPreview => respond(
+            runs.budget_preview(access, request_body(request).await?)
+                .await,
+        ),
+        ExtendBudget => respond_run(
+            runs.extend_budget(access, request_body(request).await?)
+                .await,
+        ),
     }
 }
 
@@ -324,7 +347,7 @@ where
             let handler = handler.clone();
             async move {
                 let Some(principal) = workflow_principal(&context) else {
-                    return error_response(&browser_required());
+                    return error_response(browser_required().into());
                 };
                 let signal = request.body().cancellation().clone();
                 if signal.is_cancelled() {
@@ -338,7 +361,7 @@ where
                 };
                 match reply {
                     Ok(response) => Ok(response),
-                    Err(error) => error_response(error.as_ref()),
+                    Err(error) => error_response(error),
                 }
             }
         },
@@ -410,11 +433,19 @@ fn respond_run(result: ExecutorResult<WorkflowRun>) -> RouteResult {
     respond(result.map(|run| WorkflowRunResponse { run }))
 }
 
-fn error_response(error: &(dyn Error + 'static)) -> RouteResult {
-    if is_abort_error(error) {
+fn error_response(error: Box<dyn Error>) -> RouteResult {
+    if is_abort_error(error.as_ref()) {
         return cancelled_response();
     }
-    unknown_error_response(error)
+    if error.is::<InvalidRequestBody>()
+        || error.is::<MalformedJsonError>()
+        || error
+            .downcast_ref::<DomainError>()
+            .is_some_and(|error| error.code == ErrorCode::SERVER_SHUTTING_DOWN)
+    {
+        return Err(error);
+    }
+    unknown_error_response(error.as_ref())
 }
 
 fn cancelled_response() -> RouteResult {

@@ -221,6 +221,7 @@ export interface WorkflowRunResponse { run: WorkflowRun }
 export interface WorkflowRunsResponse { runs: WorkflowRun[]; nextCursor?: string }
 export interface WorkflowRunDetail extends WorkflowRunResponse {
   inputs: JsonObject;
+  budget: { launchesUsed: number; maxLaunches: number };
   trace: WorkflowTraceOperation[];
   pending: WorkflowPendingFixture[];
   nextCursor?: string;
@@ -250,4 +251,15 @@ export interface WorkflowRetryRequest extends WorkflowRunCommand {
 export interface WorkflowAbandonRequest extends WorkflowRetryRequest {
   journalVersion: number;
   confirm: true;
+}
+
+export interface WorkflowBudgetPreviewRequest {
+  runId: string;
+  journalVersion: number;
+  budget: WorkflowBudget;
+}
+export interface WorkflowExtendBudgetRequest extends WorkflowBudgetPreviewRequest {
+  requestId: string;
+  previewDigest: string;
+  confirmBypass: boolean;
 }
