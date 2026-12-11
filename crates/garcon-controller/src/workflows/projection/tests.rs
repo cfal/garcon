@@ -19,9 +19,9 @@ use garcon_stores::workflows::{
         BudgetUsage, CheckpointCapture, ClaimOutcome, ClaimRequest, ConfirmLinkRequest,
         DecideRequest, DefinitionSummary, JournalCommit, LinkedOperation, NewOperation,
         OperationRecord, PendingDecision, PinnedBundle, PublishedRevision, Receipt, RetryRequest,
-        RunAttention, RunBudget, RunConsent, RunDetail, RunFilter, RunSnapshot, RunSource,
-        RunStatus, RunSummary, RunTargets, RunTerminal, SettleOutcome, SettleRequest, Settlement,
-        StartRunRequest,
+        RunAttention, RunBudget, RunConsent, RunDetail, RunFilter, RunOutstanding, RunSnapshot,
+        RunSource, RunStatus, RunSummary, RunTargets, RunTerminal, SettleOutcome, SettleRequest,
+        Settlement, StartRunRequest,
     },
     store::WorkflowStoreOptions,
 };
@@ -147,6 +147,12 @@ fn detail(summary: RunSummary) -> RunDetail {
         stopped: None,
         abandoned: None,
         archived: None,
+        outstanding: RunOutstanding {
+            claimed_attempts: 2,
+            unknown_attempts: 1,
+            can_archive: false,
+            can_abandon: true,
+        },
     }
 }
 
@@ -425,6 +431,15 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
     assert_eq!(
         (view.budget.launches_used, view.budget.max_launches),
         (2, 10)
+    );
+    assert_eq!(
+        (
+            view.outstanding.claimed_attempts,
+            view.outstanding.unknown_attempts,
+            view.outstanding.can_archive,
+            view.outstanding.can_abandon
+        ),
+        (2, 1, false, true)
     );
     let last = run_detail_view(RunPage {
         detail: &finished,
@@ -869,6 +884,9 @@ fn a_live_journal_projects_exact_fork_lineage_attempts_and_unknown_outcomes() {
     .unwrap();
     let abandoned = live.project();
     assert_eq!(abandoned.run.status, WorkflowRunStatus::Abandoned);
+    assert!(abandoned.outstanding.can_archive);
+    assert!(!abandoned.outstanding.can_abandon);
+    assert_eq!(abandoned.outstanding.claimed_attempts, 0);
     assert_eq!(abandoned.additions, None);
     assert!(abandoned.pending.is_empty());
     let probe_trace = abandoned

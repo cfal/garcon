@@ -6,7 +6,7 @@ use garcon_contract::{
         WorkflowAction, WorkflowActionKind, WorkflowBudgetUsage, WorkflowDefinition,
         WorkflowObservationKind, WorkflowOperationKind, WorkflowOperationStatus,
         WorkflowPendingFixture, WorkflowRun, WorkflowRunAdditions, WorkflowRunDetail,
-        WorkflowRunStatus, WorkflowTraceAttempt, WorkflowTraceOperation,
+        WorkflowRunOutstanding, WorkflowRunStatus, WorkflowTraceAttempt, WorkflowTraceOperation,
     },
 };
 use garcon_stores::workflows::{
@@ -14,7 +14,7 @@ use garcon_stores::workflows::{
     records::{
         AttemptRecord, AttemptStatus, BudgetUsage, Cursor, DefinitionSummary, JournalEvent,
         JournalEventKind, LinkedOperation, OperationRecord, PendingDecision, PublishedRevision,
-        RunDetail, RunPageRecord, RunStatus, RunSummary, RunTerminal,
+        RunDetail, RunOutstanding, RunPageRecord, RunStatus, RunSummary, RunTerminal,
     },
 };
 use serde_json::{Map, Value, json};
@@ -84,6 +84,15 @@ pub(crate) fn run_view(summary: &RunSummary) -> WorkflowRun {
     }
 }
 
+pub(crate) fn outstanding_view(outstanding: &RunOutstanding) -> WorkflowRunOutstanding {
+    WorkflowRunOutstanding {
+        claimed_attempts: outstanding.claimed_attempts,
+        unknown_attempts: outstanding.unknown_attempts,
+        can_archive: outstanding.can_archive,
+        can_abandon: outstanding.can_abandon,
+    }
+}
+
 pub(crate) fn budget_view(usage: &BudgetUsage) -> WorkflowBudgetUsage {
     WorkflowBudgetUsage {
         launches_used: usage.launches_used,
@@ -114,6 +123,7 @@ pub(crate) fn run_detail_view(page: RunPage<'_>) -> WorkflowRunDetail {
     WorkflowRunDetail {
         run: run_view(summary),
         budget: budget_view(&summary.budget),
+        outstanding: outstanding_view(&detail.outstanding),
         diagnostic: match &detail.terminal {
             Some(RunTerminal::Blocked { diagnostic } | RunTerminal::Failed { diagnostic }) => {
                 Some(diagnostic.clone())

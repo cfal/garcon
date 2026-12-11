@@ -292,6 +292,16 @@ pub struct RunDetail {
     pub stopped: Option<RunMark>,
     pub abandoned: Option<RunMark>,
     pub archived: Option<RunMark>,
+    pub outstanding: RunOutstanding,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunOutstanding {
+    pub claimed_attempts: u32,
+    pub unknown_attempts: u32,
+    pub can_archive: bool,
+    pub can_abandon: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

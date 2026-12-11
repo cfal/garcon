@@ -4,8 +4,8 @@ use garcon_base::errors::abort_error;
 use garcon_contract::{
     js_safe_u64::JsSafeU64,
     workflows::{
-        WorkflowBudgetUsage, WorkflowBundle, WorkflowObservation, WorkflowRunStatus,
-        WorkflowSimulationKind, WorkflowSimulationStatus,
+        WorkflowBudgetUsage, WorkflowBundle, WorkflowObservation, WorkflowRunOutstanding,
+        WorkflowRunStatus, WorkflowSimulationKind, WorkflowSimulationStatus,
     },
 };
 use http::{Request, header::CONTENT_TYPE};
@@ -252,6 +252,12 @@ impl WorkflowRuns for Recorder {
             budget: WorkflowBudgetUsage {
                 launches_used: 1,
                 max_launches: 4,
+            },
+            outstanding: WorkflowRunOutstanding {
+                claimed_attempts: 0,
+                unknown_attempts: 0,
+                can_archive: false,
+                can_abandon: false,
             },
             inputs: BTreeMap::new(),
             trace: Vec::new(),
