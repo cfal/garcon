@@ -14,9 +14,10 @@ use garcon_contract::{
     settings::RemoteExecutionDefaults,
     start_selection::ResolvedStartSelection,
     workflows::{
-        WorkflowActionKind, WorkflowBudget, WorkflowData, WorkflowDiagnostic, WorkflowFieldType,
-        WorkflowPreviewResponse, WorkflowProgram, WorkflowSeverity, WorkflowTarget,
-        workflow_json_digest,
+        WORKFLOW_DATA_MAX_DEPTH, WorkflowActionKind, WorkflowBudget, WorkflowData,
+        WorkflowDiagnostic, WorkflowFieldError, WorkflowFieldProblem, WorkflowPreviewResponse,
+        WorkflowProgram, WorkflowSeverity, WorkflowTarget, workflow_json_digest,
+        workflow_record_errors,
     },
 };
 use garcon_execution::agent_start_selection_service::AgentStartSelectionService;
@@ -678,26 +679,32 @@ fn launch_identity_digest(
     Ok(workflow_json_digest(serde_json::to_value(&identity)?))
 }
 
+const MAX_INPUT_DIAGNOSTICS: usize = 64;
+
 fn check_inputs(program: &WorkflowProgram, inputs: &WorkflowData) -> Vec<WorkflowDiagnostic> {
-    let mut diagnostics = Vec::new();
-    for (name, field) in &program.inputs {
-        let matches = match (field, inputs.get(name)) {
-            (_, None) => false,
-            (WorkflowFieldType::Text, Some(value)) => value.is_string(),
-            (WorkflowFieldType::Number, Some(value)) => value.is_number(),
-            (WorkflowFieldType::Boolean, Some(value)) => value.is_boolean(),
-            (WorkflowFieldType::Json, Some(_)) => true,
-        };
-        if !matches {
-            diagnostics.push(input_error(format!(
-                "Input {name} is missing or is not of the declared type."
-            )));
-        }
-    }
-    for name in inputs.keys() {
-        if !program.inputs.contains_key(name) {
-            diagnostics.push(input_error(format!("Input {name} is not declared.")));
-        }
+    let mut errors = workflow_record_errors(&program.inputs, inputs, WORKFLOW_DATA_MAX_DEPTH);
+    let mut diagnostics = errors
+        .by_ref()
+        .take(MAX_INPUT_DIAGNOSTICS)
+        .map(|WorkflowFieldError { field, problem }| {
+            input_error(match problem {
+                WorkflowFieldProblem::Missing | WorkflowFieldProblem::WrongType(_) => {
+                    format!("Input {field} is missing or is not of the declared type.")
+                }
+                WorkflowFieldProblem::ContainsNull => {
+                    format!("Input {field} contains null, which workflow data does not support.")
+                }
+                WorkflowFieldProblem::TooDeep => {
+                    format!("Input {field} is nested deeper than {WORKFLOW_DATA_MAX_DEPTH} levels.")
+                }
+                WorkflowFieldProblem::Undeclared => format!("Input {field} is not declared."),
+            })
+        })
+        .collect::<Vec<_>>();
+    if errors.next().is_some() {
+        diagnostics.push(input_error(format!(
+            "Only the first {MAX_INPUT_DIAGNOSTICS} input problems are listed."
+        )));
     }
     diagnostics
 }

@@ -5,7 +5,8 @@ use garcon_contract::garcon_workflow_signal::{WORKFLOW_SIGNAL_KEY_MAX_BYTES, is_
 use garcon_contract::workflows::{
     WorkflowActionKind, WorkflowCause, WorkflowData, WorkflowDiagnostic, WorkflowObservation,
     WorkflowObservationKind, WorkflowOperationKind, WorkflowOperationStatus, WorkflowProgram,
-    WorkflowSourceRef, WorkflowTraceAttempt, WorkflowTraceOperation,
+    WorkflowSourceRef, WorkflowTraceAttempt, WorkflowTraceOperation, check_workflow_record,
+    workflow_decision_choice,
 };
 use mlua::chunk::ChunkMode;
 use mlua::thread::ThreadStatus;
@@ -15,7 +16,7 @@ use serde_json::{Map, Value, json};
 use crate::SEMANTICS_VERSION;
 use crate::bundle::Bundle;
 use crate::canonical::digest_of;
-use crate::data::{Converter, Purpose, check_record, record_to_lua, record_value, to_lua};
+use crate::data::{Converter, Purpose, record_to_lua, record_value, to_lua};
 use crate::declarations::{self, Program};
 use crate::diagnostics::{DiagnosticCode, error, warning};
 use crate::identity::{
@@ -54,7 +55,7 @@ pub(crate) fn check_signal_item(
             "Signal item keys must have 1 to {WORKFLOW_SIGNAL_KEY_MAX_BYTES} bytes, without surrounding whitespace or control characters."
         ));
     }
-    check_record(
+    check_workflow_record(
         schema,
         data,
         &format!("Signal {signal_id} item {item_key:?}"),
@@ -427,7 +428,7 @@ impl Engine {
     ) {
         self.expected = expected;
         if let Err(reason) =
-            check_record(&self.program.workflow.inputs, inputs, "the workflow inputs")
+            check_workflow_record(&self.program.workflow.inputs, inputs, "the workflow inputs")
         {
             self.halt(
                 EvaluationStatus::Invalid,
@@ -1205,12 +1206,7 @@ impl Engine {
                     .actions
                     .iter()
                     .find(|action| action.id == self.ops[index].request.action_id)
-                    .and_then(|action| {
-                        action
-                            .choices
-                            .iter()
-                            .find(|candidate| &candidate.id == choice)
-                    })
+                    .and_then(|action| workflow_decision_choice(action, choice))
                     .cloned()
                     .ok_or_else(|| {
                         Rejection::new(
@@ -1218,9 +1214,10 @@ impl Engine {
                             format!("{choice:?} is not a choice of {id}."),
                         )
                     })?;
-                check_record(&declared.fields, fields, &format!("The {choice} answer")).map_err(
-                    |reason| Rejection::new(DiagnosticCode::ObservationRejected, reason),
-                )?;
+                check_workflow_record(&declared.fields, fields, &format!("The {choice} answer"))
+                    .map_err(|reason| {
+                        Rejection::new(DiagnosticCode::ObservationRejected, reason)
+                    })?;
                 let mut result = Map::new();
                 result.insert("choice".to_owned(), Value::String(choice.clone()));
                 for (name, value) in fields {

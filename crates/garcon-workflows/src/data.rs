@@ -1,6 +1,6 @@
 use std::ffi::c_void;
 
-use garcon_contract::workflows::{WorkflowData, WorkflowFieldType, WorkflowSchema};
+use garcon_contract::workflows::{WORKFLOW_DATA_MAX_DEPTH, WorkflowData};
 use mlua::{Lua, Table, Value as LuaValue};
 use serde_json::{Map, Number, Value};
 
@@ -8,7 +8,6 @@ use crate::identity::Domain;
 use crate::keys::{EntriesError, sorted_entries};
 use crate::sandbox::{ActionHandle, CheckpointHandle, RunHandle, WorkflowHandle};
 
-pub(crate) const MAX_DATA_DEPTH: usize = 32;
 pub(crate) const OBJECT_SHAPES: &str = "garcon.workflows.object_shapes";
 const ENTRY_BYTES: usize = 8;
 
@@ -101,9 +100,9 @@ impl<'a> Converter<'a> {
     }
 
     fn table(&mut self, table: &Table, depth: usize) -> Result<Value, String> {
-        if depth >= MAX_DATA_DEPTH {
+        if depth >= WORKFLOW_DATA_MAX_DEPTH {
             return Err(format!(
-                "data is nested deeper than {MAX_DATA_DEPTH} levels"
+                "data is nested deeper than {WORKFLOW_DATA_MAX_DEPTH} levels"
             ));
         }
         let identity = table.to_pointer();
@@ -224,61 +223,6 @@ pub(crate) fn record_to_lua(lua: &Lua, record: &WorkflowData) -> mlua::Result<Ta
         table.raw_set(name.as_str(), to_lua(lua, item)?)?;
     }
     Ok(table)
-}
-
-pub(crate) fn check_record(
-    schema: &WorkflowSchema,
-    record: &WorkflowData,
-    subject: &str,
-) -> Result<(), String> {
-    for (name, kind) in schema {
-        let Some(value) = record.get(name) else {
-            return Err(format!("{subject} is missing field {name:?}"));
-        };
-        let matches = match kind {
-            WorkflowFieldType::Text => value.is_string(),
-            WorkflowFieldType::Number => value.is_number(),
-            WorkflowFieldType::Boolean => value.is_boolean(),
-            WorkflowFieldType::Json => true,
-        };
-        if !matches {
-            return Err(format!(
-                "{subject} field {name:?} must be {}",
-                field_type_name(*kind)
-            ));
-        }
-        if contains_null(value, 0) {
-            return Err(format!(
-                "{subject} field {name:?} contains null, which workflow data does not support"
-            ));
-        }
-    }
-    if let Some(extra) = record.keys().find(|name| !schema.contains_key(*name)) {
-        return Err(format!("{subject} has an undeclared field {extra:?}"));
-    }
-    Ok(())
-}
-
-fn contains_null(value: &Value, depth: usize) -> bool {
-    match value {
-        Value::Null => true,
-        Value::Array(items) => {
-            depth >= MAX_DATA_DEPTH || items.iter().any(|item| contains_null(item, depth + 1))
-        }
-        Value::Object(map) => {
-            depth >= MAX_DATA_DEPTH || map.values().any(|item| contains_null(item, depth + 1))
-        }
-        _ => false,
-    }
-}
-
-pub(crate) fn field_type_name(kind: WorkflowFieldType) -> &'static str {
-    match kind {
-        WorkflowFieldType::Text => "text",
-        WorkflowFieldType::Number => "number",
-        WorkflowFieldType::Boolean => "boolean",
-        WorkflowFieldType::Json => "json",
-    }
 }
 
 pub(crate) fn record_value(record: &WorkflowData) -> Value {

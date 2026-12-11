@@ -2,11 +2,12 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use garcon_contract::workflows::{
-    WorkflowBundle, WorkflowData, WorkflowSimulationStatus, WorkflowValidateRequest,
+    WORKFLOW_DATA_MAX_DEPTH, WorkflowBundle, WorkflowData, WorkflowSimulationStatus,
+    WorkflowValidateRequest,
 };
 use garcon_workflows::{
     Bundle, Domain, Evaluation, EvaluationRequest, EvaluationStatus, Interrupt, Limits,
-    ReplayPrefix, evaluate, validate,
+    ReplayPrefix, SimulationRun, evaluate, validate,
 };
 use serde_json::{Value, json};
 
@@ -820,5 +821,83 @@ fn diagnostics_stop_growing_after_their_cap() {
             .last()
             .map(|diagnostic| diagnostic.code.as_str()),
         Some("diagnostics-truncated")
+    );
+}
+
+const DATA_DECISION: &str = r#"
+local review = user_decision {
+  id = "review", prompt = "Keep the supplied data?",
+  choices = { { id = "keep", fields = { note = "json" } } }
+}
+return workflow {
+  name = "Synthetic data",
+  inputs = { data = "json" },
+  run = function(wf, inputs)
+    local verdict = review:ask { data = inputs.data }
+    return { choice = verdict.choice, note = verdict.note }
+  end
+}
+"#;
+
+fn messages(run: &SimulationRun) -> Vec<&str> {
+    run.response
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect()
+}
+
+#[test]
+fn inputs_and_answers_follow_the_shared_record_rules() {
+    for data in [json!(false), json!(0), json!(""), json!([]), json!({})] {
+        let run = simulate(&request(
+            DATA_DECISION,
+            json!({ "data": data }),
+            json!([fixture(
+                &[],
+                "review",
+                1,
+                decision("keep", json!({ "note": 0 }))
+            )]),
+        ));
+        assert_status(&run.response, WorkflowSimulationStatus::Completed);
+        assert_eq!(run.response.diagnostics, [], "{data}");
+    }
+    for data in [json!(null), json!([1, null]), json!({ "a": { "b": null } })] {
+        let run = simulate(&request(DATA_DECISION, json!({ "data": data }), json!([])));
+        assert_status(&run.response, WorkflowSimulationStatus::Invalid);
+        assert_eq!(codes(&run.response), ["invalid-inputs"], "{data}");
+        assert_eq!(
+            messages(&run),
+            [
+                "the workflow inputs field \"data\" contains null, which workflow data does not support"
+            ]
+        );
+    }
+    let mut deep = request(DATA_DECISION, json!({ "data": 1 }), json!([]));
+    let nested = (0..=WORKFLOW_DATA_MAX_DEPTH).fold(json!(1), |inner, _| json!([inner]));
+    deep.inputs.insert("data".to_owned(), nested);
+    let run = simulate(&deep);
+    assert_status(&run.response, WorkflowSimulationStatus::Invalid);
+    assert_eq!(
+        messages(&run),
+        ["the workflow inputs field \"data\" is nested deeper than 32 levels"]
+    );
+    let run = simulate(&request(
+        DATA_DECISION,
+        json!({ "data": 1 }),
+        json!([fixture(
+            &[],
+            "review",
+            1,
+            decision("keep", json!({ "note": [null] }))
+        )]),
+    ));
+    assert_status(&run.response, WorkflowSimulationStatus::Invalid);
+    assert_eq!(
+        messages(&run),
+        [
+            "Fixture 0: The keep answer field \"note\" contains null, which workflow data does not support"
+        ]
     );
 }

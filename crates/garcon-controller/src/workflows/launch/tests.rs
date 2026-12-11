@@ -1,7 +1,7 @@
 use garcon_contract::{
     chat_modes::PermissionMode,
     workflows::workflow_data_digest,
-    workflows::{WorkflowAction, WorkflowSchema, WorkflowSettings},
+    workflows::{WorkflowAction, WorkflowFieldType, WorkflowSchema, WorkflowSettings},
 };
 use serde_json::json;
 
@@ -183,6 +183,135 @@ async fn reports_inputs_that_do_not_match_the_declared_schema() {
             "Input extra is not declared.",
         ]
     );
+}
+
+async fn plan_inputs(schema: WorkflowSchema, values: Value) -> (bool, Vec<String>) {
+    let context = FakeContext::new();
+    let mut declared = program();
+    declared.inputs = schema;
+    let values = inputs(values);
+    let planned = plan_launch(
+        &context,
+        &LaunchRequest {
+            program: &declared,
+            bundle_digest: "sha256:bundle",
+            inputs_digest: &workflow_data_digest(&values),
+            target: &target(),
+            inputs: &values,
+            budget: &WorkflowBudget { max_launches: 4 },
+        },
+    )
+    .await
+    .unwrap();
+    (
+        planned.is_launchable(),
+        planned
+            .preview
+            .diagnostics
+            .into_iter()
+            .map(|diagnostic| diagnostic.message)
+            .collect(),
+    )
+}
+
+fn json_input() -> WorkflowSchema {
+    WorkflowSchema::from([("data".to_owned(), WorkflowFieldType::Json)])
+}
+
+fn nested(levels: usize) -> Value {
+    (0..levels).fold(json!("leaf"), |inner, _| json!({ "next": inner }))
+}
+
+#[tokio::test]
+async fn refuses_null_input_values_that_the_evaluator_would_reject() {
+    for value in [json!(null), json!([1, null]), json!({"a": {"b": null}})] {
+        assert_eq!(
+            plan_inputs(json_input(), json!({ "data": value })).await,
+            (
+                false,
+                vec!["Input data contains null, which workflow data does not support.".to_owned()]
+            ),
+            "{value}"
+        );
+    }
+    assert_eq!(
+        plan_inputs(
+            WorkflowSchema::from([("topic".to_owned(), WorkflowFieldType::Text)]),
+            json!({"topic": null})
+        )
+        .await,
+        (
+            false,
+            vec!["Input topic is missing or is not of the declared type.".to_owned()]
+        )
+    );
+}
+
+#[tokio::test]
+async fn refuses_input_values_nested_past_the_data_depth_limit() {
+    assert_eq!(
+        plan_inputs(
+            json_input(),
+            json!({ "data": nested(WORKFLOW_DATA_MAX_DEPTH) })
+        )
+        .await,
+        (true, Vec::new())
+    );
+    assert_eq!(
+        plan_inputs(
+            json_input(),
+            json!({ "data": nested(WORKFLOW_DATA_MAX_DEPTH + 1) })
+        )
+        .await,
+        (
+            false,
+            vec!["Input data is nested deeper than 32 levels.".to_owned()]
+        )
+    );
+}
+
+#[tokio::test]
+async fn accepts_false_zero_and_empty_input_values() {
+    let schema = WorkflowSchema::from([
+        ("done".to_owned(), WorkflowFieldType::Boolean),
+        ("count".to_owned(), WorkflowFieldType::Number),
+        ("topic".to_owned(), WorkflowFieldType::Text),
+        ("list".to_owned(), WorkflowFieldType::Json),
+        ("map".to_owned(), WorkflowFieldType::Json),
+        ("flag".to_owned(), WorkflowFieldType::Json),
+    ]);
+    assert_eq!(
+        plan_inputs(
+            schema,
+            json!({"done": false, "count": 0, "topic": "", "list": [], "map": {}, "flag": 0})
+        )
+        .await,
+        (true, Vec::new())
+    );
+    assert_eq!(
+        plan_inputs(WorkflowSchema::new(), json!({})).await,
+        (true, Vec::new())
+    );
+}
+
+#[tokio::test]
+async fn lists_a_bounded_number_of_input_problems() {
+    let undeclared = |count: usize| {
+        Value::Object(
+            (0..count)
+                .map(|index| (format!("extra-{index:03}"), json!(index)))
+                .collect(),
+        )
+    };
+    let (launchable, messages) = plan_inputs(WorkflowSchema::new(), undeclared(64)).await;
+    assert!(!launchable);
+    assert_eq!(messages.len(), 64);
+    assert_eq!(messages[63], "Input extra-063 is not declared.");
+    let (launchable, messages) = plan_inputs(WorkflowSchema::new(), undeclared(500)).await;
+    assert!(!launchable);
+    assert_eq!(messages.len(), 65);
+    assert_eq!(messages[63], "Input extra-063 is not declared.");
+    assert_eq!(messages[64], "Only the first 64 input problems are listed.");
 }
 
 #[tokio::test]
