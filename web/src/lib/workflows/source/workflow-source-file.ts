@@ -13,6 +13,7 @@ export type WorkflowSourceFileProblem =
 	| { kind: 'not-bundle' }
 	| { kind: 'file-count' }
 	| { kind: 'invalid-path'; path: string }
+	| { kind: 'duplicate-path'; path: string }
 	| { kind: 'not-text'; path: string }
 	| { kind: 'missing-entry' }
 	| { kind: 'over-limit' };
@@ -49,9 +50,12 @@ export function parseWorkflowSourceFile(text: string): WorkflowSourceFileResult 
 	if (paths.length === 0 || paths.length > WORKFLOW_MAX_BUNDLE_FILES)
 		return fail({ kind: 'file-count' });
 	const copied: Record<string, string> = {};
+	const folded = new Set<string>();
 	let bytes = 0;
 	for (const path of paths) {
 		if (!isWorkflowRelativePath(path)) return fail({ kind: 'invalid-path', path });
+		if (folded.has(path.toLowerCase())) return fail({ kind: 'duplicate-path', path });
+		folded.add(path.toLowerCase());
 		const content = files[path];
 		if (typeof content !== 'string' || LONE_SURROGATE.test(content))
 			return fail({ kind: 'not-text', path });
