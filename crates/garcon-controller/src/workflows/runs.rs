@@ -499,8 +499,8 @@ impl WorkflowRuns for WorkflowRunService {
             })
             .await
             .map_err(store_error)?;
-        self.driver.wake(&started.run_id);
-        self.run_view(&started.run_id).await
+        self.driver.wake(&started.result.run_id);
+        Ok(run_view(&started.run))
     }
 
     async fn runs(
@@ -546,7 +546,8 @@ impl WorkflowRuns for WorkflowRunService {
     ) -> ExecutorResult<WorkflowRun> {
         let WorkflowIntent { body, digest, .. } = intent;
         let receipt = receipt(request, &body.request_id, digest);
-        self.journal
+        let decided = self
+            .journal
             .decide(DecideRequest {
                 receipt,
                 run_id: body.run_id.clone(),
@@ -557,7 +558,7 @@ impl WorkflowRuns for WorkflowRunService {
             .await
             .map_err(store_error)?;
         self.driver.wake(&body.run_id);
-        self.run_view(&body.run_id).await
+        Ok(run_view(&decided.run))
     }
 
     async fn add_item(
@@ -596,7 +597,8 @@ impl WorkflowRuns for WorkflowRunService {
         )
         .map_err(invalid)?;
         let digest = data_digest.ok_or_else(missing_inputs_digest)?;
-        self.journal
+        let added = self
+            .journal
             .add_item(AddItemRequest {
                 receipt,
                 run_id: body.run_id.clone(),
@@ -609,7 +611,7 @@ impl WorkflowRuns for WorkflowRunService {
             .await
             .map_err(store_error)?;
         self.driver.wake(&body.run_id);
-        self.run_view(&body.run_id).await
+        Ok(run_view(&added.run))
     }
 
     async fn add_operation(
@@ -617,7 +619,11 @@ impl WorkflowRuns for WorkflowRunService {
         request: &WorkflowRequest,
         intent: WorkflowIntent<WorkflowAddOperationRequest>,
     ) -> ExecutorResult<WorkflowRun> {
-        let WorkflowIntent { body, digest, .. } = intent;
+        let WorkflowIntent {
+            body,
+            digest,
+            data_digest,
+        } = intent;
         let receipt = receipt(request, &body.request_id, digest);
         if self
             .journal
@@ -654,9 +660,10 @@ impl WorkflowRuns for WorkflowRunService {
             "kind": "run-only",
             "actionId": body.action_id,
             "cause": body.cause_operation_id,
-            "data": body.data,
+            "dataDigest": data_digest.ok_or_else(missing_inputs_digest)?,
         }));
-        self.journal
+        let added = self
+            .journal
             .add_operation(AddOperationRequest {
                 receipt,
                 run_id: body.run_id.clone(),
@@ -678,7 +685,7 @@ impl WorkflowRuns for WorkflowRunService {
             .await
             .map_err(store_error)?;
         self.driver.wake(&body.run_id);
-        self.run_view(&body.run_id).await
+        Ok(run_view(&added.run))
     }
 
     async fn stop(
@@ -698,10 +705,17 @@ impl WorkflowRuns for WorkflowRunService {
             .await
             .map_err(store_error)?;
         self.driver
-            .cancel_claimed(stopped.claimed.into_iter().chain(stopped.unknown).collect())
+            .cancel_claimed(
+                stopped
+                    .result
+                    .claimed
+                    .into_iter()
+                    .chain(stopped.result.unknown)
+                    .collect(),
+            )
             .await;
         drop(fence);
-        self.run_view(&body.run_id).await
+        Ok(run_view(&stopped.run))
     }
 
     async fn retry(
@@ -711,7 +725,8 @@ impl WorkflowRuns for WorkflowRunService {
     ) -> ExecutorResult<WorkflowRun> {
         let WorkflowIntent { body, digest, .. } = intent;
         let receipt = receipt(request, &body.request_id, digest);
-        self.journal
+        let retried = self
+            .journal
             .retry(RetryRequest {
                 receipt,
                 run_id: body.run_id.clone(),
@@ -721,7 +736,7 @@ impl WorkflowRuns for WorkflowRunService {
             .await
             .map_err(store_error)?;
         self.driver.wake(&body.run_id);
-        self.run_view(&body.run_id).await
+        Ok(run_view(&retried.run))
     }
 
     async fn abandon(
@@ -743,9 +758,9 @@ impl WorkflowRuns for WorkflowRunService {
             })
             .await
             .map_err(store_error)?;
-        self.driver.cancel_claimed(abandoned.claimed).await;
+        self.driver.cancel_claimed(abandoned.result.claimed).await;
         drop(fence);
-        self.run_view(&body.run_id).await
+        Ok(run_view(&abandoned.run))
     }
 
     async fn archive(
@@ -755,14 +770,15 @@ impl WorkflowRuns for WorkflowRunService {
     ) -> ExecutorResult<WorkflowRun> {
         let WorkflowIntent { body, digest, .. } = intent;
         let receipt = receipt(request, &body.request_id, digest);
-        self.journal
+        let archived = self
+            .journal
             .archive(ArchiveRequest {
                 receipt,
                 run_id: body.run_id.clone(),
             })
             .await
             .map_err(store_error)?;
-        self.run_view(&body.run_id).await
+        Ok(run_view(&archived.run))
     }
 
     async fn budget_preview(
@@ -813,7 +829,8 @@ impl WorkflowRuns for WorkflowRunService {
             return Err(consent_required().into());
         }
         let consent = self.consent(request, digest, plan.preview.requires_bypass_confirmation)?;
-        self.journal
+        let extended = self
+            .journal
             .extend_budget(ExtendBudgetRequest {
                 receipt,
                 run_id: body.run_id.clone(),
@@ -827,7 +844,7 @@ impl WorkflowRuns for WorkflowRunService {
             .await
             .map_err(store_error)?;
         self.driver.wake(&body.run_id);
-        self.run_view(&body.run_id).await
+        Ok(run_view(&extended.run))
     }
 }
 

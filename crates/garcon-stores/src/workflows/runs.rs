@@ -257,6 +257,15 @@ pub(crate) fn budget_usage(db: &Connection, run_id: &str) -> rusqlite::Result<Bu
     })
 }
 
+pub(crate) fn run_summary(db: &Connection, run_id: &str) -> FaultResult<RunSummary> {
+    db.prepare_cached(&format!(
+        "SELECT {SUMMARY_COLUMNS} FROM workflow_runs WHERE id = ?"
+    ))?
+    .query_row([run_id], |row| summary(db, row).map(|(_, summary)| summary))
+    .optional()?
+    .ok_or_else(|| not_found("The workflow run does not exist."))
+}
+
 pub(crate) fn run_detail(db: &Connection, run_id: &str) -> FaultResult<Option<RunDetail>> {
     let found = db
         .prepare_cached(&format!(
