@@ -61,6 +61,7 @@
 {#if actionIds.length > 0}
 	<form class="space-y-1.5" data-workflow-add-operation={node.id} onsubmit={addOperation}>
 		<h4 class="font-medium">{m.workflow_add_operation_title()}</h4>
+		<p class="text-muted-foreground">{m.workflow_add_operation_fresh()}</p>
 		<label class="flex items-center gap-2">
 			<span class="text-muted-foreground">{m.workflow_add_action()}</span>
 			<select

@@ -7,6 +7,7 @@ import type {
 	WorkflowTraceOperation,
 } from '$shared/workflow-types';
 import { ApiError } from '$lib/api/client.js';
+import { decodeRunDetail } from '$lib/api/workflow-decoders.js';
 import {
 	WorkflowRunSession,
 	type WorkflowRunApi,
@@ -435,6 +436,34 @@ describe('workflow run session', () => {
 		for (const node of session.model.nodes) {
 			expect(node.capabilities).toMatchObject({ addActionIds: [], openSignals: [] });
 		}
+	});
+
+	it('takes operator additions from decoded run detail pages', async () => {
+		const trace = reviewLoopTrace();
+		const wire = (index: number) =>
+			JSON.parse(
+				JSON.stringify(
+					detail({
+						trace: index === 0 ? [live(trace[0]), trace[1]] : [live(trace[2])],
+						nextCursor: index === 0 ? 'page-1' : undefined,
+						additions: {
+							actionIds: index === 0 ? ['fix'] : ['ignored'],
+							openSignals: index === 0 ? { 'op-write': ['finding'] } : { 'op-fix-1': ['question'] },
+						},
+					}),
+				),
+			) as unknown;
+		const { session } = harness({
+			getRun: vi.fn(async (_runId, cursor) => decodeRunDetail(wire(cursor === undefined ? 0 : 1))),
+		});
+		sessions.push(session);
+		await session.refresh();
+		await session.loadMoreTrace();
+		expect(session.detail?.additions).toEqual({
+			actionIds: ['fix'],
+			openSignals: { 'op-write': ['finding'], 'op-fix-1': ['question'] },
+		});
+		expect(session.model.byId.get('op-fix-1')?.capabilities).toMatchObject({ openSignals: ['question'] });
 	});
 
 	it('keeps no open signals from a tail page discarded for a newer journal version', async () => {
