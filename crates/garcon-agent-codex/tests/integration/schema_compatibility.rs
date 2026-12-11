@@ -251,6 +251,7 @@ fn preserves_optional_lifecycle_times_on_every_published_item_variant() {
 #[test]
 fn decodes_both_generated_image_representations_without_dropping_stored_file_references() {
     let schema = variant(&SCHEMAS.0["ThreadItem"], "imageGeneration");
+    assert_eq!(schema["properties"]["imageMetadata"]["type"], "object");
     assert_eq!(
         required_alternatives(schema),
         [json!(["fileId"]), json!(["result"])]
@@ -277,7 +278,8 @@ fn decodes_both_generated_image_representations_without_dropping_stored_file_ref
             "imageGeneration",
             json!({
                 "revisedPrompt":null,"savedPath":"/synthetic/image.png",
-                "inputImages":[{"path":"/synthetic/input.png","sha256":"ab".repeat(32)}],
+                "inputImages":[{"path":"synthetic/input.png","sha256":"ab".repeat(32)}],
+                "imageMetadata":{"synthetic":["opaque",null,2]},
                 "generationId":"synthetic-generation",
             }),
         );
@@ -305,6 +307,8 @@ fn decodes_both_generated_image_representations_without_dropping_stored_file_ref
         json!({"fileId":"synthetic-file","result":3}),
         json!({"result":"synthetic","savedPath":3}),
         json!({"result":"synthetic","generationId":3}),
+        json!({"result":"synthetic","imageMetadata":null}),
+        json!({"result":"synthetic","imageMetadata":[]}),
         json!({"result":"synthetic","inputImages":{}}),
         json!({"result":"synthetic","inputImages":[{"path":3,"sha256":"synthetic"}]}),
         json!({"result":"synthetic","inputImages":[{"path":"/synthetic/input.png","sha256":3}]}),

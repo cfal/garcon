@@ -549,6 +549,9 @@ fn validate_codex_thread_item(
             }
             optional_string("savedPath")?;
             optional_string("generationId")?;
+            if let Some(metadata) = item.get("imageMetadata") {
+                protocol_record(Some(metadata), format!("{label} imageMetadata"))?;
+            }
             if item.contains_key("inputImages") {
                 for (index, value) in array("inputImages")?.iter().enumerate() {
                     let input =

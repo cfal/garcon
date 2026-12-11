@@ -26,7 +26,9 @@ for await (const line of createInterface({ input: process.stdin })) {
       break;
     case 'thread/turns/list':
       if (mode === 'missing-lineage' || mode === 'cyclic-lineage') {
-        process.stdout.write(JSON.stringify({ id, error: { code: -32603, message: mode } }) + '\n');
+        const reason = mode === 'missing-lineage' ? 'missing source rollout' : 'cycle detected';
+        const error = { code: -32600, message: `invalid paginated history lineage for ${params.threadId}: ${reason}` };
+        process.stdout.write(JSON.stringify({ id, error }) + '\n');
         continue;
       }
       result = page([{
