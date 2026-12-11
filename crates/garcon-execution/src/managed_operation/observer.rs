@@ -1,10 +1,13 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     rc::{Rc, Weak},
 };
 
-use garcon_base::subscription::Subscription;
+use garcon_base::{
+    log::{Logger, ScopedLogger, create_logger},
+    subscription::Subscription,
+};
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     chat_types::{ChatMessage, CommandOutputChannel},
@@ -31,12 +34,17 @@ use super::{
 };
 
 pub const MAX_SIGNALS_PER_TURN: usize = 1024;
+pub const MAX_SIGNAL_BYTES_PER_TURN: usize = 1024 * 1024;
+pub const MAX_COMMAND_OUTPUT_BYTES: usize = 64 * 1024;
+pub const MAX_AGENT_RESULT_BYTES: usize = 1024 * 1024;
 pub const MALFORMED_WORKFLOW_SIGNAL_CODE: &str = "WORKFLOW_SIGNAL_MALFORMED";
 
 #[derive(Debug, thiserror::Error)]
-#[error("Chat {chat_id} already has a managed turn watch")]
-pub struct ManagedTurnAlreadyWatched {
-    pub chat_id: String,
+pub enum ManagedWatchError {
+    #[error("Chat {chat_id} already has a managed turn watch")]
+    AlreadyWatched { chat_id: String },
+    #[error("The managed turn observer is closed")]
+    ObserverClosed,
 }
 
 #[derive(Default)]
@@ -51,6 +59,8 @@ struct CommandEvidence {
     command_id: Option<String>,
     stdout: ChannelOutput,
     stderr: ChannelOutput,
+    retained_bytes: usize,
+    overflowed: bool,
     result: Option<CommandOutcome>,
     conflicting: bool,
 }
@@ -60,6 +70,8 @@ struct WatchState {
     anchor_ordinal: Option<u64>,
     command: CommandEvidence,
     signals: usize,
+    signal_bytes: usize,
+    signal_limit_exceeded: bool,
     gap: bool,
     signal_rejected: bool,
     settled: bool,
@@ -93,6 +105,9 @@ pub struct ManagedTurnObserver {
     chats: Rc<ChatRegistry>,
     ledger: Rc<TranscriptLedgerService>,
     watches: RefCell<HashMap<String, Rc<Watch>>>,
+    binding: RefCell<Option<Subscription>>,
+    closed: Cell<bool>,
+    logger: ScopedLogger,
 }
 
 pub struct ManagedTurnWatch {
@@ -142,20 +157,45 @@ impl Drop for ManagedTurnWatch {
 
 impl ManagedTurnObserver {
     pub fn new(chats: Rc<ChatRegistry>, ledger: Rc<TranscriptLedgerService>) -> Rc<Self> {
-        Rc::new(Self {
+        let observer = Rc::new(Self {
             chats,
             ledger,
             watches: RefCell::default(),
-        })
+            binding: RefCell::default(),
+            closed: Cell::new(false),
+            logger: create_logger("workflow:managed-turns"),
+        });
+        let binding = observer.bind();
+        observer.binding.replace(Some(binding));
+        observer
+    }
+
+    pub fn close(&self) {
+        self.closed.set(true);
+        self.binding.take();
+        let watches: Vec<_> = self
+            .watches
+            .borrow_mut()
+            .drain()
+            .map(|(_, watch)| watch)
+            .collect();
+        for watch in watches {
+            watch.settle(ManagedTurnEvidence::Unknown {
+                reason: ManagedUnknownReason::ObserverClosed,
+            });
+        }
     }
 
     pub fn watch(
         self: &Rc<Self>,
         key: ManagedTurnKey,
-    ) -> Result<ManagedTurnWatch, ManagedTurnAlreadyWatched> {
+    ) -> Result<ManagedTurnWatch, ManagedWatchError> {
+        if self.closed.get() {
+            return Err(ManagedWatchError::ObserverClosed);
+        }
         let mut watches = self.watches.borrow_mut();
         if watches.contains_key(key.chat_id.as_str()) {
-            return Err(ManagedTurnAlreadyWatched {
+            return Err(ManagedWatchError::AlreadyWatched {
                 chat_id: key.chat_id.to_string(),
             });
         }
@@ -179,7 +219,7 @@ impl ManagedTurnObserver {
         })
     }
 
-    pub fn bind(self: &Rc<Self>) -> Subscription {
+    fn bind(self: &Rc<Self>) -> Subscription {
         let ledger = &self.ledger;
         let owner = Rc::downgrade(self);
         let off_rows = ledger.subscribe_provider_rows_committed(Rc::new({
@@ -235,15 +275,29 @@ impl ManagedTurnObserver {
         };
         let mut state = watch.state.borrow_mut();
         state.signal_rejected |= event.workflow_signal_rejected;
+        let command_overflowed = state.command.overflowed;
         for row in event.rows {
             observe_turn_row(&mut state, row);
         }
+        if state.command.overflowed && !command_overflowed {
+            self.limit_exceeded(&watch.key, "command output", MAX_COMMAND_OUTPUT_BYTES);
+        }
         for signal in &event.workflow_signals {
-            if state.signals >= MAX_SIGNALS_PER_TURN {
-                state.gap = true;
+            if state.signal_limit_exceeded {
+                break;
+            }
+            let bytes = signal.signal.signal.len()
+                + signal.signal.key.len()
+                + signal.signal.payload_json.len();
+            if state.signals >= MAX_SIGNALS_PER_TURN
+                || state.signal_bytes + bytes > MAX_SIGNAL_BYTES_PER_TURN
+            {
+                state.signal_limit_exceeded = true;
+                self.limit_exceeded(&watch.key, "workflow signals", MAX_SIGNAL_BYTES_PER_TURN);
                 break;
             }
             state.signals += 1;
+            state.signal_bytes += bytes;
             watch.emit(ManagedTurnEvent::Signal {
                 occurrence: ManagedSignalOccurrence {
                     turn: watch.key.clone(),
@@ -255,6 +309,13 @@ impl ManagedTurnObserver {
                 },
             });
         }
+    }
+
+    fn limit_exceeded(&self, turn: &ManagedTurnKey, kind: &str, limit: usize) {
+        self.logger.warn(&format!(
+            "Managed turn {}/{} exceeded the {kind} limit of {limit} bytes",
+            turn.chat_id, turn.turn_id
+        ));
     }
 
     fn run_abandoned(&self, run: &TranscriptRunRef) {
@@ -301,6 +362,14 @@ impl ManagedTurnObserver {
                         final_response.as_ref(),
                         epoch,
                     );
+                    if matches!(
+                        evidence,
+                        ManagedTurnEvidence::Unknown {
+                            reason: ManagedUnknownReason::ResultTooLarge
+                        }
+                    ) {
+                        self.limit_exceeded(&watch.key, "agent result", MAX_AGENT_RESULT_BYTES);
+                    }
                     watch.settle(evidence);
                 }
             }
@@ -327,6 +396,10 @@ fn observe_turn_row(state: &mut WatchState, row: &LedgerRow) {
             if !command.bind(&output.command_id) {
                 return;
             }
+            if command.overflowed {
+                return;
+            }
+            let retained = command.retained_bytes;
             let channel = match output.channel {
                 CommandOutputChannel::Stdout => &mut command.stdout,
                 CommandOutputChannel::Stderr => &mut command.stderr,
@@ -335,7 +408,15 @@ fn observe_turn_row(state: &mut WatchState, row: &LedgerRow) {
                 channel.gapped = true;
             }
             channel.next_offset = Some(output.offset + utf16::len(&output.content) as u64);
-            channel.content.push_str(&output.content);
+            let room = MAX_COMMAND_OUTPUT_BYTES - retained;
+            let kept = if output.content.len() > room {
+                command.overflowed = true;
+                output.content.floor_char_boundary(room)
+            } else {
+                output.content.len()
+            };
+            channel.content.push_str(&output.content[..kept]);
+            command.retained_bytes += kept;
         }
         ChatMessage::CommandResult(result) => {
             if !command.bind(&result.command_id) || command.result.is_some() {
@@ -367,6 +448,7 @@ impl CommandEvidence {
         let result = self.result.as_ref()?;
         let gapped = self.stdout.gapped || self.stderr.gapped;
         let capture = match result.capture {
+            _ if self.overflowed => CommandCapture::Incomplete,
             CommandCapture::Complete if gapped || self.conflicting => CommandCapture::Incomplete,
             capture => capture,
         };
@@ -391,6 +473,11 @@ fn settle_evidence(
     if state.gap {
         return ManagedTurnEvidence::Unknown {
             reason: ManagedUnknownReason::PublicationGap,
+        };
+    }
+    if state.signal_limit_exceeded {
+        return ManagedTurnEvidence::Unknown {
+            reason: ManagedUnknownReason::SignalLimitExceeded,
         };
     }
     if state.signal_rejected {
@@ -441,6 +528,11 @@ fn settle_evidence(
             else {
                 return ManagedTurnEvidence::MissingResponse;
             };
+            if text.len() > MAX_AGENT_RESULT_BYTES {
+                return ManagedTurnEvidence::Unknown {
+                    reason: ManagedUnknownReason::ResultTooLarge,
+                };
+            }
             ManagedTurnEvidence::AgentSucceeded {
                 text: text.clone(),
                 checkpoint: ManagedCheckpoint {

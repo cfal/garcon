@@ -46,6 +46,8 @@ pub enum ManagedUnknownReason {
     ViewReplaced,
     PublicationGap,
     CommandOutcomeUnknown,
+    SignalLimitExceeded,
+    ResultTooLarge,
     ObserverClosed,
 }
 

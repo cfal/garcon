@@ -36,7 +36,6 @@ struct Fixture {
     ledger: Rc<TranscriptLedgerService>,
     observer: Rc<ManagedTurnObserver>,
     lease: Rc<ProducerLease>,
-    _binding: Subscription,
     _root: tempfile::TempDir,
 }
 
@@ -157,14 +156,12 @@ async fn fixture(root: tempfile::TempDir) -> Fixture {
         Default::default(),
     ));
     let observer = ManagedTurnObserver::new(registry, ledger.clone());
-    let binding = observer.bind();
     let lease = ledger.open_producer(CHAT, "test").unwrap();
     Fixture {
         store,
         ledger,
         observer,
         lease,
-        _binding: binding,
         _root: root,
     }
 }
@@ -508,6 +505,126 @@ async fn a_malformed_signal_in_the_managed_run_stays_visible_and_fails_the_turn(
         assert_eq!(
             fixture.stored().await,
             [json!({"assistant": malformed}), json!({"row": "run-ended"})]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn closing_the_observer_settles_pending_watches_and_refuses_new_ones() {
+    run(async |fixture| {
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        fixture.observer.close();
+        assert_eq!(
+            settle(&mut watch).await.1,
+            ManagedTurnEvidence::Unknown {
+                reason: ManagedUnknownReason::ObserverClosed,
+            }
+        );
+        assert!(matches!(
+            fixture.observer.watch(key()),
+            Err(ManagedWatchError::ObserverClosed)
+        ));
+        let message = format!("Draft.\n{SIGNAL}");
+        fixture.rows(vec![assistant(&message)]);
+        fixture.end(RUN, AgentRunOutcome::Interrupted);
+        assert_eq!(
+            fixture.stored().await,
+            [json!({"assistant": message}), json!({"row": "run-ended"})]
+        );
+        assert!(watch.next().await.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn command_output_beyond_the_retention_limit_is_incomplete() {
+    run(async |fixture| {
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        let half = "x".repeat(MAX_COMMAND_OUTPUT_BYTES / 2 + 1);
+        fixture.rows(vec![output("stdout", 0, &half)]);
+        fixture.rows(vec![
+            output("stderr", 0, &half),
+            output("stdout", half.len() as u64, "tail"),
+            command_result(0, CommandCapture::Complete),
+        ]);
+        fixture.end(
+            RUN,
+            AgentRunOutcome::Finished {
+                final_response: Some(AgentFinalResponse::LiteralText { text: half.clone() }),
+            },
+        );
+        let ManagedTurnEvidence::CommandSettled { outcome } = settle(&mut watch).await.1 else {
+            panic!("expected a command outcome");
+        };
+        assert_eq!(outcome.capture, CommandCapture::Incomplete);
+        assert_eq!(outcome.stdout, half);
+        assert_eq!(
+            outcome.stdout.len() + outcome.stderr.len(),
+            MAX_COMMAND_OUTPUT_BYTES
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn signals_beyond_the_per_turn_byte_limit_make_the_turn_unknown() {
+    run(async |fixture| {
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        let payload = format!("\"{}\"", "x".repeat(16_000));
+        let per_message = 40;
+        for message in 0..2 {
+            let envelopes: Vec<_> = (0..per_message)
+                .map(|item| {
+                    format!(
+                        r#"<garcon-workflow-signal signal="finding" key="F-{message}-{item}">{payload}</garcon-workflow-signal>"#
+                    )
+                })
+                .collect();
+            fixture.rows(vec![assistant(&format!("Batch {message}\n{}", envelopes.join("\n")))]);
+        }
+        fixture.end(
+            RUN,
+            AgentRunOutcome::Finished {
+                final_response: Some(AgentFinalResponse::Text { text: "Batch 1".into() }),
+            },
+        );
+        let (signals, evidence) = settle(&mut watch).await;
+        let per_signal = "finding".len() + "F-0-00".len() + payload.len();
+        assert!(signals.len() < 2 * per_message);
+        assert!(signals.len() >= MAX_SIGNAL_BYTES_PER_TURN / (per_signal + 1));
+        assert_eq!(
+            evidence,
+            ManagedTurnEvidence::Unknown {
+                reason: ManagedUnknownReason::SignalLimitExceeded,
+            }
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_agent_result_beyond_the_retention_limit_is_not_success() {
+    run(async |fixture| {
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        fixture.rows(vec![assistant("Large")]);
+        fixture.end(
+            RUN,
+            AgentRunOutcome::Finished {
+                final_response: Some(AgentFinalResponse::Text {
+                    text: "x".repeat(MAX_AGENT_RESULT_BYTES + 1),
+                }),
+            },
+        );
+        assert_eq!(
+            settle(&mut watch).await.1,
+            ManagedTurnEvidence::Unknown {
+                reason: ManagedUnknownReason::ResultTooLarge,
+            }
         );
     })
     .await;
