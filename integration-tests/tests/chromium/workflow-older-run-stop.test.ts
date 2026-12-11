@@ -4,12 +4,13 @@ import type {
   WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunResponse, WorkflowRunsResponse,
 } from '../../../contract/workflow-types.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { Deferred, withTimeout } from '../../support/deferred.js';
 import { expectServedWebBuild, runSurface } from '../../support/workflow-browser.js';
 import { waitForRunDetail } from '../../support/workflow-runs.js';
 
 const api = '/api/v1/workflows';
 
-test('an operator can reach an older run and stop it when the browser cannot store receipts', async () => {
+test('an operator can stop an older run with full browser storage and an outstanding decision reply', async () => {
   await withChromiumFixture('workflow-older-run-stop', async ({ page, integration }, phase) => {
     const { client, executionDirs } = integration;
     async function launchRequest(source: string) {
@@ -24,7 +25,7 @@ test('an operator can reach an older run and stop it when the browser cannot sto
     }
     const waiting = await launchRequest(`
 local review = user_decision { id = "review", prompt = "Continue?", choices = { { id = "yes" } } }
-return workflow { name = "Earlier review", run = function() return review:ask({}).choice end }`);
+return workflow { name = "Earlier review", run = function() review:ask({}); return review:ask({}).choice end }`);
     const { run } = await client.post<WorkflowRunResponse>(api + '/runs', { ...waiting, requestId: crypto.randomUUID() });
     await waitForRunDetail(integration, run.runId, detail => detail.pending.some(item => item.actionId === 'review'));
 
@@ -52,18 +53,40 @@ return workflow { name = "Earlier review", run = function() return review:ask({}
     const surface = runSurface(page, `workflow-run:${run.runId}`);
     await expect(surface.locator('[data-workflow-stop]')).toBeEnabled();
 
-    phase('confirming Stop with browser storage full');
-    await page.evaluate(() => {
-      Storage.prototype.setItem = () => { throw new DOMException('Storage full', 'QuotaExceededError'); };
+    phase('committing a decision but holding its acknowledgement');
+    const committed = new Deferred<number>();
+    const deliver = new Deferred<void>();
+    await page.route('**/api/v1/workflows/runs/decide', async route => {
+      const response = await route.fetch();
+      committed.resolve(response.status());
+      await deliver.promise;
+      await route.fulfill({ response });
     });
-    await surface.locator('[data-workflow-stop]').click();
-    const [ack] = await Promise.all([
-      page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/v1/workflows/runs/stop'
-        && reply.request().method() === 'POST'),
-      page.getByRole('dialog', { name: 'Stop this run?' }).getByRole('button', { name: 'Stop', exact: true }).click(),
-    ]);
-    expect(ack.ok()).toBe(true);
-    expect(ack.request().postDataJSON().runId).toBe(run.runId);
+    try {
+      await surface.locator('[data-workflow-node]').first().click();
+      const inspector = surface.locator('[data-workflow-live-actions]');
+      await inspector.getByRole('radio', { name: 'yes', exact: true }).check();
+      await inspector.getByRole('button', { name: 'Record decision', exact: true }).click();
+      expect(await withTimeout(committed.promise, 10_000, () => 'The real decision did not commit')).toBe(200);
+      await waitForRunDetail(integration, run.runId, detail => detail.pending.some(item => item.occurrence === 2));
+
+      phase('confirming Stop before delivering the decision reply, with browser storage full');
+      await page.evaluate(() => {
+        Storage.prototype.setItem = () => { throw new DOMException('Storage full', 'QuotaExceededError'); };
+      });
+      await expect(surface.locator('[data-workflow-stop]')).toBeEnabled();
+      await surface.locator('[data-workflow-stop]').click();
+      const [ack] = await Promise.all([
+        page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/v1/workflows/runs/stop'
+          && reply.request().method() === 'POST'),
+        page.getByRole('dialog', { name: 'Stop this run?' }).getByRole('button', { name: 'Stop', exact: true }).click(),
+      ]);
+      expect(ack.ok()).toBe(true);
+      expect(ack.request().postDataJSON().runId).toBe(run.runId);
+    } finally {
+      deliver.resolve();
+      await page.unrouteAll({ behavior: 'wait' });
+    }
     await expect(surface.locator('[data-workflow-run-status]')).toHaveAttribute('data-workflow-run-status', 'stopped');
     const stopped = await waitForRunDetail(integration, run.runId, detail => detail.run.status === 'stopped');
     expect(stopped.budget.launchesUsed).toBe(0);
