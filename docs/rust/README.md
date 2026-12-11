@@ -193,6 +193,7 @@ source of truth, and this table must change in the same commit as they do.
 | Windows | `garcon-base` | `--lib path_boundary::windows_tests::` | 3 passed |
 | Windows | `garcon-base` | `--lib private_file::windows_tests::` | 5 passed |
 | Windows | `garcon-base` | `--lib json_file_store::tests::path_operations_match_the_javascript_path_helpers_for_joined_state_files --exact` | 1 passed |
+| Windows | `garcon-stores` | `--test integration state_file_paths::resolved_state_directories_join_state_files_like_the_javascript_path_helpers --exact` | 1 passed |
 | Windows | `garcon-ledger`, `garcon-stores`, `garcon-search` | `--lib read_only_windows` | 1 passed in each |
 | Windows | `garcon-agent-direct` | `--lib append_repairs_a_read_only_windows_session` | 1 passed |
 | Windows | `garcon-base` | `--test integration errors_fs_interop::maps_win32_codes_to_buns_diagnostic_names --exact` | 1 passed |
