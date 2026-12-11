@@ -1,8 +1,9 @@
-use std::{path::PathBuf, time::Instant};
+use std::{collections::HashSet, path::PathBuf, time::Instant};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{
+    connection_entry::ViewRecord,
     connection_setup::{LedgerSynchronous, load_views, validated_current_view},
     contracts::TranscriptView,
     errors::LedgerError,
@@ -91,12 +92,14 @@ impl MigrationBuilder for LegacyLedgerBuilder {
         control.check()?;
         create_exclusive(&request.temporary)
             .map_err(|error| MigrationFailure::temporary_not_created(&error))?;
-        check_source_ownership(request, control)?;
+        let expected = inspect_source(request, control)?;
         let reader = LegacyLedgerReader::open(&request.files.legacy())
             .map_err(|error| MigrationFailure::from_source(error.as_ref()))?;
-        let built = match reader {
-            Some(mut reader) => {
-                let built = copy_rows(&mut reader, request, control);
+        let built = match (reader, expected) {
+            (Some(mut reader), Some((view, rows)))
+                if reader.view() == &view && reader.last_ordinal() == rows =>
+            {
+                let built = copy_rows(&mut reader, request, control, rows);
                 let closed = reader
                     .close()
                     .map_err(|error| MigrationFailure::from_source(error.as_ref()));
@@ -104,7 +107,12 @@ impl MigrationBuilder for LegacyLedgerBuilder {
                 closed?;
                 built
             }
-            None => write_without_view(request, control)?,
+            (None, None) => write_without_view(request, control)?,
+            _ => {
+                return Err(MigrationFailure::source_changed(
+                    "Legacy ledger extent changed",
+                ));
+            }
         };
         let target_bytes = non_empty_size(&request.temporary)
             .map_err(|error| MigrationFailure::from_io(&error))?;
@@ -115,68 +123,100 @@ impl MigrationBuilder for LegacyLedgerBuilder {
     }
 }
 
-fn check_source_ownership(
+fn inspect_source(
     request: &BuildRequest,
     control: &BuildControl,
-) -> Result<(), MigrationFailure> {
+) -> Result<Option<(TranscriptView, u64)>, MigrationFailure> {
     let source = |error: Box<dyn std::error::Error>| {
         control.interrupted(MigrationFailure::from_source(error.as_ref()))
     };
     let db = open_read_only(&request.files.legacy()).map_err(source)?;
     let checked = control.watch(&db).and_then(|()| {
-        let current = load_views(&db)
-            .and_then(|views| validated_current_view(&views))
-            .map_err(source)?;
-        check_legacy_row_ownership(&db, current.is_some()).map_err(source)
+        let views = load_views(&db).map_err(source)?;
+        let current = validated_current_view(&views).map_err(source)?;
+        let rows = check_legacy_rows(&db, &views, current.as_ref(), control).map_err(source)?;
+        Ok(current.map(|view| (view, rows)))
     });
     let closed = db.close().map_err(|(_, error)| source(as_error(error)));
-    checked?;
-    closed
+    let expected = checked?;
+    closed?;
+    Ok(expected)
 }
 
-pub(crate) fn check_legacy_row_ownership(
+pub(super) fn check_legacy_rows(
     db: &Connection,
-    has_current_view: bool,
-) -> LedgerResult<()> {
-    let orphaned: bool = db
+    views: &[ViewRecord],
+    current: Option<&TranscriptView>,
+    control: &BuildControl,
+) -> LedgerResult<u64> {
+    let known_views: HashSet<_> = views
+        .iter()
+        .filter(|view| matches!(view.status.as_str(), "current" | "staging"))
+        .map(|view| view.view_id.as_str())
+        .collect();
+    let mut next = db
+        .prepare("SELECT view_id FROM transcript_rows WHERE view_id > ? ORDER BY view_id LIMIT 1")
+        .map_err(as_error)?;
+    let mut view_id: Option<String> = db
         .query_row(
-            "SELECT EXISTS (
-               SELECT 1 FROM transcript_rows AS row
-               WHERE NOT EXISTS (
-                 SELECT 1 FROM transcript_views AS view WHERE view.view_id = row.view_id
-               )
-             )",
+            "SELECT view_id FROM transcript_rows ORDER BY view_id LIMIT 1",
             [],
             |row| row.get(0),
         )
+        .optional()
         .map_err(as_error)?;
-    if orphaned {
-        return Err(LedgerError::Schema("Legacy rows belong to no recorded view".into()).into());
+    while let Some(id) = view_id {
+        control.check()?;
+        if !known_views.contains(id.as_str()) {
+            return Err(
+                LedgerError::Schema("Legacy rows belong to no recorded view".into()).into(),
+            );
+        }
+        view_id = next
+            .query_row([id], |row| row.get(0))
+            .optional()
+            .map_err(as_error)?;
     }
-    if has_current_view {
-        return Ok(());
-    }
-    let unowned: bool = db
+    let Some(view) = current else {
+        return Ok(0);
+    };
+    control.check()?;
+    let id = [view.view_id.as_str()];
+    let first: Option<i64> = db
         .query_row(
-            "SELECT EXISTS (
-               SELECT 1 FROM transcript_rows AS row
-               JOIN transcript_views AS view ON view.view_id = row.view_id
-               WHERE view.status <> 'staging'
-             )",
-            [],
+            "SELECT ordinal FROM transcript_rows WHERE view_id = ? ORDER BY ordinal LIMIT 1",
+            id,
             |row| row.get(0),
         )
+        .optional()
         .map_err(as_error)?;
-    if unowned {
-        return Err(LedgerError::Schema("Legacy rows exist without a current view".into()).into());
+    match first {
+        None => return Ok(0),
+        Some(1) => {}
+        Some(_) => {
+            return Err(LedgerError::Schema(
+                "Legacy current view has an invalid first ordinal".into(),
+            )
+            .into());
+        }
     }
-    Ok(())
+    let last = db
+        .query_row(
+            "SELECT ordinal FROM transcript_rows WHERE view_id = ? ORDER BY ordinal DESC LIMIT 1",
+            id,
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(as_error)?;
+    u64::try_from(last).map_err(|_| {
+        LedgerError::Schema("Legacy current view has an invalid last ordinal".into()).into()
+    })
 }
 
 fn copy_rows(
     reader: &mut LegacyLedgerReader,
     request: &BuildRequest,
     control: &BuildControl,
+    expected_rows: u64,
 ) -> Result<BuiltLedger, MigrationFailure> {
     let view = reader.view().clone();
     let target = |error: Box<dyn std::error::Error>| {
@@ -203,7 +243,7 @@ fn copy_rows(
         writer.append(&rows).map_err(target)?;
         control.pace(started.elapsed());
     }
-    if writer.last_ordinal() != reader.last_ordinal() || digest.rows() != reader.last_ordinal() {
+    if writer.last_ordinal() != expected_rows || digest.rows() != expected_rows {
         return Err(MigrationFailure::source_changed(
             "Legacy ledger rows ended before their captured head",
         ));

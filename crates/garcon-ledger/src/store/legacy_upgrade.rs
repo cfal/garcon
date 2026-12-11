@@ -1,7 +1,7 @@
 use std::{error::Error, rc::Rc};
 
 use futures::future::LocalBoxFuture;
-use garcon_base::domain_error::{DomainError, TRANSCRIPT_UNAVAILABLE_MESSAGE};
+use garcon_base::domain_error::{DomainError, transcript_unavailable_message};
 use garcon_contract::error_codes::ErrorCode;
 
 use crate::{directories::LedgerFormat, errors::LedgerError, sqlite_operations::LedgerResult};
@@ -87,15 +87,19 @@ impl TranscriptLedgerStore {
 }
 
 pub(super) fn legacy_ledger_unavailable(key: &LedgerKey) -> Box<dyn Error> {
+    legacy_ledger_unavailable_for_chat(key.chat_id(), false)
+}
+
+pub(crate) fn legacy_ledger_unavailable_for_chat(chat_id: &str, retryable: bool) -> Box<dyn Error> {
     DomainError::new(
         ErrorCode::TRANSCRIPT_UNAVAILABLE,
-        TRANSCRIPT_UNAVAILABLE_MESSAGE,
-        422,
-        false,
+        transcript_unavailable_message(retryable),
+        if retryable { 503 } else { 422 },
+        retryable,
     )
     .with_cause(
         LedgerError::LegacyLedgerReadOnly {
-            chat_id: key.chat_id().into(),
+            chat_id: chat_id.into(),
         }
         .into(),
     )

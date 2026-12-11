@@ -10,13 +10,13 @@ use crate::{
     directories::LedgerFormat,
     errors::LedgerError,
     ledger_v4::{ViewRows, schema::check_schema},
-    sqlite_operations::{LedgerResult, as_error, next_ordinal},
+    sqlite_operations::{LedgerResult, as_error},
     staging_views::read_bounded_stored_page,
 };
 
 use super::{
     LOGGER,
-    builder::{ReceiptRecord, check_legacy_row_ownership},
+    builder::{ReceiptRecord, check_legacy_rows},
     control::BuildControl,
     digest::RowDigest,
     failure::{FailureKind, MigrationFailure},
@@ -54,8 +54,9 @@ pub fn recover_under_custody(
     match claim_final_name(files).map_err(io)? {
         FinalName::Published => {}
         FinalName::Free => return Ok(RecoveryOutcome::NotDualFile),
-        FinalName::Occupied(reason) => return Ok(RecoveryOutcome::Kept(reason.into())),
+        FinalName::Occupied(reason) => return Err(MigrationFailure::destination_conflict(reason)),
     }
+    files.sweep_temporary_files().map_err(io)?;
     let Some(generation) = files.source_generation().map_err(io)? else {
         return Ok(RecoveryOutcome::Resolved);
     };
@@ -78,9 +79,12 @@ pub fn recover_under_custody(
     let legacy = match inspect(&files.legacy(), control, |db| legacy_digest(db, control))? {
         Inspected::Valid(legacy) => legacy,
         Inspected::Invalid(reason) => {
-            return Ok(RecoveryOutcome::Kept(format!(
-                "the legacy ledger did not validate: {reason}"
-            )));
+            if !files.source_stable(&generation).map_err(io)? {
+                return Err(MigrationFailure::source_changed(
+                    "The legacy ledger changed while validating its rows",
+                ));
+            }
+            return Err(MigrationFailure::from_source(&LedgerError::Schema(reason)));
         }
     };
     if legacy != receipt_digest(&receipt) {
@@ -88,32 +92,25 @@ pub fn recover_under_custody(
             "the migration receipt does not match the legacy rows".into(),
         ));
     }
-    let receipt_view = match target.current {
+    match target.current {
         None if !receipt.view_id.is_empty() => {
             return Ok(RecoveryOutcome::Kept(
                 "ledger-v4.sqlite has a migration receipt for a view but no current view".into(),
             ));
         }
-        Some(view) if view.view_id.as_str() == receipt.view_id => Some(view),
-        _ => None,
-    };
-    if let Some(view) = receipt_view {
-        let prefix = inspect(&files.v4(), control, |db| {
-            prefix_digest(db, &view, receipt.row_count, control)
-        })?;
-        match prefix {
-            Inspected::Valid(digest) if digest == receipt.rows_sha256 => {}
-            Inspected::Valid(_) => {
-                return Ok(RecoveryOutcome::Kept(
-                    "ledger-v4.sqlite rows differ from its migration receipt".into(),
-                ));
-            }
-            Inspected::Invalid(reason) => {
-                return Ok(RecoveryOutcome::Kept(format!(
-                    "ledger-v4.sqlite rows did not validate: {reason}"
-                )));
+        Some(view) => {
+            match inspect(&files.v4(), control, |db| {
+                verify_target_view(db, &view, &receipt, control)
+            })? {
+                Inspected::Valid(()) => {}
+                Inspected::Invalid(reason) => {
+                    return Ok(RecoveryOutcome::Kept(format!(
+                        "ledger-v4.sqlite current view did not validate: {reason}"
+                    )));
+                }
             }
         }
+        None => {}
     }
     directory_barrier(sync_directory, &files.directory).map_err(io)?;
     let unchanged = fingerprint(&files.v4())
@@ -220,8 +217,9 @@ fn inspect_target(db: &Connection) -> LedgerResult<TargetState> {
 
 fn legacy_digest(db: &Connection, control: &BuildControl) -> LedgerResult<LegacyDigest> {
     check_legacy_schema(db)?;
-    let current = validated_current_view(&load_views(db)?)?;
-    check_legacy_row_ownership(db, current.is_some())?;
+    let views = load_views(db)?;
+    let current = validated_current_view(&views)?;
+    let through = check_legacy_rows(db, &views, current.as_ref(), control)?;
     let Some(view) = current else {
         return Ok(LegacyDigest {
             view: None,
@@ -233,7 +231,6 @@ fn legacy_digest(db: &Connection, control: &BuildControl) -> LedgerResult<Legacy
         db,
         format: LedgerFormat::Legacy,
     };
-    let through = next_ordinal(legacy, view.view_id.as_str())? - 1;
     let mut digest = RowDigest::new();
     let mut after = 0;
     while after < through {
@@ -252,6 +249,9 @@ fn legacy_digest(db: &Connection, control: &BuildControl) -> LedgerResult<Legacy
             digest.add(row, None)?;
         }
     }
+    if digest.rows() != through {
+        return Err(structural("legacy row count differs from its current view"));
+    }
     Ok(LegacyDigest {
         view: Some((view.view_id.to_string(), view.content_start_ordinal)),
         rows: digest.rows(),
@@ -259,16 +259,28 @@ fn legacy_digest(db: &Connection, control: &BuildControl) -> LedgerResult<Legacy
     })
 }
 
-fn prefix_digest(
+fn verify_target_view(
     db: &Connection,
     view: &TranscriptView,
-    rows: u64,
+    receipt: &ReceiptRecord,
     control: &BuildControl,
-) -> LedgerResult<String> {
+) -> LedgerResult<()> {
+    let reader = ViewRows::open(db, view.view_id.as_str())?
+        .ok_or_else(|| structural("ledger-v4.sqlite lost its current view"))?;
+    let head = reader.last_ordinal()?;
+    let same_view = view.view_id.as_str() == receipt.view_id;
+    let start = view.content_start_ordinal;
+    if start == 0 || start > head + 1 || (same_view && start < receipt.content_start_ordinal) {
+        return Err(structural(
+            "ledger-v4.sqlite has an invalid content boundary",
+        ));
+    }
+    if !same_view {
+        return Ok(());
+    }
+    let rows = receipt.row_count;
     let mut digest = RowDigest::new();
     if rows > 0 {
-        let reader = ViewRows::open(db, view.view_id.as_str())?
-            .ok_or_else(|| structural("ledger-v4.sqlite lost its current view"))?;
         let mut expected = 1;
         let mut failure = None;
         reader.ascending(0, rows, &mut |row| {
@@ -289,5 +301,10 @@ fn prefix_digest(
             ));
         }
     }
-    Ok(digest.finish())
+    if digest.finish() != receipt.rows_sha256 {
+        return Err(structural(
+            "ledger-v4.sqlite rows differ from its migration receipt",
+        ));
+    }
+    Ok(())
 }

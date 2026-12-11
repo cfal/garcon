@@ -17,10 +17,13 @@ use crate::{
     errors::LedgerError,
     migration::{
         CustodyGate, CustodyPhase, LedgerMigration, LedgerMigrationOptions, LedgerMigrationPorts,
-        builder::{BuildRequest, BuiltLedger, LegacyLedgerBuilder, MigrationBuilder},
+        builder::{
+            BuildRequest, BuiltLedger, LegacyLedgerBuilder, MigrationBuilder, check_legacy_rows,
+        },
         control::BuildControl,
+        cutover::{CutoverInput, cut_over},
         failure::{FailureKind, MigrationFailure, TEMPORARY_NOT_CREATED},
-        files::{fsync_directory, sha256_file_paced},
+        files::{fsync_directory, sha256_file_paced, sha256_file_unpaced, sqlite_sidecars},
         verifier::IndependentVerifier,
         worker::{Job, MigrationWorker, WorkerSteps},
     },
@@ -135,8 +138,257 @@ async fn a_publication_that_does_not_open_as_the_verified_ledger_keeps_the_legac
         assert_eq!(migration.progress().migrated, 0);
         assert_eq!(migration.progress().failed, 1);
         assert_eq!(fs::read(&path).unwrap(), legacy);
-        assert!(!directory.join(V4_LEDGER_FILENAME).exists());
+        assert!(directory.join(V4_LEDGER_FILENAME).is_file());
         assert_eq!(fs::read(&stray).unwrap(), foreign);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rows_before_ordinal_one_cannot_be_discarded_by_migration_or_recovery() {
+    run_local(async {
+        for dual_file in [false, true] {
+            for ordinal in [-2_i64, 0] {
+                let root = tempfile::tempdir().unwrap();
+                let path = write_legacy(
+                    root.path(),
+                    CHAT,
+                    VIEW,
+                    &[assistant("one"), assistant("two")],
+                );
+                let directory = root.path().join(CHAT);
+                if dual_file {
+                    publish_dual_file(&directory);
+                }
+                let db = Connection::open(&path).unwrap();
+                insert_rows(&db, VIEW, 0, &[assistant("before one")]);
+                db.execute(
+                    "UPDATE transcript_rows SET ordinal = ? WHERE ordinal = 0",
+                    [ordinal],
+                )
+                .unwrap();
+                db.close().unwrap();
+                let legacy = fs::read(&path).unwrap();
+                let migration = migrate_with(root.path(), quick_options()).await;
+                assert_eq!(fs::read(&path).unwrap(), legacy);
+                assert_eq!(directory.join(V4_LEDGER_FILENAME).exists(), dual_file);
+                assert_eq!(migration.progress().migrated, 0);
+                assert_counts_add_up(&migration);
+            }
+        }
+    })
+    .await;
+}
+
+#[test]
+fn legacy_row_ownership_and_extent_are_checked_with_key_seeks() {
+    use crate::connection_setup::{create_legacy_schema, load_views, validated_current_view};
+    let mut db = Connection::open_in_memory().unwrap();
+    create_legacy_schema(&db).unwrap();
+    db.execute_batch(
+        "INSERT INTO transcript_views VALUES ('current', 'current', 'at', 1), ('staging', 'staging', 'at', 1);
+         WITH RECURSIVE ordinals(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM ordinals WHERE n < 4096)
+         INSERT INTO transcript_rows SELECT view_id, n, 'synthetic', 'at', NULL, '{}' FROM transcript_views CROSS JOIN ordinals;",
+    ).unwrap();
+    let views = load_views(&db).unwrap();
+    let current = validated_current_view(&views).unwrap();
+    let budget = std::sync::atomic::AtomicUsize::new(10);
+    db.progress_handler(
+        100,
+        Some(move || budget.fetch_sub(1, Ordering::Relaxed) == 0),
+    )
+    .unwrap();
+    let control = BuildControl::new(100);
+    assert_eq!(
+        check_legacy_rows(&db, &views, current.as_ref(), &control).unwrap(),
+        4096
+    );
+}
+
+#[tokio::test]
+async fn recovery_requires_a_possible_content_boundary_and_accepts_forward_progress() {
+    run_local(async {
+        for (start, retired) in [(1, false), (4, true), (5, false)] {
+            let root = tempfile::tempdir().unwrap();
+            let path = write_legacy(
+                root.path(),
+                CHAT,
+                VIEW,
+                &[assistant("one"), assistant("two"), assistant("three")],
+            );
+            let db = Connection::open(&path).unwrap();
+            db.execute("UPDATE transcript_views SET content_start_ordinal = 2", [])
+                .unwrap();
+            db.close().unwrap();
+            let files = publish_dual_file(&root.path().join(CHAT));
+            let db = Connection::open(files.v4()).unwrap();
+            db.execute(
+                "UPDATE transcript_views SET content_start_ordinal = ?",
+                [start],
+            )
+            .unwrap();
+            db.close().unwrap();
+            let (store, migration) = restart_and_migrate(root.path(), CHAT).await;
+            assert_eq!(!path.exists(), retired, "content start {start}");
+            assert_eq!(v4_rows(&files.v4()).len(), 3);
+            migration.close().await;
+            store.close_for_test().await.unwrap();
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn withdrawal_removes_disposable_sidecars_durably_before_the_main_name() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let (directory, _, _) = legacy_chat(root.path());
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let sync = {
+            let calls = calls.clone();
+            move |directory: &Path| {
+                let target = directory.join(V4_LEDGER_FILENAME);
+                let sidecars = sqlite_sidecars(&target);
+                match calls.fetch_add(1, Ordering::AcqRel) {
+                    0 => {
+                        for sidecar in sidecars {
+                            fs::write(sidecar, []).unwrap();
+                        }
+                        return Err(std::io::Error::other("synthetic publication sync failure"));
+                    }
+                    1 => {
+                        assert!(target.is_file());
+                        assert!(!sidecars.iter().any(|path| path.exists()));
+                    }
+                    2 => assert!(!target.exists()),
+                    _ => {}
+                }
+                fsync_directory(directory)
+            }
+        };
+        let migration = migrate_with(
+            root.path(),
+            LedgerMigrationOptions {
+                sync_directory: Arc::new(sync),
+                ..quick_options()
+            },
+        )
+        .await;
+        assert!(calls.load(Ordering::Acquire) >= 4);
+        assert!(directory.join(V4_LEDGER_FILENAME).is_file());
+        assert_eq!(migration.progress().migrated, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn low_disk_refuses_a_write_as_retryable_and_the_next_write_can_migrate() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let (_, path, legacy) = legacy_chat(root.path());
+        let store = new_store(root.path());
+        registered(&store, &[CHAT]);
+        let free = Arc::new(AtomicBool::new(false));
+        let migration = LedgerMigration::start(
+            &store,
+            Default::default(),
+            LedgerMigrationOptions {
+                startup_delay: Duration::from_secs(3600),
+                low_disk_pause: Duration::from_secs(3600),
+                free_space: {
+                    let free = free.clone();
+                    Arc::new(move |_| {
+                        Ok(if free.load(Ordering::Acquire) {
+                            u64::MAX
+                        } else {
+                            0
+                        })
+                    })
+                },
+                ..quick_options()
+            },
+        );
+        let key = store.capture_chat_key(CHAT).unwrap();
+        let error = store.ensure_open_pinned(&key).await.err().unwrap();
+        let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
+        assert_eq!(domain.status, 503);
+        assert!(domain.retryable);
+        assert_eq!(
+            domain.code,
+            garcon_contract::error_codes::ErrorCode::TRANSCRIPT_UNAVAILABLE
+        );
+        assert!(matches!(
+            error.source().and_then(|cause| cause.downcast_ref()),
+            Some(LedgerError::LegacyLedgerReadOnly { .. })
+        ));
+        assert_eq!(fs::read(&path).unwrap(), legacy);
+        free.store(true, Ordering::Release);
+        let pin = store.ensure_open_pinned(&key).await.unwrap();
+        assert_eq!(
+            store.ledger_format_for_pin(&key, &pin).unwrap(),
+            LedgerFormat::V4
+        );
+        drop(pin);
+        migration.close().await;
+        store.close_for_test().await.unwrap();
+    })
+    .await;
+}
+
+#[test]
+fn cutover_cancellation_keeps_the_verified_target_unpublished() {
+    let root = tempfile::tempdir().unwrap();
+    let (directory, path, legacy) = legacy_chat(root.path());
+    let request = build_request(&directory);
+    let control = BuildControl::new(100);
+    let built = LegacyLedgerBuilder.build(&request, &control).unwrap();
+    let sha = sha256_file_unpaced(&request.temporary, &control).unwrap();
+    control.cancel();
+    let err = cut_over(CutoverInput {
+        files: &request.files,
+        sync_directory: &fsync_directory,
+        temporary: &request.temporary,
+        temporary_sha256: &sha,
+        source: &request.source,
+        receipt: &built.receipt.record(),
+        control: &control,
+    })
+    .unwrap_err();
+    assert_eq!(err.kind, FailureKind::Cancelled);
+    assert_eq!(fs::read(path).unwrap(), legacy);
+    assert!(!request.temporary.exists());
+    assert!(!request.files.v4().exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn directory_barrier_accepts_the_real_windows_directory_flush() {
+    let root = tempfile::tempdir().unwrap();
+    crate::migration::files::directory_barrier(&fsync_directory, root.path()).unwrap();
+}
+
+#[tokio::test]
+async fn releasing_a_queued_migration_accounts_for_the_deleted_chat() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        legacy_chat(root.path());
+        let store = new_store(root.path());
+        registered(&store, &[CHAT]);
+        let migration = LedgerMigration::start(
+            &store,
+            LedgerMigrationPorts {
+                chat_busy: Rc::new(|_| true),
+                ..Default::default()
+            },
+            quick_options(),
+        );
+        migration.prioritize_chat(CHAT);
+        assert_eq!(migration.progress().total, 1);
+        migration.release_chat(CHAT).await;
+        assert_counts_add_up(&migration);
+        assert_eq!(migration.progress().skipped, 1);
+        migration.close().await;
+        store.close_for_test().await.unwrap();
     })
     .await;
 }

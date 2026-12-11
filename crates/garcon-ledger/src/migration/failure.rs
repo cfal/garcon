@@ -18,6 +18,15 @@ pub enum FailureKind {
     DestinationConflict,
 }
 
+impl FailureKind {
+    pub(super) fn retryable(self) -> bool {
+        match self {
+            Self::LowDisk | Self::Cancelled | Self::SourceChanged | Self::Transient => true,
+            Self::SourceCorrupt | Self::ParityMismatch | Self::DestinationConflict => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
 pub struct MigrationFailure {

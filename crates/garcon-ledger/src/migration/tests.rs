@@ -587,7 +587,7 @@ async fn a_crash_before_rename_sweeps_the_temporary_and_keeps_the_legacy_ledger_
 }
 
 #[tokio::test]
-async fn a_crash_after_rename_validates_the_receipt_and_removes_the_legacy_ledger() {
+async fn a_crash_after_link_recovers_and_removes_the_legacy_and_temporary_names() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
         let path = write_legacy(
@@ -598,7 +598,7 @@ async fn a_crash_after_rename_validates_the_receipt_and_removes_the_legacy_ledge
         );
         let rows = legacy_rows(&path);
         let (files, temporary) = build_temporary(&root.path().join("crash"));
-        std::fs::rename(&temporary, files.v4()).unwrap();
+        std::fs::hard_link(&temporary, files.v4()).unwrap();
         let store = new_store(root.path());
         registered(&store, &["crash"]);
         let key = store.capture_chat_key("crash").unwrap();
@@ -619,6 +619,7 @@ async fn a_crash_after_rename_validates_the_receipt_and_removes_the_legacy_ledge
         );
         until("recovery", || migration.is_idle()).await;
         assert!(recorder.built().is_empty());
+        assert!(!temporary.exists());
         assert_eq!(ledger_files(&files.directory), [V4_LEDGER_FILENAME]);
         assert_eq!(v4_rows(&files.v4()), rows);
         migration.close().await;

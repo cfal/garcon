@@ -257,16 +257,26 @@ pub fn non_empty_size(path: &Path) -> io::Result<u64> {
     Ok(fingerprint(path)?.map_or(0, |found| found.size))
 }
 
-pub fn sha256_file(path: &Path) -> Result<String, MigrationFailure> {
-    hash_chunks(path, &mut || Ok(()))
+pub(super) fn sha256_file_unpaced(
+    path: &Path,
+    control: &BuildControl,
+) -> Result<String, MigrationFailure> {
+    control.check()?;
+    let file = fs::File::open(path).map_err(|error| MigrationFailure::from_io(&error))?;
+    hash_unpaced(file, control)
+}
+
+fn hash_unpaced(reader: impl Read, control: &BuildControl) -> Result<String, MigrationFailure> {
+    hash_chunks(reader, || control.check())
 }
 
 pub(crate) fn sha256_file_paced(
     path: &Path,
     control: &BuildControl,
 ) -> Result<String, MigrationFailure> {
+    let file = fs::File::open(path).map_err(|error| MigrationFailure::from_io(&error))?;
     let mut started = Instant::now();
-    hash_chunks(path, &mut || {
+    hash_chunks(file, || {
         control.check()?;
         control.pace(started.elapsed());
         started = Instant::now();
@@ -275,15 +285,14 @@ pub(crate) fn sha256_file_paced(
 }
 
 fn hash_chunks(
-    path: &Path,
-    after_chunk: &mut dyn FnMut() -> Result<(), MigrationFailure>,
+    mut reader: impl Read,
+    mut after_chunk: impl FnMut() -> Result<(), MigrationFailure>,
 ) -> Result<String, MigrationFailure> {
     let io = |error: io::Error| MigrationFailure::from_io(&error);
-    let mut file = fs::File::open(path).map_err(io)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; HASH_CHUNK_BYTES];
     loop {
-        let read = file.read(&mut buffer).map_err(io)?;
+        let read = reader.read(&mut buffer).map_err(io)?;
         if read == 0 {
             break;
         }
@@ -349,13 +358,21 @@ pub fn fsync_directory(directory: &Path) -> io::Result<()> {
 #[cfg(windows)]
 pub fn fsync_directory(directory: &Path) -> io::Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+    use windows_sys::Win32::{
+        Foundation::ERROR_ACCESS_DENIED, Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS,
+    };
 
-    fs::OpenOptions::new()
+    let directory = fs::OpenOptions::new()
         .write(true)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-        .open(directory)?
-        .sync_all()
+        .open(directory)?;
+    directory.sync_all().map_err(|error| {
+        if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) {
+            io::Error::new(io::ErrorKind::Unsupported, error)
+        } else {
+            error
+        }
+    })
 }
 
 pub(crate) fn directory_barrier(sync: &super::DirectorySync, directory: &Path) -> io::Result<()> {
@@ -383,10 +400,11 @@ fn is_unsupported_directory_sync(error: &io::Error) -> bool {
 fn is_unsupported_directory_sync(error: &io::Error) -> bool {
     const ERROR_INVALID_FUNCTION: i32 = 1;
     const ERROR_NOT_SUPPORTED: i32 = 50;
-    matches!(
-        error.raw_os_error(),
-        Some(ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED)
-    )
+    error.kind() == io::ErrorKind::Unsupported
+        || matches!(
+            error.raw_os_error(),
+            Some(ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED)
+        )
 }
 
 #[cfg(unix)]
@@ -432,4 +450,29 @@ pub fn available_bytes(path: &Path) -> io::Result<u64> {
         return Err(io::Error::last_os_error());
     }
     Ok(available)
+}
+
+#[cfg(test)]
+mod hash_tests {
+    use super::*;
+    use crate::migration::failure::FailureKind;
+
+    struct CancelOnRead<'a>(&'a BuildControl, bool);
+
+    impl Read for CancelOnRead<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            assert!(!self.1, "read another chunk after cancellation");
+            self.1 = true;
+            self.0.cancel();
+            Ok(buffer.len())
+        }
+    }
+
+    #[test]
+    fn cutover_hash_stops_between_chunks() {
+        let control = BuildControl::new(1);
+        control.set_paused(true);
+        let result = hash_unpaced(CancelOnRead(&control, false), &control);
+        assert_eq!(result.unwrap_err().kind, FailureKind::Cancelled);
+    }
 }

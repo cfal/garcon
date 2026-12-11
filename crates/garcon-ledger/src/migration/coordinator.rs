@@ -16,10 +16,10 @@ use tokio::{
 use tokio_util::task::TaskTracker;
 
 use crate::{
-    errors::LedgerError,
     sqlite_operations::LedgerResult,
     store::{
         CustodyWork, LedgerKey, LegacyLedgerUpgrade, MigrationCustodyEffect, TranscriptLedgerStore,
+        legacy_ledger_unavailable_for_chat,
     },
 };
 
@@ -154,7 +154,8 @@ enum ChatResult {
     Failed(MigrationFailure),
 }
 
-type Waiter = oneshot::Sender<bool>;
+type MigrationResult = Result<(), FailureKind>;
+type Waiter = oneshot::Sender<MigrationResult>;
 
 #[derive(Default)]
 struct State {
@@ -179,15 +180,15 @@ struct State {
 }
 
 impl State {
-    fn resolve(&mut self, chat_id: &str, migrated: bool) {
+    fn resolve(&mut self, chat_id: &str, result: MigrationResult) {
         for waiter in self.waiters.remove(chat_id).into_iter().flatten() {
-            let _ = waiter.send(migrated);
+            let _ = waiter.send(result);
         }
     }
 
-    fn resolve_all(&mut self) {
+    fn resolve_all(&mut self, failure: FailureKind) {
         for waiter in std::mem::take(&mut self.waiters).into_values().flatten() {
-            let _ = waiter.send(false);
+            let _ = waiter.send(Err(failure));
         }
     }
 
@@ -212,6 +213,17 @@ impl State {
     fn uncount(&mut self, chat_id: &str) {
         if self.counted.remove(chat_id) {
             self.progress.total = self.progress.total.saturating_sub(1);
+        }
+    }
+
+    fn report_failure(&mut self, item: &Item, failure: &MigrationFailure, left: u64) {
+        if self.counted.remove(&item.chat_id) {
+            self.progress.failed(&item.chat_id, &failure.code, left);
+        } else {
+            LOGGER.error(&format!(
+                "Ledger recovery failed for chat {} ({}); left both ledgers untouched",
+                item.chat_id, failure.code
+            ));
         }
     }
 
@@ -267,7 +279,7 @@ impl LedgerMigration {
             let mut state = self.state.borrow_mut();
             state.closed = true;
             state.queue.clear();
-            state.resolve_all();
+            state.resolve_all(FailureKind::Cancelled);
             state
                 .current
                 .as_ref()
@@ -342,17 +354,19 @@ impl LedgerMigration {
     }
 
     pub async fn ensure_migrated(&self, chat_id: &str) -> LedgerResult<()> {
-        let refused = || -> LedgerResult<()> {
-            Err(LedgerError::LegacyLedgerReadOnly {
-                chat_id: chat_id.into(),
-            }
-            .into())
-        };
+        let refused =
+            |failure: FailureKind| legacy_ledger_unavailable_for_chat(chat_id, failure.retryable());
         let receiver = {
             let mut guard = self.state.borrow_mut();
             let state = &mut *guard;
-            if state.closed || state.halted || state.skipped.contains(chat_id) {
-                return refused();
+            if state.closed || state.released.contains(chat_id) {
+                return Err(refused(FailureKind::Cancelled));
+            }
+            if state.halted {
+                return Err(refused(FailureKind::ParityMismatch));
+            }
+            if state.skipped.contains(chat_id) {
+                return Err(refused(FailureKind::SourceCorrupt));
             }
             state.exhausted.remove(chat_id);
             state.retried.remove(chat_id);
@@ -398,18 +412,24 @@ impl LedgerMigration {
             receiver
         };
         self.wake.notify_one();
-        if receiver.await.unwrap_or(false) {
-            Ok(())
-        } else {
-            refused()
-        }
+        receiver
+            .await
+            .unwrap_or(Err(FailureKind::Cancelled))
+            .map_err(refused)
     }
 
     pub async fn release_chat(&self, chat_id: &str) {
         let receiver = {
             let mut guard = self.state.borrow_mut();
             let state = &mut *guard;
-            state.queue.take(chat_id);
+            if state
+                .queue
+                .take(chat_id)
+                .is_some_and(|item| item.kind == ItemKind::Migrate)
+            {
+                state.counted.remove(chat_id);
+                state.progress.skipped();
+            }
             let current = state
                 .current
                 .as_ref()
@@ -428,7 +448,7 @@ impl LedgerMigration {
                     Some(receiver)
                 }
                 None => {
-                    state.resolve(chat_id, false);
+                    state.resolve(chat_id, Err(FailureKind::Cancelled));
                     None
                 }
             }
@@ -709,10 +729,19 @@ impl LedgerMigration {
                     left,
                 );
             }
-            if !migrated {
+            if migrated {
+                state.counted.remove(chat_id);
+            } else {
                 state.uncount(chat_id);
             }
-            state.resolve(chat_id, migrated);
+            state.resolve(
+                chat_id,
+                if migrated {
+                    Ok(())
+                } else {
+                    Err(FailureKind::Cancelled)
+                },
+            );
             state.finish_release(chat_id);
             return;
         }
@@ -751,13 +780,15 @@ impl LedgerMigration {
                         );
                     }
                 }
-                state.resolve(chat_id, true);
+                state.counted.remove(chat_id);
+                state.resolve(chat_id, Ok(()));
             }
             ChatResult::NothingToDo => {
                 if item.kind == ItemKind::Migrate {
+                    state.counted.remove(chat_id);
                     state.progress.skipped();
                 }
-                state.resolve(chat_id, true);
+                state.resolve(chat_id, Ok(()));
             }
             ChatResult::Recovered(RecoveryOutcome::RemovedLegacy { bytes }) => {
                 let freed = state.unretired.remove(chat_id).unwrap_or(bytes);
@@ -765,7 +796,7 @@ impl LedgerMigration {
                 LOGGER.info(&format!(
                     "Recovered chat {chat_id}: removed the legacy ledger after proving it redundant"
                 ));
-                state.resolve(chat_id, true);
+                state.resolve(chat_id, Ok(()));
             }
             ChatResult::Recovered(RecoveryOutcome::NotDualFile) => {
                 state.count(chat_id, ItemKind::Migrate);
@@ -781,9 +812,9 @@ impl LedgerMigration {
                 LOGGER.error(&format!(
                     "Ledger migration kept both ledger files for chat {chat_id}: {reason}"
                 ));
-                state.resolve(chat_id, true);
+                state.resolve(chat_id, Ok(()));
             }
-            ChatResult::Recovered(RecoveryOutcome::Resolved) => state.resolve(chat_id, true),
+            ChatResult::Recovered(RecoveryOutcome::Resolved) => state.resolve(chat_id, Ok(())),
             ChatResult::Busy => state.queue.insert(item, Placement::Back),
             ChatResult::Failed(failure) => self.settle_failure(state, item, failure, left),
         }
@@ -799,12 +830,12 @@ impl LedgerMigration {
                 state.halted = true;
                 state.progress.halted(&chat_id, &failure.message, left);
                 state.queue.clear();
-                state.resolve_all();
+                state.resolve_all(FailureKind::ParityMismatch);
             }
             FailureKind::SourceCorrupt | FailureKind::DestinationConflict => {
                 state.skipped.insert(chat_id.clone());
-                state.progress.failed(&chat_id, &failure.code, left);
-                state.resolve(&chat_id, false);
+                state.report_failure(&item, &failure, left);
+                state.resolve(&chat_id, Err(failure.kind));
             }
             FailureKind::LowDisk => {
                 let pause = self.options.low_disk_pause;
@@ -815,7 +846,7 @@ impl LedgerMigration {
                     failure.message,
                     pause.as_secs()
                 ));
-                state.resolve(&chat_id, false);
+                state.resolve(&chat_id, Err(failure.kind));
                 state.queue.insert(
                     Item {
                         urgent: false,
@@ -840,8 +871,8 @@ impl LedgerMigration {
                 } else {
                     state.retried.remove(&chat_id);
                     state.exhausted.insert(chat_id.clone());
-                    state.progress.failed(&chat_id, &failure.code, left);
-                    state.resolve(&chat_id, false);
+                    state.report_failure(&item, &failure, left);
+                    state.resolve(&chat_id, Err(failure.kind));
                 }
             }
         }
@@ -924,6 +955,7 @@ impl LedgerMigration {
         let source = request.source.clone();
         let receipt = built.receipt.record();
         let sync_directory = self.options.sync_directory.clone();
+        let task_control = control.clone();
         let outcome = self
             .custody(
                 store,
@@ -943,6 +975,7 @@ impl LedgerMigration {
                                     temporary_sha256: &digest,
                                     source: &source,
                                     receipt: &receipt,
+                                    control: &task_control,
                                 })
                                 .map(Some)
                             })
