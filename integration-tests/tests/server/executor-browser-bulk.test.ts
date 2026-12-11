@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import type { BrowserCloseResponse, BrowserTabResponse } from '../../../contract/browser.js';
 import { browserEnvironment, browserEvent, browserExecutablePath } from '../../support/browser-fixture.js';
 import { controllerToWorkerDirection, withBulkFixture } from '../../support/executor-bulk-fixture.js';
-import { remoteBackendsForTrace } from '../../support/execution-backend.js';
+import { remoteLaneBackends } from '../../support/execution-backend.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
 
 const ANIMATED = `<!doctype html><html><head><title>Animated</title></head><body style="margin:0">
@@ -56,7 +56,7 @@ async function receiveFrames(
   return { lastSeq, bytes };
 }
 
-for (const backend of remoteBackendsForTrace()) {
+for (const backend of remoteLaneBackends()) {
   test.skipIf(!browserExecutablePath)(`browser frames stream on bulk, leave primary to turns and resume on a replaced bulk session (${backend})`, async () => {
     const server = serveFixture();
     const origin = `http://127.0.0.1:${server.port}`;
