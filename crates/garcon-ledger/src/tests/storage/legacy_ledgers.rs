@@ -192,26 +192,7 @@ async fn read_uncheckpointed_wal_ledger(shared_memory: SharedMemory) {
         .unwrap();
     let shm = root.path().join(CHAT).join("ledger.sqlite-shm");
     let stale = std::fs::read(&shm).unwrap();
-    let extra = [notice(2)];
-    let encoded = crate::staging_views::encode_drafts(&extra).unwrap();
-    db.execute(
-        "INSERT INTO transcript_rows(
-           view_id, ordinal, kind, at, client_message_id, payload_json
-         ) VALUES (?, 3, ?, ?, NULL, ?)",
-        rusqlite::params![
-            VIEW,
-            encoded[0].draft.data.kind(),
-            encoded[0].draft.at,
-            encoded[0].encoded.payload_json
-        ],
-    )
-    .unwrap();
-    db.set_db_config(
-        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
-        true,
-    )
-    .unwrap();
-    db.close().unwrap();
+    append_third_row_and_close_without_checkpoint(db);
     match shared_memory {
         SharedMemory::Kept => {}
         SharedMemory::Absent => std::fs::remove_file(&shm).unwrap(),
@@ -252,6 +233,10 @@ fn legacy_ledger_in_journal_mode(root: &Path, wal: bool) {
         db.execute_batch("PRAGMA journal_mode = DELETE").unwrap();
     }
     db.execute_batch("PRAGMA wal_autocheckpoint = 0").unwrap();
+    append_third_row_and_close_without_checkpoint(db);
+}
+
+fn append_third_row_and_close_without_checkpoint(db: Connection) {
     let extra = [notice(2)];
     let encoded = crate::staging_views::encode_drafts(&extra).unwrap();
     db.execute(
