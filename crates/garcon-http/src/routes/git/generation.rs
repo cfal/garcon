@@ -196,7 +196,7 @@ fn name_route(
                 &signal,
             )
             .await
-            .or_else(|error| RouteError::git(error).into_response())
+            .or_else(|error| super::route_failure(error).into_response())
         }
     })
 }
@@ -222,7 +222,7 @@ fn commit_route(
             };
             generate_commit(&settings, discovery, execution.as_ref(), &body, &signal)
                 .await
-                .or_else(|error| RouteError::git(error).into_response())
+                .or_else(|error| super::route_failure(error).into_response())
         }
     })
 }
@@ -323,7 +323,7 @@ async fn generate_commit(
         })();
         match descriptor {
             Ok(mode) => model.thinking_mode = mode,
-            Err(error) => return RouteError::Reported(error).into_response(),
+            Err(error) => return RouteError::reported(error).into_response(),
         }
     }
 
