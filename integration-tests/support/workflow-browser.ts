@@ -382,9 +382,14 @@ export async function openLiveRunById(page: Page, runId: string): Promise<string
 
 export async function expectServedWebBuild(baseUrl: string): Promise<string[]> {
   const buildDir = new URL('../../web/build/', import.meta.url);
-  const html = await (await fetch(`${baseUrl}/`)).text();
-  const assets = [...new Set([...html.matchAll(/\/(_app\/immutable\/[^"'?#\s]+\.js)/g)].map((match) => match[1]!))];
+  const scriptPaths = (html: string) => [...new Set(
+    [...html.matchAll(/\/(_app\/immutable\/[^"'?#\s]+\.js)/g)].map((match) => match[1]!),
+  )].sort();
+  const shell = await fetch(`${baseUrl}/`);
+  expect(shell.ok).toBe(true);
+  const assets = scriptPaths(await shell.text());
   expect(assets.length).toBeGreaterThan(0);
+  expect(assets).toEqual(scriptPaths(await Bun.file(new URL('index.html', buildDir)).text()));
   for (const asset of assets) {
     const served = Buffer.from(await (await fetch(`${baseUrl}/${asset}`)).arrayBuffer());
     const local = Buffer.from(await Bun.file(new URL(asset, buildDir)).arrayBuffer());
