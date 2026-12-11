@@ -13,7 +13,6 @@ use garcon_agents_common::execution::{
     runtime_events::panic_error,
 };
 use garcon_base::{
-    event_loop::microtask_hop,
     listener_set::ListenerSet,
     panic_containment::{contain_future, contain_sync, defer, test_fault},
 };
@@ -281,8 +280,6 @@ impl ShellExecution {
                     None,
                 )
             });
-            microtask_hop().await;
-            microtask_hop().await;
             test_fault::maybe_panic("shell_execution.settle");
             release.run_now();
             state.emit(&invocation.binding, provider(terminal));
