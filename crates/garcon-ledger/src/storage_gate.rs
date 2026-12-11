@@ -1,4 +1,6 @@
 mod tail_scan;
+#[cfg(test)]
+mod tests;
 
 use tail_scan::TailScanObserver;
 pub use tail_scan::{TailScanContinuation, TailScanEntry, TailScanObservation};
@@ -8,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::SyncSender,
     },
     thread::{self, ThreadId},
@@ -20,6 +22,7 @@ use serde::Serialize;
 
 use crate::{
     contracts::{LedgerNoticeDetail, LedgerRow, LedgerRowData},
+    directories::without_verbatim_prefix,
     fault_points,
     sqlite_operations::LedgerResult,
 };
@@ -103,6 +106,8 @@ struct Registration {
 
 struct State {
     origin: Instant,
+    scope: PathBuf,
+    matched: AtomicBool,
     loop_thread: Mutex<Option<ThreadId>>,
     callback_depth: AtomicUsize,
     rows: Mutex<HashMap<String, RowStamps>>,
@@ -192,9 +197,11 @@ impl std::ops::Deref for RecorderRegistration {
 
 impl Recorder {
     pub fn install(scope: impl AsRef<Path>) -> RecorderRegistration {
-        let scope = scope.as_ref().to_path_buf();
+        let scope = normalized(scope.as_ref());
         let state = Arc::new(State {
             origin: Instant::now(),
+            scope: scope.clone(),
+            matched: AtomicBool::new(false),
             loop_thread: Mutex::default(),
             callback_depth: AtomicUsize::new(0),
             rows: Mutex::default(),
@@ -229,9 +236,9 @@ impl Recorder {
     }
 
     pub fn covering(path: impl AsRef<Path>) -> Self {
-        let path = path.as_ref();
+        let path = normalized(path.as_ref());
         Self {
-            state: by_path(path)
+            state: registered_at(&path)
                 .unwrap_or_else(|| panic!("no storage gate recorder is installed for {path:?}")),
         }
     }
@@ -260,12 +267,21 @@ impl Recorder {
         self.state.micros(at)
     }
 
+    fn evidence(&self) -> &State {
+        assert!(
+            self.state.matched.load(Ordering::SeqCst),
+            "the storage gate recorder for {:?} matched no ledger activity; install it on the store's root",
+            self.state.scope
+        );
+        &self.state
+    }
+
     pub fn sqlite_threads(&self) -> BTreeMap<&'static str, ThreadCounts> {
-        lock(&self.state.sqlite_threads).clone()
+        lock(&self.evidence().sqlite_threads).clone()
     }
 
     pub fn replayed_rows(&self) -> u64 {
-        self.state.replayed_rows.load(Ordering::SeqCst)
+        self.evidence().replayed_rows.load(Ordering::SeqCst)
     }
 
     pub fn observe_next_io(&self, path: PathBuf, kind: IoKind, entered: SyncSender<Instant>) {
@@ -276,7 +292,7 @@ impl Recorder {
         );
         *observed = Some(ObservedIo {
             kind,
-            path,
+            path: normalized(&path),
             entered,
         });
     }
@@ -297,15 +313,15 @@ impl Recorder {
     }
 
     pub fn take_rows(&self) -> HashMap<String, RowStamps> {
-        std::mem::take(&mut *lock(&self.state.rows))
+        std::mem::take(&mut *lock(&self.evidence().rows))
     }
 
     pub fn take_io(&self) -> Vec<IoReceipt> {
-        std::mem::take(&mut *lock(&self.state.io))
+        std::mem::take(&mut *lock(&self.evidence().io))
     }
 
     pub fn take_slow_opens(&self) -> Vec<serde_json::Value> {
-        std::mem::take(&mut *lock(&self.state.slow_opens))
+        std::mem::take(&mut *lock(&self.evidence().slow_opens))
     }
 }
 
@@ -371,7 +387,26 @@ impl State {
     }
 }
 
-fn by_path(path: &Path) -> Option<Arc<State>> {
+fn normalized(path: &Path) -> PathBuf {
+    let mut existing = path;
+    let mut missing = Vec::new();
+    loop {
+        if let Ok(canonical) = std::fs::canonicalize(existing) {
+            let mut normalized = PathBuf::from(without_verbatim_prefix(&canonical));
+            normalized.extend(missing.iter().rev());
+            return normalized;
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                missing.push(name);
+                existing = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+fn registered_at(path: &Path) -> Option<Arc<State>> {
     if INSTALLED.load(Ordering::Relaxed) == 0 {
         return None;
     }
@@ -379,6 +414,15 @@ fn by_path(path: &Path) -> Option<Arc<State>> {
         .iter()
         .find(|registered| path.starts_with(&registered.scope))
         .map(|registered| registered.state.clone())
+}
+
+fn matched(state: Arc<State>) -> Arc<State> {
+    state.matched.store(true, Ordering::SeqCst);
+    state
+}
+
+fn by_path(path: &Path) -> Option<Arc<State>> {
+    registered_at(path).map(matched)
 }
 
 fn by_loop_thread(thread: ThreadId) -> Option<Arc<State>> {
@@ -392,7 +436,7 @@ fn by_loop_thread(thread: ThreadId) -> Option<Arc<State>> {
 }
 
 fn on_this_loop() -> Option<Arc<State>> {
-    by_loop_thread(thread::current().id())
+    by_loop_thread(thread::current().id()).map(matched)
 }
 
 fn measured_id(row: &LedgerRow) -> Option<&str> {
@@ -643,13 +687,15 @@ fn close_sqlite_handle(
 #[must_use = "dropping the hold releases the SQLite operation"]
 pub struct StorageIoHold {
     gate: Option<Gate>,
-    _inline: Option<Gate>,
+    inline: Option<Gate>,
     receipt: Option<(Arc<State>, u64)>,
     entered: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Drop for StorageIoHold {
     fn drop(&mut self) {
+        drop(self.gate.take());
+        drop(self.inline.take());
         if let Some((state, id)) = self.receipt.take() {
             lock(&state.held_io).retain(|held| held.id != id);
         }
@@ -661,7 +707,7 @@ fn want_receipt(
     path: &Path,
     entered: &Arc<Mutex<Option<Instant>>>,
 ) -> Option<(Arc<State>, u64)> {
-    let state = by_path(path)?;
+    let state = registered_at(path)?;
     let id = NEXT_HOLD.fetch_add(1, Ordering::Relaxed);
     lock(&state.held_io).push(HeldIo {
         id,
@@ -689,27 +735,32 @@ impl StorageIoHold {
     }
 }
 
-pub fn hold_io_for_test(kind: IoKind, path: PathBuf) -> LedgerResult<StorageIoHold> {
+fn receipt_before_hold(kind: IoKind, path: &Path) -> StorageIoHold {
     let entered = Arc::default();
-    Ok(StorageIoHold {
-        gate: Some(test_fault::hold(kind.hold_point(), &path)),
-        _inline: None,
-        receipt: want_receipt(kind, &path, &entered),
+    StorageIoHold {
+        gate: None,
+        inline: None,
+        receipt: want_receipt(kind, path, &entered),
         entered,
-    })
+    }
+}
+
+pub fn hold_io_for_test(kind: IoKind, path: PathBuf) -> LedgerResult<StorageIoHold> {
+    let path = normalized(&path);
+    let mut hold = receipt_before_hold(kind, &path);
+    hold.gate = Some(test_fault::hold(kind.hold_point(), &path));
+    Ok(hold)
 }
 
 pub(crate) fn hold_io_on_loop_for_test(
     kind: InlineIoKind,
     path: PathBuf,
 ) -> LedgerResult<StorageIoHold> {
-    let entered = Arc::default();
-    Ok(StorageIoHold {
-        gate: Some(test_fault::hold(kind.io_kind().hold_point(), &path)),
-        _inline: Some(test_fault::fail(kind.inline_point(), &path)),
-        receipt: want_receipt(kind.io_kind(), &path, &entered),
-        entered,
-    })
+    let path = normalized(&path);
+    let mut hold = receipt_before_hold(kind.io_kind(), &path);
+    hold.inline = Some(test_fault::fail(kind.inline_point(), &path));
+    hold.gate = Some(test_fault::hold(kind.io_kind().hold_point(), &path));
+    Ok(hold)
 }
 
 #[derive(Serialize)]
