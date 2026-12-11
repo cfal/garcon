@@ -1668,3 +1668,157 @@ fn malformed_requests_are_refused_without_fencing_the_store() {
     assert!(harness.journal.is_available());
     harness.close();
 }
+
+fn large(sequence: u32, bytes: usize) -> NewOperation {
+    NewOperation {
+        data: BTreeMap::from([("text".into(), json!("x".repeat(bytes)))]),
+        ..agent(sequence, "write")
+    }
+}
+
+#[test]
+fn run_only_operations_are_charged_against_the_journal_cap() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let cause = agent(0, "write");
+    harness.commit(vec![cause.clone()]);
+    harness.claim(&cause.id, "a");
+    harness.settle(&cause.id, 1, succeeded(None));
+    harness.commit((1..=83).map(|sequence| large(sequence, 200_000)).collect());
+    let add = |operation: &str, sequence: u32, bytes: usize| {
+        let mut extra = NewOperation {
+            causes: vec![WorkflowCause::Completion {
+                operation_id: cause.id.clone(),
+            }],
+            ..large(sequence, bytes)
+        };
+        extra.branch_path = vec!["run-only".into()];
+        extra.id = operation_id(RUN, &extra.branch_path, sequence);
+        harness.block(harness.journal.add_operation(AddOperationRequest {
+            receipt: receipt(operation),
+            run_id: RUN.into(),
+            cause_operation_id: cause.id.clone(),
+            operation: extra,
+        }))
+    };
+    let before = harness
+        .block(harness.journal.events(RUN.into(), None))
+        .unwrap()
+        .events
+        .len();
+    assert_eq!(
+        kind(add("add-large", 0, 200_000)),
+        WorkflowStoreErrorKind::LimitReached
+    );
+    let count = |harness: &Harness| {
+        let (mut total, mut cursor) = (0, None);
+        loop {
+            let page = harness
+                .block(harness.journal.operations(RUN.into(), cursor))
+                .unwrap();
+            total += page.items.len();
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                return total;
+            }
+        }
+    };
+    assert_eq!(count(&harness), 84);
+    assert_eq!(
+        harness
+            .block(harness.journal.events(RUN.into(), None))
+            .unwrap()
+            .events
+            .len(),
+        before
+    );
+    add("add-small", 0, 10).unwrap();
+    assert_eq!(count(&harness), 85);
+    harness.close();
+}
+
+#[test]
+fn a_run_over_its_journal_cap_still_records_its_terminal_outcome() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(100);
+    let operations: Vec<_> = (0..70).map(|sequence| agent(sequence, "write")).collect();
+    harness.commit(operations.clone());
+    for operation in &operations {
+        harness.claim(&operation.id, "a");
+        harness.settle(
+            &operation.id,
+            1,
+            AttemptOutcome::Settled {
+                settlement: Settlement::Succeeded {
+                    result: json!({"text": "y".repeat(240_000)}),
+                    checkpoint: None,
+                },
+            },
+        );
+    }
+    let refused = harness.block(harness.journal.commit(
+        RUN.into(),
+        JournalCommit {
+            expected_version: harness.version(),
+            operations: vec![agent(70, "write")],
+            subscriptions: Vec::new(),
+            deliveries: Vec::new(),
+            terminal: None,
+        },
+    ));
+    assert_eq!(kind(refused), WorkflowStoreErrorKind::LimitReached);
+    assert!(matches!(
+        harness.commit_with(JournalCommit {
+            expected_version: harness.version(),
+            operations: Vec::new(),
+            subscriptions: Vec::new(),
+            deliveries: Vec::new(),
+            terminal: Some(RunTerminal::Completed {
+                result: json!({"text": "final"}),
+            }),
+        }),
+        CommitOutcome::Committed { .. }
+    ));
+    let run = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.summary.status, RunStatus::Completed);
+    harness.close();
+}
+
+#[test]
+fn a_budget_extension_must_raise_a_limit() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(2);
+    let extend = |operation: &str, launches| {
+        harness.block(harness.journal.extend_budget(ExtendBudgetRequest {
+            receipt: receipt(operation),
+            run_id: RUN.into(),
+            expected_version: harness.version(),
+            budget: RunBudget {
+                launches,
+                per_action: BTreeMap::new(),
+            },
+            consent: RunConsent {
+                preview_digest: "preview-digest-2".into(),
+                bypass_confirmed: false,
+                confirmed_by: "user-a".into(),
+                confirmed_at: "2025-01-02T00:00:00.000Z".into(),
+            },
+        }))
+    };
+    assert_eq!(kind(extend("same", 2)), WorkflowStoreErrorKind::Invalid);
+    assert_eq!(kind(extend("lower", 1)), WorkflowStoreErrorKind::Invalid);
+    assert_eq!(extend("raise", 3).unwrap().budget.launch_limit, 3);
+    let run = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.snapshot.budget.launches, 2);
+    assert_eq!(run.snapshot.consent.preview_digest, "preview-digest-1");
+    harness.close();
+}

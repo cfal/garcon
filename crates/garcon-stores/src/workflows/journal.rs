@@ -336,6 +336,9 @@ pub(crate) fn commit(
             ])?;
         changed = true;
     }
+    if !admitted.is_empty() {
+        validation::journal_bytes(bytes)?;
+    }
     let mut status = RunStatus::Active;
     if let Some(terminal) = &commit.terminal {
         if !matches!(terminal, RunTerminal::Blocked { .. }) && run_only_unsettled(db, run_id)? {
@@ -361,7 +364,6 @@ pub(crate) fn commit(
             admitted,
         });
     }
-    validation::journal_bytes(bytes)?;
     db.prepare_cached(
         "UPDATE workflow_runs SET status = ?, journal_version = ?, journal_bytes = ?, updated_at = ?
          WHERE id = ?",
@@ -481,6 +483,7 @@ pub(crate) fn add_operation(
                 "A run is limited to {MAX_RUN_OPERATIONS} operations."
             )));
         }
+        let charged = (encoded.0.len() + encoded.1.len()) as u64;
         insert_operation(
             db,
             &request.run_id,
@@ -490,6 +493,10 @@ pub(crate) fn add_operation(
             state.journal_version + 1,
             OperationOrigin::RunOnly,
         )?;
+        db.prepare_cached(
+            "UPDATE workflow_runs SET journal_bytes = journal_bytes + ? WHERE id = ?",
+        )?
+        .execute(params![Int(charged), request.run_id])?;
         let (sequence, version) = append_event(
             db,
             &request.run_id,
