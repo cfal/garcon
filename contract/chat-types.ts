@@ -676,6 +676,17 @@ export class FxVisionToolUseMessage {
     public imageIds?: number[],
     public paths?: string[],
   ) {}
+
+  toJSON() {
+    return {
+      timestamp: this.timestamp,
+      toolId: this.toolId,
+      ...(this.imageIds !== undefined ? { imageIds: this.imageIds } : {}),
+      ...(this.paths !== undefined ? { paths: this.paths } : {}),
+      focus: this.focus,
+      type: this.type,
+    };
+  }
 }
 
 export class FxInstallSkillToolUseMessage {
