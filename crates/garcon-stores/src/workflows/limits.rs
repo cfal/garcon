@@ -1,0 +1,21 @@
+pub const WORKFLOW_SCHEMA_VERSION: i64 = 1;
+pub const MAX_ID_BYTES: usize = 256;
+pub const MAX_NAME_BYTES: usize = 512;
+pub const MAX_REASON_BYTES: usize = 4 * 1024;
+pub use garcon_contract::workflows::{
+    WORKFLOW_MAX_BUNDLE_BYTES as MAX_BUNDLE_BYTES, WORKFLOW_MAX_BUNDLE_FILES as MAX_BUNDLE_FILES,
+    WORKFLOW_MAX_BUNDLE_PATH_BYTES as MAX_BUNDLE_PATH_BYTES,
+};
+pub const MAX_SNAPSHOT_BYTES: usize = 1024 * 1024;
+pub const MAX_PAYLOAD_BYTES: usize = 256 * 1024;
+pub const MAX_RUN_JOURNAL_BYTES: u64 = 16 * 1024 * 1024;
+pub const MAX_RUN_OPERATIONS: u64 = 4_096;
+pub const MAX_RUN_SIGNALS: u64 = 1_024;
+pub const MAX_BRANCH_DEPTH: usize = 32;
+pub const MAX_COMMIT_ENTRIES: usize = 256;
+pub const MAX_ATTEMPTS_PER_OPERATION: u32 = 32;
+pub const MAX_LAUNCH_BUDGET: u32 = 10_000;
+pub const MAX_LIVE_RUNS: u64 = 256;
+pub const PAGE_SIZE: usize = 100;
+pub const JOURNAL_PAGE_ROWS: usize = 256;
+pub const JOURNAL_PAGE_BYTES: usize = 4 * 1024 * 1024;

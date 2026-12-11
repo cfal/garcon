@@ -16,3 +16,4 @@ pub mod shares;
 pub mod snippets;
 pub mod telegram_settings_store;
 pub mod tickets;
+pub mod workflows;
