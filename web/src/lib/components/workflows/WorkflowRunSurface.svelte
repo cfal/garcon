@@ -10,7 +10,10 @@
 	import { CompositeRendererProvider } from '$lib/workspace/composite-renderer-provider.js';
 	import { getSurfaceFrameBridge } from '$lib/workspace/surface-frame-context.js';
 	import type { WorkspaceWindowId } from '$lib/workspace/surface-types.js';
-	import { WORKFLOW_RUN_POLL_INTERVAL_MS } from '$lib/workflows/runs/workflow-run-session.svelte.js';
+	import {
+		WORKFLOW_RUN_POLL_INTERVAL_MS,
+		WORKFLOW_TRACE_WINDOW_PAGES,
+	} from '$lib/workflows/runs/workflow-run-session.svelte.js';
 	import type { WorkflowTraceNode } from '$lib/workflows/trace/workflow-trace-model.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowBudgetDialog from './WorkflowBudgetDialog.svelte';
@@ -19,7 +22,7 @@
 	import WorkflowRunAdditionForms from './WorkflowRunAdditionForms.svelte';
 	import WorkflowSourceEditor from './WorkflowSourceEditor.svelte';
 	import WorkflowTrace from './WorkflowTrace.svelte';
-	import { runStatusLabel, statusTone } from './workflow-labels.js';
+	import { runActionErrorText, runStatusLabel, statusTone } from './workflow-labels.js';
 	import './workflows.css';
 
 	let {
@@ -255,9 +258,7 @@
 		{#if session.actionError && session.actionError.action !== 'extend-budget'}
 			<div role="alert" class="flex shrink-0 items-start gap-2 border-b border-border px-3 py-1.5 text-xs text-destructive">
 				<span class="flex-1">
-					{session.actionError.outcomeUnknown
-						? m.workflow_action_outcome_unknown({ detail: session.actionError.message })
-						: session.actionError.message}
+					{runActionErrorText(session.actionError)}
 				</span>
 				<button type="button" class="workflow-button" onclick={() => session.dismissActionError()}
 					>{m.workflow_dismiss()}</button
@@ -279,16 +280,29 @@
 		</div>
 		<div class="min-h-0 flex-1">
 			{#if session.pane === 'trace'}
-				{#if session.hasMoreTrace}
-					<div class="border-b border-border px-3 py-1 text-xs">
-						<button type="button" class="workflow-button" onclick={() => void session.loadMoreTrace()}
-							>{m.workflow_trace_load_more()}</button
-						>
+				{#if session.hasMoreTrace || session.hasNextTraceWindow || session.traceWindowIndex > 0}
+					<div class="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1 text-xs" data-workflow-trace-pages>
+						{#if session.traceWindowIndex > 0}
+							<button
+								type="button"
+								class="workflow-button"
+								disabled={!session.hasPreviousTraceWindow}
+								onclick={() => void session.showPreviousTraceWindow()}>{m.workflow_trace_previous_window()}</button
+							>
+							<span role="status" class="text-muted-foreground"
+								>{m.workflow_trace_window({ page: session.traceWindowIndex * WORKFLOW_TRACE_WINDOW_PAGES + 1 })}</span
+							>
+						{/if}
+						{#if session.hasMoreTrace}
+							<button type="button" class="workflow-button" onclick={() => void session.loadMoreTrace()}
+								>{m.workflow_trace_load_more()}</button
+							>
+						{:else if session.hasNextTraceWindow}
+							<button type="button" class="workflow-button" onclick={() => void session.showNextTraceWindow()}
+								>{m.workflow_trace_next_window()}</button
+							>
+						{/if}
 					</div>
-				{:else if session.traceLimitReached}
-					<p role="status" class="border-b border-border px-3 py-1 text-xs text-muted-foreground">
-						{m.workflow_trace_page_limit({ count: session.model.nodes.length })}
-					</p>
 				{/if}
 				<WorkflowTrace
 					model={session.model}

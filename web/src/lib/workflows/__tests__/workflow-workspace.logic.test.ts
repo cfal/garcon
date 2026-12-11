@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { WorkflowRun, WorkflowRunDetail } from '$shared/workflow-types';
+import type { WorkflowRun, WorkflowRunDetail, WorkflowRunResponse } from '$shared/workflow-types';
+import { ApiError } from '$lib/api/client.js';
 import {
 	parsePersistedWorkflowDraft,
 	type WorkflowDraftStorage,
@@ -7,6 +8,7 @@ import {
 import type { WorkflowRunViewSnapshot } from '../runs/workflow-run-session.svelte.js';
 import type { WorkflowIntentReceiptSnapshot } from '../launch/workflow-intent-receipt.svelte.js';
 import { WorkflowWorkspace } from '../workflow-workspace.svelte.js';
+import { memoryRunReceiptStorage } from '../runs/workflow-run-receipts.js';
 import { outstanding } from './workflow-fixtures.js';
 import { workflowEditorSurface, workflowRunSurface } from '$lib/workspace/surface-types.js';
 
@@ -37,6 +39,7 @@ function harness() {
 			},
 			removeAll: () => receipts.clear(),
 		},
+		runReceiptStorage: memoryRunReceiptStorage(),
 		runViewStorage: {
 			read: (runId) => views.get(runId) ?? null,
 			write: (runId, snapshot) => views.set(runId, snapshot),
@@ -211,6 +214,84 @@ describe('workflow source import', () => {
 		expect(restored.bundle.files['main.lua']).toBe(edited);
 		expect(restored.dirty).toBe(false);
 		reload.destroy();
+	});
+
+});
+
+describe('workflow workspace run receipts', () => {
+	it('resubmits an added operation from a reloaded tab under the receipt recorded before the lost reply', async () => {
+		const first = harness();
+		const receipts = new Map<string, WorkflowRunResponse>();
+		const operations: string[] = [];
+		let loseReply = true;
+		first.deps.runApi.getRun = async (runId): Promise<WorkflowRunDetail> => ({
+			run: listedRun(runId),
+			inputs: {},
+			budget: { launchesUsed: 0, maxLaunches: 3 },
+			trace: [],
+			pending: [],
+			outstanding: outstanding(),
+		});
+		first.deps.runApi.addOperation = async (request) => {
+			let response = receipts.get(request.requestId);
+			if (!response) {
+				operations.push(`${request.causeOperationId}->${request.actionId}`);
+				response = { run: listedRun(request.runId, { journalVersion: 4 }) };
+				receipts.set(request.requestId, response);
+			}
+			if (loseReply) {
+				loseReply = false;
+				throw new ApiError(503, 'Workflow storage is unavailable.', 'WORKFLOW_STORAGE_UNAVAILABLE');
+			}
+			return response;
+		};
+		first.workspace.setOwner('owner-a');
+		const lost = first.workspace.openRun('run-a');
+		await lost.refresh();
+		expect(await lost.addOperation('op-write', 'fix', { note: 'Synthetic' })).toBe(false);
+		expect(lost.actionError).toMatchObject({ outcomeUnknown: true });
+		first.workspace.destroy();
+
+		const reloaded = new WorkflowWorkspace(first.deps);
+		reloaded.restoreSurfaces([workflowRunSurface('run-a')]);
+		reloaded.setOwner('owner-a');
+		const session = reloaded.run('run-a');
+		expect(session).not.toBe(lost);
+		await session?.refresh();
+		expect(await session?.addOperation('op-write', 'fix', { note: 'Synthetic' })).toBe(true);
+		expect(operations).toEqual(['op-write->fix']);
+		expect(receipts.size).toBe(1);
+		expect(first.deps.runReceiptStorage.keys()).toEqual([]);
+		reloaded.destroy();
+	});
+
+	it('does not carry an unconfirmed run receipt across signed-in owners', async () => {
+		const { workspace, deps } = harness();
+		deps.runApi.getRun = async (runId): Promise<WorkflowRunDetail> => ({
+			run: listedRun(runId),
+			inputs: {},
+			budget: { launchesUsed: 0, maxLaunches: 3 },
+			trace: [],
+			pending: [],
+			outstanding: outstanding(),
+		});
+		const requestIds: string[] = [];
+		deps.runApi.stop = async (request) => {
+			requestIds.push(request.requestId);
+			throw new TypeError('network');
+		};
+		workspace.setOwner('owner-a');
+		const session = workspace.openRun('run-a');
+		await session.refresh();
+		await session.stop();
+		expect(deps.runReceiptStorage.keys()).toHaveLength(1);
+		workspace.setOwner('owner-b');
+		expect(deps.runReceiptStorage.keys()).toEqual([]);
+		const other = workspace.openRun('run-a');
+		await other.refresh();
+		await other.stop();
+		expect(requestIds[1]).not.toBe(requestIds[0]);
+		workspace.destroy();
 	});
 });
 

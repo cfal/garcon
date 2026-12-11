@@ -22,9 +22,11 @@ import type { FileSessionRegistry } from '$lib/files/sessions/file-session-regis
 import {
 	LOCAL_STORAGE_PREFIXES,
 	getLocalStorageItem,
+	localStorageKeysWithPrefix,
 	removeLocalStorageItem,
 	removeLocalStorageItemsWithPrefix,
 	setLocalStorageItem,
+	workflowRunReceiptStorageKey,
 	workflowRunViewStorageKey,
 	workflowStartReceiptStorageKey,
 } from '$lib/utils/local-persistence.js';
@@ -37,7 +39,16 @@ import {
 	parseRunViewSnapshot,
 	type WorkflowRunViewStorage,
 } from './runs/workflow-run-session.svelte.js';
+import type { WorkflowRunReceiptStorage } from './runs/workflow-run-receipts.js';
 import { WorkflowWorkspace } from './workflow-workspace.svelte.js';
+
+const browserRunReceiptStorage: WorkflowRunReceiptStorage = {
+	read: (key) => getLocalStorageItem(workflowRunReceiptStorageKey(key)),
+	write: (key, value) => setLocalStorageItem(workflowRunReceiptStorageKey(key), value),
+	remove: (key) => removeLocalStorageItem(workflowRunReceiptStorageKey(key)),
+	keys: () => localStorageKeysWithPrefix(LOCAL_STORAGE_PREFIXES.workflowRunReceipt),
+	removeAll: () => removeLocalStorageItemsWithPrefix(LOCAL_STORAGE_PREFIXES.workflowRunReceipt),
+};
 
 const browserRunViewStorage: WorkflowRunViewStorage = {
 	read(runId) {
@@ -113,6 +124,7 @@ export function createWorkflowWorkspace(
 		draftStorage: browserWorkflowDraftStorage,
 		runViewStorage: browserRunViewStorage,
 		startReceiptStorage: browserStartReceiptStorage,
+		runReceiptStorage: browserRunReceiptStorage,
 		listRuns: async (signal) => (await listWorkflowRuns(undefined, signal)).runs,
 		runApi: {
 			getRun: getWorkflowRun,

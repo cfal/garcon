@@ -14,6 +14,7 @@ import { CompositeRendererProvider } from '$lib/workspace/composite-renderer-pro
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import { SurfaceFrameBridge } from '$lib/workspace/surface-frame-context.js';
 import { parsePersistedWorkflowDraft, type WorkflowDraftStorage } from '$lib/workflows/drafts/workflow-draft-storage.js';
+import { memoryRunReceiptStorage } from '$lib/workflows/runs/workflow-run-receipts.js';
 import { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 import WorkflowEditorSurfaceTestHost from './WorkflowEditorSurfaceTestHost.svelte';
 
@@ -41,6 +42,7 @@ function workspace(
 		draftStorage: storage,
 		runViewStorage: { read: () => null, write: () => undefined, remove: () => undefined, removeAll: () => undefined },
 		startReceiptStorage: { read: () => null, write: () => undefined, removeAll: () => undefined },
+		runReceiptStorage: memoryRunReceiptStorage(),
 		runApi: {
 			getRun: never, getBundle: never, decide: never, addItem: never, addOperation: never, stop: never, retry: never,
 			abandon: never, archive: never, previewBudget: never, extendBudget: never,

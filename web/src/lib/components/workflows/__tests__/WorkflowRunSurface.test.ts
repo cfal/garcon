@@ -262,6 +262,53 @@ describe('WorkflowRunSurface', () => {
 		session.dispose();
 	});
 
+	it('lets the operator reach page 11, abandon its unknown attempt and return to earlier pages', async () => {
+		const operations = Array.from({ length: 12 }, (_, index) => ({
+			...reviewLoopTrace()[0],
+			id: `op-p${index + 1}`,
+			occurrence: index + 1,
+			causes: [{ kind: 'entry' as const }],
+		}));
+		operations[10] = { ...operations[10], status: 'unknown', attempts: [{ number: 1, status: 'unknown' }] };
+		let head = detail({
+			run: { ...detail().run, status: 'stopped', journalVersion: 7 },
+			outstanding: outstanding({ unknownAttempts: 1, canAbandon: true }),
+		});
+		const getRun = vi.fn<WorkflowRunApi['getRun']>(async (_runId, cursor) => {
+			const index = cursor === undefined ? 0 : Number(cursor.replace('page-', ''));
+			return {
+				...head,
+				trace: [operations[index]],
+				...(index + 1 < operations.length ? { nextCursor: `page-${index + 1}` } : {}),
+			};
+		});
+		const abandon = vi.fn<WorkflowRunApi['abandon']>(async () => {
+			head = {
+				...head,
+				run: { ...head.run, status: 'abandoned', journalVersion: 8 },
+				outstanding: outstanding({ unknownAttempts: 1, canArchive: true }),
+			};
+			return { run: head.run };
+		});
+		const session = mount(head, { getRun, abandon });
+		await waitFor(() => expect(session.detail).not.toBeNull());
+		for (let page = 2; page <= 10; page += 1) await session.loadMoreTrace();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Later operations' }));
+		await waitFor(() => expect(screen.getByText('Showing operations from page 11.')).toBeTruthy());
+		session.traceView.select('op-p11');
+		await fireEvent.click(await screen.findByRole('button', { name: 'Abandon run' }));
+		const dialog = await screen.findByRole('dialog');
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Abandon run' }));
+		await waitFor(() => expect(abandon).toHaveBeenCalledTimes(1));
+		expect(abandon.mock.calls[0][0]).toMatchObject({ operationId: 'op-p11', attempt: 1, journalVersion: 7 });
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Archive' })).toBeTruthy());
+		await fireEvent.click(screen.getByRole('button', { name: 'Earlier operations' }));
+		await waitFor(() => expect(screen.queryByText('Showing operations from page 11.')).toBeNull());
+		expect(session.model.nodes).toHaveLength(10);
+		expect(screen.getByRole('button', { name: 'Later operations' })).toBeTruthy();
+		session.dispose();
+	});
+
 	it('enables budget extension only for a current preview without refusals', async () => {
 		const previewBudget = vi.fn<WorkflowRunApi['previewBudget']>(async () => ({
 			previewDigest: 'sha256:synthetic-budget',
