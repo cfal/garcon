@@ -9,6 +9,9 @@ use crate::request_json::RequestJson;
 pub type WorkflowData = BTreeMap<String, Value>;
 pub type WorkflowSchema = BTreeMap<String, WorkflowFieldType>;
 pub const WORKFLOW_DEFAULT_MAX_OPERATIONS: u32 = 200;
+pub const WORKFLOW_MAX_BUNDLE_FILES: usize = 64;
+pub const WORKFLOW_MAX_BUNDLE_PATH_BYTES: usize = 512;
+pub const WORKFLOW_MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 
 fn read_data<'de, D: Deserializer<'de>>(d: D) -> Result<WorkflowData, D::Error> {
     let record = BTreeMap::<String, RequestJson>::deserialize(d)?;
@@ -203,6 +206,9 @@ pub enum WorkflowObservation {
     Unknown {
         message: String,
     },
+    Stopped {
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -309,6 +315,20 @@ pub struct WorkflowPendingFixture {
     pub occurrence: u32,
     pub kind: WorkflowOperationKind,
     pub choices: Vec<WorkflowChoice>,
+    pub accepts: Vec<WorkflowObservationKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WorkflowObservationKind {
+    Agent,
+    Shell,
+    Decision,
+    Signal,
+    Close,
+    Failure,
+    Unknown,
+    Stopped,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -326,6 +346,9 @@ pub enum WorkflowSimulationStatus {
     Unknown,
     BudgetLimited,
     Invalid,
+    Error,
+    Cancelled,
+    Stopped,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -350,4 +373,328 @@ pub struct WorkflowSimulateResponse {
     pub truncated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowDefinition {
+    pub definition_id: String,
+    pub name: String,
+    pub revision: u32,
+    pub bundle_digest: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowDefinitionsResponse {
+    pub definitions: Vec<WorkflowDefinition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowDefinitionResponse {
+    pub definition: WorkflowDefinition,
+    pub revisions: Vec<WorkflowDefinition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowPublishRequest {
+    pub request_id: String,
+    pub definition_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u32>,
+    pub name: String,
+    pub bundle: WorkflowBundle,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowBundleResponse {
+    pub bundle_digest: String,
+    pub bundle: WorkflowBundle,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum WorkflowLaunchSource {
+    Published {
+        definition_id: String,
+        revision: u32,
+    },
+    Draft {
+        bundle: WorkflowBundle,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowTarget {
+    pub executor_id: String,
+    pub project_path: String,
+    pub agent_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowBudget {
+    pub max_launches: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowPreviewRequest {
+    pub source: WorkflowLaunchSource,
+    pub target: WorkflowTarget,
+    #[serde(deserialize_with = "read_data")]
+    pub inputs: WorkflowData,
+    pub budget: WorkflowBudget,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowPreviewAction {
+    pub action_id: String,
+    pub kind: WorkflowActionKind,
+    #[serde(flatten)]
+    pub settings: WorkflowSettings,
+    pub inherited: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
+    pub max_activations: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WorkflowForkSupport {
+    Supported,
+    Unverified,
+    Refused,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowForkPair {
+    pub source_action_id: String,
+    pub target_action_id: String,
+    pub status: WorkflowForkSupport,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowPreviewResponse {
+    pub preview_digest: String,
+    pub bundle_digest: String,
+    pub inputs_digest: String,
+    pub semantics_version: String,
+    pub actions: Vec<WorkflowPreviewAction>,
+    pub fork_pairs: Vec<WorkflowForkPair>,
+    pub requires_bypass_confirmation: bool,
+    pub budget: WorkflowBudget,
+    pub diagnostics: Vec<WorkflowDiagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowStartRequest {
+    pub source: WorkflowLaunchSource,
+    pub target: WorkflowTarget,
+    #[serde(deserialize_with = "read_data")]
+    pub inputs: WorkflowData,
+    pub budget: WorkflowBudget,
+    pub request_id: String,
+    pub preview_digest: String,
+    pub confirm_bypass: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WorkflowRunStatus {
+    Running,
+    AwaitingDecision,
+    NeedsAttention,
+    Completed,
+    Failed,
+    Stopped,
+    Abandoned,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowRun {
+    pub run_id: String,
+    pub name: String,
+    pub status: WorkflowRunStatus,
+    pub archived: bool,
+    pub bundle_digest: String,
+    pub journal_version: crate::js_safe_u64::JsSafeU64,
+    pub is_draft_test: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowRunResponse {
+    pub run: WorkflowRun,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowRunsResponse {
+    pub runs: Vec<WorkflowRun>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowRunDetail {
+    pub run: WorkflowRun,
+    #[serde(deserialize_with = "read_data")]
+    pub inputs: WorkflowData,
+    pub trace: Vec<WorkflowTraceOperation>,
+    pub pending: Vec<WorkflowPendingFixture>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowRunCommand {
+    pub request_id: String,
+    pub run_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowDecideRequest {
+    pub request_id: String,
+    pub run_id: String,
+    pub operation_id: String,
+    pub choice: String,
+    #[serde(deserialize_with = "read_data")]
+    pub fields: WorkflowData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowItemRequest {
+    pub request_id: String,
+    pub run_id: String,
+    pub producer_operation_id: String,
+    pub signal_id: String,
+    pub key: String,
+    #[serde(deserialize_with = "read_data")]
+    pub data: WorkflowData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowAddOperationRequest {
+    pub request_id: String,
+    pub run_id: String,
+    pub cause_operation_id: String,
+    pub action_id: String,
+    #[serde(deserialize_with = "read_data")]
+    pub data: WorkflowData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowRetryRequest {
+    pub request_id: String,
+    pub run_id: String,
+    pub operation_id: String,
+    pub attempt: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowAbandonRequest {
+    pub request_id: String,
+    pub run_id: String,
+    pub operation_id: String,
+    pub attempt: u32,
+    pub journal_version: crate::js_safe_u64::JsSafeU64,
+    #[serde(deserialize_with = "explicit_confirmation")]
+    pub confirm: bool,
+}
+
+fn explicit_confirmation<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    bool::deserialize(d)?
+        .then_some(true)
+        .ok_or_else(|| D::Error::custom("explicit confirmation required"))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn fixtures_name_one_observation_without_live_identity_fields() {
+        let valid = json!({
+            "draftRevision": 9, "bundle": {"entry": "main.lua", "files": {"main.lua": "return 1"}},
+            "inputs": {}, "limits": {"maxOperations": 5}, "scenario": [{
+                "actionId": "check", "occurrence": 1, "branchPath": ["docs"],
+                "observation": {"decision": {"choice":"accept","fields":{"labels":["a","b"]}}}
+            }]
+        });
+        let typed: WorkflowSimulateRequest = serde_json::from_value(valid.clone()).unwrap();
+        assert_eq!(serde_json::to_value(typed).unwrap(), valid);
+        for invalid in [
+            json!({"agent": {"text": "done", "checkpoint": "live-checkpoint"}}),
+            json!({"agent": {"text": "ok"}, "close": {"signalId": "done"}}),
+            json!({"decision": {"choice": "x", "fields": [true]}}),
+            json!({"shell": {"exitCode": "0", "output": "", "complete": true}}),
+        ] {
+            let mut request = valid.clone();
+            request["scenario"][0]["observation"] = invalid;
+            assert!(serde_json::from_value::<WorkflowSimulateRequest>(request).is_err());
+        }
+    }
+
+    #[test]
+    fn nested_workflow_inputs_are_bounded_before_leaving_the_request_boundary() {
+        let mut input = json!("leaf");
+        for _ in 0..40 {
+            input = json!([input]);
+        }
+        let body = json!({
+            "source": {"published": {"definitionId": "doc", "revision": 1}},
+            "inputs": {"deep": input}, "target": {"executorId":"remote","projectPath":"/work","agentId":"claude"},
+            "budget": {"maxLaunches": 3}
+        });
+        assert!(serde_json::from_value::<WorkflowPreviewRequest>(body).is_err());
+    }
+
+    #[test]
+    fn abandonment_requires_positive_confirmation_and_a_safe_journal_version() {
+        let body = json!({"runId":"run", "requestId":"request", "operationId":"op",
+            "journalVersion":11, "attempt":1,"confirm":true});
+        assert!(serde_json::from_value::<WorkflowAbandonRequest>(body.clone()).is_ok());
+        for (field, value) in [
+            ("confirm", json!(false)),
+            ("confirm", json!("true")),
+            ("journalVersion", json!(9_007_199_254_740_992_u64)),
+        ] {
+            let mut body = body.clone();
+            body[field] = value;
+            assert!(serde_json::from_value::<WorkflowAbandonRequest>(body).is_err());
+        }
+    }
 }
