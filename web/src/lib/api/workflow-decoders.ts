@@ -1,3 +1,9 @@
+import {
+	PERMISSION_MODE_VALUES,
+	THINKING_MODE_VALUES,
+	type PermissionMode,
+	type ThinkingMode,
+} from '$shared/chat-modes';
 import type { JsonObject, JsonValue } from '$shared/json';
 import type {
 	WorkflowCaptureResponse,
@@ -113,6 +119,8 @@ function stringRecord(value: unknown, path: string): Record<string, string> {
 }
 
 const fieldType = oneOf<WorkflowFieldType>(['text', 'number', 'boolean', 'json']);
+const permissionMode = oneOf<PermissionMode>(PERMISSION_MODE_VALUES);
+const thinkingMode = oneOf<ThinkingMode>(THINKING_MODE_VALUES);
 const actionKind = oneOf<WorkflowActionKind>(['agent', 'shell', 'user_decision']);
 const operationKind = oneOf<WorkflowOperationKind>(['agent', 'shell', 'user_decision', 'fork']);
 const operationStatus = oneOf<WorkflowOperationStatus>([
@@ -198,23 +206,27 @@ function diagnostic(value: unknown, path: string): WorkflowDiagnostic {
 	};
 }
 
+const SETTINGS_TEXT_KEYS = [
+	'executorId',
+	'projectPath',
+	'agentId',
+	'model',
+	'apiProviderId',
+	'modelEndpointId',
+] as const;
+
 function settings(value: unknown, path: string): WorkflowSettings {
 	const source = record(value ?? {}, path);
-	const result: Record<string, string> = {};
-	for (const key of [
-		'executorId',
-		'projectPath',
-		'agentId',
-		'model',
-		'permissionMode',
-		'thinkingMode',
-		'apiProviderId',
-		'modelEndpointId',
-	] as const) {
+	const result: WorkflowSettings = {};
+	for (const key of SETTINGS_TEXT_KEYS) {
 		const entry = optional(source[key], `${path}.${key}`, text);
 		if (entry !== undefined) result[key] = entry;
 	}
-	return result as WorkflowSettings;
+	const permission = optional(source.permissionMode, `${path}.permissionMode`, permissionMode);
+	if (permission !== undefined) result.permissionMode = permission;
+	const thinking = optional(source.thinkingMode, `${path}.thinkingMode`, thinkingMode);
+	if (thinking !== undefined) result.thinkingMode = thinking;
+	return result;
 }
 
 function action(value: unknown, path: string): WorkflowAction {
@@ -429,10 +441,6 @@ export function decodeBundleResponse(value: unknown): WorkflowBundleResponse {
 	};
 }
 
-export function decodeBundle(value: unknown): WorkflowBundle {
-	return bundle(value, 'bundle');
-}
-
 export function decodePreviewResponse(value: unknown): WorkflowPreviewResponse {
 	const source = record(value, 'preview');
 	return {
@@ -495,7 +503,7 @@ function runAdditions(value: unknown, path: string): WorkflowRunAdditions {
 		openSignals: Object.fromEntries(
 			Object.keys(signals).map((operationId) => [
 				operationId,
-				list(signals[operationId], `${path}.openSignals`, text),
+				list(signals[operationId], `${path}.openSignals.${operationId}`, text),
 			]),
 		),
 	};

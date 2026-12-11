@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	decodePreviewResponse,
 	decodeRunDetail,
 	decodeSimulateResponse,
 	decodeValidateResponse,
@@ -167,6 +168,12 @@ describe('workflow boundary decoders', () => {
 		for (const pendingTruncated of [false, 'true', 1]) {
 			expect(() => decodeRunDetail({ ...detail, pendingTruncated })).toThrow(WorkflowDecodeError);
 		}
+		expect(() =>
+			decodeRunDetail({
+				...detail,
+				additions: { actionIds: [], openSignals: { 'run/run-synthetic/0': 'finding' } },
+			}),
+		).toThrow('Invalid workflow response at runDetail.additions.openSignals.run/run-synthetic/0');
 		for (const additions of [
 			{ actionIds: ['write', 3], openSignals: {} },
 			{ actionIds: [], openSignals: { 'run/run-synthetic/0': 'finding' } },
@@ -175,5 +182,39 @@ describe('workflow boundary decoders', () => {
 		]) {
 			expect(() => decodeRunDetail({ ...detail, additions })).toThrow(WorkflowDecodeError);
 		}
+	});
+
+	it('decodes action settings modes only from the shared contract values', () => {
+		const response = validateResponse();
+		const program = response.program!;
+		const withSettings = (settings: Record<string, unknown>) => ({
+			...response,
+			program: { ...program, actions: [{ ...program.actions[0], settings }, ...program.actions.slice(1)] },
+		});
+		const valid = withSettings({ permissionMode: 'manualBypass', thinkingMode: 'xhigh', model: 'synthetic' });
+		expect(decodeValidateResponse(valid)).toEqual(valid);
+		expect(() => decodeValidateResponse(withSettings({ permissionMode: 'yolo' }))).toThrow(
+			'Invalid workflow response at validate.program.actions[0].settings.permissionMode',
+		);
+		expect(() => decodeValidateResponse(withSettings({ thinkingMode: 'think' }))).toThrow(
+			'Invalid workflow response at validate.program.actions[0].settings.thinkingMode',
+		);
+		const preview = {
+			previewDigest: 'sha256:preview',
+			bundleDigest: 'sha256:bundle',
+			inputsDigest: 'sha256:inputs',
+			semanticsVersion: 'synthetic-1',
+			actions: [
+				{ actionId: 'write', kind: 'agent', inherited: [], maxActivations: 1, permissionMode: 'bypassPermissions' },
+			],
+			forkPairs: [],
+			requiresBypassConfirmation: true,
+			budget: { maxLaunches: 1 },
+			diagnostics: [],
+		};
+		expect(decodePreviewResponse(preview)).toEqual(preview);
+		expect(() =>
+			decodePreviewResponse({ ...preview, actions: [{ ...preview.actions[0], permissionMode: 'everything' }] }),
+		).toThrow('Invalid workflow response at preview.actions[0].permissionMode');
 	});
 });
