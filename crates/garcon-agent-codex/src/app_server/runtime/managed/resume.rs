@@ -316,7 +316,8 @@ impl CodexAppServerRuntime {
             operation: execution.operation.clone(),
         });
         source.interrupt.clear();
-        self.0.sources.borrow_mut().activate(source.clone());
+        let retired = self.0.sources.borrow_mut().activate(source.clone());
+        drop(retired);
         Ok(source.clone())
     }
 
