@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::error::Error;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use garcon_base::{
     errors::{ErrorInput, diagnostic_error_code},
@@ -22,7 +22,7 @@ use super::schema::TICKET_SCHEMA_V1;
 pub struct TicketStore {
     database: RefCell<Option<Connection>>,
     store_id: String,
-    path: PathBuf,
+    commit_scope: test_fault::Scope,
 }
 
 impl TicketStore {
@@ -32,7 +32,7 @@ impl TicketStore {
             Ok((database, store_id)) => Ok(Self {
                 database: RefCell::new(Some(database)),
                 store_id,
-                path,
+                commit_scope: test_fault::Scope::new(|| Some(path)),
             }),
             Err(error) => {
                 let error: Box<dyn Error> = error.into();
@@ -75,7 +75,9 @@ impl TicketStore {
         self.read(|database| {
             let tx = Transaction::new_unchecked(database, TransactionBehavior::Immediate)?;
             let result = operation(&tx)?;
-            if test_fault::reach_blocking(TICKETS_BEFORE_COMMIT, &self.path) == Reached::Fail {
+            if test_fault::reach_blocking_scoped(TICKETS_BEFORE_COMMIT, &self.commit_scope)
+                == Reached::Fail
+            {
                 return Err("Injected ticket commit failure".into());
             }
             tx.commit()?;
