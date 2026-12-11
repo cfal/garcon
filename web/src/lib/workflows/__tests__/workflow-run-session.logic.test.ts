@@ -9,6 +9,7 @@ import type {
 import { ApiError } from '$lib/api/client.js';
 import { decodeRunDetail } from '$lib/api/workflow-decoders.js';
 import {
+	WORKFLOW_RUN_UNRESOLVED_LIMIT,
 	WorkflowRunSession,
 	type WorkflowRunApi,
 	type WorkflowRunViewSnapshot,
@@ -92,6 +93,30 @@ function twelvePages(): WorkflowTraceOperation[][] {
 
 function live(operation: WorkflowTraceOperation): WorkflowTraceOperation {
 	return { ...operation, status: 'running', attempts: [{ number: 1, status: 'running' }] };
+}
+
+function idempotentRunServer() {
+	const recorded = new Map<string, { intent: string; response: WorkflowRunResponse }>();
+	const state = { operations: [] as string[], loseReplies: 0 };
+	const addOperation = vi.fn<WorkflowRunApi['addOperation']>(async (request) => {
+		const intent = JSON.stringify([request.runId, request.causeOperationId, request.actionId, request.data]);
+		const previous = recorded.get(request.requestId);
+		if (previous && previous.intent !== intent) {
+			throw new ApiError(409, 'This operation ID was already used for a different request.', 'IDEMPOTENCY_CONFLICT');
+		}
+		let response = previous?.response;
+		if (!response) {
+			state.operations.push(`${request.requestId}:${request.actionId}`);
+			response = { run: run({ journalVersion: 3 + state.operations.length, status: 'running' }) };
+			recorded.set(request.requestId, { intent, response });
+		}
+		if (state.loseReplies > 0) {
+			state.loseReplies -= 1;
+			throw new TypeError('network');
+		}
+		return response;
+	});
+	return { state, addOperation, requestIds: () => addOperation.mock.calls.map(([request]) => request.requestId) };
 }
 
 function deferred<T>() {
@@ -724,6 +749,147 @@ describe('workflow run session', () => {
 		expect(await repeatB).toBe(false);
 		expect(current.session.addOperation('op-write', 'fix', { note: 'Synthetic' })).toBeInstanceOf(Promise);
 		expect(addOperation.mock.calls[3][0].requestId).toBe(requestB);
+	});
+
+	it('retries an ambiguous add under its pinned request after another view recovered and settled it', async () => {
+		const storage = memoryRunReceiptStorage();
+		const receipts = new WorkflowRunReceipts(storage, () => 'owner-a');
+		const server = idempotentRunServer();
+		const a = harness({ addOperation: server.addOperation }, undefined, receipts);
+		const b = harness({ addOperation: server.addOperation }, undefined, receipts);
+		sessions.push(a.session, b.session);
+		await a.session.refresh();
+		await b.session.refresh();
+		server.state.loseReplies = 1;
+		expect(await a.session.addOperation('op-write', 'fix', { note: 'Synthetic' })).toBe(false);
+		expect(a.session.actionError).toMatchObject({ action: 'add-operation', outcomeUnknown: true });
+		const [requestR] = server.requestIds();
+		expect(await b.session.addOperation('op-write', 'fix', { note: 'Synthetic' })).toBe(true);
+		expect(server.requestIds()[1]).toBe(requestR);
+		expect(storage.keys()).toEqual([]);
+
+		a.session.dismissActionError();
+		expect(await a.session.addOperation('op-write', 'fix', { note: 'Synthetic' })).toBe(true);
+		expect(server.requestIds()[2]).toBe(requestR);
+		expect(server.state.operations).toEqual([`${requestR}:fix`]);
+
+		expect(await a.session.addOperation('op-write', 'fix', { note: 'Synthetic' })).toBe(true);
+		expect(server.requestIds()[3]).not.toBe(requestR);
+		expect(server.state.operations).toHaveLength(2);
+		expect(storage.keys()).toEqual([]);
+	});
+
+	it('keeps a pinned recovery away from a replacement minted by a deliberate repeat elsewhere', async () => {
+		const storage = memoryRunReceiptStorage();
+		const receipts = new WorkflowRunReceipts(storage, () => 'owner-a');
+		const server = idempotentRunServer();
+		const a = harness({ addOperation: server.addOperation }, undefined, receipts);
+		const b = harness({ addOperation: server.addOperation }, undefined, receipts);
+		sessions.push(a.session, b.session);
+		await a.session.refresh();
+		await b.session.refresh();
+		server.state.loseReplies = 1;
+		await a.session.addOperation('op-write', 'fix', {});
+		const [requestR] = server.requestIds();
+		expect(await b.session.addOperation('op-write', 'fix', {})).toBe(true);
+		server.state.loseReplies = 1;
+		expect(await b.session.addOperation('op-write', 'fix', {})).toBe(false);
+		const requestS = server.requestIds()[2];
+		expect(requestS).not.toBe(requestR);
+		const replacement = storage.keys();
+		expect(replacement).toHaveLength(1);
+
+		expect(await a.session.addOperation('op-write', 'fix', {})).toBe(true);
+		expect(server.requestIds()[3]).toBe(requestR);
+		expect(storage.keys()).toEqual(replacement);
+		expect(await b.session.addOperation('op-write', 'fix', {})).toBe(true);
+		expect(server.requestIds()[4]).toBe(requestS);
+		expect(server.state.operations).toEqual([`${requestR}:fix`, `${requestS}:fix`]);
+		expect(storage.keys()).toEqual([]);
+	});
+
+	it('fails closed rather than minting when a pinned request belongs to another owner', async () => {
+		let owner = 'owner-a';
+		const storage = memoryRunReceiptStorage();
+		const server = idempotentRunServer();
+		const a = harness({ addOperation: server.addOperation }, undefined, new WorkflowRunReceipts(storage, () => owner));
+		sessions.push(a.session);
+		await a.session.refresh();
+		server.state.loseReplies = 1;
+		await a.session.addOperation('op-write', 'fix', {});
+		storage.removeAll();
+		owner = 'owner-b';
+		expect(await a.session.addOperation('op-write', 'fix', {})).toBe(false);
+		expect(a.session.actionError).toMatchObject({ action: 'add-operation', refusal: 'receipt-stale' });
+		expect(server.addOperation).toHaveBeenCalledTimes(1);
+		expect(storage.keys()).toEqual([]);
+	});
+
+	it('bounds unresolved pins, refusing new actions while pinned ones stay retryable', async () => {
+		const storage = memoryRunReceiptStorage();
+		const server = idempotentRunServer();
+		const a = harness({ addOperation: server.addOperation }, undefined, new WorkflowRunReceipts(storage, () => 'owner-a'));
+		sessions.push(a.session);
+		await a.session.refresh();
+		server.state.loseReplies = WORKFLOW_RUN_UNRESOLVED_LIMIT;
+		for (let index = 0; index < WORKFLOW_RUN_UNRESOLVED_LIMIT; index += 1) {
+			expect(await a.session.addOperation('op-write', `action-${index}`, {})).toBe(false);
+		}
+		storage.removeAll();
+		expect(await a.session.addOperation('op-write', 'another', {})).toBe(false);
+		expect(a.session.actionError).toMatchObject({ refusal: 'receipts-full' });
+		expect(server.addOperation).toHaveBeenCalledTimes(WORKFLOW_RUN_UNRESOLVED_LIMIT);
+		expect(await a.session.addOperation('op-write', 'action-0', {})).toBe(true);
+		expect(server.requestIds().at(-1)).toBe(server.requestIds()[0]);
+		expect(server.state.operations).toHaveLength(WORKFLOW_RUN_UNRESOLVED_LIMIT);
+		expect(await a.session.addOperation('op-write', 'another', {})).toBe(true);
+	});
+
+	it('sends Stop while a committed decision acknowledgement is pending and never lets the late reply revive the run', async () => {
+		const decisionReply = deferred<WorkflowRunResponse>();
+		const stopReply = deferred<WorkflowRunResponse>();
+		const decide = vi.fn<WorkflowRunApi['decide']>(() => decisionReply.promise);
+		const stop = vi.fn<WorkflowRunApi['stop']>(() => stopReply.promise);
+		const onRunCommitted = vi.fn();
+		const { session } = harness({ decide, stop }, onRunCommitted);
+		sessions.push(session);
+		await session.refresh();
+		const deciding = session.decide('op-review-1', 'approved', {});
+		expect(session.pendingAction).toBe('decide');
+		const stopping = session.stop();
+		expect(stop).toHaveBeenCalledTimes(1);
+		expect(session.stopping).toBe(true);
+		expect(session.actionsLocked).toBe(true);
+		expect(await session.stop()).toBe(false);
+		expect(stop).toHaveBeenCalledTimes(1);
+
+		stopReply.resolve({ run: run({ status: 'stopped', journalVersion: 5 }) });
+		expect(await stopping).toBe(true);
+		expect(session.stopping).toBe(false);
+		expect(session.run).toMatchObject({ status: 'stopped', journalVersion: 5 });
+
+		decisionReply.resolve({ run: run({ status: 'running', journalVersion: 4 }) });
+		expect(await deciding).toBe(true);
+		await vi.waitFor(() => expect(session.loading).toBe(false));
+		expect(session.run).toMatchObject({ status: 'stopped', journalVersion: 5 });
+		expect(onRunCommitted.mock.calls.map(([committed]) => committed.journalVersion)).toEqual([5, 4]);
+	});
+
+	it('fences other actions while Stop is in flight', async () => {
+		const stopReply = deferred<WorkflowRunResponse>();
+		const stop = vi.fn<WorkflowRunApi['stop']>(() => stopReply.promise);
+		const { session, api } = harness({ stop });
+		sessions.push(session);
+		await session.refresh();
+		const stopping = session.stop();
+		expect(await session.decide('op-review-1', 'approved', {})).toBe(false);
+		expect(await session.addOperation('op-write', 'fix', {})).toBe(false);
+		expect(api.decide).not.toHaveBeenCalled();
+		expect(api.addOperation).not.toHaveBeenCalled();
+		stopReply.reject(new TypeError('network'));
+		expect(await stopping).toBe(false);
+		expect(session.actionError).toMatchObject({ action: 'stop', outcomeUnknown: true });
+		expect(session.actionsLocked).toBe(false);
 	});
 
 	it('never lets a disposed view release a replacement owner receipt or resurrect its state', async () => {

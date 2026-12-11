@@ -198,7 +198,7 @@
 					<button
 						type="button"
 						class="workflow-button"
-						disabled={session.pendingAction !== null}
+						disabled={session.stopping}
 						onclick={() => (dialog = { kind: 'stop' })}
 						data-workflow-stop
 						><CircleStop class="h-3.5 w-3.5" aria-hidden="true" />{m.workflow_stop()}</button

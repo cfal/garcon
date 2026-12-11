@@ -10,7 +10,7 @@ export interface WorkflowRunReceiptStorage {
 	removeAll(): void;
 }
 
-export type WorkflowReceiptRefusal = 'receipts-full' | 'receipt-unrecorded';
+export type WorkflowReceiptRefusal = 'receipts-full' | 'receipt-unrecorded' | 'receipt-stale';
 
 export interface WorkflowRunReceipt {
 	readonly owner: string;
@@ -92,6 +92,10 @@ export class WorkflowRunReceipts {
 		const value = JSON.stringify({ owner, requestId } satisfies StoredReceipt);
 		this.storage.write(key, value);
 		return this.storage.read(key) === value ? { owner, requestId } : { refusal: 'receipt-unrecorded' };
+	}
+
+	ownedByCurrentOwner(receipt: WorkflowRunReceipt): boolean {
+		return this.owner() === receipt.owner;
 	}
 
 	release(runId: string, intent: string, receipt: WorkflowRunReceipt): void {
