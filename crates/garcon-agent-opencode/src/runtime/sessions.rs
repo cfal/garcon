@@ -307,12 +307,9 @@ impl OpenCodeRuntime {
         self.endpoint
             .run_protected_native_cleanup(move || async move {
                 let pending = runtime.pending_session_abort(&session);
-                await_promise(async move {
-                    if let Some(pending) = pending {
-                        pending.await;
-                    }
-                })
-                .await;
+                if let Some(pending) = pending {
+                    pending.await;
+                }
                 if !runtime.is_current_session(&id, &session) {
                     return Ok(());
                 }
