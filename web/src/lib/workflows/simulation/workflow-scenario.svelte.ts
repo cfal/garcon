@@ -1,9 +1,9 @@
-import type { JsonObject, JsonValue } from '$shared/json';
 import type {
 	WorkflowFixture,
 	WorkflowObservation,
 	WorkflowSchema,
 } from '$shared/workflow-types';
+import { convertFields, type WorkflowFieldsResult } from '../fields/workflow-field-values.js';
 import { workflowPreset, type WorkflowPresetId } from './workflow-presets.js';
 
 export interface WorkflowScenarioSnapshot {
@@ -11,10 +11,6 @@ export interface WorkflowScenarioSnapshot {
 	readonly inputs: Readonly<Record<string, string>>;
 	readonly fixtures: readonly WorkflowFixture[];
 }
-
-export type WorkflowInputsResult =
-	| { readonly ok: true; readonly value: JsonObject }
-	| { readonly ok: false; readonly field: string };
 
 const OBSERVATION_KEYS = new Set([
 	'agent',
@@ -83,28 +79,6 @@ export function observationKind(observation: WorkflowObservation): keyof Workflo
 	return Object.keys(observation)[0] as keyof WorkflowObservation & string;
 }
 
-export function convertFieldValue(
-	type: WorkflowSchema[string] | undefined,
-	raw: string,
-): { ok: true; value: JsonValue } | { ok: false } {
-	switch (type) {
-		case 'number': {
-			const value = Number(raw.trim());
-			return raw.trim() !== '' && Number.isFinite(value) ? { ok: true, value } : { ok: false };
-		}
-		case 'boolean':
-			return raw === 'true' || raw === 'false' ? { ok: true, value: raw === 'true' } : { ok: false };
-		case 'json':
-			try {
-				return { ok: true, value: JSON.parse(raw) as JsonValue };
-			} catch {
-				return { ok: false };
-			}
-		default:
-			return { ok: true, value: raw };
-	}
-}
-
 export class WorkflowScenarioState {
 	presetId = $state<WorkflowPresetId | null>(null);
 	inputs = $state.raw<Readonly<Record<string, string>>>({});
@@ -169,15 +143,8 @@ export class WorkflowScenarioState {
 		this.#changed();
 	}
 
-	inputsFor(schema: WorkflowSchema | null): WorkflowInputsResult {
-		const value: Record<string, JsonValue> = {};
-		const names = schema ? Object.keys(schema) : Object.keys(this.inputs);
-		for (const name of names) {
-			const converted = convertFieldValue(schema?.[name], this.inputs[name] ?? '');
-			if (!converted.ok) return { ok: false, field: name };
-			value[name] = converted.value;
-		}
-		return { ok: true, value };
+	inputsFor(schema: WorkflowSchema | null): WorkflowFieldsResult {
+		return convertFields(schema, this.inputs);
 	}
 
 	snapshot(): WorkflowScenarioSnapshot {

@@ -63,10 +63,7 @@
 	}
 
 	function launchInputs() {
-		const inputs = session.scenario.inputsFor(
-			session.validation.result?.response.program?.inputs ?? null,
-		);
-		return inputs.ok ? inputs.value : null;
+		return session.scenario.inputsFor(session.validation.result?.response.program?.inputs ?? null);
 	}
 </script>
 

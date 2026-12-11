@@ -8,7 +8,7 @@
 		WorkflowSchema,
 	} from '$shared/workflow-types';
 	import type { WorkflowDecisionDraft } from '$lib/workflows/runs/workflow-run-session.svelte.js';
-	import { convertFieldValue } from '$lib/workflows/simulation/workflow-scenario.svelte.js';
+	import { convertFields, isWorkflowData } from '$lib/workflows/fields/workflow-field-values.js';
 	import * as m from '$lib/paraglide/messages.js';
 
 	let {
@@ -100,13 +100,9 @@
 			}
 			case 'decision': {
 				if (!selectedChoice) return m.workflow_fixture_choice_required();
-				const fields: Record<string, JsonObject[string]> = {};
-				for (const [name, type] of Object.entries(selectedChoice.fields)) {
-					const converted = convertFieldValue(type, choiceFields[name] ?? '');
-					if (!converted.ok) return m.workflow_fixture_invalid_field({ field: name });
-					fields[name] = converted.value;
-				}
-				return { decision: { choice: selectedChoice.id, fields } };
+				const fields = convertFields(selectedChoice.fields, choiceFields);
+				if (!fields.ok) return m.workflow_fixture_invalid_field({ field: fields.field });
+				return { decision: { choice: selectedChoice.id, fields: fields.value } };
 			}
 			case 'signal': {
 				let data: unknown;
@@ -118,6 +114,7 @@
 				if (typeof data !== 'object' || data === null || Array.isArray(data)) {
 					return m.workflow_fixture_invalid_json();
 				}
+				if (!isWorkflowData(data as JsonObject)) return m.workflow_fixture_invalid_data();
 				if (!signalId || !signalKey) return m.workflow_fixture_signal_required();
 				return { signal: { signalId, key: signalKey, data: data as JsonObject } };
 			}

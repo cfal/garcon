@@ -224,4 +224,20 @@ describe('published revision launch', () => {
 		await waitFor(() => expect(onstarted).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-2' })));
 		expect(server.starts[1].requestId).not.toBe(server.starts[0].requestId);
 	});
+
+	it('names a JSON input that contains null and keeps Preview disabled until it is valid', async () => {
+		render(WorkflowPublishedLaunchTestHost, {
+			receipt: receiptFor(),
+			revision: 1,
+			inputSchema: { payload: 'json' as const },
+			onstarted: vi.fn(),
+		});
+		const payload = screen.getByRole('textbox', { name: 'payload (json)' });
+		await fireEvent.input(payload, { target: { value: '{"items":[null]}' } });
+		expect(element('[data-workflow-launch-input-invalid]').dataset.workflowLaunchInputInvalid).toBe('payload');
+		expect(screen.getByRole('button', { name: 'Preview' })).toHaveProperty('disabled', true);
+		await fireEvent.input(payload, { target: { value: '{"items":[1]}' } });
+		expect(document.querySelector('[data-workflow-launch-input-invalid]')).toBeNull();
+		expect(screen.getByRole('button', { name: 'Preview' })).toHaveProperty('disabled', false);
+	});
 });
