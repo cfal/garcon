@@ -125,4 +125,39 @@ describe('workflow boundary decoders', () => {
 			}),
 		).toThrow(WorkflowDecodeError);
 	});
+
+	it('decodes operator additions only as declared action and open signal names', () => {
+		const detail = {
+			run: {
+				runId: 'run-synthetic',
+				name: 'Synthetic run',
+				status: 'running',
+				archived: false,
+				bundleDigest: 'sha256:synthetic',
+				journalVersion: 4,
+				isDraftTest: false,
+				createdAt: '2026-12-11T00:00:00Z',
+				updatedAt: '2026-12-11T00:00:00Z',
+			},
+			inputs: {},
+			budget: { launchesUsed: 1, maxLaunches: 3 },
+			trace: [],
+			pending: [],
+			additions: {
+				actionIds: ['write', 'check'],
+				openSignals: { 'run/run-synthetic/0': ['finding', 'question'] },
+			},
+		};
+		expect(decodeRunDetail(detail)).toEqual(detail);
+		const { additions: _omitted, ...without } = detail;
+		expect(decodeRunDetail(without)).toEqual(without);
+		for (const additions of [
+			{ actionIds: ['write', 3], openSignals: {} },
+			{ actionIds: [], openSignals: { 'run/run-synthetic/0': 'finding' } },
+			{ actionIds: [], openSignals: [] },
+			{ openSignals: {} },
+		]) {
+			expect(() => decodeRunDetail({ ...detail, additions })).toThrow(WorkflowDecodeError);
+		}
+	});
 });

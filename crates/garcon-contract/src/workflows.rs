@@ -627,9 +627,18 @@ pub struct WorkflowRunDetail {
     pub trace: Vec<WorkflowTraceOperation>,
     pub pending: Vec<WorkflowPendingFixture>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub additions: Option<WorkflowRunAdditions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowRunAdditions {
+    pub action_ids: Vec<String>,
+    pub open_signals: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -812,6 +821,35 @@ mod tests {
             "budget": {"maxLaunches": 3}
         });
         assert!(serde_json::from_value::<WorkflowPreviewRequest>(body).is_err());
+    }
+
+    #[test]
+    fn run_additions_are_optional_on_run_detail() {
+        let detail = json!({
+            "run": {"runId": "run", "name": "Synthetic", "status": "running", "archived": false,
+                "bundleDigest": "sha256:synthetic", "journalVersion": 3, "isDraftTest": true,
+                "createdAt": "2026-12-11T00:00:00.000Z", "updatedAt": "2026-12-11T00:00:00.000Z"},
+            "budget": {"launchesUsed": 1, "maxLaunches": 3},
+            "inputs": {}, "trace": [], "pending": [],
+            "additions": {"actionIds": ["write", "check"], "openSignals": {"run/run/0": ["finding"]}}
+        });
+        let typed: WorkflowRunDetail = serde_json::from_value(detail.clone()).unwrap();
+        assert_eq!(
+            typed
+                .additions
+                .as_ref()
+                .map(|additions| additions.action_ids.clone()),
+            Some(vec!["write".to_owned(), "check".to_owned()])
+        );
+        assert_eq!(serde_json::to_value(&typed).unwrap(), detail);
+        let mut without = detail.clone();
+        without.as_object_mut().unwrap().remove("additions");
+        let typed: WorkflowRunDetail = serde_json::from_value(without.clone()).unwrap();
+        assert_eq!(typed.additions, None);
+        assert_eq!(serde_json::to_value(&typed).unwrap(), without);
+        let mut unknown = detail;
+        unknown["additions"]["targets"] = json!([]);
+        assert!(serde_json::from_value::<WorkflowRunDetail>(unknown).is_err());
     }
 
     #[test]

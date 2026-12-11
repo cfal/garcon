@@ -19,6 +19,7 @@ import type {
 	WorkflowPreviewResponse,
 	WorkflowProgram,
 	WorkflowRun,
+	WorkflowRunAdditions,
 	WorkflowRunDetail,
 	WorkflowRunResponse,
 	WorkflowRunStatus,
@@ -466,11 +467,26 @@ export function decodeRunsResponse(value: unknown): WorkflowRunsResponse {
 	return { runs: list(source.runs, 'runs.runs', run), ...(nextCursor ? { nextCursor } : {}) };
 }
 
+function runAdditions(value: unknown, path: string): WorkflowRunAdditions {
+	const source = record(value, path);
+	const signals = record(source.openSignals, `${path}.openSignals`);
+	return {
+		actionIds: list(source.actionIds, `${path}.actionIds`, text),
+		openSignals: Object.fromEntries(
+			Object.keys(signals).map((operationId) => [
+				operationId,
+				list(signals[operationId], `${path}.openSignals`, text),
+			]),
+		),
+	};
+}
+
 export function decodeRunDetail(value: unknown): WorkflowRunDetail {
 	const source = record(value, 'runDetail');
 	const nextCursor = optional(source.nextCursor, 'runDetail.nextCursor', text);
 	const result = source.result === undefined ? undefined : jsonValue(source.result, 'runDetail.result');
 	const runDiagnostic = optional(source.diagnostic, 'runDetail.diagnostic', diagnostic);
+	const additions = optional(source.additions, 'runDetail.additions', runAdditions);
 	return {
 		run: run(source.run, 'runDetail.run'),
 		...(runDiagnostic ? { diagnostic: runDiagnostic } : {}),
@@ -484,6 +500,7 @@ export function decodeRunDetail(value: unknown): WorkflowRunDetail {
 		})(),
 		trace: list(source.trace ?? [], 'runDetail.trace', traceOperation),
 		pending: list(source.pending ?? [], 'runDetail.pending', pendingFixture),
+		...(additions ? { additions } : {}),
 		...(nextCursor ? { nextCursor } : {}),
 		...(result !== undefined ? { result } : {}),
 	};

@@ -53,6 +53,7 @@ fn program() -> WorkflowProgram {
             action("fix", WorkflowActionKind::Agent, Vec::new()),
             action("probe", WorkflowActionKind::Agent, Vec::new()),
             action("review", WorkflowActionKind::UserDecision, review_choices()),
+            action("check", WorkflowActionKind::Shell, Vec::new()),
         ],
     }
 }
@@ -352,25 +353,24 @@ fn pending_decisions_are_offered_only_while_the_run_admits_them() {
         active.pending[0].accepts,
         [WorkflowObservationKind::Decision]
     );
+    let additions = active.additions.unwrap();
+    assert_eq!(additions.action_ids, ["write", "fix", "probe", "check"]);
+    assert!(additions.open_signals.is_empty());
     for status in [
         RunStatus::Blocked,
         RunStatus::Stopped,
         RunStatus::Abandoned,
         RunStatus::Completed,
     ] {
-        assert!(
-            empty_page(&detail(summary(status, attention)), &operations)
-                .pending
-                .is_empty()
-        );
+        let view = empty_page(&detail(summary(status, attention)), &operations);
+        assert!(view.pending.is_empty());
+        assert_eq!(view.additions, None);
     }
     let mut archived = summary(RunStatus::Active, attention);
     archived.archived_at = Some("2025-01-03T00:00:00.000Z".into());
-    assert!(
-        empty_page(&detail(archived), &operations)
-            .pending
-            .is_empty()
-    );
+    let view = empty_page(&detail(archived), &operations);
+    assert!(view.pending.is_empty());
+    assert_eq!(view.additions, None);
 }
 
 #[test]
@@ -437,20 +437,38 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
     };
     let mut failing = record(0, "write", WorkflowOperationKind::Agent);
     failing.status = WorkflowOperationStatus::Failed;
+    let mut producing = record(1, "probe", WorkflowOperationKind::Agent);
+    producing.status = WorkflowOperationStatus::Running;
     let attempts = [
         attempt(&failing, 2, AttemptStatus::Failed),
         attempt(&failing, 1, AttemptStatus::Failed),
     ];
     let view = run_detail_view(RunPage {
         detail: &detail(summary(RunStatus::Active, RunAttention::default())),
-        operations: &[LinkedOperation {
-            record: failing,
-            attempts: attempts.to_vec(),
-            result: None,
-        }],
+        operations: &[
+            LinkedOperation {
+                record: failing.clone(),
+                attempts: attempts.to_vec(),
+                result: None,
+                open_signals: Vec::new(),
+            },
+            LinkedOperation {
+                record: producing.clone(),
+                attempts: Vec::new(),
+                result: None,
+                open_signals: vec!["finding".into(), "question".into()],
+            },
+        ],
         pending_decisions: &[],
         next_cursor: None,
     });
+    assert_eq!(
+        view.additions.unwrap().open_signals,
+        BTreeMap::from([(
+            producing.id.clone(),
+            vec!["finding".to_owned(), "question".to_owned()]
+        )])
+    );
     let trace = &view.trace[0];
     assert_eq!(
         trace
@@ -786,6 +804,17 @@ fn a_live_journal_projects_exact_fork_lineage_attempts_and_unknown_outcomes() {
     assert_eq!(trace[&first_fix.id].attempts[1].reason, None);
     assert_eq!(view.pending.len(), 1);
     assert_eq!(view.pending[0].operation_id, review.id);
+    assert_eq!(
+        view.additions
+            .as_ref()
+            .map(|additions| additions.action_ids.clone()),
+        Some(vec![
+            "write".to_owned(),
+            "fix".to_owned(),
+            "probe".to_owned(),
+            "check".to_owned()
+        ])
+    );
     assert_eq!(view.pending[0].choices, review_choices());
 
     live.block(live.journal.decide(DecideRequest {
@@ -829,6 +858,7 @@ fn a_live_journal_projects_exact_fork_lineage_attempts_and_unknown_outcomes() {
     .unwrap();
     let abandoned = live.project();
     assert_eq!(abandoned.run.status, WorkflowRunStatus::Abandoned);
+    assert_eq!(abandoned.additions, None);
     assert!(abandoned.pending.is_empty());
     let probe_trace = abandoned
         .trace
