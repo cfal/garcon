@@ -496,6 +496,7 @@ impl StartCommands {
             api_provider_id: OptionalNullable::ABSENT,
             model_endpoint_id: OptionalNullable::ABSENT,
             dispatch_deadline: (!delegated_start).then_some(deadline),
+            workflow_input: None,
         };
         let signal = delegated.as_ref().map(|launch| launch.signal.clone());
         let preparation = Rc::new(StartPreparation {
