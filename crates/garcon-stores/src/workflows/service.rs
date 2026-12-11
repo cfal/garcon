@@ -233,6 +233,17 @@ impl WorkflowJournal {
             .await
     }
 
+    pub async fn published_revision(
+        &self,
+        definition_id: String,
+        revision: u32,
+    ) -> WorkflowResult<Option<PublishedRevision>> {
+        self.read(move |db| {
+            Ok(definitions::revision(db, &definition_id, revision)?.map(|(found, _)| found))
+        })
+        .await
+    }
+
     pub async fn publish(&self, request: PublishRequest) -> WorkflowResult<PublishedRevision> {
         self.write(Class::Normal, move |db, _, now| {
             definitions::publish(db, &request, now)
@@ -269,6 +280,10 @@ impl WorkflowJournal {
             ),
         )
         .await
+    }
+
+    pub async fn run_summary(&self, run_id: String) -> WorkflowResult<RunSummary> {
+        self.read(move |db| runs::run_summary(db, &run_id)).await
     }
 
     pub async fn run(&self, run_id: String) -> WorkflowResult<Option<RunDetail>> {

@@ -12,8 +12,8 @@ use garcon_js::ManualClock;
 use garcon_stores::workflows::{
     WorkflowJournalOptions,
     records::{
-        AttemptOutcome, AttemptReservation, ClaimRequest, JournalCommit, NewOperation,
-        SettleRequest, Settlement,
+        AttemptOutcome, AttemptReservation, ClaimRequest, DeleteDefinitionRequest, JournalCommit,
+        NewOperation, SettleRequest, Settlement,
     },
     store::WorkflowStoreOptions,
 };
@@ -650,6 +650,122 @@ async fn refuses_a_start_whose_folder_moved_after_preview_without_consenting() {
                 .borrow_mut()
                 .insert(link, Ok("/projects/synthetic".into()));
             service.start(&browser(), intent(start)).await.unwrap();
+            assert_eq!(run_count(service).await, 1);
+            harness.close().await;
+        })
+        .await;
+}
+
+fn revision_bundle(revision: u32) -> WorkflowBundle {
+    WorkflowBundle {
+        entry: "main.lua".into(),
+        files: BTreeMap::from([(
+            "main.lua".into(),
+            format!("return workflow {{ name = \"r{revision}\" }}"),
+        )]),
+    }
+}
+
+fn published_source(revision: u32) -> WorkflowLaunchSource {
+    WorkflowLaunchSource::Published {
+        definition_id: "definition-a".into(),
+        revision,
+    }
+}
+
+#[tokio::test]
+async fn reads_published_revisions_and_replayed_runs_by_key() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            for revision in 1..=101 {
+                service
+                    .publish(
+                        &browser(),
+                        intent(WorkflowPublishRequest {
+                            request_id: format!("publish-{revision}"),
+                            definition_id: "definition-a".into(),
+                            expected_revision: (revision > 1).then_some(revision - 1),
+                            name: "Synthetic".into(),
+                            bundle: revision_bundle(revision),
+                        }),
+                    )
+                    .await
+                    .unwrap();
+            }
+            let mut oldest = preview_request(2);
+            oldest.source = published_source(1);
+            let preview = service
+                .preview(&browser(), intent(oldest.clone()))
+                .await
+                .unwrap();
+            assert_eq!(preview.bundle_digest, revision_bundle(1).digest());
+            let mut missing = oldest.clone();
+            missing.source = published_source(102);
+            let error = service
+                .preview(&browser(), intent(missing))
+                .await
+                .unwrap_err();
+            assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_NOT_FOUND);
+            let mut start = start_request("start-1", 2, &preview.preview_digest);
+            start.source = published_source(1);
+            let run = service
+                .start(&browser(), intent(start.clone()))
+                .await
+                .unwrap();
+            let extension = service
+                .budget_preview(
+                    &browser(),
+                    WorkflowBudgetPreviewRequest {
+                        run_id: run.run_id.clone(),
+                        journal_version: run.journal_version,
+                        budget: WorkflowBudget { max_launches: 4 },
+                    },
+                )
+                .await
+                .unwrap();
+            let extended = service
+                .extend_budget(
+                    &browser(),
+                    intent(WorkflowExtendBudgetRequest {
+                        request_id: "extend-1".into(),
+                        run_id: run.run_id.clone(),
+                        journal_version: run.journal_version,
+                        budget: WorkflowBudget { max_launches: 4 },
+                        preview_digest: extension.preview_digest,
+                        confirm_bypass: false,
+                    }),
+                )
+                .await
+                .unwrap();
+            assert!(extended.journal_version.get() > run.journal_version.get());
+            harness
+                .service
+                .journal
+                .delete_definition(DeleteDefinitionRequest {
+                    receipt: Receipt {
+                        actor: "browser:local".into(),
+                        operation_id: "delete-1".into(),
+                        intent_digest: "sha256:delete".into(),
+                    },
+                    definition_id: "definition-a".into(),
+                    expected_head: 101,
+                })
+                .await
+                .unwrap();
+            let replayed = service
+                .start(&browser(), intent(start.clone()))
+                .await
+                .unwrap();
+            assert_eq!(replayed.run_id, run.run_id);
+            assert_eq!(replayed.journal_version, extended.journal_version);
+            let after_delete = service.preview(&browser(), intent(oldest)).await.unwrap();
+            assert_eq!(after_delete.preview_digest, preview.preview_digest);
+            let mut fresh = start;
+            fresh.request_id = "start-2".into();
+            let error = service.start(&browser(), intent(fresh)).await.unwrap_err();
+            assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_CONFLICT);
             assert_eq!(run_count(service).await, 1);
             harness.close().await;
         })

@@ -176,25 +176,12 @@ impl WorkflowRunService {
         definition_id: &str,
         revision: u32,
     ) -> ExecutorResult<PublishedRevision> {
-        let mut cursor = None;
-        loop {
-            let page = self
-                .journal
-                .revisions(definition_id.to_owned(), cursor)
-                .await
-                .map_err(store_error)?;
-            if let Some(found) = page
-                .items
-                .into_iter()
-                .find(|item| item.revision == revision)
-            {
-                return Ok(found);
-            }
-            match page.next_cursor {
-                Some(next) => cursor = Some(next),
-                None => return Err(not_found("The published revision does not exist.").into()),
-            }
-        }
+        Ok(self
+            .journal
+            .published_revision(definition_id.to_owned(), revision)
+            .await
+            .map_err(store_error)?
+            .ok_or_else(|| not_found("The published revision does not exist."))?)
     }
 
     async fn source(
@@ -249,8 +236,12 @@ impl WorkflowRunService {
     }
 
     async fn run_view(&self, run_id: &str) -> ExecutorResult<WorkflowRun> {
-        let detail = self.run_detail_record(run_id).await?;
-        Ok(run_view(&detail.summary))
+        let summary = self
+            .journal
+            .run_summary(run_id.to_owned())
+            .await
+            .map_err(store_error)?;
+        Ok(run_view(&summary))
     }
 
     async fn run_detail_record(&self, run_id: &str) -> ExecutorResult<RunDetail> {
