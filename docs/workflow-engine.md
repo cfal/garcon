@@ -6,7 +6,7 @@ A workflow connects ordinary Garcon chats, literal Shell commands and user decis
 
 ## An example
 
-This is the proposed host API, illustrated with a complete entry file. The Lua control flow is ordinary Lua; the named constructors and methods are supplied by Garcon. Declarations are evaluated without performing work. Defaults, including executor and permission mode, are resolved and shown before launch.
+The following complete entry uses ordinary Lua control flow and Garcon's action constructors. Loading a declaration performs no work. Defaults, including executor and permission mode, are resolved and shown before launch.
 
 ```lua
 local writer = agent {
@@ -40,7 +40,7 @@ return workflow {
 
 **Read the trace:** first approval creates one chat and no fix. Reject twice, then approve: Write creates A; the first Fix forks A into B; the second Fix forks B into C. The result is C. The feedback is the human decision's text, not part of A's checkpoint. A later human message in A never enters B. To fork a particular earlier draft instead, keep its completion in a separate Lua variable and pass *that* checkpoint. Two parallel draft chains do not share a mutable "latest draft."
 
-The choice array is also the display order. An accepted answer contains `choice` plus only the validated fields of that choice. A complete text-producing agent result contains `text` and a host-minted `checkpoint`; a command result instead exposes its exit and bounded output. The declared prompt is the instruction. The argument record is supplied separately as named input data (canonical JSON, sorted keys), never evaluated as Lua, re-interpolated into another prompt or substituted into Shell code. The intent digest covers both.
+The choice array is also the display order. An accepted answer contains `choice` plus only the validated fields of that choice. A successful agent result contains `text` and a host-minted `checkpoint`; a command result instead exposes its exit and bounded output. For an agent, Garcon sends the declared prompt followed by a `Workflow input (JSON):` section when the argument record is nonempty. For a Shell command, the record is an environment value, never substituted into the script. Use non-secret input: the data is visible in the trace and to the selected agent or command.
 
 A review can have any number of passes without the author guessing a number in advance. That is not permission to run forever: a finite launch budget limits new work. At exhaustion retain the pending operation, feedback and checkpoint, report **needs attention**, and issue no further effect. Approving a final draft is different from exhausting a budget. An unknown, failed or stopped turn is not a verdict the script can accidentally treat as approval.
 
@@ -103,6 +103,8 @@ flowchart LR
 A solid link is a cause; a dashed link is chat lineage. A prompt consumes only explicit inputs plus the chosen conversation. A run is an acyclic history of activations even when the program contains loops. Results can arrive in any order; the journal records which occurrence was accepted. A join combines results, not transcripts. Source location is navigation metadata: ten passes may all point to the same line.
 
 ## The web experience
+
+To try the starter without starting any chats, open **Workflows → New workflow**, choose **Request changes twice** in **Simulation**, and run the scenario. Inspect the two Fix operations: each has a different fork source. Switch to the list to see the same operations in order. For a file-backed workflow, choose **New workflow from files**, select the owning executor and folder, list the entry and helpers, then **Capture files**. This freezes the captured bytes; it does not save unsaved Files buffers to disk.
 
 **Workflow editor** means a source editor, not the graph builder formerly called Studio. New Workflow opens a Lua starter; Open selects a definition or file on its owning executor. The editor provides Lua highlighting, indentation, undo, find, keyboard save, line/column diagnostics and a list of errors that jumps to the relevant file and range. Keep the draft, selection, scroll and dirty state across tab switches. A diagnostic or background refresh must not move focus. Syntax highlighting is not validation; Rust validates the exact bundle. Conflicting saves preserve the local draft and expose comparison/reload/save-as choices. Source export contains authored files, never run inputs, grants or transcripts; literal secrets in source are still exported.
 
