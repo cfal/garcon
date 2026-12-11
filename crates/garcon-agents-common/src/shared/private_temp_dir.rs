@@ -42,10 +42,7 @@ impl PrivateTempDir {
             let mut builder = tempfile::Builder::new();
             builder.prefix(&prefix);
             #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                builder.permissions(std::fs::Permissions::from_mode(0o700));
-            }
+            builder.permissions(garcon_base::private_file::OwnerOnly::Directory.permissions());
             let path = builder.tempdir_in(root)?.keep();
             Ok(Self {
                 path: path.clone(),

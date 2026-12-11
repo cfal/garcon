@@ -10,6 +10,7 @@ use garcon_base::errors::abort_error;
 use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
 use garcon_base::listener_set::ListenerSet;
 use garcon_base::log::{Logger, create_logger};
+use garcon_base::private_file;
 use garcon_base::shutdown_signal::ShutdownSignal;
 use garcon_base::subscription::Subscription;
 use garcon_base::workspace_lease::{WorkspaceLeaseOptions, acquire_workspace_lease};
@@ -56,7 +57,6 @@ use garcon_runtime::terminals::runtime::{TerminalRuntime, TerminalService};
 use garcon_runtime::terminals::terminal_manager::TerminalManagerOptions;
 use serde::Serialize;
 use serde_json::json;
-use tokio::fs;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use url::Url;
@@ -488,11 +488,10 @@ impl Executor {
     ) -> ExecutorResult<()> {
         let signal = ShutdownSignal::register()?;
         let data_dir = executor_data_directory(&options.config_dir);
-        let mut builder = fs::DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        builder.mode(0o700);
-        builder.create(&data_dir).await?;
+        private_file::async_directory_builder()
+            .recursive(true)
+            .create(&data_dir)
+            .await?;
         let lease = acquire_workspace_lease(
             &data_dir,
             WorkspaceLeaseOptions {

@@ -59,7 +59,7 @@ impl OwnerOnly {
     }
 
     #[cfg(unix)]
-    fn permissions(self) -> fs::Permissions {
+    pub fn permissions(self) -> fs::Permissions {
         use std::os::unix::fs::PermissionsExt;
         fs::Permissions::from_mode(self.mode())
     }

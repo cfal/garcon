@@ -193,6 +193,7 @@ source of truth, and this table must change in the same commit as they do.
 | Windows | `garcon-base` | `--lib path_boundary::windows_tests::` | 3 passed |
 | Windows | `garcon-base` | `--lib private_file::windows_tests::` | 5 passed |
 | Windows | `garcon-ledger`, `garcon-stores`, `garcon-search` | `--lib read_only_windows` | 1 passed in each |
+| Windows | `garcon-agent-direct` | `--lib append_repairs_a_read_only_windows_session` | 1 passed |
 | Windows | `garcon-base` | `--test integration errors_fs_interop::maps_win32_codes_to_buns_diagnostic_names --exact` | 1 passed |
 | Windows | `garcon-agent-codex` | `--lib code_mode_command_parser` | 28 passed |
 | Windows | `garcon-agent-codex` | `--test cases code_mode_command_parser` | 8 passed |
@@ -204,7 +205,7 @@ source of truth, and this table must change in the same commit as they do.
 | Windows and macOS ([native-app.yml](../../.github/workflows/native-app.yml), only when `native/` or its listed inputs change) | `garcon-native` (`native/src-tauri`, outside the workspace) | all targets | |
 
 Every other crate has no test run on that platform: on Windows, all workspace
-crates except `garcon-agent-codex`, `garcon-base`, `garcon-cli`,
+crates except `garcon-agent-codex`, `garcon-agent-direct`, `garcon-base`, `garcon-cli`,
 `garcon-controller`, `garcon-executor`, `garcon-ipc`, `garcon-ledger`,
 `garcon-pull-request-reviews` and `garcon-runtime`; on macOS, all except
 `garcon-contract` and `garcon-ipc`. Both smoke workflows also build the

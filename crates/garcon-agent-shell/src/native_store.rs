@@ -1,7 +1,7 @@
 use std::{cell::RefCell, collections::HashMap, io, rc::Rc, sync::Arc};
 
 use futures::{StreamExt, stream};
-use garcon_base::{event_loop::EventLoopSteps, json_file_store::sync_directory};
+use garcon_base::{event_loop::EventLoopSteps, json_file_store::sync_directory, private_file};
 use garcon_contract::{
     chat_message_coercion::ChatContentMode,
     chat_types::{ChatMessage, CommandResultMessage, parse_chat_message},
@@ -134,10 +134,8 @@ impl ShellNativeStore {
     ) -> ExecutorResult<NativeLog> {
         let path = self.path(session_id).await?;
         let guard = self.acquire(session_id).await?;
-        let mut options = fs::OpenOptions::new();
+        let mut options = private_file::async_file_options();
         options.create_new(true).write(true);
-        #[cfg(unix)]
-        options.mode(0o600);
         drop(options.open(&path).await?);
         let (id, owner) = (session_id.to_owned(), chat_id.to_owned());
         let directory = self.directory().await?;

@@ -496,6 +496,50 @@ async fn rejects_missing_symlinked_and_non_regular_session_files() {
         .await;
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn append_repairs_a_read_only_windows_session() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.create().await;
+            let mut permissions = fs::metadata(&fixture.file).await.unwrap().permissions();
+            permissions.set_readonly(true);
+            fs::set_permissions(&fixture.file, permissions)
+                .await
+                .unwrap();
+
+            assert_eq!(fixture.store.load(ID).await.unwrap().records.len(), 1);
+            assert!(
+                fs::metadata(&fixture.file)
+                    .await
+                    .unwrap()
+                    .permissions()
+                    .readonly()
+            );
+
+            fixture
+                .store
+                .append_assistant(answer("run-1"))
+                .await
+                .unwrap();
+            let snapshot = fixture.store.load(ID).await.unwrap();
+            assert_eq!(snapshot.records.len(), 2);
+            assert!(matches!(
+                &snapshot.records[1],
+                DirectSessionRecordV1::Assistant(record) if record.content == "answer"
+            ));
+            assert!(
+                !fs::metadata(&fixture.file)
+                    .await
+                    .unwrap()
+                    .permissions()
+                    .readonly()
+            );
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn rejects_an_oversized_or_mismatched_inspected_header() {
     LocalSet::new()
