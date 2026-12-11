@@ -95,9 +95,7 @@ impl HttpRouteContext {
         match (self.ingress, &self.principal) {
             (
                 RouteIngress::Browser,
-                Some(
-                    principal @ (ServerPrincipal::Local | ServerPrincipal::Authenticated { .. }),
-                ),
+                Some(principal @ (ServerPrincipal::Local | ServerPrincipal::Authenticated { .. })),
             ) => Some(principal),
             _ => None,
         }
@@ -549,7 +547,10 @@ mod tests {
             Some(&authenticated)
         );
         assert_eq!(HttpRouteContext::new(None, peer).browser_principal(), None);
-        assert_eq!(HttpRouteContext::private_cli(None).browser_principal(), None);
+        assert_eq!(
+            HttpRouteContext::private_cli(None).browser_principal(),
+            None
+        );
         assert_eq!(
             HttpRouteContext::delegated("executor-fixture".into(), peer, || Ok(()))
                 .browser_principal(),

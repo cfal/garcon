@@ -28,6 +28,7 @@ pub(crate) struct PreviewContext<'a> {
 pub(crate) struct ResolvedAgent {
     pub(crate) agent_id: String,
     pub(crate) selection: ResolvedStartSelection,
+    pub(crate) provider_revision: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -119,9 +120,10 @@ fn resolve_action(
                     target.agent_id.clone()
                 }
             };
-            let previewed = resolve_agent(context, action, &executor_id, &agent_id, &mut inherited)
-                .map_err(|message| diagnostics.push(error("workflow-agent-selection", message)))
-                .ok()?;
+            let (previewed, provider_revision) =
+                resolve_agent(context, action, &executor_id, &agent_id, &mut inherited)
+                    .map_err(|message| diagnostics.push(error("workflow-agent-selection", message)))
+                    .ok()?;
             requires_bypass = previewed.requires_bypass_confirmation();
             let selection = previewed.effective;
             let model = &selection.model_selection;
@@ -131,7 +133,11 @@ fn resolve_action(
             shown.model_endpoint_id = model.model_endpoint_id.clone();
             shown.permission_mode = Some(selection.permission_mode);
             shown.thinking_mode = Some(selection.thinking_mode);
-            Some((agent_id, selection))
+            Some(ResolvedAgent {
+                agent_id,
+                selection,
+                provider_revision,
+            })
         }
         WorkflowActionKind::Shell | WorkflowActionKind::UserDecision => None,
     };
@@ -163,10 +169,7 @@ fn resolve_action(
                 kind: action.kind,
                 executor_id,
                 project_path,
-                agent: selection.map(|(agent_id, selection)| ResolvedAgent {
-                    agent_id,
-                    selection,
-                }),
+                agent: selection,
             },
             requires_bypass,
         },
@@ -179,7 +182,7 @@ fn resolve_agent(
     executor_id: &str,
     agent_id: &str,
     inherited: &mut Vec<String>,
-) -> Result<PreviewStartSelection, String> {
+) -> Result<(PreviewStartSelection, Option<i64>), String> {
     let declared = &action.settings;
     let catalog = context
         .catalogs
@@ -219,7 +222,19 @@ fn resolve_agent(
     if selection.permission_mode_inherited {
         inherited.push("permissionMode".into());
     }
-    Ok(selection)
+    let provider_revision = selection
+        .effective
+        .model_selection
+        .api_provider_id
+        .as_deref()
+        .and_then(|provider| {
+            catalog["catalog"]["apiProviders"]
+                .as_array()?
+                .iter()
+                .find(|entry| entry["id"].as_str() == Some(provider))?["revision"]
+                .as_i64()
+        });
+    Ok((selection, provider_revision))
 }
 
 fn fork_pairs(context: &PreviewContext<'_>, resolved: &[ResolvedAction]) -> Vec<WorkflowForkPair> {
@@ -230,13 +245,14 @@ fn fork_pairs(context: &PreviewContext<'_>, resolved: &[ResolvedAction]) -> Vec<
     let mut pairs = Vec::new();
     for action in &context.program.actions {
         for source_id in &action.fork_sources {
-            let (status, reason) = match (by_id.get(source_id.as_str()), by_id.get(action.id.as_str())) {
-                (Some(source), Some(target)) => fork_support(context, source, target),
-                _ => (
-                    WorkflowForkSupport::Refused,
-                    Some("The fork source or target could not be resolved.".to_owned()),
-                ),
-            };
+            let (status, reason) =
+                match (by_id.get(source_id.as_str()), by_id.get(action.id.as_str())) {
+                    (Some(source), Some(target)) => fork_support(context, source, target),
+                    _ => (
+                        WorkflowForkSupport::Refused,
+                        Some("The fork source or target could not be resolved.".to_owned()),
+                    ),
+                };
             pairs.push(WorkflowForkPair {
                 source_action_id: source_id.clone(),
                 target_action_id: action.id.clone(),
@@ -258,10 +274,12 @@ fn fork_support(
         Some(ResolvedAgent {
             agent_id: source_agent,
             selection: source_selection,
+            ..
         }),
         Some(ResolvedAgent {
             agent_id: target_agent,
             selection: target_selection,
+            ..
         }),
     ) = (&source.agent, &target.agent)
     else {

@@ -158,7 +158,10 @@ fn an_inherited_bypass_default_requires_confirmation_instead_of_failing() {
         preview.actions[1].settings.permission_mode,
         Some(PermissionMode::Plan)
     );
-    assert_eq!(preview.actions[1].settings.model.as_deref(), Some("native-b"));
+    assert_eq!(
+        preview.actions[1].settings.model.as_deref(),
+        Some("native-b")
+    );
     assert!(
         !preview.actions[1]
             .inherited
@@ -242,7 +245,11 @@ fn shows_shell_scripts_and_charges_only_effectful_actions() {
         fields: WorkflowSchema::new(),
     }];
     let program = program(vec![shell, review]);
-    let preview = preview(&program, &defaults(PermissionMode::Default), &BTreeMap::new());
+    let preview = preview(
+        &program,
+        &defaults(PermissionMode::Default),
+        &BTreeMap::new(),
+    );
     assert!(preview.is_launchable(), "{:?}", preview.diagnostics);
     let [shell, review] = preview.actions.as_slice() else {
         panic!("two actions");
@@ -285,7 +292,10 @@ fn classifies_each_declared_fork_pair_before_launch() {
     };
     use WorkflowForkSupport::*;
     assert_eq!(
-        statuses(&catalogs(&[("agent-a", true, true), ("agent-b", true, true)])),
+        statuses(&catalogs(&[
+            ("agent-a", true, true),
+            ("agent-b", true, true)
+        ])),
         [
             ("write->fix".to_owned(), Supported),
             ("fix->fix".to_owned(), Supported),
@@ -296,11 +306,17 @@ fn classifies_each_declared_fork_pair_before_launch() {
         ]
     );
     assert_eq!(
-        statuses(&catalogs(&[("agent-a", true, false), ("agent-b", true, false)]))[0],
+        statuses(&catalogs(&[
+            ("agent-a", true, false),
+            ("agent-b", true, false)
+        ]))[0],
         ("write->fix".to_owned(), Refused)
     );
     assert_eq!(
-        statuses(&catalogs(&[("agent-a", false, false), ("agent-b", false, false)]))[0],
+        statuses(&catalogs(&[
+            ("agent-a", false, false),
+            ("agent-b", false, false)
+        ]))[0],
         ("write->fix".to_owned(), Refused)
     );
 }

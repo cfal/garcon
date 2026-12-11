@@ -3,11 +3,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use garcon_contract::{
-    workflows::{
-        WorkflowBundle, WorkflowFixture, WorkflowLimits, WorkflowObservation,
-        WorkflowSimulationKind, WorkflowSimulationStatus,
-    },
+use garcon_contract::workflows::{
+    WorkflowBundle, WorkflowFixture, WorkflowLimits, WorkflowObservation, WorkflowSimulationKind,
+    WorkflowSimulationStatus,
 };
 use garcon_http::routes::workflows::WorkflowPrincipal;
 use tokio_util::sync::CancellationToken;
