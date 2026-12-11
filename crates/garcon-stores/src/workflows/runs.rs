@@ -81,12 +81,10 @@ fn validate_snapshot(snapshot: &RunSnapshot) -> FaultResult<String> {
 }
 
 fn validate_budget(budget: &RunBudget) -> FaultResult<()> {
-    for (action, launches) in
-        std::iter::once((&String::new(), &budget.launches)).chain(&budget.per_action)
-    {
-        if !action.is_empty() {
-            validation::id("actionId", action)?;
-        }
+    for action in budget.per_action.keys() {
+        validation::id("actionId", action)?;
+    }
+    for launches in std::iter::once(&budget.launches).chain(budget.per_action.values()) {
         if *launches > MAX_LAUNCH_BUDGET {
             return Err(limit_reached(format!(
                 "A launch budget is limited to {MAX_LAUNCH_BUDGET}."

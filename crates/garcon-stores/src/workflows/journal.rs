@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use garcon_contract::workflows::{
     WorkflowCause, WorkflowDiagnostic, WorkflowOperationKind, WorkflowOperationStatus,
@@ -198,7 +198,21 @@ pub(crate) fn commit(
         }
     }
     let mut deliveries = Vec::with_capacity(commit.deliveries.len());
+    let mut named = HashMap::new();
     for delivery in &commit.deliveries {
+        let key = (
+            &delivery.producer_operation_id,
+            &delivery.signal_id,
+            &delivery.item_key,
+            &delivery.subscription_id,
+        );
+        match named.insert(key, &delivery.operation_id) {
+            Some(previous) if previous == &delivery.operation_id => continue,
+            Some(_) => {
+                return Err(invalid("A commit assigns one delivery to two operations."));
+            }
+            None => {}
+        }
         match assigned_delivery(db, run_id, delivery)? {
             Some(assigned) if assigned == delivery.operation_id => {
                 deliveries.push((delivery, true))

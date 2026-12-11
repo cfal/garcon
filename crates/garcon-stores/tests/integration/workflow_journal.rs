@@ -1572,3 +1572,99 @@ fn a_snapshot_must_pin_the_bundle_its_source_resolves_to() {
     assert_eq!(run.snapshot.target.agent_id, "agent-a");
     harness.close();
 }
+
+#[test]
+fn malformed_requests_are_refused_without_fencing_the_store() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    let mut colliding = snapshot(1);
+    colliding.budget.per_action = BTreeMap::from([(String::new(), 1)]);
+    let started = harness.block(harness.journal.start_run(StartRunRequest {
+        receipt: receipt("start-empty-scope"),
+        run_id: RUN.into(),
+        source: RunSource::Draft {
+            bundle: bundle("return 1"),
+        },
+        snapshot: colliding,
+    }));
+    assert_eq!(kind(started), WorkflowStoreErrorKind::Invalid);
+    assert!(harness.journal.is_available());
+
+    let mut folded = bundle("return 1");
+    folded
+        .bundle
+        .files
+        .insert("Main.lua".into(), "return 2".into());
+    folded.digest = folded.bundle.digest();
+    let published = harness.block(harness.journal.publish(PublishRequest {
+        receipt: receipt("publish-folded"),
+        definition_id: "review".into(),
+        name: "Review".into(),
+        expected_head: None,
+        bundle: folded,
+    }));
+    assert_eq!(kind(published), WorkflowStoreErrorKind::Invalid);
+    assert!(harness.journal.is_available());
+
+    harness.start(5);
+    let research = agent(0, "research");
+    harness.commit_with(JournalCommit {
+        expected_version: 0,
+        operations: vec![research.clone()],
+        subscriptions: vec![NewSubscription {
+            producer_operation_id: research.id.clone(),
+            signal_id: "finding".into(),
+            subscription_id: "verify".into(),
+        }],
+        deliveries: Vec::new(),
+        terminal: None,
+    });
+    harness.claim(&research.id, "a");
+    let data = BTreeMap::from([("text".into(), json!("finding"))]);
+    harness
+        .block(harness.journal.record_signal(SignalRequest {
+            run_id: RUN.into(),
+            producer_operation_id: research.id.clone(),
+            attempt: 1,
+            signal_id: "finding".into(),
+            item_key: "F-1".into(),
+            digest: workflow_data_digest(&data),
+            data,
+        }))
+        .unwrap();
+    let (child, other) = (
+        operation(&["0:verify:F-1"], 0, "verify", WorkflowOperationKind::Agent),
+        operation(&["0:verify:F-1"], 1, "verify", WorkflowOperationKind::Agent),
+    );
+    let delivery = |operation: &NewOperation| NewDelivery {
+        producer_operation_id: research.id.clone(),
+        signal_id: "finding".into(),
+        item_key: "F-1".into(),
+        subscription_id: "verify".into(),
+        operation_id: operation.id.clone(),
+    };
+    let conflicting = harness.block(harness.journal.commit(
+        RUN.into(),
+        JournalCommit {
+            expected_version: harness.version(),
+            operations: vec![child.clone(), other.clone()],
+            subscriptions: Vec::new(),
+            deliveries: vec![delivery(&child), delivery(&other)],
+            terminal: None,
+        },
+    ));
+    assert_eq!(kind(conflicting), WorkflowStoreErrorKind::Invalid);
+    assert!(harness.journal.is_available());
+    assert!(matches!(
+        harness.commit_with(JournalCommit {
+            expected_version: harness.version(),
+            operations: vec![child.clone()],
+            subscriptions: Vec::new(),
+            deliveries: vec![delivery(&child), delivery(&child)],
+            terminal: None,
+        }),
+        CommitOutcome::Committed { admitted, .. } if admitted == [child.id.clone()]
+    ));
+    assert!(harness.journal.is_available());
+    harness.close();
+}
