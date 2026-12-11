@@ -19,8 +19,7 @@ use crate::{
 
 use super::{
     LOGGER, LedgerKey, TranscriptLedgerStore, TranscriptWatermark, require_current,
-    require_writable_ledger,
-    residency::CheckoutReason,
+    require_writable_ledger, residency::CheckoutReason,
 };
 
 impl TranscriptLedgerStore {
