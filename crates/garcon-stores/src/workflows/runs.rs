@@ -81,12 +81,10 @@ fn validate_snapshot(snapshot: &RunSnapshot) -> FaultResult<String> {
 }
 
 fn validate_budget(budget: &RunBudget) -> FaultResult<()> {
-    for (action, launches) in
-        std::iter::once((&String::new(), &budget.launches)).chain(&budget.per_action)
-    {
-        if !action.is_empty() {
-            validation::id("actionId", action)?;
-        }
+    for action in budget.per_action.keys() {
+        validation::id("actionId", action)?;
+    }
+    for launches in std::iter::once(&budget.launches).chain(budget.per_action.values()) {
         if *launches > MAX_LAUNCH_BUDGET {
             return Err(limit_reached(format!(
                 "A launch budget is limited to {MAX_LAUNCH_BUDGET}."
@@ -102,7 +100,7 @@ pub(crate) fn start_run(
     request: &StartRunRequest,
     now: &str,
 ) -> FaultResult<StartedRun> {
-    with_receipt(db, &request.receipt, "start-run", request, || {
+    with_receipt(db, &request.receipt, || {
         validation::id("runId", &request.run_id)?;
         let snapshot = validate_snapshot(&request.snapshot)?;
         let live: u64 = db.query_row(
@@ -348,7 +346,7 @@ fn set_status(
 }
 
 pub(crate) fn stop(db: &Connection, request: &StopRequest, now: &str) -> FaultResult<StoppedRun> {
-    with_receipt(db, &request.receipt, "stop", request, || {
+    with_receipt(db, &request.receipt, || {
         let state = run_state(db, &request.run_id)?;
         if state.archived {
             return Err(conflict("An archived run cannot be stopped."));
@@ -394,7 +392,7 @@ pub(crate) fn abandon(
     request: &AbandonRequest,
     now: &str,
 ) -> FaultResult<AbandonedRun> {
-    with_receipt(db, &request.receipt, "abandon", request, || {
+    with_receipt(db, &request.receipt, || {
         let state = run_state(db, &request.run_id)?;
         if state.archived
             || !matches!(
@@ -459,7 +457,7 @@ pub(crate) fn archive(
     request: &ArchiveRequest,
     now: &str,
 ) -> FaultResult<ArchivedRun> {
-    with_receipt(db, &request.receipt, "archive", request, || {
+    with_receipt(db, &request.receipt, || {
         let state = run_state(db, &request.run_id)?;
         if state.archived {
             return Err(conflict("The run is already archived."));
@@ -470,6 +468,17 @@ pub(crate) fn archive(
         if !claimed_attempts(db, &request.run_id)?.is_empty() {
             return Err(conflict(
                 "A live workflow attempt must settle before the run can be archived.",
+            ));
+        }
+        if state.status != RunStatus::Abandoned
+            && db
+                .prepare_cached(
+                    "SELECT 1 FROM workflow_attempts WHERE run_id = ? AND status = 'unknown' LIMIT 1",
+                )?
+                .exists([&request.run_id])?
+        {
+            return Err(conflict(
+                "Reconcile or abandon attempts with unknown outcomes before archiving the run.",
             ));
         }
         let mark = RunMark {
@@ -492,7 +501,7 @@ pub(crate) fn extend_budget(
     request: &ExtendBudgetRequest,
     now: &str,
 ) -> FaultResult<BudgetExtended> {
-    with_receipt(db, &request.receipt, "extend-budget", request, || {
+    with_receipt(db, &request.receipt, || {
         let state = run_state(db, &request.run_id)?;
         state.require_admitting()?;
         if state.journal_version != request.expected_version {
@@ -505,6 +514,7 @@ pub(crate) fn extend_budget(
         validation::id("previewDigest", &request.consent.preview_digest)?;
         validation::id("confirmedBy", &request.consent.confirmed_by)?;
         let budget = &request.budget;
+        let mut raised = false;
         for (scope, limit) in std::iter::once((TOTAL_SCOPE, budget.launches)).chain(
             budget
                 .per_action
@@ -526,13 +536,17 @@ pub(crate) fn extend_budget(
                 Some(current) if limit < current => {
                     return Err(invalid("A budget extension cannot lower a limit."));
                 }
-                Some(_) => {
+                Some(current) => {
+                    raised |= limit > current;
                     db.prepare_cached(
                         "UPDATE workflow_budgets SET launch_limit = ? WHERE run_id = ? AND scope = ?",
                     )?
                     .execute(params![limit, request.run_id, scope])?;
                 }
             }
+        }
+        if !raised {
+            return Err(invalid("A budget extension must raise at least one limit."));
         }
         let released: Vec<String> = rows(
             db,
@@ -553,7 +567,7 @@ pub(crate) fn extend_budget(
                 budget: request.budget.clone(),
                 consent: request.consent.clone(),
             },
-            false,
+            true,
         )?;
         Ok(BudgetExtended {
             version,
