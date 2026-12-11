@@ -200,6 +200,27 @@ pub(super) async fn start_chats<'r>(
     Ok(chats)
 }
 
+fn start_ledger_migration(
+    chats: &StartedChatSurface,
+    config: &ServerConfig,
+) -> Rc<LedgerMigration> {
+    let registry = chats.registry();
+    let coordinator = chats.execution.runtime.coordinator.clone();
+    let agents = chats.agent_registry().clone();
+    LedgerMigration::start(
+        &chats.execution.start_commands.transcript_store,
+        LedgerMigrationPorts {
+            chat_exists: Rc::new(move |chat_id| registry.has_chat(chat_id)),
+            chat_busy: Rc::new(move |chat_id| coordinator.owns_execution(chat_id)),
+            has_live_turns: Rc::new(move || agents.get_running_session_count() != 0),
+        },
+        LedgerMigrationOptions {
+            startup_delay: config.ledger_migration_delay,
+            ..Default::default()
+        },
+    )
+}
+
 pub(super) struct FeatureInputs {
     pub telegram: Rc<TelegramSettingsStore>,
     pub prepared_reviews: PreparedPullRequestReviews,
