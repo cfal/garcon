@@ -36,7 +36,7 @@ use crate::{
     tool_use_converter::convert_factory_tool_use,
 };
 
-pub struct FactoryStoredEventWithSource {
+pub(crate) struct FactoryStoredEventWithSource {
     pub event: Value,
     pub source: Option<NativeMessageSource>,
 }
@@ -121,7 +121,7 @@ async fn find_file_with_suffix(
     Ok(candidate)
 }
 
-pub async fn get_factory_session_discovery_entry(
+pub(crate) async fn get_factory_session_discovery_entry(
     session_id: &str,
     home: Option<&str>,
     signal: Option<&CancellationToken>,
@@ -307,7 +307,7 @@ fn assert_importable_event(event: &Value) -> ExecutorResult<()> {
     Ok(())
 }
 
-pub fn load_factory_chat_messages_from_events(
+pub(crate) fn load_factory_chat_messages_from_events(
     events: impl IntoIterator<Item = FactoryStoredEventWithSource>,
     clock: &dyn Clock,
 ) -> ExecutorResult<Vec<NativeSourced<ChatMessage>>> {
@@ -426,7 +426,7 @@ fn append_factory_event_messages(
     Ok(())
 }
 
-pub fn factory_stored_event_activity_timestamp(
+pub(crate) fn factory_stored_event_activity_timestamp(
     value: &Value,
 ) -> ExecutorResult<OptionalNullable<String>> {
     if !matches!(value["type"].as_str(), Some("session_start" | "message")) {

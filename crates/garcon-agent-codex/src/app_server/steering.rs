@@ -19,7 +19,7 @@ use super::{
     request_builders::{CodexUserInput, build_user_input},
 };
 
-pub async fn steer_codex_session(
+pub(crate) async fn steer_codex_session(
     client: &CodexAppServerClient,
     thread_id: &str,
     expected_turn_id: &str,
@@ -69,7 +69,7 @@ pub async fn steer_codex_session(
     }
 }
 
-pub fn rejected_codex_steer(
+pub(crate) fn rejected_codex_steer(
     reason: AgentSteerRejectionReason,
     message: impl Into<String>,
 ) -> AgentSteerResult {
@@ -115,7 +115,7 @@ pub fn classify_codex_steer_rejection(error: &CodexAppServerRpcError) -> AgentSt
     )
 }
 
-pub fn is_no_active_turn_error(error: &(dyn Error + 'static)) -> bool {
+pub(crate) fn is_no_active_turn_error(error: &(dyn Error + 'static)) -> bool {
     static NO_ACTIVE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"(?i-u:no active turn|expected turn(?u:[^\n\r\x{2028}\x{2029}])*",
@@ -126,7 +126,7 @@ pub fn is_no_active_turn_error(error: &(dyn Error + 'static)) -> bool {
     NO_ACTIVE.is_match(&error.to_string())
 }
 
-pub fn is_active_turn_not_steerable_error(error: &(dyn Error + 'static)) -> bool {
+pub(crate) fn is_active_turn_not_steerable_error(error: &(dyn Error + 'static)) -> bool {
     if error
         .downcast_ref::<CodexAppServerRpcError>()
         .and_then(|rpc| rpc.data.as_ref())
@@ -145,7 +145,7 @@ pub fn is_active_turn_not_steerable_error(error: &(dyn Error + 'static)) -> bool
     NOT_STEERABLE.is_match(&error.to_string())
 }
 
-pub fn actual_turn_id_from_steer_mismatch(error: &(dyn Error + 'static)) -> Option<String> {
+pub(crate) fn actual_turn_id_from_steer_mismatch(error: &(dyn Error + 'static)) -> Option<String> {
     static MISMATCH: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^expected active turn id `[^`]+` but found `([^`]+)`$")
             .expect("Codex turn ID mismatch pattern")

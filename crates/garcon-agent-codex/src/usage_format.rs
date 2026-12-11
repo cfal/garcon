@@ -78,7 +78,7 @@ pub struct CodexUsageState {
     saw_usage_record: bool,
 }
 
-pub fn create_codex_usage_state() -> CodexUsageState {
+pub(crate) fn create_codex_usage_state() -> CodexUsageState {
     CodexUsageState::default()
 }
 

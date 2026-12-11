@@ -19,7 +19,7 @@ use crate::config::PiConfig;
 use crate::pi_process_lifecycle::exit_code;
 use crate::pi_rpc_protocol::PiThinkingLevel;
 
-pub const PI_READ_ONLY_TOOLS: [&str; 4] = ["read", "grep", "find", "ls"];
+pub(crate) const PI_READ_ONLY_TOOLS: [&str; 4] = ["read", "grep", "find", "ls"];
 
 pub const PI_PLAN_PREFIX: &str = concat!(
     "You are operating in Garcon plan mode.\n",
@@ -35,7 +35,7 @@ const PI_NESTED_SESSION_ENV: [&str; 5] = [
     "PI_CODING_AGENT_SESSION_DIR",
 ];
 
-pub fn map_thinking_mode(mode: Option<ThinkingMode>) -> Option<PiThinkingLevel> {
+pub(crate) fn map_thinking_mode(mode: Option<ThinkingMode>) -> Option<PiThinkingLevel> {
     Some(match mode? {
         ThinkingMode::None => PiThinkingLevel::Off,
         ThinkingMode::Low => PiThinkingLevel::Low,
@@ -91,7 +91,7 @@ pub fn build_pi_cli_env(overrides: Option<&IndexMap<String, String>>) -> IndexMa
     env
 }
 
-pub fn build_pi_rpc_spawn_command(
+pub(crate) fn build_pi_rpc_spawn_command(
     config: &PiConfig,
     model: &str,
     thinking: Option<PiThinkingLevel>,
@@ -117,7 +117,7 @@ pub fn build_pi_rpc_spawn_command(
     Ok(args)
 }
 
-pub async fn pipe_pi_stderr(
+pub(crate) async fn pipe_pi_stderr(
     logger: &dyn AgentLogger,
     session_id: &str,
     stderr: impl AsyncRead + Unpin,

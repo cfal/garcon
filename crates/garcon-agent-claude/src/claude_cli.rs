@@ -99,10 +99,10 @@ mod settlement;
 mod stream;
 mod turns;
 
-pub type ClaudeStreamHandler = dyn Fn(&Rc<ClaudeRunningSession>, Opaque);
+pub(crate) type ClaudeStreamHandler = dyn Fn(&Rc<ClaudeRunningSession>, Opaque);
 const CLAUDE_INITIALIZE_TIMEOUT: Duration = Duration::from_secs(60);
 
-pub struct ClaudeCli {
+pub(crate) struct ClaudeCli {
     pub logger: Rc<dyn AgentLogger>,
     pub control: ClaudeControlBroker,
     pub publisher: ClaudeTurnPublisher,
@@ -126,7 +126,7 @@ impl ClaudeCli {
         Self::with_executable_reader(Rc::new(move || Ok(executable())), logger)
     }
 
-    pub fn with_executable_reader(
+    pub(crate) fn with_executable_reader(
         executable: Rc<dyn Fn() -> ExecutorResult<OsString>>,
         logger: Rc<dyn AgentLogger>,
     ) -> Rc<Self> {
@@ -186,11 +186,11 @@ impl ClaudeCli {
         })
     }
 
-    pub fn session(&self, id: &str) -> Option<Rc<ClaudeRunningSession>> {
+    pub(crate) fn session(&self, id: &str) -> Option<Rc<ClaudeRunningSession>> {
         self.sessions.borrow().get(id).cloned()
     }
 
-    pub fn register_session(
+    pub(crate) fn register_session(
         &self,
         session: Rc<ClaudeRunningSession>,
     ) -> Option<Rc<ClaudeRunningSession>> {
@@ -199,7 +199,7 @@ impl ClaudeCli {
             .insert(session.id.clone(), session)
     }
 
-    pub fn begin_turn(
+    pub(crate) fn begin_turn(
         &self,
         session: &ClaudeRunningSession,
         operation: AgentRuntimeOperation,
@@ -216,7 +216,7 @@ impl ClaudeCli {
         Ok(turn)
     }
 
-    pub fn running_sessions(&self) -> Vec<AgentRunningSession> {
+    pub(crate) fn running_sessions(&self) -> Vec<AgentRunningSession> {
         self.sessions
             .borrow()
             .values()

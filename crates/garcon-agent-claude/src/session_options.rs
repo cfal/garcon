@@ -2,7 +2,7 @@ use garcon_contract::chat_modes::{ClaudeThinkingMode, PermissionMode, ThinkingMo
 use indexmap::IndexMap;
 
 #[derive(Clone)]
-pub struct ClaudeSessionOptions {
+pub(crate) struct ClaudeSessionOptions {
     pub agent_session_id: String,
     pub chat_id: String,
     pub project_path: String,
@@ -13,7 +13,7 @@ pub struct ClaudeSessionOptions {
     pub env_overrides: Option<IndexMap<String, String>>,
 }
 
-pub fn merge_claude_session_options(
+pub(crate) fn merge_claude_session_options(
     current: &ClaudeSessionOptions,
     mut next: ClaudeSessionOptions,
 ) -> ClaudeSessionOptions {
@@ -24,7 +24,7 @@ pub fn merge_claude_session_options(
     next
 }
 
-pub fn normalize_claude_thinking_mode_for_state(
+pub(crate) fn normalize_claude_thinking_mode_for_state(
     claude_thinking_mode: Option<ClaudeThinkingMode>,
 ) -> ClaudeThinkingMode {
     claude_thinking_mode.unwrap_or(ClaudeThinkingMode::Auto)

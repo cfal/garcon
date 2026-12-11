@@ -23,12 +23,12 @@ use tokio::{
     time::{Duration, sleep},
 };
 
-pub const AGY_STEER_REFUSAL: &str = "Can't add this prompt to session: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again";
+pub(crate) const AGY_STEER_REFUSAL: &str = "Can't add this prompt to session: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again";
 
 type Settled<T> = Result<T, Rc<io::Error>>;
 type Resolver<T> = Rc<RefCell<Option<oneshot::Sender<Settled<T>>>>>;
 
-pub struct Deferred<T> {
+pub(crate) struct Deferred<T> {
     sender: Resolver<T>,
     future: Shared<LocalBoxFuture<'static, Settled<T>>>,
 }
@@ -43,7 +43,7 @@ impl<T: Clone + 'static> Clone for Deferred<T> {
 }
 
 impl<T: Clone + 'static> Deferred<T> {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let (sender, receiver) = oneshot::channel();
         let waiting: LocalBoxFuture<'static, Result<T, Rc<io::Error>>> = Box::pin(async move {
             receiver
@@ -56,13 +56,13 @@ impl<T: Clone + 'static> Deferred<T> {
         }
     }
 
-    pub fn resolve(&self, value: T) {
+    pub(crate) fn resolve(&self, value: T) {
         if let Some(sender) = self.sender.borrow_mut().take() {
             let _ = sender.send(Ok(value));
         }
     }
 
-    pub fn reject(&self, message: &str) {
+    pub(crate) fn reject(&self, message: &str) {
         if let Some(sender) = self.sender.borrow_mut().take() {
             let _ = sender.send(Err(Rc::new(io::Error::other(message.to_owned()))));
         }
@@ -77,7 +77,7 @@ impl<T: Clone + 'static> Future for Deferred<T> {
     }
 }
 
-pub fn settled_error(error: Rc<io::Error>) -> io::Error {
+pub(crate) fn settled_error(error: Rc<io::Error>) -> io::Error {
     io::Error::other(error.to_string())
 }
 
@@ -119,7 +119,7 @@ fn mode_option() -> Value {
     })
 }
 
-pub fn permission_options() -> Value {
+pub(crate) fn permission_options() -> Value {
     json!([
         { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
         { "optionId": "deny", "name": "Deny", "kind": "reject_once" },
@@ -127,7 +127,7 @@ pub fn permission_options() -> Value {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum CancelReply {
+pub(crate) enum CancelReply {
     Immediate,
     Deferred,
     Ignored,
@@ -145,7 +145,7 @@ struct CurrentProcess {
     exited: Deferred<i32>,
 }
 
-pub struct AgentState {
+pub(crate) struct AgentState {
     pub received: RefCell<Vec<Value>>,
     pub sessions: RefCell<BTreeSet<String>>,
     next_session: Cell<u32>,
@@ -178,7 +178,7 @@ pub struct AgentState {
 }
 
 #[derive(Clone)]
-pub struct FakeAntigravityAgent(Rc<AgentState>);
+pub(crate) struct FakeAntigravityAgent(Rc<AgentState>);
 
 impl Default for FakeAntigravityAgent {
     fn default() -> Self {
@@ -195,7 +195,7 @@ impl Deref for FakeAntigravityAgent {
 }
 
 impl FakeAntigravityAgent {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(Rc::new(AgentState {
             received: RefCell::default(),
             sessions: RefCell::default(),
@@ -232,44 +232,44 @@ impl FakeAntigravityAgent {
         }))
     }
 
-    pub fn add_session(&self, id: &str) {
+    pub(crate) fn add_session(&self, id: &str) {
         self.sessions.borrow_mut().insert(id.to_owned());
     }
 
-    pub fn received(&self) -> Vec<Value> {
+    pub(crate) fn received(&self) -> Vec<Value> {
         self.received.borrow().clone()
     }
 
-    pub fn requests(&self, method: &str) -> Vec<Value> {
+    pub(crate) fn requests(&self, method: &str) -> Vec<Value> {
         self.received()
             .into_iter()
             .filter(|frame| frame["method"] == method)
             .collect()
     }
 
-    pub fn received_methods(&self) -> Vec<String> {
+    pub(crate) fn received_methods(&self) -> Vec<String> {
         self.received()
             .iter()
             .filter_map(|frame| frame["method"].as_str().map(str::to_owned))
             .collect()
     }
 
-    pub fn answers(&self, id: &str) -> Vec<Value> {
+    pub(crate) fn answers(&self, id: &str) -> Vec<Value> {
         self.received()
             .into_iter()
             .filter(|frame| frame["id"] == id)
             .collect()
     }
 
-    pub fn result_for(&self, id: &str) -> Option<Value> {
+    pub(crate) fn result_for(&self, id: &str) -> Option<Value> {
         self.answers(id).into_iter().next()?.get("result").cloned()
     }
 
-    pub fn on_prompt(&self, script: impl Fn(&Self, &str) + 'static) {
+    pub(crate) fn on_prompt(&self, script: impl Fn(&Self, &str) + 'static) {
         *self.script.borrow_mut() = Rc::new(script);
     }
 
-    pub fn update(&self, session_id: &str, update: Value) {
+    pub(crate) fn update(&self, session_id: &str, update: Value) {
         self.send(json!({
             "jsonrpc": "2.0",
             "method": "session/update",
@@ -277,11 +277,16 @@ impl FakeAntigravityAgent {
         }));
     }
 
-    pub fn request_permission(&self, session_id: &str, tool_call_id: &str) {
+    pub(crate) fn request_permission(&self, session_id: &str, tool_call_id: &str) {
         self.request_permission_with(session_id, tool_call_id, permission_options());
     }
 
-    pub fn request_permission_with(&self, session_id: &str, tool_call_id: &str, options: Value) {
+    pub(crate) fn request_permission_with(
+        &self,
+        session_id: &str,
+        tool_call_id: &str,
+        options: Value,
+    ) {
         self.request_tool_permission(
             session_id,
             json!({
@@ -296,11 +301,11 @@ impl FakeAntigravityAgent {
         );
     }
 
-    pub fn stderr(&self, line: &str) {
+    pub(crate) fn stderr(&self, line: &str) {
         self.current_stderr(|stderr| stderr.enqueue(format!("{line}\n").as_bytes()));
     }
 
-    pub fn request_tool_permission(
+    pub(crate) fn request_tool_permission(
         &self,
         session_id: &str,
         tool_call: Value,
@@ -318,14 +323,14 @@ impl FakeAntigravityAgent {
         }));
     }
 
-    pub fn fail_prompt(&self, message: &str) {
+    pub(crate) fn fail_prompt(&self, message: &str) {
         let id = self.take_open_prompt().0;
         self.send(
             json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": message } }),
         );
     }
 
-    pub fn end_prompt(&self, stop_reason: &str, usage: Option<Value>) {
+    pub(crate) fn end_prompt(&self, stop_reason: &str, usage: Option<Value>) {
         let id = self.take_open_prompt().0;
         let mut result = json!({ "stopReason": stop_reason });
         if let Some(usage) = usage {
@@ -334,7 +339,7 @@ impl FakeAntigravityAgent {
         self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }));
     }
 
-    pub fn reply_to_prompt(&self, index: usize, reply: Value) {
+    pub(crate) fn reply_to_prompt(&self, index: usize, reply: Value) {
         let Some(frame) = self.requests("session/prompt").get(index).cloned() else {
             panic!("No prompt at index {index}");
         };
@@ -346,7 +351,7 @@ impl FakeAntigravityAgent {
         self.send(frame);
     }
 
-    pub fn batch_output(&self, emit: impl FnOnce()) {
+    pub(crate) fn batch_output(&self, emit: impl FnOnce()) {
         *self.batched.borrow_mut() = Some(Vec::new());
         emit();
         let batched = self.batched.borrow_mut().take().unwrap_or_default();
@@ -379,7 +384,7 @@ impl FakeAntigravityAgent {
         write(&mut current.streams.stderr.borrow_mut());
     }
 
-    pub fn end_prompt_at_eof(&self) {
+    pub(crate) fn end_prompt_at_eof(&self) {
         let id = self.take_open_prompt().0;
         self.current_stdout(|stdout| {
             stdout.enqueue(
@@ -389,21 +394,21 @@ impl FakeAntigravityAgent {
         self.close_stdout();
     }
 
-    pub fn crash(&self, code: i32) {
+    pub(crate) fn crash(&self, code: i32) {
         if let Some(current) = self.current.borrow().clone() {
             current.exited.resolve(code);
         }
     }
 
-    pub fn break_stdout(&self) {
+    pub(crate) fn break_stdout(&self) {
         self.current_stdout(|stdout| stdout.error("Synthetic stdout failure"));
     }
 
-    pub fn close_stdout(&self) {
+    pub(crate) fn close_stdout(&self) {
         self.current_stdout(FakePipe::close);
     }
 
-    pub fn process(&self) -> Box<dyn AcpProcess> {
+    pub(crate) fn process(&self) -> Box<dyn AcpProcess> {
         let current = Rc::new(CurrentProcess {
             streams: Rc::new(ProcessStreams {
                 stdout: Rc::new(RefCell::new(FakePipe::default())),

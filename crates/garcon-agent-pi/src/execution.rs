@@ -25,7 +25,7 @@ use crate::{
     runtime_types::{PiExecutionRequest, PiResumeRequest, PiStartRequest, PiStartedSession},
 };
 
-pub struct PiExecution {
+pub(crate) struct PiExecution {
     pub runtime: Rc<LazyPiRuntime>,
     pub native_sessions: Rc<PathNativeSessionCodec>,
 }

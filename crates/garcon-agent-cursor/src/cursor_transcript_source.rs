@@ -10,7 +10,7 @@ use crate::{
     },
 };
 
-pub struct CursorTranscriptReference {
+pub(crate) struct CursorTranscriptReference {
     pub agent_session_id: Option<String>,
     pub native_path: Option<String>,
     pub project_path: String,

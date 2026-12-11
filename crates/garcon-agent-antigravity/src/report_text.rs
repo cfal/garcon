@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::tool_call_snapshot::TrackedCall;
 
-pub fn raw_output_text(raw: Option<&Value>) -> &str {
+pub(crate) fn raw_output_text(raw: Option<&Value>) -> &str {
     raw.and_then(|raw| {
         raw.as_str()
             .or_else(|| raw.get("output").and_then(Value::as_str))
@@ -16,11 +16,11 @@ pub fn raw_output_text(raw: Option<&Value>) -> &str {
     .unwrap_or_default()
 }
 
-pub fn block_text(block: &Value) -> &str {
+pub(crate) fn block_text(block: &Value) -> &str {
     tool_result_text_part(block).map_or("", |part| part.text)
 }
 
-pub fn joined_report_text(blocks: &[Value]) -> String {
+pub(crate) fn joined_report_text(blocks: &[Value]) -> String {
     blocks
         .iter()
         .map(block_text)
@@ -30,7 +30,7 @@ pub fn joined_report_text(blocks: &[Value]) -> String {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct TextEcho {
+pub(crate) struct TextEcho {
     pub first: usize,
     pub last: usize,
 }
@@ -67,7 +67,7 @@ fn overlapping_starts(text: &[u16], pattern: &[u16]) -> impl Iterator<Item = usi
         })
 }
 
-pub fn text_echoes(blocks: &[Value], output: &str) -> Vec<TextEcho> {
+pub(crate) fn text_echoes(blocks: &[Value], output: &str) -> Vec<TextEcho> {
     if output.is_empty() {
         return Vec::new();
     }
@@ -122,14 +122,14 @@ pub fn text_echoes(blocks: &[Value], output: &str) -> Vec<TextEcho> {
     }
 }
 
-pub fn unique_echo(matches: &[TextEcho]) -> Option<TextEcho> {
+pub(crate) fn unique_echo(matches: &[TextEcho]) -> Option<TextEcho> {
     match matches {
         [echo] => Some(*echo),
         _ => None,
     }
 }
 
-pub fn independent_text_indices(blocks: &[Value], echoes: &[TextEcho]) -> Vec<usize> {
+pub(crate) fn independent_text_indices(blocks: &[Value], echoes: &[TextEcho]) -> Vec<usize> {
     let mut run = 0;
     blocks
         .iter()
@@ -154,7 +154,7 @@ fn narrative(blocks: &[Value], echoes: &[TextEcho]) -> String {
         .join("\n")
 }
 
-pub fn prefers_report_content(
+pub(crate) fn prefers_report_content(
     previous: Option<&TrackedCall>,
     raw: Option<&Value>,
     blocks: Option<&Rc<Vec<Value>>>,
@@ -191,7 +191,7 @@ pub fn prefers_report_content(
     true
 }
 
-pub fn primary_text_indices(blocks: &[Value], matched: Option<TextEcho>) -> Vec<usize> {
+pub(crate) fn primary_text_indices(blocks: &[Value], matched: Option<TextEcho>) -> Vec<usize> {
     blocks
         .iter()
         .enumerate()

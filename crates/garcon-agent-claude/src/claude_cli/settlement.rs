@@ -1,11 +1,11 @@
 use super::*;
 
 impl ClaudeCli {
-    pub fn finish_turn(&self, session: &ClaudeRunningSession) {
+    pub(crate) fn finish_turn(&self, session: &ClaudeRunningSession) {
         self.settle_turn(session, None);
     }
 
-    pub fn fail_session(&self, session: &ClaudeRunningSession, message: String) {
+    pub(crate) fn fail_session(&self, session: &ClaudeRunningSession, message: String) {
         self.settle_turn(session, Some(message));
     }
 

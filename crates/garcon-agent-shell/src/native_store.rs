@@ -26,7 +26,7 @@ const SCHEMA: &str = "CREATE TABLE session (version INTEGER NOT NULL, id TEXT NO
 mod database;
 use database::{Database, Session, SessionGuard};
 
-pub struct ShellNativeStore {
+pub(crate) struct ShellNativeStore {
     agent_id: String,
     storage: Rc<dyn AgentScopedStorage>,
     clock: Rc<dyn Clock>,
@@ -35,7 +35,7 @@ pub struct ShellNativeStore {
 }
 
 impl ShellNativeStore {
-    pub fn new(
+    pub(crate) fn new(
         agent_id: String,
         storage: Rc<dyn AgentScopedStorage>,
         clock: Rc<dyn Clock>,
@@ -49,7 +49,7 @@ impl ShellNativeStore {
         }
     }
 
-    pub async fn directory(&self) -> ExecutorResult<&str> {
+    pub(crate) async fn directory(&self) -> ExecutorResult<&str> {
         let directory = self
             .directory
             .get_or_try_init(|| async {
@@ -69,7 +69,7 @@ impl ShellNativeStore {
         Ok(directory)
     }
 
-    pub async fn initialize(&self) -> ExecutorResult<()> {
+    pub(crate) async fn initialize(&self) -> ExecutorResult<()> {
         let directory = self.directory().await?;
         let mut entries = fs::read_dir(directory).await?;
         while let Some(entry) = entries.next_entry().await? {
@@ -87,7 +87,7 @@ impl ShellNativeStore {
         Ok(())
     }
 
-    pub fn reference(&self, session_id: &str) -> ExecutorResult<AgentNativeSessionRef> {
+    pub(crate) fn reference(&self, session_id: &str) -> ExecutorResult<AgentNativeSessionRef> {
         if !valid_id(session_id) {
             return Err("Invalid shell session ID".into());
         }
@@ -98,7 +98,7 @@ impl ShellNativeStore {
         })
     }
 
-    pub fn session_id<'a>(
+    pub(crate) fn session_id<'a>(
         &self,
         reference: Option<&'a AgentNativeSessionRef>,
         expected: Option<&str>,
@@ -119,7 +119,7 @@ impl ShellNativeStore {
             .ok_or_else(unavailable)
     }
 
-    pub async fn path(&self, session_id: &str) -> ExecutorResult<String> {
+    pub(crate) async fn path(&self, session_id: &str) -> ExecutorResult<String> {
         self.reference(session_id)?;
         Ok(native::join(&[
             self.directory().await?,
@@ -127,7 +127,11 @@ impl ShellNativeStore {
         ]))
     }
 
-    pub async fn create(&self, session_id: &str, chat_id: &str) -> ExecutorResult<NativeLog> {
+    pub(crate) async fn create(
+        &self,
+        session_id: &str,
+        chat_id: &str,
+    ) -> ExecutorResult<NativeLog> {
         let path = self.path(session_id).await?;
         let guard = self.acquire(session_id).await?;
         let mut options = fs::OpenOptions::new();
@@ -161,7 +165,7 @@ impl ShellNativeStore {
         result
     }
 
-    pub async fn load(&self, session_id: &str, chat_id: &str) -> ExecutorResult<NativeLog> {
+    pub(crate) async fn load(&self, session_id: &str, chat_id: &str) -> ExecutorResult<NativeLog> {
         let path = self.path(session_id).await?;
         let guard = self.acquire(session_id).await?;
         if !fs::symlink_metadata(&path).await?.is_file() {
@@ -209,7 +213,7 @@ impl ShellNativeStore {
         log
     }
 
-    pub async fn remove(&self, session_id: &str) -> ExecutorResult<()> {
+    pub(crate) async fn remove(&self, session_id: &str) -> ExecutorResult<()> {
         let path = self.path(session_id).await?;
         let _guard = self.acquire(session_id).await?;
         self.remove_files(&path).await
@@ -233,15 +237,15 @@ async fn persist_directory(path: &str) -> ExecutorResult<()> {
 }
 
 #[cfg(test)]
-pub mod testing {
+pub(crate) mod testing {
     use std::{cell::RefCell, future::ready, rc::Rc};
 
     use futures::future::LocalBoxFuture;
 
     use super::NativeLog;
 
-    pub type AfterOpen = Rc<dyn Fn(&NativeLog) -> LocalBoxFuture<'_, ()>>;
-    pub type DirectorySync = Rc<dyn Fn(&str) -> Result<(), String>>;
+    pub(crate) type AfterOpen = Rc<dyn Fn(&NativeLog) -> LocalBoxFuture<'_, ()>>;
+    pub(crate) type DirectorySync = Rc<dyn Fn(&str) -> Result<(), String>>;
 
     pub fn on_open(action: impl Fn(&NativeLog) + 'static) -> AfterOpen {
         on_open_async(move |log| {
@@ -261,7 +265,7 @@ pub mod testing {
             const { RefCell::new((None, None)) };
     }
 
-    pub fn set_hooks(
+    pub(crate) fn set_hooks(
         after_open: Option<AfterOpen>,
         directory_sync: Option<DirectorySync>,
     ) -> impl Drop {
@@ -308,13 +312,13 @@ fn valid_id(id: &str) -> bool {
         })
 }
 
-pub struct NativeLog {
+pub(crate) struct NativeLog {
     db: Database,
     clock: Rc<dyn Clock>,
 }
 
 impl NativeLog {
-    pub async fn append(
+    pub(crate) async fn append(
         &self,
         command_id: &str,
         message: &ChatMessage,
@@ -325,7 +329,7 @@ impl NativeLog {
         self.insert_record(command_id, message, execution).await
     }
 
-    pub async fn append_process_result(
+    pub(crate) async fn append_process_result(
         &self,
         message: &CommandResultMessage,
     ) -> ExecutorResult<()> {
@@ -385,7 +389,7 @@ impl NativeLog {
         Ok(())
     }
 
-    pub async fn reconcile(&self) -> ExecutorResult<()> {
+    pub(crate) async fn reconcile(&self) -> ExecutorResult<()> {
         let tail = self
             .db
             .query(|db| {
@@ -431,13 +435,13 @@ impl NativeLog {
     }
 
     #[cfg(test)]
-    pub async fn execute_batch(&self, sql: &str) -> ExecutorResult<()> {
+    pub(crate) async fn execute_batch(&self, sql: &str) -> ExecutorResult<()> {
         let sql = sql.to_owned();
         self.db.query(move |db| db.execute_batch(&sql)).await
     }
 
     #[cfg(test)]
-    pub async fn synchronous(&self) -> ExecutorResult<i64> {
+    pub(crate) async fn synchronous(&self) -> ExecutorResult<i64> {
         self.db
             .query(|db| db.query_row("PRAGMA synchronous", [], |row| row.get(0)))
             .await
@@ -455,11 +459,11 @@ impl NativeLog {
             .await
     }
 
-    pub async fn close(self) -> ExecutorResult<()> {
+    pub(crate) async fn close(self) -> ExecutorResult<()> {
         self.db.close().await
     }
 
-    pub fn messages(self, signal: CancellationToken) -> AgentHistoryStream<'static> {
+    pub(crate) fn messages(self, signal: CancellationToken) -> AgentHistoryStream<'static> {
         stream::try_unfold(
             (self, signal, 0, None),
             |(log, signal, seq, steps)| async move {

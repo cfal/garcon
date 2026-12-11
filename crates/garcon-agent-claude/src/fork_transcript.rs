@@ -48,7 +48,7 @@ fn strip_task_activation(entry: &mut Map<String, Value>) {
     }
 }
 
-pub fn project_claude_fork_entry(
+pub(crate) fn project_claude_fork_entry(
     entry: &Opaque,
     context: &ForkTranscriptEntryContext,
 ) -> ExecutorResult<ForkEntryRewrite> {
@@ -120,7 +120,7 @@ fn slice_end(index: f64, length: usize) -> usize {
     }
 }
 
-pub fn create_claude_fork_transcript_transformer(
+pub(crate) fn create_claude_fork_transcript_transformer(
     new_id: Arc<dyn Fn() -> String + Send + Sync>,
     clock: Rc<dyn Clock>,
 ) -> Rc<TransformEntries> {
@@ -265,7 +265,9 @@ fn transform_owned_entries(
     })
 }
 
-pub async fn claude_fork_semantic_digest(messages: &[ChatMessage]) -> ExecutorResult<String> {
+pub(crate) async fn claude_fork_semantic_digest(
+    messages: &[ChatMessage],
+) -> ExecutorResult<String> {
     digest_on_worker(messages, || {}).await
 }
 

@@ -12,7 +12,7 @@ use indexmap::IndexMap;
 
 use crate::session_options::ClaudeSessionOptions;
 
-pub struct ClaudeExecutionRequest {
+pub(crate) struct ClaudeExecutionRequest {
     pub chat_id: String,
     pub project_path: String,
     pub model: String,
@@ -41,23 +41,23 @@ impl ClaudeExecutionRequest {
     }
 }
 
-pub struct ClaudeStartRequest {
+pub(crate) struct ClaudeStartRequest {
     pub execution: ClaudeExecutionRequest,
     pub agent_session_id: String,
     pub on_session_activated: Option<Rc<dyn Fn()>>,
 }
 
-pub struct ClaudeResumeRequest {
+pub(crate) struct ClaudeResumeRequest {
     pub execution: ClaudeExecutionRequest,
     pub agent_session_id: String,
 }
 
-pub struct ClaudeProjectPathUpdate {
+pub(crate) struct ClaudeProjectPathUpdate {
     pub chat_id: String,
     pub agent_session_id: Option<String>,
 }
 
-pub fn assert_claude_execution_open(
+pub(crate) fn assert_claude_execution_open(
     admission: Option<&dyn AgentExecutionAdmission>,
 ) -> ExecutorResult<()> {
     admission.map_or(Ok(()), assert_execution_open)

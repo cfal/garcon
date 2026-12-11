@@ -3,10 +3,10 @@ use garcon_agents_common::chats::artificial_native_path::{
 };
 use serde_json::Value;
 
-pub const CURSOR_AGENT_ID: &str = "cursor";
-pub const CURSOR_ACP_NATIVE_AGENT_ID: &str = "cursor-acp";
-pub const CURSOR_STREAM_JSON_NATIVE_AGENT_ID: &str = "cursor-stream-json";
-pub const CURSOR_NATIVE_AGENT_IDS: [&str; 3] = [
+pub(crate) const CURSOR_AGENT_ID: &str = "cursor";
+pub(crate) const CURSOR_ACP_NATIVE_AGENT_ID: &str = "cursor-acp";
+pub(crate) const CURSOR_STREAM_JSON_NATIVE_AGENT_ID: &str = "cursor-stream-json";
+pub(crate) const CURSOR_NATIVE_AGENT_IDS: [&str; 3] = [
     CURSOR_ACP_NATIVE_AGENT_ID,
     CURSOR_STREAM_JSON_NATIVE_AGENT_ID,
     CURSOR_AGENT_ID,

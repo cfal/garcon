@@ -214,7 +214,7 @@ impl ClaudeCli {
         .await
     }
 
-    pub async fn start_claude_cli_session(
+    pub(crate) async fn start_claude_cli_session(
         self: &Rc<Self>,
         request: ClaudeStartRequest,
     ) -> ExecutorResult<String> {

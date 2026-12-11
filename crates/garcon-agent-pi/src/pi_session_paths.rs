@@ -108,7 +108,9 @@ async fn session_dir_setting(file: &str) -> ExecutorResult<Option<String>> {
     }
 }
 
-pub async fn canonical_existing_pi_session_path(value: &str) -> ExecutorResult<Option<String>> {
+pub(crate) async fn canonical_existing_pi_session_path(
+    value: &str,
+) -> ExecutorResult<Option<String>> {
     if !native::is_absolute(value) {
         return Ok(None);
     }

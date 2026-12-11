@@ -22,7 +22,7 @@ use crate::{
     cursor_acp_policy::{CURSOR_AUTH_METHOD, cursor_capabilities, cursor_child_env},
 };
 
-pub async fn run_single_query(
+pub(crate) async fn run_single_query(
     prompt: String,
     raw: SingleQueryRuntimeOptions,
     thinking_mode: ThinkingMode,

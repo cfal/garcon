@@ -21,7 +21,7 @@ const DEFAULT_MODEL_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 const DEFAULT_SHUTDOWN_STARTUP_GRACE: Duration = Duration::from_millis(100);
 const DEFAULT_SHUTDOWN_FORK_GRACE: Duration = Duration::from_secs(3);
 
-pub type OpenCodeInstanceFactory =
+pub(crate) type OpenCodeInstanceFactory =
     Rc<dyn Fn(AbortSignal) -> LocalBoxFuture<'static, ExecutorResult<Rc<OpenCodeInstance>>>>;
 
 #[derive(Default)]

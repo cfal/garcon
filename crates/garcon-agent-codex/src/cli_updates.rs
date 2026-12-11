@@ -38,7 +38,7 @@ pub fn parse_codex_channel_release(body: &str) -> Option<String> {
     Some(VERSION.captures(tag)?.get(1)?.as_str().into())
 }
 
-pub fn create_codex_cli_updates(
+pub(crate) fn create_codex_cli_updates(
     config: CodexConfig,
     logger: Rc<dyn AgentLogger>,
 ) -> CliUpdateService {

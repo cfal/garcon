@@ -2,7 +2,7 @@ use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
 use garcon_js::json::Opaque;
 use serde_json::Value;
 
-pub fn claude_tool_result_content(
+pub(crate) fn claude_tool_result_content(
     content: Option<&Opaque>,
     tool_use_result: Option<&Opaque>,
 ) -> Opaque {

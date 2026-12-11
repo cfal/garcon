@@ -84,10 +84,10 @@ struct DiscoveryState {
     tasks: ClaudeProbeTasks,
 }
 
-pub struct ClaudeSlashCommandDiscovery(Rc<DiscoveryState>);
+pub(crate) struct ClaudeSlashCommandDiscovery(Rc<DiscoveryState>);
 
 impl ClaudeSlashCommandDiscovery {
-    pub fn new(
+    pub(crate) fn new(
         binary: Rc<CommandExecutable>,
         environment: Rc<CommandEnvironment>,
         logger: Rc<dyn AgentLogger>,
@@ -101,7 +101,7 @@ impl ClaudeSlashCommandDiscovery {
         )
     }
 
-    pub fn with_clock_and_ids(
+    pub(crate) fn with_clock_and_ids(
         binary: Rc<CommandExecutable>,
         environment: Rc<CommandEnvironment>,
         logger: Rc<dyn AgentLogger>,
@@ -120,7 +120,7 @@ impl ClaudeSlashCommandDiscovery {
         }))
     }
 
-    pub async fn discover(&self, project_path: &str) -> ExecutorResult<Vec<SlashCommand>> {
+    pub(crate) async fn discover(&self, project_path: &str) -> ExecutorResult<Vec<SlashCommand>> {
         self.0.tasks.assert_open()?;
         if let Some(cached) = self.0.cache.borrow().get(project_path)
             && cached.expires_at > self.0.clock.now_ms()
@@ -207,7 +207,7 @@ impl ClaudeSlashCommandDiscovery {
         Ok(probe.await)
     }
 
-    pub async fn shutdown(&self) -> Result<(), ClaudeExitUnconfirmed> {
+    pub(crate) async fn shutdown(&self) -> Result<(), ClaudeExitUnconfirmed> {
         let result = self.0.tasks.shutdown().await;
         self.0.cache.borrow_mut().clear();
         self.0.in_flight.borrow_mut().clear();

@@ -1,6 +1,6 @@
 use garcon_contract::chat_modes::{THINKING_MODE_VALUES, ThinkingMode};
 
-pub const ANTIGRAVITY_THINKING_MODES: &[ThinkingMode] = &[
+pub(crate) const ANTIGRAVITY_THINKING_MODES: &[ThinkingMode] = &[
     ThinkingMode::None,
     ThinkingMode::Low,
     ThinkingMode::Medium,
@@ -8,9 +8,9 @@ pub const ANTIGRAVITY_THINKING_MODES: &[ThinkingMode] = &[
     ThinkingMode::Xhigh,
 ];
 
-pub const AGY_DEFAULT_EFFORT: ThinkingMode = ThinkingMode::High;
+pub(crate) const AGY_DEFAULT_EFFORT: ThinkingMode = ThinkingMode::High;
 
-pub fn native_level(value: &str) -> Option<ThinkingMode> {
+pub(crate) fn native_level(value: &str) -> Option<ThinkingMode> {
     ANTIGRAVITY_THINKING_MODES
         .iter()
         .copied()
@@ -18,7 +18,7 @@ pub fn native_level(value: &str) -> Option<ThinkingMode> {
         .find(|mode| mode.as_str() == value)
 }
 
-pub fn split_model_effort(model: &str) -> (&str, Option<ThinkingMode>) {
+pub(crate) fn split_model_effort(model: &str) -> (&str, Option<ThinkingMode>) {
     model
         .rsplit_once('-')
         .filter(|(family, _)| !family.is_empty())
@@ -26,7 +26,7 @@ pub fn split_model_effort(model: &str) -> (&str, Option<ThinkingMode>) {
         .unwrap_or((model, None))
 }
 
-pub fn family_label(label: &str) -> &str {
+pub(crate) fn family_label(label: &str) -> &str {
     label
         .strip_suffix(')')
         .and_then(|stripped| stripped.rsplit_once(" ("))
@@ -37,12 +37,12 @@ pub fn family_label(label: &str) -> &str {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ModelTarget<'a> {
+pub(crate) struct ModelTarget<'a> {
     pub family: &'a str,
     pub effort: Option<ThinkingMode>,
 }
 
-pub fn model_target(model: &str, thinking_mode: ThinkingMode) -> ModelTarget<'_> {
+pub(crate) fn model_target(model: &str, thinking_mode: ThinkingMode) -> ModelTarget<'_> {
     let (family, encoded) = split_model_effort(model);
     let effort = match thinking_mode {
         ThinkingMode::None => encoded,
@@ -52,18 +52,18 @@ pub fn model_target(model: &str, thinking_mode: ThinkingMode) -> ModelTarget<'_>
 }
 
 impl ModelTarget<'_> {
-    pub fn requested_effort(&self) -> ThinkingMode {
+    pub(crate) fn requested_effort(&self) -> ThinkingMode {
         self.effort.unwrap_or(AGY_DEFAULT_EFFORT)
     }
 
-    pub fn native_model_id(&self) -> String {
+    pub(crate) fn native_model_id(&self) -> String {
         match self.effort {
             Some(effort) => format!("{}-{}", self.family, effort.as_str()),
             None => self.family.to_owned(),
         }
     }
 
-    pub fn listed_model_id(&self, available: &[&str]) -> String {
+    pub(crate) fn listed_model_id(&self, available: &[&str]) -> String {
         let offered = available
             .iter()
             .filter_map(|id| match split_model_effort(id) {
@@ -85,7 +85,7 @@ fn effort_rank(mode: ThinkingMode) -> usize {
         .unwrap_or_default()
 }
 
-pub fn closest_offered_effort(
+pub(crate) fn closest_offered_effort(
     requested: ThinkingMode,
     offered: impl IntoIterator<Item = ThinkingMode>,
 ) -> Option<ThinkingMode> {

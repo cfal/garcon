@@ -13,7 +13,7 @@ pub(super) struct Admission {
 }
 
 impl Admission {
-    pub fn new(reason: &str) -> Self {
+    pub(crate) fn new(reason: &str) -> Self {
         Self {
             signal: CancellationToken::new(),
             reason: reason.into(),

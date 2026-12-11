@@ -49,10 +49,10 @@ use tokio_util::sync::CancellationToken;
 use super::fake_antigravity_agent::{Deferred, FakeAntigravityAgent, settled_error};
 use super::support;
 
-pub type Events = Rc<RefCell<Vec<AgentRuntimeEvent>>>;
+pub(crate) type Events = Rc<RefCell<Vec<AgentRuntimeEvent>>>;
 
 #[derive(Default)]
-pub struct SpyConverter {
+pub(crate) struct SpyConverter {
     inner: Rc<AntigravityAcpEventConverter>,
     pub released: RefCell<Vec<String>>,
     pub updates: Cell<usize>,
@@ -102,14 +102,14 @@ impl AcpEventConverter for SpyConverter {
     }
 }
 
-pub struct Harness {
+pub(crate) struct Harness {
     pub agent: FakeAntigravityAgent,
     pub runtime: AcpAgentRuntime,
     pub events: Events,
     pub converter: Rc<SpyConverter>,
 }
 
-pub struct HarnessOptions {
+pub(crate) struct HarnessOptions {
     pub request_timeout_ms: Option<f64>,
     pub steer_decision_timeout_ms: Option<f64>,
 }
@@ -123,7 +123,7 @@ impl Default for Harness {
     }
 }
 
-pub fn config() -> AntigravityConfig {
+pub(crate) fn config() -> AntigravityConfig {
     AntigravityConfig::new(support::environment(
         &std::env::current_exe().expect("the test binary has a path"),
         Some("oauth-personal"),
@@ -132,7 +132,7 @@ pub fn config() -> AntigravityConfig {
 }
 
 impl Harness {
-    pub fn new(options: HarnessOptions) -> Self {
+    pub(crate) fn new(options: HarnessOptions) -> Self {
         let agent = FakeAntigravityAgent::new();
         let spy = Rc::new(SpyConverter::default());
         let converter: Rc<dyn AcpEventConverter> = spy.clone();
@@ -165,11 +165,11 @@ impl Harness {
         }
     }
 
-    pub fn publisher(&self) -> AgentRuntimePublisher {
+    pub(crate) fn publisher(&self) -> AgentRuntimePublisher {
         publisher(&self.events)
     }
 
-    pub fn request(&self) -> AcpExecutionRequest {
+    pub(crate) fn request(&self) -> AcpExecutionRequest {
         AcpExecutionRequest {
             chat_id: "chat-1".into(),
             project_path: "/work".into(),
@@ -184,7 +184,7 @@ impl Harness {
         }
     }
 
-    pub fn resume(&self, agent_session_id: &str) -> AcpResumeRequest {
+    pub(crate) fn resume(&self, agent_session_id: &str) -> AcpResumeRequest {
         AcpResumeRequest {
             execution: self.request(),
             agent_session_id: agent_session_id.into(),
@@ -192,21 +192,21 @@ impl Harness {
         }
     }
 
-    pub fn start(&self) -> AcpStartRequest {
+    pub(crate) fn start(&self) -> AcpStartRequest {
         AcpStartRequest {
             execution: self.request(),
             on_session_activated: None,
         }
     }
 
-    pub fn starting(&self, execution: AcpExecutionRequest) -> AcpStartRequest {
+    pub(crate) fn starting(&self, execution: AcpExecutionRequest) -> AcpStartRequest {
         AcpStartRequest {
             execution,
             on_session_activated: None,
         }
     }
 
-    pub fn resuming(
+    pub(crate) fn resuming(
         &self,
         execution: AcpExecutionRequest,
         agent_session_id: &str,
@@ -218,7 +218,7 @@ impl Harness {
         }
     }
 
-    pub fn execution(&self) -> AcpExecution {
+    pub(crate) fn execution(&self) -> AcpExecution {
         AcpExecution {
             runtime: self.runtime.clone(),
             native_sessions: Rc::new(PathNativeSessionCodec::new("antigravity")),
@@ -226,7 +226,10 @@ impl Harness {
     }
 }
 
-pub fn steer_request(runtime: &AcpAgentRuntime, agent_session_id: &str) -> RuntimeSteerRequest {
+pub(crate) fn steer_request(
+    runtime: &AcpAgentRuntime,
+    agent_session_id: &str,
+) -> RuntimeSteerRequest {
     RuntimeSteerRequest {
         question_reply: None,
         chat_id: "chat-1".into(),
@@ -240,7 +243,7 @@ pub fn steer_request(runtime: &AcpAgentRuntime, agent_session_id: &str) -> Runti
     }
 }
 
-pub fn gated_delivery(entered: &Deferred<()>, gate: &Deferred<()>) -> PrepareDelivery {
+pub(crate) fn gated_delivery(entered: &Deferred<()>, gate: &Deferred<()>) -> PrepareDelivery {
     let entered = entered.clone();
     let gate = gate.clone();
     Rc::new(move || {
@@ -250,11 +253,11 @@ pub fn gated_delivery(entered: &Deferred<()>, gate: &Deferred<()>) -> PrepareDel
     })
 }
 
-pub fn steer_json(result: &AgentSteerResult) -> Value {
+pub(crate) fn steer_json(result: &AgentSteerResult) -> Value {
     serde_json::to_value(result).expect("a steer result is JSON")
 }
 
-pub async fn wait_for(mut predicate: impl FnMut() -> bool) {
+pub(crate) async fn wait_for(mut predicate: impl FnMut() -> bool) {
     let started = Instant::now();
     loop {
         if predicate() {
@@ -267,57 +270,60 @@ pub async fn wait_for(mut predicate: impl FnMut() -> bool) {
     }
 }
 
-pub fn publisher(events: &Events) -> AgentRuntimePublisher {
+pub(crate) fn publisher(events: &Events) -> AgentRuntimePublisher {
     let events = Rc::clone(events);
     Rc::new(move |event| events.borrow_mut().push(event))
 }
 
-pub async fn wait_ended(events: &Events, count: usize) {
+pub(crate) async fn wait_ended(events: &Events, count: usize) {
     wait_for(|| run_ended(events).len() == count).await;
 }
 
-pub async fn wait_for_requests(agent: &FakeAntigravityAgent, method: &str, count: usize) {
+pub(crate) async fn wait_for_requests(agent: &FakeAntigravityAgent, method: &str, count: usize) {
     wait_for(|| agent.requests(method).len() == count).await;
 }
 
-pub struct OwnedRuntime(AcpAgentRuntime);
+pub(crate) struct OwnedRuntime(AcpAgentRuntime);
 
 impl Harness {
-    pub fn owned(&self) -> OwnedRuntime {
+    pub(crate) fn owned(&self) -> OwnedRuntime {
         OwnedRuntime(self.runtime.clone())
     }
 }
 
 impl OwnedRuntime {
-    pub async fn start_session(
+    pub(crate) async fn start_session(
         self,
         request: AcpStartRequest,
     ) -> ExecutorResult<AcpStartedSession> {
         self.0.start_session(request).await
     }
 
-    pub async fn run_turn(self, request: AcpResumeRequest) -> ExecutorResult<()> {
+    pub(crate) async fn run_turn(self, request: AcpResumeRequest) -> ExecutorResult<()> {
         self.0.run_turn(request).await
     }
 
-    pub async fn steer(self, request: RuntimeSteerRequest) -> ExecutorResult<AgentSteerResult> {
+    pub(crate) async fn steer(
+        self,
+        request: RuntimeSteerRequest,
+    ) -> ExecutorResult<AgentSteerResult> {
         self.0.steer(request).await
     }
 }
 
-pub fn launch<T: 'static>(operation: impl Future<Output = T> + 'static) -> JoinHandle<T> {
+pub(crate) fn launch<T: 'static>(operation: impl Future<Output = T> + 'static) -> JoinHandle<T> {
     spawn_local(operation)
 }
 
-pub async fn joined<T>(operation: JoinHandle<T>) -> T {
+pub(crate) async fn joined<T>(operation: JoinHandle<T>) -> T {
     operation.await.expect("the operation did not panic")
 }
 
-pub fn failure<T>(result: ExecutorResult<T>) -> Option<String> {
+pub(crate) fn failure<T>(result: ExecutorResult<T>) -> Option<String> {
     result.err().map(|error| error.to_string())
 }
 
-pub fn assert_rejects<T>(result: ExecutorResult<T>, text: &str) -> String {
+pub(crate) fn assert_rejects<T>(result: ExecutorResult<T>, text: &str) -> String {
     let message = failure(result).expect("the operation rejects");
     assert!(
         message.contains(text),
@@ -326,7 +332,7 @@ pub fn assert_rejects<T>(result: ExecutorResult<T>, text: &str) -> String {
     message
 }
 
-pub fn event_types(events: &Events) -> Vec<&'static str> {
+pub(crate) fn event_types(events: &Events) -> Vec<&'static str> {
     events
         .borrow()
         .iter()
@@ -342,14 +348,14 @@ pub fn event_types(events: &Events) -> Vec<&'static str> {
         .collect()
 }
 
-pub fn count(events: &Events, kind: &str) -> usize {
+pub(crate) fn count(events: &Events, kind: &str) -> usize {
     event_types(events)
         .iter()
         .filter(|event| **event == kind)
         .count()
 }
 
-pub fn run_ended(events: &Events) -> Vec<Value> {
+pub(crate) fn run_ended(events: &Events) -> Vec<Value> {
     events
         .borrow()
         .iter()
@@ -367,14 +373,14 @@ pub fn run_ended(events: &Events) -> Vec<Value> {
         .collect()
 }
 
-pub fn outcomes(events: &Events) -> Vec<String> {
+pub(crate) fn outcomes(events: &Events) -> Vec<String> {
     run_ended(events)
         .into_iter()
         .map(|event| event["outcome"].as_str().expect("an outcome").to_owned())
         .collect()
 }
 
-pub fn published_messages(events: &Events) -> Vec<Value> {
+pub(crate) fn published_messages(events: &Events) -> Vec<Value> {
     events
         .borrow()
         .iter()
@@ -390,7 +396,7 @@ pub fn published_messages(events: &Events) -> Vec<Value> {
         .collect()
 }
 
-pub fn row_events(events: &Events) -> Vec<Vec<Value>> {
+pub(crate) fn row_events(events: &Events) -> Vec<Vec<Value>> {
     events
         .borrow()
         .iter()
@@ -405,7 +411,7 @@ pub fn row_events(events: &Events) -> Vec<Vec<Value>> {
         .collect()
 }
 
-pub fn published_pairs(events: &Events) -> Vec<Value> {
+pub(crate) fn published_pairs(events: &Events) -> Vec<Value> {
     published_messages(events)
         .into_iter()
         .map(|message| match message.get("content") {
@@ -415,14 +421,14 @@ pub fn published_pairs(events: &Events) -> Vec<Value> {
         .collect()
 }
 
-pub fn message_types(events: &Events) -> Vec<String> {
+pub(crate) fn message_types(events: &Events) -> Vec<String> {
     published_messages(events)
         .into_iter()
         .map(|message| message["type"].as_str().expect("a type").to_owned())
         .collect()
 }
 
-pub fn permission_requested(events: &Events) -> bool {
+pub(crate) fn permission_requested(events: &Events) -> bool {
     events.borrow().iter().any(|event| {
         matches!(
             event,
@@ -434,7 +440,7 @@ pub fn permission_requested(events: &Events) -> bool {
     })
 }
 
-pub fn interactive_permission(
+pub(crate) fn interactive_permission(
     events: &Events,
 ) -> (
     AgentProviderPermissionLifecycle,
@@ -454,7 +460,7 @@ pub fn interactive_permission(
     (lifecycle, decision)
 }
 
-pub async fn respond(decision: Rc<dyn RuntimePermissionResponse>, allow: bool) {
+pub(crate) async fn respond(decision: Rc<dyn RuntimePermissionResponse>, allow: bool) {
     decision
         .respond(PermissionDecisionPayload {
             allow,
@@ -467,7 +473,7 @@ pub async fn respond(decision: Rc<dyn RuntimePermissionResponse>, allow: bool) {
 
 type MarkStarted = Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<()>>>;
 
-pub struct Admission {
+pub(crate) struct Admission {
     pub signal: CancellationToken,
     pub marks: Cell<u32>,
     mark_started: RefCell<MarkStarted>,
@@ -480,7 +486,7 @@ impl Default for Admission {
 }
 
 impl Admission {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             signal: CancellationToken::new(),
             marks: Cell::new(0),
@@ -488,7 +494,7 @@ impl Admission {
         }
     }
 
-    pub fn gated(marking: &Deferred<()>, gate: &Deferred<()>) -> Self {
+    pub(crate) fn gated(marking: &Deferred<()>, gate: &Deferred<()>) -> Self {
         let marking = marking.clone();
         let gate = gate.clone();
         Self {
@@ -501,7 +507,7 @@ impl Admission {
         }
     }
 
-    pub fn abort(&self) {
+    pub(crate) fn abort(&self) {
         self.signal.cancel();
     }
 }
@@ -519,7 +525,7 @@ impl AgentExecutionAdmission for Admission {
     }
 }
 
-pub fn settings() -> AgentSettingsEnvelope {
+pub(crate) fn settings() -> AgentSettingsEnvelope {
     AgentSettingsEnvelope {
         owner_id: "antigravity".into(),
         schema_version: 1,
@@ -527,7 +533,7 @@ pub fn settings() -> AgentSettingsEnvelope {
     }
 }
 
-pub fn configuration(mode: PermissionMode, model: &str) -> AgentSessionConfiguration {
+pub(crate) fn configuration(mode: PermissionMode, model: &str) -> AgentSessionConfiguration {
     AgentSessionConfiguration {
         model: model.into(),
         permission_mode: mode,
@@ -537,7 +543,7 @@ pub fn configuration(mode: PermissionMode, model: &str) -> AgentSessionConfigura
     }
 }
 
-pub fn handoff_start(
+pub(crate) fn handoff_start(
     run_id: &str,
     project_path: &str,
     admission: Rc<Admission>,
@@ -564,7 +570,7 @@ pub fn handoff_start(
     }
 }
 
-pub fn image(name: &str, mime_type: &str) -> AgentAttachment {
+pub(crate) fn image(name: &str, mime_type: &str) -> AgentAttachment {
     AgentAttachment {
         kind: AgentAttachmentKind::Image,
         name: Some(name.into()),
@@ -573,7 +579,7 @@ pub fn image(name: &str, mime_type: &str) -> AgentAttachment {
     }
 }
 
-pub fn running_sessions(runtime: &AcpAgentRuntime) -> Vec<Value> {
+pub(crate) fn running_sessions(runtime: &AcpAgentRuntime) -> Vec<Value> {
     runtime
         .get_running_sessions()
         .into_iter()
@@ -587,7 +593,7 @@ pub fn running_sessions(runtime: &AcpAgentRuntime) -> Vec<Value> {
         .collect()
 }
 
-pub fn requested_tool_json(lifecycle: &AgentProviderPermissionLifecycle) -> Value {
+pub(crate) fn requested_tool_json(lifecycle: &AgentProviderPermissionLifecycle) -> Value {
     match lifecycle {
         AgentProviderPermissionLifecycle::Requested(AgentRequestedPermission::Requested {
             requested_tool,
@@ -597,14 +603,14 @@ pub fn requested_tool_json(lifecycle: &AgentProviderPermissionLifecycle) -> Valu
     }
 }
 
-pub fn permission_kind(lifecycle: &AgentProviderPermissionLifecycle) -> &'static str {
+pub(crate) fn permission_kind(lifecycle: &AgentProviderPermissionLifecycle) -> &'static str {
     match lifecycle {
         AgentProviderPermissionLifecycle::Requested(_) => "requested",
         AgentProviderPermissionLifecycle::Terminal(_) => "terminal",
     }
 }
 
-pub fn fake_transport(
+pub(crate) fn fake_transport(
     agent: &FakeAntigravityAgent,
     request_timeout_ms: Option<f64>,
 ) -> Rc<dyn Fn() -> AcpTransport> {
@@ -618,7 +624,7 @@ pub fn fake_transport(
     })
 }
 
-pub fn pick(value: &Value, keys: &[&str]) -> Value {
+pub(crate) fn pick(value: &Value, keys: &[&str]) -> Value {
     json!(
         keys.iter()
             .map(|key| ((*key).to_owned(), value[*key].clone()))
@@ -626,11 +632,11 @@ pub fn pick(value: &Value, keys: &[&str]) -> Value {
     )
 }
 
-pub fn row_is(row: &garcon_interface::producer::AgentProducedRow, kind: &str) -> bool {
+pub(crate) fn row_is(row: &garcon_interface::producer::AgentProducedRow, kind: &str) -> bool {
     serde_json::to_value(&row.message).expect("a message is JSON")["type"] == kind
 }
 
-pub fn published_order(events: &Events) -> Vec<String> {
+pub(crate) fn published_order(events: &Events) -> Vec<String> {
     let mut order = Vec::new();
     for event in &*events.borrow() {
         match event {
@@ -650,7 +656,7 @@ pub fn published_order(events: &Events) -> Vec<String> {
     order
 }
 
-pub fn restarted_runtime(agent: &FakeAntigravityAgent) -> AcpAgentRuntime {
+pub(crate) fn restarted_runtime(agent: &FakeAntigravityAgent) -> AcpAgentRuntime {
     let spawn: AcpSpawn = {
         let agent = agent.clone();
         Rc::new(move |_| Ok(agent.process()))

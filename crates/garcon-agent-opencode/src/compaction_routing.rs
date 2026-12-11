@@ -14,7 +14,7 @@ use crate::errors::error;
 use crate::logging::log_fields;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OpenCodeCompactionPartDropCode {
+pub(crate) enum OpenCodeCompactionPartDropCode {
     NoSession,
     SessionNotRunning,
     BeforePrompt,
