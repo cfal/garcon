@@ -458,7 +458,7 @@ fn a_row_kind_longer_than_any_kind_is_refused_before_allocating_it() {
         end_ordinal: 1,
         raw_bytes,
     };
-    let peeked = open_block_kind(extent, &frame);
+    let peeked = open_block_kind_from(extent, frame.as_slice());
     assert!(
         matches!(peeked, Err(BlockError::KindTooLong(length)) if length == declared as usize),
         "{peeked:?}"
@@ -476,7 +476,7 @@ fn a_row_kind_longer_than_any_kind_is_refused_before_allocating_it() {
     ));
     let block = seal(1, &[row("{}")]);
     assert_eq!(
-        open_block_kind(block.extent, &block.payload_zstd).unwrap(),
+        open_block_kind_from(block.extent, block.payload_zstd.as_slice()).unwrap(),
         "notice"
     );
 }
@@ -511,11 +511,14 @@ fn a_kind_peek_reads_no_more_than_one_zstd_block_of_input() {
         end_ordinal: 1,
         raw_bytes: raw.len() as u64,
     };
-    assert_eq!(open_block_kind(extent, &frame(1)).unwrap(), "notice");
+    assert_eq!(
+        open_block_kind_from(extent, frame(1).as_slice()).unwrap(),
+        "notice"
+    );
     let padded = frame(60_000);
     assert!(padded.len() > 128 * 1024);
     assert!(open_block(extent, &padded).is_ok());
-    assert!(open_block_kind(extent, &padded).is_err());
+    assert!(open_block_kind_from(extent, padded.as_slice()).is_err());
 }
 
 #[test]

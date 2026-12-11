@@ -288,10 +288,6 @@ pub fn open_block(extent: BlockExtent, payload_zstd: &[u8]) -> Result<Vec<BlockR
     decode_layout(&raw, expected_rows)
 }
 
-pub fn open_block_kind(extent: BlockExtent, payload_zstd: &[u8]) -> Result<String, BlockError> {
-    open_block_kind_from(extent, payload_zstd)
-}
-
 pub fn open_block_kind_from(
     extent: BlockExtent,
     payload_zstd: impl io::Read,
@@ -312,17 +308,7 @@ pub fn open_block_kind_from(
         raw: &header,
         offset: 0,
     };
-    let version = reader.byte()?;
-    if version != BLOCK_LAYOUT_VERSION {
-        return Err(BlockError::UnsupportedVersion(version));
-    }
-    let count = reader.length()?;
-    if count != expected_rows {
-        return Err(BlockError::RowCountMismatch {
-            expected: expected_rows,
-            actual: count,
-        });
-    }
+    reader.read_header(expected_rows)?;
     let length = reader.length()?;
     if length > BLOCK_MAX_KIND_BYTES {
         return Err(BlockError::KindTooLong(length));
@@ -441,17 +427,7 @@ fn write_text(raw: &mut Vec<u8>, text: &str) -> Result<(), BlockError> {
 
 fn decode_layout(raw: &[u8], expected_rows: usize) -> Result<Vec<BlockRow>, BlockError> {
     let mut reader = LayoutReader { raw, offset: 0 };
-    let version = reader.byte()?;
-    if version != BLOCK_LAYOUT_VERSION {
-        return Err(BlockError::UnsupportedVersion(version));
-    }
-    let count = reader.length()?;
-    if count != expected_rows {
-        return Err(BlockError::RowCountMismatch {
-            expected: expected_rows,
-            actual: count,
-        });
-    }
+    reader.read_header(expected_rows)?;
     let mut rows = Vec::with_capacity(expected_rows);
     for _ in 0..expected_rows {
         let kind = reader.text()?;
@@ -481,6 +457,21 @@ struct LayoutReader<'a> {
 }
 
 impl<'a> LayoutReader<'a> {
+    fn read_header(&mut self, expected_rows: usize) -> Result<(), BlockError> {
+        let version = self.byte()?;
+        if version != BLOCK_LAYOUT_VERSION {
+            return Err(BlockError::UnsupportedVersion(version));
+        }
+        let count = self.length()?;
+        if count != expected_rows {
+            return Err(BlockError::RowCountMismatch {
+                expected: expected_rows,
+                actual: count,
+            });
+        }
+        Ok(())
+    }
+
     fn take(&mut self, length: usize) -> Result<&'a [u8], BlockError> {
         let end = self
             .offset
