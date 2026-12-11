@@ -4,15 +4,6 @@ use garcon_contract::error_codes::ErrorCode;
 
 use super::cdp::CdpError;
 
-pub(super) fn unsupported() -> DomainError {
-    DomainError::new(
-        ErrorCode::BROWSER_UNSUPPORTED,
-        "Browser tabs require a Linux or macOS executor.",
-        501,
-        false,
-    )
-}
-
 pub(super) fn unavailable(reason: impl Into<String>) -> DomainError {
     DomainError::new(ErrorCode::BROWSER_UNAVAILABLE, reason, 503, true)
 }

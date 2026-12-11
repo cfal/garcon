@@ -1212,7 +1212,6 @@ async fn agents_type_into_time_fields_and_profiles_stay_private() {
                     truncated: false
                 })
             );
-            #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
                 let mode = std::fs::metadata(&fixture.runtime.0.base_dir)
@@ -1226,7 +1225,6 @@ async fn agents_type_into_time_fields_and_profiles_stay_private() {
         .await;
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
 async fn a_planted_symlink_base_directory_is_refused() {
     LocalSet::new()

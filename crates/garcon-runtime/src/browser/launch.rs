@@ -83,16 +83,10 @@ fn discover_blocking(
         .ok_or_else(|| NOT_FOUND.to_owned())
 }
 
-#[cfg(unix)]
 fn is_executable_file(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path)
         .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-fn is_executable_file(path: &Path) -> bool {
-    path.is_file()
 }
 
 pub(super) struct LaunchOptions {
@@ -114,12 +108,9 @@ impl Drop for BrowserProcess {
 
 impl BrowserProcess {
     pub(super) fn terminate(&self) {
-        #[cfg(unix)]
-        {
-            use rustix::process::{Pid, Signal, kill_process_group};
-            if let Some(pid) = Pid::from_raw(self.pid) {
-                let _ = kill_process_group(pid, Signal::KILL);
-            }
+        use rustix::process::{Pid, Signal, kill_process_group};
+        if let Some(pid) = Pid::from_raw(self.pid) {
+            let _ = kill_process_group(pid, Signal::KILL);
         }
     }
 }
@@ -155,7 +146,6 @@ pub(super) fn launch_arguments(options: &LaunchOptions) -> Vec<OsString> {
     arguments
 }
 
-#[cfg(unix)]
 pub(super) async fn launch(
     options: LaunchOptions,
     on_exit: Box<dyn FnOnce()>,
@@ -253,14 +243,6 @@ pub(super) async fn launch(
     }
 }
 
-#[cfg(not(unix))]
-pub(super) async fn launch(
-    _options: LaunchOptions,
-    _on_exit: Box<dyn FnOnce()>,
-) -> Result<(Rc<CdpConnection>, BrowserProcess), String> {
-    Err("Browser tabs require a Linux or macOS executor.".to_owned())
-}
-
 fn startup_detail(stderr: &str) -> String {
     let line = stderr
         .lines()
@@ -281,11 +263,7 @@ fn startup_detail(stderr: &str) -> String {
 
 pub(super) fn sandbox_disabled(environment: Option<&ChildEnvironment>) -> bool {
     let configured = variable(environment, NO_SANDBOX_VARIABLE).is_some_and(|value| value == "1");
-    #[cfg(unix)]
-    let root = rustix::process::geteuid().is_root();
-    #[cfg(not(unix))]
-    let root = false;
-    configured || root
+    configured || rustix::process::geteuid().is_root()
 }
 
 #[cfg(test)]

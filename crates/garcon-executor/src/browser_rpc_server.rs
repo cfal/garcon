@@ -3,6 +3,7 @@ use std::rc::{Rc, Weak};
 
 use garcon_base::domain_error::DomainError;
 use garcon_contract::browser::{BrowserEvent, BrowserFrame};
+use garcon_contract::error_codes::ErrorCode;
 use garcon_interface::browser::{BrowserEventSink, BrowserFrameSink, ExecutionBrowserService};
 use garcon_interface::resources::ExecutorCallOptions;
 use garcon_link::browser_protocol::{BrowserFrameNotification, BrowserNotification};
@@ -62,14 +63,17 @@ impl BrowserFrameSink for BrowserFrameRoute {
 }
 
 pub(crate) struct BrowserRpcServer {
-    service: Rc<dyn ExecutionBrowserService>,
+    service: Option<Rc<dyn ExecutionBrowserService>>,
     rpc: Weak<ExecutorRpc>,
     connection_id: String,
     subscribed: Cell<bool>,
 }
 
 impl BrowserRpcServer {
-    pub(crate) fn new(service: Rc<dyn ExecutionBrowserService>, rpc: &Rc<ExecutorRpc>) -> Self {
+    pub(crate) fn new(
+        service: Option<Rc<dyn ExecutionBrowserService>>,
+        rpc: &Rc<ExecutorRpc>,
+    ) -> Self {
         Self {
             service,
             rpc: Rc::downgrade(rpc),
@@ -89,7 +93,10 @@ impl BrowserRpcServer {
             signal: Some(signal),
             ..Default::default()
         });
-        let service = &self.service;
+        let service = self
+            .service
+            .as_ref()
+            .ok_or_else(|| shared_error(browser_unsupported()))?;
         match method {
             RpcMethod::BrowserSubscribe => {
                 let sink = Rc::new(SessionSink {
@@ -123,14 +130,27 @@ impl BrowserRpcServer {
     }
 
     pub(crate) fn end_frames(&self, route: &BrowserFrameRoute) {
-        self.service.end_frames(&route.route_id);
+        if let Some(service) = &self.service {
+            service.end_frames(&route.route_id);
+        }
     }
 
     pub(crate) fn disconnect(&self) {
-        if self.subscribed.replace(false) {
-            self.service.unsubscribe(&self.connection_id);
+        if let Some(service) = &self.service
+            && self.subscribed.replace(false)
+        {
+            service.unsubscribe(&self.connection_id);
         }
     }
+}
+
+pub(crate) fn browser_unsupported() -> DomainError {
+    DomainError::new(
+        ErrorCode::BROWSER_UNSUPPORTED,
+        "Browser tabs require a Linux or macOS executor.",
+        501,
+        false,
+    )
 }
 
 fn decode<T: DeserializeOwned>(

@@ -15,7 +15,9 @@ streaming, input arbitration between people and agents, agent automation through
 - One headless Chromium process per executor process, launched on the first
   open and stopped 60 seconds after its last tab closes. Garcon drives it with
   the Chrome DevTools Protocol over `--remote-debugging-pipe`; no debugging
-  port is opened. Windows executors advertise no browser service.
+  port is opened. The browser runtime is compiled only for Unix targets; a
+  Windows executor advertises no browser service and answers every browser
+  call with `BROWSER_UNSUPPORTED`.
 - All tabs share one ephemeral profile. Cookies and storage last until
   Chromium stops; nothing is written to the workspace. Persistent profiles are
   out of scope.
