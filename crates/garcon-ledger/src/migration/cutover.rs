@@ -4,7 +4,7 @@ use garcon_base::log::Logger;
 use rusqlite::Connection;
 
 use crate::{
-    connection_setup::{load_views, validated_current_view},
+    connection_setup::{load_views, open_read_only, validated_current_view},
     contracts::TranscriptView,
     ledger_v4::{ViewRows, schema::check_schema},
     sqlite_operations::{LedgerResult, as_error},
@@ -21,7 +21,7 @@ use super::{
         sqlite_sidecars,
     },
     prepare::{FinalName, claim_final_name},
-    verifier::{open_read_only, read_receipt},
+    verifier::read_receipt,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

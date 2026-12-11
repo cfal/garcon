@@ -225,7 +225,7 @@ fn open_connection_timed(
     match (file.format, file.existed) {
         (LedgerFormat::Legacy, _) => {
             timings
-                .measure("busyTimeout", || configure_legacy_reader(&db))
+                .measure("busyTimeout", || configure_read_only(&db))
                 .map_err(as_error)?;
             let version = timings.measure("schema", || check_legacy_schema(&db))?;
             if version < LEGACY_LEDGER_SCHEMA_VERSION {
@@ -390,6 +390,36 @@ pub(crate) fn check_legacy_schema(db: &Connection) -> LedgerResult<i64> {
         return Err(LedgerError::Schema("Transcript ledger schema is incomplete".into()).into());
     }
     Ok(version)
+}
+
+pub(crate) fn open_read_only(path: &std::path::Path) -> LedgerResult<Connection> {
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(as_error)?;
+    if let Err(error) = configure_read_only(&db) {
+        let _ = db.close();
+        return Err(as_error(error));
+    }
+    Ok(db)
+}
+
+fn configure_read_only(db: &Connection) -> rusqlite::Result<()> {
+    db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT)?;
+    db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .map(|_| ())
+}
+
+fn upgrade_legacy_indexes(path: &str, version: i64) -> LedgerResult<()> {
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(as_error)?;
+    db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT).map_err(as_error)?;
+    migrate_schema(&db, version)?;
+    db.close().map_err(|(_, error)| as_error(error))
 }
 
 pub(crate) fn migrate_schema(db: &Connection, version: i64) -> LedgerResult<()> {

@@ -4,7 +4,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{
     connection_entry::ViewRecord,
-    connection_setup::{LedgerSynchronous, load_views, validated_current_view},
+    connection_setup::{LedgerSynchronous, load_views, open_read_only, validated_current_view},
     contracts::TranscriptView,
     errors::LedgerError,
     ledger_v4::LedgerV4BulkWriter,
@@ -17,7 +17,6 @@ use super::{
     digest::{LookupFacts, RowDigest},
     failure::MigrationFailure,
     files::{ChatFiles, SourceGeneration, create_exclusive, non_empty_size, sync_file},
-    verifier::open_read_only,
 };
 
 #[derive(Debug, Clone)]

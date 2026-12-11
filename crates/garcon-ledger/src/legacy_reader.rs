@@ -1,19 +1,17 @@
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
-use rusqlite::{Connection, OpenFlags, config::DbConfig};
+use rusqlite::Connection;
 
 use crate::{
     codec::StoredLedgerRow,
     connection_entry::LedgerDatabase,
-    connection_setup::{check_legacy_schema, load_views, validated_current_view},
+    connection_setup::{check_legacy_schema, load_views, open_read_only, validated_current_view},
     contracts::TranscriptView,
     directories::LedgerFormat,
     errors::LedgerError,
     sqlite_operations::{LedgerResult, as_error, next_ordinal},
     staging_views::read_bounded_stored_page,
 };
-
-const LEGACY_BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 
 pub struct LegacyLedgerReader {
     db: Connection,
@@ -24,15 +22,8 @@ pub struct LegacyLedgerReader {
 
 impl LegacyLedgerReader {
     pub fn open(path: &Path) -> LedgerResult<Option<Self>> {
-        let db = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .map_err(as_error)?;
+        let db = open_read_only(path)?;
         let opened = (|| -> LedgerResult<Option<(TranscriptView, u64)>> {
-            db.busy_timeout(LEGACY_BUSY_TIMEOUT).map_err(as_error)?;
-            db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
-                .map_err(as_error)?;
             check_legacy_schema(&db)?;
             let Some(view) = validated_current_view(&load_views(&db)?)? else {
                 return Ok(None);

@@ -1,16 +1,11 @@
-use std::{
-    collections::BTreeSet,
-    ops::ControlFlow,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{collections::BTreeSet, ops::ControlFlow, time::Instant};
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension, config::DbConfig};
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::{
     codec::StoredLedgerRow,
     connection_entry::LedgerDatabase,
-    connection_setup::{load_views, validated_current_view},
+    connection_setup::{load_views, open_read_only, validated_current_view},
     contracts::TranscriptView,
     directories::LedgerFormat,
     ledger_v4::{ViewRows, schema::check_schema, view_seq},
@@ -27,7 +22,6 @@ use super::{
     failure::MigrationFailure,
 };
 
-const VERIFY_BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 const PACE_EVERY_ROWS: u64 = 1_000;
 
 pub trait MigrationVerifier: Send + Sync {
@@ -82,23 +76,6 @@ impl MigrationVerifier for IndependentVerifier {
         })?;
         closed_target.map_err(|(_, error)| failed(as_error(error)))
     }
-}
-
-pub(crate) fn open_read_only(path: &Path) -> LedgerResult<Connection> {
-    let db = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(as_error)?;
-    let configured = db.busy_timeout(VERIFY_BUSY_TIMEOUT).and_then(|()| {
-        db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
-            .map(drop)
-    });
-    if let Err(error) = configured {
-        let _ = db.close();
-        return Err(as_error(error));
-    }
-    Ok(db)
 }
 
 fn checked(control: &BuildControl) -> impl Fn(Box<dyn std::error::Error>) -> MigrationFailure + '_ {

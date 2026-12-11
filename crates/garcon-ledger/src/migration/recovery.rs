@@ -5,7 +5,7 @@ use rusqlite::Connection;
 
 use crate::{
     connection_entry::LedgerDatabase,
-    connection_setup::{check_legacy_schema, load_views, validated_current_view},
+    connection_setup::{check_legacy_schema, load_views, open_read_only, validated_current_view},
     contracts::TranscriptView,
     directories::LedgerFormat,
     errors::LedgerError,
@@ -22,7 +22,7 @@ use super::{
     failure::{FailureKind, MigrationFailure},
     files::{ChatFiles, directory_barrier, fingerprint, non_empty_size, remove_database},
     prepare::{FinalName, claim_final_name},
-    verifier::{open_read_only, read_receipt},
+    verifier::read_receipt,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
