@@ -1,5 +1,7 @@
+use std::collections::BTreeMap;
+
 use garcon_contract::workflows::{
-    WorkflowOperationKind, WorkflowOperationStatus, WorkflowPendingFixture,
+    WorkflowChoice, WorkflowOperationKind, WorkflowOperationStatus, WorkflowPendingFixture,
     WorkflowSimulateRequest, WorkflowSimulateResponse, WorkflowSimulationKind,
     WorkflowSimulationStatus, WorkflowUnusedFixture,
 };
@@ -9,11 +11,14 @@ use crate::SEMANTICS_VERSION;
 use crate::bundle::{Bundle, bundle_digest};
 use crate::canonical::digest_of;
 use crate::data::record_value;
-use crate::diagnostics::{DiagnosticCode, error};
+use crate::diagnostics::{DiagnosticCode, error, warning};
 use crate::engine::Engine;
 use crate::identity::Domain;
 use crate::journal::{Evaluation, EvaluationStatus, JournalEntry, ReplayPrefix};
 use crate::limits::{Interrupt, Limits};
+
+pub const MAX_PENDING_BYTES: usize = 2 << 20;
+const PENDING_ENTRY_BYTES: usize = 256;
 
 pub struct SimulationRun {
     pub response: WorkflowSimulateResponse,
@@ -184,29 +189,62 @@ fn respond(
     unused_fixtures: Vec<WorkflowUnusedFixture>,
 ) -> WorkflowSimulateResponse {
     let program = evaluation.program.as_ref();
-    let pending = evaluation
-        .frontier()
-        .map(|operation| WorkflowPendingFixture {
+    let mut choice_bytes: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut remaining = MAX_PENDING_BYTES;
+    let mut pending = Vec::new();
+    let mut truncated = false;
+    for operation in evaluation.frontier() {
+        let choices: &[WorkflowChoice] = match operation.request.kind {
+            WorkflowOperationKind::UserDecision => program
+                .and_then(|program| {
+                    program
+                        .actions
+                        .iter()
+                        .find(|action| action.id == operation.request.action_id)
+                })
+                .map_or(&[], |action| action.choices.as_slice()),
+            _ => &[],
+        };
+        let shared = if choices.is_empty() {
+            0
+        } else {
+            *choice_bytes
+                .entry(operation.request.action_id.as_str())
+                .or_insert_with(|| {
+                    serde_json::to_string(choices).map_or(usize::MAX, |encoded| encoded.len())
+                })
+        };
+        let cost = PENDING_ENTRY_BYTES
+            .saturating_add(operation.trace.id.len())
+            .saturating_add(operation.key.branch_path.iter().map(String::len).sum())
+            .saturating_add(operation.request.action_id.len())
+            .saturating_add(shared);
+        if cost > remaining {
+            truncated = true;
+            break;
+        }
+        remaining -= cost;
+        pending.push(WorkflowPendingFixture {
             operation_id: operation.trace.id.clone(),
             branch_path: operation.key.branch_path.clone(),
             action_id: operation.request.action_id.clone(),
             occurrence: operation.request.occurrence,
             kind: operation.request.kind,
-            choices: match operation.request.kind {
-                WorkflowOperationKind::UserDecision => program
-                    .and_then(|program| {
-                        program
-                            .actions
-                            .iter()
-                            .find(|action| action.id == operation.request.action_id)
-                    })
-                    .map(|action| action.choices.clone())
-                    .unwrap_or_default(),
-                _ => Vec::new(),
-            },
+            choices: choices.to_vec(),
             accepts: operation.accepts.clone(),
-        })
-        .collect();
+        });
+    }
+    let mut diagnostics = evaluation.diagnostics.clone();
+    if truncated {
+        diagnostics.push(warning(
+            DiagnosticCode::PendingTruncated,
+            format!(
+                "Only the first {} pending operations are listed; supply fixtures for them to see the rest.",
+                pending.len()
+            ),
+            None,
+        ));
+    }
     let trace = evaluation
         .operations
         .iter()
@@ -220,9 +258,9 @@ fn respond(
         status: simulation_status(evaluation.status),
         pending,
         trace,
-        diagnostics: evaluation.diagnostics.clone(),
+        diagnostics,
         unused_fixtures,
-        truncated: false,
+        truncated,
         result: evaluation.result.clone(),
     }
 }

@@ -29,8 +29,8 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal},
     json_codec::{
-        BodyBudget, ByteLimit, EncodedJson, JsonBody, JsonCodec, SendError, json_bytes_response,
-        read_bounded_body,
+        BodyBudget, ByteLimit, EncodeError, EncodedJson, JsonBody, JsonCodec, SendError,
+        encode_json_bounded, json_bytes_response, read_bounded_body,
     },
     json_route::{InvalidRequestBody, unknown_error_response},
     listener::HttpRequest,
@@ -428,6 +428,47 @@ pub fn create_workflow_run_routes(
     routes
 }
 
+const INLINE_REPLY_BYTES: usize = 64 << 10;
+const INLINE_FIXED_BYTES: usize = 512;
+const WORST_ESCAPED_BYTES: usize = 6;
+
+trait CommittedReply: Serialize + Send + 'static {
+    fn text_bytes(&self) -> usize;
+}
+
+impl CommittedReply for WorkflowDefinition {
+    fn text_bytes(&self) -> usize {
+        self.definition_id.len() + self.name.len() + self.bundle_digest.len()
+    }
+}
+
+impl CommittedReply for WorkflowRunResponse {
+    fn text_bytes(&self) -> usize {
+        let run = &self.run;
+        run.run_id.len()
+            + run.name.len()
+            + run.bundle_digest.len()
+            + run.created_at.len()
+            + run.updated_at.len()
+    }
+}
+
+pub(super) fn codec_failure(error: Box<dyn Error>) -> Box<dyn Error> {
+    let saturated = error
+        .downcast_ref::<DomainError>()
+        .is_some_and(|error| error.code == ErrorCode::TRANSCRIPT_WORK_BUSY);
+    if saturated {
+        return DomainError::new(
+            ErrorCode::WORKFLOW_EVALUATION_BUSY,
+            "Workflow requests are busy. Try again shortly.",
+            503,
+            true,
+        )
+        .into();
+    }
+    error
+}
+
 struct Transport<'a> {
     codec: &'a JsonCodec,
     access: &'a WorkflowRequest,
@@ -487,7 +528,7 @@ impl Transport<'_> {
                     false,
                 )
                 .into(),
-                Err(error) => error,
+                Err(error) => codec_failure(error),
             })
     }
 
@@ -495,12 +536,30 @@ impl Transport<'_> {
         let encoded = self
             .codec
             .encode(result?, REPLY_LIMIT, &CancellationToken::new())
-            .await?;
+            .await
+            .map_err(codec_failure)?;
         Ok(json_bytes_response(StatusCode::OK, encoded))
     }
 
-    async fn run_reply(&self, result: ExecutorResult<WorkflowRun>) -> RouteResult {
-        self.reply(result.map(|run| WorkflowRunResponse { run }))
+    async fn committed<T: CommittedReply>(&self, result: ExecutorResult<T>) -> RouteResult {
+        let value = result?;
+        if value
+            .text_bytes()
+            .saturating_mul(WORST_ESCAPED_BYTES)
+            .saturating_add(INLINE_FIXED_BYTES)
+            <= INLINE_REPLY_BYTES
+        {
+            match encode_json_bounded(&value, INLINE_REPLY_BYTES) {
+                Ok(encoded) => return Ok(json_bytes_response(StatusCode::OK, encoded)),
+                Err(EncodeError::TooLarge { .. }) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        self.reply(Ok(value)).await
+    }
+
+    async fn committed_run(&self, result: ExecutorResult<WorkflowRun>) -> RouteResult {
+        self.committed(result.map(|run| WorkflowRunResponse { run }))
             .await
     }
 
@@ -549,7 +608,7 @@ async fn handle_run_action(
                 )
                 .await
         }
-        Publish => mutation!(publish, reply),
+        Publish => mutation!(publish, committed),
         Bundle => {
             transport
                 .reply(runs.bundle(access, required_id(url, "digest")?).await)
@@ -559,7 +618,7 @@ async fn handle_run_action(
             let intent = transport.intent(request).await?;
             transport.reply(runs.preview(access, intent).await).await
         }
-        Start => mutation!(start, run_reply),
+        Start => mutation!(start, committed_run),
         Runs => {
             let query = WorkflowRunsQuery {
                 cursor: cursor(url)?,
@@ -575,20 +634,20 @@ async fn handle_run_action(
                 )
                 .await
         }
-        Decide => mutation!(decide, run_reply),
-        AddItem => mutation!(add_item, run_reply),
-        AddOperation => mutation!(add_operation, run_reply),
-        Stop => mutation!(stop, run_reply),
-        Retry => mutation!(retry, run_reply),
-        Abandon => mutation!(abandon, run_reply),
-        Archive => mutation!(archive, run_reply),
+        Decide => mutation!(decide, committed_run),
+        AddItem => mutation!(add_item, committed_run),
+        AddOperation => mutation!(add_operation, committed_run),
+        Stop => mutation!(stop, committed_run),
+        Retry => mutation!(retry, committed_run),
+        Abandon => mutation!(abandon, committed_run),
+        Archive => mutation!(archive, committed_run),
         BudgetPreview => {
             let body = transport.body(request).await?;
             transport
                 .reply(runs.budget_preview(access, body).await)
                 .await
         }
-        ExtendBudget => mutation!(extend_budget, run_reply),
+        ExtendBudget => mutation!(extend_budget, committed_run),
     }
 }
 
