@@ -15,6 +15,7 @@ use std::{
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use garcon_contract::workflows::{
     WorkflowBundle, WorkflowCause, WorkflowOperationKind, WorkflowOperationStatus, WorkflowProgram,
+    WorkflowTarget,
 };
 use garcon_js::clock::ManualClock;
 use garcon_stores::workflows::{
@@ -174,6 +175,12 @@ fn snapshot(launches: u32) -> RunSnapshot {
     RunSnapshot {
         snapshot_version: 1,
         evaluator_version: "lua-host-1".into(),
+        bundle_digest: bundle("return 1").digest,
+        target: WorkflowTarget {
+            executor_id: "remote-a".into(),
+            project_path: "/synthetic/project".into(),
+            agent_id: "agent-a".into(),
+        },
         name: "Example".into(),
         inputs: BTreeMap::from([("topic".into(), json!("synthetic"))]),
         inputs_digest: "inputs-digest-1".into(),
@@ -350,7 +357,10 @@ fn publishing_is_conditional_receipted_and_content_addressed() {
                 definition_id: "review".into(),
                 revision: 1,
             },
-            snapshot: snapshot(1),
+            snapshot: RunSnapshot {
+                bundle_digest: bundle("one").digest,
+                ..snapshot(1)
+            },
         }))
         .unwrap();
     harness
@@ -1521,5 +1531,32 @@ fn receipts_ignore_nested_key_order_but_not_array_order() {
         )),
         WorkflowStoreErrorKind::IdempotencyConflict
     );
+    harness.close();
+}
+
+#[test]
+fn a_snapshot_must_pin_the_bundle_its_source_resolves_to() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    let started = harness.block(harness.journal.start_run(StartRunRequest {
+        receipt: receipt("start"),
+        run_id: RUN.into(),
+        source: RunSource::Draft {
+            bundle: bundle("return 2"),
+        },
+        snapshot: snapshot(1),
+    }));
+    assert_eq!(kind(started), WorkflowStoreErrorKind::Invalid);
+    assert_eq!(
+        harness.block(harness.journal.run(RUN.into())).unwrap(),
+        None
+    );
+    harness.start(1);
+    let run = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.snapshot.bundle_digest, run.summary.bundle_digest);
+    assert_eq!(run.snapshot.target.agent_id, "agent-a");
     harness.close();
 }

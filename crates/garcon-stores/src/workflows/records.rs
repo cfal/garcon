@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use garcon_contract::workflows::{
     WorkflowBundle, WorkflowCause, WorkflowData, WorkflowDiagnostic, WorkflowOperationKind,
-    WorkflowOperationStatus, WorkflowProgram,
+    WorkflowOperationStatus, WorkflowProgram, WorkflowTarget,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -128,6 +128,8 @@ pub struct RunConsent {
 pub struct RunSnapshot {
     pub snapshot_version: u32,
     pub evaluator_version: String,
+    pub bundle_digest: String,
+    pub target: WorkflowTarget,
     pub name: String,
     pub inputs: WorkflowData,
     pub inputs_digest: String,
