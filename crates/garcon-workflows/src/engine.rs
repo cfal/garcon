@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
 
 use garcon_contract::workflows::{
     WorkflowActionKind, WorkflowCause, WorkflowData, WorkflowDiagnostic, WorkflowObservation,
@@ -30,8 +31,50 @@ use crate::sandbox::{
     root_error,
 };
 
-const MAX_ITEM_KEY_BYTES: usize = 256;
+pub(crate) const MAX_ITEM_KEY_BYTES: usize = 256;
+
+pub(crate) fn check_signal_item(
+    program: &WorkflowProgram,
+    action_id: &str,
+    signal_id: &str,
+    item_key: &str,
+    data: &WorkflowData,
+    max_bytes: usize,
+) -> Result<(), String> {
+    let schema = program
+        .actions
+        .iter()
+        .find(|action| action.id == action_id)
+        .ok_or_else(|| format!("{action_id:?} is not a declared action."))?
+        .signals
+        .get(signal_id)
+        .ok_or_else(|| format!("{action_id} declares no signal {signal_id:?}."))?;
+    if item_key.is_empty() || item_key.len() > MAX_ITEM_KEY_BYTES {
+        return Err(format!(
+            "Signal item keys must have 1 to {MAX_ITEM_KEY_BYTES} bytes."
+        ));
+    }
+    check_record(
+        schema,
+        data,
+        &format!("Signal {signal_id} item {item_key:?}"),
+    )?;
+    let encoded = serde_json::to_string(data).map_or(usize::MAX, |encoded| encoded.len());
+    if encoded > max_bytes {
+        return Err(format!(
+            "Signal {signal_id} item {item_key:?} has {encoded} bytes; at most {max_bytes} are allowed."
+        ));
+    }
+    Ok(())
+}
 const TRACE_OPERATION_OVERHEAD: usize = 256;
+const TRACE_ATTEMPT_BYTES: usize = 64;
+const MAX_DIAGNOSTICS: usize = 64;
+const NO_ANSWER_TEXT: &str = "The settled turn has no required answer text.";
+const RESULT_TOO_LARGE: &str = "The completed output exceeds the workflow result limit.";
+const COMMAND_UNSUCCESSFUL: &str = "The command ended unsuccessfully.";
+const COMMAND_INCOMPLETE: &str =
+    "The command has no confirmed successful exit with complete output.";
 
 pub(crate) struct Halt {
     pub(crate) status: EvaluationStatus,
@@ -75,7 +118,7 @@ struct Branch {
     path: Vec<String>,
     thread: mlua::Thread,
     sequence: u32,
-    cause: WorkflowCause,
+    cause: Rc<WorkflowCause>,
     tail: Vec<String>,
     resume: Option<MultiValue>,
     membership: Option<(usize, usize)>,
@@ -408,7 +451,7 @@ impl Engine {
             Ok(arguments) => {
                 self.spawn(
                     Vec::new(),
-                    WorkflowCause::Entry,
+                    Rc::new(WorkflowCause::Entry),
                     Vec::new(),
                     None,
                     arguments,
@@ -419,7 +462,13 @@ impl Engine {
     }
 
     fn charge_trace(&mut self, value: &Value, overhead: usize) -> bool {
-        let bytes = value.to_string().len().saturating_add(overhead);
+        self.charge_bytes(value.to_string().len().saturating_add(overhead))
+    }
+
+    fn charge_bytes(&mut self, bytes: usize) -> bool {
+        if self.halted.is_some() {
+            return false;
+        }
         self.trace_bytes = self.trace_bytes.saturating_add(bytes);
         if self.trace_bytes <= self.limits.max_trace_bytes {
             return true;
@@ -436,6 +485,18 @@ impl Engine {
             ),
         );
         false
+    }
+
+    fn diagnose(&mut self, diagnostic: WorkflowDiagnostic) {
+        match self.diagnostics.len() {
+            count if count < MAX_DIAGNOSTICS => self.diagnostics.push(diagnostic),
+            count if count == MAX_DIAGNOSTICS => self.diagnostics.push(warning(
+                DiagnosticCode::DiagnosticsTruncated,
+                "Further diagnostics were omitted.",
+                None,
+            )),
+            _ => {}
+        }
     }
 
     fn halt(&mut self, status: EvaluationStatus, diagnostic: WorkflowDiagnostic) {
@@ -470,7 +531,7 @@ impl Engine {
     fn spawn(
         &mut self,
         path: Vec<String>,
-        cause: WorkflowCause,
+        cause: Rc<WorkflowCause>,
         tail: Vec<String>,
         membership: Option<(usize, usize)>,
         arguments: MultiValue,
@@ -633,7 +694,7 @@ impl Engine {
                     joined: false,
                 });
                 let cause = self.branches[branch].cause.clone();
-                let tail = self.branches[branch].tail.clone();
+                let tail: Vec<String> = Vec::new();
                 for (name, function) in members {
                     let mut child_path = path.clone();
                     child_path.push(parallel_segment(sequence, &name));
@@ -641,7 +702,7 @@ impl Engine {
                     let arguments = MultiValue::from_vec(vec![LuaValue::Function(function)]);
                     let Some(child) = self.spawn(
                         child_path,
-                        cause.clone(),
+                        Rc::clone(&cause),
                         tail.clone(),
                         Some((group, member)),
                         arguments,
@@ -724,8 +785,18 @@ impl Engine {
                 None => return,
             }
         };
-        let intent = intent_digest(&self.domain, &declaration, &request);
         let id = self.domain.operation_id(&key);
+        let cause_bytes = serde_json::to_string(&*self.branches[branch].cause)
+            .map_or(usize::MAX, |encoded| encoded.len());
+        if !self.charge_trace(
+            &record_value(&request.data),
+            TRACE_OPERATION_OVERHEAD
+                .saturating_add(id.len())
+                .saturating_add(cause_bytes),
+        ) {
+            return;
+        }
+        let intent = intent_digest(&self.domain, &declaration, &request);
         if let Some(expected) = self.expected.get(&key)
             && *expected != intent
         {
@@ -748,7 +819,7 @@ impl Engine {
                 .iter()
                 .any(|diagnostic| diagnostic.code == DiagnosticCode::OperationBudget.as_str())
             {
-                self.diagnostics.push(warning(
+                self.diagnose(warning(
                     DiagnosticCode::OperationBudget,
                     format!(
                         "The run reached its budget of {} operations; {id} was not started.",
@@ -762,14 +833,8 @@ impl Engine {
             self.admitted += 1;
             WorkflowOperationStatus::Pending
         };
-        if !self.charge_trace(
-            &record_value(&request.data),
-            TRACE_OPERATION_OVERHEAD + id.len(),
-        ) {
-            return;
-        }
         let index = self.ops.len();
-        let causes = vec![self.branches[branch].cause.clone()];
+        let causes = vec![(*self.branches[branch].cause).clone()];
         let delivery = self.branches[branch].pending_delivery.take();
         self.ops.push(Op {
             key: key.clone(),
@@ -920,7 +985,7 @@ impl Engine {
         tail: Vec<String>,
     ) {
         let target = &mut self.branches[branch];
-        target.cause = cause;
+        target.cause = Rc::new(cause);
         target.tail = tail;
         target.resume = Some(MultiValue::from_vec(vec![value]));
         self.queue.push_back(branch);
@@ -1004,6 +1069,13 @@ impl Engine {
         status: WorkflowOperationStatus,
         reason: Option<&str>,
     ) {
+        let fresh = self.ops[index]
+            .attempts
+            .last()
+            .is_none_or(|attempt| attempt.number != number);
+        if fresh && !self.charge_bytes(TRACE_ATTEMPT_BYTES) {
+            return;
+        }
         let op = &mut self.ops[index];
         let settled = WorkflowTraceAttempt {
             number,
@@ -1025,7 +1097,7 @@ impl Engine {
         status: WorkflowOperationStatus,
         message: &str,
     ) {
-        if self.charge_trace(&Value::String(message.to_owned()), 0) {
+        if self.charge_bytes(message.len()) {
             self.settle_attempt(index, attempt, status, Some(message));
         }
     }
@@ -1048,7 +1120,10 @@ impl Engine {
                 format!("The observation for {id} was recorded against a different call."),
             ));
         }
-        let kind = observation_kind(&entry.observation);
+        let problem = self.evidence_problem(&entry.observation);
+        let kind = problem
+            .map(|(kind, _, _)| kind)
+            .unwrap_or_else(|| observation_kind(&entry.observation));
         if !self.accepts(index).contains(&kind) {
             return Err(Rejection::new(
                 DiagnosticCode::ObservationRejected,
@@ -1070,16 +1145,14 @@ impl Engine {
                 ),
             ));
         }
+        if let Some((_, status, reason)) = problem {
+            self.settle_problem(index, attempt, status, reason);
+            return Ok(());
+        }
         match &entry.observation {
             WorkflowObservation::Agent { text } => self.apply_agent(index, attempt, text, entry),
-            WorkflowObservation::Shell {
-                exit_code,
-                output,
-                complete,
-            } => {
-                self.check_size(output, &id)?;
-                let result =
-                    json!({ "exit_code": exit_code, "output": output, "complete": complete });
+            WorkflowObservation::Shell { output, .. } => {
+                let result = json!({ "exit_code": 0, "output": output, "complete": true });
                 self.settle_attempt(index, attempt, WorkflowOperationStatus::Completed, None);
                 self.complete(
                     index,
@@ -1168,18 +1241,44 @@ impl Engine {
         }
     }
 
-    fn check_size(&self, text: &str, id: &str) -> Result<(), Rejection> {
-        if text.len() > self.limits.max_value_bytes {
-            return Err(Rejection::new(
-                DiagnosticCode::ObservationRejected,
-                format!(
-                    "The result of {id} has {} bytes; at most {} are allowed.",
-                    text.len(),
-                    self.limits.max_value_bytes
-                ),
-            ));
+    fn evidence_problem(
+        &self,
+        observation: &WorkflowObservation,
+    ) -> Option<(
+        WorkflowObservationKind,
+        WorkflowOperationStatus,
+        &'static str,
+    )> {
+        let unknown = |reason| {
+            Some((
+                WorkflowObservationKind::Unknown,
+                WorkflowOperationStatus::Unknown,
+                reason,
+            ))
+        };
+        let oversized = |text: &str| {
+            serde_json::to_string(text).map_or(true, |encoded| {
+                encoded.len() + 32 > self.limits.max_value_bytes
+            })
+        };
+        match observation {
+            WorkflowObservation::Agent { text } if text.trim().is_empty() => {
+                unknown(NO_ANSWER_TEXT)
+            }
+            WorkflowObservation::Agent { text } if oversized(text) => unknown(RESULT_TOO_LARGE),
+            WorkflowObservation::Shell { exit_code, .. } if *exit_code != 0 => Some((
+                WorkflowObservationKind::Failure,
+                WorkflowOperationStatus::Failed,
+                COMMAND_UNSUCCESSFUL,
+            )),
+            WorkflowObservation::Shell {
+                complete: false, ..
+            } => unknown(COMMAND_INCOMPLETE),
+            WorkflowObservation::Shell { output, .. } if oversized(output) => {
+                unknown(RESULT_TOO_LARGE)
+            }
+            _ => None,
         }
-        Ok(())
     }
 
     fn apply_agent(
@@ -1190,7 +1289,6 @@ impl Engine {
         entry: &JournalEntry,
     ) -> Result<(), Rejection> {
         let id = self.ops[index].id.clone();
-        self.check_size(text, &id)?;
         let origin = match (&self.domain, &entry.checkpoint) {
             (Domain::Simulation, None) => CheckpointOrigin::Simulated,
             (Domain::Live { run_id, .. }, Some(reference)) => CheckpointOrigin::Live {
@@ -1295,30 +1393,22 @@ impl Engine {
                 format!("{id} is subscribed to {signal:?}, not {signal_id:?}."),
             ));
         }
-        if key.is_empty() || key.len() > MAX_ITEM_KEY_BYTES {
-            return Err(Rejection::new(
-                DiagnosticCode::ObservationRejected,
-                format!("Signal item keys must have 1 to {MAX_ITEM_KEY_BYTES} bytes."),
-            ));
-        }
-        let schema = self
-            .program
-            .workflow
-            .actions
-            .iter()
-            .find(|action| action.id == self.ops[index].request.action_id)
-            .and_then(|action| action.signals.get(signal_id))
-            .cloned()
-            .unwrap_or_default();
-        check_record(&schema, data, &format!("Signal {signal_id} item {key:?}"))
-            .map_err(|reason| Rejection::new(DiagnosticCode::ObservationRejected, reason))?;
+        check_signal_item(
+            &self.program.workflow,
+            &self.ops[index].request.action_id,
+            signal_id,
+            key,
+            data,
+            self.limits.max_value_bytes,
+        )
+        .map_err(|reason| Rejection::new(DiagnosticCode::ObservationRejected, reason))?;
         if let Some((_, existing)) = self.ops[index]
             .items
             .iter()
             .find(|(existing, _)| existing == key)
         {
             if existing == data {
-                self.diagnostics.push(warning(
+                self.diagnose(warning(
                     DiagnosticCode::DuplicateSignal,
                     format!("{id} repeated signal item {key:?}; the duplicate was ignored."),
                     None,
@@ -1365,12 +1455,12 @@ impl Engine {
         let parent = self.groups[group].parent;
         let sequence = self.groups[group].sequence;
         let parent_path = self.branches[parent].path.clone();
-        let cause = WorkflowCause::Signal {
+        let cause = Rc::new(WorkflowCause::Signal {
             operation_id: id,
             occurrence_id: occurrence_id.clone(),
             signal_id: signal_id.to_owned(),
             item_key: key.to_owned(),
-        };
+        });
         for (subscriber, function) in subscribers {
             let mut path = parent_path.clone();
             path.push(each_segment(sequence, &subscriber, key));
@@ -1400,7 +1490,7 @@ impl Engine {
             let member = self.groups[group].members.len();
             let Some(child) = self.spawn(
                 path,
-                cause.clone(),
+                Rc::clone(&cause),
                 Vec::new(),
                 Some((group, member)),
                 MultiValue::from_vec(vec![LuaValue::Function(function), item]),

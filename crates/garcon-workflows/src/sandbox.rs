@@ -347,6 +347,15 @@ impl Sandbox {
             "describe",
             lua.create_function(|_, error: LuaValue| Ok(describe(&error)))?,
         )?;
+        functions.set(
+            "host_error",
+            lua.create_function(|lua, error: LuaValue| match error {
+                LuaValue::Error(failure) => Ok(LuaValue::String(
+                    lua.create_string(error_message(&failure))?,
+                )),
+                other => Ok(other),
+            })?,
+        )?;
         functions.set("pairs", pairs_function(&lua, &host)?)?;
         functions.set(
             "tostring",
@@ -817,10 +826,13 @@ local yield = coroutine.yield
 local raw_pcall, raw_xpcall, raw_error, raw_select = pcall, xpcall, error, select
 local raw_type, math_type, math_min = type, math.type, math.min
 local terminated, describe, capture = host.terminated, host.describe, host.capture
+local host_error = host.host_error
 
 local function settle(ok, ...)
-  if not ok and terminated((...)) then raw_error((...), 0) end
-  return ok, ...
+  if ok then return ok, ... end
+  local err = ...
+  if terminated(err) then raw_error(err, 0) end
+  return false, host_error(err)
 end
 
 local function safe_pcall(f, ...)
@@ -830,7 +842,7 @@ end
 local function safe_xpcall(f, handler, ...)
   return settle(raw_xpcall(f, function(e)
     if terminated(e) then return e end
-    return handler(e)
+    return handler(host_error(e))
   end, ...))
 end
 

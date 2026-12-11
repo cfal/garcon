@@ -30,6 +30,7 @@ pub enum DiagnosticCode {
     ObservationRejected,
     SignalConflict,
     DuplicateSignal,
+    DiagnosticsTruncated,
 }
 
 impl DiagnosticCode {
@@ -63,6 +64,7 @@ impl DiagnosticCode {
             DiagnosticCode::ObservationRejected => "observation-rejected",
             DiagnosticCode::SignalConflict => "signal-conflict",
             DiagnosticCode::DuplicateSignal => "duplicate-signal",
+            DiagnosticCode::DiagnosticsTruncated => "diagnostics-truncated",
         }
     }
 }
@@ -75,7 +77,7 @@ pub(crate) fn error(
     WorkflowDiagnostic {
         severity: WorkflowSeverity::Error,
         code: code.as_str().to_owned(),
-        message: message.into(),
+        message: bounded(message.into()),
         source,
     }
 }
@@ -88,7 +90,22 @@ pub(crate) fn warning(
     WorkflowDiagnostic {
         severity: WorkflowSeverity::Warning,
         code: code.as_str().to_owned(),
-        message: message.into(),
+        message: bounded(message.into()),
         source,
     }
+}
+
+const MAX_MESSAGE_BYTES: usize = 2048;
+
+fn bounded(mut message: String) -> String {
+    if message.len() <= MAX_MESSAGE_BYTES {
+        return message;
+    }
+    let mut end = MAX_MESSAGE_BYTES;
+    while !message.is_char_boundary(end) {
+        end -= 1;
+    }
+    message.truncate(end);
+    message.push('…');
+    message
 }

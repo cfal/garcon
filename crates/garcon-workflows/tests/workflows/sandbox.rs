@@ -611,3 +611,191 @@ return workflow {
     );
     assert!(run.response.trace.len() < 12);
 }
+
+#[test]
+fn caught_validation_errors_are_identical_in_every_fresh_vm() {
+    let body = r#"
+local ok, data_error = pcall(function()
+  return writer:run { data = { [true] = 1, [2.5] = 2, [writer] = 3 } }
+end)
+local loaded, pairs_error = pcall(function()
+  for _ in pairs({ [writer] = 1, [print or function() end] = 2 }) do end
+end)
+return { data = data_error, pairs = pairs_error }
+"#;
+    let first = result_of(body);
+    assert!(
+        first["data"]
+            .as_str()
+            .is_some_and(|message| message.contains("a number key")),
+        "{first}"
+    );
+    assert!(
+        first["pairs"]
+            .as_str()
+            .is_some_and(|message| message.contains("type function")),
+        "{first}"
+    );
+    for _ in 0..40 {
+        assert_eq!(result_of(body), first);
+    }
+    let schema = || {
+        validate(
+            &WorkflowValidateRequest {
+                draft_revision: 1,
+                bundle: bundle_of(&[(
+                    "main.lua",
+                    "return workflow { name = \"x\", inputs = { zeta = \"bogus\", alpha = \"bogus\", [1] = \"text\" }, run = function() end }",
+                )]),
+            },
+            &Interrupt::new(),
+        )
+        .diagnostics[0]
+            .message
+            .clone()
+    };
+    let message = schema();
+    assert!(message.contains("field names must be text"), "{message}");
+    for _ in 0..40 {
+        assert_eq!(schema(), message);
+    }
+}
+
+#[test]
+fn json_objects_keep_their_shape_and_literal_empty_tables_become_arrays() {
+    let source = r#"
+local writer = agent { id = "write", prompt = "Draft." }
+return workflow {
+  name = "Shapes",
+  inputs = { options = "json" },
+  run = function(wf, inputs)
+    local nested = inputs.options.nested
+    inputs.options.filled.key = nil
+    return writer:run { options = inputs.options, literal = {}, nested = nested }
+  end
+}
+"#;
+    let options = json!({ "nested": { "empty": {}, "list": [] }, "filled": { "key": 1 } });
+    let run = simulate(&request(source, json!({ "options": options }), json!([])));
+    assert_status(&run.response, WorkflowSimulationStatus::AwaitingFixture);
+    let write = operation(&run.response, "sim/1");
+    assert_eq!(
+        write.data,
+        [
+            ("literal".to_owned(), json!([])),
+            ("nested".to_owned(), json!({ "empty": {}, "list": [] })),
+            (
+                "options".to_owned(),
+                json!({ "filled": {}, "nested": { "empty": {}, "list": [] } })
+            ),
+        ]
+        .into()
+    );
+    let again = simulate(&request(source, json!({ "options": options }), json!([])));
+    assert_eq!(
+        run.evaluation.operations[0].intent,
+        again.evaluation.operations[0].intent
+    );
+    let decision_source = r#"
+local review = user_decision {
+  id = "review", prompt = "Review.", choices = { { id = "ok", fields = { meta = "json" } } }
+}
+local writer = agent { id = "write", prompt = "Draft." }
+return workflow {
+  name = "Decision shape",
+  run = function(wf)
+    local verdict = review:ask {}
+    return writer:run({ meta = verdict.meta }).text
+  end
+}
+"#;
+    let run = simulate(&request(
+        decision_source,
+        json!({}),
+        json!([fixture(
+            &[],
+            "review",
+            1,
+            decision("ok", json!({ "meta": {} }))
+        )]),
+    ));
+    assert_eq!(
+        operation(&run.response, "sim/2").data,
+        [("meta".to_owned(), json!({}))].into()
+    );
+}
+
+#[test]
+fn rust_side_copies_are_bounded_before_they_grow() {
+    let declarations = r#"
+local block = {}
+for i = 1, 4000 do block[i] = "0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmn" end
+local prompt = table.concat(block)
+for i = 1, 200 do agent { id = "a" .. i, prompt = prompt } end
+return workflow { name = "x", run = function() end }
+"#;
+    let response = validate(
+        &WorkflowValidateRequest {
+            draft_revision: 1,
+            bundle: bundle_of(&[("main.lua", declarations)]),
+        },
+        &Interrupt::new(),
+    );
+    assert!(response.program.is_none());
+    assert!(
+        response.diagnostics[0]
+            .message
+            .contains("declarations exceed"),
+        "{:#?}",
+        response.diagnostics
+    );
+
+    let (status, _, message) = failure_of(
+        "local members = {}\nfor i = 1, 2000 do members[\"m\" .. i] = function() end end\nwf:parallel(members)",
+        Limits::SERVER,
+    );
+    assert_eq!(status, EvaluationStatus::Error);
+    assert!(message.contains("at most 1000 functions"), "{message}");
+
+    let (status, code, _) = failure_of(
+        "local members = {}\nfor i = 1, 600 do members[\"m\" .. i] = function() end end\nwf:parallel(members)\nwf:parallel(members)",
+        Limits::SERVER,
+    );
+    assert_eq!(
+        (status, code.as_str()),
+        (EvaluationStatus::Error, "branch-limit")
+    );
+
+    let (_, _, message) = failure_of(
+        "error(string.format(\"%5000d\", 1) .. (\"x\"):upper())",
+        Limits::SERVER,
+    );
+    assert!(message.len() < 4096, "{}", message.len());
+}
+
+#[test]
+fn diagnostics_stop_growing_after_their_cap() {
+    let mut scenario = vec![fixture(
+        &[],
+        "research",
+        1,
+        signal("finding", "F-1", json!({ "claim": "c" })),
+    )];
+    for _ in 0..80 {
+        scenario.push(fixture(
+            &[],
+            "research",
+            1,
+            signal("finding", "F-1", json!({ "claim": "c" })),
+        ));
+    }
+    let run = simulate(&request(FAN_OUT, json!({ "topic": "t" }), json!(scenario)));
+    assert_eq!(run.response.diagnostics.len(), 65);
+    assert_eq!(
+        run.response
+            .diagnostics
+            .last()
+            .map(|diagnostic| diagnostic.code.as_str()),
+        Some("diagnostics-truncated")
+    );
+}
