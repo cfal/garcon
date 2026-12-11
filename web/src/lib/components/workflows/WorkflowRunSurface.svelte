@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Archive from '@lucide/svelte/icons/archive';
 	import CircleStop from '@lucide/svelte/icons/circle-stop';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -46,7 +47,7 @@
 		| { kind: 'abandon'; operationId: string; attempt: number };
 	let dialog = $state<RunDialog | null>(null);
 
-	$effect(() => frame.provideRenderer(host));
+	$effect(() => untrack(() => frame.provideRenderer(host)));
 
 	$effect(() => {
 		const current = session;
