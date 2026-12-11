@@ -878,13 +878,13 @@ impl LedgerMigration {
             .await
         };
         let (generation, source_bytes) = match prepared {
-            Ok(Ok(PreparedSource::Absent)) => return ChatResult::NothingToDo,
-            Ok(Ok(PreparedSource::DualFile)) => return self.recover(chat_id, control).await,
-            Ok(Ok(PreparedSource::Ready {
+            Ok(PreparedSource::Absent) => return ChatResult::NothingToDo,
+            Ok(PreparedSource::DualFile) => return self.recover(chat_id, control).await,
+            Ok(PreparedSource::Ready {
                 generation,
                 source_bytes,
-            })) => (generation, source_bytes),
-            Ok(Err(failure)) | Err(failure) => return ChatResult::Failed(failure),
+            }) => (generation, source_bytes),
+            Err(failure) => return ChatResult::Failed(failure),
         };
         self.record_source_bytes(chat_id, source_bytes);
         let request = BuildRequest {
@@ -971,11 +971,11 @@ impl LedgerMigration {
                 }),
             )
             .await;
-        if !matches!(outcome, Ok(Ok(Some(CutoverOutcome::Migrated { .. })))) {
+        if !matches!(outcome, Ok(Some(CutoverOutcome::Migrated { .. }))) {
             let temporary = request.temporary.clone();
             let _ = tokio::task::spawn_blocking(move || remove_database(&temporary)).await;
         }
-        outcome.and_then(|outcome| outcome)
+        outcome
     }
 
     async fn recover(&self, chat_id: &str, control: &Arc<BuildControl>) -> ChatResult {
@@ -1015,8 +1015,8 @@ impl LedgerMigration {
             )
             .await;
         match outcome {
-            Ok(Ok(outcome)) => ChatResult::Recovered(outcome),
-            Ok(Err(failure)) | Err(failure) => ChatResult::Failed(failure),
+            Ok(outcome) => ChatResult::Recovered(outcome),
+            Err(failure) => ChatResult::Failed(failure),
         }
     }
 
@@ -1035,7 +1035,7 @@ impl LedgerMigration {
         store: &Rc<TranscriptLedgerStore>,
         key: &LedgerKey,
         control: &BuildControl,
-        work: CustodyWork<T>,
+        work: CustodyWork<Result<T, MigrationFailure>>,
     ) -> Result<T, MigrationFailure> {
         let deadline = Instant::now() + CHECKOUT_WAIT;
         while !store.has_migration_checkout_slot(key)
@@ -1058,7 +1058,7 @@ impl LedgerMigration {
                 } else {
                     MigrationFailure::from_target(error.as_ref())
                 }
-            })
+            })?
     }
 
     async fn build(
