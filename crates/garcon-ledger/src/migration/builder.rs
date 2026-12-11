@@ -97,7 +97,7 @@ impl MigrationBuilder for LegacyLedgerBuilder {
             (Some(mut reader), Some((view, rows)))
                 if reader.view() == &view && reader.last_ordinal() == rows =>
             {
-                let built = copy_rows(&mut reader, request, control, rows);
+                let built = write_ledger(request, control, Some((&mut reader, rows)));
                 let closed = reader
                     .close()
                     .map_err(|error| MigrationFailure::from_source(error.as_ref()));
@@ -105,7 +105,7 @@ impl MigrationBuilder for LegacyLedgerBuilder {
                 closed?;
                 built
             }
-            (None, None) => write_without_view(request, control)?,
+            (None, None) => write_ledger(request, control, None)?,
             _ => {
                 return Err(MigrationFailure::source_changed(
                     "Legacy ledger extent changed",
@@ -218,13 +218,11 @@ pub(super) fn check_legacy_rows(
     Ok(head)
 }
 
-fn copy_rows(
-    reader: &mut LegacyLedgerReader,
+fn write_ledger(
     request: &BuildRequest,
     control: &BuildControl,
-    expected_rows: u64,
+    source_view: Option<(&mut LegacyLedgerReader, u64)>,
 ) -> Result<BuiltLedger, MigrationFailure> {
-    let view = reader.view().clone();
     let target = |error: Box<dyn std::error::Error>| {
         control.interrupted(MigrationFailure::from_target(error.as_ref()))
     };
@@ -234,28 +232,34 @@ fn copy_rows(
     let mut writer =
         LedgerV4BulkWriter::create(&request.temporary, request.synchronous).map_err(target)?;
     control.watch(writer.connection())?;
-    writer.begin_view(&view).map_err(target)?;
     let mut digest = RowDigest::new();
     let mut facts = LookupFacts::default();
-    loop {
-        control.check()?;
-        let started = Instant::now();
-        let Some(rows) = reader.next_page().map_err(source)? else {
-            break;
-        };
-        for row in &rows {
-            digest.add(row, Some(&mut facts)).map_err(source)?;
+    let view = if let Some((reader, expected_rows)) = source_view {
+        let view = reader.view().clone();
+        writer.begin_view(&view).map_err(target)?;
+        loop {
+            control.check()?;
+            let started = Instant::now();
+            let Some(rows) = reader.next_page().map_err(source)? else {
+                break;
+            };
+            for row in &rows {
+                digest.add(row, Some(&mut facts)).map_err(source)?;
+            }
+            writer.append(&rows).map_err(target)?;
+            control.pace(started.elapsed());
         }
-        writer.append(&rows).map_err(target)?;
-        control.pace(started.elapsed());
-    }
-    if writer.last_ordinal() != expected_rows || digest.rows() != expected_rows {
-        return Err(MigrationFailure::source_changed(
-            "Legacy ledger rows ended before their captured head",
-        ));
-    }
+        if writer.last_ordinal() != expected_rows || digest.rows() != expected_rows {
+            return Err(MigrationFailure::source_changed(
+                "Legacy ledger rows ended before their captured head",
+            ));
+        }
+        Some(view)
+    } else {
+        None
+    };
     let receipt = MigrationReceipt {
-        view: Some(view),
+        view,
         row_count: digest.rows(),
         rows_sha256: digest.finish(),
         migrated_at: request.migrated_at.clone(),
@@ -264,27 +268,6 @@ fn copy_rows(
     Ok(BuiltLedger {
         receipt,
         facts,
-        target_bytes: 0,
-    })
-}
-
-fn write_without_view(
-    request: &BuildRequest,
-    control: &BuildControl,
-) -> Result<BuiltLedger, MigrationFailure> {
-    let writer = LedgerV4BulkWriter::create(&request.temporary, request.synchronous)
-        .map_err(|error| control.interrupted(MigrationFailure::from_target(error.as_ref())))?;
-    control.watch(writer.connection())?;
-    let receipt = MigrationReceipt {
-        view: None,
-        row_count: 0,
-        rows_sha256: RowDigest::new().finish(),
-        migrated_at: request.migrated_at.clone(),
-    };
-    finish(writer, request, &receipt, control)?;
-    Ok(BuiltLedger {
-        receipt,
-        facts: LookupFacts::default(),
         target_bytes: 0,
     })
 }
