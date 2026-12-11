@@ -29,7 +29,9 @@ pub use journal::{
 };
 pub use limits::{Interrupt, Limits};
 pub use output::SuccessfulOutput;
-pub use simulation::{SimulationRun, run_simulation, scenario_digest, simulation_status};
+pub use simulation::{
+    MAX_PENDING_BYTES, SimulationRun, run_simulation, scenario_digest, simulation_status,
+};
 
 use engine::Engine;
 
