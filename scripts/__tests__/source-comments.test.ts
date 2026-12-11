@@ -1,13 +1,28 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { COMMENT_POLICY, candidateFiles, commentViolations, isAllowed, sourceComments } from '../source-comment-checks.ts';
 
 const root = resolve(import.meta.dir, '../..');
+const typedChoice = '/** @type {number} */\nexport const choice = 1;\n';
 
-async function verdicts(file: string, source: string): Promise<[string, boolean][]> {
-  return (await sourceComments(root, file, source)).map((comment) => [comment.raw.split('\n')[0]!, isAllowed(root, file, comment)]);
+async function verdicts(file: string, source: string, project = root): Promise<[string, boolean][]> {
+  return (await sourceComments(project, file, source)).map((comment) => [comment.raw.split('\n')[0]!, isAllowed(project, file, comment)]);
+}
+
+async function withProject(files: Record<string, string>, check: (project: string) => Promise<void>): Promise<void> {
+  const project = mkdtempSync(join(tmpdir(), 'source-comment-project-'));
+  try {
+    for (const [file, source] of Object.entries(files)) {
+      const path = join(project, file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, source);
+    }
+    await check(project);
+  } finally {
+    rmSync(project, { recursive: true, force: true });
+  }
 }
 
 test('tracked sources carry no comments outside the policy', async () => {
@@ -74,14 +89,77 @@ test('allows the directive comments the rule names', async () => {
 
 test('allows JSDoc type tags only as whole blocks in JavaScript that checkJs type-checks', async () => {
   const types = '/**\n * @typedef {{ id: number }} Choice\n * @param {Choice} choice\n */\nexport const choose = (choice) => choice;\n';
-  expect(await verdicts('web/src/example.js', types)).toEqual([['/**', true]]);
-  expect(await verdicts('native/src/example.js', types)).toEqual([['/**', false]]);
-  expect(await verdicts('web/src/example.ts', types)).toEqual([['/**', false]]);
-  expect(await verdicts('web/src/example.js', '/**\n * @typedef {object} Choice\n * @property {number} id\n */\n')).toEqual([['/**', false]]);
-  expect(await verdicts('web/src/example.js', '/**\n * Describes the choice.\n * @type {number}\n */\nexport const choice = 1;\n')).toEqual([['/**', false]]);
-  expect(await verdicts('web/src/example.mjs', types)).toEqual([['/**', false]]);
-  expect(await verdicts('web/src/example.js', '/** @type */\nexport const choice = 1;\n')).toEqual([['/** @type */', false]]);
-  expect(await verdicts('web/src/example.js', '/** @param choice */\nexport const choose = (choice) => choice;\n')).toEqual([['/** @param choice */', false]]);
+  await withProject({
+    'web/tsconfig.json': '{"compilerOptions":{"checkJs":true},"include":["src"],"exclude":["src/excluded.js"]}',
+    'web/src/example.js': types,
+    'web/src/excluded.js': types,
+    'web/outside.js': types,
+    'native/src/example.js': types,
+  }, async (project) => {
+    expect(await verdicts('web/src/example.js', types, project)).toEqual([['/**', true]]);
+    expect(await verdicts('web/src/excluded.js', types, project)).toEqual([['/**', false]]);
+    expect(await verdicts('web/outside.js', types, project)).toEqual([['/**', false]]);
+    expect(await verdicts('native/src/example.js', types, project)).toEqual([['/**', false]]);
+    expect(await verdicts('web/src/example.ts', types, project)).toEqual([['/**', false]]);
+    expect(await verdicts('web/src/example.js', '/**\n * @typedef {object} Choice\n * @property {number} id\n */\n', project)).toEqual([['/**', false]]);
+    expect(await verdicts('web/src/example.js', '/**\n * Describes the choice.\n * @type {number}\n */\nexport const choice = 1;\n', project)).toEqual([['/**', false]]);
+    expect(await verdicts('web/src/example.mjs', types, project)).toEqual([['/**', false]]);
+    expect(await verdicts('web/src/example.js', '/** @type */\nexport const choice = 1;\n', project)).toEqual([['/** @type */', false]]);
+    expect(await verdicts('web/src/example.js', '/** @param choice */\nexport const choose = (choice) => choice;\n', project)).toEqual([['/** @param choice */', false]]);
+  });
+});
+
+test('honors an inherited checkJs setting and a local override', async () => {
+  await withProject({
+    'base.json': '{"compilerOptions":{"allowJs":true,"checkJs":true}}',
+    'checked/tsconfig.json': '{"extends":"../base.json","include":["example.js"]}',
+    'checked/example.js': typedChoice,
+    'unchecked/tsconfig.json': '{"extends":"../base.json","compilerOptions":{"checkJs":false}}',
+    'unchecked/example.js': typedChoice,
+  }, async (project) => {
+    expect(await verdicts('checked/example.js', typedChoice, project)).toEqual([['/** @type {number} */', true]]);
+    expect(await verdicts('unchecked/example.js', typedChoice, project)).toEqual([['/** @type {number} */', false]]);
+  });
+});
+
+test('gives locally configured JavaScript the same verdict with or without the generated SvelteKit base', async () => {
+  const config = '{"extends":"$app/tsconfig","compilerOptions":{"checkJs":true},"include":["example.js"]}';
+  await withProject({
+    'synced/tsconfig.json': config,
+    'synced/node_modules/$app/tsconfig.json': '{"compilerOptions":{"allowJs":true,"checkJs":true}}',
+    'synced/example.js': typedChoice,
+    'synced/excluded.js': typedChoice,
+    'unsynced/tsconfig.json': config,
+    'unsynced/example.js': typedChoice,
+    'unsynced/excluded.js': typedChoice,
+  }, async (project) => {
+    for (const directory of ['synced', 'unsynced']) {
+      expect(await verdicts(`${directory}/example.js`, typedChoice, project)).toEqual([['/** @type {number} */', true]]);
+      expect(await verdicts(`${directory}/excluded.js`, typedChoice, project)).toEqual([['/** @type {number} */', false]]);
+    }
+  });
+});
+
+test('honors the real web checkJs project even before SvelteKit sync', async () => {
+  expect(await verdicts('web/eslint.config.js', typedChoice)).toEqual([['/** @type {number} */', true]]);
+});
+
+test('reports configuration errors rather than silently disabling the JSDoc exception', async () => {
+  await withProject({
+    'inherited/tsconfig.json': '{"extends":"$app/tsconfig","include":["example.js"]}',
+    'inherited/example.js': typedChoice,
+    'inherited-files/tsconfig.json': '{"extends":"$app/tsconfig","compilerOptions":{"checkJs":true}}',
+    'inherited-files/example.js': typedChoice,
+    'invalid/tsconfig.json': '{"extends":"$app/tsconfig","compilerOptions":{"checkJs":true,"exampleInvalidOption":true},"include":["example.js"]}',
+    'invalid/example.js': typedChoice,
+    'other-base/tsconfig.json': '{"extends":"missing-config/tsconfig","compilerOptions":{"checkJs":true},"include":["example.js"]}',
+    'other-base/example.js': typedChoice,
+  }, async (project) => {
+    await expect(verdicts('inherited/example.js', typedChoice, project)).rejects.toThrow("TS6053: File '$app/tsconfig' not found.");
+    await expect(verdicts('inherited-files/example.js', typedChoice, project)).rejects.toThrow("TS6053: File '$app/tsconfig' not found.");
+    await expect(verdicts('invalid/example.js', typedChoice, project)).rejects.toThrow("Unknown compiler option 'exampleInvalidOption'.");
+    await expect(verdicts('other-base/example.js', typedChoice, project)).rejects.toThrow("TS6053: File 'missing-config/tsconfig' not found.");
+  });
 });
 
 test('allows each directive only in the comment kinds and files where it has meaning', async () => {

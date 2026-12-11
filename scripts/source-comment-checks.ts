@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, extname, join } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import ts from 'typescript';
 
 export type CommentKind = 'line' | 'block' | 'html' | 'css';
@@ -145,10 +145,36 @@ export async function sourceComments(root: string, file: string, source: string)
   ].sort((left, right) => left.line - right.line);
 }
 
+function failProject(config: string, diagnostics: readonly ts.Diagnostic[]): never {
+  const messages = diagnostics.map(({ code, messageText }) => `TS${code}: ${ts.flattenDiagnosticMessageText(messageText, '\n')}`);
+  throw new Error(`${config}: ${messages.join('\n')}`);
+}
+
+function onlyMissingGeneratedAppConfig(config: string, parsed: ts.ParsedCommandLine): boolean {
+  const [error] = parsed.errors;
+  const raw = parsed.raw;
+  if (parsed.errors.length !== 1 || error?.code !== 6053 || !error.file
+      || error.start === undefined || error.length === undefined) return false;
+  return resolve(error.file.fileName) === config
+    && raw?.extends === '$app/tsconfig'
+    && error.file.text.slice(error.start, error.start + error.length) === '"$app/tsconfig"'
+    && typeof raw.compilerOptions?.checkJs === 'boolean'
+    && (Array.isArray(raw.files) || Array.isArray(raw.include));
+}
+
 function typeCheckedAsJavaScript(root: string, file: string): boolean {
   for (let directory = dirname(file); ; directory = dirname(directory)) {
-    const config = join(root, directory, 'tsconfig.json');
-    if (existsSync(config)) return /"checkJs"\s*:\s*true/.test(readFileSync(config, 'utf8'));
+    const config = resolve(root, directory, 'tsconfig.json');
+    if (existsSync(config)) {
+      const parsed = ts.getParsedCommandLineOfConfigFile(config, {}, {
+        ...ts.sys,
+        onUnRecoverableConfigFileDiagnostic: (error) => failProject(config, [error]),
+      });
+      if (!parsed) throw new Error(`${config}: TypeScript did not return a parsed configuration`);
+      if (parsed.errors.length > 0 && !onlyMissingGeneratedAppConfig(config, parsed)) failProject(config, parsed.errors);
+      const source = ts.sys.resolvePath(resolve(root, file));
+      return parsed.options.checkJs === true && parsed.fileNames.includes(source);
+    }
     if (directory === '.') return false;
   }
 }
