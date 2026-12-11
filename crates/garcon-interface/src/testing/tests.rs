@@ -446,6 +446,7 @@ fn rejects_incompatible_literal_execution_capabilities() {
     integration.literal_execution = Some(AgentLiteralExecution {
         selection_label: "Fixture format".into(),
         input_format_by_model: Opaque::parse(r#"{"fixture-model":"plain"}"#).unwrap(),
+        command_models: vec!["fixture-model".into()],
     });
     validate_agent_integration(options(&integration)).unwrap();
     let rejects = |integration: &AgentIntegration| {
@@ -467,6 +468,23 @@ fn rejects_incompatible_literal_execution_capabilities() {
         .as_mut()
         .unwrap()
         .selection_label = "Fixture format".into();
+    for invalid in [
+        vec![String::new()],
+        vec!["fixture-model".into(), "fixture-model".into()],
+    ] {
+        integration
+            .literal_execution
+            .as_mut()
+            .unwrap()
+            .command_models = invalid;
+        rejects(&integration);
+    }
+    integration
+        .literal_execution
+        .as_mut()
+        .unwrap()
+        .command_models = Vec::new();
+    validate_agent_integration(options(&integration)).unwrap();
     integration.single_query = Some(agent.clone());
     rejects(&integration);
     integration.single_query = None;

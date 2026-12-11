@@ -73,6 +73,10 @@ Declare workflow inputs, choice fields and signal payload fields using `text`, `
 
 A source bundle names one entry and contains at most 64 UTF-8 files, with 1 MiB total across paths and file contents. Paths are slash-separated, relative to the selected root, and at most 512 UTF-8 bytes. Include helpers and prompt files explicitly. The digest covers the entry path and each path's exact contents: even a line-ending edit changes the snapshot. Opening the same relative path on a different executor does not authorize a switch to that executor.
 
+When a JSON input passes through Lua, records remain records and arrays remain arrays, including empty ones. A newly authored empty Lua table has no keys to distinguish the two shapes: as a nested JSON value or a return value, `{}` becomes `[]`. At a call site that requires a record, such as `writer:run {}`, it means an empty argument record.
+
+Each evaluation has independent safety limits: 10 seconds, 100 million Lua instructions, 64 MiB of Lua heap, 512 call frames, 1,000 operations, 1,000 branches and 1,000 signal items per producer. The host also limits retained declarations to 1 MiB, individual data values to 256 KiB and trace data to 2 MiB. Literal Shell input has a separate 16 KiB UTF-8 JSON limit so it fits in one environment variable. Increasing a run's launch budget does not raise any of these limits.
+
 ## What the graph means
 
 | Term | Definition |

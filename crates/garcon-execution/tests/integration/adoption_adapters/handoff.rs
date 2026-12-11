@@ -93,6 +93,7 @@ impl Target {
         target.literal_execution = literal.then(|| AgentLiteralExecution {
             selection_label: "Mode".into(),
             input_format_by_model: json!({}).into(),
+            command_models: Vec::new(),
         });
         Rc::new(target)
     }

@@ -32,6 +32,21 @@ end}`);
 const fixtureFor = (actionId: string, occurrence: number, observation: WorkflowFixture['observation']): WorkflowFixture =>
   ({ actionId, occurrence, branchPath: [], observation });
 
+test('workflow authoring requires a browser session before reading the request', async () => {
+  await withIntegrationFixture('workflow-browser-authority', async fixture => {
+    for (const path of ['/validate', '/simulate']) {
+      const refused = await fetch(fixture.client.baseUrl + base + path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{',
+      });
+      expect(refused.status).toBe(401);
+      expect(refused.headers.get('cache-control')).toBe('no-store');
+      expect(await refused.json()).toMatchObject({ errorCode: 'AUTH_SESSION_INVALID' });
+    }
+    const validated = await fixture.client.post<WorkflowValidateResponse>(base + '/validate', { draftRevision: 1, bundle: review });
+    expect(validated.program?.actions).toHaveLength(3);
+  });
+}, 60_000);
+
 test('scenario forks use exact prior completions and never create chats or live runs', async () => {
   await withIntegrationFixture('workflow-simulation-isolation', async fixture => {
     const sessions = (await fixture.client.listChats()).sessions;

@@ -7,8 +7,8 @@ use garcon_contract::{
     error_codes::ErrorCode,
     file_contracts::{
         CanonicalFileIdentity, DirectoryEntry, FileRevisionResponse, FileSaveConflictResolution,
-        FileTreeResponse, MAX_FILE_SAVE_BYTES, SaveTextResponse, is_file_revision,
-        parse_directory_entry, parse_save_text_response,
+        FileTreeResponse, MAX_FILE_SAVE_BYTES, MAX_FILE_VIEW_BYTES, SaveTextResponse,
+        is_file_revision, parse_directory_entry, parse_save_text_response,
     },
 };
 use garcon_interface::{
@@ -20,7 +20,7 @@ use garcon_interface::{
     resources::{ExecutorCallOptions, ExecutorResult},
 };
 use garcon_js::json::Opaque;
-use garcon_link::file_protocol::{decode_file_data, invalid_file_data};
+use garcon_link::file_protocol::{decode_bounded_file_data, invalid_file_data};
 use garcon_link::rpc_protocol::RpcMethod;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -91,11 +91,13 @@ impl ExecutionFilesService for RemoteFilesService {
         self.call(RpcMethod::FilesRevision, request, options).await
     }
 
-    async fn read(
+    async fn read_bounded(
         &self,
-        request: ExecutionFileTarget,
+        mut request: garcon_interface::files::ExecutionFileReadRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ExecutionFileRead> {
+        request.max_bytes = request.max_bytes.map(|n| n.min(MAX_FILE_VIEW_BYTES));
+        let limit = request.max_bytes.unwrap_or(MAX_FILE_VIEW_BYTES);
         let reply = self
             .0
             .call(
@@ -105,7 +107,10 @@ impl ExecutionFilesService for RemoteFilesService {
                 transfer_options(options),
             )
             .await?;
-        Ok(decode_file_read(reply.as_deref().unwrap_or(&Value::Null))?)
+        Ok(decode_file_read(
+            reply.as_deref().unwrap_or(&Value::Null),
+            limit,
+        )?)
     }
 
     async fn save(
@@ -151,14 +156,14 @@ fn transfer_options(options: Option<ExecutorCallOptions>) -> HeldCallOptions {
     Some(options).into()
 }
 
-fn decode_file_read(value: &Value) -> Result<ExecutionFileRead, DomainError> {
+fn decode_file_read(value: &Value, limit: usize) -> Result<ExecutionFileRead, DomainError> {
     if !is_file_revision(&value["revision"]) {
         return Err(invalid_file_data());
     }
     let path = value["path"].as_str().ok_or_else(invalid_file_data)?;
     let revision = value["revision"].as_str().ok_or_else(invalid_file_data)?;
     Ok(ExecutionFileRead {
-        bytes: decode_file_data(&value["data"])?,
+        bytes: decode_bounded_file_data(&value["data"], limit)?,
         path: path.to_owned(),
         revision: revision.to_owned(),
     })
