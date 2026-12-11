@@ -128,7 +128,10 @@ to maintain a second implementation or to keep unobservable JS quirks.
   (`serde_json::Value`, an internally tagged or untagged enum, a flattened
   field) reaches `deserialize_any`, which the reader treats as a server
   defect: the request answers 500 and the log names the request type and
-  field path, so any test that sends the route a body fails. An adjacently
+  field path. The reader meets such a value only when a body reaches it: an
+  optional field that is absent or null, or a flattened field the body
+  leaves out, never visits `deserialize_any`, so a happy-path pass is not a
+  schema check. An adjacently
   tagged enum is read directly when its tag comes first and answers 500
   when its content does, so a request type does not use one; express a
   tagged request as a struct with an explicit kind field and a `TryFrom`. `json_route/request_value/tests.rs`
