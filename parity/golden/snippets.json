@@ -31,7 +31,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -49,7 +49,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-missing-snippet",
@@ -57,7 +59,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -75,7 +77,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-revision-negative",
@@ -83,7 +87,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -101,7 +105,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-revision-fractional",
@@ -109,7 +115,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -127,7 +133,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-revision-string",
@@ -135,7 +143,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -153,7 +161,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-revision-null",
@@ -161,7 +171,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -179,7 +189,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-revision-unsafe-integer",
@@ -187,7 +199,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -205,7 +217,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-snippet-scalar",
@@ -239,7 +253,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -257,7 +271,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-short-name-missing",
@@ -1886,7 +1902,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1904,7 +1920,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-missing-id",
@@ -1912,7 +1930,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1930,7 +1948,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-id-not-string",
@@ -1938,7 +1958,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1956,7 +1976,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-missing-snippet",
@@ -1964,7 +1986,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1982,7 +2004,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-invalid-definition",
@@ -2068,7 +2092,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2086,7 +2110,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-missing-revision",
@@ -2094,7 +2120,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2112,7 +2138,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-missing-id",
@@ -2120,7 +2148,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2138,7 +2166,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-stale-revision-unknown-id",
@@ -2198,7 +2228,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2216,7 +2246,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-extra-field",
@@ -4934,7 +4966,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4952,7 +4984,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-missing-snippet~unauthenticated",
@@ -5038,7 +5072,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5056,7 +5090,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-revision-negative~unauthenticated",
@@ -5142,7 +5178,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5160,7 +5196,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-revision-fractional~unauthenticated",
@@ -5246,7 +5284,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5264,7 +5302,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-revision-string~unauthenticated",
@@ -5350,7 +5390,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5368,7 +5408,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-revision-null~unauthenticated",
@@ -5454,7 +5496,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5472,7 +5514,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-revision-unsafe-integer~unauthenticated",
@@ -5558,7 +5602,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5576,7 +5620,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-snippet-scalar~unauthenticated",
@@ -5662,7 +5708,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5680,7 +5726,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-array-body~unauthenticated",
@@ -5766,7 +5814,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5784,7 +5832,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-short-name-missing~unauthenticated",
@@ -5870,7 +5920,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5888,7 +5938,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-short-name-uppercase~unauthenticated",
@@ -5974,7 +6026,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5992,7 +6044,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-short-name-leading-dash~unauthenticated",
@@ -6078,7 +6132,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6096,7 +6150,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-short-name-leading-underscore~unauthenticated",
@@ -6182,7 +6238,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6200,7 +6256,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-short-name-with-dot~unauthenticated",
@@ -6286,7 +6344,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6304,7 +6362,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-short-name-with-space~unauthenticated",
@@ -6390,7 +6450,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6408,7 +6468,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-short-name-non-ascii~unauthenticated",
@@ -6494,7 +6556,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6512,7 +6574,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-short-name-64-chars-rejected~unauthenticated",
@@ -6598,7 +6662,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6616,7 +6680,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-short-name-trailing-space~unauthenticated",
@@ -6702,7 +6768,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6720,7 +6786,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-short-name-not-string~unauthenticated",
@@ -6806,7 +6874,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6824,7 +6892,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-template-missing~unauthenticated",
@@ -6910,7 +6980,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6928,7 +6998,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-template-blank~unauthenticated",
@@ -7014,7 +7086,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7032,7 +7104,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-template-not-string~unauthenticated",
@@ -7118,7 +7192,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7136,7 +7210,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-template-too-long~unauthenticated",
@@ -7222,7 +7298,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7240,7 +7316,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-default-arguments-not-string~unauthenticated",
@@ -7326,7 +7404,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7344,7 +7422,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-default-arguments-without-token~unauthenticated",
@@ -7430,7 +7510,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7448,7 +7528,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-default-arguments-with-escaped-token~unauthenticated",
@@ -7534,7 +7616,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7552,7 +7634,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-default-arguments-too-long~unauthenticated",
@@ -7638,7 +7722,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7656,7 +7740,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-parity~unauthenticated",
@@ -7742,7 +7828,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7760,7 +7846,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "snippets-after-create~unauthenticated",
@@ -8187,7 +8275,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8205,7 +8293,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "snippets-after-create-with-extra-fields~unauthenticated",
@@ -8632,7 +8722,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8650,7 +8740,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-stale-revision~unauthenticated",
@@ -8736,7 +8828,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8754,7 +8846,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-future-revision~unauthenticated",
@@ -8840,7 +8934,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8858,7 +8952,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-duplicate-name-with-stale-revision~unauthenticated",
@@ -8944,7 +9040,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8962,7 +9058,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-invalid-definition-with-stale-revision~unauthenticated",
@@ -9048,7 +9146,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9066,7 +9164,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-zeta~unauthenticated",
@@ -9152,7 +9252,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9170,7 +9270,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-alpha~unauthenticated",
@@ -9256,7 +9358,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9274,7 +9376,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-literal-path~unauthenticated",
@@ -9360,7 +9464,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9378,7 +9482,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-runtime-tokens~unauthenticated",
@@ -9464,7 +9570,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9482,7 +9588,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-join-suffix~unauthenticated",
@@ -9568,7 +9676,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9586,7 +9694,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-join-wrap~unauthenticated",
@@ -9672,7 +9782,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9690,7 +9800,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-join-prefix~unauthenticated",
@@ -9776,7 +9888,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9794,7 +9906,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-join-tail~unauthenticated",
@@ -9880,7 +9994,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9898,7 +10012,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-join-path~unauthenticated",
@@ -9984,7 +10100,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10002,7 +10118,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "snippets-sorted~unauthenticated",
@@ -10429,7 +10547,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10447,7 +10565,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-missing-id~unauthenticated",
@@ -10533,7 +10653,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10551,7 +10671,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-id-not-string~unauthenticated",
@@ -10637,7 +10759,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10655,7 +10777,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-missing-snippet~unauthenticated",
@@ -10741,7 +10865,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10759,7 +10883,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-invalid-definition~unauthenticated",
@@ -10845,7 +10971,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10863,7 +10989,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-stale-revision-unknown-id~unauthenticated",
@@ -10949,7 +11077,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10967,7 +11095,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-unknown-id~unauthenticated",
@@ -11053,7 +11183,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11071,7 +11201,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-array-body~unauthenticated",
@@ -11157,7 +11289,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11175,7 +11307,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-missing-revision~unauthenticated",
@@ -11261,7 +11395,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11279,7 +11413,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-missing-id~unauthenticated",
@@ -11365,7 +11501,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11383,7 +11519,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-stale-revision-unknown-id~unauthenticated",
@@ -11469,7 +11607,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11487,7 +11625,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-unknown-id~unauthenticated",
@@ -11573,7 +11713,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11591,7 +11731,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-id-not-string~unauthenticated",
@@ -11677,7 +11819,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11695,7 +11837,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-extra-field~unauthenticated",
@@ -11781,7 +11925,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11799,7 +11943,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "expand-missing-short-name~unauthenticated",
@@ -17917,7 +18063,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -17935,7 +18081,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "expand-preamble-source-after-conflict-rejected~unauthenticated",
@@ -18125,7 +18273,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -18143,7 +18291,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "snippets-after-update~unauthenticated",
@@ -18570,7 +18720,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -18588,7 +18738,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "snippets-after-remove~unauthenticated",

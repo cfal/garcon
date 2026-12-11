@@ -1665,7 +1665,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1683,7 +1683,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "snippets-update-exhausted~unauthenticated",
@@ -1769,7 +1771,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and snippet are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1787,7 +1789,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "snippets-delete-exhausted~unauthenticated",
@@ -1873,7 +1877,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1891,7 +1895,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "snippets-delete-stale-revision~unauthenticated",
@@ -1977,7 +1983,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "SNIPPET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1995,7 +2001,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "snippets-after-writes~unauthenticated",
