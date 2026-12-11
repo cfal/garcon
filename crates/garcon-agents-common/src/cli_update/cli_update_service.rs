@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    cmp::Ordering,
     collections::HashMap,
     error::Error,
     rc::Rc,
@@ -259,7 +260,7 @@ impl CliUpdateService {
         );
         test_fault::maybe_panic(STARTED_SITE);
         if let (Some(before), Some(latest)) = (&snapshot.current_version, &snapshot.latest_version)
-            && compare_cli_versions(before, latest).is_some_and(|order| order >= 0.0)
+            && compare_cli_versions(before, latest).is_some_and(Ordering::is_ge)
         {
             return self.finish(
                 State::Succeeded,
@@ -377,7 +378,9 @@ impl CliUpdateService {
             ),
             Some(after)
                 if match &snapshot.latest_version {
-                    Some(latest) => compare_cli_versions(&after, latest).unwrap_or(-1.0) < 0.0,
+                    Some(latest) => {
+                        compare_cli_versions(&after, latest).is_none_or(Ordering::is_lt)
+                    }
                     None => snapshot.current_version.as_deref() == Some(&after),
                 } =>
             {
@@ -438,7 +441,7 @@ impl CliUpdateService {
             .and_then(|(current, latest)| compare_cli_versions(current, latest))
         {
             None => Advisory::Unknown,
-            Some(order) if order < 0.0 => Advisory::BehindLatest,
+            Some(Ordering::Less) => Advisory::BehindLatest,
             Some(_) => Advisory::Current,
         };
         let message = if installation.method == Method::Bundled {
