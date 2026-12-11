@@ -29,7 +29,7 @@ if (role === 'member' || role === 'detached') {
     if (mode === 'rejected') {
       const { id, method } = JSON.parse(line) as { id?: number; method: string };
       if (method === 'initialize') {
-        console.log(JSON.stringify({ id, result: { userAgent: 'codex/0.171.0' } }));
+        console.log(JSON.stringify({ id, result: { userAgent: 'codex/0.177.1' } }));
       } else if (method === 'thread/start') {
         console.log(JSON.stringify({ id, error: { code: -32602, message: 'invalid synthetic configuration' } }));
       }

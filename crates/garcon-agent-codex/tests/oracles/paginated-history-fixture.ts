@@ -13,7 +13,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   let result: unknown;
   switch (method) {
     case 'initialize':
-      result = { userAgent: 'codex/0.171.0', codexHome: '/synthetic', platformFamily: 'unix', platformOs: 'linux' };
+      result = { userAgent: 'codex/0.177.1', codexHome: '/synthetic', platformFamily: 'unix', platformOs: 'linux' };
       break;
     case 'thread/items/list':
       result = mode === 'repeated-cursor'
