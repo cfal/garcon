@@ -4,7 +4,10 @@ use futures::future::LocalBoxFuture;
 use garcon_base::domain_error::{DomainError, transcript_unavailable_message};
 use garcon_contract::error_codes::ErrorCode;
 
-use crate::{directories::LedgerFormat, errors::LedgerError, sqlite_operations::LedgerResult};
+use crate::{
+    blocking_store::OpenMode, directories::LedgerFormat, errors::LedgerError,
+    sqlite_operations::LedgerResult,
+};
 
 use super::{LedgerKey, LedgerPin, TranscriptLedgerStore};
 
@@ -68,21 +71,7 @@ impl TranscriptLedgerStore {
         self: &Rc<Self>,
         key: &LedgerKey,
     ) -> LedgerResult<Option<LedgerPin>> {
-        let Some(pin) = self.probe_existing_pinned(key).await? else {
-            return Ok(None);
-        };
-        if self.ledger_format_for_pin(key, &pin)? == LedgerFormat::V4 {
-            return Ok(Some(pin));
-        }
-        drop(pin);
-        self.upgrade_legacy_ledger(key).await?;
-        let Some(pin) = self.probe_existing_pinned(key).await? else {
-            return Ok(None);
-        };
-        if self.ledger_format_for_pin(key, &pin)? == LedgerFormat::V4 {
-            return Ok(Some(pin));
-        }
-        Err(legacy_ledger_unavailable(key))
+        self.acquire_writable_pinned(key, OpenMode::ProbeExisting).await
     }
 }
 

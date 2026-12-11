@@ -447,23 +447,35 @@ impl TranscriptLedgerStore {
     }
 
     pub async fn ensure_open_pinned(self: &Rc<Self>, key: &LedgerKey) -> LedgerResult<LedgerPin> {
-        let pin = self.acquire_created_pinned(key).await?;
-        if self.ledger_format_for_pin(key, &pin)? == LedgerFormat::V4 {
-            return Ok(pin);
+        self.acquire_writable_pinned(key, OpenMode::AcquireOrCreate)
+            .await?
+            .ok_or_else(|| Admission::NotInstalled.into())
+    }
+
+    pub(super) async fn acquire_writable_pinned(
+        self: &Rc<Self>,
+        key: &LedgerKey,
+        mode: OpenMode,
+    ) -> LedgerResult<Option<LedgerPin>> {
+        let format = |pin: &LedgerPin| match mode {
+            OpenMode::AcquireOrCreate => self.ledger_format_for_pin(key, pin),
+            OpenMode::ProbeExisting => self.installed_format(key),
+        };
+        let Some(pin) = self.acquire_pinned(key, mode).await? else {
+            return Ok(None);
+        };
+        if format(&pin)? == LedgerFormat::V4 {
+            return Ok(Some(pin));
         }
         drop(pin);
         self.upgrade_legacy_ledger(key).await?;
-        let pin = self.acquire_created_pinned(key).await?;
-        if self.ledger_format_for_pin(key, &pin)? == LedgerFormat::V4 {
-            return Ok(pin);
+        let Some(pin) = self.acquire_pinned(key, mode).await? else {
+            return Ok(None);
+        };
+        if format(&pin)? == LedgerFormat::V4 {
+            return Ok(Some(pin));
         }
         Err(super::legacy_upgrade::legacy_ledger_unavailable(key))
-    }
-
-    async fn acquire_created_pinned(self: &Rc<Self>, key: &LedgerKey) -> LedgerResult<LedgerPin> {
-        self.acquire_pinned(key, OpenMode::AcquireOrCreate)
-            .await?
-            .ok_or_else(|| Admission::NotInstalled.into())
     }
 
     pub fn ledger_format_for_pin(
