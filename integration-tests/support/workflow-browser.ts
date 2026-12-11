@@ -366,11 +366,15 @@ export async function sourcePoint(surface: Locator): Promise<Point> {
 }
 
 export async function openLiveRun(page: Page): Promise<string> {
+  return openLiveRunById(page, LIVE_RUN_ID);
+}
+
+export async function openLiveRunById(page: Page, runId: string): Promise<string> {
   const sidebar = page.locator('[data-workflow-sidebar]');
   const toggle = sidebar.locator('button[aria-expanded]').first();
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
-  await sidebar.locator(`[data-workflow-run-link="${LIVE_RUN_ID}"]`).click();
-  const element = page.locator('[data-workflow-run-surface]');
-  await expect(element).toBeVisible();
-  return (await element.getAttribute('data-workflow-run-surface'))!;
+  await sidebar.locator(`[data-workflow-run-link="${runId}"]`).click();
+  const surfaceId = `workflow-run:${runId}`;
+  await expect(page.locator(`[data-workflow-run-surface="${surfaceId}"]`)).toBeVisible();
+  return surfaceId;
 }

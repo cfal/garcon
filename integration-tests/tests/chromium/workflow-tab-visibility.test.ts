@@ -2,6 +2,10 @@ import { test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect } from 'playwright/test';
+import type {
+  WorkflowBundle, WorkflowDefinition, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunDetail,
+  WorkflowRunResponse, WorkflowStartRequest,
+} from '../../../contract/workflow-types.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { fullscreenDetachesAndRestoresSource, reloadRestoresVisibleSources } from '../../support/workflow-browser-scenarios.js';
 import {
@@ -16,6 +20,7 @@ import {
   hitsOutsideGraph,
   mockWorkflowAuthoring,
   mockWorkflowRun,
+  openLiveRunById,
   openNewWorkflow,
   openWorkspace,
   panGraph,
@@ -325,6 +330,60 @@ test('[fixture run] a real reload restores the active editor and run with visibl
 test('[fixture trace] another pane going fullscreen detaches a workflow source editor and restores it intact', async () => {
   await withChromiumFixture('workflow-fullscreen-sources', async ({ page, integration, assertNoBrowserErrors }) => {
     await fullscreenDetachesAndRestoresSource(page, integration);
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+const CHOICE_SOURCE = `local check = user_decision { id = "choose", prompt = "Continue?", choices = { { id = "yes" }, { id = "no" } } }
+return workflow { name = "Synthetic live choice", inputs = {}, run = function() return check:ask({}).choice end }
+`;
+
+test('the real workflow service shows a waiting live decision that hides with its tab and completes from the UI', async () => {
+  await withChromiumFixture('workflow-live-decision-real', async ({ page, integration, assertNoBrowserErrors }) => {
+    const chatSurface = await openWorkspace(page, integration);
+    const base = '/api/v1/workflows';
+    const definitionId = crypto.randomUUID();
+    const bundle: WorkflowBundle = { entry: 'main.lua', files: { 'main.lua': CHOICE_SOURCE } };
+    const published = await integration.client.post<WorkflowDefinition>(`${base}/definitions/publish`, {
+      requestId: crypto.randomUUID(), definitionId, name: 'Synthetic live choice', bundle,
+    });
+    const intent: WorkflowPreviewRequest = {
+      source: { published: { definitionId, revision: published.revision } }, inputs: {}, budget: { maxLaunches: 2 },
+      target: { executorId: integration.client.executorId, projectPath: integration.executionDirs.project, agentId: 'shell' },
+    };
+    const preview = await integration.client.post<WorkflowPreviewResponse>(`${base}/preview`, intent);
+    const { run: started } = await integration.client.post<WorkflowRunResponse>(`${base}/runs`, {
+      ...intent, previewDigest: preview.previewDigest, confirmBypass: false, requestId: crypto.randomUUID(),
+    } satisfies WorkflowStartRequest);
+    const detail = (runId: string) => integration.client.get<WorkflowRunDetail>(`${base}/runs/detail?runId=${encodeURIComponent(runId)}`);
+    await expect.poll(async () => (await detail(started.runId)).pending.length, { timeout: 30_000 }).toBe(1);
+    const [pending] = (await detail(started.runId)).pending;
+
+    const runId = await openLiveRunById(page, started.runId);
+    const run = runSurface(page, runId);
+    await expect(run.getByText('Live run', { exact: true })).toBeVisible();
+    await expect(run.locator('[data-workflow-run-status="awaiting-decision"]')).toBeVisible();
+    await run.locator(`[data-workflow-node="${pending!.operationId}"]`).click();
+    const decision = run.locator(`[data-workflow-live-actions="${pending!.operationId}"]`);
+    await expect(decision.getByRole('radio', { name: 'yes' })).toBeVisible();
+    const before = await paintedGraph(page, run, [pending!.operationId], 1);
+
+    await tabFor(page, chatSurface).click();
+    await expectGraphNotPainted(page, before, run);
+    expect(await hitsOutsideGraph(page, Object.values(before.nodes), runId)).toBe(true);
+    await selectTab(page, runId);
+    const returned = await paintedGraph(page, run, [pending!.operationId], 1);
+    expect(returned.transform).toBe(before.transform);
+    expect(await selectedNode(run)).toBe(pending!.operationId);
+    await expect(decision.getByRole('radio', { name: 'yes' })).toBeVisible();
+
+    await decision.getByRole('radio', { name: 'yes' }).check();
+    await decision.getByRole('button', { name: 'Record decision', exact: true }).click();
+    await expect.poll(async () => {
+      const settled = await detail(started.runId);
+      return { status: settled.run.status, result: settled.result, pending: settled.pending.length };
+    }, { timeout: 30_000 }).toEqual({ status: 'completed', result: 'yes', pending: 0 });
+    await expect(run.locator('[data-workflow-run-status="completed"]')).toBeVisible({ timeout: 15_000 });
     assertNoBrowserErrors();
   });
 }, 180_000);
