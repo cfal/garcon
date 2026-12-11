@@ -32,6 +32,7 @@ import {
   selectTab,
   selectedNode,
   showSimulationPane,
+  surfaceIds,
   tabFor,
   windowIdOf,
 } from '../../support/workflow-browser.js';
@@ -384,6 +385,71 @@ test('the real workflow service shows a waiting live decision that hides with it
       return { status: settled.run.status, result: settled.result, pending: settled.pending.length };
     }, { timeout: 30_000 }).toEqual({ status: 'completed', result: 'yes', pending: 0 });
     await expect(run.locator('[data-workflow-run-status="completed"]')).toBeVisible({ timeout: 15_000 });
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+const IMPORTED_SOURCE = {
+  entry: 'flows/main.lua',
+  files: {
+    'flows/main.lua': 'local check = user_decision { id = "choose", prompt = "Continue?", choices = { { id = "yes" } } }\nreturn workflow { name = "Imported synthetic", inputs = {}, run = function() return check:ask({}).choice end }\n',
+    'flows/lib/helper.lua': '﻿-- synthetic helper\r\nreturn { greeting = "café \u{1F600}" }\r\n',
+    'flows/prompts/draft.md': 'Line with "quotes", a tab\tand \\ backslashes.\n',
+  },
+};
+
+test('workflow source import and export round-trip exact bytes into a new local draft without side effects', async () => {
+  await withChromiumFixture('workflow-source-import-export', async ({ page, integration, assertNoBrowserErrors }) => {
+    await openWorkspace(page, integration);
+    const workflowRequests: string[] = [];
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.startsWith('/api/v1/workflows')) workflowRequests.push(`${request.method()} ${url.pathname}`);
+    });
+    const chatsBefore = (await integration.client.listChats()).sessions.length;
+    const input = page.locator('[data-workflow-import-input]');
+    const importText = async (name: string, text: string) => {
+      await input.setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from(text, 'utf8') });
+    };
+
+    const editorsBefore = await page.locator('[data-workflow-editor-surface]').count();
+    for (const [name, text, message] of [
+      ['not-json.json', '{', 'it is not valid JSON'],
+      ['extra.json', JSON.stringify({ ...IMPORTED_SOURCE, inputs: { topic: 'secret' } }), 'only entry and files'],
+      ['traversal.json', JSON.stringify({ entry: 'main.lua', files: { 'main.lua': '', '../escape.lua': '' } }), '../escape.lua is not a normalized relative path'],
+      ['oversize.json', JSON.stringify({ entry: 'a.lua', files: { 'a.lua': 'x'.repeat(600_000), 'b.lua': 'y'.repeat(600_000) } }), 'exceed'],
+    ] as const) {
+      await importText(name, text);
+      await expect(page.getByText(message, { exact: false })).toBeVisible();
+    }
+    await expect(page.locator('[data-workflow-editor-surface]')).toHaveCount(editorsBefore);
+
+    await importText('synthetic.workflow.json', JSON.stringify(IMPORTED_SOURCE));
+    await expect(page.locator('[data-workflow-editor-surface]')).toHaveCount(editorsBefore + 1);
+    const imported = page.locator('[data-workflow-editor-surface]').last();
+    await expect(imported.locator('[data-workflow-source-editor] .cm-content')).toContainText('Imported synthetic');
+    const exportButton = imported.locator('[data-workflow-export]');
+    await expect(exportButton).toBeEnabled();
+    const [download] = await Promise.all([page.waitForEvent('download'), exportButton.click()]);
+    const exported = await Bun.file((await download.path())!).text();
+    expect(JSON.parse(exported)).toEqual(IMPORTED_SOURCE);
+    for (const [path, content] of Object.entries(IMPORTED_SOURCE.files)) {
+      expect(Buffer.from(JSON.parse(exported).files[path], 'utf8').equals(Buffer.from(content, 'utf8'))).toBe(true);
+    }
+
+    const firstId = await imported.getAttribute('data-workflow-editor-surface');
+    await importText('again.workflow.json', exported);
+    await expect.poll(async () => (await surfaceIds(page, '[data-workflow-editor-surface]', 'data-workflow-editor-surface'))
+      .some((id) => id !== firstId)).toBe(true);
+    await expect(tabFor(page, firstId!)).toHaveAttribute('aria-selected', 'false');
+    const againId = (await surfaceIds(page, '[data-workflow-editor-surface]', 'data-workflow-editor-surface')).find((id) => id !== firstId)!;
+    const again = editorSurface(page, againId);
+    await expect(again.locator('[data-workflow-source-editor] .cm-content')).toContainText('Imported synthetic');
+    const [second] = await Promise.all([page.waitForEvent('download'), again.locator('[data-workflow-export]').click()]);
+    expect(await Bun.file((await second.path())!).text()).toBe(exported);
+
+    expect(workflowRequests.filter((request) => request !== 'POST /api/v1/workflows/validate')).toEqual([]);
+    expect((await integration.client.listChats()).sessions.length).toBe(chatsBefore);
     assertNoBrowserErrors();
   });
 }, 180_000);
