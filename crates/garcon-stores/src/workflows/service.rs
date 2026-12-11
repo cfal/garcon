@@ -16,17 +16,17 @@ use crate::private_sqlite::worker::{Class, Worker};
 use super::{
     definitions,
     errors::{FaultResult, WorkflowResult, WorkflowStoreError, WorkflowStoreErrorKind},
-    journal,
+    journal, receipts,
     records::{
         AbandonRequest, AbandonedRun, AddItemRequest, AddOperationRequest, ArchiveRequest,
-        ArchivedRun, AttemptOutcome, AttemptRecord, BudgetExtended, Checkpoint, ClaimOutcome,
-        ClaimRequest, CloseIntakeRequest, CommitOutcome, ConfirmLinkRequest, Cursor, DecideRequest,
-        Decided, DefinitionSummary, DeleteDefinitionRequest, DeletedDefinition,
+        ArchivedRun, AttemptOutcome, AttemptRecord, AttemptRef, BudgetExtended, Checkpoint,
+        ClaimOutcome, ClaimRequest, CloseIntakeRequest, CommitOutcome, ConfirmLinkRequest, Cursor,
+        DecideRequest, Decided, DefinitionSummary, DeleteDefinitionRequest, DeletedDefinition,
         ExtendBudgetRequest, IntakeClosed, JournalCommit, JournalPage, OpenedJournal,
-        OperationAdded, OperationRecord, Page, PublishRequest, PublishedRevision, ReconcileRequest,
-        RetryAdmitted, RetryRequest, RunDetail, RunFilter, RunReferences, RunSummary,
-        SettleOutcome, SettleRequest, Settlement, SignalOutcome, SignalRequest, StartRunRequest,
-        StartedRun, StopRequest, StoppedRun, StoredBundle,
+        OperationAdded, OperationRecord, Page, PublishRequest, PublishedRevision, Receipt,
+        Receipted, ReconcileRequest, RetryAdmitted, RetryRequest, RunDetail, RunFilter,
+        RunReferences, RunSummary, SettleOutcome, SettleRequest, Settlement, SignalOutcome,
+        SignalRequest, StartRunRequest, StartedRun, StopRequest, StoppedRun, StoredBundle,
     },
     runs,
     store::{Changes, WorkflowCommit, WorkflowStore, WorkflowStoreOptions},
@@ -204,6 +204,13 @@ impl WorkflowJournal {
             || self.publication.holds(|run| run.chats.contains(id))
     }
 
+    pub async fn recorded<T: Receipted + Send + 'static>(
+        &self,
+        receipt: Receipt,
+    ) -> WorkflowResult<Option<T>> {
+        self.read(move |db| receipts::recorded(db, &receipt)).await
+    }
+
     pub async fn bundle(&self, digest: String) -> WorkflowResult<Option<StoredBundle>> {
         self.read(move |db| definitions::bundle(db, &digest)).await
     }
@@ -291,6 +298,14 @@ impl WorkflowJournal {
         after: Option<Cursor>,
     ) -> WorkflowResult<Page<AttemptRecord>> {
         self.read(move |db| journal::attempts(db, &run_id, after))
+            .await
+    }
+
+    pub async fn outstanding_unknown_attempts(
+        &self,
+        after: Option<Cursor>,
+    ) -> WorkflowResult<Page<AttemptRef>> {
+        self.read(move |db| journal::outstanding_unknown_attempts(db, after))
             .await
     }
 

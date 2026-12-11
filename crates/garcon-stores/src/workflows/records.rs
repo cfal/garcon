@@ -4,7 +4,7 @@ use garcon_contract::workflows::{
     WorkflowBundle, WorkflowCause, WorkflowData, WorkflowDiagnostic, WorkflowOperationKind,
     WorkflowOperationStatus, WorkflowProgram, WorkflowTarget,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 pub type Cursor = u64;
@@ -14,6 +14,66 @@ pub type Cursor = u64;
 pub struct Receipt {
     pub actor: String,
     pub operation_id: String,
+    pub intent_digest: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReceiptKind {
+    Publish,
+    DeleteDefinition,
+    StartRun,
+    ExtendBudget,
+    Decide,
+    AddItem,
+    AddOperation,
+    Retry,
+    Stop,
+    Abandon,
+    Archive,
+}
+
+impl ReceiptKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Publish => "publish",
+            Self::DeleteDefinition => "delete-definition",
+            Self::StartRun => "start-run",
+            Self::ExtendBudget => "extend-budget",
+            Self::Decide => "decide",
+            Self::AddItem => "add-item",
+            Self::AddOperation => "add-operation",
+            Self::Retry => "retry",
+            Self::Stop => "stop",
+            Self::Abandon => "abandon",
+            Self::Archive => "archive",
+        }
+    }
+}
+
+pub trait Receipted: Serialize + DeserializeOwned {
+    const KIND: ReceiptKind;
+}
+
+macro_rules! receipted {
+    ($($result:ty => $kind:ident),* $(,)?) => {
+        $(impl Receipted for $result {
+            const KIND: ReceiptKind = ReceiptKind::$kind;
+        })*
+    };
+}
+
+receipted! {
+    PublishedRevision => Publish,
+    DeletedDefinition => DeleteDefinition,
+    StartedRun => StartRun,
+    BudgetExtended => ExtendBudget,
+    Decided => Decide,
+    SignalOutcome => AddItem,
+    OperationAdded => AddOperation,
+    RetryAdmitted => Retry,
+    StoppedRun => Stop,
+    AbandonedRun => Abandon,
+    ArchivedRun => Archive,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -597,6 +657,8 @@ pub struct StopRequest {
 pub struct StoppedRun {
     pub version: u64,
     pub claimed: Vec<AttemptRef>,
+    #[serde(default)]
+    pub unknown: Vec<AttemptRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
