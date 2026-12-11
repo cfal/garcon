@@ -18,10 +18,7 @@ fn cli_version_matches_recorded_cases() {
                 "isCliVersion" => json!(is_cli_version(first)),
                 "compareCliVersions" => {
                     let right = text(name, args.get(1))?.expect("recorded string");
-                    match compare_cli_versions(first, right) {
-                        Some(result) if result.is_nan() => json!({"$":"number","value":"NaN"}),
-                        result => json!(result),
-                    }
+                    json!(compare_cli_versions(first, right).map(|order| order as i8))
                 }
                 _ => return Err(CaseError::unhandled(name)),
             })

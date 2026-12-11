@@ -28,6 +28,7 @@ garcon-outbound.workspace = true
 garcon-remote-client.workspace = true
 garcon-search.workspace = true
 garcon-stores.workspace = true
+garcon-workflows.workspace = true
 indexmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true

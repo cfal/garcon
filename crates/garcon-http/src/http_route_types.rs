@@ -38,8 +38,16 @@ pub enum ServerPrincipal {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RouteIngress {
+    Browser,
+    PrivateCli,
+    Delegated,
+}
+
 pub struct HttpRouteContext {
     pub principal: Option<ServerPrincipal>,
+    ingress: RouteIngress,
     peer: Option<SocketAddr>,
     assert_executor_authority: Option<Box<dyn Fn() -> Result<(), DomainError>>>,
     workspace_writes: Option<WorkspaceWriteFence>,
@@ -49,6 +57,7 @@ impl HttpRouteContext {
     pub fn new(principal: Option<ServerPrincipal>, peer: SocketAddr) -> Self {
         Self {
             principal,
+            ingress: RouteIngress::Browser,
             peer: Some(peer),
             assert_executor_authority: None,
             workspace_writes: None,
@@ -65,6 +74,7 @@ impl HttpRouteContext {
                 key: executor_id.clone(),
                 executor_id,
             }),
+            ingress: RouteIngress::Delegated,
             peer: Some(peer),
             assert_executor_authority: Some(Box::new(assert_current)),
             workspace_writes: None,
@@ -74,9 +84,22 @@ impl HttpRouteContext {
     pub(crate) fn private_cli(writes: Option<WorkspaceWriteFence>) -> Self {
         Self {
             principal: Some(ServerPrincipal::Local),
+            ingress: RouteIngress::PrivateCli,
             peer: None,
             assert_executor_authority: None,
             workspace_writes: writes,
+        }
+    }
+
+    pub fn browser_principal(&self) -> Option<&ServerPrincipal> {
+        match (self.ingress, &self.principal) {
+            (
+                RouteIngress::Browser,
+                Some(
+                    principal @ (ServerPrincipal::Local | ServerPrincipal::Authenticated { .. }),
+                ),
+            ) => Some(principal),
+            _ => None,
         }
     }
 
@@ -504,6 +527,44 @@ mod tests {
             HttpRouteContext::new(Some(ServerPrincipal::Local), peer)
                 .assert_current()
                 .is_ok()
+        );
+    }
+
+    #[test]
+    fn grants_browser_authority_only_to_browser_ingress_principals() {
+        let peer = SocketAddr::from(([127, 0, 0, 1], 0));
+        let authenticated = ServerPrincipal::Authenticated {
+            owner_key: "owner-a".into(),
+            username: "user-a".into(),
+            expires_at_ms: 1,
+            credential_revision: 1,
+            session_id: "session-a".into(),
+        };
+        assert_eq!(
+            HttpRouteContext::new(Some(ServerPrincipal::Local), peer).browser_principal(),
+            Some(&ServerPrincipal::Local)
+        );
+        assert_eq!(
+            HttpRouteContext::new(Some(authenticated.clone()), peer).browser_principal(),
+            Some(&authenticated)
+        );
+        assert_eq!(HttpRouteContext::new(None, peer).browser_principal(), None);
+        assert_eq!(HttpRouteContext::private_cli(None).browser_principal(), None);
+        assert_eq!(
+            HttpRouteContext::delegated("executor-fixture".into(), peer, || Ok(()))
+                .browser_principal(),
+            None
+        );
+        assert_eq!(
+            HttpRouteContext::new(
+                Some(ServerPrincipal::Executor {
+                    key: "executor-fixture".into(),
+                    executor_id: "executor-fixture".into(),
+                }),
+                peer,
+            )
+            .browser_principal(),
+            None
         );
     }
 }

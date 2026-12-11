@@ -800,8 +800,12 @@ impl Engine {
         match self.branches[index].membership {
             None => {
                 if !value.is_nil() {
-                    let mut converter =
-                        Converter::new(Purpose::Result, &self.domain, self.limits.max_value_bytes);
+                    let mut converter = Converter::new(
+                        &self.sandbox.lua,
+                        Purpose::Result,
+                        &self.domain,
+                        self.limits.max_value_bytes,
+                    );
                     match converter.value(&value, 0) {
                         Ok(result) => {
                             if !self.charge_trace(&result, 0) {
@@ -993,17 +997,37 @@ impl Engine {
             })
     }
 
-    fn settle_attempt(&mut self, index: usize, number: u32, status: WorkflowOperationStatus) {
+    fn settle_attempt(
+        &mut self,
+        index: usize,
+        number: u32,
+        status: WorkflowOperationStatus,
+        reason: Option<&str>,
+    ) {
         let op = &mut self.ops[index];
+        let settled = WorkflowTraceAttempt {
+            number,
+            status,
+            chat_id: None,
+            reason: reason.map(str::to_owned),
+        };
         match op.attempts.last_mut() {
-            Some(attempt) if attempt.number == number => attempt.status = status,
-            _ => op.attempts.push(WorkflowTraceAttempt {
-                number,
-                status,
-                chat_id: None,
-            }),
+            Some(attempt) if attempt.number == number => *attempt = settled,
+            _ => op.attempts.push(settled),
         }
         op.status = status;
+    }
+
+    fn settle_problem(
+        &mut self,
+        index: usize,
+        attempt: u32,
+        status: WorkflowOperationStatus,
+        message: &str,
+    ) {
+        if self.charge_trace(&Value::String(message.to_owned()), 0) {
+            self.settle_attempt(index, attempt, status, Some(message));
+        }
     }
 
     pub(crate) fn apply(&mut self, entry: &JournalEntry) -> Result<(), Rejection> {
@@ -1056,7 +1080,7 @@ impl Engine {
                 self.check_size(output, &id)?;
                 let result =
                     json!({ "exit_code": exit_code, "output": output, "complete": complete });
-                self.settle_attempt(index, attempt, WorkflowOperationStatus::Completed);
+                self.settle_attempt(index, attempt, WorkflowOperationStatus::Completed, None);
                 self.complete(
                     index,
                     result,
@@ -1092,7 +1116,7 @@ impl Engine {
                 for (name, value) in fields {
                     result.insert(name.clone(), value.clone());
                 }
-                self.settle_attempt(index, attempt, WorkflowOperationStatus::Completed);
+                self.settle_attempt(index, attempt, WorkflowOperationStatus::Completed, None);
                 self.complete(
                     index,
                     Value::Object(result),
@@ -1130,27 +1154,15 @@ impl Engine {
                 Ok(())
             }
             WorkflowObservation::Failure { message } => {
-                let result = json!({ "message": message });
-                if self.charge_trace(&result, 0) {
-                    self.settle_attempt(index, attempt, WorkflowOperationStatus::Failed);
-                    self.ops[index].result = Some(result);
-                }
+                self.settle_problem(index, attempt, WorkflowOperationStatus::Failed, message);
                 Ok(())
             }
             WorkflowObservation::Unknown { message } => {
-                let result = json!({ "message": message });
-                if self.charge_trace(&result, 0) {
-                    self.settle_attempt(index, attempt, WorkflowOperationStatus::Unknown);
-                    self.ops[index].result = Some(result);
-                }
+                self.settle_problem(index, attempt, WorkflowOperationStatus::Unknown, message);
                 Ok(())
             }
             WorkflowObservation::Stopped { message } => {
-                let result = json!({ "message": message });
-                if self.charge_trace(&result, 0) {
-                    self.settle_attempt(index, attempt, WorkflowOperationStatus::Stopped);
-                    self.ops[index].result = Some(result);
-                }
+                self.settle_problem(index, attempt, WorkflowOperationStatus::Stopped, message);
                 Ok(())
             }
         }
@@ -1204,7 +1216,7 @@ impl Engine {
             attempt,
             origin,
         };
-        self.settle_attempt(index, attempt, WorkflowOperationStatus::Completed);
+        self.settle_attempt(index, attempt, WorkflowOperationStatus::Completed, None);
         self.ops[index].checkpoint = Some(checkpoint.clone());
         self.complete(
             index,
@@ -1344,7 +1356,7 @@ impl Engine {
             }
         };
         if self.ops[index].status != WorkflowOperationStatus::Completed {
-            self.settle_attempt(index, attempt, WorkflowOperationStatus::Running);
+            self.settle_attempt(index, attempt, WorkflowOperationStatus::Running, None);
         }
         if !self.charge_trace(&record_value(data), key.len() + occurrence_id.len()) {
             return Ok(());

@@ -1,0 +1,93 @@
+import { expect, test } from 'bun:test';
+import type {
+  WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunResponse,
+} from '../../../contract/workflow-types.js';
+import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
+import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
+import { waitForRunDetail } from '../../support/workflow-runs.js';
+
+const entry = 'review.lua';
+const source = `
+local write = agent { id="write", prompt="Prepare the first draft." }
+local fix = agent { id="fix", fork_sources={"write", "fix"}, prompt="Correct this draft." }
+local review = user_decision { id="review", prompt="Ready?", choices={
+  {id="revise", fields={feedback="text"}}, {id="approve"}
+}}
+return workflow { name="Point-in-time revision", inputs={}, run=function()
+  local draft = write:run {}
+  while true do
+    local answer = review:ask { text=draft.text }
+    if answer.choice == "approve" then return draft.text end
+    draft = fix:fork(draft.checkpoint, {feedback=answer.feedback})
+  end
+end }`;
+
+test('each review forks the chosen completion, not a later turn or the original draft', async () => {
+  const env = await startScriptedClaudeTestEnvironment();
+  try {
+    await withIntegrationFixture('workflow-point-fork', async fixture => {
+      const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
+      const previewRequest: WorkflowPreviewRequest = {
+        source: { draft: { bundle: { entry, files: { [entry]: source } } } },
+        inputs: {}, budget: { maxLaunches: 3 },
+        target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
+      };
+      const preview = await post<WorkflowPreviewResponse>('/preview', previewRequest);
+      expect(preview.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+      env.model.scriptTurn([claudeText('DRAFT_POINT_0')]);
+      const { run } = await post<WorkflowRunResponse>('/runs', {
+        ...previewRequest, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation,
+        requestId: crypto.randomUUID(),
+      });
+      const pendingReview = (index: number) => waitForRunDetail(fixture, run.runId, d =>
+        d.pending.some(p => p.actionId === 'review' && p.occurrence === index + 1));
+      let current = await pendingReview(0);
+      const chats = new Set<string>();
+      for (const pass of [0, 1]) {
+        const parent = current.trace.find(op => pass === 0 ? op.kind === 'agent' : op.kind === 'fork' && op.occurrence === pass);
+        const chatId = parent?.attempts.at(-1)?.chatId;
+        if (!parent || !chatId) throw new Error('Missing confirmed draft attempt');
+        expect(parent.result).toMatchObject({ text: `DRAFT_POINT_${pass}` });
+        chats.add(chatId);
+        env.model.scriptTurn([claudeText(`UNRELATED_REPLY_${pass}`)]);
+        const other = await fixture.client.runChat({
+          chatId, command: `UNRELATED_INPUT_${pass}`, clientMessageId: crypto.randomUUID(), clientRequestId: crypto.randomUUID(),
+        });
+        expect((await fixture.client.waitForTurnTerminal(chatId, other.turnId)).type).toBe('agent-run-finished');
+        const mark = env.model.requests().length;
+        env.model.scriptTurn([claudeText(`DRAFT_POINT_${pass + 1}`)]);
+        const answer = { runId: run.runId, operationId: current.pending[0].operationId, choice: 'revise',
+          fields: { feedback: `EDITS_FOR_PASS_${pass}` }, requestId: crypto.randomUUID() };
+        await post('/runs/decide', answer);
+        await post('/runs/decide', answer);
+        current = await pendingReview(pass + 1);
+        const child = current.trace.find(op => op.kind === 'fork' && op.occurrence === pass + 1);
+        expect(child?.forkFrom).toBe(parent.id);
+        expect(child?.attempts).toHaveLength(1);
+        const childId = child?.attempts[0].chatId;
+        if (!childId) throw new Error('Missing confirmed point fork');
+        expect(chats.has(childId)).toBe(false);
+        chats.add(childId);
+        const requests = env.model.requestsSince(mark);
+        expect(requests).toHaveLength(1);
+        const input = claudeModelInputText(requests[0]);
+        for (let earlier = 0; earlier <= pass; earlier++) {
+          expect(input).toContain(`DRAFT_POINT_${earlier}`);
+          expect(input).not.toContain(`UNRELATED_INPUT_${earlier}`);
+          expect(input).not.toContain(`UNRELATED_REPLY_${earlier}`);
+        }
+        expect(input).toContain(`EDITS_FOR_PASS_${pass}`);
+      }
+      await post('/runs/decide', { runId: run.runId, operationId: current.pending[0].operationId,
+        choice: 'approve', fields: {}, requestId: crypto.randomUUID() });
+      const done = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'completed');
+      expect(done.result).toBe('DRAFT_POINT_2');
+      expect(chats.size).toBe(3);
+      expect(done.budget).toEqual({ launchesUsed: 3, maxLaunches: 3 });
+      env.model.assertSettled();
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
+  } finally {
+    env.dispose();
+  }
+}, 150_000);

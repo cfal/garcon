@@ -86,6 +86,29 @@ pub fn is_preamble_id(value: &Value) -> bool {
         .is_some_and(|id| PREAMBLE_ID_PATTERN.is_match(id))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct PreambleUuid(String);
+
+impl PreambleUuid {
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for PreambleUuid {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let id = String::deserialize(deserializer)?;
+        if PREAMBLE_ID_PATTERN.is_match(&id) {
+            Ok(Self(id))
+        } else {
+            Err(serde::de::Error::custom(
+                "expected a lowercase version 4 UUID",
+            ))
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "mode",
@@ -678,6 +701,29 @@ pub fn normalize_preambles_snapshot(value: &Value) -> Option<PreamblesSnapshot> 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn preamble_uuids_read_lowercase_v4_uuids_and_round_trip() {
+        let id = "11111111-1111-4111-8111-111111111111";
+        let read: PreambleUuid = serde_json::from_value(json!(id)).unwrap();
+        let written = serde_json::to_value(&read).unwrap();
+        assert_eq!(written, json!(id));
+        assert_eq!(
+            serde_json::from_value::<PreambleUuid>(written).unwrap(),
+            read
+        );
+        assert_eq!(read.into_string(), id);
+        for value in [
+            json!("AAAAAAAA-1111-4111-8111-111111111111"),
+            json!("11111111-1111-1111-8111-111111111111"),
+            json!(2),
+        ] {
+            assert!(
+                serde_json::from_value::<PreambleUuid>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+    }
 
     #[test]
     fn normalizes_omitted_and_explicit_automatic_filters_without_broadening_malformed_values() {

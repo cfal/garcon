@@ -10,7 +10,9 @@ mod settings_changes;
 mod startup;
 mod startup_events;
 
-pub(crate) use startup::{ChatSurfaceOptions, StartedChatSurface, start_chat_surface};
+pub(crate) use startup::{
+    ChatSurfaceOptions, QuiescedChatSurface, StartedChatSurface, start_chat_surface,
+};
 
 use std::{collections::HashSet, path::Path, rc::Rc};
 

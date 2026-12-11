@@ -38,6 +38,7 @@ let dockerignore;
 let dockerPublishWorkflow;
 let rootPackage;
 let integrationPackage;
+let opencodeSdkClient;
 let opencodeSupervisor;
 
 beforeAll(async () => {
@@ -50,6 +51,7 @@ beforeAll(async () => {
     dockerPublishWorkflow,
     rootPackage,
     integrationPackage,
+    opencodeSdkClient,
     opencodeSupervisor,
   ] = await Promise.all([
     readFile(path.join(repositoryRoot, 'Dockerfile'), 'utf8'),
@@ -60,6 +62,7 @@ beforeAll(async () => {
     readFile(path.join(repositoryRoot, '.github/workflows/docker-publish.yml'), 'utf8'),
     readFile(path.join(repositoryRoot, 'package.json'), 'utf8').then(JSON.parse),
     readFile(path.join(repositoryRoot, 'integration-tests/package.json'), 'utf8').then(JSON.parse),
+    readFile(path.join(repositoryRoot, 'crates/garcon-agent-opencode/src/sdk_client.rs'), 'utf8'),
     readFile(path.join(repositoryRoot, 'integration-tests/support/opencode-process-supervisor.ts'), 'utf8'),
   ]);
 });
@@ -165,6 +168,7 @@ describe('Docker contract', () => {
   test('keeps the OpenCode CLI, SDK, and integration supervisor aligned', () => {
     const openCodeVersion = integrationPackage.devDependencies['opencode-ai'];
     expect(dockerfile).toContain(`ARG OPENCODE_VERSION=${openCodeVersion}`);
+    expect(opencodeSdkClient).toContain(`pub const PORTED_OPENCODE_SDK_VERSION: &str = "${openCodeVersion}";`);
     expect(opencodeSupervisor).toContain(`export const PINNED_OPENCODE_VERSION = '${openCodeVersion}';`);
     expect(dockerfile).not.toContain('opencode-ai@latest');
   });
