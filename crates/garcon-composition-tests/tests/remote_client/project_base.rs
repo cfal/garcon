@@ -10,11 +10,18 @@ use garcon_interface::{
 };
 use garcon_js::json::Opaque;
 use remote_faults::{
-    in_both_directions, in_both_directions_with_initialization_barrier,
-    in_both_directions_with_provider,
+    in_both_directions_with_initialization_barrier, in_both_directions_with_provider,
 };
 use serde_json::json;
 use tokio::sync::{Notify, mpsc, oneshot};
+
+fn literal_execution() -> AgentLiteralExecution {
+    AgentLiteralExecution {
+        selection_label: "Runtime".into(),
+        input_format_by_model: Opaque::from_value(json!({})),
+        command_models: Vec::new(),
+    }
+}
 
 remote_fault_test! {
 async fn fresh_sessions_update_the_root_without_replacing_facades_or_execution_policy() {
@@ -24,11 +31,7 @@ async fn fresh_sessions_update_the_root_without_replacing_facades_or_execution_p
                 if literal {
                     integration.compaction = None;
                 }
-                integration.literal_execution = literal.then(|| AgentLiteralExecution {
-                    selection_label: "Runtime".into(),
-                    input_format_by_model: Opaque::from_value(json!({})),
-                    command_models: Vec::new(),
-                });
+                integration.literal_execution = literal.then(literal_execution);
             },
             async |fixture, ()| {
                 let integration = fixture.integration().await;
@@ -86,15 +89,20 @@ async fn fresh_sessions_update_the_root_without_replacing_facades_or_execution_p
 
 remote_fault_test! {
 async fn a_root_change_cannot_change_the_accepted_provider_manifest() {
-    in_both_directions(async |fixture| {
+    in_both_directions_with_provider(|_, integration| {
+        integration.compaction = None;
+        integration.literal_execution = Some(literal_execution());
+    }, async |fixture, ()| {
         let inventory = fixture.client.inventory().unwrap();
         let accepted = fixture.integration().await;
+        assert_eq!(accepted.literal_execution.as_ref(), Some(&literal_execution()));
         let mut descriptions = fixture.from_worker.hold("result", "executor.describe");
         for field in [
             "descriptor",
             "settings",
-            "capability",
+            "nativeHistoryImport",
             "literalExecution",
+            "commandModels",
             "readiness",
         ] {
             let old = fixture.controller.current().unwrap();
@@ -114,26 +122,20 @@ async fn a_root_change_cannot_change_the_accepted_provider_manifest() {
                 match field {
                     "descriptor" => manifest["descriptor"]["label"] = json!("Changed"),
                     "settings" => manifest["settings"]["defaults"]["schemaVersion"] = json!(2),
-                    "capability" => manifest["capabilities"]["compaction"] = json!(false),
-                    "literalExecution" => {
-                        manifest["literalExecution"] = json!({
-                            "selectionLabel":"Runtime","inputFormatByModel":{}
-                        })
-                    }
+                    "nativeHistoryImport" => manifest["capabilities"]["nativeHistoryImport"] = json!(false),
+                    "literalExecution" => manifest["literalExecution"] = json!(null),
+                    "commandModels" => manifest["literalExecution"]["commandModels"] = json!(["fixture"]),
                     "readiness" => manifest["capabilities"]["readiness"] = json!(true),
                     _ => unreachable!(),
                 }
             });
             closed.notified().await;
-            assert_eq!(fixture.client.availability(), ExecutorAvailability::Offline);
+            let error = fixture.setup_errors.borrow().last().cloned();
             assert!(
-                fixture
-                    .setup_errors
-                    .borrow()
-                    .last()
-                    .unwrap()
-                    .contains("provider capabilities changed")
+                error.as_deref().is_some_and(|error| error.contains("provider capabilities changed")),
+                "unexpected setup error after changing {field}: {error:?}"
             );
+            assert_eq!(fixture.client.availability(), ExecutorAvailability::Offline);
             assert_eq!(fixture.client.inventory().as_ref(), Some(&inventory));
             let replacement = descriptions.recv().await.unwrap();
             replacement.release();
