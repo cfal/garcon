@@ -1,5 +1,6 @@
 use garcon_contract::{
     chat_modes::PermissionMode,
+    workflows::workflow_data_digest,
     workflows::{WorkflowAction, WorkflowSchema, WorkflowSettings},
 };
 use serde_json::json;
@@ -61,6 +62,7 @@ async fn plan(
         &LaunchRequest {
             program: &program(),
             bundle_digest: "sha256:bundle",
+            inputs_digest: &workflow_data_digest(inputs),
             target,
             inputs,
             budget: &WorkflowBudget {
@@ -69,6 +71,7 @@ async fn plan(
         },
     )
     .await
+    .unwrap()
 }
 
 #[tokio::test]

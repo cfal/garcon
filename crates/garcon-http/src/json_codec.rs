@@ -282,6 +282,29 @@ impl JsonCodec {
         .await
     }
 
+    pub async fn decode_then<T, U, F>(
+        &self,
+        body: JsonBody,
+        code: &'static str,
+        signal: &CancellationToken,
+        finish: F,
+    ) -> ExecutorResult<U>
+    where
+        T: DeserializeOwned,
+        U: Send + 'static,
+        F: FnOnce(T) -> Result<U, SendError> + Send + 'static,
+    {
+        self.run(
+            Box::new(move || {
+                let decoded = decode_json_body::<T>(&body, code);
+                drop(body);
+                finish(decoded?).map(|value| Box::new(value) as Box<dyn Any + Send>)
+            }),
+            signal,
+        )
+        .await
+    }
+
     pub async fn encode<T: Serialize + Send + 'static>(
         &self,
         value: T,

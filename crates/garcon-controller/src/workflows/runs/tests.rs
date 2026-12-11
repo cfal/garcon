@@ -1,11 +1,13 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use garcon_chats::chat_id_allocator::ChatIdAllocator;
+use garcon_contract::workflows::workflow_data_digest;
 use garcon_contract::{
     chat_modes::PermissionMode,
     js_safe_u64::JsSafeU64,
     workflows::{WorkflowBundle, WorkflowData},
 };
+use garcon_http::routes::workflows::BoundedPayload;
 use garcon_js::ManualClock;
 use garcon_stores::workflows::WorkflowJournalOptions;
 use serde_json::json;
@@ -72,6 +74,14 @@ impl Harness {
         self.service.programs.close().await;
         self.service.driver.drain().await;
         self.service.journal.close().await;
+    }
+}
+
+fn intent<T: serde::Serialize + BoundedPayload>(body: T) -> WorkflowIntent<T> {
+    WorkflowIntent {
+        digest: workflow_json_digest(serde_json::to_value(&body).unwrap()),
+        data_digest: body.digested().map(workflow_data_digest),
+        body,
     }
 }
 
@@ -154,14 +164,14 @@ async fn starts_once_per_browser_intent_even_after_settings_change() {
             let harness = Harness::open().await;
             let service = &harness.service;
             let preview = service
-                .preview(&browser(), preview_request(2))
+                .preview(&browser(), intent(preview_request(2)))
                 .await
                 .unwrap();
             assert!(!preview.requires_bypass_confirmation);
             let started = service
                 .start(
                     &browser(),
-                    start_request("start-1", 2, &preview.preview_digest),
+                    intent(start_request("start-1", 2, &preview.preview_digest)),
                 )
                 .await
                 .unwrap();
@@ -169,7 +179,7 @@ async fn starts_once_per_browser_intent_even_after_settings_change() {
             let replayed = service
                 .start(
                     &browser(),
-                    start_request("start-1", 2, &preview.preview_digest),
+                    intent(start_request("start-1", 2, &preview.preview_digest)),
                 )
                 .await
                 .unwrap();
@@ -177,12 +187,15 @@ async fn starts_once_per_browser_intent_even_after_settings_change() {
             assert_eq!(run_count(service).await, 1);
             let mut changed = start_request("start-1", 2, &preview.preview_digest);
             changed.inputs = inputs("different");
-            let error = service.start(&browser(), changed).await.unwrap_err();
+            let error = service
+                .start(&browser(), intent(changed))
+                .await
+                .unwrap_err();
             assert_eq!(code(error.as_ref()), ErrorCode::IDEMPOTENCY_CONFLICT);
             let error = service
                 .start(
                     &browser(),
-                    start_request("start-2", 2, &preview.preview_digest),
+                    intent(start_request("start-2", 2, &preview.preview_digest)),
                 )
                 .await
                 .unwrap_err();
@@ -200,27 +213,27 @@ async fn refuses_a_start_whose_budget_or_bypass_consent_differs_from_its_preview
             let harness = Harness::open().await;
             let service = &harness.service;
             let preview = service
-                .preview(&browser(), preview_request(2))
+                .preview(&browser(), intent(preview_request(2)))
                 .await
                 .unwrap();
             let error = service
                 .start(
                     &browser(),
-                    start_request("start-1", 3, &preview.preview_digest),
+                    intent(start_request("start-1", 3, &preview.preview_digest)),
                 )
                 .await
                 .unwrap_err();
             assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_PREVIEW_CHANGED);
             *harness.launch.permission_mode.borrow_mut() = PermissionMode::BypassPermissions;
             let bypass = service
-                .preview(&browser(), preview_request(2))
+                .preview(&browser(), intent(preview_request(2)))
                 .await
                 .unwrap();
             assert!(bypass.requires_bypass_confirmation);
             let error = service
                 .start(
                     &browser(),
-                    start_request("start-2", 2, &bypass.preview_digest),
+                    intent(start_request("start-2", 2, &bypass.preview_digest)),
                 )
                 .await
                 .unwrap_err();
@@ -228,7 +241,7 @@ async fn refuses_a_start_whose_budget_or_bypass_consent_differs_from_its_preview
             assert_eq!(run_count(service).await, 0);
             let mut confirmed = start_request("start-3", 2, &bypass.preview_digest);
             confirmed.confirm_bypass = true;
-            service.start(&browser(), confirmed).await.unwrap();
+            service.start(&browser(), intent(confirmed)).await.unwrap();
             assert_eq!(run_count(service).await, 1);
             harness.close().await;
         })
@@ -242,13 +255,13 @@ async fn extends_a_budget_only_with_consent_for_that_run_version_and_total() {
             let harness = Harness::open().await;
             let service = &harness.service;
             let preview = service
-                .preview(&browser(), preview_request(2))
+                .preview(&browser(), intent(preview_request(2)))
                 .await
                 .unwrap();
             let run = service
                 .start(
                     &browser(),
-                    start_request("start-1", 2, &preview.preview_digest),
+                    intent(start_request("start-1", 2, &preview.preview_digest)),
                 )
                 .await
                 .unwrap();
@@ -284,17 +297,26 @@ async fn extends_a_budget_only_with_consent_for_that_run_version_and_total() {
                 confirm_bypass: false,
             };
             let error = service
-                .extend_budget(&browser(), extend("extend-1", 5, &extension.preview_digest))
+                .extend_budget(
+                    &browser(),
+                    intent(extend("extend-1", 5, &extension.preview_digest)),
+                )
                 .await
                 .unwrap_err();
             assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_PREVIEW_CHANGED);
             let extended = service
-                .extend_budget(&browser(), extend("extend-2", 4, &extension.preview_digest))
+                .extend_budget(
+                    &browser(),
+                    intent(extend("extend-2", 4, &extension.preview_digest)),
+                )
                 .await
                 .unwrap();
             assert!(extended.journal_version.get() > version.get());
             let replayed = service
-                .extend_budget(&browser(), extend("extend-2", 4, &extension.preview_digest))
+                .extend_budget(
+                    &browser(),
+                    intent(extend("extend-2", 4, &extension.preview_digest)),
+                )
                 .await
                 .unwrap();
             assert_eq!(replayed.run_id, run.run_id);
@@ -304,7 +326,10 @@ async fn extends_a_budget_only_with_consent_for_that_run_version_and_total() {
                 .unwrap();
             assert_eq!(detail.budget.max_launches, 4);
             let error = service
-                .extend_budget(&browser(), extend("extend-3", 4, &extension.preview_digest))
+                .extend_budget(
+                    &browser(),
+                    intent(extend("extend-3", 4, &extension.preview_digest)),
+                )
                 .await
                 .unwrap_err();
             assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_CONFLICT);

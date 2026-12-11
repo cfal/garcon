@@ -35,6 +35,7 @@ struct Recorder {
     entered: Rc<tokio::sync::Notify>,
     completed: RefCell<Vec<String>>,
     bundle_bytes: std::cell::Cell<usize>,
+    intents: RefCell<Vec<(String, Option<String>)>>,
 }
 
 impl Recorder {
@@ -169,8 +170,9 @@ impl WorkflowRuns for Recorder {
     async fn publish(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowPublishRequest,
+        intent: WorkflowIntent<WorkflowPublishRequest>,
     ) -> ExecutorResult<WorkflowDefinition> {
+        let body = intent.body;
         self.record(request, format!("publish:{}", body.definition_id))?;
         Ok(WorkflowDefinition {
             definition_id: body.definition_id,
@@ -202,8 +204,9 @@ impl WorkflowRuns for Recorder {
     async fn preview(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowPreviewRequest,
+        intent: WorkflowIntent<WorkflowPreviewRequest>,
     ) -> ExecutorResult<WorkflowPreviewResponse> {
+        let body = intent.body;
         self.record(request, format!("preview:{}", body.target.executor_id))?;
         Err(invalid_query("preview is not part of this fake"))
     }
@@ -211,8 +214,12 @@ impl WorkflowRuns for Recorder {
     async fn start(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowStartRequest,
+        intent: WorkflowIntent<WorkflowStartRequest>,
     ) -> ExecutorResult<WorkflowRun> {
+        self.intents
+            .borrow_mut()
+            .push((intent.digest.clone(), intent.data_digest.clone()));
+        let body = intent.body;
         self.record(request, format!("start:{}", body.request_id))?;
         Ok(run("run-a"))
     }
@@ -259,8 +266,9 @@ impl WorkflowRuns for Recorder {
     async fn decide(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowDecideRequest,
+        intent: WorkflowIntent<WorkflowDecideRequest>,
     ) -> ExecutorResult<WorkflowRun> {
+        let body = intent.body;
         self.record(
             request,
             format!("decide:{}:{}", body.operation_id, body.choice),
@@ -279,8 +287,9 @@ impl WorkflowRuns for Recorder {
     async fn add_item(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowItemRequest,
+        intent: WorkflowIntent<WorkflowItemRequest>,
     ) -> ExecutorResult<WorkflowRun> {
+        let body = intent.body;
         self.record(request, format!("item:{}", body.key))?;
         Ok(run(&body.run_id))
     }
@@ -288,8 +297,9 @@ impl WorkflowRuns for Recorder {
     async fn add_operation(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowAddOperationRequest,
+        intent: WorkflowIntent<WorkflowAddOperationRequest>,
     ) -> ExecutorResult<WorkflowRun> {
+        let body = intent.body;
         self.record(request, format!("operation:{}", body.action_id))?;
         Ok(run(&body.run_id))
     }
@@ -297,8 +307,9 @@ impl WorkflowRuns for Recorder {
     async fn stop(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowRunCommand,
+        intent: WorkflowIntent<WorkflowRunCommand>,
     ) -> ExecutorResult<WorkflowRun> {
+        let body = intent.body;
         self.record(request, format!("stop:{}", body.run_id))?;
         Ok(run(&body.run_id))
     }
@@ -306,8 +317,9 @@ impl WorkflowRuns for Recorder {
     async fn retry(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowRetryRequest,
+        intent: WorkflowIntent<WorkflowRetryRequest>,
     ) -> ExecutorResult<WorkflowRun> {
+        let body = intent.body;
         self.record(
             request,
             format!("retry:{}:{}", body.operation_id, body.attempt),
@@ -318,8 +330,9 @@ impl WorkflowRuns for Recorder {
     async fn abandon(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowAbandonRequest,
+        intent: WorkflowIntent<WorkflowAbandonRequest>,
     ) -> ExecutorResult<WorkflowRun> {
+        let body = intent.body;
         self.record(
             request,
             format!(
@@ -334,8 +347,9 @@ impl WorkflowRuns for Recorder {
     async fn archive(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowRunCommand,
+        intent: WorkflowIntent<WorkflowRunCommand>,
     ) -> ExecutorResult<WorkflowRun> {
+        let body = intent.body;
         self.record(request, format!("archive:{}", body.run_id))?;
         Ok(run(&body.run_id))
     }
@@ -352,8 +366,9 @@ impl WorkflowRuns for Recorder {
     async fn extend_budget(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowExtendBudgetRequest,
+        intent: WorkflowIntent<WorkflowExtendBudgetRequest>,
     ) -> ExecutorResult<WorkflowRun> {
+        let body = intent.body;
         self.record(
             request,
             format!("extend-budget:{}:{}", body.run_id, body.budget.max_launches),
@@ -690,6 +705,93 @@ fn marks_only_durable_run_actions_as_workspace_mutations() {
             .all(|route| !route.metadata.workspace_mutation)
     );
     assert!(authoring.keys().all(|path| !routes.contains_key(path)));
+}
+
+fn start_body(request_id: &str, inputs: Value) -> String {
+    json!({
+        "source": {"draft": {"bundle": {"entry": "main.lua", "files": {"main.lua": "return 1"}}}},
+        "target": {"executorId": "local", "projectPath": "/projects/synthetic", "agentId": "agent-a"},
+        "inputs": inputs,
+        "budget": {"maxLaunches": 2},
+        "requestId": request_id,
+        "previewDigest": "sha256:preview",
+        "confirmBypass": false
+    })
+    .to_string()
+}
+
+#[tokio::test]
+async fn digests_each_decoded_intent_and_its_data_off_the_route() {
+    let recorder = Rc::new(Recorder::default());
+    let routes = run_routes(recorder.clone());
+    for body in [
+        start_body("start-1", json!({"topic": "synthetic", "count": 2})),
+        r#"{"confirmBypass":false,"previewDigest":"sha256:preview","requestId":"start-1","budget":{"maxLaunches":2},"inputs":{"count":2,"topic":"synthetic"},"target":{"agentId":"agent-a","projectPath":"/projects/synthetic","executorId":"local"},"source":{"draft":{"bundle":{"files":{"main.lua":"return 1"},"entry":"main.lua"}}}}"#.to_owned(),
+        start_body("start-1", json!({"topic": "different", "count": 2})),
+        start_body("start-2", json!({"topic": "synthetic", "count": 2})),
+    ] {
+        let (status, _) = call(&routes, Method::POST, "/api/v1/workflows/runs", Some(&body), browser()).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let intents = recorder.intents.borrow();
+    let [first, reordered, changed, renamed] = intents.as_slice() else {
+        panic!("four starts");
+    };
+    assert_eq!(first, reordered);
+    assert!(first.0.starts_with("sha256:"));
+    assert!(
+        first
+            .1
+            .as_deref()
+            .is_some_and(|digest| digest.starts_with("sha256:"))
+    );
+    assert_ne!(changed.0, first.0);
+    assert_ne!(changed.1, first.1);
+    assert_ne!(renamed.0, first.0);
+    assert_eq!(renamed.1, first.1);
+}
+
+#[tokio::test]
+async fn refuses_oversized_workflow_payloads_before_the_service() {
+    let recorder = Rc::new(Recorder::default());
+    let routes = run_routes(recorder.clone());
+    let wide = "x".repeat(300 << 10);
+    for (path, body) in [
+        ("/api/v1/workflows/runs", start_body("start-1", json!({"topic": wide}))),
+        (
+            "/api/v1/workflows/preview",
+            json!({
+                "source": {"draft": {"bundle": {"entry": "main.lua", "files": {"main.lua": "return 1"}}}},
+                "target": {"executorId": "local", "projectPath": "/projects/synthetic", "agentId": "agent-a"},
+                "inputs": {"topic": wide},
+                "budget": {"maxLaunches": 2}
+            })
+            .to_string(),
+        ),
+        (
+            "/api/v1/workflows/runs/decide",
+            json!({"requestId": "r", "runId": "run-a", "operationId": "op", "choice": "c",
+                   "fields": {"note": wide}})
+            .to_string(),
+        ),
+        (
+            "/api/v1/workflows/runs/items",
+            json!({"requestId": "r", "runId": "run-a", "producerOperationId": "op",
+                   "signalId": "s", "key": "k", "data": {"note": wide}})
+            .to_string(),
+        ),
+        (
+            "/api/v1/workflows/runs/operations",
+            json!({"requestId": "r", "runId": "run-a", "causeOperationId": "op",
+                   "actionId": "a", "data": {"note": wide}})
+            .to_string(),
+        ),
+    ] {
+        let (status, reply) = call(&routes, Method::POST, path, Some(&body), browser()).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+        assert_eq!(reply["errorCode"], "WORKFLOW_REQUEST_TOO_LARGE", "{path}");
+    }
+    assert!(recorder.calls.borrow().is_empty());
 }
 
 mod transport;
