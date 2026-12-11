@@ -31,8 +31,8 @@ use crate::event_converter::{
 use crate::policy::{AcpPrompt, configure_session_for};
 use crate::protocol::{AcpJsonRpcId, AcpJsonRpcMessage};
 use crate::runtime_helpers::{
-    AcpPermissionChoice, automatic_permission_choice, await_microtask,
-    fallback_permission_tool_use, permission_cancelled_outcome, permission_choice_outcome,
+    AcpPermissionChoice, automatic_permission_choice, fallback_permission_tool_use,
+    permission_cancelled_outcome, permission_choice_outcome,
 };
 use crate::runtime_session::AcpTurnContext;
 use crate::runtime_types::mark_acp_execution_started;
@@ -264,13 +264,7 @@ impl AcpAgentRuntime {
             .agent_default_models
             .get(&session.borrow().project_path)
             .cloned();
-        await_microtask(configure_session_for(
-            &self.0.policy,
-            session,
-            request,
-            default_model,
-        ))
-        .await?;
+        configure_session_for(&self.0.policy, session, request, default_model).await?;
         if turn.borrow().aborted {
             return Ok(());
         }
