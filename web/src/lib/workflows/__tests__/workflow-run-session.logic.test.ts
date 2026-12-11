@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
 	WorkflowRun,
 	WorkflowRunDetail,
+	WorkflowRunAdditions,
 	WorkflowRunResponse,
 	WorkflowTraceOperation,
 } from '$shared/workflow-types';
@@ -40,17 +41,28 @@ function detail(overrides: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail {
 }
 
 function pagedServer(version: number, pages: WorkflowTraceOperation[][]) {
-	const state = { version, pages, pending: [pendingDecision('op-review-1', 1)] };
+	const state = {
+		version,
+		pages,
+		pending: [pendingDecision('op-review-1', 1)],
+		additions: [] as (WorkflowRunAdditions | undefined)[],
+	};
 	const getRun = vi.fn<WorkflowRunApi['getRun']>(async (_runId, cursor) => {
 		const index = cursor === undefined ? 0 : Number(cursor.replace('page-', ''));
+		const additions = state.additions[index];
 		return detail({
 			run: run({ journalVersion: state.version }),
 			trace: structuredClone(state.pages[index]),
 			pending: structuredClone(state.pending),
 			nextCursor: index + 1 < state.pages.length ? `page-${index + 1}` : undefined,
+			...(additions ? { additions: structuredClone(additions) } : {}),
 		});
 	});
 	return { state, getRun };
+}
+
+function live(operation: WorkflowTraceOperation): WorkflowTraceOperation {
+	return { ...operation, status: 'running', attempts: [{ number: 1, status: 'running' }] };
 }
 
 function deferred<T>() {
@@ -381,5 +393,67 @@ describe('workflow run session', () => {
 		expect(await adding).toBe(true);
 		expect(addOperation.mock.calls[0][0]).toMatchObject({ causeOperationId: 'op-review-1', actionId: 'fix', data: { note: 'Synthetic' } });
 		await vi.waitFor(() => expect(vi.mocked(api.getRun).mock.calls.length).toBeGreaterThan(refreshes));
+	});
+
+	it('merges operator additions from one page chain and replaces them on every publish', async () => {
+		const trace = reviewLoopTrace();
+		const server = pagedServer(3, [[live(trace[0]), trace[1]], [live(trace[2])]]);
+		server.state.additions = [
+			{ actionIds: ['verify'], openSignals: { 'op-write': ['finding'] } },
+			{ actionIds: ['verify'], openSignals: { 'op-fix-1': ['question'] } },
+		];
+		const { session } = harness({ getRun: server.getRun });
+		sessions.push(session);
+		await session.refresh();
+		await session.loadMoreTrace();
+		expect(session.detail?.additions).toEqual({
+			actionIds: ['verify'],
+			openSignals: { 'op-write': ['finding'], 'op-fix-1': ['question'] },
+		});
+		expect(session.model.byId.get('op-write')?.capabilities).toMatchObject({
+			openSignals: ['finding'],
+			addActionIds: [],
+		});
+		expect(session.model.byId.get('op-review-1')?.capabilities).toMatchObject({
+			openSignals: [],
+			addActionIds: ['verify'],
+		});
+
+		server.state.version = 4;
+		server.state.additions = [
+			{ actionIds: ['verify'], openSignals: {} },
+			{ actionIds: ['verify'], openSignals: { 'op-fix-1': ['question'] } },
+		];
+		await session.refresh();
+		expect(session.detail?.additions?.openSignals).toEqual({ 'op-fix-1': ['question'] });
+		expect(session.model.byId.get('op-write')?.capabilities).toMatchObject({ openSignals: [] });
+
+		server.state.version = 5;
+		server.state.additions = [undefined, { actionIds: ['verify'], openSignals: { 'op-fix-1': ['question'] } }];
+		await session.refresh();
+		expect(session.detail?.additions).toBeUndefined();
+		for (const node of session.model.nodes) {
+			expect(node.capabilities).toMatchObject({ addActionIds: [], openSignals: [] });
+		}
+	});
+
+	it('keeps no open signals from a tail page discarded for a newer journal version', async () => {
+		const trace = reviewLoopTrace();
+		const server = pagedServer(5, [[live(trace[0]), trace[1]], [live(trace[2])]]);
+		server.state.additions = [
+			{ actionIds: ['verify'], openSignals: { 'op-write': ['finding'] } },
+			{ actionIds: ['verify'], openSignals: { 'op-fix-1': ['question'] } },
+		];
+		const getRun = vi.fn<WorkflowRunApi['getRun']>(async (runId, cursor, signal) => {
+			const page = await server.getRun(runId, cursor, signal);
+			if (cursor !== undefined) server.state.version += 1;
+			return cursor === undefined ? page : { ...page, run: run({ journalVersion: server.state.version }) };
+		});
+		const { session } = harness({ getRun });
+		sessions.push(session);
+		await session.refresh();
+		await session.loadMoreTrace();
+		expect(session.model.byId.has('op-fix-1')).toBe(false);
+		expect(session.detail?.additions?.openSignals).toEqual({ 'op-write': ['finding'] });
 	});
 });

@@ -71,6 +71,23 @@ describe('workflow trace model', () => {
 		expect(stopped.byId.get('op-review-3')?.capabilities).toMatchObject({ canDecide: false });
 	});
 
+	it('offers operator additions only from live run additions on an active run', () => {
+		const trace = reviewLoopTrace();
+		trace[1] = { ...trace[1], status: 'running', attempts: [{ number: 1, status: 'running' }] };
+		const additions = { actionIds: ['verify'], openSignals: { 'op-review-1': ['finding'] } };
+		const active = buildWorkflowTraceModel('live', trace, [], { runActive: true, runAbandonable: true, additions });
+		expect(active.byId.get('op-write')?.capabilities).toMatchObject({ addActionIds: ['verify'], openSignals: [] });
+		expect(active.byId.get('op-review-1')?.capabilities).toMatchObject({
+			addActionIds: [],
+			openSignals: ['finding'],
+		});
+		const settled = buildWorkflowTraceModel('live', trace, [], { runActive: false, runAbandonable: true, additions });
+		const absent = buildWorkflowTraceModel('live', trace, [], { runActive: true, runAbandonable: true });
+		for (const model of [settled, absent]) {
+			for (const node of model.nodes) expect(node.capabilities).toMatchObject({ addActionIds: [], openSignals: [] });
+		}
+	});
+
 	it('ignores edges to operations outside a truncated trace', () => {
 		const trace = reviewLoopTrace().slice(2);
 		const model = buildWorkflowTraceModel('simulation', trace, []);

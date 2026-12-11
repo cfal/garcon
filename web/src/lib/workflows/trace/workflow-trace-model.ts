@@ -3,6 +3,7 @@ import type {
 	WorkflowOperationKind,
 	WorkflowOperationStatus,
 	WorkflowPendingFixture,
+	WorkflowRunAdditions,
 	WorkflowSourceRef,
 	WorkflowTraceOperation,
 } from '$shared/workflow-types';
@@ -21,6 +22,8 @@ export type WorkflowTraceCapabilities =
 			readonly canDecide: boolean;
 			readonly retryAttempt: number | null;
 			readonly abandonAttempt: number | null;
+			readonly addActionIds: readonly string[];
+			readonly openSignals: readonly string[];
 	  };
 
 export interface WorkflowTraceNode {
@@ -61,6 +64,7 @@ export interface WorkflowTraceModel {
 export interface WorkflowLiveTraceContext {
 	readonly runActive: boolean;
 	readonly runAbandonable: boolean;
+	readonly additions?: WorkflowRunAdditions;
 }
 
 export function resultText(result: JsonValue | undefined): string | null {
@@ -142,6 +146,9 @@ function liveCapabilities(
 				? latest.number
 				: null,
 		abandonAttempt: context.runAbandonable && latest?.status === 'unknown' ? latest.number : null,
+		addActionIds:
+			context.runActive && operation.status === 'completed' ? (context.additions?.actionIds ?? []) : [],
+		openSignals: context.runActive ? (context.additions?.openSignals[operation.id] ?? []) : [],
 	};
 }
 
