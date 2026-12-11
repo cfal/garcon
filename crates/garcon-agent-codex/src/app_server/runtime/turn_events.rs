@@ -39,11 +39,11 @@ pub fn dispatch_turn_notification(
                 .borrow()
                 .session_for_client_thread(client, thread_id);
             if let Some(source) = source {
-                let operation = source.routes.borrow().operation_for_start();
-                if CodexTurnRoutes::adopt_turn(&source.routes, turn_id, operation)
-                    && source.status.get() != RunningStatus::Interrupting
+                let operation = source.routes(CodexTurnRoutes::operation_for_start);
+                if source.adopt_turn(turn_id, operation)
+                    && source.status() != RunningStatus::Interrupting
                 {
-                    source.status.set(RunningStatus::Running);
+                    source.set_status(RunningStatus::Running);
                 }
             }
         }
@@ -58,16 +58,11 @@ pub fn dispatch_turn_notification(
                 }
             } else {
                 let item = &params["item"];
-                let messages = convert_codex_raw_code_mode_item(
-                    item,
-                    timestamp,
-                    &mut source.live_raw_results.borrow_mut(),
-                );
-                let rows = source.items.borrow_mut().emit_converted(
-                    turn_id,
-                    item["id"].as_str(),
-                    messages,
-                );
+                let rows = source.with_items(|items, live_raw_results| {
+                    let messages =
+                        convert_codex_raw_code_mode_item(item, timestamp, live_raw_results);
+                    items.emit_converted(turn_id, item["id"].as_str(), messages)
+                });
                 publish_rows(logger, &source.chat_id, rows, Some(&operation));
             }
         }
@@ -81,17 +76,16 @@ pub fn dispatch_turn_notification(
                 .borrow()
                 .active(thread_id)
                 .is_some_and(|active| Rc::ptr_eq(&active, &source));
-            let (first_completion, is_active) = {
-                let mut routes = source.routes.borrow_mut();
+            let (first_completion, is_active, displaced) = source.routes_mut(|routes| {
                 let is_active = is_current_source && routes.active_turn_id() == Some(turn_id);
                 let first = routes.mark_terminal(turn_id);
-                if first && is_active {
-                    routes.mark_active_completion(operation.clone());
-                }
-                (first, is_active)
-            };
+                let displaced =
+                    (first && is_active).then(|| routes.mark_active_completion(operation.clone()));
+                (first, is_active, displaced)
+            });
+            drop(displaced);
             if first_completion && is_active {
-                source.live_raw_results.borrow_mut().clear();
+                source.clear_live_raw_results();
             }
             for item in &turn.items {
                 emit_item(&source, logger, &operation, turn_id, item, timestamp);
@@ -119,11 +113,10 @@ fn emit_item(
     item: &CodexThreadItem,
     timestamp: &str,
 ) {
-    let rows = source
-        .items
-        .borrow_mut()
-        .emit(turn_id, item, |item, trigger| {
+    let rows = source.with_items(|items, _| {
+        items.emit(turn_id, item, |item, trigger| {
             convert_codex_app_server_live_item(item.payload(), timestamp, trigger)
-        });
+        })
+    });
     publish_rows(logger, &source.chat_id, rows, Some(operation));
 }

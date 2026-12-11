@@ -12,6 +12,8 @@ use tokio::{
     task::LocalSet,
 };
 
+use tokio_util::sync::CancellationToken;
+
 use super::*;
 use crate::cli_process_transport::ClaudeSubprocess;
 
@@ -127,17 +129,17 @@ async fn an_interrupt_receipt_replaces_the_receipt_deadline_with_a_completion_de
                 on_exit: Rc::new(|_| {}),
                 max_stdout_frame_bytes: None,
             });
-            session.process.replace(Some(ClaudeSessionProcess {
+            session.attach_process(ClaudeSessionProcess {
                 identity: Rc::new(()),
                 transport,
-            }));
+            });
         let steer_request = |prepare_delivery: PrepareDelivery| RuntimeSteerRequest {
             question_reply: None, chat_id: session.chat_id.clone(), project_path: ".".into(),
             agent_session_id: session.id.clone(), native_session: None, input: "synthetic steer".into(),
             target: runtime.steering.capture_target(&session.id), client_message_id: "steer-1".into(),
             prepare_delivery,
         };
-        let process = session.process.borrow().clone().unwrap();
+        let process = session.process().unwrap();
         let request = steer_request(Rc::new({
             let session = session.clone();
             let process = process.clone();
@@ -145,9 +147,9 @@ async fn an_interrupt_receipt_replaces_the_receipt_deadline_with_a_completion_de
                 let session = session.clone();
                 let process = process.clone();
                 async move {
-                    session.process.replace(Some(ClaudeSessionProcess {
+                    session.attach_process(ClaudeSessionProcess {
                         identity: Rc::new(()), transport: process.transport,
-                    }));
+                    });
                     Ok(())
                 }
             })
@@ -157,7 +159,7 @@ async fn an_interrupt_receipt_replaces_the_receipt_deadline_with_a_completion_de
             AgentSteerResult::Rejected { reason: AgentSteerRejectionReason::TurnChanged, .. }
         ));
         assert!(!turn.steering.blocks_idle_settlement());
-        session.process.replace(Some(process));
+        session.attach_process(process);
         assert_eq!(
             runtime.steering.steer(steer_request(Rc::new(|| Box::pin(async { Ok(()) })))).await.unwrap(),
             AgentSteerResult::Accepted,
@@ -294,13 +296,13 @@ async fn a_second_retirement_does_not_close_its_writer_until_the_first_exits() {
             let runtime = ClaudeCli::new(Rc::new(|| "not-spawned".into()), Rc::new(Logger));
             let session = Rc::new(ClaudeRunningSession::new(options(Path::new("."))));
             let (first, mut first_peer, first_exit) = process();
-            session.process.replace(Some(first));
+            session.attach_process(first);
             let first_retirement = runtime.retire_session_process(&session).unwrap().unwrap();
             let mut byte = [0];
             assert_eq!(first_peer.read(&mut byte).await.unwrap(), 0);
 
             let (second, mut second_peer, second_exit) = process();
-            session.process.replace(Some(second));
+            session.attach_process(second);
             let second_retirement = runtime.retire_session_process(&session).unwrap().unwrap();
             assert!(
                 tokio::time::timeout(Duration::from_millis(10), second_peer.read(&mut byte))
@@ -634,7 +636,7 @@ read -r close || exit 2
             Rc::new(move |event| publish.send(event).unwrap()))).unwrap();
         turn.protocol.borrow_mut().input_uuid = "stream-input".into();
         runtime.spawn_cli(&session, options, false, Rc::new(|_, frame| panic!("unexpected frame {frame:?}"))).await.unwrap();
-        let process = session.process.borrow().clone().unwrap();
+        let process = session.process().unwrap();
         process.transport.write_line("{}".into(), Default::default()).await.unwrap();
         assert!(matches!(receive(&mut events).await, AgentRuntimeEvent::Steerable));
         let AgentRuntimeEvent::Rows { rows } = receive(&mut events).await else { panic!("expected content rows"); };
@@ -706,7 +708,7 @@ read -r close || exit 4
         turn.protocol.borrow_mut().input_uuid = "submitted-input".into();
         let (signal, mut barrier) = mpsc::unbounded_channel();
         runtime.spawn_cli(&session, options, false, Rc::new(move |_, frame| signal.send(frame).unwrap())).await.unwrap();
-        let process = session.process.borrow().clone().unwrap();
+        let process = session.process().unwrap();
         process.transport.write_line(r#"{"type":"user","uuid":"submitted-input"}"#.into(), Default::default()).await.unwrap();
         assert_eq!(receive(&mut barrier).await["type"], "result-received");
         assert!(session.is_current_turn(&turn));
@@ -721,7 +723,7 @@ read -r close || exit 4
         let AgentRuntimeEvent::RunEnded { outcome: ProviderRunOutcome::Finished { final_response: Some(AgentFinalResponse::Text { text }) }, .. }
             = receive(&mut events).await else { panic!("expected final response at provider idle"); };
         assert_eq!(text, "  synthetic result  ");
-        assert!(session.active_turn.borrow().is_none());
+        assert!(!session.has_active_turn());
         process.transport.write_line("{}".into(), Default::default()).await.unwrap();
         assert_eq!(process.transport.exited().await.unwrap(), 0);
     }).await;
@@ -767,7 +769,7 @@ fn a_conversation_reset_supersedes_the_recorded_result_failure() {
     };
     assert_eq!(error.message.as_deref(), Some(CONVERSATION_RESET_FAILURE));
     assert_eq!(session.id, "synthetic-session");
-    assert!(session.active_turn.borrow().is_none());
+    assert!(!session.has_active_turn());
 }
 
 #[tokio::test]
@@ -796,9 +798,9 @@ read -r close || exit 3
         let on_message: Rc<ClaudeStreamHandler> = Rc::new(move |_, frame| received.send(frame).unwrap());
         let error = runtime.spawn_cli(&session, options.clone(), true, on_message.clone()).await.unwrap_err();
         assert_eq!(error.to_string(), "initialize rejected");
-        assert!(session.process.borrow().is_none());
+        assert!(!session.has_process());
         runtime.spawn_cli(&session, options, true, on_message).await.unwrap();
-        let process = session.process.borrow().clone().unwrap();
+        let process = session.process().unwrap();
         process.transport.write_line(r#"{"type":"synthetic-prompt"}"#.into(), Default::default()).await.unwrap();
         let frame = tokio::time::timeout(Duration::from_secs(5), frames.recv()).await.unwrap().unwrap();
         assert_eq!(frame["type"], "synthetic-prompt");
@@ -889,7 +891,7 @@ read -r close || exit 1
         assert!(runtime.pending_permissions.borrow().is_empty());
         assert!(events.try_recv().is_err());
         clock.set(1234);
-        let process = session.process.borrow().clone().unwrap();
+        let process = session.process().unwrap();
         process.transport.write_line("{}".into(), Default::default()).await.unwrap();
         let AgentRuntimeEvent::Permission { decision: Some(cancelled), .. } =
             receive(&mut events).await else { panic!("expected another structured question"); };
@@ -948,7 +950,7 @@ async fn a_real_cli_exit_settles_the_active_turn_once_and_cancels_its_pending_pe
                 reached.send(frame).unwrap();
             }
         })).await.unwrap();
-        let process = session.process.borrow().clone().unwrap();
+        let process = session.process().unwrap();
         process.transport.write_line("{}".into(), Default::default()).await.unwrap();
         let ready = tokio::time::timeout(Duration::from_secs(5), barrier.recv()).await.unwrap().unwrap();
         assert_eq!(ready["type"], "fake-barrier");
@@ -958,8 +960,8 @@ async fn a_real_cli_exit_settles_the_active_turn_once_and_cancels_its_pending_pe
         process.transport.write_line("{}".into(), Default::default()).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), turn.completion()).await.unwrap();
         assert!(turn.interrupt_request_failed());
-        assert!(session.active_turn.borrow().is_none());
-        assert!(session.process.borrow().is_none());
+        assert!(!session.has_active_turn());
+        assert!(!session.has_process());
         assert!(runtime.pending_permissions.borrow().is_empty());
         assert!(matches!(events.try_recv().unwrap(), AgentRuntimeEvent::Permission {
             lifecycle: AgentProviderPermissionLifecycle::Terminal(AgentTerminalPermission::Cancelled {

@@ -3,10 +3,14 @@ use std::rc::Rc;
 
 use garcon_base::{errors::abort_error, ticket_error::validate_ticket_input};
 use garcon_contract::{
+    chat_id::ChatId,
     error_codes::ErrorCode,
-    ticket_commands::{TicketMutationPayload, parse_http_ticket_mutation_request},
+    request_json::RequestJson,
+    ticket_commands::{
+        HttpTicketMutationRequest, TicketMutationPayload, parse_ticket_mutation_payload,
+    },
     ticket_query::ticket_query_params,
-    ticket_validation::{ticket_record, ticket_string},
+    ticket_validation::{TicketUuid, ticket_record, ticket_string},
 };
 use garcon_js::json::Opaque;
 use garcon_stores::tickets::{
@@ -16,12 +20,17 @@ use garcon_stores::tickets::{
     setup::TicketRuntime,
 };
 use http::{Method, StatusCode};
+use serde::{
+    Deserialize, Deserializer,
+    de::{DeserializeOwned, Error as _},
+};
 use serde_json::Value;
 use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal},
+    json_route::deserialize_request,
     listener::HttpRequest,
     ticket_http::{read_ticket_body, require_ticket_principal, ticket_error_response, ticket_json},
 };
@@ -82,6 +91,44 @@ pub fn create_ticket_routes(tickets: &Rc<TicketRuntime>) -> RouteMap<Route> {
         routes.entry(path.into()).or_default().insert(method, route);
     }
     routes
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TicketMutationBody {
+    request_id: TicketUuid,
+    expected_store_id: TicketUuid,
+    #[serde(default, deserialize_with = "present_chat_id")]
+    from_chat_id: Option<ChatId>,
+    #[serde(deserialize_with = "mutation_payload")]
+    payload: TicketMutationPayload,
+}
+
+fn present_chat_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<ChatId>, D::Error> {
+    ChatId::deserialize(deserializer).map(Some)
+}
+
+fn mutation_payload<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<TicketMutationPayload, D::Error> {
+    let payload = RequestJson::deserialize(deserializer)?;
+    parse_ticket_mutation_payload(payload.as_value()).map_err(D::Error::custom)
+}
+
+pub(super) fn ticket_request<T: DeserializeOwned>(raw: &Value) -> Result<T, Box<dyn Error>> {
+    deserialize_request(raw, ErrorCode::TICKET_VALIDATION_FAILED.as_str()).map_err(|invalid| {
+        ticket_error(ErrorCode::TICKET_VALIDATION_FAILED, invalid.message()).into()
+    })
+}
+
+fn mutation_request(raw: &Value) -> Result<HttpTicketMutationRequest, Box<dyn Error>> {
+    let body: TicketMutationBody = ticket_request(raw)?;
+    Ok(HttpTicketMutationRequest {
+        request_id: body.request_id.into_string(),
+        expected_store_id: body.expected_store_id.into_string(),
+        from_chat_id: body.from_chat_id.map(|id| id.as_str().to_owned()),
+        payload: body.payload,
+    })
 }
 
 fn ticket_principal(principal: &ServerPrincipal) -> TicketPrincipal<'_> {
@@ -195,7 +242,7 @@ async fn handle(
         TicketRoute::Mutate => {
             let envelope = {
                 let raw = read_ticket_body(&mut request).await?;
-                validate_ticket_input(|| parse_http_ticket_mutation_request(&raw))?
+                mutation_request(&raw)?
             };
             context.assert_workspace_write()?;
             let caller = derive_ticket_caller(

@@ -592,3 +592,44 @@ async fn an_unavailable_store_returns_an_error_rather_than_an_empty_catalog() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn refuses_mutation_envelopes_that_do_not_fit_with_the_ticket_code() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let runtime = runtime(root.path()).await;
+            let routes = create_ticket_routes(&runtime);
+            let store_id = runtime.service().unwrap().store_id().to_owned();
+            let payload = json!({"action":"create","input":{"title":"Synthetic","project":"Frozen"}});
+            let request_id = "00000000-0000-4000-8000-000000000001";
+            for envelope in [
+                json!({"requestId":request_id,"expectedStoreId":store_id,"payload":payload,"actor":"forged"}),
+                json!({"requestId":"not-a-uuid","expectedStoreId":store_id,"payload":payload}),
+                json!({"requestId":request_id,"expectedStoreId":7,"payload":payload}),
+                json!({"requestId":request_id,"expectedStoreId":store_id,"fromChatId":null,"payload":payload}),
+                json!({"requestId":request_id,"expectedStoreId":store_id,"fromChatId":"chat","payload":payload}),
+                json!({"requestId":request_id,"expectedStoreId":store_id}),
+                json!({"requestId":request_id,"expectedStoreId":store_id,"payload":{"action":"create"}}),
+                json!([request_id, store_id, payload]),
+            ] {
+                let path = "/api/v1/tickets/mutate";
+                let (status, body) = call(
+                    &routes[path][&Method::POST],
+                    Method::POST,
+                    path,
+                    Bytes::from(envelope.to_string()),
+                    Some(ServerPrincipal::Local),
+                    None,
+                )
+                .await;
+                let body: Value = garcon_js::json::from_slice(&body).unwrap();
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{envelope}");
+                assert_eq!(body["errorCode"], "TICKET_VALIDATION_FAILED", "{envelope}");
+                assert_eq!(body["retryable"], false, "{envelope}");
+            }
+            let (status, created) = mutate(&routes, &store_id, 2, payload).await;
+            assert_eq!(status, StatusCode::CREATED, "{created}");
+        })
+        .await;
+}

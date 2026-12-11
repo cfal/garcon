@@ -2122,7 +2122,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "directory must be well-formed Unicode text.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2141,7 +2141,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-array-body",
@@ -2149,7 +2151,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Expected an object.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2168,7 +2170,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-missing-directory",
@@ -2176,7 +2180,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "directory must be well-formed Unicode text.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2195,7 +2199,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-extra-field",
@@ -2203,7 +2209,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2222,7 +2228,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-executor-invalid",
@@ -2284,7 +2292,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "directory must be well-formed Unicode text.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2303,7 +2311,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-directory-blank",
@@ -2596,7 +2606,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2615,7 +2625,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-one-byte-over-body-limit",
@@ -2650,7 +2662,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "requestId must be a canonical UUIDv4.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2669,7 +2681,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-missing-payload",
@@ -2677,7 +2691,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Expected an object.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2696,7 +2710,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-extra-field",
@@ -2704,7 +2720,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2723,7 +2739,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-request-id-not-a-uuid",
@@ -2731,7 +2749,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "requestId must be a canonical UUIDv4.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2750,7 +2768,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-request-id-not-version-4",
@@ -2758,7 +2778,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "requestId must be a canonical UUIDv4.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2777,7 +2797,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-request-id-uppercase",
@@ -2785,7 +2807,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "requestId must be a canonical UUIDv4.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2804,7 +2826,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-store-id-not-a-uuid",
@@ -2812,7 +2836,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedStoreId must be a canonical UUIDv4.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2831,7 +2855,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-from-chat-id-invalid",
@@ -2839,7 +2865,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId must be a valid 16-digit chat ID.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2858,7 +2884,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-payload-not-an-object",
@@ -2866,7 +2894,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Expected an object.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2885,7 +2913,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-payload-extra-field",
@@ -2893,7 +2923,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2912,7 +2942,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-action-unknown",
@@ -2920,7 +2952,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "ticketId must have the form G-42.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2939,7 +2971,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-without-title",
@@ -2947,7 +2981,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "title must be well-formed Unicode text.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2966,7 +3000,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-title-blank",
@@ -2974,7 +3010,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "title must contain 1–240 characters.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2993,7 +3029,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-title-not-a-string",
@@ -3001,7 +3039,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "title must be well-formed Unicode text.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3020,7 +3058,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-title-240-code-points",
@@ -3055,7 +3095,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "title must contain 1–240 characters.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3074,7 +3114,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-without-project",
@@ -3082,7 +3124,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "project must be well-formed Unicode text.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3101,7 +3143,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-priority-out-of-range",
@@ -3109,7 +3153,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "priority must be an integer from 0 to 3.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3128,7 +3172,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-priority-not-a-number",
@@ -3136,7 +3182,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "priority must be an integer from 0 to 3.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3155,7 +3201,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-labels-duplicate",
@@ -3163,7 +3211,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Labels must be distinct.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3182,7 +3230,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-label-blank",
@@ -3190,7 +3240,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "label must contain 1–64 characters.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3209,7 +3259,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-21-labels",
@@ -3217,7 +3269,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "At most 20 labels are allowed.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3236,7 +3288,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-assignee-invalid",
@@ -3244,7 +3298,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid ticket owner.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3263,7 +3317,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-assignee-chat-missing",
@@ -3271,7 +3327,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId must be a valid 16-digit chat ID.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3290,7 +3346,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-parent-id-invalid",
@@ -3298,7 +3356,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "ticketId must have the form G-42.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3317,7 +3375,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-update-empty-patch",
@@ -3325,7 +3385,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A ticket patch must not be empty.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3344,7 +3404,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-update-status-closed",
@@ -3352,7 +3414,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Use close to close a ticket.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3371,7 +3433,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-update-ticket-id-legacy-form",
@@ -3379,7 +3443,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "ticketId must have the form G-42.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3398,7 +3462,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-comment-blank",
@@ -3406,7 +3472,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Comment must not be blank.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3425,7 +3491,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-close-resolution-invalid",
@@ -3433,7 +3501,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid ticket resolution.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3452,7 +3520,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-link-kind-invalid",
@@ -3460,7 +3530,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid link kind.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3479,7 +3549,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-expected-revision-zero",
@@ -3487,7 +3559,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision must be an integer from 1 to 9007199254740991.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3506,7 +3578,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-other-store",
@@ -3568,7 +3642,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "ticketId must have the form G-42.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3587,7 +3661,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-declared-chat-other-store",
@@ -19761,7 +19837,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -19780,7 +19856,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-array-body~unauthenticated",
@@ -19869,7 +19947,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -19888,7 +19966,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-missing-directory~unauthenticated",
@@ -19977,7 +20057,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -19996,7 +20076,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-extra-field~unauthenticated",
@@ -20085,7 +20167,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -20104,7 +20186,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-executor-invalid~unauthenticated",
@@ -20193,7 +20277,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -20212,7 +20296,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-executor-empty~unauthenticated",
@@ -20301,7 +20387,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -20320,7 +20406,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-directory-not-a-string~unauthenticated",
@@ -20409,7 +20497,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -20428,7 +20516,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-directory-blank~unauthenticated",
@@ -20517,7 +20607,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -20536,7 +20626,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-project-directory~unauthenticated",
@@ -20625,7 +20717,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -20644,7 +20736,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-nested-directory~unauthenticated",
@@ -20733,7 +20827,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -20752,7 +20846,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-without-executor-id~unauthenticated",
@@ -20841,7 +20937,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -20860,7 +20956,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-relative-directory~unauthenticated",
@@ -20949,7 +21047,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -20968,7 +21066,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-relative-path-with-dot-segments~unauthenticated",
@@ -21057,7 +21157,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21076,7 +21176,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-missing-directory-path~unauthenticated",
@@ -21165,7 +21267,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21184,7 +21286,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-file~unauthenticated",
@@ -21273,7 +21377,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21292,7 +21396,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-outside-base~unauthenticated",
@@ -21381,7 +21487,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21400,7 +21506,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-unknown-executor~unauthenticated",
@@ -21489,7 +21597,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21508,7 +21616,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "project-default-text-content-type~unauthenticated",
@@ -21732,7 +21842,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21751,7 +21861,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-empty-body~non-ascii-json",
@@ -21759,7 +21871,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21778,7 +21890,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-missing-payload~unauthenticated",
@@ -21840,7 +21954,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21859,7 +21973,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-missing-payload~non-ascii-json",
@@ -21867,7 +21983,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21886,7 +22002,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-extra-field~unauthenticated",
@@ -21948,7 +22066,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21967,7 +22085,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-extra-field~non-ascii-json",
@@ -21975,7 +22095,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -21994,7 +22114,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-request-id-not-a-uuid~unauthenticated",
@@ -22056,7 +22178,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22075,7 +22197,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-request-id-not-a-uuid~non-ascii-json",
@@ -22083,7 +22207,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22102,7 +22226,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-request-id-not-version-4~unauthenticated",
@@ -22164,7 +22290,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22183,7 +22309,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-request-id-not-version-4~non-ascii-json",
@@ -22191,7 +22319,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22210,7 +22338,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-request-id-uppercase~unauthenticated",
@@ -22272,7 +22402,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22291,7 +22421,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-request-id-uppercase~non-ascii-json",
@@ -22299,7 +22431,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22318,7 +22450,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-store-id-not-a-uuid~unauthenticated",
@@ -22380,7 +22514,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22399,7 +22533,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-store-id-not-a-uuid~non-ascii-json",
@@ -22407,7 +22543,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22426,7 +22562,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-from-chat-id-invalid~unauthenticated",
@@ -22488,7 +22626,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22507,7 +22645,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-from-chat-id-invalid~non-ascii-json",
@@ -22515,7 +22655,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22534,7 +22674,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-payload-not-an-object~unauthenticated",
@@ -22596,7 +22738,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22615,7 +22757,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-payload-not-an-object~non-ascii-json",
@@ -22623,7 +22767,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22642,7 +22786,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-payload-extra-field~unauthenticated",
@@ -22704,7 +22850,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22723,7 +22869,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-payload-extra-field~non-ascii-json",
@@ -22731,7 +22879,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22750,7 +22898,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-action-unknown~unauthenticated",
@@ -22812,7 +22962,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22831,7 +22981,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-action-unknown~non-ascii-json",
@@ -22839,7 +22991,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22858,7 +23010,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-without-title~unauthenticated",
@@ -22920,7 +23074,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22939,7 +23093,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-without-title~non-ascii-json",
@@ -22947,7 +23103,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -22966,7 +23122,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-title-blank~unauthenticated",
@@ -23028,7 +23186,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23047,7 +23205,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-title-blank~non-ascii-json",
@@ -23055,7 +23215,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23074,7 +23234,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-title-not-a-string~unauthenticated",
@@ -23136,7 +23298,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23155,7 +23317,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-title-not-a-string~non-ascii-json",
@@ -23163,7 +23327,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23182,7 +23346,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-title-240-code-points~unauthenticated",
@@ -23244,7 +23410,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23263,7 +23429,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-title-240-code-points~non-ascii-json",
@@ -23271,7 +23439,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23290,7 +23458,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-title-241-code-points~unauthenticated",
@@ -23352,7 +23522,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23371,7 +23541,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-title-241-code-points~non-ascii-json",
@@ -23379,7 +23551,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23398,7 +23570,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-without-project~unauthenticated",
@@ -23460,7 +23634,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23479,7 +23653,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-without-project~non-ascii-json",
@@ -23487,7 +23663,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23506,7 +23682,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-priority-out-of-range~unauthenticated",
@@ -23568,7 +23746,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23587,7 +23765,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-priority-out-of-range~non-ascii-json",
@@ -23595,7 +23775,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23614,7 +23794,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-priority-not-a-number~unauthenticated",
@@ -23676,7 +23858,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23695,7 +23877,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-priority-not-a-number~non-ascii-json",
@@ -23703,7 +23887,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23722,7 +23906,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-labels-duplicate~unauthenticated",
@@ -23784,7 +23970,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23803,7 +23989,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-labels-duplicate~non-ascii-json",
@@ -23811,7 +23999,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23830,7 +24018,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-label-blank~unauthenticated",
@@ -23892,7 +24082,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23911,7 +24101,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-label-blank~non-ascii-json",
@@ -23919,7 +24111,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -23938,7 +24130,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-21-labels~unauthenticated",
@@ -24000,7 +24194,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24019,7 +24213,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-21-labels~non-ascii-json",
@@ -24027,7 +24223,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24046,7 +24242,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-assignee-invalid~unauthenticated",
@@ -24108,7 +24306,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24127,7 +24325,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-assignee-invalid~non-ascii-json",
@@ -24135,7 +24335,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24154,7 +24354,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-assignee-chat-missing~unauthenticated",
@@ -24216,7 +24418,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24235,7 +24437,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-assignee-chat-missing~non-ascii-json",
@@ -24243,7 +24447,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24262,7 +24466,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-parent-id-invalid~unauthenticated",
@@ -24324,7 +24530,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24343,7 +24549,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-create-parent-id-invalid~non-ascii-json",
@@ -24351,7 +24559,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24370,7 +24578,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-update-empty-patch~unauthenticated",
@@ -24432,7 +24642,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24451,7 +24661,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-update-empty-patch~non-ascii-json",
@@ -24459,7 +24671,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24478,7 +24690,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-update-status-closed~unauthenticated",
@@ -24540,7 +24754,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24559,7 +24773,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-update-status-closed~non-ascii-json",
@@ -24567,7 +24783,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24586,7 +24802,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-update-ticket-id-legacy-form~unauthenticated",
@@ -24648,7 +24866,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24667,7 +24885,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-update-ticket-id-legacy-form~non-ascii-json",
@@ -24675,7 +24895,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24694,7 +24914,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-comment-blank~unauthenticated",
@@ -24756,7 +24978,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24775,7 +24997,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-comment-blank~non-ascii-json",
@@ -24783,7 +25007,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24802,7 +25026,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-close-resolution-invalid~unauthenticated",
@@ -24864,7 +25090,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24883,7 +25109,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-close-resolution-invalid~non-ascii-json",
@@ -24891,7 +25119,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24910,7 +25138,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-link-kind-invalid~unauthenticated",
@@ -24972,7 +25202,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -24991,7 +25221,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-link-kind-invalid~non-ascii-json",
@@ -24999,7 +25231,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -25018,7 +25250,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-expected-revision-zero~unauthenticated",
@@ -25080,7 +25314,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -25099,7 +25333,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-expected-revision-zero~non-ascii-json",
@@ -25107,7 +25343,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -25126,7 +25362,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-other-store~unauthenticated",
@@ -25188,7 +25426,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -25207,7 +25445,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-other-store~non-ascii-json",
@@ -25215,7 +25455,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -25234,7 +25474,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-other-store-other-request-id~unauthenticated",
@@ -25296,7 +25538,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -25315,7 +25557,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-other-store-other-request-id~non-ascii-json",
@@ -25323,7 +25567,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -25342,7 +25586,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-other-store-invalid-payload~unauthenticated",
@@ -25404,7 +25650,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -25423,7 +25669,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-other-store-invalid-payload~non-ascii-json",
@@ -25431,7 +25679,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -25450,7 +25698,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-declared-chat-other-store~unauthenticated",
@@ -25512,7 +25762,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A valid UTF-8 JSON body is required.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -25531,7 +25781,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-declared-chat-other-store~non-ascii-json",
@@ -25539,7 +25791,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unexpected ticket field.",
+            "error": "[..]",
             "errorCode": "TICKET_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -25558,7 +25810,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "mutate-wrong-method~unauthenticated",
