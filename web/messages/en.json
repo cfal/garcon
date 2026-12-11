@@ -3647,5 +3647,12 @@
 	"workflow_from_files_entry": "Entry file",
 	"workflow_from_files_helpers": "Helper files (one per line)",
 	"workflow_from_files_folder_required": "Choose a folder.",
-	"workflow_from_files_create": "Create"
+	"workflow_from_files_create": "Create",
+	"workflow_capture_buffer_loading": "{path} is still loading in the editor. Wait for it to finish, then capture again.",
+	"workflow_capture_buffer_ambiguous": "{path} is open in more than one editor with different or unsaved contents. Close the extra editor, then capture again.",
+	"workflow_capture_buffer_no_baseline": "{path} has unsaved edits without a loaded file revision. Reload or save it in the editor, then capture again.",
+	"workflow_persist_failed": "This draft could not be saved in this browser. Recent edits may be lost on reload.",
+	"workflow_capture_stale_simulation": "Files changed since the last capture. Capture again to check or simulate the current files.",
+	"workflow_capture_required": "Capture the workflow files to check or simulate them.",
+	"workflow_capture_again": "Capture again"
 }

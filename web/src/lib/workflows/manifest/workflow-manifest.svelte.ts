@@ -46,9 +46,34 @@ export interface WorkflowManifestDeps {
 
 export type WorkflowManifestPathProblem = 'invalid' | 'duplicate' | 'limit';
 
-export interface WorkflowCaptureFailure {
-	readonly message: string;
-	readonly code: string | null;
+export type WorkflowCaptureFailure =
+	| { readonly kind: 'request'; readonly message: string; readonly code: string | null }
+	| {
+			readonly kind: 'buffer';
+			readonly reason: 'loading' | 'ambiguous' | 'no-baseline';
+			readonly path: string;
+	  };
+
+class WorkflowCaptureBufferProblem extends Error {
+	constructor(
+		readonly reason: 'loading' | 'ambiguous' | 'no-baseline',
+		readonly path: string,
+	) {
+		super(`${reason}: ${path}`);
+	}
+}
+
+export function workflowPathKey(path: string): string {
+	return path.toLowerCase();
+}
+
+export function joinedFilePath(root: string, relativePath: string): string {
+	const separator = root.endsWith('/') || root.endsWith('\\') ? '' : '/';
+	return `${root}${separator}${relativePath}`;
+}
+
+export function hasCaseFoldedDuplicate(paths: readonly string[]): boolean {
+	return new Set(paths.map(workflowPathKey)).size !== paths.length;
 }
 
 export function parseManifestSnapshot(value: unknown): WorkflowManifestSnapshot | null {
@@ -68,12 +93,19 @@ export function parseManifestSnapshot(value: unknown): WorkflowManifestSnapshot 
 					typeof path === 'string' && isWorkflowRelativePath(path) && path !== source.entry,
 			)
 		: [];
+	const seen = new Set([workflowPathKey(source.entry)]);
+	const unique = helpers.filter((path) => {
+		const key = workflowPathKey(path);
+		if (seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
 	return {
 		executorId: source.executorId,
 		projectPath: source.projectPath,
 		rootPath: typeof source.rootPath === 'string' ? source.rootPath : null,
 		entry: source.entry,
-		helpers: [...new Set(helpers)].slice(0, WORKFLOW_MAX_BUNDLE_FILES - 1),
+		helpers: unique.slice(0, WORKFLOW_MAX_BUNDLE_FILES - 1),
 		captured: parseCaptured(source.captured),
 	};
 }
@@ -153,10 +185,12 @@ export class WorkflowManifestState {
 		const captured = this.captured;
 		if (!captured) return [];
 		const changed: string[] = [];
-		for (const [path, document] of this.#openDocuments()) {
-			if (document.loading) continue;
+		for (const [path, documents] of this.#openDocuments()) {
 			const content = captured.bundle.files[path];
-			if (content !== undefined && document.currentContent() !== content) changed.push(path);
+			if (content === undefined) continue;
+			if (documents.some((document) => !document.loading && document.currentContent() !== content)) {
+				changed.push(path);
+			}
 		}
 		return changed;
 	}
@@ -167,8 +201,8 @@ export class WorkflowManifestState {
 
 	unsavedPaths(): ReadonlySet<string> {
 		const unsaved = new Set<string>();
-		for (const [path, document] of this.#openDocuments()) {
-			if (document.dirty) unsaved.add(path);
+		for (const [path, documents] of this.#openDocuments()) {
+			if (documents.some((document) => document.dirty)) unsaved.add(path);
 		}
 		return unsaved;
 	}
@@ -176,7 +210,8 @@ export class WorkflowManifestState {
 	addHelper(path: string): WorkflowManifestPathProblem | null {
 		const normalized = path.trim();
 		if (!isWorkflowRelativePath(normalized)) return 'invalid';
-		if (this.paths.includes(normalized)) return 'duplicate';
+		const key = workflowPathKey(normalized);
+		if (this.paths.some((existing) => workflowPathKey(existing) === key)) return 'duplicate';
 		if (this.paths.length >= WORKFLOW_MAX_BUNDLE_FILES) return 'limit';
 		this.helpers = [...this.helpers, normalized];
 		this.deps.onChange();
@@ -223,10 +258,14 @@ export class WorkflowManifestState {
 			return true;
 		} catch (error) {
 			if (controller.signal.aborted || this.#disposed || isAbortError(error)) return false;
-			this.failure = {
-				message: error instanceof Error ? error.message : String(error),
-				code: error instanceof ApiError ? (error.errorCode ?? null) : null,
-			};
+			this.failure =
+				error instanceof WorkflowCaptureBufferProblem
+					? { kind: 'buffer', reason: error.reason, path: error.path }
+					: {
+							kind: 'request',
+							message: error instanceof Error ? error.message : String(error),
+							code: error instanceof ApiError ? (error.errorCode ?? null) : null,
+						};
 			return false;
 		} finally {
 			if (this.#controller === controller) {
@@ -253,9 +292,29 @@ export class WorkflowManifestState {
 		this.#controller = null;
 	}
 
+	documentFor(path: string): WorkflowManifestDocument | null {
+		return this.#openDocuments().get(path)?.[0] ?? null;
+	}
+
 	#captureFile(path: string): WorkflowCaptureFile {
-		const document = this.#openDocuments().get(path);
-		if (!document || document.loading || !document.loadedRevision) return { path };
+		const documents = this.#openDocuments().get(path) ?? [];
+		if (documents.length === 0) return { path };
+		if (documents.some((document) => document.loading)) {
+			throw new WorkflowCaptureBufferProblem('loading', path);
+		}
+		const dirty = documents.filter((document) => document.dirty);
+		if (
+			documents.length > 1 &&
+			(dirty.length > 0 ||
+				documents.some((document) => document.currentContent() !== documents[0].currentContent()))
+		) {
+			throw new WorkflowCaptureBufferProblem('ambiguous', path);
+		}
+		const document = documents[0];
+		if (!document.loadedRevision) {
+			if (document.dirty) throw new WorkflowCaptureBufferProblem('no-baseline', path);
+			return { path };
+		}
 		if (!document.dirty) return { path, expectedRevision: document.loadedRevision };
 		const identity: CanonicalFileIdentity = {
 			executorId: document.executorId,
@@ -269,19 +328,18 @@ export class WorkflowManifestState {
 		};
 	}
 
-	#openDocuments(): Map<string, WorkflowManifestDocument> {
+	#openDocuments(): Map<string, WorkflowManifestDocument[]> {
 		const rootPath = this.rootPath;
-		const documents = new Map<string, WorkflowManifestDocument>();
+		const documents = new Map<string, WorkflowManifestDocument[]>();
 		if (!rootPath) return documents;
-		const paths = new Set(this.paths);
+		const byJoinedPath = new Map(this.paths.map((path) => [joinedFilePath(rootPath, path), path]));
 		for (const document of this.deps.documents()) {
-			if (
-				document.executorId === this.executorId &&
-				document.canonicalFileRootPath === rootPath &&
-				paths.has(document.relativePath)
-			) {
-				documents.set(document.relativePath, document);
-			}
+			if (document.executorId !== this.executorId) continue;
+			const path = byJoinedPath.get(
+				joinedFilePath(document.canonicalFileRootPath, document.relativePath),
+			);
+			if (!path) continue;
+			documents.set(path, [...(documents.get(path) ?? []), document]);
 		}
 		return documents;
 	}

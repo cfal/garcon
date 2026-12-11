@@ -13,7 +13,10 @@ function workspace(): WorkflowWorkspace {
 	const drafts = new Map<string, string>();
 	const storage: WorkflowDraftStorage = {
 		read: (id) => parsePersistedWorkflowDraft(id, drafts.get(id) ?? null),
-		write: (draft) => drafts.set(draft.draftId, JSON.stringify(draft)),
+		write: (draft) => {
+			drafts.set(draft.draftId, JSON.stringify(draft));
+			return true;
+		},
 		remove: (id) => drafts.delete(id),
 		removeAll: () => drafts.clear(),
 	};
