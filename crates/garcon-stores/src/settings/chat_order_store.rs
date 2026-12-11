@@ -1,6 +1,7 @@
 use std::{collections::HashSet, rc::Rc};
 
 use garcon_base::log::{Logger, create_logger};
+use garcon_contract::chat_id::ChatId;
 use garcon_contract::chat_order_contracts::{
     ChatOrderBoundary, ChatOrderPlacement, ChatRelativePosition, PersistedChatOrderGroup,
     ReorderChatErrorCode, ReorderChatRequest, ReorderChatResponse, SetChatOrderStateResponse,
@@ -14,13 +15,13 @@ use super::{order_helpers::dedup, store::Mutation};
 use crate::error::StoreResult;
 
 impl SettingsStore {
-    pub async fn reconcile_with_registry(&self, registered_chat_ids: &[String]) -> StoreResult<()> {
+    pub async fn reconcile_with_registry(&self, registered_chat_ids: &[ChatId]) -> StoreResult<()> {
         self.mutate(|settings| {
             let Some(order) = reconcile_order(
                 &settings.pinned_chat_ids,
                 &settings.normal_chat_ids,
                 &settings.archived_chat_ids,
-                registered_chat_ids,
+                registered_chat_ids.iter().map(ChatId::as_str),
             ) else {
                 return Ok(Mutation::Unchanged(()));
             };
@@ -33,7 +34,8 @@ impl SettingsStore {
         .await
     }
 
-    pub async fn ensure_in_normal(&self, chat_id: &str) -> StoreResult<()> {
+    pub async fn ensure_in_normal(&self, chat_id: &ChatId) -> StoreResult<()> {
+        let chat_id = chat_id.as_str();
         self.mutate(|settings| {
             let before = pinned_order(settings);
             remove_from_lists(settings, chat_id);
@@ -45,7 +47,8 @@ impl SettingsStore {
         .await
     }
 
-    pub async fn insert_normal_chat_id_top(&self, chat_id: &str) -> StoreResult<()> {
+    pub async fn insert_normal_chat_id_top(&self, chat_id: &ChatId) -> StoreResult<()> {
+        let chat_id = chat_id.as_str();
         self.mutate(|settings| {
             move_to_top(&mut settings.normal_chat_ids, chat_id);
             Ok(Mutation::Save((), Vec::new()))
@@ -53,7 +56,8 @@ impl SettingsStore {
         .await
     }
 
-    pub async fn remove_from_all_order_lists(&self, chat_id: &str) -> StoreResult<()> {
+    pub async fn remove_from_all_order_lists(&self, chat_id: &ChatId) -> StoreResult<()> {
+        let chat_id = chat_id.as_str();
         self.mutate(|settings| {
             let before = pinned_order(settings);
             if !remove_from_lists(settings, chat_id) {
@@ -399,11 +403,11 @@ struct ReconciledOrder {
     pinned_changed: bool,
 }
 
-fn reconcile_order(
+fn reconcile_order<'a>(
     pinned: &[String],
     normal: &[String],
     archived: &[String],
-    registered: &[String],
+    registered: impl IntoIterator<Item = &'a str>,
 ) -> Option<ReconciledOrder> {
     const LIST_NAMES: [&str; 3] = ["pinnedChatIds", "normalChatIds", "archivedChatIds"];
     let logger = create_logger("settings:chat-order");
@@ -413,7 +417,8 @@ fn reconcile_order(
         dedup(normal.iter().map(String::as_str)),
         dedup(archived.iter().map(String::as_str)),
     ];
-    let known: HashSet<&str> = registered.iter().map(String::as_str).collect();
+    let registered: Vec<&str> = registered.into_iter().collect();
+    let known: HashSet<&str> = registered.iter().copied().collect();
     let mut dirty = false;
     for (list, name) in lists.iter_mut().zip(LIST_NAMES) {
         let removed = remove_matching(list, |id| !known.contains(id));
@@ -436,10 +441,10 @@ fn reconcile_order(
             dirty = true;
         }
     }
-    let mut missing: Vec<_> = registered
+    let mut missing: Vec<String> = registered
         .iter()
-        .filter(|id| claimed.insert((*id).clone()))
-        .cloned()
+        .filter(|id| claimed.insert((**id).to_owned()))
+        .map(|id| (*id).to_owned())
         .collect();
     let [pinned_chat_ids, mut normal_chat_ids, archived_chat_ids] = lists;
     if !missing.is_empty() {

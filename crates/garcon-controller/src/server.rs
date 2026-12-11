@@ -1462,7 +1462,7 @@ mod tests {
                         head.push(socket.read_u8().await.unwrap());
                     }
                     assert!(head.starts_with(b"HTTP/1.1 101 "));
-                    controller.chats().settings.ensure_in_normal(CHAT).await.unwrap();
+                    controller.chats().settings.ensure_in_normal(&CHAT.parse().unwrap()).await.unwrap();
                     controller.chats().settings.toggle_pin(CHAT).await.unwrap();
                     let mut refreshes = Vec::new();
                     while refreshes.len() < 2 {

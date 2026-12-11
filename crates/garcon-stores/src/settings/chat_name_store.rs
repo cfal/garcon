@@ -98,7 +98,8 @@ impl SettingsStore {
         .await
     }
 
-    pub async fn remove_session_name(&self, chat_id: &str) -> StoreResult<()> {
+    pub async fn remove_session_name(&self, chat_id: &ChatId) -> StoreResult<()> {
+        let chat_id = chat_id.as_str();
         self.mutate(|settings| {
             let mut names = record(&settings.chat_names);
             names.shift_remove(chat_id);
