@@ -89,8 +89,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        config::FX_AGENT_ID, converter::FxAcpEventConverter, native::history::history_reason_of,
-        policy::create_fx_native_path,
+        config::FX_AGENT_ID, converter::FxAcpEventConverter,
+        native::history::tests::history_reason_of, policy::create_fx_native_path,
     };
 
     const SESSION: &str = "ZD7QdNFMq8P7";

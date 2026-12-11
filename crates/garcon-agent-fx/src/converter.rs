@@ -1,8 +1,8 @@
 use std::cell::RefCell;
 
 use garcon_agents_acp::event_converter::{
-    AcpEventConverter, AcpRuntimeBoundary, AcpSessionUpdateContext, acp_content_text, as_object,
-    evict_oldest_tool_entry, is_acp_terminal_tool_status,
+    AcpEventConverter, AcpRuntimeBoundary, AcpSessionUpdateContext, MAX_TOOL_ENTRIES_PER_SESSION,
+    acp_content_text, as_object, is_acp_terminal_tool_status,
 };
 use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
 use garcon_contract::chat_message_coercion::ChatImage;
@@ -119,6 +119,10 @@ impl ToolState {
 
     fn awaits_subagent_result(&self) -> bool {
         self.terminal && !self.result_emitted && !self.hidden && self.is_subagent()
+    }
+
+    fn is_trivial(&self) -> bool {
+        self.hidden || self.ambiguous_reuse || self.result_emitted
     }
 
     fn result(&self, timestamp: &str, id: &str) -> ChatMessage {
@@ -373,6 +377,23 @@ impl EventNormalizer {
         merged
     }
 
+    fn make_room_for_tool(&mut self) -> ExecutorResult<()> {
+        if self.tools.len() < MAX_TOOL_ENTRIES_PER_SESSION {
+            return Ok(());
+        }
+        let index = self
+            .tools
+            .iter()
+            .position(|(_, tool)| tool.is_trivial())
+            .ok_or_else(|| {
+                format!(
+                    "fx session has more than {MAX_TOOL_ENTRIES_PER_SESSION} unresolved tool calls"
+                )
+            })?;
+        let _ = self.tools.shift_remove_index(index);
+        Ok(())
+    }
+
     fn merge_content(
         tool: &mut ToolState,
         update: &Map<String, Value>,
@@ -413,12 +434,15 @@ impl EventNormalizer {
         let unknown = !self.tools.contains_key(&id);
         let snapshot = self.merged_snapshot(&id, update);
         if unknown {
+            if !start {
+                return Ok(());
+            }
+            self.make_room_for_tool()?;
             let converted = match fx_tool_use(&id, &snapshot, timestamp) {
                 Ok(converted) => converted,
                 Err(error) => {
                     self.tools
                         .insert(id.clone(), ToolState::new(snapshot, true));
-                    evict_oldest_tool_entry(&mut self.tools);
                     return Err(error);
                 }
             };
@@ -426,7 +450,6 @@ impl EventNormalizer {
             let mut state = ToolState::new(snapshot.clone(), hidden);
             state.ambiguous_reuse = ambiguous_subagent_reuse;
             self.tools.insert(id.clone(), state);
-            evict_oldest_tool_entry(&mut self.tools);
             if !hidden && start {
                 self.flush_deferred_results(timestamp, rows);
                 self.take_pending(timestamp, rows);

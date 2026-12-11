@@ -197,15 +197,6 @@ impl From<FxHistoryProblem> for Box<dyn Error> {
     }
 }
 
-pub fn history_reason_of<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a str> {
-    error
-        .downcast_ref::<AgentIntegrationError>()?
-        .details
-        .as_ref()?
-        .get("nativeHistoryReason")?
-        .as_str()
-}
-
 pub fn load_problem(error: Box<dyn Error>) -> Box<dyn Error> {
     match as_rpc_error(error.as_ref()) {
         Some(rpc) => load_refusal(rpc).into(),
@@ -440,9 +431,14 @@ pub fn decode_spooled_page(
 pub fn carries_message_id(params: &Map<String, Value>) -> bool {
     params
         .get("update")
-        .and_then(|update| update.get("messageId"))
-        .and_then(Value::as_str)
-        .is_some_and(|id| !id.is_empty())
+        .and_then(Value::as_object)
+        .is_some_and(|update| {
+            update.get("sessionUpdate").and_then(Value::as_str) == Some("user_message_chunk")
+                && update
+                    .get("messageId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| !id.is_empty())
+        })
 }
 
 fn validated_update(item: Value, session_id: &str) -> Result<Map<String, Value>, FxHistoryProblem> {
@@ -500,12 +496,23 @@ fn retitle(updates: &mut [Map<String, Value>], call: &str, title: &str) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use serde_json::json;
 
     use super::*;
 
     const SESSION: &str = "ZD7QdNFMq8P7";
+
+    pub(in crate::native) fn history_reason_of<'a>(
+        error: &'a (dyn Error + 'static),
+    ) -> Option<&'a str> {
+        error
+            .downcast_ref::<AgentIntegrationError>()?
+            .details
+            .as_ref()?
+            .get("nativeHistoryReason")?
+            .as_str()
+    }
 
     fn update(session_update: &str, fields: &[(&str, Value)]) -> Map<String, Value> {
         let mut params = Map::from_iter([
@@ -950,6 +957,31 @@ mod tests {
             "tool_call_update",
             &[("toolCallId", "call-1".into())]
         )));
+    }
+
+    #[test]
+    fn only_a_trailing_user_chunk_can_continue_an_old_or_spooled_page() {
+        let positive = user("a", "cut");
+        assert!(carries_message_id(&positive));
+        let spooled =
+            decode_spooled_page(json!({"updates": [positive], "continues": true}), SESSION)
+                .unwrap();
+        assert!(spooled.continues);
+        for kind in ["agent_message_chunk", "agent_thought_chunk"] {
+            let trailing = update(kind, &[("messageId", "assistant-1".into())]);
+            assert!(!carries_message_id(&trailing));
+            let error = decode_older_page(
+                page(vec![trailing.clone()], Some(cursor(5, 0)), false, true),
+                SESSION,
+                cursor(9, 0),
+            )
+            .unwrap_err();
+            assert_eq!(error, FxHistoryProblem::Malformed("continuation"));
+            let error =
+                decode_spooled_page(json!({"updates": [trailing], "continues": true}), SESSION)
+                    .unwrap_err();
+            assert_eq!(error, FxHistoryProblem::Malformed("continuation"));
+        }
     }
 
     #[test]

@@ -109,8 +109,11 @@ impl FxHistoryReader {
         .await
         .map_err(load_problem);
         drop(subscription);
-        let loaded = loaded?;
         let captured = notifications.take();
+        if let Some(problem) = captured.problem {
+            return Err(problem.into());
+        }
+        let loaded = loaded?;
         let newest = decode_newest_page(captured.updates, &loaded, session_id)
             .map_err(Into::<Box<dyn std::error::Error>>::into)?;
         if newest.damaged {
@@ -179,25 +182,40 @@ impl Drop for FxHistoryReader {
 struct NewestCapture {
     updates: Vec<Map<String, Value>>,
     bytes: usize,
+    problem: Option<FxHistoryProblem>,
 }
 
 impl NewestCapture {
     fn push(&mut self, params: &Value) -> ExecutorResult<()> {
-        if self.updates.len() >= MAX_NEWEST_NOTIFICATIONS {
-            return Err(FxHistoryProblem::Limit("newest-notifications").into());
+        if let Some(problem) = &self.problem {
+            return Err(problem.clone().into());
         }
-        let bytes = garcon_js::json::to_string(params)?.len();
-        self.bytes = self
+        if self.updates.len() >= MAX_NEWEST_NOTIFICATIONS {
+            return Err(self.fail(FxHistoryProblem::Limit("newest-notifications")));
+        }
+        let bytes = match garcon_js::json::to_string(params) {
+            Ok(encoded) => encoded.len(),
+            Err(_) => return Err(self.fail(FxHistoryProblem::Malformed("update-json"))),
+        };
+        let Some(total) = self
             .bytes
             .checked_add(bytes)
             .filter(|total| *total <= MAX_PAGE_BYTES)
-            .ok_or(FxHistoryProblem::Limit("page-bytes"))?;
-        let params = params
-            .as_object()
-            .cloned()
-            .ok_or(FxHistoryProblem::Malformed("update"))?;
+        else {
+            return Err(self.fail(FxHistoryProblem::Limit("page-bytes")));
+        };
+        self.bytes = total;
+        let Some(params) = params.as_object().cloned() else {
+            return Err(self.fail(FxHistoryProblem::Malformed("update")));
+        };
         self.updates.push(params);
         Ok(())
+    }
+
+    fn fail(&mut self, problem: FxHistoryProblem) -> Box<dyn std::error::Error> {
+        let error = problem.clone().into();
+        self.problem = Some(problem);
+        error
     }
 }
 
@@ -219,7 +237,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::native::history::{FxHistoryCursor, history_reason_of};
+    use crate::native::history::{FxHistoryCursor, tests::history_reason_of};
 
     const SESSION: &str = "synthetic-session";
     const PROJECT: &str = "/synthetic/project";
@@ -547,6 +565,57 @@ mod tests {
         );
         let error = result.unwrap_err();
         assert!(error.to_string().contains("invalid JSON"), "{error}");
+        assert_eq!(spool.page_count(), 0);
+        spool.close().await.unwrap();
+        assert_eq!(fs::read(&sentinel).await.unwrap(), b"preserved");
+    }
+
+    #[tokio::test]
+    async fn malformed_capture_params_keep_their_typed_history_failure_and_yield_no_pages() {
+        LocalSet::new()
+            .run_until(
+                malformed_capture_params_keep_their_typed_history_failure_and_yield_no_pages_on_local_set(),
+            )
+            .await;
+    }
+
+    async fn malformed_capture_params_keep_their_typed_history_failure_and_yield_no_pages_on_local_set()
+     {
+        let (client, control, mut received) = client();
+        initialize(&client, &control, &mut received, initialization()).await;
+        let root = tempfile::tempdir().unwrap();
+        let sentinel = root.path().join("existing-history");
+        fs::write(&sentinel, b"preserved").await.unwrap();
+        let storage = Storage(root.path().to_string_lossy().into_owned());
+        let mut spool = FxHistorySpool::create(&storage).await.unwrap();
+        let signal = CancellationToken::new();
+        let reader = FxHistoryReader::from_client(client);
+        let (result, ()) = tokio::join!(
+            reader.read_and_close(SESSION, PROJECT, &mut spool, &signal),
+            async {
+                let request = frame(&mut received).await;
+                assert_eq!(request["method"], "session/load");
+                notify(&control, update("new", "newest"));
+                control.write_stdout_line(&json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": [],
+                }));
+                notify(&control, marker());
+                control.write_stdout_line(&json!({
+                    "jsonrpc": "2.0",
+                    "id": request["id"],
+                    "result": {"_meta": {"fx": {}}},
+                }));
+            }
+        );
+        let error = result.unwrap_err();
+        let typed = error.downcast_ref::<AgentIntegrationError>().unwrap();
+        assert_eq!(
+            typed.code,
+            garcon_interface::errors::AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE
+        );
+        assert_eq!(history_reason_of(error.as_ref()), Some("invalid-page"));
         assert_eq!(spool.page_count(), 0);
         spool.close().await.unwrap();
         assert_eq!(fs::read(&sentinel).await.unwrap(), b"preserved");
