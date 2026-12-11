@@ -1,4 +1,4 @@
-use std::{cell::RefCell, future::Future, io::ErrorKind, pin::Pin, rc::Rc, time::Duration};
+use std::{future::Future, io::ErrorKind, pin::Pin, rc::Rc, time::Duration};
 
 use garcon_base::{
     event_loop::spawn_started,
@@ -6,8 +6,11 @@ use garcon_base::{
 };
 use garcon_contract::chat_search::TranscriptSearchPhase;
 use serde_json::json;
-use tokio::time::{Instant, sleep};
-use tokio_util::{sync::CancellationToken, task::TaskTracker};
+use tokio::{
+    sync::oneshot,
+    time::{Instant, sleep},
+};
+use tokio_util::sync::CancellationToken;
 
 use crate::{fault_points, schema::SEARCH_SCHEMA_INVALID, worker_protocol::IndexerEvent};
 
@@ -47,36 +50,6 @@ impl Role {
 }
 
 type WorkerExit = Pin<Box<dyn Future<Output = ()>>>;
-
-pub(super) struct Completion<T> {
-    done: CancellationToken,
-    outcome: RefCell<Option<T>>,
-}
-
-impl<T> Completion<T> {
-    fn new() -> Rc<Self> {
-        Rc::new(Self {
-            done: CancellationToken::new(),
-            outcome: RefCell::new(None),
-        })
-    }
-
-    fn finish(&self, outcome: T) {
-        if !self.done.is_cancelled() {
-            self.outcome.replace(Some(outcome));
-            self.done.cancel();
-        }
-    }
-}
-
-impl Completion<SearchResult<()>> {
-    async fn outcome(&self) -> SearchResult<()> {
-        self.done.cancelled().await;
-        self.outcome
-            .take()
-            .unwrap_or(Err(SearchServiceError::Unavailable))
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum IndexRecreation {
@@ -119,37 +92,38 @@ impl TranscriptSearchService {
         self.recreations.reopen();
     }
 
-    fn spawn_operation(
-        &self,
-        tracker: &TaskTracker,
-        done: CancellationToken,
-        operation: impl Future<Output = ()> + 'static,
-    ) {
-        let logger = self.logger.clone();
-        spawn_started(tracker.track_future(async move {
-            let _settled = done.drop_guard();
-            if let Err(report) = contain_future("search.lifecycle", operation).await {
+    async fn contain_lifecycle<T>(&self, operation: impl Future<Output = T>) -> Option<T> {
+        match contain_future("search.lifecycle", operation).await {
+            Ok(outcome) => Some(outcome),
+            Err(report) => {
                 report.log_agent(
-                    &*logger,
+                    &*self.logger,
                     "Transcript search lifecycle operation failed.",
                     &[],
                 );
+                None
             }
-        }));
+        }
     }
 
     pub async fn disable_and_delete(
         self: &Rc<Self>,
         signal: &CancellationToken,
     ) -> SearchResult<()> {
-        let completion = Completion::new();
+        let (send, receive) = oneshot::channel();
         let service = self.clone();
         let signal = signal.clone();
-        let finished = completion.clone();
-        self.spawn_operation(&self.deletions, completion.done.clone(), async move {
-            finished.finish(service.delete_index(&signal).await);
-        });
-        completion.outcome().await
+        spawn_started(self.deletions.track_future(async move {
+            if let Some(outcome) = service
+                .contain_lifecycle(service.delete_index(&signal))
+                .await
+            {
+                let _ = send.send(outcome);
+            }
+        }));
+        tokio::task::unconstrained(receive)
+            .await
+            .unwrap_or(Err(SearchServiceError::Unavailable))
     }
 
     pub async fn close(self: &Rc<Self>) -> Result<(), SearchTeardownIncomplete> {
@@ -160,19 +134,19 @@ impl TranscriptSearchService {
             .closing
             .borrow()
             .clone()
-            .filter(|completion| !completion.done.is_cancelled());
-        let completion = existing.unwrap_or_else(|| {
-            let completion = Completion::new();
-            self.closing.replace(Some(completion.clone()));
+            .filter(|done| !done.is_cancelled());
+        let done = existing.unwrap_or_else(|| {
+            let done = CancellationToken::new();
+            self.closing.replace(Some(done.clone()));
             let service = self.clone();
-            let finished = completion.clone();
-            self.spawn_operation(&self.operations, completion.done.clone(), async move {
-                service.tear_down().await;
-                finished.finish(());
-            });
-            completion
+            let settled = done.clone();
+            spawn_started(self.close_tasks.track_future(async move {
+                let _settled = settled.drop_guard();
+                let _ = service.contain_lifecycle(service.tear_down()).await;
+            }));
+            done
         });
-        completion.done.cancelled().await;
+        done.cancelled().await;
         if self.torn_down.get() {
             return Ok(());
         }

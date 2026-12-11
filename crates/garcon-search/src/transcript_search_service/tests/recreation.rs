@@ -26,7 +26,7 @@ async fn poll_then_drop<F: std::future::Future>(future: F, polls: usize) -> bool
 
 async fn settle(service: &TranscriptSearchService) {
     eventually(|| {
-        service.operations.is_empty()
+        service.close_tasks.is_empty()
             && service.deletions.is_empty()
             && service.filesystem.is_empty()
             && service.recreations.is_empty()
