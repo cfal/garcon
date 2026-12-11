@@ -86,7 +86,6 @@ use tokio::{
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-#[path = "agent_command_controllers/action_cases.rs"]
 mod action_cases;
 
 const SOURCE: &str = "1000000000000001";

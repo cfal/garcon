@@ -55,9 +55,7 @@ const OFFLINE_LOCAL_WIRE: &str = concat!(
     r#""directoryCreation":false}}"#,
 );
 
-#[path = "executor_manager/durability.rs"]
 mod durability;
-#[path = "executor_manager/managed_local.rs"]
 mod managed_local;
 
 #[tokio::test]

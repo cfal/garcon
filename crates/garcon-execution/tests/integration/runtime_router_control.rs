@@ -47,7 +47,6 @@ const CHAT: &str = "chat-1";
 const OCCURRENCE: &str = "incarnation-1";
 const REMOTE: &str = "executor-a";
 
-#[path = "runtime_router_control/permissions.rs"]
 mod permissions;
 
 fn wire(value: &impl Serialize) -> Value {

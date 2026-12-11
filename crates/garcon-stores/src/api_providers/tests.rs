@@ -26,13 +26,9 @@ use super::store::{ApiProviderStore, UpdateApiProviderInput};
 use super::{Result, UncertainWrite};
 use garcon_base::json_file_store::{AtomicJsonWriter, AtomicWriteFailure};
 
-#[path = "tests/assignment_store.rs"]
 mod assignment_store;
-#[path = "tests/profile_store.rs"]
 mod profile_store;
-#[path = "tests/reference_publication.rs"]
 mod reference_publication;
-#[path = "tests/service.rs"]
 mod service;
 
 const REMOTE: &str = "11111111-1111-4111-8111-111111111111";

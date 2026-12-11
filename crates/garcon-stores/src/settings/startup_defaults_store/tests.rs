@@ -7,7 +7,6 @@ use garcon_contract::{
 
 use super::*;
 
-#[path = "tests/executor_preferences.rs"]
 mod executor_preferences;
 
 async fn open(path: &Path) -> Rc<SettingsStore> {

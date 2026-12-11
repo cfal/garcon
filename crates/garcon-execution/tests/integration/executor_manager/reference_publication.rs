@@ -18,7 +18,6 @@ use garcon_remote_client::executor_manager_fixture::{ID, fixture};
 
 const CHAT: &str = "1767225600000001";
 
-#[path = "reference_publication/boundaries.rs"]
 mod boundaries;
 
 #[derive(Clone, Copy)]

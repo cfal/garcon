@@ -45,7 +45,6 @@ use serde_json::{Value, json};
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
 
-#[path = "execution_delivery/async_question_admission.rs"]
 mod async_question_admission;
 #[path = "../support/queue_drainer_trace.rs"]
 mod queue_drainer_trace;

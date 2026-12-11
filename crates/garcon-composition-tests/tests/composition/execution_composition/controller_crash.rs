@@ -22,13 +22,9 @@ use tokio::{
 
 use crate::managed_local::{CONTROLLER, EXECUTOR};
 
-#[path = "controller_crash/browser.rs"]
 mod browser;
-#[path = "controller_crash/model.rs"]
 mod model;
-#[path = "controller_crash/publication.rs"]
 mod publication;
-#[path = "controller_crash/remote.rs"]
 mod remote;
 
 const CHAT: &str = "1000000000000001";

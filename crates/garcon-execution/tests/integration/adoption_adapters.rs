@@ -53,21 +53,13 @@ use garcon_ledger::adoption::{TranscriptAdoptionRegistry, TranscriptSessionCache
 use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
 use serde_json::{Value, json};
 
-#[path = "adoption_adapters/handoff.rs"]
 mod handoff;
-#[path = "adoption_adapters/project_path.rs"]
 mod project_path;
-#[path = "adoption_adapters/registered_input.rs"]
 mod registered_input;
-#[path = "adoption_adapters/runtime_fork.rs"]
 mod runtime_fork;
-#[path = "adoption_adapters/single_query.rs"]
 mod single_query;
-#[path = "adoption_adapters/transcript_commits.rs"]
 mod transcript_commits;
-#[path = "adoption_adapters/transcript_mutation.rs"]
 mod transcript_mutation;
-#[path = "adoption_adapters/turn_runner.rs"]
 mod turn_runner;
 use tokio::task::LocalSet;
 

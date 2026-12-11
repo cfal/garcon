@@ -10,7 +10,6 @@ use super::super::SettingsFeaturePatch;
 use super::*;
 use garcon_base::json_file_store::AtomicWriteFailure;
 
-#[path = "tests/chat_order.rs"]
 mod chat_order;
 
 #[derive(Default)]
