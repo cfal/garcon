@@ -160,7 +160,7 @@ mod tests {
     use serde_json::Map;
 
     use super::*;
-    use crate::native::history::history_reason_of;
+    use crate::native::history::tests::history_reason_of;
 
     struct Storage(String);
 

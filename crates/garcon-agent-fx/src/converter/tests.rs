@@ -4,7 +4,10 @@ use garcon_contract::file_mention_context::FILE_CONTEXT_SEPARATOR;
 use garcon_contract::tool_result_message::tool_result_text_part;
 use serde_json::{Map, Value, json};
 
-use super::{FxAcpEventConverter, FxHistoryReplay, is_history_newest_end};
+use super::{
+    EventNormalizer, FxAcpEventConverter, FxHistoryReplay, MAX_TOOL_ENTRIES_PER_SESSION,
+    is_history_newest_end,
+};
 
 const SESSION: &str = "synthetic-fx-session";
 const T1: &str = "2026-01-02T03:04:05.006Z";
@@ -431,6 +434,98 @@ fn a_tool_id_can_be_reused_only_by_a_new_start_after_the_terminal() {
         panic!("result expected");
     };
     assert!(second.is_error);
+}
+
+#[test]
+fn finalized_tools_are_evicted_before_an_early_pending_call_and_orphans_stay_unpaired() {
+    let mut normalizer = EventNormalizer::new(false);
+    let early = normalizer
+        .push(&tool_start("early-pending", "read_file"), T1)
+        .unwrap();
+    assert_eq!(kinds(&early), ["tool-use"]);
+    let mut completed = 0;
+    for index in 0..MAX_TOOL_ENTRIES_PER_SESSION + 8 {
+        let id = format!("ordinary-{index}");
+        let started = normalizer.push(&tool_start(&id, "read_file"), T1).unwrap();
+        assert_eq!(kinds(&started), ["tool-use"]);
+        let result = normalizer
+            .push(
+                &tool_patch(&id, Some("completed"), Some("ordinary result")),
+                T1,
+            )
+            .unwrap();
+        assert_eq!(kinds(&result), ["tool-result"]);
+        completed += 1;
+        assert!(normalizer.tools.len() <= MAX_TOOL_ENTRIES_PER_SESSION);
+    }
+    assert!(normalizer.tools.contains_key("early-pending"));
+    assert!(!normalizer.tools.contains_key("ordinary-0"));
+    assert!(!normalizer.tools.contains_key("ordinary-1"));
+
+    assert!(
+        normalizer
+            .push(
+                &tool_patch("ordinary-0", Some("completed"), Some("late duplicate")),
+                T1
+            )
+            .unwrap()
+            .is_empty()
+    );
+    let mut named_orphan = tool_start("ordinary-1", "read_file");
+    named_orphan["update"]["sessionUpdate"] = Value::from("tool_call_update");
+    named_orphan["update"]["status"] = Value::from("completed");
+    named_orphan["update"]["content"] = json!([
+        {"type": "content", "content": {"type": "text", "text": "named duplicate"}}
+    ]);
+    assert!(normalizer.push(&named_orphan, T1).unwrap().is_empty());
+
+    let early_result = normalizer
+        .push(
+            &tool_patch("early-pending", Some("completed"), Some("early result")),
+            T2,
+        )
+        .unwrap();
+    assert_eq!(kinds(&early_result), ["tool-result"]);
+    let ChatMessage::ToolResult(result) = &early_result[0] else {
+        panic!("early result expected");
+    };
+    assert_eq!(result.tool_id, "early-pending");
+    assert_eq!(result_texts(&early_result[0]), ["early result"]);
+    assert_eq!(completed, MAX_TOOL_ENTRIES_PER_SESSION + 8);
+}
+
+#[test]
+fn the_unresolved_tool_limit_fails_before_any_active_call_is_lost() {
+    let mut normalizer = EventNormalizer::new(false);
+    for index in 0..MAX_TOOL_ENTRIES_PER_SESSION {
+        let rows = normalizer
+            .push(&tool_start(&format!("active-{index}"), "read_file"), T1)
+            .unwrap();
+        assert_eq!(kinds(&rows), ["tool-use"]);
+    }
+    assert_eq!(normalizer.tools.len(), MAX_TOOL_ENTRIES_PER_SESSION);
+    let error = normalizer
+        .push(&tool_start("one-too-many", "read_file"), T1)
+        .unwrap_err();
+    assert!(error.to_string().contains("512 unresolved tool calls"));
+    assert_eq!(normalizer.tools.len(), MAX_TOOL_ENTRIES_PER_SESSION);
+    for index in 0..MAX_TOOL_ENTRIES_PER_SESSION {
+        assert!(normalizer.tools.contains_key(&format!("active-{index}")));
+    }
+    assert!(!normalizer.tools.contains_key("one-too-many"));
+
+    let rows = normalizer
+        .push(
+            &tool_patch("active-0", Some("completed"), Some("preserved result")),
+            T2,
+        )
+        .unwrap();
+    assert_eq!(kinds(&rows), ["tool-result"]);
+    let ChatMessage::ToolResult(result) = &rows[0] else {
+        panic!("preserved result expected");
+    };
+    assert_eq!(result.tool_id, "active-0");
+    assert_eq!(result_texts(&rows[0]), ["preserved result"]);
 }
 
 #[test]
