@@ -27,7 +27,6 @@ import {
 	type WorkflowRunViewStorage,
 } from './runs/workflow-run-session.svelte.js';
 
-export const WORKFLOW_DRAFT_LIMIT = 16;
 const STARTER_PRESET: WorkflowPresetId = 'approve-immediately';
 
 export interface WorkflowWorkspaceDeps
@@ -45,6 +44,9 @@ export class WorkflowWorkspace {
 	runList = $state.raw<readonly WorkflowRun[]>([]);
 	runListError = $state<string | null>(null);
 	runListLoading = $state(false);
+	ownerReady = $state(false);
+	#owner: string | null = null;
+	#pendingRestore: WorkflowSurfaceDescriptor[] = [];
 	#editorThemeId = $state<RendererThemeId>('standard-light');
 	#runListController: AbortController | null = null;
 
@@ -67,6 +69,7 @@ export class WorkflowWorkspace {
 		const record: PersistedWorkflowDraft = {
 			version: 1,
 			draftId: createRandomId(),
+			ownerKey: this.#owner,
 			title: '',
 			entry: WORKFLOW_UNTITLED_ENTRY,
 			helpers: {},
@@ -94,6 +97,7 @@ export class WorkflowWorkspace {
 		const session = this.#createDraftSession({
 			version: 1,
 			draftId: createRandomId(),
+			ownerKey: this.#owner,
 			title: definition.name,
 			entry: bundle.entry,
 			helpers,
@@ -109,13 +113,31 @@ export class WorkflowWorkspace {
 		return session;
 	}
 
+	setOwner(ownerKey: string | null): void {
+		if (ownerKey === null || ownerKey === this.#owner) return;
+		if (this.#owner !== null) this.#purge();
+		this.#owner = ownerKey;
+		this.ownerReady = true;
+		const pending = this.#pendingRestore;
+		this.#pendingRestore = [];
+		this.restoreSurfaces(pending);
+	}
+
 	restoreSurfaces(surfaces: readonly WorkflowSurfaceDescriptor[]): void {
+		if (!this.ownerReady) {
+			this.#pendingRestore.push(...surfaces);
+			return;
+		}
 		const drafts = { ...this.drafts };
 		const runs = { ...this.runs };
 		for (const surface of surfaces) {
 			if (surface.type === 'workflow-editor' && !drafts[surface.draftId]) {
 				const record = this.deps.draftStorage.read(surface.draftId);
-				if (record) drafts[surface.draftId] = this.#newDraftSession(record);
+				if (record && record.ownerKey === this.#owner) {
+					drafts[surface.draftId] = this.#newDraftSession(record);
+				} else if (record) {
+					this.deps.draftStorage.remove(surface.draftId);
+				}
 			}
 			if (surface.type === 'workflow-run' && !runs[surface.runId]) {
 				runs[surface.runId] = this.#newRunSession(surface.runId);
@@ -182,6 +204,17 @@ export class WorkflowWorkspace {
 				this.runListLoading = false;
 			}
 		}
+	}
+
+	#purge(): void {
+		for (const session of Object.values(this.drafts)) session.dispose();
+		for (const session of Object.values(this.runs)) session.dispose();
+		this.drafts = {};
+		this.runs = {};
+		this.runList = [];
+		this.#pendingRestore = [];
+		this.deps.draftStorage.removeAll();
+		this.deps.runViewStorage.removeAll();
 	}
 
 	persistAll(): void {

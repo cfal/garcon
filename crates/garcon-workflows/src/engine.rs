@@ -959,15 +959,23 @@ impl Engine {
             })
     }
 
-    fn settle_attempt(&mut self, index: usize, number: u32, status: WorkflowOperationStatus) {
+    fn settle_attempt(
+        &mut self,
+        index: usize,
+        number: u32,
+        status: WorkflowOperationStatus,
+        reason: Option<&str>,
+    ) {
         let op = &mut self.ops[index];
+        let settled = WorkflowTraceAttempt {
+            number,
+            status,
+            chat_id: None,
+            reason: reason.map(str::to_owned),
+        };
         match op.attempts.last_mut() {
-            Some(attempt) if attempt.number == number => attempt.status = status,
-            _ => op.attempts.push(WorkflowTraceAttempt {
-                number,
-                status,
-                chat_id: None,
-            }),
+            Some(attempt) if attempt.number == number => *attempt = settled,
+            _ => op.attempts.push(settled),
         }
         op.status = status;
     }
@@ -1022,7 +1030,7 @@ impl Engine {
                 self.check_size(output, &id)?;
                 let result =
                     json!({ "exit_code": exit_code, "output": output, "complete": complete });
-                self.settle_attempt(index, attempt, WorkflowOperationStatus::Completed);
+                self.settle_attempt(index, attempt, WorkflowOperationStatus::Completed, None);
                 self.complete(
                     index,
                     result,
@@ -1058,7 +1066,7 @@ impl Engine {
                 for (name, value) in fields {
                     result.insert(name.clone(), value.clone());
                 }
-                self.settle_attempt(index, attempt, WorkflowOperationStatus::Completed);
+                self.settle_attempt(index, attempt, WorkflowOperationStatus::Completed, None);
                 self.complete(
                     index,
                     Value::Object(result),
@@ -1096,17 +1104,32 @@ impl Engine {
                 Ok(())
             }
             WorkflowObservation::Failure { message } => {
-                self.settle_attempt(index, attempt, WorkflowOperationStatus::Failed);
+                self.settle_attempt(
+                    index,
+                    attempt,
+                    WorkflowOperationStatus::Failed,
+                    Some(message),
+                );
                 self.ops[index].result = Some(json!({ "message": message }));
                 Ok(())
             }
             WorkflowObservation::Unknown { message } => {
-                self.settle_attempt(index, attempt, WorkflowOperationStatus::Unknown);
+                self.settle_attempt(
+                    index,
+                    attempt,
+                    WorkflowOperationStatus::Unknown,
+                    Some(message),
+                );
                 self.ops[index].result = Some(json!({ "message": message }));
                 Ok(())
             }
             WorkflowObservation::Stopped { message } => {
-                self.settle_attempt(index, attempt, WorkflowOperationStatus::Stopped);
+                self.settle_attempt(
+                    index,
+                    attempt,
+                    WorkflowOperationStatus::Stopped,
+                    Some(message),
+                );
                 self.ops[index].result = Some(json!({ "message": message }));
                 Ok(())
             }
@@ -1161,7 +1184,7 @@ impl Engine {
             attempt,
             origin,
         };
-        self.settle_attempt(index, attempt, WorkflowOperationStatus::Completed);
+        self.settle_attempt(index, attempt, WorkflowOperationStatus::Completed, None);
         self.ops[index].checkpoint = Some(checkpoint.clone());
         self.complete(
             index,
@@ -1298,7 +1321,7 @@ impl Engine {
             }
         };
         if self.ops[index].status != WorkflowOperationStatus::Completed {
-            self.settle_attempt(index, attempt, WorkflowOperationStatus::Running);
+            self.settle_attempt(index, attempt, WorkflowOperationStatus::Running, None);
         }
         self.ops[index].items.push((key.to_owned(), data.clone()));
         let parent = self.groups[group].parent;

@@ -242,6 +242,7 @@ fn success(
             let text = value
                 .get("text")
                 .and_then(Value::as_str)
+                .filter(|text| !text.trim().is_empty())
                 .ok_or_else(|| mismatch("The managed attempt has no successful text capture."))?;
             Ok(WorkflowObservation::Agent { text: text.into() })
         }
@@ -305,6 +306,18 @@ pub(super) fn commit_frontier(
             .first()
             .cloned()
             .unwrap_or_else(|| mismatch("Evaluation cannot admit further workflow operations.")));
+    }
+    if let Some(limited) = evaluation
+        .operations
+        .iter()
+        .find(|op| op.trace.status == WorkflowOperationStatus::BudgetLimited)
+    {
+        return Err(WorkflowDiagnostic {
+            severity: WorkflowSeverity::Error,
+            code: "workflow-operation-limit".into(),
+            message: "The workflow reached its operation limit; no new work was admitted.".into(),
+            source: limited.trace.source.clone(),
+        });
     }
     if evaluation.applied != history.prefix.journal.len() {
         return Err(mismatch("Evaluation did not match all recorded evidence."));

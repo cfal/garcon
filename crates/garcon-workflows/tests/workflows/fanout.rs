@@ -279,6 +279,10 @@ fn a_failed_producer_is_not_an_empty_collection() {
     let response = &run.response;
     assert_status(response, WorkflowSimulationStatus::Failed);
     assert_eq!(
+        operation(response, "sim/1").attempts[0].reason.as_deref(),
+        Some("The synthetic producer failed.")
+    );
+    assert_eq!(
         operation(response, "sim/1").status,
         WorkflowOperationStatus::Failed
     );

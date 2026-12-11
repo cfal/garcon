@@ -68,6 +68,7 @@
 			class="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			aria-label={m.workflow_new()}
 			title={m.workflow_new()}
+			disabled={!workflows.ownerReady}
 			onclick={newWorkflow}
 			data-workflow-new
 		>
@@ -78,6 +79,7 @@
 			class="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			aria-label={m.workflow_open()}
 			title={m.workflow_open()}
+			disabled={!workflows.ownerReady}
 			onclick={() => (opening = true)}
 		>
 			<FolderOpen class="h-3.5 w-3.5" aria-hidden="true" />

@@ -14,6 +14,15 @@ pub const WORKFLOW_MAX_BUNDLE_FILES: usize = 64;
 pub const WORKFLOW_MAX_BUNDLE_PATH_BYTES: usize = 512;
 pub const WORKFLOW_MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 
+pub fn workflow_json_digest(mut value: Value) -> String {
+    value.sort_all_objects();
+    format!("sha256:{:x}", Sha256::digest(value.to_string().as_bytes()))
+}
+
+pub fn workflow_data_digest(data: &WorkflowData) -> String {
+    workflow_json_digest(Value::Object(data.clone().into_iter().collect()))
+}
+
 fn read_data<'de, D: Deserializer<'de>>(d: D) -> Result<WorkflowData, D::Error> {
     let record = BTreeMap::<String, RequestJson>::deserialize(d)?;
     if !record.values().all(|v| bounded_depth(v.as_value(), 32)) {
@@ -330,6 +339,8 @@ pub struct WorkflowTraceAttempt {
     pub status: WorkflowOperationStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -609,6 +620,8 @@ pub struct WorkflowRunsResponse {
 pub struct WorkflowRunDetail {
     pub run: WorkflowRun,
     pub budget: WorkflowBudgetUsage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostic: Option<WorkflowDiagnostic>,
     #[serde(deserialize_with = "read_data")]
     pub inputs: WorkflowData,
     pub trace: Vec<WorkflowTraceOperation>,
@@ -718,6 +731,20 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn signal_identity_ignores_nested_object_order_but_not_array_order() {
+        let payload = |item| WorkflowData::from([("item".to_owned(), item)]);
+        let original = workflow_data_digest(&payload(json!({"b":2,"a":[{"y":1,"x":0},3]})));
+        assert_eq!(
+            original,
+            workflow_data_digest(&payload(json!({"a":[{"x":0,"y":1},3],"b":2})))
+        );
+        assert_ne!(
+            original,
+            workflow_data_digest(&payload(json!({"a":[3,{"x":0,"y":1}],"b":2})))
+        );
+    }
 
     #[test]
     fn bundle_identity_pins_entry_path_and_original_source_bytes() {
