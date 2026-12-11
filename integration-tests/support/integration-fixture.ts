@@ -627,9 +627,9 @@ export class IntegrationFixture {
     };
   }
 
-  async writeDiagnostics(testName: string, error?: unknown): Promise<string> {
+  async writeDiagnostics(testName: string, error?: unknown, artifactRoot = ARTIFACT_ROOT): Promise<string> {
     const safeName = testName.replace(/[^a-z0-9_-]+/gi, '-').replace(/^-|-$/g, '').toLowerCase();
-    const path = join(ARTIFACT_ROOT, `${safeName || 'integration'}-${Date.now()}.json`);
+    const path = join(artifactRoot, `${safeName || 'integration'}-${Date.now()}.json`);
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, JSON.stringify({
       testName,
