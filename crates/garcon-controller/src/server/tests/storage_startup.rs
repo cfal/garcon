@@ -7,7 +7,9 @@ use garcon_base::{
 use tokio::sync::oneshot;
 
 use super::*;
-use crate::fault_points::{STARTUP_METADATA_CLOSE, STARTUP_METADATA_CLOSED};
+use crate::fault_points::{
+    BUILD_EXECUTION, START_FOUNDATION, STARTUP_METADATA_CLOSE, STARTUP_METADATA_CLOSED,
+};
 
 async fn refuses_bad_state_at_startup(file_name: &str, in_workspace: bool) {
     for is_directory in [false, true] {
@@ -101,17 +103,75 @@ async fn startup_repair_gate_belongs_to_the_controller_being_started() {
         .await;
 }
 
+async fn assert_failed_start_drains_metadata(
+    root: &Path,
+    close: test_fault::Gate,
+    mut closed: test_fault::Gate,
+    break_boards: bool,
+    expected: &str,
+) {
+    let (arm, armed) = oneshot::channel();
+    let resources = ControllerResources::default();
+    let outer_cleanup = resources.test.closed.clone();
+    let mut startup = tokio::task::spawn_local(Controller::start_with_resources(
+        config(root),
+        async move |workspace| {
+            let workspace = workspace.to_owned();
+            if break_boards {
+                fs::write(workspace.join("chat-boards.json"), b"{bad").await?;
+            }
+            let rename = hold_rename(&workspace.join("chat-metadata.json"), 0);
+            assert!(arm.send((workspace, rename)).is_ok());
+            Ok(None)
+        },
+        resources,
+        Rc::new(create_logger("server")),
+        async |_| panic!("listener bound after chat surface startup failed"),
+    ));
+    let (workspace, mut rename) = armed.await.unwrap();
+    tokio::select! {
+        biased;
+        _ = &mut startup => panic!("failed startup returned before the metadata write"),
+        result = tokio::time::timeout(Duration::from_secs(30), &mut rename.entered) =>
+            result.expect("metadata debounce must reach its rename").unwrap(),
+    }
+    close.release();
+    tokio::time::timeout(Duration::from_secs(30), closed.entered())
+        .await
+        .expect("startup metadata must close while its rename is held");
+    assert!(
+        outer_cleanup.borrow().is_empty(),
+        "failed startup left chat cleanup with the metadata rename still held"
+    );
+    let options = || WorkspaceLeaseOptions {
+        retries: Some(0),
+        ..Default::default()
+    };
+    assert!(matches!(
+        acquire_workspace_lease(&workspace, options()).await,
+        Err(AcquireWorkspaceLeaseError::InUse(_))
+    ));
+
+    rename.release.send(Ok(())).unwrap();
+    let error = startup.await.unwrap().err().expect("startup should fail");
+    assert!(error.to_string().contains(expected), "{error}");
+    assert!(workspace.join("chat-metadata.json").is_file());
+    acquire_workspace_lease(&workspace, options())
+        .await
+        .unwrap()
+        .release()
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn failed_chat_surface_start_drains_metadata_before_releasing_the_lease() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let (arm, armed) = oneshot::channel();
             let scope = realpath(root.path()).await.unwrap();
             let close = test_fault::hold(STARTUP_METADATA_CLOSE, &scope);
-            let mut closed = test_fault::pass(STARTUP_METADATA_CLOSED, &scope);
-            let resources = ControllerResources::default();
-            let outer_cleanup = resources.test.closed.clone();
+            let closed = test_fault::pass(STARTUP_METADATA_CLOSED, &scope);
 
             let other_root = tempfile::tempdir().unwrap();
             let other = Controller::start_with_resources(
@@ -131,53 +191,65 @@ async fn failed_chat_surface_start_drains_metadata_before_releasing_the_lease() 
                 .expect("malformed chat boards");
             assert!(error.to_string().contains("chat-boards.json"), "{error}");
 
-            let mut startup = tokio::task::spawn_local(Controller::start_with_resources(
-                config(root.path()),
-                async move |workspace| {
-                    let workspace = workspace.to_owned();
-                    fs::write(workspace.join("chat-boards.json"), b"{bad").await?;
-                    let rename = hold_rename(&workspace.join("chat-metadata.json"), 0);
-                    assert!(arm.send((workspace, rename)).is_ok());
-                    Ok(None)
-                },
-                resources,
-                Rc::new(create_logger("server")),
-                async |_| panic!("listener bound after chat surface startup failed"),
-            ));
-            let (workspace, mut rename) = armed.await.unwrap();
-            tokio::select! {
-                biased;
-                _ = &mut startup => panic!("failed startup returned before the metadata write"),
-                result = tokio::time::timeout(Duration::from_secs(30), &mut rename.entered) =>
-                    result.expect("metadata debounce must reach its rename").unwrap(),
-            }
-            close.release();
-            tokio::time::timeout(Duration::from_secs(30), closed.entered())
-                .await
-                .expect("startup metadata must close while its rename is held");
-            assert!(
-                outer_cleanup.borrow().is_empty(),
-                "failed startup left chat cleanup with the metadata rename still held"
-            );
-            let options = || WorkspaceLeaseOptions {
-                retries: Some(0),
-                ..Default::default()
-            };
-            assert!(matches!(
-                acquire_workspace_lease(&workspace, options()).await,
-                Err(AcquireWorkspaceLeaseError::InUse(_))
-            ));
+            assert_failed_start_drains_metadata(
+                root.path(),
+                close,
+                closed,
+                true,
+                "chat-boards.json",
+            )
+            .await;
+        })
+        .await;
+}
 
-            rename.release.send(Ok(())).unwrap();
-            let error = startup.await.unwrap().err().expect("malformed chat boards");
-            assert!(error.to_string().contains("chat-boards.json"), "{error}");
-            assert!(workspace.join("chat-metadata.json").is_file());
-            acquire_workspace_lease(&workspace, options())
+#[tokio::test]
+async fn failed_execution_build_drains_metadata_before_releasing_the_lease() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let scope = realpath(root.path()).await.unwrap();
+            let close = test_fault::hold(STARTUP_METADATA_CLOSE, &scope);
+            let closed = test_fault::pass(STARTUP_METADATA_CLOSED, &scope);
+            let _build = test_fault::fail(BUILD_EXECUTION, &scope);
+            assert_failed_start_drains_metadata(
+                root.path(),
+                close,
+                closed,
+                false,
+                "Injected execution build failure",
+            )
+            .await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn failed_execution_foundation_start_releases_the_lease() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let scope = realpath(root.path()).await.unwrap();
+            let _foundation = test_fault::fail(START_FOUNDATION, &scope);
+            let config = config(root.path());
+            let workspace = PathBuf::from(&config.workspace_dir);
+            let error = Controller::start_for_test(config)
                 .await
-                .unwrap()
-                .release()
-                .await
-                .unwrap();
+                .err()
+                .expect("startup should fail");
+            assert_eq!(error.to_string(), "Injected execution foundation failure");
+            acquire_workspace_lease(
+                &workspace,
+                WorkspaceLeaseOptions {
+                    retries: Some(0),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+            .release()
+            .await
+            .unwrap();
         })
         .await;
 }

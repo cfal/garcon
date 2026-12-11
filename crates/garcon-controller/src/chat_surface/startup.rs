@@ -70,7 +70,7 @@ use garcon_stores::{
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::fault_points::METADATA_REPAIR;
+use crate::fault_points::{BUILD_EXECUTION, METADATA_REPAIR};
 use crate::scheduled_prompts::ScheduledPrompts;
 
 #[cfg(test)]
@@ -95,13 +95,19 @@ type BindBrowser =
 
 mod handles;
 mod shutdown;
+mod stages;
 mod store_bootstrap;
 
 use shutdown::record_error;
 #[cfg(test)]
 use shutdown::{BackgroundDrain, settle_shutdown_cleanups};
+use stages::{
+    BoundReadSurface, FailedBindingCleanup, ReadSurfaceBinding, bind_read_surface,
+    observe_surface_events, start_foundation, unwind_failed_binding, unwind_failed_execution,
+};
 use store_bootstrap::{
-    OpenChatStores, close_startup_metadata, drain_startup_ownership, open_chat_stores,
+    OpenChatStores, OpenedChatStores, close_startup_metadata, drain_startup_ownership,
+    open_chat_stores,
 };
 
 pub(crate) struct ChatSurfaceOptions<'a> {
@@ -211,25 +217,7 @@ pub(crate) async fn start_chat_surface(
         move |chat| events.publish(ChatSurfaceEvent::SettingsCommitted(chat))
     });
     let detached_failures = Rc::new(DetachedFailures::new(logger.clone()));
-    let foundation = ExecutionFoundation::start(ExecutionStartup {
-        executor_config: config.clone(),
-        provider_access: provider_access.clone(),
-        local,
-        resolve_credential: Rc::new(move |executor, protocols, request| {
-            let access = provider_access.clone();
-            Box::pin(async move {
-                if request.signal.is_cancelled() {
-                    return Err(abort_error());
-                }
-                Ok(Some(access.resolve_integration_credential(
-                    &executor,
-                    &request.reference,
-                    &protocols,
-                )?))
-            })
-        }),
-    })
-    .await;
+    let foundation = start_foundation(config.clone(), provider_access, local, workspace).await;
     let foundation = match foundation {
         Ok(foundation) => foundation,
         Err(error) => {
@@ -276,38 +264,42 @@ pub(crate) async fn start_chat_surface(
         },
     );
     let selection_admission_lock = Rc::new(KeyedLock::new());
-    let mut execution = match foundation.build_execution(
-        instance_id.clone(),
-        detached_failures.clone(),
-        ExecutionStores {
-            chats: opened.storage.registry.clone(),
-            ownership: opened.ownership.clone(),
-            ledger_store: opened.storage.transcript.store.clone(),
-            ledger: opened.storage.transcript.service.clone(),
-            adoption: opened.adoption.clone(),
-            get_carry_over_revision: Rc::new(|entry| {
-                carry_over_revision(
-                    &entry.carry_over_segments,
-                    entry.carry_over_migration_quarantine.as_ref(),
-                )
-            }),
-            selection_admission_lock: selection_admission_lock.clone(),
-            publish_executor_processing: Rc::new({
-                let events = events.clone();
-                move |executor| {
-                    let _ = events.publish(ChatSurfaceEvent::ExecutorProcessingChanged(executor));
-                }
-            }),
-        },
-        runtime,
-    ) {
+    let built = if test_fault::reach(BUILD_EXECUTION, workspace).await == test_fault::Reached::Fail
+    {
+        Err("Injected execution build failure".into())
+    } else {
+        foundation.build_execution(
+            instance_id.clone(),
+            detached_failures.clone(),
+            ExecutionStores {
+                chats: opened.storage.registry.clone(),
+                ownership: opened.ownership.clone(),
+                ledger_store: opened.storage.transcript.store.clone(),
+                ledger: opened.storage.transcript.service.clone(),
+                adoption: opened.adoption.clone(),
+                get_carry_over_revision: Rc::new(|entry| {
+                    carry_over_revision(
+                        &entry.carry_over_segments,
+                        entry.carry_over_migration_quarantine.as_ref(),
+                    )
+                }),
+                selection_admission_lock: selection_admission_lock.clone(),
+                publish_executor_processing: Rc::new({
+                    let events = events.clone();
+                    move |executor| {
+                        let _ =
+                            events.publish(ChatSurfaceEvent::ExecutorProcessingChanged(executor));
+                    }
+                }),
+            },
+            runtime,
+        )
+    };
+    let mut execution = match built {
         Ok(execution) => execution,
         Err(error) => {
-            drain_startup_ownership(&opened.ownership, logger.as_ref()).await;
-            foundation.dispose_after_failed_start().await;
-            artifacts.close().await;
-            opened.carryover.close();
-            close_startup_metadata(&opened.metadata, workspace).await;
+            unwind_failed_execution(&foundation, &artifacts, &opened, workspace, logger.as_ref())
+                .await;
             return Err(error);
         }
     };
@@ -341,108 +333,51 @@ pub(crate) async fn start_chat_surface(
     }
     .compose();
     let terminals = TerminalController::new(execution.manager.clone());
-    let bound = async {
-        let surface = surface?;
-        let routes = compose_routes([
-            &surface.routes,
-            &Rc::new(ChatOrderRoutes {
-                registry: chats.clone(),
-                settings: settings.clone(),
-                metadata: opened.metadata.clone(),
-                chat_mutation_lock: opened.chat_mutation_lock.clone(),
-                pending: order_tasks.clone(),
-                cancel_lock_waits: cancel_order_lock_waits.clone(),
-            })
-            .routes(),
-            &create_chat_read_routes(&chats, clock.clone()),
-        ])?;
-        let reload = chat_reload_handler(ChatReloadOptions {
-            chats: chats.clone(),
-            ledger: ledger.clone(),
-            reader: surface.reader.clone(),
-            adoption: opened.adoption.clone(),
-            directory: execution.directory.clone(),
-            registry: execution.registry.clone(),
-            coordinator: execution.coordinator.clone(),
-            chat_mutation_lock: opened.chat_mutation_lock.clone(),
-            detached_failures: detached_failures.clone(),
-            clock: clock.clone(),
-        });
-        let sockets = bind_browser(
-            BrowserChatServices {
-                subscriptions: surface.subscriptions.clone(),
-                session_state: surface.session_state.clone(),
-                reload: Some(reload.clone()),
-            },
-            terminals.clone(),
-        )?;
-        let boards = initialize_chat_board_service(
-            &workspace.to_string_lossy(),
-            Some(Rc::new({
-                let sockets = Rc::downgrade(&sockets);
-                move |event| {
-                    if let Some(sockets) = sockets.upgrade() {
-                        sockets.publish(CHAT_TOPIC, &serde_json::to_vec(&event)?.into());
-                    }
-                    Ok(())
-                }
-            })),
-        )
-        .await?;
-        let (wiring, transcript_events) = surface.wire_events(
-            chats.clone(),
-            &ledger,
-            &execution.registry,
-            &sockets,
-            activities.clone(),
-        );
-        reload.bind_event_wiring(wiring.clone());
-        let execution_events = match wiring.wire_execution(
-            &execution.coordinator,
-            &execution.registry,
-            execution.command_ledger.clone(),
-            clock.clone(),
-            mark_search_catalog_dirty.clone(),
-        ) {
-            Ok(events) => events,
-            Err(error) => {
-                drop(transcript_events);
-                boards.drain().await;
-                return Err(error);
-            }
-        };
-        let event_subscriptions = [execution_events, transcript_events];
-        Ok((
-            surface,
-            sockets,
-            wiring,
-            event_subscriptions,
-            boards,
-            routes,
-            reload,
-        ))
-    }
+    let bound = bind_read_surface(
+        surface,
+        bind_browser,
+        ReadSurfaceBinding {
+            workspace,
+            chats: &chats,
+            settings: &settings,
+            ledger: &ledger,
+            metadata: &opened.metadata,
+            adoption: &opened.adoption,
+            chat_mutation_lock: &opened.chat_mutation_lock,
+            execution: &execution,
+            order_tasks: &order_tasks,
+            cancel_order_lock_waits: &cancel_order_lock_waits,
+            detached_failures: &detached_failures,
+            terminals: &terminals,
+            mark_search_catalog_dirty: &mark_search_catalog_dirty,
+            clock: &clock,
+            activities: &activities,
+        },
+    )
     .await;
-    let (surface, sockets, wiring, event_subscriptions, boards, routes, reload) = match bound {
+    let BoundReadSurface {
+        surface,
+        sockets,
+        wiring,
+        event_subscriptions,
+        boards,
+        routes,
+        reload,
+    } = match bound {
         Ok(bound) => bound,
         Err(error) => {
-            execution.unsubscribe();
-            if tokio::time::timeout(SHUTDOWN_TIMEOUT, execution.drain_availability())
-                .await
-                .is_err()
-            {
-                logger.warn("server: startup executor availability cleanup timed out");
-            }
-            drain_startup_ownership(&opened.ownership, logger.as_ref()).await;
-            artifacts.close().await;
-            opened.carryover.close();
-            let mut cleanup_error = None;
-            record_error(
-                &mut cleanup_error,
-                execution.manager.dispose().await,
-                logger.as_ref(),
-            );
-            close_startup_metadata(&opened.metadata, workspace).await;
+            unwind_failed_binding(
+                &mut execution,
+                FailedBindingCleanup {
+                    ownership: &opened.ownership,
+                    artifacts: &artifacts,
+                    carryover: &opened.carryover,
+                    metadata: &opened.metadata,
+                    workspace,
+                    logger: logger.as_ref(),
+                },
+            )
+            .await;
             return Err(error);
         }
     };
@@ -513,37 +448,12 @@ pub(crate) async fn start_chat_surface(
         opened.chat_mutation_lock,
     ));
     artifacts.bind_share_revocation(&chats, logger.clone());
-    let browser_observer = events.observe({
-        let wiring = Rc::downgrade(&wiring);
-        let clock = clock.clone();
-        let mark_search_catalog_dirty = mark_search_catalog_dirty.clone();
-        move |event| {
-            let Some(wiring) = wiring.upgrade() else {
-                return Ok(());
-            };
-            match event {
-                ChatSurfaceEvent::Notice(chat, kind, message, detail) => {
-                    let chat = ChatId::parse_str(chat)?;
-                    wiring.notify_operational_notice(
-                        &chat,
-                        *kind,
-                        (*message).into(),
-                        Some(detail.clone()),
-                        clock.as_ref(),
-                    )?;
-                }
-                ChatSurfaceEvent::SettingsCommitted(chat) => {
-                    let chat = ChatId::parse_str(chat)?;
-                    wiring.notify_chat_settings_updated(&chat, mark_search_catalog_dirty.clone());
-                }
-                ChatSurfaceEvent::ExecutorProcessingChanged(executor) => {
-                    wiring.executor_processing_invalidated(executor);
-                }
-                ChatSurfaceEvent::CatalogChanged(_) => {}
-            }
-            Ok(())
-        }
-    });
+    let browser_observer = observe_surface_events(
+        &events,
+        &wiring,
+        clock.clone(),
+        mark_search_catalog_dirty.clone(),
+    );
     let startup_tasks = TaskTracker::new();
     let handoffs = execution.handoffs.clone();
     startup_tasks.spawn_local(async move { handoffs.recover_pending_handoffs().await });
