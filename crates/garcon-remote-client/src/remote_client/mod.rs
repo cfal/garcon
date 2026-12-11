@@ -12,9 +12,7 @@ pub(crate) mod wire;
 
 pub use executor_client::RemoteExecutorClientFactory;
 #[cfg(feature = "test-support")]
-pub use executor_client::{
-    AfterInitialize, test_client_with_grace, test_client_with_initialization_barrier,
-};
+pub use executor_client::test_client_with_grace;
 pub use remote_producers::{decode_remote_event, finished_launch};
 
 #[cfg(test)]

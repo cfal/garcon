@@ -41,10 +41,7 @@ use garcon_remote_client::{
     executor_manager_ports::{
         BindReverseRequests, CreateRemoteExecutor, ManagedRemoteExecutor, RemoteExecutorFactory,
     },
-    remote_client::{
-        AfterInitialize, RemoteExecutorClientFactory, test_client_with_grace,
-        test_client_with_initialization_barrier,
-    },
+    remote_client::{RemoteExecutorClientFactory, test_client_with_grace},
 };
 use serde_json::Value;
 use tokio::{
@@ -133,7 +130,6 @@ impl Fixture {
         limits: FixtureLimits,
         bind_reverse_requests: BindReverseRequests,
         logger: Rc<dyn Logger>,
-        after_initialize: Option<AfterInitialize>,
         customize: impl FnOnce(AgentResourceScope, &mut AgentIntegration) -> T,
     ) -> (Self, T) {
         let temp = tempfile::tempdir().unwrap();
@@ -169,13 +165,9 @@ impl Fixture {
             logger,
         };
         mark("creating the remote client");
-        let client = match (after_initialize, limits.reconnect_grace_ms) {
-            (Some(barrier), None) => {
-                test_client_with_initialization_barrier(client_options, barrier)
-            }
-            (None, Some(ms)) => test_client_with_grace(client_options, ms),
-            (None, None) => RemoteExecutorClientFactory.create(client_options),
-            (Some(_), Some(_)) => unreachable!("the fixture configures only one test hook"),
+        let client = match limits.reconnect_grace_ms {
+            Some(ms) => test_client_with_grace(client_options, ms),
+            None => RemoteExecutorClientFactory.create(client_options),
         }
         .unwrap();
         let mut options = WebSocketLinkOptions::new(LinkRole::Worker, secret.clone());
@@ -545,18 +537,11 @@ async fn run_both_directions<T>(
     configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
     mut test: impl AsyncFnMut(&Fixture, T),
 ) {
-    run_from_dial(
-        limits,
-        bind,
-        logger,
-        None,
-        configure,
-        async |fixture, data| {
-            fixture.ready_after(None).await;
-            watchdog::phase("body");
-            test(fixture, data).await;
-        },
-    )
+    run_from_dial(limits, bind, logger, configure, async |fixture, data| {
+        fixture.ready_after(None).await;
+        watchdog::phase("body");
+        test(fixture, data).await;
+    })
     .await;
 }
 
@@ -565,25 +550,6 @@ pub async fn in_both_directions_from_dial(mut test: impl AsyncFnMut(&Fixture)) {
         FixtureLimits::default(),
         Rc::new(|_| {}),
         default_logger(),
-        None,
-        |_, _| (),
-        async |fixture, ()| {
-            watchdog::phase("body");
-            test(fixture).await;
-        },
-    )
-    .await;
-}
-
-pub async fn in_both_directions_with_initialization_barrier(
-    barrier: AfterInitialize,
-    mut test: impl AsyncFnMut(&Fixture),
-) {
-    run_from_dial(
-        FixtureLimits::default(),
-        Rc::new(|_| {}),
-        default_logger(),
-        Some(barrier),
         |_, _| (),
         async |fixture, ()| {
             watchdog::phase("body");
@@ -597,7 +563,6 @@ async fn run_from_dial<T>(
     limits: FixtureLimits,
     bind: BindReverseRequests,
     logger: Rc<dyn Logger>,
-    after_initialize: Option<AfterInitialize>,
     mut configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
     mut test: impl AsyncFnMut(&Fixture, T),
 ) {
@@ -617,7 +582,6 @@ async fn run_from_dial<T>(
                     limits,
                     bind.clone(),
                     logger.clone(),
-                    after_initialize.clone(),
                     &mut configure,
                 )
                 .await;
