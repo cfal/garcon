@@ -49,7 +49,7 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body},
     listener::HttpRequest,
     route_error::RouteError,
 };
@@ -323,9 +323,7 @@ async fn generate_commit(
         })();
         match descriptor {
             Ok(mode) => model.thinking_mode = mode,
-            Err(error) => {
-                return unknown_error_response(error.as_ref());
-            }
+            Err(error) => return RouteError::Reported(error).into_response(),
         }
     }
 

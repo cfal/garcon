@@ -1,5 +1,6 @@
 use bytes::Bytes;
 use garcon_contract::git_error::GIT_ERROR_STATUS;
+use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
 use http::{Request, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 
@@ -32,7 +33,7 @@ fn git_errors_answer_with_the_status_and_code_of_their_row() {
 }
 
 #[test]
-fn git_routes_report_domain_errors_and_hide_anything_else() {
+fn git_routes_report_domain_and_agent_call_errors_and_hide_anything_else() {
     let domain = DomainError::new(ErrorCode::VALIDATION_FAILED, "Invalid branch", 400, false);
     let response = RouteError::git(Box::new(domain)).into_response().unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -43,6 +44,24 @@ fn git_routes_report_domain_errors_and_hide_anything_else() {
             "error": "Invalid branch",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
+        })
+    );
+    let agent_call = AgentCallError::with_code(
+        AgentDeliveryOutcome::NotDispatched,
+        "Executor busy",
+        AgentIntegrationErrorCode::EXECUTOR_BUSY,
+    );
+    let response = RouteError::git(Box::new(agent_call))
+        .into_response()
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        body(&response),
+        json!({
+            "success": false,
+            "error": "Executor busy",
+            "errorCode": "EXECUTOR_BUSY",
+            "retryable": true,
         })
     );
     let response = RouteError::git("disk on fire".into())
