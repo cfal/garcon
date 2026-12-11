@@ -88,3 +88,35 @@ describe('workflow workspace ownership', () => {
 		expect(views.size).toBe(0);
 	});
 });
+
+describe('workflow source import', () => {
+	it('creates a new local draft with only the imported source', () => {
+		const { workspace, drafts } = harness();
+		workspace.setOwner('owner-a');
+		const existing = workspace.createDraft();
+		const bundle = {
+			entry: 'flows/main.lua',
+			files: {
+				'flows/main.lua': 'return workflow { name = "Imported synthetic" }\n',
+				'flows/lib/helper.lua': '﻿-- helper\r\nreturn {}\r\n',
+			},
+		};
+		const imported = workspace.importDraft(bundle);
+		expect(imported.id).not.toBe(existing.id);
+		expect(imported.bundle).toEqual(bundle);
+		expect(imported.dirty).toBe(false);
+		expect(imported.manifest).toBeNull();
+		expect(imported.scenario.presetId).toBeNull();
+		expect(imported.scenario.fixtures).toEqual([]);
+		const stored = JSON.parse(drafts.get(imported.id)!);
+		expect(stored).toMatchObject({
+			ownerKey: 'owner-a',
+			title: '',
+			published: null,
+			manifest: null,
+			scenario: { presetId: null, inputs: {}, fixtures: [] },
+		});
+		expect(existing.bundle.entry).not.toBe(bundle.entry);
+		workspace.destroy();
+	});
+});

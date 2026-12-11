@@ -1,6 +1,7 @@
 <script lang="ts">
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import FileCode from '@lucide/svelte/icons/file-code';
+	import FileUp from '@lucide/svelte/icons/file-up';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import Plus from '@lucide/svelte/icons/plus';
 	import type { WorkflowBundle, WorkflowDefinition } from '$shared/workflow-types';
@@ -10,6 +11,15 @@
 		workflowEditorSurface,
 		workflowRunSurface,
 	} from '$lib/workspace/surface-types.js';
+	import {
+		WORKFLOW_MAX_BUNDLE_BYTES,
+		WORKFLOW_MAX_BUNDLE_FILES,
+	} from '$shared/workflow-types';
+	import {
+		WORKFLOW_SOURCE_FILE_MAX_BYTES,
+		parseWorkflowSourceFile,
+		type WorkflowSourceFileProblem,
+	} from '$lib/workflows/source/workflow-source-file.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowFromFilesDialog from './WorkflowFromFilesDialog.svelte';
 	import WorkflowOpenDialog from './WorkflowOpenDialog.svelte';
@@ -24,6 +34,7 @@
 	let expanded = $state(false);
 	let opening = $state(false);
 	let fromFiles = $state(false);
+	let importInput = $state<HTMLInputElement | null>(null);
 
 	$effect(() => {
 		if (!expanded) return;
@@ -57,6 +68,43 @@
 	}): void {
 		fromFiles = false;
 		const session = workflows.createManifestDraft(manifest);
+		void workspace.openWorkflowSurface(workflowEditorSurface(session.id)).catch(reportFailure);
+	}
+
+	function importProblem(problem: WorkflowSourceFileProblem): string {
+		switch (problem.kind) {
+			case 'too-large':
+				return m.workflow_import_problem_too_large();
+			case 'not-json':
+				return m.workflow_import_problem_not_json();
+			case 'not-bundle':
+				return m.workflow_import_problem_not_bundle();
+			case 'file-count':
+				return m.workflow_import_problem_file_count({ max: WORKFLOW_MAX_BUNDLE_FILES });
+			case 'invalid-path':
+				return m.workflow_import_problem_invalid_path({ path: problem.path });
+			case 'not-text':
+				return m.workflow_import_problem_not_text({ path: problem.path });
+			case 'missing-entry':
+				return m.workflow_import_problem_missing_entry();
+			case 'over-limit':
+				return m.workflow_import_problem_over_limit({ max: WORKFLOW_MAX_BUNDLE_BYTES });
+		}
+	}
+
+	async function importSource(input: HTMLInputElement): Promise<void> {
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		const parsed =
+			file.size > WORKFLOW_SOURCE_FILE_MAX_BYTES
+				? ({ ok: false, problem: { kind: 'too-large' } } as const)
+				: parseWorkflowSourceFile(await file.text());
+		if (!parsed.ok) {
+			notifications.error(m.workflow_import_failed({ detail: importProblem(parsed.problem) }));
+			return;
+		}
+		const session = workflows.importDraft(parsed.bundle);
 		void workspace.openWorkflowSurface(workflowEditorSurface(session.id)).catch(reportFailure);
 	}
 
@@ -109,6 +157,27 @@
 		>
 			<FolderOpen class="h-3.5 w-3.5" aria-hidden="true" />
 		</button>
+		<button
+			type="button"
+			class="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			aria-label={m.workflow_import()}
+			title={m.workflow_import()}
+			disabled={!workflows.ownerReady}
+			onclick={() => importInput?.click()}
+			data-workflow-import
+		>
+			<FileUp class="h-3.5 w-3.5" aria-hidden="true" />
+		</button>
+		<input
+			bind:this={importInput}
+			type="file"
+			accept=".json,application/json"
+			class="hidden"
+			tabindex="-1"
+			aria-hidden="true"
+			onchange={(event) => void importSource(event.currentTarget)}
+			data-workflow-import-input
+		/>
 	</div>
 	{#if expanded}
 		<div class="max-h-48 overflow-auto px-2 pb-2 text-xs">

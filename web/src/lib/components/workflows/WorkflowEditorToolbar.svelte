@@ -1,10 +1,12 @@
 <script lang="ts">
 	import CheckCheck from '@lucide/svelte/icons/check-check';
+	import Download from '@lucide/svelte/icons/download';
 	import Rocket from '@lucide/svelte/icons/rocket';
 	import Upload from '@lucide/svelte/icons/upload';
 	import type { WorkflowRun } from '$shared/workflow-types';
 	import { getNotifications, getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
 	import type { WorkflowDraftSession } from '$lib/workflows/drafts/workflow-draft-session.svelte.js';
+	import { downloadWorkflowSourceFile } from '$lib/workflows/source/workflow-source-file.js';
 	import { workflowRunSurface, type WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowLaunchDialog from './WorkflowLaunchDialog.svelte';
@@ -91,6 +93,16 @@
 			onclick={() => session.checkNow()}
 		>
 			<CheckCheck class="h-3.5 w-3.5" aria-hidden="true" />{m.workflow_validate()}
+		</button>
+		<button
+			type="button"
+			class="workflow-button"
+			disabled={!session.canCheck}
+			title={session.canCheck ? m.workflow_export() : m.workflow_export_recapture()}
+			onclick={() => downloadWorkflowSourceFile(session.bundle, session.displayName)}
+			data-workflow-export
+		>
+			<Download class="h-3.5 w-3.5" aria-hidden="true" />{m.workflow_export()}
 		</button>
 		<button
 			type="button"

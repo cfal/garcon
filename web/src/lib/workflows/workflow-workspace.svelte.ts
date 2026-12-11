@@ -119,6 +119,21 @@ export class WorkflowWorkspace {
 	}
 
 	createDraftFromDefinition(definition: WorkflowDefinition, bundle: WorkflowBundle): WorkflowDraftSession {
+		return this.#createBundleDraft(bundle, definition.name, {
+			definitionId: definition.definitionId,
+			revision: definition.revision,
+		});
+	}
+
+	importDraft(bundle: WorkflowBundle): WorkflowDraftSession {
+		return this.#createBundleDraft(bundle, '', null);
+	}
+
+	#createBundleDraft(
+		bundle: WorkflowBundle,
+		title: string,
+		published: PersistedWorkflowDraft['published'],
+	): WorkflowDraftSession {
 		const content = bundle.files[bundle.entry] ?? '';
 		const helpers = { ...bundle.files };
 		delete helpers[bundle.entry];
@@ -126,7 +141,7 @@ export class WorkflowWorkspace {
 			version: 1,
 			draftId: createRandomId(),
 			ownerKey: this.#owner,
-			title: definition.name,
+			title,
 			entry: bundle.entry,
 			helpers,
 			content,
@@ -135,7 +150,7 @@ export class WorkflowWorkspace {
 			trace: { view: 'graph', selectedId: null, camera: null },
 			pane: 'source',
 			sourceRatio: 0.5,
-			published: { definitionId: definition.definitionId, revision: definition.revision },
+			published,
 			manifest: null,
 		});
 		session.persistNow();
