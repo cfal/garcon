@@ -1070,8 +1070,7 @@ impl LedgerMigration {
         {
             let mut state = self.state.borrow_mut();
             if state.worker.is_none() {
-                let worker = MigrationWorker::spawn(self.steps.clone())
-                    .map_err(|error| MigrationFailure::from_io(&error))?;
+                let worker = MigrationWorker::spawn(self.steps.clone())?;
                 self.worker_starts.set(self.worker_starts.get() + 1);
                 state.worker = Some(worker);
             }

@@ -43,22 +43,21 @@ pub fn prepare_source(
     control: &BuildControl,
     sync_directory: &DirectorySync,
 ) -> Result<PreparedSource, MigrationFailure> {
-    let io = |error: io::Error| MigrationFailure::from_io(&error);
-    if files.directory_identity().map_err(io)?.is_none() {
+    if files.directory_identity()?.is_none() {
         return Ok(PreparedSource::Absent);
     }
-    files.sweep_temporary_files().map_err(io)?;
+    files.sweep_temporary_files()?;
     let legacy = files.legacy();
-    let legacy_bytes = non_empty_size(&legacy).map_err(io)?;
+    let legacy_bytes = non_empty_size(&legacy)?;
     if legacy_bytes == 0 {
         return Ok(PreparedSource::Absent);
     }
-    match claim_final_name(files, sync_directory).map_err(io)? {
+    match claim_final_name(files, sync_directory)? {
         FinalName::Free => {}
         FinalName::Published => return Ok(PreparedSource::DualFile),
         FinalName::Occupied(reason) => return Err(MigrationFailure::destination_conflict(reason)),
     }
-    let source_bytes = legacy_bytes + non_empty_size(&wal(&legacy)).map_err(io)?;
+    let source_bytes = legacy_bytes + non_empty_size(&wal(&legacy))?;
     let db = Connection::open_with_flags(
         &legacy,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -74,10 +73,9 @@ pub fn prepare_source(
     recovered?;
     closed?;
     let generation = files
-        .source_generation()
-        .map_err(io)?
+        .source_generation()?
         .ok_or_else(|| MigrationFailure::source_changed("Legacy ledger disappeared"))?;
-    if !files.source_stable(&generation).map_err(io)? {
+    if !files.source_stable(&generation)? {
         return Err(MigrationFailure::source_changed(
             "Legacy ledger still holds WAL or journal content after recovery",
         ));

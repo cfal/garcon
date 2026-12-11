@@ -112,8 +112,7 @@ impl MigrationBuilder for LegacyLedgerBuilder {
                 ));
             }
         };
-        let target_bytes = non_empty_size(&request.temporary)
-            .map_err(|error| MigrationFailure::from_io(&error))?;
+        let target_bytes = non_empty_size(&request.temporary)?;
         Ok(BuiltLedger {
             target_bytes,
             ..built
@@ -284,7 +283,7 @@ fn finish(
     control.check()?;
     write_receipt(writer.connection(), &receipt.record()).map_err(target)?;
     writer.finish().map_err(target)?;
-    sync_file(&request.temporary).map_err(|error| MigrationFailure::from_io(&error))
+    sync_file(&request.temporary).map_err(Into::into)
 }
 
 fn write_receipt(db: &rusqlite::Connection, receipt: &ReceiptRecord) -> LedgerResult<()> {

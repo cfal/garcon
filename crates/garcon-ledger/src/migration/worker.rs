@@ -114,17 +114,11 @@ fn build(
 ) -> Result<VerifiedLedger, MigrationFailure> {
     control.check()?;
     let required = request.source.legacy.size + FREE_SPACE_HEADROOM_BYTES;
-    let available = (steps.free_space)(&request.files.directory)
-        .map_err(|error| MigrationFailure::from_io(&error))?;
+    let available = (steps.free_space)(&request.files.directory)?;
     if available <= required {
         return Err(MigrationFailure::low_disk(available, required));
     }
-    let stable = || -> Result<bool, MigrationFailure> {
-        request
-            .files
-            .source_stable(&request.source)
-            .map_err(|error| MigrationFailure::from_io(&error))
-    };
+    let stable = || request.files.source_stable(&request.source);
     let changed = || MigrationFailure::source_changed("Legacy ledger changed during migration");
     let built = match steps.builder.build(request, control) {
         Ok(built) => built,
@@ -155,8 +149,7 @@ fn build(
 }
 
 fn release_verification_sidecars(temporary: &Path) -> Result<(), MigrationFailure> {
-    let io = |error: io::Error| MigrationFailure::from_io(&error);
-    if non_empty_size(&wal(temporary)).map_err(io)? > 0 {
+    if non_empty_size(&wal(temporary))? > 0 {
         return Err(MigrationFailure::new(
             FailureKind::Transient,
             "LEDGER_MIGRATION_TARGET_WAL",
@@ -164,7 +157,7 @@ fn release_verification_sidecars(temporary: &Path) -> Result<(), MigrationFailur
         ));
     }
     for sidecar in sqlite_sidecars(temporary) {
-        remove_if_exists(&sidecar).map_err(io)?;
+        remove_if_exists(&sidecar)?;
     }
     Ok(())
 }

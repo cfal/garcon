@@ -262,7 +262,7 @@ pub(super) fn sha256_file_unpaced(
     control: &BuildControl,
 ) -> Result<String, MigrationFailure> {
     control.check()?;
-    let file = fs::File::open(path).map_err(|error| MigrationFailure::from_io(&error))?;
+    let file = fs::File::open(path)?;
     hash_unpaced(file, control)
 }
 
@@ -274,7 +274,7 @@ pub(crate) fn sha256_file_paced(
     path: &Path,
     control: &BuildControl,
 ) -> Result<String, MigrationFailure> {
-    let file = fs::File::open(path).map_err(|error| MigrationFailure::from_io(&error))?;
+    let file = fs::File::open(path)?;
     let mut started = Instant::now();
     hash_chunks(file, || {
         control.check()?;
@@ -288,11 +288,10 @@ fn hash_chunks(
     mut reader: impl Read,
     mut after_chunk: impl FnMut() -> Result<(), MigrationFailure>,
 ) -> Result<String, MigrationFailure> {
-    let io = |error: io::Error| MigrationFailure::from_io(&error);
     let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; HASH_CHUNK_BYTES];
     loop {
-        let read = reader.read(&mut buffer).map_err(io)?;
+        let read = reader.read(&mut buffer)?;
         if read == 0 {
             break;
         }

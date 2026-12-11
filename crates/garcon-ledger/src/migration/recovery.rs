@@ -43,24 +43,23 @@ pub fn recover_under_custody(
     control: &BuildControl,
     sync_directory: &super::DirectorySync,
 ) -> Result<RecoveryOutcome, MigrationFailure> {
-    let io = |error: io::Error| MigrationFailure::from_io(&error);
-    if files.directory_identity().map_err(io)?.is_none() {
+    if files.directory_identity()?.is_none() {
         return Ok(RecoveryOutcome::Resolved);
     }
-    let legacy_bytes = non_empty_size(&files.legacy()).map_err(io)?;
+    let legacy_bytes = non_empty_size(&files.legacy())?;
     if legacy_bytes == 0 {
         return Ok(RecoveryOutcome::Resolved);
     }
-    match claim_final_name(files, sync_directory).map_err(io)? {
+    match claim_final_name(files, sync_directory)? {
         FinalName::Published => {}
         FinalName::Free => return Ok(RecoveryOutcome::NotDualFile),
         FinalName::Occupied(reason) => return Err(MigrationFailure::destination_conflict(reason)),
     }
-    files.sweep_temporary_files().map_err(io)?;
-    let Some(generation) = files.source_generation().map_err(io)? else {
+    files.sweep_temporary_files()?;
+    let Some(generation) = files.source_generation()? else {
         return Ok(RecoveryOutcome::Resolved);
     };
-    let Some(published) = fingerprint(&files.v4()).map_err(io)? else {
+    let Some(published) = fingerprint(&files.v4())? else {
         return Ok(RecoveryOutcome::Resolved);
     };
     let target = match inspect(&files.v4(), control, inspect_target)? {
@@ -79,7 +78,7 @@ pub fn recover_under_custody(
     let legacy = match inspect(&files.legacy(), control, |db| legacy_digest(db, control))? {
         Inspected::Valid(legacy) => legacy,
         Inspected::Invalid(reason) => {
-            if !files.source_stable(&generation).map_err(io)? {
+            if !files.source_stable(&generation)? {
                 return Err(MigrationFailure::source_changed(
                     "The legacy ledger changed while validating its rows",
                 ));
@@ -112,16 +111,15 @@ pub fn recover_under_custody(
         }
         None => {}
     }
-    directory_barrier(sync_directory, &files.directory).map_err(io)?;
-    let unchanged = fingerprint(&files.v4())
-        .map_err(io)?
+    directory_barrier(sync_directory, &files.directory)?;
+    let unchanged = fingerprint(&files.v4())?
         .is_some_and(|found| found.identity == published.identity && found.size > 0);
     if !unchanged {
         return Ok(RecoveryOutcome::Kept(
             "ledger-v4.sqlite changed during recovery".into(),
         ));
     }
-    if !files.source_stable(&generation).map_err(io)? {
+    if !files.source_stable(&generation)? {
         return Err(MigrationFailure::source_changed(
             "The legacy ledger changed during recovery",
         ));

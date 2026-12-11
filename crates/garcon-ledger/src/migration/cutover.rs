@@ -52,7 +52,6 @@ fn publish_verified(
     input: &CutoverInput<'_>,
     unlink_temporary: impl FnOnce(&Path) -> io::Result<bool>,
 ) -> Result<CutoverOutcome, MigrationFailure> {
-    let io = |error: io::Error| MigrationFailure::from_io(&error);
     let files = input.files;
     if sha256_file_unpaced(input.temporary, input.control)? != input.temporary_sha256 {
         return Err(MigrationFailure::new(
@@ -61,18 +60,17 @@ fn publish_verified(
             "The verified temporary ledger changed before cutover",
         ));
     }
-    if !files.source_stable(input.source).map_err(io)? {
+    if !files.source_stable(input.source)? {
         return Err(MigrationFailure::source_changed(
             "Legacy ledger changed before cutover",
         ));
     }
-    match claim_final_name(files, input.sync_directory).map_err(io)? {
+    match claim_final_name(files, input.sync_directory)? {
         FinalName::Free => {}
         FinalName::Published => return Ok(CutoverOutcome::DestinationExists),
         FinalName::Occupied(reason) => return Err(MigrationFailure::destination_conflict(reason)),
     }
-    let published = fingerprint(input.temporary)
-        .map_err(io)?
+    let published = fingerprint(input.temporary)?
         .ok_or_else(|| {
             MigrationFailure::new(
                 FailureKind::Transient,
@@ -83,12 +81,12 @@ fn publish_verified(
         .identity;
     let target = files.v4();
     input.control.check()?;
-    if publish(input.temporary, &target).map_err(io)? == Publication::DestinationExists {
+    if publish(input.temporary, &target)? == Publication::DestinationExists {
         return Ok(CutoverOutcome::DestinationExists);
     }
     if let Err(error) = directory_barrier(input.sync_directory, &files.directory) {
         withdraw(input, &target, published, Withdrawal::BeforeReadBack);
-        return Err(io(error));
+        return Err(error.into());
     }
     if let Err(failure) = confirm_published(&target, input.receipt) {
         withdraw(input, &target, published, Withdrawal::AfterReadBack);
@@ -169,15 +167,14 @@ fn retire_legacy(
     published: FileIdentity,
     unlink_temporary: impl FnOnce(&Path) -> io::Result<bool>,
 ) -> Result<CutoverOutcome, MigrationFailure> {
-    let io = |error: io::Error| MigrationFailure::from_io(&error);
     let files = input.files;
     let temporary_unlink = unlink_temporary(input.temporary);
-    if !is_published(target, published).map_err(io)? {
+    if !is_published(target, published)? {
         return Err(MigrationFailure::destination_conflict(
             "The published ledger was replaced before the legacy ledger was retired",
         ));
     }
-    if !files.source_stable(input.source).map_err(io)? {
+    if !files.source_stable(input.source)? {
         withdraw(input, target, published, Withdrawal::AfterReadBack);
         return Err(MigrationFailure::source_changed(
             "Legacy ledger changed after publication",

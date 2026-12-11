@@ -164,6 +164,12 @@ impl MigrationFailure {
     }
 }
 
+impl From<io::Error> for MigrationFailure {
+    fn from(error: io::Error) -> Self {
+        Self::from_io(&error)
+    }
+}
+
 struct Diagnosis {
     code: String,
     corrupt: bool,
