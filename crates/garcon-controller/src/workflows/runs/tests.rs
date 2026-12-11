@@ -337,3 +337,48 @@ async fn extends_a_budget_only_with_consent_for_that_run_version_and_total() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn refuses_run_only_work_outside_the_pinned_declarations_before_writing() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let preview = service
+                .preview(&browser(), intent(preview_request(2)))
+                .await
+                .unwrap();
+            let run = service
+                .start(
+                    &browser(),
+                    intent(start_request("start-1", 2, &preview.preview_digest)),
+                )
+                .await
+                .unwrap();
+            let operation = |request_id: &str, action_id: &str| WorkflowAddOperationRequest {
+                request_id: request_id.into(),
+                run_id: run.run_id.clone(),
+                cause_operation_id: "run/missing/1".into(),
+                action_id: action_id.into(),
+                data: BTreeMap::new(),
+            };
+            let error = service
+                .add_operation(&browser(), intent(operation("op-1", "undeclared")))
+                .await
+                .unwrap_err();
+            assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_VALIDATION_FAILED);
+            let error = service
+                .add_operation(&browser(), intent(operation("op-2", "write")))
+                .await
+                .unwrap_err();
+            assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_NOT_FOUND);
+            let after = service
+                .run_detail(&browser(), run.run_id.clone(), None)
+                .await
+                .unwrap();
+            assert_eq!(after.run.journal_version, run.journal_version);
+            assert!(after.trace.is_empty());
+            harness.close().await;
+        })
+        .await;
+}
