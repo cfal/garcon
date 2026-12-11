@@ -31,7 +31,8 @@ use crate::{
         accepted_record, assert_content, require_message_id, require_request_id, validation,
     },
     fork_chat::{
-        ForkChatInput, ForkChatService, ForkCleanupErrors, ForkCreationCleanupError, ForkedChat,
+        ForkChatInput, ForkChatService, ForkCleanupErrors, ForkCreationCleanupError, ForkFidelity,
+        ForkedChat,
     },
     session_commands::{ScheduleAcceptedHttpRun, SessionCommands},
     session_types::{NativeForkCleanup, RunAgentTurnOptions},
@@ -56,7 +57,7 @@ struct ForkSelection {
     target_chat_id: ChatId,
     source: ChatRegistryEntry,
     up_to_ordinal: Option<u64>,
-    allow_handoff_fork: bool,
+    fidelity: ForkFidelity,
 }
 
 impl ForkCommands {
@@ -351,7 +352,9 @@ impl ForkCommands {
             target_chat_id: input.chat_id.clone(),
             source,
             up_to_ordinal: input.up_to_ordinal,
-            allow_handoff_fork: input.allow_handoff_fork.unwrap_or(false),
+            fidelity: ForkFidelity::Ordinary {
+                allow_handoff_fork: input.allow_handoff_fork.unwrap_or(false),
+            },
         })
     }
 }
@@ -471,7 +474,7 @@ impl ForkSelection {
             target_chat_id: &self.target_chat_id,
             signal,
             up_to_ordinal: self.up_to_ordinal,
-            allow_handoff_fork: self.allow_handoff_fork,
+            fidelity: self.fidelity.clone(),
         })
         .await
     }

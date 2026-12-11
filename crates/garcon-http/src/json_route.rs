@@ -33,6 +33,10 @@ pub(crate) struct InvalidRequestBody {
 }
 
 impl InvalidRequestBody {
+    pub(crate) fn message(&self) -> &str {
+        &self.message
+    }
+
     pub(crate) fn response(&self) -> RouteResponse {
         json_error(
             self.message.clone(),
@@ -66,7 +70,7 @@ pub(crate) async fn read_json_request<T: DeserializeOwned>(
     Ok(request?)
 }
 
-fn deserialize_request<T: DeserializeOwned>(
+pub(crate) fn deserialize_request<T: DeserializeOwned>(
     body: &Value,
     code: &'static str,
 ) -> Result<T, InvalidRequestBody> {

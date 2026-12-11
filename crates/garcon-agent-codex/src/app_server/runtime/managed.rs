@@ -45,8 +45,8 @@ use crate::{
         runtime_session_state::{CodexTurnRoutes, FinishSessionOptions, RunningStatus},
         runtime_support::{
             CAPACITY_RETRY_DELAYS, MAX_CAPACITY_RETRIES, NoopLogger, denial_response_for_request,
-            has_terminal_pending_finish, humanize_codex_app_server_error, is_active_session_status,
-            is_capacity_error, is_terminal_session_status, merge_finish_options,
+            humanize_codex_app_server_error, is_active_session_status, is_capacity_error,
+            is_terminal_session_status, merge_finish_options,
         },
         steering::{rejected_codex_steer, steer_codex_session},
     },
@@ -62,7 +62,7 @@ use super::{
     client_events::{BufferedClientEvent, CodexClientEvents},
     permission_events::{CodexApprovalEvents, CodexApprovalRoute},
     source_registry::{
-        CodexSessionSource, CodexSourceActivation, CodexSourceRegistry, PendingFinish,
+        CodexSessionSource, CodexSourceActivation, CodexSourceRegistry, PendingFinish, Reactivation,
     },
     terminal::detached_turn_failure,
     turn_events::{CodexObservedTurnCompletion, dispatch_turn_notification},
@@ -244,7 +244,7 @@ impl CodexAppServerRuntime {
         *active = Some(source.clone());
         events.release()?;
         execution.assert_open()?;
-        let reported_path = source.native_path.borrow().clone();
+        let reported_path = source.native_path();
         if let Some(on_activated) = &request.on_session_activated {
             on_activated(CodexStartedSession {
                 agent_session_id: source.thread_id.clone(),
@@ -263,7 +263,7 @@ impl CodexAppServerRuntime {
             },
         )
         .await?;
-        *source.native_path.borrow_mut() = Some(native_path.clone());
+        source.set_native_path(native_path.clone());
         self.0.utility.clear_thread_list_caches();
         Ok(CodexStartedSession {
             agent_session_id: source.thread_id.clone(),
@@ -284,7 +284,7 @@ impl CodexAppServerRuntime {
             Some(&self.0.attachment_directories),
         )
         .await?;
-        let previous = source.cleanup_attachments.take();
+        let previous = source.take_attachment_cleanup();
         if let Some(cleanup) = previous {
             cleanup.await;
         }
@@ -292,9 +292,7 @@ impl CodexAppServerRuntime {
             attachments.cleanup.await;
             return Err("Codex session ended before starting the turn".into());
         }
-        source
-            .cleanup_attachments
-            .replace(Some(attachments.cleanup));
+        source.set_attachment_cleanup(attachments.cleanup);
         let project_path = &request.activation.project_path;
         let skills = if !project_path.is_empty()
             && parse_leading_slash_command(&request.command).is_some()
@@ -304,17 +302,14 @@ impl CodexAppServerRuntime {
             None
         };
         if request.assert_open().is_err() || !self.is_current(source) {
-            let cleanup = source.cleanup_attachments.borrow_mut().take();
+            let cleanup = source.take_attachment_cleanup();
             if let Some(cleanup) = cleanup {
                 cleanup.await;
             }
             return Err("Codex session ended before starting the turn".into());
         }
-        let generation = source.turn_attempt.get();
-        source
-            .routes
-            .borrow_mut()
-            .expect_turn(request.operation.clone());
+        let generation = source.turn_attempt();
+        source.expect_turn(request.operation.clone());
         let input = TurnStartRequest {
             thread_id: source.thread_id.clone(),
             command: request.command.clone(),
@@ -336,7 +331,7 @@ impl CodexAppServerRuntime {
             let turn_id = response["turn"]["id"]
                 .as_str()
                 .ok_or("Invalid Codex turn/start response id")?;
-            CodexTurnRoutes::adopt_turn(&source.routes, turn_id, request.operation.clone());
+            source.adopt_turn(turn_id, request.operation.clone());
         }
         Ok(())
     }
@@ -444,8 +439,8 @@ impl CodexAppServerRuntime {
                             operation,
                             permission_mode: source.settings.permission_mode(),
                             active: self.is_current(&source)
-                                && is_active_session_status(source.status.get())
-                                && source.routes.borrow().active_turn_id() == Some(turn_id),
+                                && is_active_session_status(source.status())
+                                && source.is_active_turn(turn_id),
                         })
                     })
             }
@@ -486,7 +481,7 @@ impl CodexAppServerRuntime {
                 .borrow()
                 .session_for_client_thread(client, thread_id);
             if let Some(source) = source {
-                let new_turn = source.routes.borrow().operation_for_turn(turn_id).is_none();
+                let new_turn = source.routes(|routes| routes.operation_for_turn(turn_id).is_none());
                 if new_turn && source.settings.is_fenced() {
                     let client = client.clone();
                     let runtime = self.clone();
@@ -499,7 +494,7 @@ impl CodexAppServerRuntime {
                                 .log_error("Codex fenced-turn interruption failed", error.as_ref());
                         }
                     });
-                    let operation = source.routes.borrow().last_or_source_operation();
+                    let operation = source.routes(CodexTurnRoutes::last_or_source_operation);
                     self.finish_session(
                         &source,
                         FinishSessionOptions {
@@ -547,13 +542,9 @@ impl CodexAppServerRuntime {
                     Some(&operation),
                 );
                 if params["willRetry"].as_bool() != Some(true) {
-                    if self.is_current(&source)
-                        && source.routes.borrow().active_turn_id() == Some(turn_id)
-                    {
+                    if self.is_current(&source) && source.is_active_turn(turn_id) {
                         if is_capacity_error(Some(raw)) {
-                            source
-                                .pending_capacity_failure
-                                .replace(Some((turn_id.into(), message.into())));
+                            source.set_capacity_failure(turn_id.into(), message.into());
                             return Ok(());
                         }
                         self.finish_session(
@@ -601,16 +592,11 @@ impl CodexAppServerRuntime {
             );
             return;
         }
-        source.turn_attempt.set(source.turn_attempt.get() + 1);
-        let capacity =
-            source
-                .pending_capacity_failure
-                .borrow_mut()
-                .take()
-                .filter(|(turn_id, _)| {
-                    completion.turn.status == Some(CodexTurnStatus::Failed)
-                        && *turn_id == completion.turn.id
-                });
+        source.advance_turn_attempt();
+        let capacity = source.take_capacity_failure().filter(|(turn_id, _)| {
+            completion.turn.status == Some(CodexTurnStatus::Failed)
+                && *turn_id == completion.turn.id
+        });
         if let Some(message) = failure {
             if completion.turn.status == Some(CodexTurnStatus::Failed)
                 && (capacity.is_some() || is_capacity_error(completion.turn.error.as_deref()))
@@ -637,11 +623,11 @@ impl CodexAppServerRuntime {
             );
             return;
         }
-        source.capacity_retry_count.set(0);
+        source.set_capacity_retries(0);
         let aborted = completion.turn.status == Some(CodexTurnStatus::Interrupted)
-            || source.status.get() == RunningStatus::Interrupting;
-        source.status.set(RunningStatus::Completing);
-        source.routes.borrow_mut().finish_active_turn();
+            || source.status() == RunningStatus::Interrupting;
+        source.set_status(RunningStatus::Completing);
+        source.routes_mut(CodexTurnRoutes::finish_active_turn);
         self.0.utility.clear_thread_list_caches();
         self.finish_session_with_response(
             source,
@@ -678,9 +664,8 @@ impl CodexAppServerRuntime {
         if !self.is_current(source) {
             return;
         }
-        if source.deliveries.get() > 0 {
-            let mut pending = source.pending_finish.borrow_mut();
-            let previous = pending.take();
+        if source.has_deliveries() {
+            let previous = source.take_pending_finish();
             let operation = operation.cloned().or_else(|| {
                 previous
                     .as_ref()
@@ -695,7 +680,7 @@ impl CodexAppServerRuntime {
             } else {
                 response.or_else(|| previous.and_then(|current| current.response))
             };
-            *pending = Some(PendingFinish {
+            source.set_pending_finish(PendingFinish {
                 options,
                 operation,
                 response,
@@ -703,17 +688,19 @@ impl CodexAppServerRuntime {
             return;
         }
         self.0.sources.borrow_mut().finish(source);
-        source.idle_since.set(Some(self.0.clock.now_ms()));
-        source.status.set(if options.failed_message.is_some() {
-            RunningStatus::Failed
-        } else if options.aborted {
-            RunningStatus::Aborted
-        } else {
-            RunningStatus::Completed
-        });
+        source.mark_finished(
+            if options.failed_message.is_some() {
+                RunningStatus::Failed
+            } else if options.aborted {
+                RunningStatus::Aborted
+            } else {
+                RunningStatus::Completed
+            },
+            self.0.clock.now_ms(),
+        );
         self.0.utility.clear_thread_list_caches();
         source.interrupt.clear();
-        source.routes.borrow_mut().finish_active_turn();
+        source.routes_mut(CodexTurnRoutes::finish_active_turn);
         self.cancel_approvals(
             source,
             if options.aborted {
@@ -736,10 +723,10 @@ impl CodexAppServerRuntime {
     }
 
     fn flush_pending_finish(&self, source: &CodexSessionSource) {
-        if source.deliveries.get() != 0 {
+        if source.has_deliveries() {
             return;
         }
-        let pending = source.pending_finish.borrow_mut().take();
+        let pending = source.take_pending_finish();
         if let Some(pending) = pending {
             self.finish_session_with_response(
                 source,
@@ -770,8 +757,8 @@ impl CodexAppServerRuntime {
     fn client_exited(&self, client: &CodexAppServerClient, code: i32) {
         let source = self.0.sources.borrow().for_client(client);
         if let Some(source) = source {
-            if is_active_session_status(source.status.get()) {
-                let operation = source.routes.borrow().source_operation();
+            if is_active_session_status(source.status()) {
+                let operation = source.routes(CodexTurnRoutes::source_operation);
                 self.finish_session(
                     &source,
                     FinishSessionOptions {
@@ -801,7 +788,7 @@ impl CodexAppServerRuntime {
     }
 
     fn clean_attachments(&self, source: &CodexSessionSource) {
-        let cleanup = source.cleanup_attachments.borrow_mut().take();
+        let cleanup = source.take_attachment_cleanup();
         if let Some(cleanup) = cleanup {
             tokio::task::spawn_local(cleanup);
         }
@@ -827,9 +814,9 @@ impl CodexAppServerRuntime {
     pub async fn abort(&self, thread_id: &str) -> bool {
         let source = self.0.sources.borrow().active(thread_id);
         let Some(source) = source else { return false };
-        let active = source.routes.borrow().active_turn_id().map(str::to_owned);
+        let active = source.active_turn_id();
         let Some(turn_id) = active else {
-            source.status.set(RunningStatus::Aborted);
+            source.set_status(RunningStatus::Aborted);
             self.finish_session(
                 &source,
                 FinishSessionOptions {
@@ -840,13 +827,13 @@ impl CodexAppServerRuntime {
             );
             return true;
         };
-        if source.status.get() == RunningStatus::Interrupting {
+        if source.status() == RunningStatus::Interrupting {
             return match source.interrupt.current() {
                 Some(current) => current.await,
                 None => true,
             };
         }
-        source.status.set(RunningStatus::Interrupting);
+        source.set_status(RunningStatus::Interrupting);
         let runtime = self.clone();
         let occupied = Rc::downgrade(&source);
         source
@@ -859,9 +846,9 @@ impl CodexAppServerRuntime {
                 move || {
                     if let Some(source) = occupied.upgrade()
                         && runtime.is_current(&source)
-                        && source.status.get() == RunningStatus::Interrupting
+                        && source.status() == RunningStatus::Interrupting
                     {
-                        source.status.set(RunningStatus::Running);
+                        source.set_status(RunningStatus::Running);
                     }
                 },
             )
@@ -870,7 +857,7 @@ impl CodexAppServerRuntime {
 
     pub fn capture_steer_target(&self, thread_id: &str) -> Option<RuntimeSteerTarget> {
         let source = self.steerable_source(thread_id)?;
-        let turn_id = source.routes.borrow().active_turn_id()?.to_owned();
+        let turn_id = source.active_turn_id()?;
         Some(Rc::new(CapturedSteerTarget {
             source: Rc::downgrade(&source),
             turn_id,
@@ -898,7 +885,7 @@ impl CodexAppServerRuntime {
             .source
             .upgrade()
             .is_some_and(|captured| Rc::ptr_eq(&captured, &source))
-            || source.routes.borrow().active_turn_id() != Some(target.turn_id.as_str())
+            || !source.is_active_turn(&target.turn_id)
         {
             return Ok(rejected_codex_steer(
                 Reason::TurnChanged,
@@ -906,12 +893,12 @@ impl CodexAppServerRuntime {
             ));
         }
         let turn_id = target.turn_id.clone();
-        source.deliveries.set(source.deliveries.get() + 1);
+        source.begin_delivery();
         let runtime = self.clone();
         let task = tokio::task::spawn_local(async move {
             let result =
                 steer_codex_session(&source.client, &source.thread_id, &turn_id, request).await;
-            source.deliveries.set(source.deliveries.get() - 1);
+            source.end_delivery();
             runtime.flush_pending_finish(&source);
             result
         });
@@ -920,14 +907,7 @@ impl CodexAppServerRuntime {
 
     fn steerable_source(&self, thread_id: &str) -> Option<Rc<CodexSessionSource>> {
         self.0.sources.borrow().active(thread_id).filter(|source| {
-            !is_terminal_session_status(source.status.get())
-                && !has_terminal_pending_finish(
-                    source
-                        .pending_finish
-                        .borrow()
-                        .as_ref()
-                        .map(|pending| &pending.options),
-                )
+            !is_terminal_session_status(source.status()) && !source.has_terminal_pending_finish()
         })
     }
 
@@ -937,7 +917,7 @@ impl CodexAppServerRuntime {
             .borrow()
             .active_sources()
             .filter_map(|session| {
-                let status = match session.status.get() {
+                let status = match session.status() {
                     RunningStatus::Running => "running",
                     RunningStatus::Interrupting => "interrupting",
                     RunningStatus::Completing => "completing",
@@ -946,7 +926,7 @@ impl CodexAppServerRuntime {
                 Some(AgentRunningSession {
                     agent_session_id: session.thread_id.clone(),
                     status: Some(status.into()),
-                    started_at: Some(session.started_at.borrow().clone()),
+                    started_at: Some(session.started_at()),
                 })
             })
             .collect()
@@ -997,7 +977,7 @@ impl CodexAppServerRuntime {
             .sources
             .borrow()
             .active(thread_id)
-            .is_some_and(|source| is_active_session_status(source.status.get()))
+            .is_some_and(|source| is_active_session_status(source.status()))
     }
 
     pub fn source_endpoint_id(&self, thread_id: &str) -> Option<Option<String>> {
@@ -1046,18 +1026,18 @@ impl CodexAppServerRuntime {
             .sources
             .borrow()
             .all_sources()
-            .filter_map(|source| source.idle_since.get().map(|idle| (idle, source.clone())))
+            .filter_map(|source| source.idle_since().map(|idle| (idle, source.clone())))
             .collect();
         purge_idle_sessions(
             sources,
             |source| {
                 self.is_current(source)
-                    || is_active_session_status(source.status.get())
+                    || is_active_session_status(source.status())
                     || source.interrupt.current().is_some()
-                    || source.deliveries.get() > 0
+                    || source.has_deliveries()
                     || source.settings.has_pending_configuration()
             },
-            |source| source.idle_since.get().unwrap_or(i64::MAX),
+            |source| source.idle_since().unwrap_or(i64::MAX),
             |_, source| {
                 self.retire_source(&source);
                 tokio::task::spawn_local(self.shutdown_client(&source.client));

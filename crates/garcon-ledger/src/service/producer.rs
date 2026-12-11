@@ -1,5 +1,6 @@
 use std::{
     cell::RefCell,
+    collections::HashMap,
     rc::{Rc, Weak},
 };
 
@@ -23,7 +24,9 @@ use crate::{
     },
     errors::{LedgerError, TranscriptSinkClosedError},
     garcon_command_publication::{
-        GarconCommandDispatch, canonicalize_garcon_producer_rows, dispatch_garcon_commands,
+        CommittedWorkflowSignal, GarconCommandDispatch, ProducerPublication,
+        canonicalize_garcon_producer_rows, canonicalize_managed_producer_rows,
+        committed_workflow_signals, dispatch_garcon_commands,
     },
     garcon_command_request::notice,
     producer_lease::{ProducerLease, ProducerWrite, WriterReadiness},
@@ -45,6 +48,17 @@ pub type LedgerSyncListener<T> = dyn Fn(&T) -> LedgerResult<()>;
 pub type SessionCommitListener =
     dyn for<'a> Fn(TranscriptSessionCommitEvent<'a>) -> LedgerResult<()>;
 pub type RunAbandonedListener = dyn Fn(Rc<TranscriptRunRef>) -> TranscriptCommitWork;
+pub type ProviderRowsCommitListener =
+    dyn for<'a> Fn(&ProviderRowsCommitEvent<'a>) -> LedgerResult<()>;
+
+pub struct ProviderRowsCommitEvent<'a> {
+    pub chat_id: &'a str,
+    pub view_id: &'a TranscriptViewId,
+    pub run_id: Option<&'a str>,
+    pub rows: &'a [LedgerRow],
+    pub workflow_signals: Vec<CommittedWorkflowSignal<'a>>,
+    pub workflow_signal_rejected: bool,
+}
 
 pub struct TranscriptSessionCommitEvent<'a> {
     pub chat_id: &'a str,
@@ -117,6 +131,8 @@ pub(super) struct ProducerState {
     pub(super) retired: Rc<ListenerSet<LedgerSyncListener<RetiredPermissionControl>>>,
     pub(super) actionability: Rc<ListenerSet<LedgerSyncListener<PermissionActionabilityChange>>>,
     pub(super) session_listeners: Rc<ListenerSet<SessionCommitListener>>,
+    pub(super) provider_rows: Rc<ListenerSet<ProviderRowsCommitListener>>,
+    workflow_signal_runs: Rc<RefCell<HashMap<String, String>>>,
     pub(super) run_ended: Rc<ListenerSet<LedgerSyncListener<TranscriptRunRef>>>,
     pub(super) run_abandoned: Rc<ListenerSet<RunAbandonedListener>>,
     pub(super) server_instance_id: String,
@@ -137,6 +153,8 @@ impl ProducerState {
             retired: Rc::default(),
             actionability: Rc::default(),
             session_listeners: Rc::default(),
+            provider_rows: Rc::default(),
+            workflow_signal_runs: Rc::default(),
             run_ended: Rc::default(),
             run_abandoned: Rc::default(),
             server_instance_id: options.server_instance_id.take().unwrap_or_else(random_id),
@@ -195,6 +213,35 @@ impl TranscriptLedgerService {
 
     pub fn subscribe_session_committed(&self, listener: Rc<SessionCommitListener>) -> Subscription {
         self.producers.session_listeners.subscribe_unique(listener)
+    }
+
+    pub fn subscribe_provider_rows_committed(
+        &self,
+        listener: Rc<ProviderRowsCommitListener>,
+    ) -> Subscription {
+        self.producers.provider_rows.subscribe_unique(listener)
+    }
+
+    pub fn accept_workflow_signals(&self, chat_id: &str, run_id: &str) -> Subscription {
+        let runs = self.producers.workflow_signal_runs.clone();
+        runs.borrow_mut().insert(chat_id.into(), run_id.into());
+        let (chat_id, run_id) = (chat_id.to_owned(), run_id.to_owned());
+        Subscription::new(move || {
+            let mut runs = runs.borrow_mut();
+            if runs.get(&chat_id) == Some(&run_id) {
+                runs.remove(&chat_id);
+            }
+        })
+    }
+
+    fn accepts_workflow_signals(&self, chat_id: &str, run_id: Option<&str>) -> bool {
+        run_id.is_some_and(|run_id| {
+            self.producers
+                .workflow_signal_runs
+                .borrow()
+                .get(chat_id)
+                .is_some_and(|accepted| accepted == run_id)
+        })
     }
 
     pub fn subscribe_run_ended_committed(
@@ -431,13 +478,19 @@ impl TranscriptLedgerService {
     ) -> LedgerResult<()> {
         let commit = match event {
             AgentProducerEvent::Rows { rows } => {
-                let publication = canonicalize_garcon_producer_rows(rows)?;
+                let run = self.active_run_id(chat_id);
+                let publication = if self.accepts_workflow_signals(chat_id, run.as_deref()) {
+                    canonicalize_managed_producer_rows(rows)?
+                } else {
+                    canonicalize_garcon_producer_rows(rows)?
+                };
                 let rows = self.store.append(chat_id, view_id, &publication.drafts)?;
                 let disposition = if rows.is_empty() {
                     ProducerWrite::NoOp
                 } else {
                     ProducerWrite::Registered
                 };
+                self.notify_provider_rows(chat_id, view_id, run.as_deref(), &rows, &publication)?;
                 let notify_rows = |rows: Vec<LedgerRow>| {
                     if !rows.is_empty() {
                         self.notifications.notify(TranscriptCommitEvent::Rows {
@@ -453,7 +506,6 @@ impl TranscriptLedgerService {
                     settled(disposition);
                     return Ok(());
                 }
-                let run = self.active_run_id(chat_id);
                 notify_rows(rows.clone());
                 settled(disposition);
                 return dispatch_garcon_commands(
@@ -566,6 +618,33 @@ impl TranscriptLedgerService {
         };
         self.notifications.notify(commit);
         settled(ProducerWrite::Registered);
+        Ok(())
+    }
+
+    fn notify_provider_rows(
+        &self,
+        chat_id: &str,
+        view_id: &TranscriptViewId,
+        run_id: Option<&str>,
+        rows: &[LedgerRow],
+        publication: &ProducerPublication,
+    ) -> LedgerResult<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let event = ProviderRowsCommitEvent {
+            chat_id,
+            view_id,
+            run_id,
+            rows,
+            workflow_signals: committed_workflow_signals(publication, rows)?,
+            workflow_signal_rejected: publication.workflow_signal_rejected,
+        };
+        for listener in self.producers.provider_rows.iter_live() {
+            if let Err(error) = listener(&event) {
+                self.notifications.report_error(error);
+            }
+        }
         Ok(())
     }
 

@@ -30,9 +30,9 @@ pub async fn configure_claude_session_model(
     desired_model: &str,
     options: ClaudeSessionModelOptions<'_>,
 ) -> ExecutorResult<()> {
-    let current = resolve_claude_model(&session.current_model.borrow())?;
+    let current = resolve_claude_model(&session.current_model())?;
     let desired = resolve_claude_model(desired_model)?;
-    let process = session.process.borrow().clone();
+    let process = session.process();
     if let Some(process) = process
         && current.auto_compact_window != desired.auto_compact_window
     {
@@ -48,18 +48,17 @@ pub async fn configure_claude_session_model(
             )
             .await?
             {
-                session.current_model.replace(desired_model.to_owned());
+                session.set_current_model(desired_model);
             }
         } else {
             (options.retire_process)().await?;
         }
     }
-    if session.process.borrow().is_none() {
+    if !session.has_process() {
         assert_current_session(&options)?;
         (options.resume_process)().await?;
     }
-    let needs_model_control = session.process.borrow().is_some()
-        && session.current_model.borrow().as_str() != desired_model;
+    let needs_model_control = session.has_process() && session.current_model() != desired_model;
     if needs_model_control {
         options
             .control_broker
@@ -70,7 +69,7 @@ pub async fn configure_claude_session_model(
             )
             .await?;
     }
-    session.current_model.replace(desired_model.to_owned());
+    session.set_current_model(desired_model);
     Ok(())
 }
 
@@ -84,8 +83,7 @@ async fn try_update_context_window(
 ) -> ExecutorResult<bool> {
     let assert_current_process = || {
         assert_current_session(options)?;
-        if !session.is_current_process(&process.identity) || session.active_turn.borrow().is_some()
-        {
+        if !session.is_current_process(&process.identity) || session.has_active_turn() {
             return Err("Claude process changed during context-window configuration".into());
         }
         Ok(())
@@ -219,7 +217,7 @@ mod tests {
                 on_message: Rc::new(|_| {}), on_failure: Rc::new(|_| {}), on_eof: Rc::new(|| {}),
                 on_exit: Rc::new(|_| {}), max_stdout_frame_bytes: None,
             });
-            session.process.replace(Some(ClaudeSessionProcess { identity: Rc::new(()), transport }));
+            session.attach_process(ClaudeSessionProcess { identity: Rc::new(()), transport });
             let reported = Rc::new(Cell::new(600_000));
             let controls = Rc::new(RefCell::new(Vec::new()));
             let broker = Rc::<ClaudeControlBroker>::new_cyclic(|broker| {
@@ -248,7 +246,7 @@ mod tests {
             let calls = RefCell::new(Vec::new());
             let retire_process = || -> LocalBoxFuture<'_, ExecutorResult<()>> { Box::pin(async {
                 calls.borrow_mut().push("retire");
-                session.process.take();
+                session.take_process();
                 Ok(())
             }) };
             let resume_process = || -> LocalBoxFuture<'_, ExecutorResult<()>> { Box::pin(async {
@@ -260,14 +258,14 @@ mod tests {
                 is_current_session: &|| true, retire_process: &retire_process, resume_process: &resume_process,
             };
             configure_claude_session_model(&session, "synthetic-model[600k]", options()).await.unwrap();
-            assert_eq!(&*session.current_model.borrow(), "synthetic-model[600k]");
+            assert_eq!(session.current_model(), "synthetic-model[600k]");
             assert_eq!(&*controls.borrow(), &["get_settings", "apply_flag_settings", "get_context_usage"]);
             assert!(calls.borrow().is_empty());
 
             controls.borrow_mut().clear();
             configure_claude_session_model(&session, "synthetic-model[700k]", options()).await.unwrap();
             assert_eq!(&*calls.borrow(), &["retire", "resume"]);
-            assert_eq!(&*session.current_model.borrow(), "synthetic-model[700k]");
+            assert_eq!(session.current_model(), "synthetic-model[700k]");
         }).await;
     }
 }

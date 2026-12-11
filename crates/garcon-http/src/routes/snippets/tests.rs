@@ -61,12 +61,14 @@ impl Fixture {
     }
 
     async fn request(&self, method: Method, path: &str, payload: Value) -> (StatusCode, Value) {
+        self.send(method, path, serde_json::to_vec(&payload).unwrap())
+            .await
+    }
+
+    async fn send(&self, method: Method, path: &str, payload: Vec<u8>) -> (StatusCode, Value) {
         let routes = create_snippet_mutation_routes(&self.service);
         let url = Url::parse(&format!("http://localhost{path}")).unwrap();
-        let body = RequestBody::buffered(
-            serde_json::to_vec(&payload).unwrap().into(),
-            Default::default(),
-        );
+        let body = RequestBody::buffered(payload.into(), Default::default());
         let request = Request::builder()
             .method(&method)
             .uri(url.as_str())
@@ -204,6 +206,77 @@ async fn uncertain_catalog_save_returns_the_refusal_and_fences_later_mutations()
             let reopened = Fixture::open(root.path()).await;
             assert_eq!(reopened.service.snapshot(), snapshot);
             reopened.drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn refuses_requests_that_are_not_snippet_writes_with_the_snippet_code() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(root.path()).await;
+            let snippet = update(0, "Review {{arguments}}")["snippet"].clone();
+            for (method, payload) in [
+                (Method::POST, json!({"snippet": snippet})),
+                (
+                    Method::POST,
+                    json!({"expectedRevision": -1, "snippet": snippet}),
+                ),
+                (
+                    Method::POST,
+                    json!({"expectedRevision": "0", "snippet": snippet}),
+                ),
+                (
+                    Method::POST,
+                    json!({"expectedRevision": 0, "snippet": null}),
+                ),
+                (Method::POST, json!([0, snippet])),
+                (
+                    Method::PUT,
+                    json!({"expectedRevision": 0, "snippet": snippet}),
+                ),
+                (
+                    Method::PUT,
+                    json!({"expectedRevision": 0, "id": 7, "snippet": snippet}),
+                ),
+                (Method::DELETE, json!({"expectedRevision": 0})),
+                (Method::DELETE, json!({"expectedRevision": 1.5, "id": ID})),
+                (
+                    Method::PUT,
+                    json!({"expectedRevision": 0, "id": " \u{feff} ", "snippet": snippet}),
+                ),
+                (Method::DELETE, json!({"expectedRevision": 0, "id": ""})),
+            ] {
+                let (status, body) = fixture.request(method, PATH, payload.clone()).await;
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{payload}");
+                assert_eq!(
+                    body["errorCode"],
+                    SnippetErrorCode::VALIDATION_FAILED.as_str(),
+                    "{payload}"
+                );
+                assert_eq!(body["retryable"], false, "{payload}");
+            }
+            for payload in [
+                Value::Null,
+                json!(["review"]),
+                json!("review"),
+                json!({"arguments": {"type": "default"}, "context": {"type": "chat"}}),
+            ] {
+                let (status, body) = fixture.request(Method::POST, EXPAND, payload.clone()).await;
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{payload}");
+                assert_eq!(
+                    body["errorCode"],
+                    SnippetErrorCode::VALIDATION_FAILED.as_str(),
+                    "{payload}"
+                );
+            }
+            let (status, body) = fixture
+                .send(Method::POST, EXPAND, b"{\"shortName\":".to_vec())
+                .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+            fixture.drain().await;
         })
         .await;
 }

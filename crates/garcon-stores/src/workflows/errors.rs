@@ -1,0 +1,115 @@
+use std::fmt;
+
+use crate::error::StoreError;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WorkflowStoreErrorKind {
+    Unavailable,
+    NotFound,
+    Conflict,
+    StaleVersion,
+    IdempotencyConflict,
+    LimitReached,
+    Invalid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowStoreError {
+    pub kind: WorkflowStoreErrorKind,
+    pub message: String,
+}
+
+impl WorkflowStoreError {
+    pub fn new(kind: WorkflowStoreErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+
+    pub fn unavailable() -> Self {
+        Self::new(
+            WorkflowStoreErrorKind::Unavailable,
+            "Workflow storage is unavailable. Restart the server or restore a valid database.",
+        )
+    }
+}
+
+impl fmt::Display for WorkflowStoreError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for WorkflowStoreError {}
+
+pub type WorkflowResult<T> = Result<T, WorkflowStoreError>;
+
+pub(crate) enum Fault {
+    Domain(WorkflowStoreError),
+    Storage(StoreError),
+}
+
+pub(crate) type FaultResult<T> = Result<T, Fault>;
+
+impl From<WorkflowStoreError> for Fault {
+    fn from(error: WorkflowStoreError) -> Self {
+        Self::Domain(error)
+    }
+}
+
+impl From<rusqlite::Error> for Fault {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Storage(error.into())
+    }
+}
+
+impl From<serde_json::Error> for Fault {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Storage(error.into())
+    }
+}
+
+impl From<StoreError> for Fault {
+    fn from(error: StoreError) -> Self {
+        Self::Storage(error)
+    }
+}
+
+impl From<garcon_js::InvalidTimeValue> for Fault {
+    fn from(error: garcon_js::InvalidTimeValue) -> Self {
+        Self::Storage(error.into())
+    }
+}
+
+pub(crate) fn not_found(message: impl Into<String>) -> Fault {
+    WorkflowStoreError::new(WorkflowStoreErrorKind::NotFound, message).into()
+}
+
+pub(crate) fn conflict(message: impl Into<String>) -> Fault {
+    WorkflowStoreError::new(WorkflowStoreErrorKind::Conflict, message).into()
+}
+
+pub(crate) fn invalid(message: impl Into<String>) -> Fault {
+    WorkflowStoreError::new(WorkflowStoreErrorKind::Invalid, message).into()
+}
+
+pub(crate) fn limit_reached(message: impl Into<String>) -> Fault {
+    WorkflowStoreError::new(WorkflowStoreErrorKind::LimitReached, message).into()
+}
+
+pub(crate) fn stale_version(expected: u64, current: u64) -> Fault {
+    WorkflowStoreError::new(
+        WorkflowStoreErrorKind::StaleVersion,
+        format!("The run journal is at version {current}, not {expected}."),
+    )
+    .into()
+}
+
+pub(crate) fn idempotency_conflict() -> Fault {
+    WorkflowStoreError::new(
+        WorkflowStoreErrorKind::IdempotencyConflict,
+        "This operation ID was already used for a different request.",
+    )
+    .into()
+}

@@ -1,0 +1,514 @@
+use std::{path::Path, rc::Rc};
+
+use garcon_base::event_loop::yield_to_event_loop;
+use garcon_chats::store::{ChatRegistry, NewChatRegistryEntry};
+use garcon_contract::{
+    chat_id::{ChatId, parse_chat_id},
+    chat_types::{AssistantMessage, ChatMessage, CommandResultMessage, parse_chat_message},
+    command_output::{CommandCapture, CommandOutcome, CommandOutcomeKind, CommandWorkingDirectory},
+    preambles::ChatPreambleSelection,
+    transcript_notice_details::TranscriptNoticeDetail,
+};
+use garcon_interface::producer::{
+    AgentFinalResponse, AgentProducedRow, AgentProducerEvent, AgentProducerSink,
+    AgentRunFailureDetail, AgentRunOutcome,
+};
+use garcon_ledger::{
+    contracts::{LedgerNoticeDetail, LedgerRowData, transcript_view_id},
+    producer_lease::ProducerLease,
+    service::{TranscriptLedgerService, TranscriptNoticeInput},
+    store::{InitializeViewInput, TranscriptLedgerStore},
+};
+use serde_json::{Value, json};
+use tokio::task::LocalSet;
+
+use super::*;
+
+const CHAT: &str = "1795810498302000";
+const RUN: &str = "managed-turn";
+const OTHER_RUN: &str = "unmanaged-turn";
+const AT: &str = "2026-12-01T09:00:00.000Z";
+const VIEW: &str = "managed-view";
+const SIGNAL: &str = r#"<garcon-workflow-signal signal="finding" key="F-7">{"claim":"Synthetic"}</garcon-workflow-signal>"#;
+
+struct Fixture {
+    store: Rc<TranscriptLedgerStore>,
+    ledger: Rc<TranscriptLedgerService>,
+    observer: Rc<ManagedTurnObserver>,
+    lease: Rc<ProducerLease>,
+    _binding: Subscription,
+    _root: tempfile::TempDir,
+}
+
+impl Fixture {
+    fn sink(&self) -> Rc<dyn AgentProducerSink> {
+        self.lease.sink()
+    }
+
+    fn publish(&self, event: AgentProducerEvent) {
+        self.sink().publish(event).unwrap();
+    }
+
+    fn rows(&self, messages: Vec<ChatMessage>) {
+        self.publish(AgentProducerEvent::Rows {
+            rows: messages
+                .into_iter()
+                .map(|message| AgentProducedRow {
+                    message,
+                    provider_meta: Some(json!({"position": "synthetic"}).into()),
+                })
+                .collect(),
+        });
+    }
+
+    async fn stored(&self) -> Vec<Value> {
+        self.store
+            .with_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| match row.data {
+                LedgerRowData::ProviderRow {
+                    message: ChatMessage::Assistant(message),
+                } => json!({"assistant": message.content}),
+                LedgerRowData::Notice {
+                    detail: LedgerNoticeDetail::Other(detail),
+                    ..
+                } => json!({"notice": detail.as_value()["type"]}),
+                other => json!({"row": other.kind()}),
+            })
+            .collect()
+    }
+
+    fn end(&self, run: &str, outcome: AgentRunOutcome) {
+        self.publish(AgentProducerEvent::RunEnded {
+            run_id: run.into(),
+            outcome,
+            working_directory: None,
+        });
+    }
+}
+
+fn chat() -> ChatId {
+    parse_chat_id(&json!(CHAT)).unwrap()
+}
+
+fn key() -> ManagedTurnKey {
+    ManagedTurnKey {
+        chat_id: chat(),
+        turn_id: RUN.into(),
+    }
+}
+
+fn assistant(content: &str) -> ChatMessage {
+    ChatMessage::Assistant(AssistantMessage {
+        timestamp: AT.into(),
+        content: content.into(),
+        questions: None,
+    })
+}
+
+fn output(channel: &str, offset: u64, content: &str) -> ChatMessage {
+    parse_chat_message(&json!({
+        "type": "command-output", "timestamp": AT, "commandId": "synthetic-command",
+        "channel": channel, "format": "plain", "content": content, "context": null, "offset": offset,
+    }))
+    .unwrap()
+    .unwrap()
+}
+
+fn command_result(exit_code: u64, capture: CommandCapture) -> ChatMessage {
+    ChatMessage::CommandResult(CommandResultMessage::new(
+        AT.into(),
+        "synthetic-command".into(),
+        CommandOutcome {
+            outcome: if exit_code == 0 {
+                CommandOutcomeKind::Finished
+            } else {
+                CommandOutcomeKind::Failed
+            },
+            exit_code: Some(exit_code),
+            signal: None,
+            capture,
+            cwd: CommandWorkingDirectory::Withheld,
+        },
+    ))
+}
+
+async fn fixture(root: tempfile::TempDir) -> Fixture {
+    let store = Rc::new(
+        TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default())
+            .unwrap(),
+    );
+    store
+        .seed_view_for_test(
+            CHAT,
+            InitializeViewInput {
+                view_id: Some(transcript_view_id(VIEW).unwrap()),
+                content_start_ordinal: 1,
+                rows: &[],
+            },
+        )
+        .await
+        .unwrap();
+    let registry = registry(root.path()).await;
+    let ledger = Rc::new(TranscriptLedgerService::new(
+        store.clone(),
+        Default::default(),
+    ));
+    let observer = ManagedTurnObserver::new(registry, ledger.clone());
+    let binding = observer.bind();
+    let lease = ledger.open_producer(CHAT, "test").unwrap();
+    Fixture {
+        store,
+        ledger,
+        observer,
+        lease,
+        _binding: binding,
+        _root: root,
+    }
+}
+
+async fn registry(root: &Path) -> Rc<ChatRegistry> {
+    let registry = ChatRegistry::open(&root.join("registry")).await.unwrap();
+    let mut entry = NewChatRegistryEntry::new(
+        chat(),
+        "test".into(),
+        "model".into(),
+        "/fixture".into(),
+        ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: vec![],
+        },
+    );
+    entry.entry.agent_ownership_epoch = "managed-epoch".into();
+    registry.add_chat(entry).unwrap();
+    registry
+}
+
+async fn settle(
+    watch: &mut ManagedTurnWatch,
+) -> (Vec<ManagedSignalOccurrence>, ManagedTurnEvidence) {
+    let mut signals = Vec::new();
+    loop {
+        match watch.next().await {
+            Some(ManagedTurnEvent::Signal { occurrence }) => signals.push(occurrence),
+            Some(ManagedTurnEvent::Settled { evidence }) => return (signals, evidence),
+            None => panic!("watch finished without settlement"),
+        }
+    }
+}
+
+async fn run<T>(test: impl AsyncFnOnce(Fixture) -> T) -> T {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = fixture(tempfile::tempdir().unwrap()).await;
+            test(fixture).await
+        })
+        .await
+}
+
+#[tokio::test]
+async fn reports_the_exact_turn_text_signal_and_checkpoint() {
+    run(async |fixture| {
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        fixture.rows(vec![assistant(&format!("Draft ready.\n{SIGNAL}"))]);
+        fixture.end(
+            RUN,
+            AgentRunOutcome::Finished {
+                final_response: Some(AgentFinalResponse::Text {
+                    text: "Draft ready.".into(),
+                }),
+            },
+        );
+        let (signals, evidence) = settle(&mut watch).await;
+        assert_eq!(signals.len(), 1);
+        assert_eq!(signals[0].turn, key());
+        assert_eq!(
+            (signals[0].signal.as_str(), signals[0].key.as_str()),
+            ("finding", "F-7")
+        );
+        assert_eq!(signals[0].payload_json, r#"{"claim":"Synthetic"}"#);
+        assert_eq!(signals[0].request_ordinal, 2);
+        assert_eq!(
+            evidence,
+            ManagedTurnEvidence::AgentSucceeded {
+                text: "Draft ready.".into(),
+                checkpoint: ManagedCheckpoint {
+                    source: key(),
+                    transcript_view_id: VIEW.into(),
+                    ordinal: 3,
+                    anchor_ordinal: 1,
+                    agent_ownership_epoch: "managed-epoch".into(),
+                },
+            }
+        );
+        assert!(watch.next().await.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ignores_signals_and_terminals_outside_the_exact_live_turn() {
+    run(async |fixture| {
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.rows(vec![assistant(SIGNAL)]);
+        fixture.ledger.begin_run(CHAT, Some(OTHER_RUN)).unwrap();
+        fixture.rows(vec![assistant(SIGNAL)]);
+        fixture.end(
+            OTHER_RUN,
+            AgentRunOutcome::Finished {
+                final_response: Some(AgentFinalResponse::Text {
+                    text: "Other".into(),
+                }),
+            },
+        );
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        fixture.rows(vec![assistant(&format!(
+            "Example:\n```\n{SIGNAL}\n```\nNo signal here."
+        ))]);
+        fixture.end(RUN, AgentRunOutcome::Interrupted);
+        fixture.rows(vec![assistant(SIGNAL)]);
+        let (signals, evidence) = settle(&mut watch).await;
+        assert!(signals.is_empty());
+        assert_eq!(evidence, ManagedTurnEvidence::Interrupted);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_finished_turn_without_a_live_final_response_is_not_success() {
+    run(async |fixture| {
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        fixture.rows(vec![assistant("Partial")]);
+        fixture.end(
+            RUN,
+            AgentRunOutcome::Finished {
+                final_response: None,
+            },
+        );
+        assert_eq!(
+            settle(&mut watch).await.1,
+            ManagedTurnEvidence::MissingResponse
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn reports_definite_provider_failure() {
+    run(async |fixture| {
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        fixture.end(
+            RUN,
+            AgentRunOutcome::Failed {
+                error: Some(AgentRunFailureDetail {
+                    code: "PROVIDER_FAILURE".into(),
+                    message: Some("Synthetic failure".into()),
+                }),
+            },
+        );
+        assert_eq!(
+            settle(&mut watch).await.1,
+            ManagedTurnEvidence::Failed {
+                code: "PROVIDER_FAILURE".into(),
+                message: Some("Synthetic failure".into()),
+            }
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn reports_a_confirmed_command_exit_with_its_captured_output() {
+    run(async |fixture| {
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        fixture.rows(vec![
+            output("stdout", 0, "line one\n"),
+            output("stderr", 0, "warning\n"),
+            command_result(3, CommandCapture::Complete),
+        ]);
+        fixture.end(
+            RUN,
+            AgentRunOutcome::Failed {
+                error: Some(AgentRunFailureDetail {
+                    code: "PROVIDER_FAILURE".into(),
+                    message: None,
+                }),
+            },
+        );
+        assert_eq!(
+            settle(&mut watch).await.1,
+            ManagedTurnEvidence::CommandSettled {
+                outcome: ManagedCommandOutcome {
+                    exit_code: Some(3),
+                    signal: None,
+                    capture: CommandCapture::Complete,
+                    stdout: "line one\n".into(),
+                    stderr: "warning\n".into(),
+                },
+            }
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_gap_in_command_output_downgrades_complete_capture() {
+    run(async |fixture| {
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        fixture.rows(vec![
+            output("stdout", 4, "tail\n"),
+            command_result(0, CommandCapture::Complete),
+        ]);
+        fixture.end(
+            RUN,
+            AgentRunOutcome::Finished {
+                final_response: Some(AgentFinalResponse::LiteralText {
+                    text: "tail\n".into(),
+                }),
+            },
+        );
+        let ManagedTurnEvidence::CommandSettled { outcome } = settle(&mut watch).await.1 else {
+            panic!("expected a command outcome");
+        };
+        assert_eq!(outcome.capture, CommandCapture::Incomplete);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_publication_gap_makes_the_turn_unknown() {
+    run(async |fixture| {
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        fixture.rows(vec![assistant("Before the gap")]);
+        fixture
+            .ledger
+            .append_notice(
+                CHAT,
+                &transcript_view_id(VIEW).unwrap(),
+                TranscriptNoticeInput {
+                    title: Some("Output not delivered"),
+                    content: "Synthetic gap",
+                    detail: Some(&TranscriptNoticeDetail::PublicationGap),
+                    at: None,
+                },
+            )
+            .unwrap();
+        yield_to_event_loop().await;
+        fixture.end(
+            RUN,
+            AgentRunOutcome::Finished {
+                final_response: Some(AgentFinalResponse::Text {
+                    text: "After".into(),
+                }),
+            },
+        );
+        assert_eq!(
+            settle(&mut watch).await.1,
+            ManagedTurnEvidence::Unknown {
+                reason: ManagedUnknownReason::PublicationGap,
+            }
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn one_watch_per_chat_until_the_previous_watch_is_dropped() {
+    run(async |fixture| {
+        let watch = fixture.observer.watch(key()).unwrap();
+        assert!(fixture.observer.watch(key()).is_err());
+        drop(watch);
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        let observer = Rc::downgrade(&fixture.observer);
+        drop(fixture);
+        assert!(observer.upgrade().is_none());
+        assert_eq!(
+            settle(&mut watch).await.1,
+            ManagedTurnEvidence::Unknown {
+                reason: ManagedUnknownReason::ObserverClosed,
+            }
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_the_registered_managed_run_consumes_signal_text() {
+    run(async |fixture| {
+        let message = format!("Draft.\n{SIGNAL}");
+        fixture.ledger.begin_run(CHAT, Some(OTHER_RUN)).unwrap();
+        fixture.rows(vec![assistant(&message)]);
+        fixture.end(OTHER_RUN, AgentRunOutcome::Interrupted);
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        fixture.rows(vec![assistant(&message)]);
+        fixture.end(
+            RUN,
+            AgentRunOutcome::Finished {
+                final_response: Some(AgentFinalResponse::Text {
+                    text: "Draft.".into(),
+                }),
+            },
+        );
+        let (signals, evidence) = settle(&mut watch).await;
+        assert_eq!(signals.len(), 1);
+        assert!(matches!(
+            evidence,
+            ManagedTurnEvidence::AgentSucceeded { .. }
+        ));
+        fixture.rows(vec![assistant(&message)]);
+        assert_eq!(
+            fixture.stored().await,
+            [
+                json!({"assistant": message}),
+                json!({"row": "run-ended"}),
+                json!({"assistant": "Draft."}),
+                json!({"notice": "workflow-signal"}),
+                json!({"row": "run-ended"}),
+                json!({"assistant": message}),
+            ]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_malformed_signal_in_the_managed_run_stays_visible_and_fails_the_turn() {
+    run(async |fixture| {
+        let malformed = r#"Draft.
+<garcon-workflow-signal signal="finding" key="F-8">not json</garcon-workflow-signal>"#;
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        fixture.rows(vec![assistant(malformed)]);
+        fixture.end(
+            RUN,
+            AgentRunOutcome::Finished {
+                final_response: Some(AgentFinalResponse::Text {
+                    text: "Draft.".into(),
+                }),
+            },
+        );
+        let (signals, evidence) = settle(&mut watch).await;
+        assert!(signals.is_empty());
+        assert_eq!(
+            evidence,
+            ManagedTurnEvidence::Failed {
+                code: MALFORMED_WORKFLOW_SIGNAL_CODE.into(),
+                message: Some("The agent emitted a malformed workflow signal".into()),
+            }
+        );
+        assert_eq!(
+            fixture.stored().await,
+            [json!({"assistant": malformed}), json!({"row": "run-ended"})]
+        );
+    })
+    .await;
+}

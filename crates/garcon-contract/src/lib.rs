@@ -74,6 +74,7 @@ pub mod garcon_start_agent;
 pub mod garcon_stop_agent;
 pub mod garcon_ticket_command;
 pub mod garcon_ticket_result;
+pub mod garcon_workflow_signal;
 pub mod generation_prompts;
 pub mod generation_test_contracts;
 pub mod gh;

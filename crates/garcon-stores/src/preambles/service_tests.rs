@@ -14,8 +14,8 @@ use crate::preambles::{
     project_path_service::ProjectInspectOptions,
 };
 
-#[path = "service_tests/mutation_titles.rs"]
-mod mutation_titles;
+#[path = "service_tests/mutation_validation.rs"]
+mod mutation_validation;
 
 const REMOTE: &str = "11111111-1111-4111-8111-111111111111";
 
