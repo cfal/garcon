@@ -77,6 +77,8 @@ When a JSON input passes through Lua, records remain records and arrays remain a
 
 Each evaluation has independent safety limits: 10 seconds, 100 million Lua instructions, 64 MiB of Lua heap, 512 call frames, 1,000 operations, 1,000 branches and 1,000 signal items per producer. The host also limits retained declarations to 1 MiB, individual data values to 256 KiB and trace data to 2 MiB. Literal Shell input has a separate 16 KiB UTF-8 JSON limit so it fits in one environment variable. Increasing a run's launch budget does not raise any of these limits.
 
+Simulation accepts inputs and individual fixtures of at most 256 KiB, with at most 1,024 fixtures and 1 MiB of scenario data in total. These limits apply to decoded data, independently of the HTTP body limit. A workflow HTTP reply is limited to 8 MiB of encoded JSON. An oversized request is rejected, not truncated. If evaluation is busy, retry validation or simulation later; neither request can start a live run.
+
 ## What the graph means
 
 | Term | Definition |
@@ -176,7 +178,9 @@ An executor reconnect and a controller restart are different. While the controll
 
 Live Preview checks each declared `fork_sources` pair against the resolved agent, source executor, route and known capability before starting the writer. A fork may not change the inherited agent or widen permissions. Some native anchors can be verified only at settlement; simulation always labels native fidelity unverified. Show whether Preview used the same bundle digest as the last simulation; changed bytes require a new preview, not a silent substitution. Each admitted effect attempt, including explicit retries, counts against the confirmed budget.
 
-The controller owns bundles, workflow operations and accepted evidence in private workspace storage, separate from [per-chat ledgers](transcript-ledger-v5-design.md) and search. Executors own provider sessions, files and Shell. Local is a managed worker and both remote dial directions use the [same link](executor/transport.md). A database transaction cannot atomically perform a remote effect. A workflow-store failure must fence workflow mutation and reference deletion without preventing ordinary chats. Simulation has no access to that dispatch path.
+The controller stores bundles, workflow operations and accepted evidence in the private workspace file `workflow-journal.sqlite`, separate from [per-chat ledgers](transcript-ledger-v5-design.md) and search. If the journal cannot open, live routes return `503 WORKFLOW_STORAGE_UNAVAILABLE`. Deletion of resources the journal may reference is refused; ordinary chat and source simulation remain usable. Preserve the journal for recovery rather than deleting it to clear an unknown outcome.
+
+Executors own provider sessions, files and Shell. Local is a managed worker and both remote dial directions use the [same link](executor/transport.md). A database transaction cannot atomically perform a remote effect. Simulation has no access to that dispatch path.
 
 ## Design evidence
 
