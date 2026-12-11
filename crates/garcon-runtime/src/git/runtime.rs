@@ -291,14 +291,15 @@ impl GitRuntime {
         let input = wire_value(&request)?;
         validate_git_request(method, &input)?;
         let requested_path = input["projectPath"].as_str().unwrap_or_default().to_owned();
-        let settled_prefetch = (method == GitMethod::GetReviewDocumentFileBodies
-            && input["purpose"] == "prefetch")
-            .then(|| {
-                input["document"]["documentId"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned()
-            });
+        let settled_prefetch = test_fault::Scope::new(|| {
+            (method == GitMethod::GetReviewDocumentFileBodies && input["purpose"] == "prefetch")
+                .then(|| {
+                    input["document"]["documentId"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned()
+                })
+        });
         let mutation = is_git_mutation(method);
         let state = self.state.clone();
         let signal = state.abort.child_token();
@@ -317,9 +318,7 @@ impl GitRuntime {
                 state.finish(result, &requested_path, fallback)
             })
             .await;
-        if let Some(document) = settled_prefetch {
-            test_fault::reach(PREFETCH_SETTLED, &document).await;
-        }
+        test_fault::reach_scoped(PREFETCH_SETTLED, &settled_prefetch).await;
         result
     }
 
