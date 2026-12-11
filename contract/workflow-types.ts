@@ -111,7 +111,7 @@ export interface WorkflowTraceOperation {
   status: WorkflowOperationStatus;
   data: JsonObject;
   result?: JsonValue;
-  attempts: { number: number; status: WorkflowOperationStatus; chatId?: string }[];
+  attempts: { number: number; status: WorkflowOperationStatus; chatId?: string; reason?: string }[];
   causes: WorkflowCause[];
   forkFrom?: string;
   source?: WorkflowSourceRef;
@@ -220,6 +220,7 @@ export interface WorkflowRun {
 export interface WorkflowRunResponse { run: WorkflowRun }
 export interface WorkflowRunsResponse { runs: WorkflowRun[]; nextCursor?: string }
 export interface WorkflowRunDetail extends WorkflowRunResponse {
+  diagnostic?: WorkflowDiagnostic;
   inputs: JsonObject;
   budget: { launchesUsed: number; maxLaunches: number };
   trace: WorkflowTraceOperation[];
