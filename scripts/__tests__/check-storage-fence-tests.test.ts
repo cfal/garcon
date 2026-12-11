@@ -57,6 +57,20 @@ test('library sections are keyed by their test executable on Windows paths too',
   expect(results.get('garcon_controller')?.get('a::b')).toBe('ok');
 });
 
+test('colored Cargo section headers scope results to the library executable', () => {
+  const results = libraryTestResults([
+    '\x1b[1m\x1b[92m     Running\x1b[0m unittests src/lib.rs (target/ci-test/deps/garcon_controller-89abcdef)',
+    'test store::bulk::tests::renamed ... ok',
+    '\x1b[1m\x1b[92m     Running\x1b[0m unittests src/lib.rs (target/ci-test/deps/garcon_ledger-0123abcd)',
+    'test store::bulk::tests::fenced ... ok',
+    '\x1b[1m\x1b[92m     Running\x1b[0m tests/integration.rs (target/ci-test/deps/integration-4567ef01)',
+    'test store::bulk::tests::renamed ... ok',
+  ].join('\n'));
+  expect(fenceProblems(results, suites)).toEqual([
+    'garcon-ledger store::bulk::tests::renamed did not run in the garcon-ledger library tests',
+  ]);
+});
+
 test('every fence test is declared in its crate and not ignored', () => {
   for (const suite of STORAGE_FENCE_TESTS) {
     expect(suite.tests.length).toBeGreaterThan(0);

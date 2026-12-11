@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from 'node:util';
+
 export interface FenceSuite {
   package: string;
   tests: readonly string[];
@@ -70,7 +72,7 @@ const RESULT = /^test (\S+) \.\.\. (ok|FAILED|ignored)\b/;
 export function libraryTestResults(log: string): Map<string, Map<string, TestStatus>> {
   const results = new Map<string, Map<string, TestStatus>>();
   let current: Map<string, TestStatus> | undefined;
-  for (const line of log.split(/\r?\n/)) {
+  for (const line of stripVTControlCharacters(log).split(/\r?\n/)) {
     const library = LIBRARY_SECTION.exec(line);
     if (library) {
       const target = library[1]!;
