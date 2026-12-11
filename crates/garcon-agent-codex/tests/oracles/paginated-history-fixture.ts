@@ -22,9 +22,13 @@ for await (const line of createInterface({ input: process.stdin })) {
           ? page([answer('first', 'First reply.')], 'second-page')
           : page(mode === 'ambiguous'
             ? [answer('unanchored', 'Unanchored reply.'), answer('last', 'Last reply.')]
-            : [answer('last', 'Last reply.')], null);
+            : [{ ...answer('last', 'Last reply.'), turnId: mode === 'orphan' ? 'missing-turn' : 'turn' }], null);
       break;
     case 'thread/turns/list':
+      if (mode === 'missing-lineage' || mode === 'cyclic-lineage') {
+        process.stdout.write(JSON.stringify({ id, error: { code: -32603, message: mode } }) + '\n');
+        continue;
+      }
       result = page([{
         id: 'turn', items: [], itemsView: 'notLoaded', status: 'completed', error: null,
         startedAt: 1_753_056_000, completedAt: null, durationMs: null,

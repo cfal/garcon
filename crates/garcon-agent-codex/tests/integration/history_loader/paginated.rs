@@ -34,7 +34,7 @@ async fn pagination_and_rollout_evidence_match_bun_for_order_and_failures() {
             "payload":{"type":"item_completed","turn_id":"turn","item":item}
         }))).collect::<String>();
         fs::write(&rollout, evidence).await.unwrap();
-        for mode in ["valid", "ambiguous", "repeated-cursor"] {
+        for mode in ["valid", "ambiguous", "repeated-cursor", "orphan", "missing-lineage", "cyclic-lineage"] {
             let actual_trace = root.join(format!("{mode}.rust.jsonl"));
             let create_client = {
                 let binary = binary.to_str().unwrap().to_owned();
