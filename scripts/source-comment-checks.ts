@@ -162,9 +162,30 @@ function onlyMissingGeneratedAppConfig(config: string, parsed: ts.ParsedCommandL
     && (Array.isArray(raw.files) || Array.isArray(raw.include));
 }
 
-function typeCheckedAsJavaScript(root: string, file: string): boolean {
+type JavaScriptProjectCheck = (file: string) => boolean;
+
+export function javaScriptProjectCheck(parsed: ts.ParsedCommandLine, host = ts.createCompilerHost(parsed.options)): JavaScriptProjectCheck {
+  if (parsed.options.checkJs !== true) return () => false;
+  const canonical = (file: string) => host.getCanonicalFileName(file.replaceAll('\\', '/'));
+  const roots = new Set(parsed.options.allowJs === false ? [] : parsed.fileNames.map(canonical));
+  let program: ts.Program | undefined;
+  return (file) => {
+    if (roots.has(canonical(file))) return true;
+    program ??= ts.createProgram({
+      rootNames: parsed.fileNames,
+      options: parsed.options,
+      projectReferences: parsed.projectReferences,
+      host,
+    });
+    return program.getSourceFile(file) !== undefined;
+  };
+}
+
+function typeCheckedAsJavaScript(root: string, file: string, projects: Map<string, JavaScriptProjectCheck>): boolean {
   for (let directory = dirname(file); ; directory = dirname(directory)) {
     const config = resolve(root, directory, 'tsconfig.json');
+    const cached = projects.get(config);
+    if (cached) return cached(resolve(root, file));
     if (existsSync(config)) {
       const parsed = ts.getParsedCommandLineOfConfigFile(config, {}, {
         ...ts.sys,
@@ -172,19 +193,20 @@ function typeCheckedAsJavaScript(root: string, file: string): boolean {
       });
       if (!parsed) throw new Error(`${config}: TypeScript did not return a parsed configuration`);
       if (parsed.errors.length > 0 && !onlyMissingGeneratedAppConfig(config, parsed)) failProject(config, parsed.errors);
-      const source = ts.sys.resolvePath(resolve(root, file));
-      return parsed.options.checkJs === true && parsed.fileNames.includes(source);
+      const checks = javaScriptProjectCheck(parsed);
+      projects.set(config, checks);
+      return checks(resolve(root, file));
     }
     if (directory === '.') return false;
   }
 }
 
-function isJsdocTypeBlock(root: string, file: string, comment: SourceComment): boolean {
+function isJsdocTypeBlock(root: string, file: string, comment: SourceComment, projects: Map<string, JavaScriptProjectCheck>): boolean {
   if (comment.kind !== 'block' || !comment.raw.startsWith('/**') || !COMMENT_POLICY.jsdocExtensions.includes(extname(file))) return false;
   const lines = comment.text.slice(1).split('\n').map((line) => line.replace(/^\s*\*?\s*/, '')).filter(Boolean);
   return lines.length > 0
     && lines.every((line) => COMMENT_POLICY.jsdocTypeTags.includes(/^(@\w+)\s*\{/.exec(line)?.[1] ?? ''))
-    && typeCheckedAsJavaScript(root, file);
+    && typeCheckedAsJavaScript(root, file, projects);
 }
 
 function isDirective(file: string, comment: SourceComment): boolean {
@@ -194,12 +216,12 @@ function isDirective(file: string, comment: SourceComment): boolean {
     && directive.pattern.test(comment.text));
 }
 
-export function isAllowed(root: string, file: string, comment: SourceComment): boolean {
+export function isAllowed(root: string, file: string, comment: SourceComment, projects = new Map<string, JavaScriptProjectCheck>()): boolean {
   const text = comment.text.trim();
   if (isDirective(file, comment)) return true;
   if ((COMMENT_POLICY.reviewedComments[file] ?? []).some((reviewed) => text.startsWith(reviewed))) return true;
   if (comment.beforeSuppression && COMMENT_POLICY.suppressionReference.test(text)) return true;
-  return isJsdocTypeBlock(root, file, comment);
+  return isJsdocTypeBlock(root, file, comment, projects);
 }
 
 export function candidateFiles(root: string): string[] {
@@ -216,10 +238,11 @@ export function candidateFiles(root: string): string[] {
 
 export async function commentViolations(root: string, files: string[]): Promise<string[]> {
   const violations: string[] = [];
+  const projects = new Map<string, JavaScriptProjectCheck>();
   for (const file of files.filter(inScope)) {
     const source = readFileSync(join(root, file), 'utf8');
     for (const comment of await sourceComments(root, file, source)) {
-      if (!isAllowed(root, file, comment)) violations.push(`${file}:${comment.line}: ${comment.raw.split('\n')[0]}`);
+      if (!isAllowed(root, file, comment, projects)) violations.push(`${file}:${comment.line}: ${comment.raw.split('\n')[0]}`);
     }
   }
   return violations;
