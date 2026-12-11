@@ -516,6 +516,12 @@ async fn bind_controller(
             std::mem::take(&mut resources.test.review_store),
         )
         .await;
+    let workflow_journal = open_workflow_journal(
+        lease.workspace_dir(),
+        clock.clone(),
+        stores.providers.settings_options().retain_provider_references,
+    )
+    .await;
     let chats = start_chats(
         &startup,
         ChatStageInput {
@@ -532,13 +538,6 @@ async fn bind_controller(
         },
     )
     .await?;
-    let workflow_journal = open_workflow_journal(
-        lease.workspace_dir(),
-        clock.clone(),
-        chats.retain_executor_references().clone(),
-        stores.providers.settings_options().retain_provider_references,
-    )
-    .await;
     let features = compose_features(
         &startup,
         chats,
@@ -603,7 +602,7 @@ async fn bind_controller(
         features.features.reviews().close_blocking();
     }
     features.features.start()?;
-    features.workflows.start().await;
+    features.workflows.start();
     #[cfg(test)]
     if let Some(observe) = resources.test.before_listener_bind.take() {
         observe(tickets.clone(), features.features.reviews());
@@ -1055,6 +1054,7 @@ mod tests {
                         "canvases",
                         "workspace writes drain",
                         "features",
+                        "workflows",
                         "tickets",
                     ]
                 );

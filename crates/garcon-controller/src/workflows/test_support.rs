@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use super::{
     driver::ports::{AdmissionGeneration, ManagedExecution, TurnEvents},
     launch::LaunchContext,
+    preview::LiteralAgent,
 };
 
 pub(crate) struct FakeLaunchContext {
@@ -59,7 +60,37 @@ impl LaunchContext for FakeLaunchContext {
         *self.generation.borrow()
     }
 
+    fn literal_agent(&self, executor_id: &str) -> Result<LiteralAgent, String> {
+        if executor_id == "local" {
+            Ok(LiteralAgent {
+                agent_id: "literal-a".into(),
+                command_models: vec!["bash".into()],
+            })
+        } else {
+            Err(format!("Executor {executor_id} has no literal Shell integration."))
+        }
+    }
+
     async fn catalog(&self, executor_id: &str, agent_id: &str) -> Option<Value> {
+        if executor_id == "local" && agent_id == "literal-a" {
+            return Some(json!({"catalog": {
+                "agents": [{
+                    "id": agent_id, "executionPolicy": "literal", "selectionLabel": "Mode",
+                    "inputFormatByModel": {},
+                    "models": [
+                        {"value": "notes", "label": "Notes"},
+                        {"value": "bash", "label": "Bash"}
+                    ],
+                    "defaultModel": "notes",
+                    "supportedPermissionModes": [], "supportedThinkingModes": [],
+                    "supportedProtocols": [], "acceptsApiProviderEndpoints": false,
+                    "requiresStrictModelDiscovery": false,
+                    "supportsFork": false, "supportsForkAtMessage": false,
+                    "defaultSettings": {"ownerId": agent_id, "schemaVersion": 1, "values": {}}
+                }],
+                "apiProviders": []
+            }}));
+        }
         (executor_id == "local").then(|| {
             json!({"catalog": {
                 "agents": [{

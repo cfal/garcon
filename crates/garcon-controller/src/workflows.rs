@@ -12,7 +12,12 @@ mod settlement;
 #[cfg(test)]
 mod test_support;
 
-use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
+use std::{
+    cell::{OnceCell, RefCell},
+    path::Path,
+    rc::Rc,
+    sync::Arc,
+};
 
 use garcon_base::{
     domain_error::DomainError,
@@ -33,6 +38,7 @@ use garcon_http::{
     routes::workflows::{create_workflow_authoring_routes, create_workflow_run_routes},
 };
 use garcon_js::Clock;
+use tokio_util::task::TaskTracker;
 use garcon_remote_client::executor_manager::ExecutorConfigGuards;
 use garcon_stores::{
     api_providers::{access::ApiProviderAccess, service::ApiProviderService},
@@ -50,25 +56,39 @@ use launch::{
 };
 use runs::{UnavailableRuns, WorkflowRunService};
 
-pub(crate) struct OpenedWorkflowJournal(Option<(WorkflowJournal, OpenedJournal)>);
+pub(crate) struct OpenedWorkflowJournal {
+    opened: Option<(WorkflowJournal, OpenedJournal)>,
+    executor_references: Rc<OnceCell<RetainReferences>>,
+}
 
 pub(crate) async fn open_workflow_journal(
     workspace: &Path,
     clock: Rc<dyn Clock>,
-    retain_executor_references: RetainReferences,
     retain_provider_references: Option<RetainReferences>,
 ) -> OpenedWorkflowJournal {
+    let executor_references = Rc::new(OnceCell::<RetainReferences>::new());
     let opened = WorkflowJournal::open(
         workspace,
         WorkflowJournalOptions {
             clock,
-            retain_executor_references: Some(retain_executor_references),
+            retain_executor_references: Some(Rc::new({
+                let bound = executor_references.clone();
+                move |next, current| match bound.get() {
+                    Some(retain) => retain(next, current),
+                    None => Err(Box::new(DomainError::new(
+                        ErrorCode::EXECUTOR_UNAVAILABLE,
+                        "Executor references are not available yet.",
+                        503,
+                        true,
+                    ))),
+                }
+            })),
             retain_provider_references,
             store: Default::default(),
         },
     )
     .await;
-    OpenedWorkflowJournal(match opened {
+    let opened = match opened {
         Ok(opened) => Some(opened),
         Err(error) => {
             create_logger("workflows").warn(&format!(
@@ -77,7 +97,11 @@ pub(crate) async fn open_workflow_journal(
             ));
             None
         }
-    })
+    };
+    OpenedWorkflowJournal {
+        opened,
+        executor_references,
+    }
 }
 
 pub(crate) struct WorkflowDeps<'a> {
@@ -98,6 +122,7 @@ struct LiveWorkflows {
 pub(crate) struct WorkflowFeatures {
     authoring: Rc<WorkflowAuthoringService>,
     live: Option<Rc<LiveWorkflows>>,
+    recovery: TaskTracker,
     routes: RouteMap<Route>,
 }
 
@@ -121,9 +146,13 @@ impl WorkflowFeatures {
                 api_providers: ApiProviderService::new(providers.clone()),
             }),
             executors: chats.executors().clone(),
+            directory: chats.agent_directory().clone(),
             generations: AdmissionGenerations::attach(&chats.settings, &providers, chats.executors()),
         });
-        let live = journal.0.map(|(journal, opened)| {
+        let _ = journal
+            .executor_references
+            .set(chats.retain_executor_references().clone());
+        let live = journal.opened.map(|(journal, opened)| {
             compose_live(chats, journal, opened, chat_ids, launch.clone())
         });
         guard_executor_removal(chats, live.clone());
@@ -141,6 +170,7 @@ impl WorkflowFeatures {
         Ok(Self {
             authoring,
             live,
+            recovery: TaskTracker::new(),
             routes,
         })
     }
@@ -157,14 +187,16 @@ impl WorkflowFeatures {
         })
     }
 
-    pub(crate) async fn start(&self) {
-        let Some(live) = &self.live else {
+    pub(crate) fn start(&self) {
+        let Some(live) = self.live.clone() else {
             return;
         };
-        let opened = live.opened.borrow_mut().take();
-        if let Some(opened) = opened {
+        let Some(opened) = live.opened.borrow_mut().take() else {
+            return;
+        };
+        self.recovery.spawn_local(async move {
             live.driver.recover(&opened).await;
-        }
+        });
     }
 
     pub(crate) fn seal(&self) {
@@ -174,7 +206,10 @@ impl WorkflowFeatures {
     }
 
     pub(crate) async fn close(&self) {
+        self.recovery.close();
         if let Some(live) = &self.live {
+            live.driver.seal();
+            self.recovery.wait().await;
             live.driver.drain().await;
             live.observer.borrow_mut().take();
             live.journal.close().await;

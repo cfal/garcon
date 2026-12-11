@@ -17,7 +17,7 @@ use garcon_contract::{
 use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_execution::agent_start_selection_service::AgentStartSelectionService;
-use garcon_remote_client::executor_manager::ExecutorManager;
+use garcon_remote_client::{directory::AgentDirectory, executor_manager::ExecutorManager};
 use garcon_stores::workflows::records::RunSnapshot;
 use garcon_base::subscription::Subscription;
 use garcon_stores::{
@@ -31,9 +31,9 @@ use serde_json::Value;
 
 use super::driver::ports::{AdmissionGeneration, ApprovedLaunch, LaunchAdmission, LaunchCheck};
 use super::errors::{conflict, consent_required, not_found, preview_changed};
-use super::preview::shell_mode_unverified;
 use super::preview::{
-    LaunchPreview, PreviewContext, ResolvedAction, ResolvedTarget, resolve_launch_preview,
+    LaunchPreview, LiteralAgent, PreviewContext, ResolvedAction, ResolvedTarget,
+    resolve_launch_preview,
 };
 
 #[async_trait(?Send)]
@@ -41,6 +41,7 @@ pub(crate) trait LaunchContext {
     fn execution_defaults(&self) -> RemoteExecutionDefaults;
     fn executor_ready(&self, executor_id: &str) -> bool;
     fn generation(&self) -> AdmissionGeneration;
+    fn literal_agent(&self, executor_id: &str) -> Result<LiteralAgent, String>;
     async fn catalog(&self, executor_id: &str, agent_id: &str) -> Option<Value>;
 }
 
@@ -48,6 +49,7 @@ pub(crate) struct WorkspaceLaunchContext {
     pub(crate) settings: Rc<SettingsStore>,
     pub(crate) selection: Rc<AgentStartSelectionService>,
     pub(crate) executors: Rc<ExecutorManager>,
+    pub(crate) directory: Rc<AgentDirectory>,
     pub(crate) generations: AdmissionGenerations,
 }
 
@@ -128,6 +130,26 @@ impl LaunchContext for WorkspaceLaunchContext {
 
     fn generation(&self) -> AdmissionGeneration {
         self.generations.current()
+    }
+
+    fn literal_agent(&self, executor_id: &str) -> Result<LiteralAgent, String> {
+        let integrations = self
+            .directory
+            .list(Some(executor_id))
+            .map_err(|error| format!("Executor {executor_id} is unavailable: {error}"))?;
+        let mut literal = integrations.iter().filter_map(|integration| {
+            Some(LiteralAgent {
+                agent_id: integration.descriptor.id.clone(),
+                command_models: integration.literal_execution.as_ref()?.command_models.clone(),
+            })
+        });
+        match (literal.next(), literal.next()) {
+            (Some(agent), None) => Ok(agent),
+            (None, _) => Err(format!("Executor {executor_id} has no literal Shell integration.")),
+            (Some(_), Some(_)) => Err(format!(
+                "Executor {executor_id} has more than one literal Shell integration."
+            )),
+        }
     }
 
     async fn catalog(&self, executor_id: &str, agent_id: &str) -> Option<Value> {
@@ -231,8 +253,22 @@ pub(crate) async fn plan_launch(
     context: &dyn LaunchContext,
     request: &LaunchRequest<'_>,
 ) -> LaunchPlan {
+    let literals = shell_executors(request.program, request.target)
+        .into_iter()
+        .map(|executor_id| {
+            let literal = context.literal_agent(&executor_id);
+            (executor_id, literal)
+        })
+        .collect::<BTreeMap<_, _>>();
+    let literal_targets = literals.iter().filter_map(|(executor_id, literal)| {
+        Some((executor_id.clone(), literal.as_ref().ok()?.agent_id.clone()))
+    });
     let mut catalogs = BTreeMap::new();
-    for pair in agent_targets(request.program, request.target) {
+    for pair in agent_targets(request.program, request.target)
+        .into_iter()
+        .chain(literal_targets)
+        .collect::<BTreeSet<_>>()
+    {
         if let Some(catalog) = context.catalog(&pair.0, &pair.1).await {
             catalogs.insert(pair, catalog);
         }
@@ -243,6 +279,7 @@ pub(crate) async fn plan_launch(
         target: request.target,
         defaults: &defaults,
         catalogs: &catalogs,
+        literals: &literals,
         budget: request.budget,
     });
     preview
@@ -344,7 +381,7 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
             return Err(conflict("A fork must run on the executor of its source."));
         }
         let Some(agent) = target.agent else {
-            return Err(shell_mode_unverified());
+            return Err(conflict("A user decision is not a launchable workflow action."));
         };
         let generation = self.launch.generation();
         if generation != before {
@@ -368,6 +405,21 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
         }
         Ok(())
     }
+}
+
+fn shell_executors(program: &WorkflowProgram, target: &WorkflowTarget) -> BTreeSet<String> {
+    program
+        .actions
+        .iter()
+        .filter(|action| action.kind == WorkflowActionKind::Shell)
+        .map(|action| {
+            action
+                .settings
+                .executor_id
+                .clone()
+                .unwrap_or_else(|| target.executor_id.clone())
+        })
+        .collect()
 }
 
 fn agent_targets(program: &WorkflowProgram, target: &WorkflowTarget) -> BTreeSet<(String, String)> {

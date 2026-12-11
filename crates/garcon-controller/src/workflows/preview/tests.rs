@@ -76,8 +76,45 @@ fn preview(
         target: &target(),
         defaults,
         catalogs,
+        literals: &literals(),
         budget: &WorkflowBudget { max_launches: 6 },
     })
+}
+
+fn literals() -> BTreeMap<String, Result<LiteralAgent, String>> {
+    BTreeMap::from([
+        (
+            "local".to_owned(),
+            Ok(LiteralAgent {
+                agent_id: "literal-a".into(),
+                command_models: vec!["bash".into(), "zsh".into()],
+            }),
+        ),
+        (
+            "remote-b".to_owned(),
+            Err("Executor remote-b has no literal Shell integration.".into()),
+        ),
+    ])
+}
+
+fn literal_catalog(models: &[&str], default_model: &str) -> Value {
+    json!({"catalog": {
+        "agents": [{
+            "id": "literal-a", "executionPolicy": "literal", "selectionLabel": "Mode",
+            "inputFormatByModel": {},
+            "models": models
+                .iter()
+                .map(|model| json!({"value": model, "label": model}))
+                .collect::<Vec<_>>(),
+            "defaultModel": default_model,
+            "supportedPermissionModes": [], "supportedThinkingModes": [],
+            "supportedProtocols": [], "acceptsApiProviderEndpoints": false,
+            "requiresStrictModelDiscovery": false,
+            "supportsFork": false, "supportsForkAtMessage": false,
+            "defaultSettings": {"ownerId": "literal-a", "schemaVersion": 1, "values": {}}
+        }],
+        "apiProviders": []
+    }})
 }
 
 fn catalogs(entries: &[(&str, bool, bool)]) -> BTreeMap<(String, String), Value> {
@@ -236,7 +273,7 @@ fn binds_declared_targets_and_refuses_agents_missing_from_their_executor() {
 }
 
 #[test]
-fn shows_shell_scripts_and_charges_only_effectful_actions() {
+fn resolves_shell_to_an_offered_command_mode_and_charges_only_effects() {
     let mut shell = action("check", WorkflowActionKind::Shell);
     shell.script = Some("printf synthetic".into());
     let mut review = action("review", WorkflowActionKind::UserDecision);
@@ -244,21 +281,52 @@ fn shows_shell_scripts_and_charges_only_effectful_actions() {
         id: "approved".into(),
         fields: WorkflowSchema::new(),
     }];
-    let program = program(vec![shell, review]);
-    let preview = preview(
-        &program,
-        &defaults(PermissionMode::Default),
-        &BTreeMap::new(),
+    let shell_program = program(vec![shell, review]);
+    let mut catalogs = BTreeMap::new();
+    catalogs.insert(
+        ("local".to_owned(), "literal-a".to_owned()),
+        literal_catalog(&["notes", "fish", "zsh", "bash"], "notes"),
     );
-    let [shell, review] = preview.actions.as_slice() else {
+    let resolved = preview(&shell_program, &defaults(PermissionMode::Default), &catalogs);
+    assert!(resolved.is_launchable(), "{:?}", resolved.diagnostics);
+    let [shell, review] = resolved.actions.as_slice() else {
         panic!("two actions");
     };
     assert_eq!(shell.script.as_deref(), Some("printf synthetic"));
     assert_eq!(shell.settings.executor_id.as_deref(), Some("local"));
+    assert_eq!(shell.settings.agent_id.as_deref(), Some("literal-a"));
+    assert_eq!(shell.settings.model.as_deref(), Some("zsh"));
     assert_eq!(shell.max_activations, 6);
     assert_eq!(review.settings, WorkflowSettings::default());
     assert!(review.inherited.is_empty());
     assert_eq!(review.max_activations, 0);
+    catalogs.insert(
+        ("local".to_owned(), "literal-a".to_owned()),
+        literal_catalog(&["notes", "bash"], "bash"),
+    );
+    let chosen = preview(&shell_program, &defaults(PermissionMode::Default), &catalogs);
+    assert_eq!(chosen.actions[0].settings.model.as_deref(), Some("bash"));
+    catalogs.insert(
+        ("local".to_owned(), "literal-a".to_owned()),
+        literal_catalog(&["notes", "notes-markdown"], "notes"),
+    );
+    let refused = preview(&shell_program, &defaults(PermissionMode::Default), &catalogs);
+    assert!(!refused.is_launchable());
+    assert_eq!(
+        refused.diagnostics[0].message,
+        "Action check: executor local offers no Shell command mode."
+    );
+    let mut elsewhere = action("elsewhere", WorkflowActionKind::Shell);
+    elsewhere.settings.executor_id = Some("remote-b".into());
+    let missing = preview(
+        &program(vec![elsewhere]),
+        &defaults(PermissionMode::Default),
+        &catalogs,
+    );
+    assert_eq!(
+        missing.diagnostics[0].message,
+        "Executor remote-b has no literal Shell integration."
+    );
 }
 
 #[test]

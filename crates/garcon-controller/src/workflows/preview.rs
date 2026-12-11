@@ -1,9 +1,7 @@
 use std::collections::BTreeMap;
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     chat_modes::PermissionMode,
-    error_codes::ErrorCode,
     settings::RemoteExecutionDefaults,
     start_selection::{
         ExplicitModes, PreviewStartSelection, RequestedModelSelection, RequestedStartSelection,
@@ -18,11 +16,18 @@ use garcon_contract::{
 use garcon_js::OptionalNullable;
 use serde_json::Value;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LiteralAgent {
+    pub(crate) agent_id: String,
+    pub(crate) command_models: Vec<String>,
+}
+
 pub(crate) struct PreviewContext<'a> {
     pub(crate) program: &'a WorkflowProgram,
     pub(crate) target: &'a WorkflowTarget,
     pub(crate) defaults: &'a RemoteExecutionDefaults,
     pub(crate) catalogs: &'a BTreeMap<(String, String), Value>,
+    pub(crate) literals: &'a BTreeMap<String, Result<LiteralAgent, String>>,
     pub(crate) budget: &'a WorkflowBudget,
 }
 
@@ -142,8 +147,21 @@ fn resolve_action(
             })
         }
         WorkflowActionKind::Shell => {
-            diagnostics.push(shell_mode_unverified_diagnostic(&action.id));
-            None
+            let (previewed, agent_id) = resolve_literal(context, action, &executor_id)
+                .map_err(|message| diagnostics.push(error("workflow-shell-selection", message)))
+                .ok()?;
+            requires_bypass = previewed.requires_bypass_confirmation();
+            let selection = previewed.effective;
+            inherited.push("model".into());
+            shown.agent_id = Some(agent_id.clone());
+            shown.model = Some(selection.model_selection.model.clone());
+            shown.permission_mode = Some(selection.permission_mode);
+            shown.thinking_mode = Some(selection.thinking_mode);
+            Some(ResolvedAgent {
+                agent_id,
+                selection,
+                provider_revision: None,
+            })
         }
         WorkflowActionKind::UserDecision => None,
     };
@@ -180,6 +198,59 @@ fn resolve_action(
             requires_bypass,
         },
     ))
+}
+
+fn resolve_literal(
+    context: &PreviewContext<'_>,
+    action: &WorkflowAction,
+    executor_id: &str,
+) -> Result<(PreviewStartSelection, String), String> {
+    let literal = context
+        .literals
+        .get(executor_id)
+        .ok_or_else(|| format!("Executor {executor_id} has no literal Shell integration."))?
+        .clone()?;
+    let catalog = context
+        .catalogs
+        .get(&(executor_id.to_owned(), literal.agent_id.clone()))
+        .ok_or_else(|| format!("The Shell catalog is not available on executor {executor_id}."))?;
+    let agent = require_catalog_agent(catalog, &literal.agent_id).map_err(|error| error.message)?;
+    let offered = agent.as_value()["models"]
+        .as_array()
+        .map(|models| {
+            models
+                .iter()
+                .filter_map(|model| model["value"].as_str())
+                .filter(|model| literal.command_models.iter().any(|command| command == model))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let default = agent.as_value()["defaultModel"].as_str();
+    let model = default
+        .filter(|model| offered.contains(model))
+        .or_else(|| offered.first().copied())
+        .ok_or_else(|| {
+            format!(
+                "Action {}: executor {executor_id} offers no Shell command mode.",
+                action.id
+            )
+        })?
+        .to_owned();
+    let selection = preview_start_selection(
+        catalog,
+        Some(context.defaults),
+        &RequestedStartSelection {
+            agent_id: literal.agent_id.clone(),
+            model_selection: RequestedModelSelection {
+                provider_id: OptionalNullable::ABSENT,
+                endpoint_id: None,
+                model,
+            },
+            modes: ExplicitModes::default(),
+        },
+    )
+    .map_err(|error| format!("Action {}: {}", action.id, error.message))?;
+    Ok((selection, literal.agent_id))
 }
 
 fn resolve_agent(
@@ -331,24 +402,6 @@ fn permission_rank(mode: PermissionMode) -> u8 {
         PermissionMode::ManualBypass => 3,
         PermissionMode::BypassPermissions => 4,
     }
-}
-
-const SHELL_MODE_UNVERIFIED: &str = "Literal Shell actions need a verified command mode, which this build cannot confirm yet.";
-
-pub(crate) fn shell_mode_unverified() -> DomainError {
-    DomainError::new(
-        ErrorCode::WORKFLOW_PREVIEW_CHANGED,
-        SHELL_MODE_UNVERIFIED,
-        409,
-        false,
-    )
-}
-
-fn shell_mode_unverified_diagnostic(action_id: &str) -> WorkflowDiagnostic {
-    error(
-        "workflow-shell-mode-unverified",
-        format!("Action {action_id}: {SHELL_MODE_UNVERIFIED}"),
-    )
 }
 
 fn error(code: &str, message: String) -> WorkflowDiagnostic {

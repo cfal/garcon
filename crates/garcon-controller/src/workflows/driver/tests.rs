@@ -726,6 +726,7 @@ fn receipt(operation: &str) -> Receipt {
     Receipt {
         actor: "user-a".into(),
         operation_id: operation.into(),
+        intent_digest: format!("intent-{operation}"),
     }
 }
 
