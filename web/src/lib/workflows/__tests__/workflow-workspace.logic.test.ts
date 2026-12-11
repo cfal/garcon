@@ -11,7 +11,8 @@ import {
 	type WorkflowDraftStorage,
 } from '../drafts/workflow-draft-storage.js';
 import type { WorkflowRunViewSnapshot } from '../runs/workflow-run-session.svelte.js';
-import type { WorkflowIntentReceiptSnapshot } from '../launch/workflow-intent-receipt.svelte.js';
+import type { WorkflowStartIntent } from '../launch/workflow-launch.svelte.js';
+import { MemoryIntentReceiptStorage } from './workflow-receipt-storage.js';
 import { WorkflowWorkspace } from '../workflow-workspace.svelte.js';
 import { memoryRunReceiptStorage } from '../runs/workflow-run-receipts.js';
 import { outstanding } from './workflow-fixtures.js';
@@ -20,7 +21,8 @@ import { workflowEditorSurface, workflowRunSurface } from '$lib/workspace/surfac
 function harness() {
 	const drafts = new Map<string, string>();
 	const views = new Map<string, WorkflowRunViewSnapshot>();
-	const receipts = new Map<string, WorkflowIntentReceiptSnapshot>();
+	const receiptStorage = new MemoryIntentReceiptStorage();
+	const receipts = receiptStorage.entries;
 	const draftStorage: WorkflowDraftStorage = {
 		read: (draftId) => parsePersistedWorkflowDraft(draftId, drafts.get(draftId) ?? null),
 		write: (draft) => {
@@ -36,14 +38,7 @@ function harness() {
 		simulate: never,
 		loadEditorRuntime: never,
 		draftStorage,
-		startReceiptStorage: {
-			read: (scope) => receipts.get(scope) ?? null,
-			write: (scope, snapshot) => {
-				if (snapshot) receipts.set(scope, snapshot);
-				else receipts.delete(scope);
-			},
-			removeAll: () => receipts.clear(),
-		},
+		receiptStorage,
 		runReceiptStorage: memoryRunReceiptStorage(),
 		runViewStorage: {
 			read: (runId) => views.get(runId) ?? null,
@@ -421,22 +416,29 @@ describe('workflow workspace run receipts', () => {
 });
 
 describe('published revision start receipts', () => {
+	const intent: WorkflowStartIntent = {
+		target: { executorId: 'local', projectPath: '/synthetic', agentId: 'shell' },
+		maxLaunches: 3,
+		previewDigest: 'sha256:preview',
+		confirmBypass: false,
+	};
+
 	it('keeps one persisted receipt per owner, definition and revision', () => {
 		const first = harness();
 		first.workspace.setOwner('owner-a');
 		const revisionOne = first.workspace.publishedStartReceipt('definition-a', 1);
 		const revisionTwo = first.workspace.publishedStartReceipt('definition-a', 2);
 		expect(first.workspace.publishedStartReceipt('definition-a', 1)).toBe(revisionOne);
-		const claimed = revisionOne.claim('["sha256:preview",false]');
-		revisionOne.settle(claimed, new TypeError('Failed to fetch'));
-		expect(revisionTwo.current).toBeNull();
+		const claim = revisionOne.claim('["sha256:preview",false]', null, () => intent);
+		if (!claim.ok) throw new Error('claim refused');
+		revisionOne.settle(claim.receipt, new TypeError('Failed to fetch'));
+		expect(revisionTwo.pending).toBeNull();
 		const reloaded = new WorkflowWorkspace(first.deps);
 		reloaded.setOwner('owner-a');
 		const restored = reloaded.publishedStartReceipt('definition-a', 1);
-		expect(restored.uncertain).toBe(true);
-		expect(restored.claim('["sha256:preview",false]').requestId).toBe(claimed.requestId);
+		expect(restored.pending).toEqual(claim.receipt);
 		reloaded.setOwner('owner-b');
 		expect(first.receipts.size).toBe(0);
-		expect(reloaded.publishedStartReceipt('definition-a', 1).current).toBeNull();
+		expect(reloaded.publishedStartReceipt('definition-a', 1).pending).toBeNull();
 	});
 });

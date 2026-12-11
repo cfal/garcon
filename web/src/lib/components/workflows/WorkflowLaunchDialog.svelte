@@ -6,8 +6,10 @@
 	import { convertFieldValue } from '$lib/workflows/simulation/workflow-scenario.svelte.js';
 	import { previewWorkflow, startWorkflow } from '$lib/api/workflows.js';
 	import { getExecutors, getModelCatalog, getWorkspaceContext } from '$lib/context';
-	import { WorkflowLaunchState } from '$lib/workflows/launch/workflow-launch.svelte.js';
-	import type { WorkflowIntentReceipt } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
+	import {
+		WorkflowLaunchState,
+		type WorkflowStartReceipt,
+	} from '$lib/workflows/launch/workflow-launch.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import { operationKindLabel } from './workflow-labels.js';
 	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
@@ -27,7 +29,7 @@
 		inputs?: () => JsonObject | null;
 		inputSchema?: WorkflowSchema;
 		lastSimulationDigest?: string | null;
-		receipt: WorkflowIntentReceipt;
+		receipt: WorkflowStartReceipt;
 		onstarted: (run: WorkflowRun) => void;
 		onclose: () => void;
 	} = $props();
@@ -170,17 +172,38 @@
 				{/if}
 			{/if}
 			{#if launch.outcomeUnknown}
-				<p role="alert" class="text-status-warning-foreground" data-workflow-start-uncertain>
-					{m.workflow_launch_outcome_unknown({ detail: launch.error ?? m.workflow_launch_previous_attempt() })}
+				{@const detail = launch.error ?? m.workflow_launch_previous_attempt()}
+				<p
+					role="alert"
+					class="text-status-warning-foreground"
+					data-workflow-start-uncertain
+					data-workflow-start-recovery={launch.recovery}
+				>
+					{launch.recovery === 'retry'
+						? m.workflow_launch_unknown_retry({ detail })
+						: m.workflow_launch_unknown_blocked({ detail })}
 				</p>
 			{:else if launch.error}
 				<p role="alert" class="text-destructive">{launch.error}</p>
+			{/if}
+			{#if launch.refusal === 'unrecorded'}
+				<p role="alert" class="text-destructive" data-workflow-start-refused>{m.workflow_launch_unrecorded()}</p>
+			{:else if launch.refusal === 'stale'}
+				<p role="status" data-workflow-start-changed>{m.workflow_launch_changed()}</p>
 			{/if}
 		</div>
 		<Dialog.Footer>
 			<button type="button" class="workflow-button" disabled={launch.starting} onclick={onclose}
 				>{m.workflow_cancel()}</button
 			>
+			{#if launch.outcomeUnknown}
+				<button
+					type="button"
+					class="workflow-button"
+					onclick={() => launch.discardUnknownStart()}
+					data-workflow-start-discard>{m.workflow_launch_discard_unknown()}</button
+				>
+			{/if}
 			<button
 				type="button"
 				class="workflow-button workflow-button-primary"
@@ -188,7 +211,13 @@
 				onclick={() => void start()}
 				data-workflow-start
 			>
-				{launch.starting ? m.workflow_launch_starting() : m.workflow_launch_start()}
+				{#if launch.starting}
+					{m.workflow_launch_starting()}
+				{:else if launch.recovery === 'retry'}
+					{m.workflow_launch_retry()}
+				{:else}
+					{m.workflow_launch_start()}
+				{/if}
 			</button>
 		</Dialog.Footer>
 	</Dialog.Content>

@@ -2,7 +2,7 @@
 	import { untrack } from 'svelte';
 	import { setExecutors, setModelCatalog, setWorkspaceContext } from '$lib/context';
 	import type { WorkflowRun, WorkflowSchema } from '$shared/workflow-types';
-	import type { WorkflowIntentReceipt } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
+	import type { WorkflowStartReceipt } from '$lib/workflows/launch/workflow-launch.svelte.js';
 	import WorkflowLaunchDialog from '../WorkflowLaunchDialog.svelte';
 
 	let {
@@ -11,7 +11,7 @@
 		inputSchema,
 		onstarted,
 	}: {
-		receipt: WorkflowIntentReceipt;
+		receipt: WorkflowStartReceipt;
 		revision: number;
 		inputSchema: WorkflowSchema;
 		onstarted: (run: WorkflowRun) => void;

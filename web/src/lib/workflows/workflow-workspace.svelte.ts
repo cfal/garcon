@@ -26,10 +26,8 @@ import {
 	workflowPreset,
 	type WorkflowPresetId,
 } from './simulation/workflow-presets.js';
-import {
-	WorkflowIntentReceipt,
-	type WorkflowIntentReceiptStorage,
-} from './launch/workflow-intent-receipt.svelte.js';
+import { WorkflowIntentReceipt } from './launch/workflow-intent-receipt.svelte.js';
+import { parseStartIntent, type WorkflowStartReceipt } from './launch/workflow-launch.svelte.js';
 import {
 	WorkflowRunSession,
 	type WorkflowRunApi,
@@ -43,7 +41,6 @@ export interface WorkflowWorkspaceDeps
 	extends Omit<WorkflowDraftSessionDeps, 'editorSettings' | 'storage'> {
 	draftStorage: WorkflowDraftStorage;
 	runViewStorage: WorkflowRunViewStorage;
-	startReceiptStorage: WorkflowIntentReceiptStorage;
 	runReceiptStorage: WorkflowRunReceiptStorage;
 	runApi: WorkflowRunApi;
 	listRuns(cursor: string | undefined, signal: AbortSignal): Promise<WorkflowRunsResponse>;
@@ -66,20 +63,17 @@ export class WorkflowWorkspace {
 	#olderRunsCursor = $state<string | null>(null);
 	readonly #receipts: WorkflowRunReceipts;
 
-	readonly #publishedStartReceipts = new Map<string, WorkflowIntentReceipt>();
+	readonly #publishedStartReceipts = new Map<string, WorkflowStartReceipt>();
 
 	constructor(private readonly deps: WorkflowWorkspaceDeps) {
 		this.#receipts = new WorkflowRunReceipts(deps.runReceiptStorage, () => this.#owner);
 	}
 
-	publishedStartReceipt(definitionId: string, revision: number): WorkflowIntentReceipt {
-		const scope = JSON.stringify([this.#owner, definitionId, revision]);
+	publishedStartReceipt(definitionId: string, revision: number): WorkflowStartReceipt {
+		const scope = JSON.stringify([this.#owner, 'published', definitionId, revision]);
 		const existing = this.#publishedStartReceipts.get(scope);
 		if (existing) return existing;
-		const storage = this.deps.startReceiptStorage;
-		const receipt: WorkflowIntentReceipt = new WorkflowIntentReceipt(storage.read(scope), () =>
-			storage.write(scope, receipt.current),
-		);
+		const receipt = new WorkflowIntentReceipt(this.deps.receiptStorage, scope, parseStartIntent);
 		this.#publishedStartReceipts.set(scope, receipt);
 		return receipt;
 	}
@@ -328,7 +322,7 @@ export class WorkflowWorkspace {
 		this.deps.draftStorage.removeAll();
 		this.deps.runViewStorage.removeAll();
 		this.#publishedStartReceipts.clear();
-		this.deps.startReceiptStorage.removeAll();
+		this.deps.receiptStorage.removeAll();
 		this.#receipts.removeAll();
 	}
 
