@@ -5,11 +5,11 @@ use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     error_codes::ErrorCode,
     workflows::{
-        WorkflowAbandonRequest, WorkflowAddOperationRequest, WorkflowBudget,
-        WorkflowBudgetPreviewRequest, WorkflowBundle, WorkflowBundleResponse,
+        WorkflowAbandonRequest, WorkflowActionKind, WorkflowAddOperationRequest, WorkflowBudget,
+        WorkflowBudgetPreviewRequest, WorkflowBundle, WorkflowBundleResponse, WorkflowCause,
         WorkflowDecideRequest, WorkflowDefinition, WorkflowDefinitionResponse,
         WorkflowDefinitionsResponse, WorkflowDiagnostic, WorkflowExtendBudgetRequest,
-        WorkflowItemRequest, WorkflowLaunchSource, WorkflowPreviewRequest,
+        WorkflowItemRequest, WorkflowLaunchSource, WorkflowOperationKind, WorkflowPreviewRequest,
         WorkflowPreviewResponse, WorkflowProgram, WorkflowPublishRequest, WorkflowRetryRequest,
         WorkflowRun, WorkflowRunCommand, WorkflowRunDetail, WorkflowRunsResponse, WorkflowSeverity,
         WorkflowStartRequest, WorkflowTarget, WorkflowValidateRequest, workflow_data_digest,
@@ -23,15 +23,16 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, clock::to_iso_string};
 use garcon_stores::workflows::{
     WorkflowJournal,
+    identity::operation_id,
     limits::MAX_LAUNCH_BUDGET,
     records::{
-        AbandonRequest, AddItemRequest, ArchiveRequest, Cursor, DecideRequest, ExtendBudgetRequest,
-        PinnedBundle, PublishRequest, PublishedRevision, Receipt, RetryRequest, RunBudget,
-        RunConsent, RunDetail, RunFilter, RunSnapshot, RunSource, StartRunRequest, StartedRun,
-        StopRequest,
+        AbandonRequest, AddItemRequest, AddOperationRequest, ArchiveRequest, Cursor, DecideRequest,
+        ExtendBudgetRequest, NewOperation, OperationAdded, PinnedBundle, PublishRequest,
+        PublishedRevision, Receipt, RetryRequest, RunBudget, RunConsent, RunDetail, RunFilter,
+        RunSnapshot, RunSource, SignalOutcome, StartRunRequest, StartedRun, StopRequest,
     },
 };
-use garcon_workflows::SEMANTICS_VERSION;
+use garcon_workflows::{SEMANTICS_VERSION, check_signal};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -40,8 +41,8 @@ use super::{
     errors::{conflict, consent_required, invalid, not_found, preview_changed, store_error},
     launch::{LaunchContext, LaunchPlan, LaunchRequest, plan_launch, verified_snapshot_plan},
     projection::{
-        RunPage, decode_cursor, definition_summary_view, definition_view,
-        encode_cursor, run_detail_view, run_view,
+        decode_cursor, definition_summary_view, definition_view, encode_cursor, run_page_view,
+        run_view,
     },
 };
 
@@ -72,6 +73,16 @@ fn receipt(request: &WorkflowRequest, request_id: &str, intent: &impl Serialize)
         operation_id: request_id.to_owned(),
         intent_digest: workflow_json_digest(serde_json::to_value(intent).unwrap_or(Value::Null)),
     }
+}
+
+fn run_only_segment(receipt: &Receipt) -> String {
+    let digest = workflow_json_digest(Value::from(vec![
+        "run-only".to_owned(),
+        receipt.actor.clone(),
+        receipt.operation_id.clone(),
+    ]));
+    let hex = digest.trim_start_matches("sha256:");
+    format!("run-only-{}", &hex[..hex.len().min(24)])
 }
 
 fn run_id_for(receipt: &Receipt) -> String {
@@ -142,7 +153,11 @@ impl WorkflowRunService {
                 .revisions(definition_id.to_owned(), cursor)
                 .await
                 .map_err(store_error)?;
-            if let Some(found) = page.items.into_iter().find(|item| item.revision == revision) {
+            if let Some(found) = page
+                .items
+                .into_iter()
+                .find(|item| item.revision == revision)
+            {
                 return Ok(found);
             }
             match page.next_cursor {
@@ -152,7 +167,10 @@ impl WorkflowRunService {
         }
     }
 
-    async fn source(&self, source: &WorkflowLaunchSource) -> ExecutorResult<(RunSource, WorkflowBundle)> {
+    async fn source(
+        &self,
+        source: &WorkflowLaunchSource,
+    ) -> ExecutorResult<(RunSource, WorkflowBundle)> {
         match source {
             WorkflowLaunchSource::Published {
                 definition_id,
@@ -220,7 +238,12 @@ impl WorkflowRunService {
             .ok_or_else(|| not_found("The workflow run does not exist."))?)
     }
 
-    fn consent(&self, request: &WorkflowRequest, preview_digest: String, bypass: bool) -> ExecutorResult<RunConsent> {
+    fn consent(
+        &self,
+        request: &WorkflowRequest,
+        preview_digest: String,
+        bypass: bool,
+    ) -> ExecutorResult<RunConsent> {
         Ok(RunConsent {
             preview_digest,
             bypass_confirmed: bypass,
@@ -470,30 +493,13 @@ impl WorkflowRuns for WorkflowRunService {
         run_id: String,
         cursor: Option<String>,
     ) -> ExecutorResult<WorkflowRunDetail> {
-        let cursor = decode(cursor)?;
-        let detail = self.run_detail_record(&run_id).await?;
-        let operations = self
+        let page = self
             .journal
-            .operations(run_id.clone(), cursor)
+            .run_page(run_id, decode(cursor)?)
             .await
-            .map_err(store_error)?;
-        let attempts = self
-            .journal
-            .attempts(run_id.clone(), None)
-            .await
-            .map_err(store_error)?;
-        let events = self
-            .journal
-            .events(run_id, None)
-            .await
-            .map_err(store_error)?;
-        Ok(run_detail_view(RunPage {
-            detail: &detail,
-            operations: &operations.items,
-            attempts: &attempts.items,
-            events: &events.events,
-            next_cursor: operations.next_cursor,
-        }))
+            .map_err(store_error)?
+            .ok_or_else(|| not_found("The workflow run does not exist."))?;
+        Ok(run_page_view(&page))
     }
 
     async fn decide(
@@ -522,6 +528,30 @@ impl WorkflowRuns for WorkflowRunService {
         body: WorkflowItemRequest,
     ) -> ExecutorResult<WorkflowRun> {
         let receipt = receipt(request, &body.request_id, &body);
+        if self
+            .journal
+            .recorded::<SignalOutcome>(receipt.clone())
+            .await
+            .map_err(store_error)?
+            .is_some()
+        {
+            return self.run_view(&body.run_id).await;
+        }
+        let detail = self.run_detail_record(&body.run_id).await?;
+        let producer = self
+            .journal
+            .operation(body.run_id.clone(), body.producer_operation_id.clone())
+            .await
+            .map_err(store_error)?
+            .ok_or_else(|| not_found("The producer operation does not exist."))?;
+        check_signal(
+            &detail.snapshot.program,
+            &producer.record.action_id,
+            &body.signal_id,
+            &body.key,
+            &body.data,
+        )
+        .map_err(invalid)?;
         let digest = workflow_data_digest(&body.data);
         self.journal
             .add_item(AddItemRequest {
@@ -541,16 +571,70 @@ impl WorkflowRuns for WorkflowRunService {
 
     async fn add_operation(
         &self,
-        _request: &WorkflowRequest,
-        _body: WorkflowAddOperationRequest,
+        request: &WorkflowRequest,
+        body: WorkflowAddOperationRequest,
     ) -> ExecutorResult<WorkflowRun> {
-        Err(DomainError::new(
-            ErrorCode::OPERATION_UNSUPPORTED,
-            "Run-only operations are not available yet.",
-            409,
-            false,
-        )
-        .into())
+        let receipt = receipt(request, &body.request_id, &body);
+        if self
+            .journal
+            .recorded::<OperationAdded>(receipt.clone())
+            .await
+            .map_err(store_error)?
+            .is_some()
+        {
+            return self.run_view(&body.run_id).await;
+        }
+        let detail = self.run_detail_record(&body.run_id).await?;
+        let action = detail
+            .snapshot
+            .program
+            .actions
+            .iter()
+            .find(|action| action.id == body.action_id)
+            .ok_or_else(|| invalid("The action is not declared by this run."))?;
+        let kind = match action.kind {
+            WorkflowActionKind::Agent => WorkflowOperationKind::Agent,
+            WorkflowActionKind::Shell => WorkflowOperationKind::Shell,
+            WorkflowActionKind::UserDecision => {
+                return Err(
+                    invalid("A run-only operation must be an agent or Shell action.").into(),
+                );
+            }
+        };
+        verified_snapshot_plan(self.launch.as_ref(), &detail.snapshot).await?;
+        let branch_path = vec![run_only_segment(&receipt)];
+        let causes = vec![WorkflowCause::Completion {
+            operation_id: body.cause_operation_id.clone(),
+        }];
+        let intent_digest = workflow_json_digest(serde_json::json!({
+            "kind": "run-only",
+            "actionId": body.action_id,
+            "cause": body.cause_operation_id,
+            "data": body.data,
+        }));
+        self.journal
+            .add_operation(AddOperationRequest {
+                receipt,
+                run_id: body.run_id.clone(),
+                cause_operation_id: body.cause_operation_id,
+                operation: NewOperation {
+                    id: operation_id(&body.run_id, &branch_path, 1),
+                    branch_path,
+                    sequence: 1,
+                    action_id: body.action_id,
+                    occurrence: 1,
+                    kind,
+                    intent_digest,
+                    data: body.data,
+                    fork_source: None,
+                    causes,
+                    source: None,
+                },
+            })
+            .await
+            .map_err(store_error)?;
+        self.driver.wake(&body.run_id);
+        self.run_view(&body.run_id).await
     }
 
     async fn stop(
@@ -568,7 +652,9 @@ impl WorkflowRuns for WorkflowRunService {
             })
             .await
             .map_err(store_error)?;
-        self.driver.cancel_claimed(stopped.claimed).await;
+        self.driver
+            .cancel_claimed(stopped.claimed.into_iter().chain(stopped.unknown).collect())
+            .await;
         drop(fence);
         self.run_view(&body.run_id).await
     }
@@ -735,7 +821,11 @@ impl WorkflowRuns for UnavailableRuns {
         storage_unavailable()
     }
 
-    async fn bundle(&self, _: &WorkflowRequest, _: String) -> ExecutorResult<WorkflowBundleResponse> {
+    async fn bundle(
+        &self,
+        _: &WorkflowRequest,
+        _: String,
+    ) -> ExecutorResult<WorkflowBundleResponse> {
         storage_unavailable()
     }
 
@@ -747,7 +837,11 @@ impl WorkflowRuns for UnavailableRuns {
         storage_unavailable()
     }
 
-    async fn start(&self, _: &WorkflowRequest, _: WorkflowStartRequest) -> ExecutorResult<WorkflowRun> {
+    async fn start(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowStartRequest,
+    ) -> ExecutorResult<WorkflowRun> {
         storage_unavailable()
     }
 
@@ -768,11 +862,19 @@ impl WorkflowRuns for UnavailableRuns {
         storage_unavailable()
     }
 
-    async fn decide(&self, _: &WorkflowRequest, _: WorkflowDecideRequest) -> ExecutorResult<WorkflowRun> {
+    async fn decide(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowDecideRequest,
+    ) -> ExecutorResult<WorkflowRun> {
         storage_unavailable()
     }
 
-    async fn add_item(&self, _: &WorkflowRequest, _: WorkflowItemRequest) -> ExecutorResult<WorkflowRun> {
+    async fn add_item(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowItemRequest,
+    ) -> ExecutorResult<WorkflowRun> {
         storage_unavailable()
     }
 
@@ -784,19 +886,35 @@ impl WorkflowRuns for UnavailableRuns {
         storage_unavailable()
     }
 
-    async fn stop(&self, _: &WorkflowRequest, _: WorkflowRunCommand) -> ExecutorResult<WorkflowRun> {
+    async fn stop(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowRunCommand,
+    ) -> ExecutorResult<WorkflowRun> {
         storage_unavailable()
     }
 
-    async fn retry(&self, _: &WorkflowRequest, _: WorkflowRetryRequest) -> ExecutorResult<WorkflowRun> {
+    async fn retry(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowRetryRequest,
+    ) -> ExecutorResult<WorkflowRun> {
         storage_unavailable()
     }
 
-    async fn abandon(&self, _: &WorkflowRequest, _: WorkflowAbandonRequest) -> ExecutorResult<WorkflowRun> {
+    async fn abandon(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowAbandonRequest,
+    ) -> ExecutorResult<WorkflowRun> {
         storage_unavailable()
     }
 
-    async fn archive(&self, _: &WorkflowRequest, _: WorkflowRunCommand) -> ExecutorResult<WorkflowRun> {
+    async fn archive(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowRunCommand,
+    ) -> ExecutorResult<WorkflowRun> {
         storage_unavailable()
     }
 

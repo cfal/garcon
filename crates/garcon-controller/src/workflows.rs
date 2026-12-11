@@ -23,7 +23,6 @@ use garcon_base::{
     domain_error::DomainError,
     log::{Logger, create_logger},
     reference_retention::RetainReferences,
-    subscription::Subscription,
 };
 use garcon_chats::chat_id_allocator::ChatIdAllocator;
 use garcon_contract::error_codes::ErrorCode;
@@ -38,12 +37,12 @@ use garcon_http::{
     routes::workflows::{create_workflow_authoring_routes, create_workflow_run_routes},
 };
 use garcon_js::Clock;
-use tokio_util::task::TaskTracker;
 use garcon_remote_client::executor_manager::ExecutorConfigGuards;
 use garcon_stores::{
     api_providers::{access::ApiProviderAccess, service::ApiProviderService},
     workflows::{WorkflowJournal, WorkflowJournalOptions, records::OpenedJournal},
 };
+use tokio_util::task::TaskTracker;
 
 use crate::chat_surface::StartedChatSurface;
 use authoring::{AUTHORING_BUDGET, WorkflowAuthoringService};
@@ -116,7 +115,7 @@ struct LiveWorkflows {
     journal: Rc<WorkflowJournal>,
     driver: Rc<WorkflowDriver>,
     opened: RefCell<Option<OpenedJournal>>,
-    observer: RefCell<Option<Subscription>>,
+    observer: Rc<ManagedTurnObserver>,
 }
 
 pub(crate) struct WorkflowFeatures {
@@ -147,7 +146,11 @@ impl WorkflowFeatures {
             }),
             executors: chats.executors().clone(),
             directory: chats.agent_directory().clone(),
-            generations: AdmissionGenerations::attach(&chats.settings, &providers, chats.executors()),
+            generations: AdmissionGenerations::attach(
+                &chats.settings,
+                &providers,
+                chats.executors(),
+            ),
         });
         let _ = journal
             .executor_references
@@ -211,7 +214,7 @@ impl WorkflowFeatures {
             live.driver.seal();
             self.recovery.wait().await;
             live.driver.drain().await;
-            live.observer.borrow_mut().take();
+            live.observer.close();
             live.journal.close().await;
         }
         self.authoring.close().await;
@@ -226,8 +229,11 @@ fn compose_live(
     launch: Rc<dyn LaunchContext>,
 ) -> Rc<LiveWorkflows> {
     let journal = Rc::new(journal);
-    let observer = ManagedTurnObserver::new(chats.registry(), chats.transcript_ledger().clone());
-    let subscription = observer.bind();
+    let observer = ManagedTurnObserver::new(
+        chats.registry(),
+        chats.transcript_ledger().clone(),
+        chats.execution.runtime.coordinator.as_ref(),
+    );
     let managed = Rc::new(ManagedExecutionAdapter::new(
         Rc::new(ManagedOperations {
             start: chats.execution.start_commands.clone(),
@@ -235,7 +241,7 @@ fn compose_live(
             ledger: chats.execution.runtime.command_ledger.clone(),
             execution: chats.execution.runtime.coordinator.clone(),
         }),
-        observer,
+        observer.clone(),
     ));
     let registry = chats.registry();
     let driver = WorkflowDriver::new(DriverDeps {
@@ -249,7 +255,7 @@ fn compose_live(
         journal,
         driver,
         opened: RefCell::new(Some(opened)),
-        observer: RefCell::new(Some(subscription)),
+        observer,
     })
 }
 

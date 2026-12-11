@@ -5,6 +5,9 @@ use std::{
 };
 
 use async_trait::async_trait;
+use garcon_base::domain_error::DomainError;
+use garcon_base::subscription::Subscription;
+use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::{
     settings::RemoteExecutionDefaults,
     start_selection::ResolvedStartSelection,
@@ -14,12 +17,9 @@ use garcon_contract::{
         WorkflowTarget, workflow_data_digest, workflow_json_digest,
     },
 };
-use garcon_base::domain_error::DomainError;
-use garcon_contract::error_codes::ErrorCode;
 use garcon_execution::agent_start_selection_service::AgentStartSelectionService;
 use garcon_remote_client::{directory::AgentDirectory, executor_manager::ExecutorManager};
 use garcon_stores::workflows::records::RunSnapshot;
-use garcon_base::subscription::Subscription;
 use garcon_stores::{
     api_providers::access::ApiProviderAccess,
     settings::{SettingsChange, SettingsStore},
@@ -140,12 +140,18 @@ impl LaunchContext for WorkspaceLaunchContext {
         let mut literal = integrations.iter().filter_map(|integration| {
             Some(LiteralAgent {
                 agent_id: integration.descriptor.id.clone(),
-                command_models: integration.literal_execution.as_ref()?.command_models.clone(),
+                command_models: integration
+                    .literal_execution
+                    .as_ref()?
+                    .command_models
+                    .clone(),
             })
         });
         match (literal.next(), literal.next()) {
             (Some(agent), None) => Ok(agent),
-            (None, _) => Err(format!("Executor {executor_id} has no literal Shell integration.")),
+            (None, _) => Err(format!(
+                "Executor {executor_id} has no literal Shell integration."
+            )),
             (Some(_), Some(_)) => Err(format!(
                 "Executor {executor_id} has more than one literal Shell integration."
             )),
@@ -373,7 +379,8 @@ fn admission_changed() -> DomainError {
 impl LaunchAdmission for WorkspaceLaunchAdmission {
     async fn recheck(&self, check: &LaunchCheck<'_>) -> Result<ApprovedLaunch, DomainError> {
         let before = self.launch.generation();
-        let target = admitted_target(self.launch.as_ref(), check.snapshot, &check.action.id).await?;
+        let target =
+            admitted_target(self.launch.as_ref(), check.snapshot, &check.action.id).await?;
         if check
             .fork_source
             .is_some_and(|source| source.executor_id != target.executor_id)
@@ -381,7 +388,9 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
             return Err(conflict("A fork must run on the executor of its source."));
         }
         let Some(agent) = target.agent else {
-            return Err(conflict("A user decision is not a launchable workflow action."));
+            return Err(conflict(
+                "A user decision is not a launchable workflow action.",
+            ));
         };
         let generation = self.launch.generation();
         if generation != before {

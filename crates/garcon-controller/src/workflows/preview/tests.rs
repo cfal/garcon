@@ -287,7 +287,11 @@ fn resolves_shell_to_an_offered_command_mode_and_charges_only_effects() {
         ("local".to_owned(), "literal-a".to_owned()),
         literal_catalog(&["notes", "fish", "zsh", "bash"], "notes"),
     );
-    let resolved = preview(&shell_program, &defaults(PermissionMode::Default), &catalogs);
+    let resolved = preview(
+        &shell_program,
+        &defaults(PermissionMode::Default),
+        &catalogs,
+    );
     assert!(resolved.is_launchable(), "{:?}", resolved.diagnostics);
     let [shell, review] = resolved.actions.as_slice() else {
         panic!("two actions");
@@ -304,13 +308,21 @@ fn resolves_shell_to_an_offered_command_mode_and_charges_only_effects() {
         ("local".to_owned(), "literal-a".to_owned()),
         literal_catalog(&["notes", "bash"], "bash"),
     );
-    let chosen = preview(&shell_program, &defaults(PermissionMode::Default), &catalogs);
+    let chosen = preview(
+        &shell_program,
+        &defaults(PermissionMode::Default),
+        &catalogs,
+    );
     assert_eq!(chosen.actions[0].settings.model.as_deref(), Some("bash"));
     catalogs.insert(
         ("local".to_owned(), "literal-a".to_owned()),
         literal_catalog(&["notes", "notes-markdown"], "notes"),
     );
-    let refused = preview(&shell_program, &defaults(PermissionMode::Default), &catalogs);
+    let refused = preview(
+        &shell_program,
+        &defaults(PermissionMode::Default),
+        &catalogs,
+    );
     assert!(!refused.is_launchable());
     assert_eq!(
         refused.diagnostics[0].message,

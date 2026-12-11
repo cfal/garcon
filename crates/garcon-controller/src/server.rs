@@ -519,7 +519,10 @@ async fn bind_controller(
     let workflow_journal = open_workflow_journal(
         lease.workspace_dir(),
         clock.clone(),
-        stores.providers.settings_options().retain_provider_references,
+        stores
+            .providers
+            .settings_options()
+            .retain_provider_references,
     )
     .await;
     let chats = start_chats(

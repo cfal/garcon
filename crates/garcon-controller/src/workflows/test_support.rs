@@ -67,7 +67,9 @@ impl LaunchContext for FakeLaunchContext {
                 command_models: vec!["bash".into()],
             })
         } else {
-            Err(format!("Executor {executor_id} has no literal Shell integration."))
+            Err(format!(
+                "Executor {executor_id} has no literal Shell integration."
+            ))
         }
     }
 
@@ -177,11 +179,15 @@ impl ManagedExecution for RefusingManagedExecution {
     }
 
     async fn start(&self, _: ManagedChatStart) -> Result<ManagedDispatch, ManagedDispatchError> {
-        Err(ManagedDispatchError::Refused("no dispatch in this fake".into()))
+        Err(ManagedDispatchError::Refused(
+            "no dispatch in this fake".into(),
+        ))
     }
 
     async fn fork(&self, _: ManagedPointFork) -> Result<ManagedDispatch, ManagedDispatchError> {
-        Err(ManagedDispatchError::Refused("no dispatch in this fake".into()))
+        Err(ManagedDispatchError::Refused(
+            "no dispatch in this fake".into(),
+        ))
     }
 
     async fn stop(&self, _: &ManagedTurnKey) -> ExecutionOperationResult<ManagedStopOutcome> {

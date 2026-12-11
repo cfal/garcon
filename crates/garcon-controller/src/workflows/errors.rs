@@ -9,7 +9,9 @@ pub(crate) fn store_error(error: WorkflowStoreError) -> DomainError {
         WorkflowStoreErrorKind::Conflict | WorkflowStoreErrorKind::StaleVersion => {
             (ErrorCode::WORKFLOW_CONFLICT, 409, false)
         }
-        WorkflowStoreErrorKind::IdempotencyConflict => (ErrorCode::IDEMPOTENCY_CONFLICT, 409, false),
+        WorkflowStoreErrorKind::IdempotencyConflict => {
+            (ErrorCode::IDEMPOTENCY_CONFLICT, 409, false)
+        }
         WorkflowStoreErrorKind::LimitReached => (ErrorCode::WORKFLOW_LIMIT_REACHED, 409, false),
         WorkflowStoreErrorKind::Invalid => (ErrorCode::WORKFLOW_VALIDATION_FAILED, 400, false),
     };

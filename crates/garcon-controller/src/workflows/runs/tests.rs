@@ -151,15 +151,24 @@ async fn starts_once_per_browser_intent_even_after_settings_change() {
         .run_until(async {
             let harness = Harness::open().await;
             let service = &harness.service;
-            let preview = service.preview(&browser(), preview_request(2)).await.unwrap();
+            let preview = service
+                .preview(&browser(), preview_request(2))
+                .await
+                .unwrap();
             assert!(!preview.requires_bypass_confirmation);
             let started = service
-                .start(&browser(), start_request("start-1", 2, &preview.preview_digest))
+                .start(
+                    &browser(),
+                    start_request("start-1", 2, &preview.preview_digest),
+                )
                 .await
                 .unwrap();
             *harness.launch.permission_mode.borrow_mut() = PermissionMode::BypassPermissions;
             let replayed = service
-                .start(&browser(), start_request("start-1", 2, &preview.preview_digest))
+                .start(
+                    &browser(),
+                    start_request("start-1", 2, &preview.preview_digest),
+                )
                 .await
                 .unwrap();
             assert_eq!(replayed.run_id, started.run_id);
@@ -169,7 +178,10 @@ async fn starts_once_per_browser_intent_even_after_settings_change() {
             let error = service.start(&browser(), changed).await.unwrap_err();
             assert_eq!(code(error.as_ref()), ErrorCode::IDEMPOTENCY_CONFLICT);
             let error = service
-                .start(&browser(), start_request("start-2", 2, &preview.preview_digest))
+                .start(
+                    &browser(),
+                    start_request("start-2", 2, &preview.preview_digest),
+                )
                 .await
                 .unwrap_err();
             assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_PREVIEW_CHANGED);
@@ -185,17 +197,29 @@ async fn refuses_a_start_whose_budget_or_bypass_consent_differs_from_its_preview
         .run_until(async {
             let harness = Harness::open().await;
             let service = &harness.service;
-            let preview = service.preview(&browser(), preview_request(2)).await.unwrap();
+            let preview = service
+                .preview(&browser(), preview_request(2))
+                .await
+                .unwrap();
             let error = service
-                .start(&browser(), start_request("start-1", 3, &preview.preview_digest))
+                .start(
+                    &browser(),
+                    start_request("start-1", 3, &preview.preview_digest),
+                )
                 .await
                 .unwrap_err();
             assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_PREVIEW_CHANGED);
             *harness.launch.permission_mode.borrow_mut() = PermissionMode::BypassPermissions;
-            let bypass = service.preview(&browser(), preview_request(2)).await.unwrap();
+            let bypass = service
+                .preview(&browser(), preview_request(2))
+                .await
+                .unwrap();
             assert!(bypass.requires_bypass_confirmation);
             let error = service
-                .start(&browser(), start_request("start-2", 2, &bypass.preview_digest))
+                .start(
+                    &browser(),
+                    start_request("start-2", 2, &bypass.preview_digest),
+                )
                 .await
                 .unwrap_err();
             assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_CONSENT_REQUIRED);
@@ -215,9 +239,15 @@ async fn extends_a_budget_only_with_consent_for_that_run_version_and_total() {
         .run_until(async {
             let harness = Harness::open().await;
             let service = &harness.service;
-            let preview = service.preview(&browser(), preview_request(2)).await.unwrap();
+            let preview = service
+                .preview(&browser(), preview_request(2))
+                .await
+                .unwrap();
             let run = service
-                .start(&browser(), start_request("start-1", 2, &preview.preview_digest))
+                .start(
+                    &browser(),
+                    start_request("start-1", 2, &preview.preview_digest),
+                )
                 .await
                 .unwrap();
             let version = run.journal_version;

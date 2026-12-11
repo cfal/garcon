@@ -221,7 +221,12 @@ fn resolve_literal(
             models
                 .iter()
                 .filter_map(|model| model["value"].as_str())
-                .filter(|model| literal.command_models.iter().any(|command| command == model))
+                .filter(|model| {
+                    literal
+                        .command_models
+                        .iter()
+                        .any(|command| command == model)
+                })
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
