@@ -28,6 +28,7 @@ use garcon_chats::chat_id_allocator::ChatIdAllocator;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_execution::{
     agent_start_selection_service::AgentStartSelectionService,
+    session_commands::ChatDeletionGuard,
     executor_config_guards::executor_config_guards,
     managed_operation::{dispatch::ManagedOperations, observer::ManagedTurnObserver},
 };
@@ -56,8 +57,29 @@ use launch::{
 use runs::{UnavailableRuns, WorkflowRunService};
 
 pub(crate) struct OpenedWorkflowJournal {
-    opened: Option<(WorkflowJournal, OpenedJournal)>,
+    opened: Option<(Rc<WorkflowJournal>, OpenedJournal)>,
     executor_references: Rc<OnceCell<RetainReferences>>,
+}
+
+impl OpenedWorkflowJournal {
+    pub(crate) fn chat_deletion_guard(&self) -> Rc<ChatDeletionGuard> {
+        let journal = self.opened.as_ref().map(|(journal, _)| journal.clone());
+        Rc::new(move |chat_id| match &journal {
+            Some(journal) if !journal.references_chat(chat_id) => Ok(()),
+            Some(_) => Err(DomainError::new(
+                ErrorCode::WORKFLOW_CHAT_IN_USE,
+                "A workflow run references this chat. Finish and archive the run before deleting the chat.",
+                409,
+                false,
+            )),
+            None => Err(DomainError::new(
+                ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE,
+                "Workflow storage is unavailable, so chats it may reference cannot be deleted.",
+                503,
+                true,
+            )),
+        })
+    }
 }
 
 pub(crate) async fn open_workflow_journal(
@@ -88,7 +110,7 @@ pub(crate) async fn open_workflow_journal(
     )
     .await;
     let opened = match opened {
-        Ok(opened) => Some(opened),
+        Ok((journal, opened)) => Some((Rc::new(journal), opened)),
         Err(error) => {
             create_logger("workflows").warn(&format!(
                 "Workflow storage is unavailable; workflow runs are fenced: {}",
@@ -223,12 +245,11 @@ impl WorkflowFeatures {
 
 fn compose_live(
     chats: &StartedChatSurface,
-    journal: WorkflowJournal,
+    journal: Rc<WorkflowJournal>,
     opened: OpenedJournal,
     chat_ids: Rc<ChatIdAllocator>,
     launch: Rc<dyn LaunchContext>,
 ) -> Rc<LiveWorkflows> {
-    let journal = Rc::new(journal);
     let observer = ManagedTurnObserver::new(
         chats.registry(),
         chats.transcript_ledger().clone(),

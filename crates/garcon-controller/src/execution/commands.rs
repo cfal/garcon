@@ -12,6 +12,7 @@ use garcon_chats::{
 };
 use garcon_contract::chat_boards::ChatBoardCatalog;
 use garcon_execution::{
+    session_commands::ChatDeletionGuard,
     agent_handoff_service::{AgentHandoffOptions, AgentHandoffService, HandoffRuntimePorts},
     agent_handoff_target::AgentHandoffTargetResolver,
     agent_registry::AgentRegistry,
@@ -55,6 +56,7 @@ pub(crate) struct CommandSurface {
     pub preambles: Rc<StoredPreambleSelection>,
     pub boards: Rc<ChatBoardService>,
     pub handoffs: HandoffSurface,
+    pub deletion_guard: Rc<ChatDeletionGuard>,
 }
 
 type NotifyHandoff = dyn Fn(&str) -> ExecutionOperationResult<()>;
@@ -113,6 +115,7 @@ impl ExecutionRuntimeHandles {
             transcripts: surface.transcripts.clone(),
             tags: chat_tags.clone(),
             new_id: new_id.clone(),
+            deletion_guard: surface.deletion_guard.clone(),
         });
         let queue_commands = Rc::new(QueueCommands {
             support: surface.support.clone(),

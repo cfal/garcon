@@ -7,6 +7,7 @@ use garcon_stores::tickets::setup::{PreparedTickets, TicketRuntime, TicketRuntim
 use super::*;
 use crate::chat_surface::StartedChatSurface;
 use crate::workflows::{OpenedWorkflowJournal, WorkflowDeps, WorkflowFeatures};
+use garcon_execution::session_commands::ChatDeletionGuard;
 use crate::workspace_features::WorkspaceFeatures;
 use garcon_pull_request_reviews::setup_worker::PreparedPullRequestReviews;
 
@@ -107,6 +108,7 @@ pub(super) async fn start_local_executor(
 }
 
 pub(super) struct ChatStageInput<'a> {
+    pub deletion_guard: Rc<ChatDeletionGuard>,
     pub local: Option<LocalExecutor>,
     pub stores: &'a OpenedStores<'a>,
     pub catalogs: &'a OpenedCatalogs<'a>,
@@ -176,6 +178,7 @@ pub(super) async fn start_chats<'r>(
                 ));
             }),
             ledger_connection_cache_size: input.ledger_connection_cache_size,
+            deletion_guard: input.deletion_guard,
             bind_browser: Box::new({
                 let instance_id = instance_id.to_owned();
                 let activities = activities.clone();

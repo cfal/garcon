@@ -528,6 +528,7 @@ async fn bind_controller(
     let chats = start_chats(
         &startup,
         ChatStageInput {
+            deletion_guard: workflow_journal.chat_deletion_guard(),
             local,
             stores: &stores,
             catalogs: &catalogs,
@@ -665,6 +666,7 @@ mod tests {
     mod stalled_handoff;
     mod storage_startup;
     mod telegram_shutdown;
+    mod workflow_routes;
     mod workspace_write_shutdown;
 
     use std::collections::BTreeMap;

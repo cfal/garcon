@@ -34,6 +34,7 @@ use garcon_chats::{
 };
 use garcon_contract::{chat_id::ChatId, executors::LOCAL_EXECUTOR_ID};
 use garcon_execution::{
+    session_commands::ChatDeletionGuard,
     chat_selection_service::{ChatPreambleSelectionService, ChatPreambleSelectionServiceDeps},
     command_chat_projection::CommandChatProjection,
     command_support::CommandSupport,
@@ -127,6 +128,7 @@ pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) ledger_opened: Box<dyn FnOnce(Rc<TranscriptLedgerService>) + 'a>,
     pub(crate) bind_browser: Box<BindBrowser>,
     pub(crate) ledger_connection_cache_size: Option<usize>,
+    pub(crate) deletion_guard: Rc<ChatDeletionGuard>,
 }
 
 pub(crate) struct StartedChatSurface {
@@ -191,6 +193,7 @@ pub(crate) async fn start_chat_surface(
         ledger_opened,
         bind_browser,
         ledger_connection_cache_size,
+        deletion_guard,
     } = options;
     let artifacts = Rc::new(
         TranscriptArtifactRoutes::open(
@@ -435,6 +438,7 @@ pub(crate) async fn start_chat_surface(
                 }
             }),
         },
+        deletion_guard,
     };
     let execution = execution.bind_commands(commands);
     let clear = chat_clear_service(

@@ -267,6 +267,7 @@ impl<'a> ProjectSteering<'a> {
             transcripts: source.transcripts.clone(),
             tags: source.tags.clone(),
             new_id: source.new_id.clone(),
+            deletion_guard: source.deletion_guard.clone(),
         });
         Self {
             fixture,

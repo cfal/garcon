@@ -93,6 +93,8 @@ pub struct ScheduleAcceptedHttpRun {
     pub handoff: bool,
 }
 
+pub type ChatDeletionGuard = dyn Fn(&str) -> Result<(), DomainError>;
+
 pub struct SessionCommands {
     pub support: CommandSupport,
     pub queue: Rc<dyn ChatExecutionCommands>,
@@ -102,6 +104,7 @@ pub struct SessionCommands {
     pub transcripts: Rc<TranscriptLedgerStore>,
     pub tags: Rc<ChatTagMutationService>,
     pub new_id: Rc<dyn Fn() -> String>,
+    pub deletion_guard: Rc<ChatDeletionGuard>,
 }
 
 impl SessionCommands {

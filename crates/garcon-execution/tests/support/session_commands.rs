@@ -103,6 +103,7 @@ pub(super) async fn commands(
         tags: ChatTagMutationService::new(chats, lock, Rc::new(Unused), Rc::new(Unused)),
         transcripts,
         new_id: Rc::new(|| "turn-command".into()),
+        deletion_guard: Rc::new(|_| Ok(())),
     })
 }
 
