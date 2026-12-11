@@ -52,6 +52,8 @@ use super::transport::{
     AcpOutputDuringWrite, AcpRequestOptions, AcpSpawnSpec, AcpTransport, AcpTransportOptions,
 };
 
+mod sessions;
+mod steering;
 #[cfg(test)]
 mod tests;
 mod turn;
@@ -399,123 +401,6 @@ impl AcpAgentRuntime {
             .collect()
     }
 
-    pub fn capture_steer_target(&self, id: &str) -> Option<RuntimeSteerTarget> {
-        let session = self.session(id)?;
-        let turn = session.borrow().active_turn.clone()?;
-        self.steer_rejection(&session, &turn).is_none().then(|| {
-            Rc::new(AcpSteerTarget {
-                owner: Rc::downgrade(&self.0),
-                turn: Cell::new(Some(Rc::downgrade(&turn))),
-            }) as RuntimeSteerTarget
-        })
-    }
-
-    pub async fn steer(&self, request: RuntimeSteerRequest) -> ExecutorResult<AgentSteerResult> {
-        let target = request
-            .target
-            .as_ref()
-            .and_then(|target| target.downcast_ref::<AcpSteerTarget>());
-        let turn = target
-            .filter(|target| target.owner.ptr_eq(&Rc::downgrade(&self.0)))
-            .and_then(|target| target.turn.take())
-            .and_then(|turn| turn.upgrade());
-        let Some(turn) = turn else {
-            return Ok(rejected_steer(Rejection::NoActiveTurn, "No active turn"));
-        };
-        let session = turn.borrow().session.upgrade();
-        let Some(session) = session else {
-            return Ok(rejected_steer(
-                Rejection::TurnChanged,
-                "The active turn changed",
-            ));
-        };
-        {
-            let owner = session.borrow();
-            if owner.id != request.agent_session_id || owner.chat_id != request.chat_id {
-                return Ok(rejected_steer(
-                    Rejection::TurnChanged,
-                    "The steering target belongs to another session",
-                ));
-            }
-        }
-        let prompts = turn.borrow().prompts.clone();
-        let runtime = self.clone();
-        prompts
-            .clone()
-            .with_steer_slot(move || async move {
-                if let Some(rejection) = runtime.steer_rejection(&session, &turn) {
-                    return Ok(rejection);
-                }
-                await_microtask((request.prepare_delivery)()).await?;
-                if let Some(rejection) = runtime.steer_rejection(&session, &turn) {
-                    return Ok(rejection);
-                }
-                let (id, client) = {
-                    let session = session.borrow();
-                    (session.id.clone(), Rc::clone(&session.client))
-                };
-                let prompt = [json!({"type": "text", "text": request.input})];
-                let decision = prompts.steer(
-                    |on_sent, on_reply| {
-                        client.prompt_session(
-                            AcpPromptSessionParams {
-                                session_id: &id,
-                                prompt: &prompt,
-                                config: None,
-                            },
-                            AcpRequestOptions {
-                                on_sent: Some(on_sent),
-                                on_reply: Some(on_reply),
-                                output_during_write: Some(AcpOutputDuringWrite::Stream),
-                                ..Default::default()
-                            },
-                        )
-                    },
-                    runtime.0.steer_decision_timeout_ms,
-                );
-                Ok(decision.await)
-            })
-            .await
-    }
-
-    fn steer_rejection(&self, session: &SessionRef, turn: &TurnRef) -> Option<AgentSteerResult> {
-        if self.0.policy.steering.is_none() {
-            return Some(rejected_steer(
-                Rejection::TurnNotSteerable,
-                format!("{} does not take steering input", self.0.policy.agent_id),
-            ));
-        }
-        let session = session.borrow();
-        let active = same_turn(&session.active_turn, turn);
-        let turn = turn.borrow();
-        if turn.completed
-            || turn.prompts.closed()
-            || turn.aborted
-            || turn.source_retired
-            || session.retired
-            || !active
-            || !session.client.is_connected()
-        {
-            return Some(rejected_steer(
-                Rejection::TurnChanged,
-                "The active turn changed",
-            ));
-        }
-        if !turn.pending_permissions.is_empty() {
-            return Some(rejected_steer(
-                Rejection::TurnNotSteerable,
-                "The active turn is waiting for a permission answer",
-            ));
-        }
-        if turn.prompts.awaiting_late_reply() {
-            return Some(rejected_steer(
-                Rejection::TurnNotSteerable,
-                "The agent has not settled the previous prompts",
-            ));
-        }
-        None
-    }
-
     pub fn update_session_settings(&self, id: &str, patch: AcpSessionSettingsPatch) {
         let Some(mode) = patch.permission_mode else {
             return;
@@ -596,237 +481,6 @@ impl AcpAgentRuntime {
         }))
     }
 
-    async fn open_session(
-        &self,
-        request: &AcpExecutionRequest,
-        native_id: Option<&str>,
-        signal: &RuntimeSignal,
-    ) -> ExecutorResult<SessionRef> {
-        signal.check()?;
-        let command = tokio::select! {
-            biased;
-            () = signal.token.cancelled() => {
-                signal.check()?;
-                return Err(plain_error("ACP session opening cancelled"));
-            }
-            command = (self.0.policy.command)() => command,
-        };
-        signal.check()?;
-        let command = command?;
-        let transport = (self.0.create_transport)().with_shutdown(self.shutdown_scope());
-        let policy = &self.0.policy;
-        let initialize = garcon_initialize_params(Some(&json!({
-            "clientCapabilities": policy.client_capabilities,
-            "mcpServers": policy.mcp_servers.as_deref().unwrap_or_default(),
-        })))?;
-        let authenticate_method_id = policy
-            .authenticate_method_id
-            .as_ref()
-            .map(|resolve| resolve())
-            .transpose()?;
-        let client = Rc::new(AcpClient::new(
-            transport,
-            AcpClientOptions {
-                initialize,
-                authenticate_method_id,
-            },
-        ));
-        let mut opening = OpeningClient(Some(Rc::clone(&client)));
-        let open = async {
-            let spec = AcpSpawnSpec {
-                command,
-                args: policy
-                    .args
-                    .clone()
-                    .unwrap_or_else(|| vec!["acp".to_owned()]),
-                cwd: request.project_path.clone(),
-                env: child_environment_for(policy, request)?,
-            };
-            client.connect(&spec).await?;
-            signal.check()?;
-            let mcp_servers = policy.mcp_servers.as_deref();
-            if let Some(id) = native_id {
-                reconnect_acp_session(
-                    &client,
-                    &AcpLoadSessionParams {
-                        cwd: &request.project_path,
-                        mcp_servers,
-                        session_id: id,
-                    },
-                )
-                .await
-            } else {
-                client
-                    .new_session(AcpNewSessionParams {
-                        cwd: &request.project_path,
-                        mcp_servers,
-                        model: None,
-                        config: None,
-                        modes: None,
-                    })
-                    .await
-            }
-        };
-        let opened = tokio::select! {
-            biased;
-            () = signal.token.cancelled() => {
-                signal.check()?;
-                return Err(plain_error("ACP session opening cancelled"));
-            }
-            result = open => result,
-        };
-        signal.check()?;
-        let opened = opened?;
-        let id = member(&opened, "sessionId", "opened.sessionId")?
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                AgentIntegrationError::new(
-                    AgentIntegrationErrorCode::PROVIDER_FAILURE,
-                    "ACP session response did not include a string sessionId",
-                    false,
-                    None,
-                )
-            })?
-            .to_owned();
-        let owner = {
-            let state = self.0.state.borrow();
-            state
-                .sessions
-                .get(&id)
-                .map(|session| session.borrow().chat_id.clone())
-                .or_else(|| {
-                    native_id
-                        .is_none()
-                        .then(|| {
-                            state
-                                .restores
-                                .get(&id)
-                                .map(|restore| restore.chat_id.clone())
-                        })
-                        .flatten()
-                })
-        };
-        if let Some(owner) = owner {
-            return Err(plain_error(if owner != request.chat_id {
-                format!("ACP session {id} is already bound to another chat")
-            } else {
-                format!("ACP session {id} is already active")
-            }));
-        }
-        let models = opened.get("models").cloned();
-        if native_id.is_none()
-            && let Some(model) = models
-                .as_ref()
-                .and_then(|models| models.get("currentModelId"))
-                .and_then(Value::as_str)
-                .filter(|model| !model.is_empty())
-        {
-            self.0
-                .state
-                .borrow_mut()
-                .agent_default_models
-                .insert(request.project_path.clone(), model.to_owned());
-        }
-        let session = Rc::new(RefCell::new(new_runtime_session(
-            AcpRuntimeSessionIdentity {
-                id,
-                chat_id: request.chat_id.clone(),
-                project_path: request.project_path.clone(),
-                client,
-                config_options: opened.get("configOptions").cloned(),
-                models,
-            },
-            self.0.clock.as_ref(),
-        )?));
-        self.register_session(&session);
-        opening.0.take();
-        Ok(session)
-    }
-
-    async fn session_for_turn(
-        &self,
-        request: &AcpResumeRequest,
-        signal: &RuntimeSignal,
-    ) -> ExecutorResult<SessionRef> {
-        let id = &request.agent_session_id;
-        let chat_id = &request.execution.chat_id;
-        loop {
-            let restoring = self
-                .0
-                .state
-                .borrow()
-                .restores
-                .get(id)
-                .map(|restore| (restore.chat_id.clone(), restore.settled.clone()));
-            let Some((owner, settled)) = restoring else {
-                break;
-            };
-            if owner != *chat_id {
-                return Err(plain_error(format!(
-                    "ACP session {id} is already bound to another chat"
-                )));
-            }
-            signal.wait(settled).await?;
-            signal.check()?;
-        }
-        if let Some(existing) = self.session(id) {
-            {
-                let session = existing.borrow();
-                if session.chat_id != *chat_id {
-                    return Err(plain_error(format!(
-                        "ACP session {id} is already bound to another chat"
-                    )));
-                }
-                if session.client.is_connected() || is_busy(&session) {
-                    return Ok(Rc::clone(&existing));
-                }
-            }
-            self.retire_session(&existing, AcpRetireReason::Cancelled, true);
-        }
-        let (resolve, settled) = settlement();
-        self.0.state.borrow_mut().restores.insert(
-            id.clone(),
-            InFlightRestore {
-                chat_id: chat_id.clone(),
-                settled,
-            },
-        );
-        let _restore = RestoreReservation {
-            runtime: self.clone(),
-            id: id.clone(),
-            resolve: Some(resolve),
-        };
-        self.open_session(&request.execution, Some(id), signal)
-            .await
-    }
-
-    fn register_session(&self, session: &SessionRef) {
-        let client = {
-            let session_fields = session.borrow();
-            self.0
-                .state
-                .borrow_mut()
-                .sessions
-                .insert(session_fields.id.clone(), Rc::clone(session));
-            Rc::clone(&session_fields.client)
-        };
-        let runtime = Rc::downgrade(&self.0);
-        let weak_session = Rc::downgrade(session);
-        let subscription = client.on_exit(move |_| {
-            if let (Some(runtime), Some(session)) = (runtime.upgrade(), weak_session.upgrade()) {
-                let inactive = session.borrow().active_turn.is_none();
-                if inactive {
-                    AcpAgentRuntime(runtime).retire_session(
-                        &session,
-                        AcpRetireReason::Cancelled,
-                        true,
-                    );
-                }
-            }
-        });
-        session.borrow_mut().exit_subscription = Some(subscription);
-    }
-
     fn session(&self, id: &str) -> Option<SessionRef> {
         self.0.state.borrow().sessions.get(id).cloned()
     }
@@ -852,18 +506,6 @@ impl AcpAgentRuntime {
             }
             logger.warn(message, Some(&fields));
         }
-    }
-}
-
-struct AcpSteerTarget {
-    owner: Weak<RuntimeInner>,
-    turn: Cell<Option<Weak<RefCell<super::runtime_session::AcpTurnContext>>>>,
-}
-
-fn rejected_steer(reason: Rejection, message: impl Into<String>) -> AgentSteerResult {
-    AgentSteerResult::Rejected {
-        reason,
-        message: message.into(),
     }
 }
 
@@ -894,16 +536,6 @@ fn settlement() -> (oneshot::Sender<()>, TurnSettled) {
     (resolve, settled.shared())
 }
 
-struct OpeningClient(Option<Rc<AcpClient>>);
-
-impl Drop for OpeningClient {
-    fn drop(&mut self) {
-        if let Some(client) = &self.0 {
-            client.close();
-        }
-    }
-}
-
 struct ResumeReservation {
     runtime: AcpAgentRuntime,
     pending: Rc<PendingResume>,
@@ -917,26 +549,6 @@ impl Drop for ResumeReservation {
             .borrow_mut()
             .pending_resumes
             .retain(|pending| !Rc::ptr_eq(pending, &self.pending));
-    }
-}
-
-struct RestoreReservation {
-    runtime: AcpAgentRuntime,
-    id: String,
-    resolve: Option<oneshot::Sender<()>>,
-}
-
-impl Drop for RestoreReservation {
-    fn drop(&mut self) {
-        self.runtime
-            .0
-            .state
-            .borrow_mut()
-            .restores
-            .shift_remove(&self.id);
-        if let Some(resolve) = self.resolve.take() {
-            let _ = resolve.send(());
-        }
     }
 }
 

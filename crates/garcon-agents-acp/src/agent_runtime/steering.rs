@@ -1,0 +1,136 @@
+use super::*;
+
+impl AcpAgentRuntime {
+    pub fn capture_steer_target(&self, id: &str) -> Option<RuntimeSteerTarget> {
+        let session = self.session(id)?;
+        let turn = session.borrow().active_turn.clone()?;
+        self.steer_rejection(&session, &turn).is_none().then(|| {
+            Rc::new(AcpSteerTarget {
+                owner: Rc::downgrade(&self.0),
+                turn: Cell::new(Some(Rc::downgrade(&turn))),
+            }) as RuntimeSteerTarget
+        })
+    }
+
+    pub async fn steer(&self, request: RuntimeSteerRequest) -> ExecutorResult<AgentSteerResult> {
+        let target = request
+            .target
+            .as_ref()
+            .and_then(|target| target.downcast_ref::<AcpSteerTarget>());
+        let turn = target
+            .filter(|target| target.owner.ptr_eq(&Rc::downgrade(&self.0)))
+            .and_then(|target| target.turn.take())
+            .and_then(|turn| turn.upgrade());
+        let Some(turn) = turn else {
+            return Ok(rejected_steer(Rejection::NoActiveTurn, "No active turn"));
+        };
+        let session = turn.borrow().session.upgrade();
+        let Some(session) = session else {
+            return Ok(rejected_steer(
+                Rejection::TurnChanged,
+                "The active turn changed",
+            ));
+        };
+        {
+            let owner = session.borrow();
+            if owner.id != request.agent_session_id || owner.chat_id != request.chat_id {
+                return Ok(rejected_steer(
+                    Rejection::TurnChanged,
+                    "The steering target belongs to another session",
+                ));
+            }
+        }
+        let prompts = turn.borrow().prompts.clone();
+        let runtime = self.clone();
+        prompts
+            .clone()
+            .with_steer_slot(move || async move {
+                if let Some(rejection) = runtime.steer_rejection(&session, &turn) {
+                    return Ok(rejection);
+                }
+                await_microtask((request.prepare_delivery)()).await?;
+                if let Some(rejection) = runtime.steer_rejection(&session, &turn) {
+                    return Ok(rejection);
+                }
+                let (id, client) = {
+                    let session = session.borrow();
+                    (session.id.clone(), Rc::clone(&session.client))
+                };
+                let prompt = [json!({"type": "text", "text": request.input})];
+                let decision = prompts.steer(
+                    |on_sent, on_reply| {
+                        client.prompt_session(
+                            AcpPromptSessionParams {
+                                session_id: &id,
+                                prompt: &prompt,
+                                config: None,
+                            },
+                            AcpRequestOptions {
+                                on_sent: Some(on_sent),
+                                on_reply: Some(on_reply),
+                                output_during_write: Some(AcpOutputDuringWrite::Stream),
+                                ..Default::default()
+                            },
+                        )
+                    },
+                    runtime.0.steer_decision_timeout_ms,
+                );
+                Ok(decision.await)
+            })
+            .await
+    }
+
+    pub(super) fn steer_rejection(
+        &self,
+        session: &SessionRef,
+        turn: &TurnRef,
+    ) -> Option<AgentSteerResult> {
+        if self.0.policy.steering.is_none() {
+            return Some(rejected_steer(
+                Rejection::TurnNotSteerable,
+                format!("{} does not take steering input", self.0.policy.agent_id),
+            ));
+        }
+        let session = session.borrow();
+        let active = same_turn(&session.active_turn, turn);
+        let turn = turn.borrow();
+        if turn.completed
+            || turn.prompts.closed()
+            || turn.aborted
+            || turn.source_retired
+            || session.retired
+            || !active
+            || !session.client.is_connected()
+        {
+            return Some(rejected_steer(
+                Rejection::TurnChanged,
+                "The active turn changed",
+            ));
+        }
+        if !turn.pending_permissions.is_empty() {
+            return Some(rejected_steer(
+                Rejection::TurnNotSteerable,
+                "The active turn is waiting for a permission answer",
+            ));
+        }
+        if turn.prompts.awaiting_late_reply() {
+            return Some(rejected_steer(
+                Rejection::TurnNotSteerable,
+                "The agent has not settled the previous prompts",
+            ));
+        }
+        None
+    }
+}
+
+struct AcpSteerTarget {
+    owner: Weak<RuntimeInner>,
+    turn: Cell<Option<Weak<RefCell<crate::runtime_session::AcpTurnContext>>>>,
+}
+
+fn rejected_steer(reason: Rejection, message: impl Into<String>) -> AgentSteerResult {
+    AgentSteerResult::Rejected {
+        reason,
+        message: message.into(),
+    }
+}
