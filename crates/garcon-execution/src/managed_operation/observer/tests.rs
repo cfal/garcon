@@ -786,3 +786,33 @@ async fn a_late_watch_never_claims_complete_intake_or_consumes_signal_text() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_malformed_signal_does_not_make_a_core_terminal_definite() {
+    run(async |fixture| {
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        fixture.rows(vec![assistant(
+            r#"Draft.
+<garcon-workflow-signal signal="finding" key="F-8">not json</garcon-workflow-signal>"#,
+        )]);
+        fixture
+            .ledger
+            .fail_run(
+                CHAT,
+                RUN,
+                Some(AgentRunFailureDetail {
+                    code: "OUTCOME_UNKNOWN".into(),
+                    message: Some("Synthetic executor disconnect".into()),
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            settle(&mut watch).await.1,
+            ManagedTurnEvidence::Unknown {
+                reason: ManagedUnknownReason::CoreTerminal,
+            }
+        );
+    })
+    .await;
+}

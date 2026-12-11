@@ -41,7 +41,7 @@ use super::{
     turn,
 };
 
-struct Unused;
+pub(super) struct Unused;
 
 impl CatalogEndpointResolver for Unused {
     fn model_supports_images(&self, _: ModelImageSupport<'_>) -> ExecutionOperationResult<bool> {
