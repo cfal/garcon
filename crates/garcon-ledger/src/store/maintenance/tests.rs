@@ -938,6 +938,36 @@ async fn a_returned_checkout_keeps_the_time_its_last_pin_dropped() {
 }
 
 #[tokio::test]
+async fn handoff_preserves_the_maintenance_delay_with_a_pending_open_waiter() {
+    tokio::time::pause();
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = managed(root.path());
+            let key = store.register_chat_key(CHAT).unwrap();
+            let mut pending = Box::pin(store.ensure_open_pinned(&key));
+            assert!(futures::poll!(pending.as_mut()).is_pending());
+            seed_chat(&store, CHAT, &rows(92, 70)).await;
+            let pin = store.pin_installed(&key).unwrap();
+            let watermark = store.high_watermark(CHAT).unwrap();
+            drop(pin);
+
+            store
+                .checkpoint_managed_for_handoff(&key, watermark)
+                .await
+                .unwrap();
+            assert!(matches!(store.next_maintenance(), MaintenanceWake::At(_)));
+            tokio::time::advance(MAINTENANCE_IDLE_DELAY).await;
+            assert!(
+                matches!(store.next_maintenance(), MaintenanceWake::Now(candidate) if candidate == key)
+            );
+            drop(pending);
+            store.close_for_test().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn a_cold_open_refuses_a_tail_row_inside_the_sealed_range() {
     tokio::task::LocalSet::new()
         .run_until(async {
