@@ -13,6 +13,7 @@ pub const WORKFLOW_DEFAULT_MAX_OPERATIONS: u32 = 200;
 pub const WORKFLOW_MAX_BUNDLE_FILES: usize = 64;
 pub const WORKFLOW_MAX_BUNDLE_PATH_BYTES: usize = 512;
 pub const WORKFLOW_MAX_BUNDLE_BYTES: usize = 1024 * 1024;
+pub const WORKFLOW_INPUT_JSON_MAX_BYTES: usize = 16 * 1024;
 
 pub fn workflow_json_digest(mut value: Value) -> String {
     value.sort_all_objects();

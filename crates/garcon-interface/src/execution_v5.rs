@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
+pub use garcon_contract::workflows::WORKFLOW_INPUT_JSON_MAX_BYTES;
 use garcon_contract::{
     agent_execution::{AgentAttachment, AgentEndpointSelection},
     agent_integration::AgentSettingsEnvelope,
@@ -42,8 +43,6 @@ pub struct AgentExecutionSubmission {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow_input_json: Option<WorkflowInputJson>,
 }
-
-pub const WORKFLOW_INPUT_JSON_MAX_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -102,7 +101,10 @@ impl std::fmt::Display for WorkflowInputJsonError {
             ),
             Self::NotObject => formatter.write_str("Workflow input JSON must be a JSON object."),
             Self::Malformed(detail) => {
-                write!(formatter, "Workflow input JSON is not well-formed: {detail}")
+                write!(
+                    formatter,
+                    "Workflow input JSON is not well-formed: {detail}"
+                )
             }
         }
     }
