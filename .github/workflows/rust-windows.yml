@@ -223,7 +223,14 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked -p garcon-base --lib private_file::windows_tests:: | tee "$RUNNER_TEMP/private-file.log"
-          grep -q '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/private-file.log"
+          grep -q '^test result: ok\. 5 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/private-file.log"
+
+      - name: Test SQLite owners reopening read-only files
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p garcon-ledger -p garcon-stores -p garcon-search --lib read_only_windows | tee "$RUNNER_TEMP/read-only-sqlite.log"
+          test "$(grep -c '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/read-only-sqlite.log")" -eq 3
 
       - name: Test Win32 error code mapping
         shell: bash

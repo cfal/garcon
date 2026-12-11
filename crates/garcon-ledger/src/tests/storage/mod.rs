@@ -13,6 +13,8 @@ mod producer_lease;
 mod producer_publication;
 mod producer_service;
 mod read_fold_matrix;
+#[cfg(windows)]
+mod read_only_windows;
 mod reload;
 mod replay_views;
 mod service;

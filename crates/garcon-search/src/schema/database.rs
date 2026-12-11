@@ -277,6 +277,9 @@ pub fn open_search_database(db_path: &Path) -> SearchSchemaResult<SearchDatabase
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     directory.create(parent)?;
+    for file in database_files(db_path) {
+        private_file::repair_read_only(file)?;
+    }
     if !fs::metadata(db_path).is_ok_and(|entry| entry.is_file() && entry.len() > 0) {
         return create_fresh_database(db_path);
     }
@@ -354,3 +357,6 @@ pub fn observe_wal_truncate(db: &Connection) -> SearchSchemaResult<WalTruncateOb
         log_frames: -1,
     }))
 }
+
+#[cfg(all(test, windows))]
+mod read_only_windows;

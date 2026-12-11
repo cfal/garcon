@@ -28,6 +28,7 @@ fn secure_file(path: &Path, mode: Mode) -> StoreResult<Option<File>> {
         use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
         options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
+    private_file::repair_read_only(path)?;
     let file = match options.create_new(matches!(mode, Mode::Create)).open(path) {
         Ok(file) => file,
         Err(error) => {
@@ -89,3 +90,6 @@ pub fn configure_durable_sqlite(database: &Connection) -> StoreResult<()> {
     Ok(())
 }
 pub(crate) mod worker;
+
+#[cfg(all(test, windows))]
+mod read_only_windows;
