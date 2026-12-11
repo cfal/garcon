@@ -9,7 +9,7 @@ use crate::{
     contracts::{TranscriptView, TranscriptViewId, TranscriptViewStatus},
     directories::chmod,
     errors::LedgerError,
-    file_stat::regular_file_size_if_exists,
+    file_stat::{RegularFileProbe, not_a_regular_file, probe_regular_file},
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, run_transaction},
 };
 
@@ -31,8 +31,12 @@ struct BulkView {
 
 impl LedgerV4BulkWriter {
     pub fn create(path: &Path, synchronous: LedgerSynchronous) -> LedgerResult<Self> {
-        if regular_file_size_if_exists(path)?.unwrap_or(0) > 0 {
-            return Err(LedgerError::Schema("Bulk ledger target is not empty".into()).into());
+        match probe_regular_file(path)? {
+            RegularFileProbe::Missing | RegularFileProbe::Regular(0) => {}
+            RegularFileProbe::Regular(_) => {
+                return Err(LedgerError::Schema("Bulk ledger target is not empty".into()).into());
+            }
+            RegularFileProbe::NotRegular => return Err(not_a_regular_file().into()),
         }
         let text_path = path
             .to_str()

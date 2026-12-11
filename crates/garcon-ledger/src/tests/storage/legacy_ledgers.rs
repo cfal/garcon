@@ -326,6 +326,66 @@ async fn a_handoff_refuses_a_legacy_ledger_before_checkpointing_it() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn a_dangling_link_or_socket_at_the_v4_path_does_not_hide_a_legacy_ledger() {
+    use std::{
+        fs,
+        os::unix::{
+            fs::{MetadataExt, symlink},
+            net::UnixListener,
+        },
+    };
+
+    use crate::{
+        connection_setup::LedgerSynchronous, directories::V4_LEDGER_FILENAME,
+        ledger_v4::LedgerV4BulkWriter,
+    };
+
+    let identity = |path: &Path| {
+        let metadata = fs::symlink_metadata(path).unwrap();
+        (
+            metadata.dev(),
+            metadata.ino(),
+            metadata.mode(),
+            metadata.len(),
+        )
+    };
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for socket in [false, true] {
+                let root = tempfile::tempdir().unwrap();
+                legacy_ledger_in_journal_mode(root.path(), false);
+                let directory = root.path().join(CHAT);
+                let legacy = directory.join(LEGACY_LEDGER_FILENAME);
+                let v4 = directory.join(V4_LEDGER_FILENAME);
+                let absent = root.path().join("absent");
+                let _listener = if socket {
+                    Some(UnixListener::bind(&v4).unwrap())
+                } else {
+                    symlink(&absent, &v4).unwrap();
+                    None
+                };
+                let entries = [&legacy, &v4];
+                let before = entries.map(|path| identity(path));
+                let bytes = fs::read(&legacy).unwrap();
+                let directory_mode = fs::metadata(&directory).unwrap().mode();
+
+                read_and_close(root.path()).await;
+                assert!(LedgerV4BulkWriter::create(&v4, LedgerSynchronous::Full).is_err());
+
+                assert_eq!(entries.map(|path| identity(path)), before);
+                assert_eq!(fs::read(&legacy).unwrap(), bytes);
+                assert_eq!(fs::metadata(&directory).unwrap().mode(), directory_mode);
+                assert!(!absent.exists());
+                if !socket {
+                    assert_eq!(fs::read_link(&v4).unwrap(), absent);
+                }
+            }
+        })
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn reading_a_legacy_ledger_never_changes_its_permissions() {
     use std::os::unix::fs::PermissionsExt;
     tokio::task::LocalSet::new()

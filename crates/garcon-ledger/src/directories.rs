@@ -6,7 +6,10 @@ use garcon_base::{
 };
 use garcon_js::path::native;
 
-use crate::file_stat::{regular_file_size_if_exists, require_regular_file, stat_size_if_exists};
+use crate::file_stat::{
+    RegularFileProbe, not_a_regular_file, probe_regular_file, require_regular_file,
+    stat_size_if_exists,
+};
 
 pub const LEGACY_LEDGER_FILENAME: &str = "ledger.sqlite";
 pub const V4_LEDGER_FILENAME: &str = "ledger-v4.sqlite";
@@ -38,23 +41,29 @@ pub fn ledger_file_path(chat_directory: &str, format: LedgerFormat) -> String {
 }
 
 pub fn resolve_ledger_file(chat_directory: &str) -> io::Result<LedgerFile> {
-    for format in [LedgerFormat::V4, LedgerFormat::Legacy] {
-        let path = ledger_file_path(chat_directory, format);
-        let size = match format {
-            LedgerFormat::V4 => regular_file_size_if_exists(Path::new(&path)),
-            LedgerFormat::Legacy => stat_size_if_exists(&path),
-        }?;
-        if size.unwrap_or(0) > 0 {
-            return Ok(LedgerFile {
-                format,
-                path,
-                existed: true,
-            });
-        }
+    let v4 = ledger_file_path(chat_directory, LedgerFormat::V4);
+    let destination = probe_regular_file(Path::new(&v4))?;
+    if matches!(destination, RegularFileProbe::Regular(1..)) {
+        return Ok(LedgerFile {
+            format: LedgerFormat::V4,
+            path: v4,
+            existed: true,
+        });
+    }
+    let legacy = ledger_file_path(chat_directory, LedgerFormat::Legacy);
+    if stat_size_if_exists(&legacy)?.unwrap_or(0) > 0 {
+        return Ok(LedgerFile {
+            format: LedgerFormat::Legacy,
+            path: legacy,
+            existed: true,
+        });
+    }
+    if matches!(destination, RegularFileProbe::NotRegular) {
+        return Err(not_a_regular_file());
     }
     Ok(LedgerFile {
         format: LedgerFormat::V4,
-        path: ledger_file_path(chat_directory, LedgerFormat::V4),
+        path: v4,
         existed: false,
     })
 }
@@ -147,10 +156,16 @@ pub(crate) fn prepare_v4_file(path: &Path, create: bool) -> io::Result<()> {
 fn restrict_existing_v4_file(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
 
-    let file = fs::OpenOptions::new()
+    let mut options = fs::OpenOptions::new();
+    options
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    let file = match options.open(path) {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            options.read(false).write(true).open(path)?
+        }
+        result => result?,
+    };
     require_regular_file(&file.metadata()?)?;
     private_file::restrict_open_file(&file)
 }

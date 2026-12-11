@@ -139,6 +139,24 @@ fn reopening_a_regular_v4_file_restores_owner_only_permissions() {
     assert_eq!(modes(&chat, V4_LEDGER_FILENAME), (0o700, 0o600));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_write_only_v4_file_is_restricted_without_truncating_it() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let root = tempfile::tempdir().unwrap();
+    let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
+    native(&root_path, "restored").db.close().unwrap();
+    let chat = Path::new(&root_path).join("restored");
+    let path = chat.join(V4_LEDGER_FILENAME);
+    let bytes = fs::read(&path).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o200)).unwrap();
+
+    native(&root_path, "restored").db.close().unwrap();
+    assert_eq!(modes(&chat, V4_LEDGER_FILENAME), (0o700, 0o600));
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
 #[cfg(windows)]
 #[test]
 fn a_readonly_v4_file_is_restricted_before_opening_a_writer() {
