@@ -517,6 +517,7 @@ impl WorkflowDriver {
                 action: &action,
                 fork_source: source.as_ref().map(|checkpoint| &checkpoint.capture),
             })
+            .await
             .map_err(|error| refused(&error.message))?;
         if let Some(source) = &source
             && source.capture.executor_id != launch.executor_id

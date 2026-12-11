@@ -213,3 +213,89 @@ fn unknown_turn_evidence_is_recorded_without_a_new_attempt() {
         harness.close().await;
     });
 }
+
+#[test]
+fn stop_during_the_final_admission_await_issues_no_managed_start() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(ONE_AGENT, 2).await;
+        let release = harness.admission.hold_call(2);
+        harness.driver.wake(RUN);
+        until("the final admission await", || {
+            harness.admission.calls.get() == 2
+        })
+        .await;
+        harness
+            .until_attempts("the claim", |attempts| {
+                attempts
+                    .first()
+                    .is_some_and(|attempt| attempt.status == AttemptStatus::Claimed)
+            })
+            .await;
+        let fence = harness.driver.fence(RUN);
+        let claimed = harness.stop().await;
+        harness.driver.cancel_claimed(claimed).await;
+        drop(fence);
+        release.send(()).expect("the admission await is held");
+        let attempts = harness
+            .until_attempts("the stopped attempt", |attempts| {
+                attempts[0].status == AttemptStatus::Failed
+            })
+            .await;
+        assert_eq!(
+            attempts[0].reason.as_deref(),
+            Some("The run stopped before this attempt was dispatched.")
+        );
+        settle_quietly().await;
+        assert_eq!(harness.managed.count(), 0);
+        assert_eq!(harness.admission.confirmed.get(), 0);
+        assert!(harness.managed.stops().is_empty());
+        harness.close().await;
+    });
+}
+
+#[test]
+fn a_fence_raised_during_the_admission_await_forces_a_fresh_recheck() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(ONE_AGENT, 2).await;
+        let release = harness.admission.hold_call(2);
+        harness.driver.wake(RUN);
+        until("the final admission await", || {
+            harness.admission.calls.get() == 2
+        })
+        .await;
+        let fence = harness.driver.fence(RUN);
+        release.send(()).expect("the admission await is held");
+        settle_quietly().await;
+        assert_eq!(harness.managed.count(), 0);
+        assert_eq!(harness.admission.calls.get(), 2);
+        drop(fence);
+        harness.until_dispatched(1).await;
+        assert_eq!(harness.admission.calls.get(), 3);
+        assert_eq!(harness.admission.confirmed.get(), 1);
+        assert!(harness.managed.dispatched(0).claimed);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn a_stale_admission_generation_is_a_definite_failure_without_dispatch() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(ONE_AGENT, 2).await;
+        harness.admission.refuse_confirmation.set(true);
+        harness.driver.wake(RUN);
+        harness
+            .until_attempts("the refused attempt", |attempts| {
+                attempts
+                    .first()
+                    .is_some_and(|attempt| attempt.status == AttemptStatus::Failed)
+            })
+            .await;
+        settle_quietly().await;
+        assert_eq!(harness.managed.count(), 0);
+        assert_eq!(harness.admission.confirmed.get(), 1);
+        harness.close().await;
+    });
+}

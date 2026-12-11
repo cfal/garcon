@@ -14,16 +14,41 @@ pub(crate) struct LaunchCheck<'a> {
     pub(crate) fork_source: Option<&'a CheckpointCapture>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct AdmissionGeneration {
+    pub(crate) settings: u64,
+    pub(crate) executor: u64,
+    pub(crate) grants: u64,
+    pub(crate) providers: u64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ApprovedLaunch {
     pub(crate) executor_id: String,
     pub(crate) project_path: String,
     pub(crate) agent_id: String,
     pub(crate) selection: ResolvedStartSelection,
+    pub(crate) generation: AdmissionGeneration,
 }
 
+impl ApprovedLaunch {
+    pub(crate) fn same_launch(&self, other: &ApprovedLaunch) -> bool {
+        self.executor_id == other.executor_id
+            && self.project_path == other.project_path
+            && self.agent_id == other.agent_id
+            && self.selection == other.selection
+    }
+}
+
+#[async_trait(?Send)]
 pub(crate) trait LaunchAdmission {
-    fn recheck(&self, check: &LaunchCheck<'_>) -> Result<ApprovedLaunch, DomainError>;
+    async fn recheck(&self, check: &LaunchCheck<'_>) -> Result<ApprovedLaunch, DomainError>;
+
+    fn confirm(
+        &self,
+        check: &LaunchCheck<'_>,
+        approved: &ApprovedLaunch,
+    ) -> Result<(), DomainError>;
 }
 
 #[async_trait(?Send)]
