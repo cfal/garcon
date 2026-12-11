@@ -8,9 +8,7 @@ use serde_json::json;
 use crate::{
     app_server::{
         request_builders::{build_thread_resume_params, codex_source_runtime_identity},
-        runtime_support::{
-            has_terminal_pending_finish, is_active_session_status, is_terminal_session_status,
-        },
+        runtime_support::{is_active_session_status, is_terminal_session_status},
     },
     native_path::resolve_codex_native_path,
     runtime_types::{CodexResumeRequest, restore_admission_abort},
@@ -19,7 +17,7 @@ use crate::{
 
 use super::{
     CodexAppServerClient, CodexAppServerRuntime, CodexClientEvents, CodexExecutionRequest,
-    CodexSessionSource, ExecutorResult, FinishSessionOptions, RunningStatus,
+    CodexSessionSource, ExecutorResult, FinishSessionOptions, Reactivation, RunningStatus,
     humanize_codex_app_server_error, publish_failed,
 };
 
@@ -122,7 +120,7 @@ impl CodexAppServerRuntime {
         execution: &CodexExecutionRequest,
         events: Option<&CodexClientEvents>,
     ) -> ExecutorResult<()> {
-        source.deliveries.set(source.deliveries.get() + 1);
+        source.begin_delivery();
         let outcome = async {
             if !self.is_current(source) {
                 return Err("Codex session ended while resuming the thread".into());
@@ -131,15 +129,7 @@ impl CodexAppServerRuntime {
             if let Some(events) = events {
                 events.release()?;
             }
-            if !self.is_current(source)
-                || has_terminal_pending_finish(
-                    source
-                        .pending_finish
-                        .borrow()
-                        .as_ref()
-                        .map(|pending| &pending.options),
-                )
-            {
+            if !self.is_current(source) || source.has_terminal_pending_finish() {
                 return Err("Codex session ended before turn delivery".into());
             }
             source
@@ -147,21 +137,13 @@ impl CodexAppServerRuntime {
                 .record_explicit_effort(&execution.thread_configuration());
             mark_resume_started(execution).await?;
             self.start_requested_turn(source, execution).await?;
-            if source.routes.borrow().active_turn_id().is_some()
-                && !has_terminal_pending_finish(
-                    source
-                        .pending_finish
-                        .borrow()
-                        .as_ref()
-                        .map(|pending| &pending.options),
-                )
-            {
-                source.pending_finish.borrow_mut().take();
+            if source.active_turn_id().is_some() && !source.has_terminal_pending_finish() {
+                source.take_pending_finish();
             }
             Ok(())
         }
         .await;
-        source.deliveries.set(source.deliveries.get() - 1);
+        source.end_delivery();
         self.flush_pending_finish(source);
         outcome
     }
@@ -172,15 +154,12 @@ impl CodexAppServerRuntime {
         execution: &CodexExecutionRequest,
         events: Option<&CodexClientEvents>,
     ) -> ExecutorResult<()> {
-        source.items.borrow_mut().mark_manual_compaction();
+        source.with_items(|items, _| items.mark_manual_compaction());
         if let Some(events) = events {
             events.release()?;
         }
         mark_resume_started(execution).await?;
-        source
-            .routes
-            .borrow_mut()
-            .expect_turn(execution.operation.clone());
+        source.expect_turn(execution.operation.clone());
         source
             .client
             .request(
@@ -211,8 +190,7 @@ impl CodexAppServerRuntime {
             .filter(|source| source.thread_id == thread_id);
         let path_changed = retained.as_ref().is_some_and(|source| {
             source
-                .native_path
-                .borrow()
+                .native_path()
                 .as_deref()
                 .zip(request.native_path.as_deref())
                 .is_some_and(|(retained, requested)| retained != requested)
@@ -223,8 +201,7 @@ impl CodexAppServerRuntime {
         let can_reuse = |source: &CodexSessionSource, request: &CodexResumeRequest| {
             source.runtime_identity == runtime_identity
                 && source
-                    .native_path
-                    .borrow()
+                    .native_path()
                     .as_deref()
                     .zip(request.native_path.as_deref())
                     .is_none_or(|(retained, requested)| retained == requested)
@@ -233,9 +210,9 @@ impl CodexAppServerRuntime {
         let mut interrupted_writer_ready = false;
         if let Some(source) = &retained
             && self.is_retained(source)
-            && is_active_session_status(source.status.get())
+            && is_active_session_status(source.status())
         {
-            match source.status.get() {
+            match source.status() {
                 RunningStatus::Interrupting if can_reuse(source, request) => {
                     let acknowledgement = source.interrupt.current().ok_or_else(|| busy(
                         "Codex thread interruption has not established a replacement-turn barrier",
@@ -258,13 +235,13 @@ impl CodexAppServerRuntime {
         }
 
         let writer_ready = |source: &CodexSessionSource| {
-            is_terminal_session_status(source.status.get())
-                || (source.status.get() == RunningStatus::Interrupting && interrupted_writer_ready)
+            is_terminal_session_status(source.status())
+                || (source.status() == RunningStatus::Interrupting && interrupted_writer_ready)
         };
         let mut path_resolved = false;
         loop {
             if let Some(source) = &retained {
-                if source.status.get() == RunningStatus::Interrupting
+                if source.status() == RunningStatus::Interrupting
                     && interrupted_writer_ready
                     && self.is_retained(source)
                     && !can_reuse_settings(source, &request.execution)
@@ -296,7 +273,7 @@ impl CodexAppServerRuntime {
             path_resolved = true;
         }
         if let Some(source) = &retained
-            && is_terminal_session_status(source.status.get())
+            && is_terminal_session_status(source.status())
         {
             self.retire_source(source);
             self.shutdown_client(&source.client).await;
@@ -333,28 +310,14 @@ impl CodexAppServerRuntime {
         let now = self.timestamp()?;
         let execution = &request.execution;
         self.clean_attachments(source);
-        if let Some(path) = &request.native_path {
-            source.native_path.replace(Some(path.clone()));
-        }
-        source.status.set(RunningStatus::Running);
-        source.started_at.replace(now);
-        source.idle_since.set(None);
-        source.pending_finish.borrow_mut().take();
+        source.reactivate(Reactivation {
+            started_at: now,
+            native_path: request.native_path.clone(),
+            model: execution.activation.model.clone(),
+            tier: codex_service_tier(execution.activation.speed),
+            operation: execution.operation.clone(),
+        });
         source.interrupt.clear();
-        source.live_raw_results.borrow_mut().clear();
-        source.capacity_retry_count.set(0);
-        source.pending_capacity_failure.borrow_mut().take();
-        source
-            .admitted_model
-            .replace(execution.activation.model.clone());
-        source
-            .admitted_tier
-            .set(codex_service_tier(execution.activation.speed));
-        source.turn_attempt.set(source.turn_attempt.get() + 1);
-        source
-            .routes
-            .borrow_mut()
-            .reactivate(execution.operation.clone());
         self.0.sources.borrow_mut().activate(source.clone());
         Ok(source.clone())
     }
@@ -372,7 +335,7 @@ impl CodexAppServerRuntime {
         source: &Rc<CodexSessionSource>,
         execution: &CodexExecutionRequest,
     ) -> ExecutorResult<()> {
-        if !self.is_retained(source) || is_terminal_session_status(source.status.get()) {
+        if !self.is_retained(source) || is_terminal_session_status(source.status()) {
             return execution.assert_open();
         }
         wait_for_admission(execution, source.terminal.notified()).await
@@ -432,7 +395,7 @@ fn can_reuse_settings(source: &CodexSessionSource, request: &CodexExecutionReque
     !source.settings.is_fenced()
         && !source.settings.has_pending_confirmation()
         && codex_service_tier(request.activation.speed) == CodexServiceTier::Default
-        && source.admitted_tier.get() == CodexServiceTier::Default
+        && source.admitted_tier() == CodexServiceTier::Default
         && source.settings.confirmed().service_tier == "default"
         && (source.settings.provider_owns_effort()
             || crate::app_server::request_builders::codex_thread_settings_target(
