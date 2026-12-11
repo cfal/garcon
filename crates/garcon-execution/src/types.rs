@@ -24,6 +24,7 @@ use garcon_ledger::{
     contracts::TranscriptViewId,
     store::{LedgerKey, LedgerPin},
 };
+use garcon_stores::diagnostics::store_diagnostic;
 use tokio_util::sync::CancellationToken;
 
 use serde::{Deserialize, Serialize};
@@ -163,47 +164,36 @@ impl DiagnosticError for ControlTransitionError {
 }
 
 pub fn execution_error_input<'a>(error: &'a (dyn Error + 'static)) -> ErrorInput<'a> {
-    if let Some(error) =
-        error.downcast_ref::<crate::command_validation_error::CommandValidationError>()
-    {
-        ErrorInput::Diagnostic(error)
-    } else if let Some(error) =
-        error.downcast_ref::<crate::session_commands::CommandExecutionControlError>()
-    {
-        ErrorInput::Diagnostic(error)
-    } else if let Some(error) = error.downcast_ref::<ControlTransitionError>() {
-        ErrorInput::Diagnostic(error)
-    } else if let Some(error) = error.downcast_ref::<QueueEntryMutationError>() {
-        ErrorInput::Diagnostic(error)
-    } else if let Some(error) = error.downcast_ref::<QueuePauseChangedError>() {
-        ErrorInput::Diagnostic(error)
-    } else if let Some(error) =
-        error.downcast_ref::<crate::queue_steer_error::QueueEntrySteerError>()
-    {
-        ErrorInput::Diagnostic(error)
-    } else if let Some(error) = error.downcast_ref::<crate::steering_errors::SteerDeliveryError>() {
-        ErrorInput::Diagnostic(error)
-    } else if let Some(error) = error.downcast_ref::<crate::command_ledger::CommandLedgerError>() {
-        ErrorInput::Diagnostic(error)
-    } else if let Some(error) =
-        error.downcast_ref::<crate::accepted_input_transcript::MissingAcceptedInputRequestId>()
-    {
-        ErrorInput::Diagnostic(error)
-    } else if let Some(error) =
-        error.downcast_ref::<crate::accepted_input_handler::ExecutionAggregateError>()
-    {
-        ErrorInput::Diagnostic(error)
-    } else if let Some(error) =
-        error.downcast_ref::<crate::chat_execution_coordinator::SharedCoordinatorError>()
-    {
-        ErrorInput::Diagnostic(error)
-    } else if let Some(error) =
-        error.downcast_ref::<garcon_stores::api_providers::endpoint_resolver::ModelSelectionError>()
-    {
-        ErrorInput::Diagnostic(error)
-    } else {
-        ErrorInput::Error(error)
+    match execution_diagnostic(error).or_else(|| store_diagnostic(error)) {
+        Some(diagnostic) => ErrorInput::Diagnostic(diagnostic),
+        None => ErrorInput::Error(error),
     }
+}
+
+fn execution_diagnostic<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a dyn DiagnosticError> {
+    macro_rules! diagnostic {
+        ($($ty:ty),* $(,)?) => {
+            $(if let Some(error) = error.downcast_ref::<$ty>() {
+                return Some(error);
+            })*
+        };
+    }
+    diagnostic!(
+        crate::accepted_input_handler::ExecutionAggregateError,
+        crate::accepted_input_transcript::MissingAcceptedInputRequestId,
+        crate::chat_execution_coordinator::SharedCoordinatorError,
+        crate::command_ledger::CommandLedgerError,
+        crate::command_ledger::SteerIdentityCapacityError,
+        crate::command_project_path::StartProjectUnavailableError,
+        crate::command_validation_error::CommandValidationError,
+        crate::queue_steer_error::QueueEntrySteerError,
+        crate::session_commands::CommandExecutionControlError,
+        crate::steering_errors::SteerDeliveryError,
+        ControlTransitionError,
+        QueueEntryMutationError,
+        QueuePauseChangedError,
+    );
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -810,5 +800,226 @@ pub fn transition_error(
             ),
             409, false,
         ).into(),
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use garcon_contract::{
+        chat_command_contracts::CommandErrorCode, project_resolution::ProjectUnavailableReason,
+    };
+    use garcon_js::InvalidTimeValue;
+    use garcon_stores::api_providers::endpoint_resolver::{
+        ModelSelectionError, ModelSelectionErrorCode,
+    };
+
+    use super::*;
+    use crate::{
+        accepted_input_handler::ExecutionAggregateError,
+        accepted_input_transcript::MissingAcceptedInputRequestId,
+        chat_execution_coordinator::SharedCoordinatorError,
+        command_ledger::{CommandLedgerError, SteerIdentityCapacityError},
+        command_project_path::StartProjectUnavailableError,
+        command_validation_error::CommandValidationError,
+        control_state::empty_stored_chat_execution_control,
+        queue_steer_error::QueueEntrySteerError,
+        session_commands::CommandExecutionControlError,
+        steering_errors::{SteerDeliveryError, SteerDeliveryFailureOutcome},
+    };
+
+    type Case = (Box<dyn Error>, &'static str, Option<&'static str>);
+
+    fn missing_file() -> Box<dyn Error> {
+        Box::new(std::fs::read("/nonexistent-garcon-execution-diagnostic").unwrap_err())
+    }
+
+    fn validation() -> CommandValidationError {
+        CommandValidationError::new(ErrorCode::VALIDATION_FAILED, "Invalid", 400, false)
+    }
+
+    fn queue_mutation(code: QueueEntryMutationCode) -> QueueEntryMutationError {
+        QueueEntryMutationError::new(
+            code,
+            "Queue changed",
+            &empty_stored_chat_execution_control("server"),
+        )
+    }
+
+    fn cases() -> Vec<Case> {
+        let control = empty_stored_chat_execution_control("server");
+        let steer_code = CommandErrorCode::try_from(ErrorCode::STEER_TURN_CHANGED).unwrap();
+        let mut cases: Vec<Case> = vec![
+            (
+                Box::new(ExecutionAggregateError {
+                    primary: Rc::new(missing_file()),
+                    secondary: missing_file(),
+                    message: "Aggregate".into(),
+                }),
+                "AggregateError",
+                None,
+            ),
+            (Box::new(MissingAcceptedInputRequestId), "TypeError", None),
+            (
+                Box::new(SharedCoordinatorError(Rc::new(Box::new(validation())))),
+                "CommandValidationError",
+                Some("VALIDATION_FAILED"),
+            ),
+            (
+                Box::new(SharedCoordinatorError(Rc::new(missing_file()))),
+                "Error",
+                Some("ENOENT"),
+            ),
+            (
+                Box::new(CommandLedgerError::InvalidSteerIdentityLimit),
+                "Error",
+                None,
+            ),
+            (
+                Box::new(CommandLedgerError::StaleIdentityIndex("turn".into())),
+                "Error",
+                None,
+            ),
+            (
+                Box::new(CommandLedgerError::TurnAlreadyOwned("turn".into())),
+                "Error",
+                None,
+            ),
+            (
+                Box::new(CommandLedgerError::from(SteerIdentityCapacityError)),
+                "SteerIdentityCapacityError",
+                None,
+            ),
+            (
+                Box::new(CommandLedgerError::from(InvalidTimeValue)),
+                "RangeError",
+                None,
+            ),
+            (
+                Box::new(SteerIdentityCapacityError),
+                "SteerIdentityCapacityError",
+                None,
+            ),
+            (
+                Box::new(StartProjectUnavailableError {
+                    reason: ProjectUnavailableReason::NotFound,
+                    validation: validation(),
+                }),
+                "StartProjectUnavailableError",
+                Some("VALIDATION_FAILED"),
+            ),
+            (
+                Box::new(validation()),
+                "CommandValidationError",
+                Some("VALIDATION_FAILED"),
+            ),
+            (
+                Box::new(QueueEntrySteerError::new(
+                    steer_code,
+                    "Turn changed",
+                    409,
+                    SteerDeliveryOutcome::NotSent,
+                    Some(&control),
+                    None,
+                )),
+                "QueueEntrySteerError",
+                Some("STEER_TURN_CHANGED"),
+            ),
+            (
+                Box::new(CommandExecutionControlError {
+                    validation: validation(),
+                    control: Box::new(control.clone()),
+                }),
+                "CommandExecutionControlError",
+                Some("VALIDATION_FAILED"),
+            ),
+            (
+                Box::new(SteerDeliveryError::new(
+                    missing_file(),
+                    SteerDeliveryFailureOutcome::NotSent,
+                )),
+                "SteerDeliveryError",
+                Some("STEER_NOT_DELIVERED"),
+            ),
+            (
+                Box::new(SteerDeliveryError::new(
+                    missing_file(),
+                    SteerDeliveryFailureOutcome::Unknown,
+                )),
+                "SteerDeliveryError",
+                Some("STEER_OUTCOME_UNKNOWN"),
+            ),
+            (
+                Box::new(ControlTransitionError::from(DomainError::new_validation(
+                    "Invalid",
+                ))),
+                "ValidationDomainError",
+                Some("VALIDATION_FAILED"),
+            ),
+            (
+                Box::new(ControlTransitionError::from(queue_mutation(
+                    QueueEntryMutationCode::NotFound,
+                ))),
+                "QueueEntryMutationError",
+                Some("QUEUE_ENTRY_NOT_FOUND"),
+            ),
+            (
+                Box::new(ControlTransitionError::from(QueuePauseChangedError::new(
+                    &control,
+                ))),
+                "QueuePauseChangedError",
+                Some("QUEUE_PAUSE_CHANGED"),
+            ),
+            (
+                Box::new(QueuePauseChangedError::new(&control)),
+                "QueuePauseChangedError",
+                Some("QUEUE_PAUSE_CHANGED"),
+            ),
+            (
+                Box::new(ModelSelectionError::new(
+                    "No model",
+                    ModelSelectionErrorCode::ModelNotFound,
+                )),
+                "ModelSelectionError",
+                Some("MODEL_NOT_FOUND"),
+            ),
+        ];
+        for (code, expected) in [
+            (QueueEntryMutationCode::NotFound, "QUEUE_ENTRY_NOT_FOUND"),
+            (
+                QueueEntryMutationCode::AlreadySent,
+                "QUEUE_ENTRY_ALREADY_SENT",
+            ),
+            (QueueEntryMutationCode::InFlight, "QUEUE_ENTRY_IN_FLIGHT"),
+            (
+                QueueEntryMutationCode::RevisionConflict,
+                "QUEUE_ENTRY_REVISION_CONFLICT",
+            ),
+            (
+                QueueEntryMutationCode::ReorderConflict,
+                "QUEUE_ENTRY_REORDER_CONFLICT",
+            ),
+        ] {
+            cases.push((
+                Box::new(queue_mutation(code)),
+                "QueueEntryMutationError",
+                Some(expected),
+            ));
+        }
+        cases
+    }
+
+    #[test]
+    fn every_execution_diagnostic_error_keeps_its_name_and_code_once_erased() {
+        for (error, name, code) in cases() {
+            let ErrorInput::Diagnostic(diagnostic) = execution_error_input(error.as_ref()) else {
+                panic!("{name} is not resolved");
+            };
+            let metadata = diagnostic.diagnostic_metadata();
+            assert_eq!((metadata.name, metadata.code), (name, code), "{error}");
+        }
+        assert!(matches!(
+            execution_error_input(missing_file().as_ref()),
+            ErrorInput::Error(_)
+        ));
     }
 }
