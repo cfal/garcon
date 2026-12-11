@@ -312,6 +312,29 @@ describe('Codex against a scripted model', () => {
     }
   }, 120_000);
 
+  test('reloads a paginated thread after a terminal project spend limit', async () => {
+    if (!environment) throw new Error('Scripted Codex environment was not initialized.');
+    const testEnvironment = environment;
+    const prompt = 'Synthetic spend limit request.';
+    const first = testEnvironment.model.requests().length;
+    testEnvironment.model.scriptFault({
+      kind: 'stream-error', code: 'project_spend_limit_exceeded', message: 'Synthetic project limit.',
+    });
+    await withIntegrationFixture('codex-scripted-spend-limit', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const cursor = fixture.client.markEvents();
+      const turn = await fixture.client.startChat(liveCodexStartRequest({
+        chatId, projectPath: fixture.dirs.project, command: prompt,
+      }));
+      const terminal = await fixture.client.waitForTurnTerminal(chatId, turn.turnId, { afterIndex: cursor });
+      expect(terminal).toMatchObject({ type: 'agent-run-failed', error: expect.stringContaining('spend limit') });
+      await fixture.client.reloadChat(chatId);
+      expect(userContents((await fixture.client.getMessages(chatId)).messages)).toContain(prompt);
+      expect(testEnvironment.model.requests().slice(first)).toHaveLength(1);
+      testEnvironment.model.assertSettled();
+    }, testEnvironment);
+  }, 120_000);
+
   for (const fault of [
     { kind: 'http-error', status: 500, message: 'transient scripted HTTP failure' },
     {

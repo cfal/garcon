@@ -340,6 +340,13 @@ fn strictly_decodes_every_published_error_discriminator() {
         }
     }
     assert!(errors.contains(&json!("bioPolicy")));
+    for kind in [
+        "apiKeySpendLimitExceeded",
+        "projectSpendLimitExceeded",
+        "organizationSpendLimitExceeded",
+    ] {
+        assert!(errors.contains(&json!(kind)), "{kind}");
+    }
     for info in errors {
         assert_turn(
             "failed",
@@ -368,6 +375,38 @@ fn decodes_all_published_turn_statuses_item_views_and_message_phases() {
             [ChatMessage::Assistant(_)]
         ));
     }
+}
+
+#[test]
+fn paginated_turns_keep_the_native_id_separate_from_the_client_id_and_metadata_cursor() {
+    let defs = &SCHEMAS.0;
+    assert_eq!(
+        defs["ThreadTurnsListResponse"]["properties"]["data"]["items"]["$ref"],
+        "#/definitions/ThreadTurnsListTurn"
+    );
+    let shell = &defs["ThreadTurnsListTurn"]["properties"];
+    assert_eq!(shell["clientTurnId"]["type"], json!(["string", "null"]));
+    let mut page = json!({"data":[{
+        "id":"native-turn","items":[],"status":"completed","itemsView":"notLoaded",
+        "metadata":{"data":[],"nextCursor":"metadata-only"}
+    }],"nextCursor":"turn-page","backwardsCursor":null});
+    for value in [None, Some(Value::Null), Some(json!("client-turn"))] {
+        if let Some(value) = &value {
+            page["data"][0]["clientTurnId"] = value.clone();
+        }
+        let parsed = parse_thread_turns_list_response(&page).unwrap();
+        let native = serde_json::to_value(&parsed.data[0]).unwrap();
+        assert_eq!(native["id"], "native-turn");
+        assert_eq!(native.get("clientTurnId"), value.as_ref());
+        assert_eq!(parsed.next_cursor.as_deref(), Some("turn-page"));
+    }
+    page["data"][0]["clientTurnId"] = json!(42);
+    assert!(
+        parse_thread_turns_list_response(&page)
+            .unwrap_err()
+            .to_string()
+            .contains("clientTurnId")
+    );
 }
 
 #[test]
@@ -597,6 +636,8 @@ fn decodes_moderation_metadata_without_interpreting_provider_owned_display_instr
     let mut metadata = vec![
         Value::Null,
         json!({"moderated":false}),
+        json!({"moderated":false,"promptWellbeingResults":null}),
+        json!({"moderated":true,"promptWellbeingResults":[{"inputItemId":"synthetic-input","scores":{"synthetic":0.5},"labels":["synthetic"]}]}),
         json!({"moderated":true,"display":null}),
         json!({"moderated":false,"display":{"mode":"show","version":1,"trustedContacts":"skip","extraMetadata":"synthetic"}}),
     ];
@@ -699,6 +740,10 @@ fn rejects_malformed_versioned_moderation_metadata() {
         json!(true),
         json!({}),
         json!({"moderated":"true"}),
+        json!({"moderated":true,"promptWellbeingResults":{}}),
+        json!({"moderated":true,"promptWellbeingResults":[{"scores":{},"labels":[]}]}),
+        json!({"moderated":true,"promptWellbeingResults":[{"inputItemId":"i","scores":{"s":"1"},"labels":[]}]}),
+        json!({"moderated":true,"promptWellbeingResults":[{"inputItemId":"i","scores":{},"labels":[1]}]}),
     ];
     for moderation in bare.into_iter().chain(
         invalid
