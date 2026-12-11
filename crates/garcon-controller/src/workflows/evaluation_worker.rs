@@ -66,7 +66,11 @@ impl<J: Send + 'static, O: Send + 'static> EvaluationWorker<J, O> {
         }
     }
 
-    pub(crate) async fn run(&self, job: J, signal: &CancellationToken) -> Result<O, Box<dyn Error>> {
+    pub(crate) async fn run(
+        &self,
+        job: J,
+        signal: &CancellationToken,
+    ) -> Result<O, Box<dyn Error>> {
         if signal.is_cancelled() {
             return Err(abort_error());
         }

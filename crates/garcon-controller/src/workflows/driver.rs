@@ -151,9 +151,7 @@ impl WorkflowDriver {
             loop {
                 dirty.set(false);
                 let end = driver.pass(&run_id).await;
-                if driver.cancel.is_cancelled()
-                    || (matches!(end, PassEnd::Done) && !dirty.get())
-                {
+                if driver.cancel.is_cancelled() || (matches!(end, PassEnd::Done) && !dirty.get()) {
                     break;
                 }
             }
@@ -236,12 +234,7 @@ impl WorkflowDriver {
         }
         let mut cursor = None;
         loop {
-            match self
-                .deps
-                .journal
-                .runs(RunFilter::Unarchived, cursor)
-                .await
-            {
+            match self.deps.journal.runs(RunFilter::Unarchived, cursor).await {
                 Ok(page) => {
                     for run in page.items {
                         if run.status == RunStatus::Active {
@@ -393,10 +386,7 @@ impl WorkflowDriver {
                 Err(error) => return self.store_failure(run_id, &error),
             }
         }
-        if self
-            .close_intakes(run_id, &frontier, &attempt_counts)
-            .await
-        {
+        if self.close_intakes(run_id, &frontier, &attempt_counts).await {
             return PassEnd::Again;
         }
         if self.sealed.get() {

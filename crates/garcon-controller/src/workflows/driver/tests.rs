@@ -14,6 +14,7 @@ use garcon_contract::{
     agent_settings::create_empty_agent_settings,
     chat_id::{ChatId, chat_id_from_epoch_microseconds},
     chat_modes::{PermissionMode, ThinkingMode},
+    command_output::CommandCapture,
     error_codes::ErrorCode,
     start_selection::{ResolvedModelSelection, ResolvedStartSelection},
     workflows::{
@@ -22,9 +23,10 @@ use garcon_contract::{
     },
 };
 use garcon_execution::managed_operation::{
-    ManagedChatStart, ManagedCheckpoint, ManagedDispatch, ManagedDispatchError, ManagedPointFork,
-    ManagedSignalOccurrence, ManagedStopOutcome, ManagedTurnEvent, ManagedTurnEvidence,
-    ManagedTurnKey, ManagedUnknownReason, observer::ManagedTurnAlreadyWatched,
+    ManagedChatStart, ManagedCheckpoint, ManagedCommandOutcome, ManagedDispatch,
+    ManagedDispatchError, ManagedPointFork, ManagedSignalOccurrence, ManagedStopOutcome,
+    ManagedTurnEvent, ManagedTurnEvidence, ManagedTurnKey, ManagedUnknownReason,
+    observer::ManagedTurnAlreadyWatched,
 };
 use garcon_js::clock::ManualClock;
 use garcon_stores::workflows::{
@@ -88,6 +90,12 @@ return workflow { name = "Fan out", run = function(wf)
   return wf:each { producer = research, signal = "finding", consumers = { verify = verify, audit = verify } }
 end }"#;
 
+const SHELL: &str = r#"
+local print = shell { id = "print", script = [[printf '%s' "$GARCON_WORKFLOW_INPUT_JSON" > out.json]] }
+return workflow { name = "Shell", inputs = {}, run = function()
+  return print:run({ zeta = "last", label = 'a $name; "q"', alpha = { b = "two", a = "one" } }).exit_code
+end }"#;
+
 const DECISION_ONLY: &str = r#"
 local choose = user_decision { id = "choose", prompt = "Continue?", choices = { { id = "yes" }, { id = "no" } } }
 return workflow { name = "Choice", inputs = {}, run = function() return choose:ask({}).choice end }"#;
@@ -117,10 +125,14 @@ async fn settle_quietly() {
 }
 
 fn launch(executor_id: &str, model: &str) -> ApprovedLaunch {
+    agent_launch(executor_id, "claude", model)
+}
+
+fn agent_launch(executor_id: &str, agent_id: &str, model: &str) -> ApprovedLaunch {
     ApprovedLaunch {
         executor_id: executor_id.into(),
         project_path: "/synthetic/project".into(),
-        agent_id: "claude".into(),
+        agent_id: agent_id.into(),
         selection: ResolvedStartSelection {
             model_selection: ResolvedModelSelection {
                 model: model.into(),
@@ -206,6 +218,8 @@ pub(super) enum Reply {
 pub(super) struct Dispatched {
     turn: ManagedTurnKey,
     command: String,
+    agent_id: Option<String>,
+    workflow_input: Option<String>,
     executor_id: Option<String>,
     checkpoint: Option<ManagedCheckpoint>,
     watched: bool,
@@ -281,7 +295,11 @@ impl FakeManaged {
         );
     }
 
-    async fn record(&self, turn: &ManagedTurnKey, command: String, executor_id: Option<String>, checkpoint: Option<ManagedCheckpoint>) -> Result<ManagedDispatch, ManagedDispatchError> {
+    async fn record(
+        &self,
+        turn: &ManagedTurnKey,
+        dispatched: Dispatched,
+    ) -> Result<ManagedDispatch, ManagedDispatchError> {
         let attempts = self
             .journal
             .attempts(RUN.into(), None)
@@ -292,18 +310,20 @@ impl FakeManaged {
             attempt.status == AttemptStatus::Claimed && attempt.reservation.turn_id == turn.turn_id
         });
         self.dispatched.borrow_mut().push(Dispatched {
-            turn: turn.clone(),
-            command,
-            executor_id,
-            checkpoint,
             watched: self.watches.borrow().contains_key(turn.chat_id.as_str()),
             claimed,
+            ..dispatched
         });
         let held = self.hold.borrow_mut().take();
         if let Some(held) = held {
             let _ = held.await;
         }
-        match self.replies.borrow_mut().pop_front().unwrap_or(Reply::Accept) {
+        match self
+            .replies
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or(Reply::Accept)
+        {
             Reply::Accept => Ok(ManagedDispatch {
                 turn: turn.clone(),
                 accepted_at: "2025-01-02T00:00:00.000Z".into(),
@@ -352,8 +372,19 @@ impl ManagedExecution for FakeManaged {
             chat_id: request.input.chat_id.clone(),
             turn_id: request.turn_id.clone(),
         };
-        self.record(&turn, request.input.command, request.input.executor_id, None)
-            .await
+        let dispatched = Dispatched {
+            turn: turn.clone(),
+            command: request.input.command,
+            agent_id: Some(request.input.agent_id),
+            workflow_input: request
+                .workflow_input
+                .map(|input| input.as_str().to_owned()),
+            executor_id: request.input.executor_id,
+            checkpoint: None,
+            watched: false,
+            claimed: false,
+        };
+        self.record(&turn, dispatched).await
     }
 
     async fn fork(
@@ -364,8 +395,17 @@ impl ManagedExecution for FakeManaged {
             chat_id: request.chat_id.clone(),
             turn_id: request.turn_id.clone(),
         };
-        self.record(&turn, request.command, None, Some(request.checkpoint))
-            .await
+        let dispatched = Dispatched {
+            turn: turn.clone(),
+            command: request.command,
+            agent_id: None,
+            workflow_input: None,
+            executor_id: None,
+            checkpoint: Some(request.checkpoint),
+            watched: false,
+            claimed: false,
+        };
+        self.record(&turn, dispatched).await
     }
 
     async fn stop(&self, turn: &ManagedTurnKey) -> ExecutionOperationResult<ManagedStopOutcome> {
@@ -435,13 +475,14 @@ fn compose(journal: &Rc<WorkflowJournal>) -> Composed {
         allocate_chat_id: Rc::new({
             let allocation_fails = allocation_fails.clone();
             move || -> Result<ChatId, AllocationError> {
-            if allocation_fails.get() {
-                return Err(AllocationError::Exhausted);
+                if allocation_fails.get() {
+                    return Err(AllocationError::Exhausted);
+                }
+                let id = next_chat.get();
+                next_chat.set(id + 1);
+                Ok(chat_id_from_epoch_microseconds(id)?)
             }
-            let id = next_chat.get();
-            next_chat.set(id + 1);
-            Ok(chat_id_from_epoch_microseconds(id)?)
-        }}),
+        }),
         new_id: Rc::new(move || {
             next_id.set(next_id.get() + 1);
             format!("id-{}", next_id.get())
@@ -615,7 +656,10 @@ impl Harness {
     }
 
     async fn until_dispatched(&self, count: usize) {
-        until(&format!("{count} dispatches"), || self.managed.count() >= count).await;
+        until(&format!("{count} dispatches"), || {
+            self.managed.count() >= count
+        })
+        .await;
     }
 
     async fn decide(&self, operation_id: &str, choice: &str, fields: WorkflowData) {
@@ -673,10 +717,14 @@ fn a_fresh_agent_turn_is_claimed_watched_and_dispatched_once_before_completing()
         let first = harness.managed.dispatched(0);
         assert!(first.watched && first.claimed);
         assert_eq!(first.command, "Draft.");
+        assert_eq!(first.agent_id.as_deref(), Some("claude"));
+        assert_eq!(first.workflow_input, None);
         assert_eq!(first.executor_id.as_deref(), Some(EXECUTOR));
         harness
             .until_attempts("a confirmed chat link", |attempts| {
-                attempts.first().is_some_and(|attempt| attempt.chat_confirmed)
+                attempts
+                    .first()
+                    .is_some_and(|attempt| attempt.chat_confirmed)
             })
             .await;
         for _ in 0..5 {
@@ -684,7 +732,9 @@ fn a_fresh_agent_turn_is_claimed_watched_and_dispatched_once_before_completing()
         }
         harness.managed.succeed(&first.turn, "Synthetic draft");
         let run = harness
-            .until_run("completion", |run| run.summary.status == RunStatus::Completed)
+            .until_run("completion", |run| {
+                run.summary.status == RunStatus::Completed
+            })
             .await;
         assert_eq!(
             run.terminal,
@@ -743,9 +793,13 @@ fn each_review_pass_forks_the_exact_recorded_checkpoint() {
             })
             .await;
         let review = pending_decisions(&operations)[0].id.clone();
-        harness.decide(&review, "approve", WorkflowData::new()).await;
+        harness
+            .decide(&review, "approve", WorkflowData::new())
+            .await;
         let run = harness
-            .until_run("completion", |run| run.summary.status == RunStatus::Completed)
+            .until_run("completion", |run| {
+                run.summary.status == RunStatus::Completed
+            })
             .await;
         assert_eq!(
             run.terminal,
@@ -869,6 +923,54 @@ fn a_launch_changed_after_the_claim_is_a_definite_failure_without_dispatch() {
         assert_eq!(harness.admission.calls.get(), 2);
         settle_quietly().await;
         assert_eq!(harness.managed.count(), 0);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn a_literal_shell_command_receives_its_data_only_as_canonical_input_json() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(SHELL, 1).await;
+        harness
+            .admission
+            .for_action("print", agent_launch(EXECUTOR, "shell", "shell"));
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let command = harness.managed.dispatched(0);
+        assert!(command.watched && command.claimed);
+        assert_eq!(command.agent_id.as_deref(), Some("shell"));
+        assert_eq!(
+            command.command,
+            r#"printf '%s' "$GARCON_WORKFLOW_INPUT_JSON" > out.json"#
+        );
+        assert_eq!(
+            command.workflow_input.as_deref(),
+            Some(r#"{"alpha":{"a":"one","b":"two"},"label":"a $name; \"q\"","zeta":"last"}"#)
+        );
+        harness.managed.emit(
+            &command.turn,
+            ManagedTurnEvent::Settled {
+                evidence: ManagedTurnEvidence::CommandSettled {
+                    outcome: ManagedCommandOutcome {
+                        exit_code: Some(0),
+                        signal: None,
+                        capture: CommandCapture::Complete,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                    },
+                },
+            },
+        );
+        let run = harness
+            .until_run("completion", |run| {
+                run.summary.status == RunStatus::Completed
+            })
+            .await;
+        assert_eq!(
+            run.terminal,
+            Some(RunTerminal::Completed { result: json!(0) })
+        );
         harness.close().await;
     });
 }

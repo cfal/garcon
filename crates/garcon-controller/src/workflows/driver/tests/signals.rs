@@ -61,7 +61,9 @@ fn live_signals_feed_both_subscribers_before_the_producer_settles() {
             harness.decide(decision, "ok", WorkflowData::new()).await;
         }
         let run = harness
-            .until_run("completion", |run| run.summary.status == RunStatus::Completed)
+            .until_run("completion", |run| {
+                run.summary.status == RunStatus::Completed
+            })
             .await;
         let items = json!([{ "key": "F-7", "value": "ok" }, { "key": "F-9", "value": "ok" }]);
         assert_eq!(

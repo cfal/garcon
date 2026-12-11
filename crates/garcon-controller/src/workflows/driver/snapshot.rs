@@ -71,10 +71,7 @@ pub(super) async fn load(journal: &WorkflowJournal, run_id: &str) -> WorkflowRes
         }
     }
     let tail = journal
-        .events(
-            run_id.to_owned(),
-            events.last().map(|event| event.sequence),
-        )
+        .events(run_id.to_owned(), events.last().map(|event| event.sequence))
         .await?;
     if tail.version != version
         || !tail.events.is_empty()

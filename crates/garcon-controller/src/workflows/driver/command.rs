@@ -9,6 +9,7 @@ use garcon_execution::{
     },
     start_commands::ChatStartInput,
 };
+use garcon_interface::execution_v5::WorkflowInputJson;
 use garcon_stores::workflows::records::CheckpointCapture;
 use serde_json::Value;
 
@@ -50,11 +51,17 @@ pub(super) fn managed_request(dispatch: &Dispatch<'_>) -> Result<ManagedRequest,
     match (dispatch.kind, dispatch.source) {
         (WorkflowOperationKind::Agent, None) => {
             let prompt = required(dispatch.action.prompt.as_deref(), "prompt")?;
-            Ok(fresh_start(dispatch, agent_command(prompt, dispatch.data)))
+            Ok(fresh_start(
+                dispatch,
+                agent_command(prompt, dispatch.data),
+                None,
+            ))
         }
         (WorkflowOperationKind::Shell, None) => {
             let script = required(dispatch.action.script.as_deref(), "script")?;
-            Ok(fresh_start(dispatch, script.to_owned()))
+            let input = WorkflowInputJson::parse(&canonical_json(dispatch.data))
+                .map_err(|error| error.to_string())?;
+            Ok(fresh_start(dispatch, script.to_owned(), Some(input)))
         }
         (WorkflowOperationKind::Fork, Some(source)) => {
             let prompt = required(dispatch.action.prompt.as_deref(), "prompt")?;
@@ -72,7 +79,10 @@ pub(super) fn agent_command(prompt: &str, data: &WorkflowData) -> String {
     if data.is_empty() {
         return prompt.to_owned();
     }
-    format!("{prompt}\n\nWorkflow input (JSON):\n{}", canonical_json(data))
+    format!(
+        "{prompt}\n\nWorkflow input (JSON):\n{}",
+        canonical_json(data)
+    )
 }
 
 pub(super) fn canonical_json(data: &WorkflowData) -> String {
@@ -90,7 +100,11 @@ fn routing(launch: &ApprovedLaunch) -> CommandRoutingOverrides {
     }
 }
 
-fn fresh_start(dispatch: &Dispatch<'_>, command: String) -> ManagedRequest {
+fn fresh_start(
+    dispatch: &Dispatch<'_>,
+    command: String,
+    workflow_input: Option<WorkflowInputJson>,
+) -> ManagedRequest {
     let launch = dispatch.launch;
     let reservation = dispatch.reservation;
     ManagedRequest::Start(Box::new(ManagedChatStart {
@@ -116,6 +130,7 @@ fn fresh_start(dispatch: &Dispatch<'_>, command: String) -> ManagedRequest {
             user_message_presentation: None,
             ordered_preamble_ids: None,
         },
+        workflow_input,
     }))
 }
 

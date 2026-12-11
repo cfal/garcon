@@ -71,7 +71,10 @@ fn stop_during_dispatch_interrupts_only_the_exact_accepted_turn() {
         drop(fence);
         assert_eq!(harness.managed.stops(), vec![turn.clone()]);
         release.send(()).expect("the dispatch is held");
-        until("the post-acceptance stop", || harness.managed.stops().len() == 2).await;
+        until("the post-acceptance stop", || {
+            harness.managed.stops().len() == 2
+        })
+        .await;
         assert_eq!(harness.managed.stops(), vec![turn.clone(), turn.clone()]);
         harness.managed.emit(
             &turn,
@@ -130,7 +133,9 @@ fn a_refused_dispatch_waits_for_an_explicit_retry() {
         assert_ne!(second.turn, harness.managed.dispatched(0).turn);
         harness.managed.succeed(&second.turn, "Retried draft");
         let run = harness
-            .until_run("completion", |run| run.summary.status == RunStatus::Completed)
+            .until_run("completion", |run| {
+                run.summary.status == RunStatus::Completed
+            })
             .await;
         assert_eq!(run.summary.budget.launches_used, 2);
         harness.close().await;

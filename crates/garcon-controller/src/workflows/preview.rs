@@ -220,13 +220,14 @@ fn fork_pairs(context: &PreviewContext<'_>, resolved: &[ResolvedAction]) -> Vec<
     let mut pairs = Vec::new();
     for action in &context.program.actions {
         for source_id in &action.fork_sources {
-            let (status, reason) = match (by_id.get(source_id.as_str()), by_id.get(action.id.as_str())) {
-                (Some(source), Some(target)) => fork_support(context, source, target),
-                _ => (
-                    WorkflowForkSupport::Refused,
-                    Some("The fork source or target could not be resolved.".to_owned()),
-                ),
-            };
+            let (status, reason) =
+                match (by_id.get(source_id.as_str()), by_id.get(action.id.as_str())) {
+                    (Some(source), Some(target)) => fork_support(context, source, target),
+                    _ => (
+                        WorkflowForkSupport::Refused,
+                        Some("The fork source or target could not be resolved.".to_owned()),
+                    ),
+                };
             pairs.push(WorkflowForkPair {
                 source_action_id: source_id.clone(),
                 target_action_id: action.id.clone(),
@@ -280,7 +281,10 @@ fn fork_support(
     } else {
         (
             WorkflowForkSupport::Unverified,
-            Some("The checkpoint can be forked only while it is still the source's latest turn.".into()),
+            Some(
+                "The checkpoint can be forked only while it is still the source's latest turn."
+                    .into(),
+            ),
         )
     }
 }

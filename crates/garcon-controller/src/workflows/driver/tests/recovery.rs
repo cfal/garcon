@@ -9,14 +9,19 @@ fn a_restart_after_dispatch_leaves_the_attempt_unknown_and_never_redispatches() 
         harness.until_dispatched(1).await;
         harness
             .until_attempts("the confirmed chat", |attempts| {
-                attempts.first().is_some_and(|attempt| attempt.chat_confirmed)
+                attempts
+                    .first()
+                    .is_some_and(|attempt| attempt.chat_confirmed)
             })
             .await;
         let (harness, opened) = harness.restart().await;
         assert_eq!(opened.recovered.len(), 1);
         harness.driver.recover(&opened).await;
         settle_quietly().await;
-        until("recovery passes", || harness.driver.passes.borrow().is_empty()).await;
+        until("recovery passes", || {
+            harness.driver.passes.borrow().is_empty()
+        })
+        .await;
         assert_eq!(harness.managed.count(), 0);
         let attempts = harness.attempts().await;
         assert_eq!(attempts.len(), 1);
@@ -38,12 +43,16 @@ fn recovery_commits_a_never_evaluated_decision_and_finishes_after_the_answer() {
         assert!(opened.recovered.is_empty());
         harness.driver.recover(&opened).await;
         let operations = harness
-            .until_operations("the pending decision", |ops| pending_decisions(ops).len() == 1)
+            .until_operations("the pending decision", |ops| {
+                pending_decisions(ops).len() == 1
+            })
             .await;
         let choice = pending_decisions(&operations)[0].id.clone();
         harness.decide(&choice, "yes", WorkflowData::new()).await;
         let run = harness
-            .until_run("completion", |run| run.summary.status == RunStatus::Completed)
+            .until_run("completion", |run| {
+                run.summary.status == RunStatus::Completed
+            })
             .await;
         assert_eq!(
             run.terminal,
@@ -66,7 +75,10 @@ fn recovery_dispatches_a_committed_intent_that_was_never_claimed() {
         harness
             .until_operations("the committed intent", |ops| ops.len() == 1)
             .await;
-        until("the idle driver", || harness.driver.passes.borrow().is_empty()).await;
+        until("the idle driver", || {
+            harness.driver.passes.borrow().is_empty()
+        })
+        .await;
         settle_quietly().await;
         assert!(harness.attempts().await.is_empty());
         assert_eq!(harness.managed.count(), 0);
@@ -89,7 +101,9 @@ fn drain_joins_observers_and_leaves_the_claim_for_restart_recovery() {
         harness.until_dispatched(1).await;
         harness
             .until_attempts("the confirmed chat", |attempts| {
-                attempts.first().is_some_and(|attempt| attempt.chat_confirmed)
+                attempts
+                    .first()
+                    .is_some_and(|attempt| attempt.chat_confirmed)
             })
             .await;
         tokio::time::timeout(Duration::from_secs(5), harness.driver.drain())

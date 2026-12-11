@@ -45,7 +45,9 @@ pub(super) fn evaluate_live(job: LiveJob, interrupt: &Interrupt) -> LiveReply {
         ));
     }
     let bundle = match Bundle::capture(&job.bundle, &Limits::SERVER) {
-        Ok(bundle) if bundle.digest() == job.bundle_digest && job.bundle_digest == job.pinned_digest => {
+        Ok(bundle)
+            if bundle.digest() == job.bundle_digest && job.bundle_digest == job.pinned_digest =>
+        {
             bundle
         }
         Ok(_) => {
@@ -98,9 +100,7 @@ pub(super) fn evaluate_live(job: LiveJob, interrupt: &Interrupt) -> LiveReply {
         {
             frontier.closable.push(id.clone());
         }
-        frontier
-            .signals
-            .insert(id, subscription.signal_id.clone());
+        frontier.signals.insert(id, subscription.signal_id.clone());
     }
     LiveReply::Frontier(frontier)
 }
