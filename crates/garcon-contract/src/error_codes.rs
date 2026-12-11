@@ -255,6 +255,11 @@ impl ErrorCode {
     pub const WORKFLOW_EVALUATION_BUSY: ErrorCode = ErrorCode("WORKFLOW_EVALUATION_BUSY");
     pub const WORKFLOW_EVALUATION_UNAVAILABLE: ErrorCode =
         ErrorCode("WORKFLOW_EVALUATION_UNAVAILABLE");
+    pub const WORKFLOW_CAPTURE_ALIAS: ErrorCode = ErrorCode("WORKFLOW_CAPTURE_ALIAS");
+    pub const WORKFLOW_CAPTURE_BUFFER_MISMATCH: ErrorCode =
+        ErrorCode("WORKFLOW_CAPTURE_BUFFER_MISMATCH");
+    pub const WORKFLOW_CAPTURE_NOT_UTF8: ErrorCode = ErrorCode("WORKFLOW_CAPTURE_NOT_UTF8");
+    pub const WORKFLOW_CAPTURE_TOO_LARGE: ErrorCode = ErrorCode("WORKFLOW_CAPTURE_TOO_LARGE");
 }
 
 impl ErrorCode {
@@ -478,6 +483,10 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::WORKFLOW_BROWSER_REQUIRED,
     ErrorCode::WORKFLOW_EVALUATION_BUSY,
     ErrorCode::WORKFLOW_EVALUATION_UNAVAILABLE,
+    ErrorCode::WORKFLOW_CAPTURE_ALIAS,
+    ErrorCode::WORKFLOW_CAPTURE_BUFFER_MISMATCH,
+    ErrorCode::WORKFLOW_CAPTURE_NOT_UTF8,
+    ErrorCode::WORKFLOW_CAPTURE_TOO_LARGE,
 ];
 
 pub fn is_error_code(value: &Value) -> Option<ErrorCode> {
