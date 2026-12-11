@@ -79,7 +79,7 @@ impl Batch {
         }
         let mut encoder = BlockEncoder::new()?;
         run_transaction(db, || {
-            let seq = insert_rows(
+            insert_rows(
                 database,
                 view,
                 self.rows
@@ -94,7 +94,12 @@ impl Batch {
                     }),
                 self.first_ordinal,
             )?;
-            seal_complete_blocks(db, seq, &mut encoder, usize::MAX)?;
+            seal_complete_blocks(
+                db,
+                require_view_seq(db, view.as_str())?,
+                &mut encoder,
+                usize::MAX,
+            )?;
             Ok(())
         })?;
         resend.record(view, &self.materialized);

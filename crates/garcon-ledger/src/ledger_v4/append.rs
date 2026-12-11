@@ -62,10 +62,10 @@ impl<'db> TailInserter<'db> {
         Ok(())
     }
 
-    pub(crate) fn finish(self) -> LedgerResult<ViewSeq> {
+    pub(crate) fn finish(self) -> LedgerResult<()> {
         if let Some((ordinal, at)) = &self.provider_activity {
             record_provider_activity(self.db, self.seq, *ordinal, at)?;
         }
-        Ok(self.seq)
+        Ok(())
     }
 }

@@ -13,7 +13,7 @@ use crate::{
     contracts::{LedgerRow, LedgerRowDraft, TranscriptViewId},
     directories::LedgerFormat,
     errors::LedgerError,
-    ledger_v4::{NewRow, TailInserter, ViewRows, ViewSeq},
+    ledger_v4::{NewRow, TailInserter, ViewRows},
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
 };
 
@@ -101,8 +101,7 @@ pub fn insert_encoded_rows(
             data: &row.draft.data,
         }),
         first_ordinal,
-    )?;
-    Ok(())
+    )
 }
 
 pub(crate) fn require_writable_format(database: LedgerDatabase<'_>) -> LedgerResult<()> {
@@ -117,7 +116,7 @@ fn insert_rows<'a>(
     view_id: &TranscriptViewId,
     rows: impl ExactSizeIterator<Item = NewRow<'a>>,
     first_ordinal: u64,
-) -> LedgerResult<ViewSeq> {
+) -> LedgerResult<()> {
     require_writable_format(database)?;
     #[cfg(feature = "test-support")]
     let mut timing = None;
