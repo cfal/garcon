@@ -34,7 +34,9 @@ use crate::{
 };
 
 use super::super::project_path_resolver::UnavailableProject;
-use super::{CAPTURE_BODY, REPLY_LIMIT, WORKFLOW_BODIES, WORKFLOWS_PATH, browser_route};
+use super::{
+    CAPTURE_BODY, REPLY_LIMIT, WORKFLOW_BODIES, WORKFLOWS_PATH, browser_route, codec_failure,
+};
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -89,7 +91,8 @@ async fn capture_route(
             ErrorCode::WORKFLOW_VALIDATION_FAILED.as_str(),
             &signal,
         )
-        .await?;
+        .await
+        .map_err(codec_failure)?;
     let captured = match capture(executors, request, signal.clone()).await? {
         Capture::Ready(captured) => captured,
         Capture::Unavailable(project) => return project.response(),
@@ -101,7 +104,8 @@ async fn capture_route(
             REPLY_LIMIT,
             &signal,
         )
-        .await?;
+        .await
+        .map_err(codec_failure)?;
     Ok(json_bytes_response(StatusCode::OK, encoded))
 }
 
