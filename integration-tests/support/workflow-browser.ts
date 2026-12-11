@@ -108,6 +108,7 @@ export async function mockWorkflowRun(page: Page): Promise<void> {
   };
   const detail: WorkflowRunDetail = {
     run, inputs: { topic: 'Synthetic topic' }, budget: { launchesUsed: 3, maxLaunches: 10 },
+    outstanding: { claimedAttempts: 0, unknownAttempts: 0, canArchive: false, canAbandon: false },
     trace: reviewLoopTrace(true), pending: [],
   };
   const bundle: WorkflowBundle = { entry: 'main.lua', files: { 'main.lua': SYNTHETIC_SOURCE } };

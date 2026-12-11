@@ -77,6 +77,7 @@ describe('workflow boundary decoders', () => {
 			},
 			inputs: { topic: 'Synthetic' },
 			budget: { launchesUsed: 2, maxLaunches: 5 },
+			outstanding: { claimedAttempts: 1, unknownAttempts: 0, canArchive: false, canAbandon: false },
 			trace: [
 				{
 					...simulateResponse().trace[0],
@@ -87,6 +88,14 @@ describe('workflow boundary decoders', () => {
 		};
 		expect(decodeRunDetail(detail)).toEqual(detail);
 		expect(() => decodeRunDetail({ ...detail, budget: undefined })).toThrow(WorkflowDecodeError);
+		expect(() => decodeRunDetail({ ...detail, outstanding: undefined })).toThrow(WorkflowDecodeError);
+		for (const outstanding of [
+			{ ...detail.outstanding, claimedAttempts: -0.5 },
+			{ ...detail.outstanding, canArchive: 'true' },
+			{ claimedAttempts: 0, unknownAttempts: 0, canArchive: false },
+		]) {
+			expect(() => decodeRunDetail({ ...detail, outstanding })).toThrow(WorkflowDecodeError);
+		}
 	});
 
 	it('decodes operator explanations on run detail and attempts', () => {
@@ -105,6 +114,7 @@ describe('workflow boundary decoders', () => {
 			diagnostic: { severity: 'error', code: 'SYNTHETIC', message: 'Synthetic explanation' },
 			inputs: {},
 			budget: { launchesUsed: 0, maxLaunches: 1 },
+			outstanding: { claimedAttempts: 0, unknownAttempts: 1, canArchive: false, canAbandon: true },
 			trace: [
 				{
 					...simulateResponse().trace[0],
@@ -141,6 +151,7 @@ describe('workflow boundary decoders', () => {
 			},
 			inputs: {},
 			budget: { launchesUsed: 1, maxLaunches: 3 },
+			outstanding: { claimedAttempts: 0, unknownAttempts: 0, canArchive: false, canAbandon: false },
 			trace: [],
 			pending: [],
 			additions: {

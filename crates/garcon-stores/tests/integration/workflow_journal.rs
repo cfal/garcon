@@ -2785,3 +2785,151 @@ fn a_budget_probe_marks_only_still_exhausted_work_and_never_charges() {
     assert_eq!(harness.status(&third.id), WorkflowOperationStatus::Stopped);
     harness.close();
 }
+
+#[test]
+fn whole_run_outstanding_counts_match_archive_and_abandon_rules() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let (lost, slow, late) = (agent(0, "write"), agent(1, "review"), agent(2, "probe"));
+    harness.commit(vec![lost.clone(), slow.clone(), late.clone()]);
+    let outstanding = |harness: &Harness| {
+        harness
+            .block(harness.journal.run(RUN.into()))
+            .unwrap()
+            .unwrap()
+            .outstanding
+    };
+    let archive = |harness: &Harness, operation: &str| {
+        harness.block(harness.journal.archive(ArchiveRequest {
+            receipt: receipt(operation),
+            run_id: RUN.into(),
+        }))
+    };
+    let expect = |harness: &Harness, claimed, unknown, can_archive, can_abandon| {
+        let current = outstanding(harness);
+        assert_eq!(
+            (
+                current.claimed_attempts,
+                current.unknown_attempts,
+                current.can_archive,
+                current.can_abandon
+            ),
+            (claimed, unknown, can_archive, can_abandon)
+        );
+        let page = harness
+            .block(harness.journal.run_page(RUN.into(), None))
+            .unwrap()
+            .unwrap();
+        assert_eq!(page.detail.outstanding, current);
+    };
+    expect(&harness, 0, 0, false, false);
+    harness.claim(&lost.id, "a");
+    harness.claim(&slow.id, "b");
+    harness.claim(&late.id, "c");
+    expect(&harness, 3, 0, false, false);
+    harness.settle(
+        &lost.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "The executor disconnected.".into(),
+        },
+    );
+    expect(&harness, 2, 1, false, true);
+    harness
+        .block(harness.journal.stop(StopRequest {
+            receipt: receipt("stop"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    expect(&harness, 2, 1, false, true);
+    assert_eq!(
+        kind(archive(&harness, "archive-claimed")),
+        WorkflowStoreErrorKind::Conflict
+    );
+    harness.settle(&slow.id, 1, succeeded(None));
+    expect(&harness, 1, 1, false, true);
+    harness
+        .block(harness.journal.abandon(AbandonRequest {
+            receipt: receipt("abandon"),
+            run_id: RUN.into(),
+            operation_id: lost.id.clone(),
+            attempt: 1,
+            expected_version: harness.version(),
+        }))
+        .unwrap();
+    expect(&harness, 1, 1, false, false);
+    assert_eq!(
+        kind(archive(&harness, "archive-late")),
+        WorkflowStoreErrorKind::Conflict
+    );
+    harness.settle(
+        &late.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "The worker restarted.".into(),
+        },
+    );
+    expect(&harness, 0, 2, true, false);
+    archive(&harness, "archive").unwrap();
+    expect(&harness, 0, 2, false, false);
+    harness.close();
+}
+
+#[test]
+fn a_stopped_run_becomes_archivable_once_unknown_work_is_reconciled() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let write = agent(0, "write");
+    harness.commit(vec![write.clone()]);
+    harness.claim(&write.id, "a");
+    harness.settle(
+        &write.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "The executor disconnected.".into(),
+        },
+    );
+    harness
+        .block(harness.journal.stop(StopRequest {
+            receipt: receipt("stop"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    let outstanding = || {
+        harness
+            .block(harness.journal.run(RUN.into()))
+            .unwrap()
+            .unwrap()
+            .outstanding
+    };
+    assert!(!outstanding().can_archive);
+    assert!(outstanding().can_abandon);
+    harness
+        .block(harness.journal.reconcile(ReconcileRequest {
+            run_id: RUN.into(),
+            operation_id: write.id.clone(),
+            attempt: 1,
+            settlement: Settlement::Failed {
+                reason: "The turn failed.".into(),
+            },
+        }))
+        .unwrap();
+    let settled = outstanding();
+    assert_eq!(
+        (
+            settled.unknown_attempts,
+            settled.can_archive,
+            settled.can_abandon
+        ),
+        (0, true, false)
+    );
+    harness
+        .block(harness.journal.archive(ArchiveRequest {
+            receipt: receipt("archive"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    harness.close();
+}
