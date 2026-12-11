@@ -6,7 +6,7 @@ use syn::visit::Visit;
 use super::crates_root;
 use super::panic_sites::{crate_panic_sites, item_attrs, shipping_crate_roots, test_code};
 
-const RESOLVERS: [(&str, &str, &[&str]); 5] = [
+const RESOLVERS: [(&str, &str, &[&str]); 6] = [
     (
         "garcon-base",
         "error_metadata",
@@ -18,11 +18,12 @@ const RESOLVERS: [(&str, &str, &[&str]); 5] = [
         "execution_diagnostic",
         &["garcon-execution"],
     ),
+    ("garcon-ledger", "ledger_diagnostic", &["garcon-ledger"]),
     ("garcon-runtime", "runtime_diagnostic", &["garcon-runtime"]),
     ("garcon-stores", "store_diagnostic", &["garcon-stores"]),
 ];
 
-const COMPOSITIONS: [(&str, &str, &[&str]); 3] = [
+const COMPOSITIONS: [(&str, &str, &[&str]); 4] = [
     (
         "garcon-chats",
         "chat_error_input",
@@ -33,6 +34,7 @@ const COMPOSITIONS: [(&str, &str, &[&str]); 3] = [
         "execution_error_input",
         &["execution_diagnostic", "store_diagnostic"],
     ),
+    ("garcon-ledger", "cause_metadata", &["ledger_diagnostic"]),
     (
         "garcon-runtime",
         "share_lifecycle_error",
@@ -46,7 +48,7 @@ type ResolverTable = (
     &'static [(&'static str, Option<&'static str>)],
 );
 
-const RESOLVER_TABLES: [ResolverTable; 5] = [
+const RESOLVER_TABLES: [ResolverTable; 6] = [
     (
         "garcon-base",
         "error_metadata",
@@ -64,6 +66,11 @@ const RESOLVER_TABLES: [ResolverTable; 5] = [
         "garcon-execution",
         "execution_diagnostic",
         &[("garcon-execution/src/types.rs", Some("diagnostic_tests"))],
+    ),
+    (
+        "garcon-ledger",
+        "ledger_diagnostic",
+        &[("garcon-ledger/src/errors.rs", Some("tests"))],
     ),
     (
         "garcon-runtime",
@@ -97,17 +104,6 @@ const EXEMPT: [(&str, &[&str], &str); 3] = [
         "no metadata function reads its diagnostic type after erasure",
     ),
 ];
-
-const PENDING: [(&str, &[&str]); 1] = [(
-    "garcon-ledger",
-    &[
-        "LedgerCodecError",
-        "LedgerError",
-        "SqliteError",
-        "TranscriptSinkClosedError",
-        "UndecodableLedgerRowError",
-    ],
-)];
 
 fn token_idents(stream: proc_macro2::TokenStream, idents: &mut Vec<String>) {
     for tree in stream {
@@ -438,14 +434,6 @@ fn every_diagnostic_error_is_resolved_by_its_crate_or_explicitly_listed() {
         if actual != listed(types) {
             problems.push(format!(
                 "{owner}: the exempt diagnostic types are {actual:?}, not {types:?}"
-            ));
-        }
-    }
-    for (owner, types) in PENDING {
-        let actual = implemented.remove(owner).unwrap_or_default();
-        if actual != listed(types) {
-            problems.push(format!(
-                "{owner}: the diagnostic types awaiting a resolver are {actual:?}, not {types:?}"
             ));
         }
     }
