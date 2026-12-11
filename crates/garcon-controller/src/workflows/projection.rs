@@ -5,8 +5,8 @@ use garcon_contract::{
     workflows::{
         WorkflowAction, WorkflowActionKind, WorkflowBudgetUsage, WorkflowDefinition,
         WorkflowObservationKind, WorkflowOperationKind, WorkflowOperationStatus,
-        WorkflowPendingFixture, WorkflowRun, WorkflowRunDetail, WorkflowRunStatus,
-        WorkflowTraceAttempt, WorkflowTraceOperation,
+        WorkflowPendingFixture, WorkflowRun, WorkflowRunAdditions, WorkflowRunDetail,
+        WorkflowRunStatus, WorkflowTraceAttempt, WorkflowTraceOperation,
     },
 };
 use garcon_stores::workflows::{
@@ -103,8 +103,8 @@ pub(crate) fn run_detail_view(page: RunPage<'_>) -> WorkflowRunDetail {
     let detail = page.detail;
     let summary = &detail.summary;
     let trace = page.operations.iter().map(trace_operation).collect();
-    let accepting_decisions = summary.status == RunStatus::Active && summary.archived_at.is_none();
-    let pending = if accepting_decisions {
+    let admitting = summary.status == RunStatus::Active && summary.archived_at.is_none();
+    let pending = if admitting {
         pending_decisions(page.pending_decisions, &detail.snapshot.program.actions)
     } else {
         Vec::new()
@@ -121,11 +121,36 @@ pub(crate) fn run_detail_view(page: RunPage<'_>) -> WorkflowRunDetail {
         inputs: detail.snapshot.inputs.clone(),
         trace,
         pending,
+        additions: admitting
+            .then(|| run_additions(&detail.snapshot.program.actions, page.operations)),
         next_cursor: page.next_cursor.map(encode_cursor),
         result: match &detail.terminal {
             Some(RunTerminal::Completed { result }) => Some(result.clone()),
             _ => None,
         },
+    }
+}
+
+fn run_additions(
+    actions: &[WorkflowAction],
+    operations: &[LinkedOperation],
+) -> WorkflowRunAdditions {
+    WorkflowRunAdditions {
+        action_ids: actions
+            .iter()
+            .filter(|action| {
+                matches!(
+                    action.kind,
+                    WorkflowActionKind::Agent | WorkflowActionKind::Shell
+                )
+            })
+            .map(|action| action.id.clone())
+            .collect(),
+        open_signals: operations
+            .iter()
+            .filter(|linked| !linked.open_signals.is_empty())
+            .map(|linked| (linked.record.id.clone(), linked.open_signals.clone()))
+            .collect(),
     }
 }
 

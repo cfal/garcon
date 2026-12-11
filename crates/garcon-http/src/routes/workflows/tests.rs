@@ -248,6 +248,7 @@ impl WorkflowRuns for Recorder {
             inputs: BTreeMap::new(),
             trace: Vec::new(),
             pending: Vec::new(),
+            additions: None,
             next_cursor: None,
             result: None,
         })

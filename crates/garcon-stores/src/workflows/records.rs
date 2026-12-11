@@ -389,6 +389,7 @@ pub struct LinkedOperation {
     pub record: OperationRecord,
     pub attempts: Vec<AttemptRecord>,
     pub result: Option<JournalEvent>,
+    pub open_signals: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -225,8 +225,13 @@ export interface WorkflowRunDetail extends WorkflowRunResponse {
   budget: { launchesUsed: number; maxLaunches: number };
   trace: WorkflowTraceOperation[];
   pending: WorkflowPendingFixture[];
+  additions?: WorkflowRunAdditions;
   nextCursor?: string;
   result?: JsonValue;
+}
+export interface WorkflowRunAdditions {
+  actionIds: string[];
+  openSignals: Record<string, string[]>;
 }
 export interface WorkflowRunCommand { requestId: string; runId: string }
 export interface WorkflowDecideRequest extends WorkflowRunCommand {
