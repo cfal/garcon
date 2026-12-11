@@ -9,7 +9,7 @@ use std::{
 };
 
 use garcon_base::{
-    panic_containment::test_fault::{self, Gate},
+    panic_containment::test_fault::{self, Gate, GateReleaser},
     path_boundary::realpath,
 };
 use garcon_contract::{
@@ -203,7 +203,30 @@ enum HeldOpen {
     },
 }
 
+enum HeldOpenRelease {
+    Gate(GateReleaser),
+    Hook(SyncSender<()>),
+}
+
+impl HeldOpenRelease {
+    fn release(&self) {
+        match self {
+            Self::Gate(releaser) => releaser.release(),
+            Self::Hook(release) => {
+                let _ = release.try_send(());
+            }
+        }
+    }
+}
+
 impl HeldOpen {
+    fn releaser(&self) -> HeldOpenRelease {
+        match self {
+            Self::Gate(gate) => HeldOpenRelease::Gate(gate.releaser()),
+            Self::Hook { release, .. } => HeldOpenRelease::Hook(release.clone()),
+        }
+    }
+
     async fn entered(&mut self) {
         match self {
             Self::Gate(gate) => gate.entered().await,
@@ -255,17 +278,28 @@ async fn start_with_held_database_open(
     let mut startup =
         tokio::task::spawn_local(Controller::start_with_test_hooks(config, None, hooks));
     let (holding, waiting) = std::sync::mpsc::channel::<()>();
-    let mut bound_elapsed = tokio::task::spawn_blocking(move || {
-        waiting.recv_timeout(bound) == Err(RecvTimeoutError::Timeout)
+    let releaser = held.releaser();
+    let mut watchdog = tokio::task::spawn_blocking(move || {
+        let timed_out = waiting.recv_timeout(bound) == Err(RecvTimeoutError::Timeout);
+        if timed_out {
+            releaser.release();
+        }
+        timed_out
     });
     tokio::select! {
         biased;
-        () = held.entered() => drop(holding),
+        _ = &mut watchdog => panic!("the database open was not held within {bound:?}"),
+        () = held.entered() => {
+            drop(holding);
+            assert!(
+                !(&mut watchdog).await.unwrap(),
+                "the database open was not held within {bound:?}"
+            );
+        }
         started = &mut startup => panic!(
             "controller startup ended before its database open was held (started: {})",
             matches!(started, Ok(Ok(_)))
         ),
-        _ = &mut bound_elapsed => panic!("the database open was not held within {bound:?}"),
     }
     tokio::time::advance(Duration::from_secs(1)).await;
     tokio::task::yield_now().await;

@@ -1176,7 +1176,19 @@ fn fences_a_regular_file_replacement_between_sqlite_open_and_pathname_validation
         let directory = other.path().to_owned();
         move || TicketStore::open(&directory).err().map(code)
     });
-    opened.entered_blocking();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !opened.has_entered() {
+        assert!(
+            !open.is_finished(),
+            "the ticket open finished before its after-open fault point"
+        );
+        if Instant::now() >= deadline {
+            drop(opened);
+            let _ = open.join();
+            panic!("the ticket open did not reach its after-open fault point within 10 s");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
     replace_with_unrelated_database(&path, &moved).unwrap();
     opened.release();
     assert_eq!(
