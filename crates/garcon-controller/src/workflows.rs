@@ -37,7 +37,10 @@ use garcon_http::{
     compose_routes::{DuplicateRoute, RouteMap, compose_routes},
     http_route_types::Route,
     json_codec::JsonCodec,
-    routes::workflows::{create_workflow_authoring_routes, create_workflow_run_routes},
+    routes::workflows::{
+        capture::create_workflow_capture_routes, create_workflow_authoring_routes,
+        create_workflow_run_routes,
+    },
 };
 use garcon_js::Clock;
 use garcon_remote_client::executor_manager::ExecutorConfigGuards;
@@ -202,7 +205,11 @@ impl WorkflowFeatures {
             ),
             None => create_workflow_run_routes(Rc::new(UnavailableRuns), codec.clone()),
         };
-        let routes = compose_routes([&create_workflow_authoring_routes(authoring.clone()), &runs])?;
+        let routes = compose_routes([
+            &create_workflow_authoring_routes(authoring.clone()),
+            &create_workflow_capture_routes(chats.executors().clone(), codec.clone()),
+            &runs,
+        ])?;
         Ok(Self {
             authoring,
             programs,
