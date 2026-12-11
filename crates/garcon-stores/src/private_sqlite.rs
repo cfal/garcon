@@ -38,16 +38,7 @@ fn secure_file(path: &Path, mode: Mode) -> StoreResult<Option<File>> {
             };
         }
     };
-    let metadata = file.metadata()?;
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err("SQLite database path is not a regular file.".into());
-        }
-    }
-    if !metadata.is_file() {
+    if !private_file::is_regular_file(&file.metadata()?) {
         return Err("SQLite database path is not a regular file.".into());
     }
     private_file::restrict_open_file(&file)?;

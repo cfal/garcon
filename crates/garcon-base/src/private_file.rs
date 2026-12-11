@@ -14,7 +14,14 @@ impl OwnerOnly {
         {
             fs::set_permissions(path, self.permissions())
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            match self {
+                Self::File => clear_read_only(path.as_ref()),
+                Self::Directory => Ok(()),
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = path;
             Ok(())
@@ -26,7 +33,17 @@ impl OwnerOnly {
         {
             tokio::fs::set_permissions(path, self.permissions()).await
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            match self {
+                Self::File => {
+                    let path = path.as_ref().to_owned();
+                    tokio::task::spawn_blocking(move || clear_read_only(&path)).await?
+                }
+                Self::Directory => Ok(()),
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = path;
             Ok(())
@@ -46,6 +63,45 @@ impl OwnerOnly {
         use std::os::unix::fs::PermissionsExt;
         fs::Permissions::from_mode(self.mode())
     }
+}
+
+pub fn is_regular_file(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return false;
+        }
+    }
+    metadata.is_file()
+}
+
+#[cfg(windows)]
+#[expect(
+    clippy::permissions_set_readonly_false,
+    reason = "On Windows this clears only the read-only attribute, as Node's chmod(0o600) does"
+)]
+fn clear_read_only(path: &Path) -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        FILE_WRITE_ATTRIBUTES,
+    };
+    let file = fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !is_regular_file(&metadata) {
+        return Err(io::Error::other("Private file path is not a regular file"));
+    }
+    let mut permissions = metadata.permissions();
+    if permissions.readonly() {
+        permissions.set_readonly(false);
+        file.set_permissions(permissions)?;
+    }
+    Ok(())
 }
 
 pub fn restrict_open_file(file: &fs::File) -> io::Result<()> {
@@ -127,3 +183,6 @@ pub async fn assert_private_file(file_path: impl AsRef<Path>) -> io::Result<()> 
 
 #[cfg(all(test, unix))]
 mod tests;
+
+#[cfg(all(test, windows))]
+mod windows_tests;

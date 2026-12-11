@@ -183,6 +183,13 @@ jobs:
           cargo test --locked -p garcon-base --lib path_boundary::windows_tests:: | tee "$RUNNER_TEMP/project-paths.log"
           grep -q '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/project-paths.log"
 
+      - name: Test owner-only file repair
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p garcon-base --lib private_file::windows_tests:: | tee "$RUNNER_TEMP/private-file.log"
+          grep -q '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/private-file.log"
+
       - name: Test Win32 error code mapping
         shell: bash
         run: |
