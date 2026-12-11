@@ -185,7 +185,13 @@ impl Diagnosis {
                     disk_full: false,
                 };
             }
-            if let Some(LedgerError::Schema(_)) = current.downcast_ref::<LedgerError>() {
+            if matches!(
+                current.downcast_ref::<LedgerError>(),
+                Some(LedgerError::Schema(_))
+            ) || matches!(
+                current.downcast_ref::<rusqlite::Error>(),
+                Some(rusqlite::Error::IntegralValueOutOfRange(..))
+            ) {
                 return Self {
                     code: LEDGER_SCHEMA.into(),
                     corrupt: true,

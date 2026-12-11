@@ -1315,10 +1315,11 @@ Migration and recovery delete only two kinds of file: a legacy ledger proven
 redundant, with its sidecars, and the temporary files migration created. A
 non-empty `ledger-v4.sqlite` is never deleted, replaced or overwritten. The one
 exception is a zero-byte `ledger-v4.sqlite` with an empty WAL and rollback
-journal, which dispatch already treats as absent; it is removed under the
-`Migrate` checkout. Publication needs a clean final name: no main file other
-than that placeholder, and no WAL, SHM or rollback journal even when the main
-file is absent. Unexplained files there are kept, the legacy file stays, and the
+journal, which dispatch already treats as absent; under the `Migrate`
+checkout, sidecar removal is synced before the placeholder is unlinked, and
+the directory is synced again. Publication needs a clean final name: no main
+file other than that placeholder, and no WAL, SHM or rollback journal even
+when the main file is absent. Unexplained files there are kept, the legacy file stays, and the
 chat is reported as a destination conflict. Every destructive decision is made
 and carried out inside one `Migrate` custody section, from evidence gathered
 in that section. The threat model is a crash or power loss at any point, this
@@ -1340,7 +1341,9 @@ generation checks.
    WAL and rollback journal must be empty.
 2. **Build and verify** on the `ledger-migration` thread with no controller
    lock: reject a legacy file whose rows belong to no recorded view, or that
-   has rows other than those of recorded staging views but no current view;
+   has rows other than those of recorded staging views but no current view.
+   A current view's content start must be between 1 and its physical head
+   plus one, including an empty current view. Then
    stream the current view through `LegacyLedgerReader` into an
    exclusively created temporary file in the existing chat directory with
    `LedgerV4BulkWriter`, copying every stored row byte for byte; write
@@ -1364,16 +1367,20 @@ generation checks.
    replace an existing file. Then fsync the directory. A real sync error
    withdraws the link and fails the attempt with the legacy file still
    authoritative. Only `EINVAL`, `ENOTSUP` and `EOPNOTSUPP` on Unix, and
-   invalid-function and not-supported on Windows, mean directory sync is
+   invalid-function, not-supported and access denied while flushing an
+   already open directory handle on Windows, mean directory sync is
    unsupported; that is logged once per process and treated as durable.
-   Remove the temporary name, then open the published file by its final name
-   on a fresh read-only connection and confirm the verified receipt, view and
-   row count; a mismatch withdraws the publication and reports the chat.
-   Immediately before the unlink, re-stat the published file's identity and
+   Open the published file by its final name on a fresh read-only connection
+   and confirm the verified receipt, view layout and row count; a mismatch
+   withdraws the publication and reports the chat.
+   Remove the temporary name. Immediately before retiring the legacy ledger,
+   re-stat the published file's identity and
    the legacy generation: a replaced publication is reported and nothing is
    unlinked, and a changed legacy file withdraws the publication and counts as
-   a source change. Then remove the legacy WAL, SHM, rollback journal and
-   database, and fsync the directory. A failed removal leaves both files;
+   a source change. If the temporary name could not be removed, keep the
+   legacy ledger so recovery can sweep the alias. Otherwise remove the legacy
+   WAL, SHM, rollback journal and database, then fsync the directory. A failed
+   legacy removal leaves both files;
    `ledger-v4.sqlite` is already authoritative and recovery finishes the job.
    Every other cutover outcome removes the temporary file.
 
@@ -1384,8 +1391,9 @@ candidates in batches of 256 per turn. Recovery runs entirely under custody.
 It removes `ledger.sqlite` only when `ledger-v4.sqlite` passes `quick_check`
 and carries a receipt, the legacy row digest recomputed now (with the same row
 ownership rules as the build) equals the receipt's, and the published current
-view is either a different, replaced view or the receipt's view whose first
-receipt-count rows hash to the same digest. A receipt naming a view with no
+view passes the managed cold-open layout validation and is either a different,
+replaced view or the receipt's view whose first receipt-count rows hash to
+the same digest. A receipt naming a view with no
 current view keeps both files. After the directory barrier it re-stats the
 published file and the legacy generation before the unlink. Later appends and
 a replaced view are both fine. Anything else keeps both files.
@@ -1402,8 +1410,9 @@ for an explicit request, which can always try again. A failed
 `integrity_check` also logs a distinct storage alert. An on-demand request
 moves its chat ahead of background work and logs a line with the chat id and
 size when the legacy ledger is 128 MiB or larger. A write that needs a legacy
-ledger upgraded when the upgrade cannot run fails as `422
-TRANSCRIPT_UNAVAILABLE` without fencing reads. Releasing a chat for deletion
+ledger upgraded when the upgrade cannot run fails as `TRANSCRIPT_UNAVAILABLE`
+without fencing reads: permanent refusals return a non-retryable `422` and
+temporary refusals return a retryable `503`. Releasing a chat for deletion
 never requeues it, and its release resolves only after the current item has
 returned, or in close after the driver and worker are joined. Progress totals
 equal migrated plus skipped plus failed. Closing the migration is the first

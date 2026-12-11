@@ -67,6 +67,17 @@ fn appended(store: &Rc<TranscriptLedgerStore>, chat: &str, count: usize) {
     store.append(chat, &view.view_id, &rows).unwrap();
 }
 
+fn replace_current_view(path: &Path) {
+    let db = Connection::open(path).unwrap();
+    db.execute_batch(&format!(
+        "UPDATE transcript_views SET status = 'staging' WHERE status = 'current';
+         INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+         VALUES ('replacement-view', 'current', '{AT}', 1);"
+    ))
+    .unwrap();
+    db.close().unwrap();
+}
+
 #[tokio::test]
 async fn a_transient_failure_on_a_published_ledger_never_removes_it_or_its_newer_rows() {
     run_local(async {
@@ -154,14 +165,7 @@ async fn recovery_after_the_view_was_replaced_retires_the_legacy_ledger() {
             &transcript("dual-view", 6),
         );
         let files = publish_dual_file(&root.path().join("dual"));
-        let db = Connection::open(files.v4()).unwrap();
-        db.execute_batch(&format!(
-            "UPDATE transcript_views SET status = 'staging' WHERE status = 'current';
-             INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
-             VALUES ('replacement-view', 'current', '{AT}', 1);"
-        ))
-        .unwrap();
-        db.close().unwrap();
+        replace_current_view(&files.v4());
         let (store, migration) = restart_and_migrate(root.path(), "dual").await;
         assert!(!files.legacy().exists());
         assert!(files.v4().is_file());
@@ -1040,6 +1044,80 @@ async fn recovery_proves_the_prefix_after_maintenance_sealed_post_cutover_rows()
         let migrated = v4_rows(&files.v4());
         assert_eq!(&migrated[..rows.len()], &rows[..]);
         assert_eq!(migrated.len(), rows.len() + 200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn recovery_retires_the_source_only_if_managed_cold_open_accepts_the_replacement() {
+    run_local(async {
+        for (replaced, corrupt) in [(false, false), (false, true), (true, true), (true, false)] {
+            let root = tempfile::tempdir().unwrap();
+            let rows = vec![assistant("legacy row"); crate::blocks::BLOCK_MAX_ROWS];
+            let legacy = write_legacy(root.path(), "dual", "dual-view", &rows);
+            let files = publish_dual_file(&root.path().join("dual"));
+            if replaced {
+                replace_current_view(&files.v4());
+            }
+            let store = new_store(root.path());
+            registered(&store, &["dual"]);
+            let key = store.capture_chat_key("dual").unwrap();
+            let pin = store.ensure_open_pinned(&key).await.unwrap();
+            let blocks_to_append = if replaced { 2 } else { 1 };
+            appended(
+                &store,
+                "dual",
+                blocks_to_append * crate::blocks::BLOCK_MAX_ROWS,
+            );
+            drop(pin);
+            let mut steps = 0;
+            while store.maintain_if_idle(&key).await.unwrap() {
+                steps += 1;
+                assert!(steps < 1_000, "maintenance did not converge");
+            }
+            store.close_for_test().await.unwrap();
+            assert_eq!(sealed_blocks(&files.v4()), 2);
+            if corrupt {
+                let db = Connection::open(files.v4()).unwrap();
+                assert_eq!(
+                    db.execute(
+                        "UPDATE transcript_blocks SET end_ordinal = end_ordinal - 1
+                     WHERE end_ordinal = ?",
+                        [i64::try_from(2 * crate::blocks::BLOCK_MAX_ROWS).unwrap()],
+                    )
+                    .unwrap(),
+                    1
+                );
+                let quick_check: String = db
+                    .query_row("PRAGMA quick_check", [], |row| row.get(0))
+                    .unwrap();
+                assert_eq!(quick_check, "ok");
+                db.close().unwrap();
+            }
+
+            let (store, migration) = restart_and_migrate(root.path(), "dual").await;
+            let key = store.capture_chat_key("dual").unwrap();
+            let opened = store.probe_existing_pinned(&key).await;
+            assert_eq!(
+                opened.is_err(),
+                corrupt,
+                "replaced: {replaced}, corrupt: {corrupt}"
+            );
+            assert_eq!(legacy.exists(), opened.is_err());
+            if let Ok(pin) = opened {
+                let pin = pin.unwrap();
+                assert_eq!(
+                    store.ledger_format_for_pin(&key, &pin).unwrap(),
+                    LedgerFormat::V4
+                );
+                assert_eq!(
+                    store.current_rows("dual").unwrap().len(),
+                    2 * crate::blocks::BLOCK_MAX_ROWS
+                );
+            }
+            migration.close().await;
+            store.close_for_test().await.unwrap();
+        }
     })
     .await;
 }

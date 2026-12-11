@@ -24,6 +24,7 @@ use crate::{
         cutover::{CutoverInput, cut_over},
         failure::{FailureKind, MigrationFailure, TEMPORARY_NOT_CREATED},
         files::{fsync_directory, sha256_file_paced, sha256_file_unpaced, sqlite_sidecars},
+        prepare::{FinalName, claim_final_name},
         verifier::IndependentVerifier,
         worker::{Job, MigrationWorker, WorkerSteps},
     },
@@ -203,6 +204,89 @@ fn legacy_row_ownership_and_extent_are_checked_with_key_seeks() {
         check_legacy_rows(&db, &views, current.as_ref(), &control).unwrap(),
         4096
     );
+}
+
+#[tokio::test]
+async fn a_legacy_current_view_with_an_impossible_content_boundary_is_kept() {
+    run_local(async {
+        for (count, start) in [(0, 0), (0, 2), (1, -1), (1, 0), (1, 9)] {
+            let root = tempfile::tempdir().unwrap();
+            let rows = vec![assistant("legacy row"); count];
+            let path = write_legacy(root.path(), CHAT, VIEW, &rows);
+            let db = Connection::open(&path).unwrap();
+            db.execute(
+                "UPDATE transcript_views SET content_start_ordinal = ?",
+                [start],
+            )
+            .unwrap();
+            db.close().unwrap();
+            let before = fs::read(&path).unwrap();
+            let store = new_store(root.path());
+            registered(&store, &[CHAT]);
+            let migration = LedgerMigration::start(
+                &store,
+                Default::default(),
+                LedgerMigrationOptions {
+                    startup_delay: Duration::from_secs(3600),
+                    ..quick_options()
+                },
+            );
+            let error = migration.ensure_migrated(CHAT).await.unwrap_err();
+            let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
+            assert_eq!((domain.status, domain.retryable), (422, false));
+            assert_eq!(fs::read(&path).unwrap(), before);
+            assert_eq!(
+                ledger_files(&root.path().join(CHAT)),
+                [LEGACY_LEDGER_FILENAME]
+            );
+            assert_eq!(migration.progress().failed, 1);
+            migration.close().await;
+            store.close_for_test().await.unwrap();
+        }
+    })
+    .await;
+}
+
+#[test]
+fn placeholder_cleanup_syncs_sidecar_removal_before_unlinking_the_main_name() {
+    for deny_first_barrier in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let files = ChatFiles::new(root.path());
+        let target = files.v4();
+        fs::write(&target, []).unwrap();
+        let sidecars = sqlite_sidecars(&target);
+        for sidecar in &sidecars {
+            fs::write(sidecar, []).unwrap();
+        }
+        let steps = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let sync = {
+            let target = target.clone();
+            let steps = steps.clone();
+            move |_: &Path| {
+                let step = steps.fetch_add(1, Ordering::AcqRel);
+                assert!(!sidecars.iter().any(|path| path.exists()));
+                assert_eq!(target.exists(), step == 0);
+                if deny_first_barrier {
+                    return Err(std::io::Error::other("synthetic directory sync failure"));
+                }
+                Ok(())
+            }
+        };
+        let claimed = claim_final_name(&files, &sync);
+        if deny_first_barrier {
+            assert!(claimed.is_err());
+            assert!(target.is_file());
+            assert_eq!(steps.load(Ordering::Acquire), 1);
+            assert_eq!(
+                claim_final_name(&files, &fsync_directory).unwrap(),
+                FinalName::Free
+            );
+        } else {
+            assert_eq!(claimed.unwrap(), FinalName::Free);
+            assert_eq!(steps.load(Ordering::Acquire), 2);
+        }
+        assert!(!target.exists());
+    }
 }
 
 #[tokio::test]

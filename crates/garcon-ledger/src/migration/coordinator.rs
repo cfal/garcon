@@ -884,6 +884,7 @@ impl LedgerMigration {
         };
         let prepared = {
             let (files, task_control) = (files.clone(), control.clone());
+            let sync_directory = self.options.sync_directory.clone();
             self.custody(
                 &store,
                 &key,
@@ -891,7 +892,7 @@ impl LedgerMigration {
                 Box::new(move || {
                     Box::pin(async move {
                         let prepared = tokio::task::spawn_blocking(move || {
-                            prepare_source(&files, &task_control)
+                            prepare_source(&files, &task_control, sync_directory.as_ref())
                         })
                         .await
                         .unwrap_or_else(|error| {

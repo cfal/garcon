@@ -9,11 +9,12 @@ use crate::{
 };
 
 use super::{
+    DirectorySync,
     control::BuildControl,
     failure::MigrationFailure,
     files::{
-        ChatFiles, SourceGeneration, fingerprint, non_empty_size, remove_database, sqlite_sidecars,
-        wal,
+        ChatFiles, SourceGeneration, directory_barrier, fingerprint, non_empty_size,
+        remove_if_exists, sqlite_sidecars, wal,
     },
 };
 
@@ -40,6 +41,7 @@ pub enum PreparedSource {
 pub fn prepare_source(
     files: &ChatFiles,
     control: &BuildControl,
+    sync_directory: &DirectorySync,
 ) -> Result<PreparedSource, MigrationFailure> {
     let io = |error: io::Error| MigrationFailure::from_io(&error);
     if files.directory_identity().map_err(io)?.is_none() {
@@ -51,7 +53,7 @@ pub fn prepare_source(
     if legacy_bytes == 0 {
         return Ok(PreparedSource::Absent);
     }
-    match claim_final_name(files).map_err(io)? {
+    match claim_final_name(files, sync_directory).map_err(io)? {
         FinalName::Free => {}
         FinalName::Published => return Ok(PreparedSource::DualFile),
         FinalName::Occupied(reason) => return Err(MigrationFailure::destination_conflict(reason)),
@@ -86,7 +88,10 @@ pub fn prepare_source(
     })
 }
 
-pub(crate) fn claim_final_name(files: &ChatFiles) -> io::Result<FinalName> {
+pub(crate) fn claim_final_name(
+    files: &ChatFiles,
+    sync_directory: &DirectorySync,
+) -> io::Result<FinalName> {
     let target = files.v4();
     let [wal, shm, journal] = sqlite_sidecars(&target);
     match fingerprint(&target)? {
@@ -97,7 +102,12 @@ pub(crate) fn claim_final_name(files: &ChatFiles) -> io::Result<FinalName> {
                     "a zero-byte ledger-v4.sqlite has WAL or rollback journal content",
                 ));
             }
-            remove_database(&target)?;
+            for sidecar in [&wal, &shm, &journal] {
+                remove_if_exists(sidecar)?;
+            }
+            directory_barrier(sync_directory, &files.directory)?;
+            remove_if_exists(&target)?;
+            directory_barrier(sync_directory, &files.directory)?;
             Ok(FinalName::Free)
         }
         None => {

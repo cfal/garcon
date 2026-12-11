@@ -51,7 +51,7 @@ pub fn recover_under_custody(
     if legacy_bytes == 0 {
         return Ok(RecoveryOutcome::Resolved);
     }
-    match claim_final_name(files).map_err(io)? {
+    match claim_final_name(files, sync_directory).map_err(io)? {
         FinalName::Published => {}
         FinalName::Free => return Ok(RecoveryOutcome::NotDualFile),
         FinalName::Occupied(reason) => return Err(MigrationFailure::destination_conflict(reason)),
@@ -267,7 +267,7 @@ fn verify_target_view(
 ) -> LedgerResult<()> {
     let reader = ViewRows::open(db, view.view_id.as_str())?
         .ok_or_else(|| structural("ledger-v4.sqlite lost its current view"))?;
-    let head = reader.last_ordinal()?;
+    let head = reader.validated_last_ordinal()?;
     let same_view = view.view_id.as_str() == receipt.view_id;
     let start = view.content_start_ordinal;
     if start == 0 || start > head + 1 || (same_view && start < receipt.content_start_ordinal) {

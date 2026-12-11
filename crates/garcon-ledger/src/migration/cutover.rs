@@ -41,14 +41,17 @@ pub(crate) struct CutoverInput<'a> {
 }
 
 pub(crate) fn cut_over(input: CutoverInput<'_>) -> Result<CutoverOutcome, MigrationFailure> {
-    let result = publish_verified(&input);
+    let result = publish_verified(&input, remove_if_exists);
     if !matches!(result, Ok(CutoverOutcome::Migrated { .. })) {
         discard(input.temporary);
     }
     result
 }
 
-fn publish_verified(input: &CutoverInput<'_>) -> Result<CutoverOutcome, MigrationFailure> {
+fn publish_verified(
+    input: &CutoverInput<'_>,
+    unlink_temporary: impl FnOnce(&Path) -> io::Result<bool>,
+) -> Result<CutoverOutcome, MigrationFailure> {
     let io = |error: io::Error| MigrationFailure::from_io(&error);
     let files = input.files;
     if sha256_file_unpaced(input.temporary, input.control)? != input.temporary_sha256 {
@@ -63,7 +66,7 @@ fn publish_verified(input: &CutoverInput<'_>) -> Result<CutoverOutcome, Migratio
             "Legacy ledger changed before cutover",
         ));
     }
-    match claim_final_name(files).map_err(io)? {
+    match claim_final_name(files, input.sync_directory).map_err(io)? {
         FinalName::Free => {}
         FinalName::Published => return Ok(CutoverOutcome::DestinationExists),
         FinalName::Occupied(reason) => return Err(MigrationFailure::destination_conflict(reason)),
@@ -87,17 +90,11 @@ fn publish_verified(input: &CutoverInput<'_>) -> Result<CutoverOutcome, Migratio
         withdraw(input, &target, published, Withdrawal::BeforeReadBack);
         return Err(io(error));
     }
-    if let Err(error) = remove_if_exists(input.temporary) {
-        LOGGER.warn(&format!(
-            "Ledger migration published {} but kept its temporary name: {error}",
-            target.display()
-        ));
-    }
     if let Err(failure) = confirm_published(&target, input.receipt) {
         withdraw(input, &target, published, Withdrawal::AfterReadBack);
         return Err(failure);
     }
-    retire_legacy(input, &target, published)
+    retire_legacy(input, &target, published, unlink_temporary)
 }
 
 fn confirm_published(target: &Path, receipt: &ReceiptRecord) -> Result<(), MigrationFailure> {
@@ -115,7 +112,7 @@ fn read_published(db: &Connection) -> LedgerResult<PublishedLedger> {
     let current = validated_current_view(&load_views(db)?)?;
     let rows = match &current {
         Some(view) => match ViewRows::open(db, view.view_id.as_str())? {
-            Some(rows) => rows.last_ordinal()?,
+            Some(rows) => rows.validated_last_ordinal()?,
             None => 0,
         },
         None => 0,
@@ -170,9 +167,11 @@ fn retire_legacy(
     input: &CutoverInput<'_>,
     target: &Path,
     published: FileIdentity,
+    unlink_temporary: impl FnOnce(&Path) -> io::Result<bool>,
 ) -> Result<CutoverOutcome, MigrationFailure> {
     let io = |error: io::Error| MigrationFailure::from_io(&error);
     let files = input.files;
+    let temporary_unlink = unlink_temporary(input.temporary);
     if !is_published(target, published).map_err(io)? {
         return Err(MigrationFailure::destination_conflict(
             "The published ledger was replaced before the legacy ledger was retired",
@@ -183,6 +182,15 @@ fn retire_legacy(
         return Err(MigrationFailure::source_changed(
             "Legacy ledger changed after publication",
         ));
+    }
+    if let Err(error) = temporary_unlink {
+        LOGGER.warn(&format!(
+            "Ledger migration published {} but kept its temporary and legacy names: {error}",
+            target.display()
+        ));
+        return Ok(CutoverOutcome::Migrated {
+            legacy_retired: false,
+        });
     }
     if let Err(error) = remove_database(&files.legacy()) {
         LOGGER.warn(&format!(
@@ -265,6 +273,61 @@ fn discard(temporary: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::migration::{
+        builder::{LegacyLedgerBuilder, MigrationBuilder},
+        files::fsync_directory,
+        tests::{assistant, build_request, restart_and_migrate, run_local, write_legacy},
+    };
+
+    #[tokio::test]
+    async fn a_failed_temporary_unlink_defers_legacy_retirement_to_recovery() {
+        run_local(async {
+            let root = tempfile::tempdir().unwrap();
+            let legacy = write_legacy(root.path(), "chat", "view", &[assistant("row")]);
+            let request = build_request(&root.path().join("chat"));
+            let control = BuildControl::new(100);
+            let built = LegacyLedgerBuilder.build(&request, &control).unwrap();
+            let digest = sha256_file_unpaced(&request.temporary, &control).unwrap();
+            let outcome = publish_verified(
+                &CutoverInput {
+                    files: &request.files,
+                    sync_directory: &fsync_directory,
+                    temporary: &request.temporary,
+                    temporary_sha256: &digest,
+                    source: &request.source,
+                    receipt: &built.receipt.record(),
+                    control: &control,
+                },
+                |_| {
+                    Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "synthetic unlink failure",
+                    ))
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                outcome,
+                CutoverOutcome::Migrated {
+                    legacy_retired: false
+                }
+            );
+            assert!(legacy.is_file());
+            assert!(request.files.v4().is_file());
+            assert!(request.temporary.is_file());
+
+            let (store, migration) = restart_and_migrate(root.path(), "chat").await;
+            assert!(!request.temporary.exists());
+            assert!(!legacy.exists());
+            let key = store.capture_chat_key("chat").unwrap();
+            let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+            assert_eq!(store.current_rows("chat").unwrap().len(), 1);
+            drop(pin);
+            migration.close().await;
+            store.close_for_test().await.unwrap();
+        })
+        .await;
+    }
 
     #[test]
     fn read_back_preserves_busy_and_disk_full_as_operational_errors() {

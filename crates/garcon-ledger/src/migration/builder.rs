@@ -190,26 +190,34 @@ pub(super) fn check_legacy_rows(
         )
         .optional()
         .map_err(as_error)?;
-    match first {
-        None => return Ok(0),
-        Some(1) => {}
+    let head = match first {
+        None => 0,
+        Some(1) => {
+            let last = db
+                .query_row(
+                    "SELECT ordinal FROM transcript_rows WHERE view_id = ? ORDER BY ordinal DESC LIMIT 1",
+                    id,
+                    |row| row.get::<_, i64>(0),
+                )
+                .map_err(as_error)?;
+            u64::try_from(last).map_err(|_| {
+                LedgerError::Schema("Legacy current view has an invalid last ordinal".into())
+            })?
+        }
         Some(_) => {
             return Err(LedgerError::Schema(
                 "Legacy current view has an invalid first ordinal".into(),
             )
             .into());
         }
-    }
-    let last = db
-        .query_row(
-            "SELECT ordinal FROM transcript_rows WHERE view_id = ? ORDER BY ordinal DESC LIMIT 1",
-            id,
-            |row| row.get::<_, i64>(0),
+    };
+    if !(1..=head + 1).contains(&view.content_start_ordinal) {
+        return Err(LedgerError::Schema(
+            "Legacy current view has an invalid content boundary".into(),
         )
-        .map_err(as_error)?;
-    u64::try_from(last).map_err(|_| {
-        LedgerError::Schema("Legacy current view has an invalid last ordinal".into()).into()
-    })
+        .into());
+    }
+    Ok(head)
 }
 
 fn copy_rows(

@@ -505,7 +505,9 @@ async fn a_rollback_journal_legacy_ledger_migrates_without_switching_it_to_wal()
 pub(super) fn build_request(directory: &Path) -> BuildRequest {
     let files = ChatFiles::new(directory);
     let control = BuildControl::new(100);
-    let PreparedSource::Ready { generation, .. } = prepare_source(&files, &control).unwrap() else {
+    let PreparedSource::Ready { generation, .. } =
+        prepare_source(&files, &control, &super::files::fsync_directory).unwrap()
+    else {
         panic!("the legacy ledger was not ready to migrate");
     };
     BuildRequest {

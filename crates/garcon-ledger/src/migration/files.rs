@@ -358,21 +358,29 @@ pub fn fsync_directory(directory: &Path) -> io::Result<()> {
 #[cfg(windows)]
 pub fn fsync_directory(directory: &Path) -> io::Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::{
-        Foundation::ERROR_ACCESS_DENIED, Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS,
-    };
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
 
     let directory = fs::OpenOptions::new()
         .write(true)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .open(directory)?;
-    directory.sync_all().map_err(|error| {
-        if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) {
-            io::Error::new(io::ErrorKind::Unsupported, error)
-        } else {
-            error
-        }
-    })
+    directory.sync_all().map_err(directory_flush_error)
+}
+
+#[cfg(windows)]
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+struct DirectoryFlushAccessDenied(io::Error);
+
+#[cfg(windows)]
+fn directory_flush_error(error: io::Error) -> io::Error {
+    use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+
+    if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) {
+        io::Error::new(error.kind(), DirectoryFlushAccessDenied(error))
+    } else {
+        error
+    }
 }
 
 pub(crate) fn directory_barrier(sync: &super::DirectorySync, directory: &Path) -> io::Result<()> {
@@ -398,13 +406,18 @@ fn is_unsupported_directory_sync(error: &io::Error) -> bool {
 
 #[cfg(windows)]
 fn is_unsupported_directory_sync(error: &io::Error) -> bool {
-    const ERROR_INVALID_FUNCTION: i32 = 1;
-    const ERROR_NOT_SUPPORTED: i32 = 50;
-    error.kind() == io::ErrorKind::Unsupported
-        || matches!(
-            error.raw_os_error(),
-            Some(ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED)
-        )
+    use windows_sys::Win32::Foundation::{
+        ERROR_ACCESS_DENIED, ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED,
+    };
+
+    let raw_code = |error: &io::Error| error.raw_os_error().map(|code| code as u32);
+    matches!(
+        raw_code(error),
+        Some(ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED)
+    ) || error
+        .get_ref()
+        .and_then(|source| source.downcast_ref::<DirectoryFlushAccessDenied>())
+        .is_some_and(|flushed| raw_code(&flushed.0) == Some(ERROR_ACCESS_DENIED))
 }
 
 #[cfg(unix)]
@@ -474,5 +487,40 @@ mod hash_tests {
         control.set_paused(true);
         let result = hash_unpaced(CancelOnRead(&control, false), &control);
         assert_eq!(result.unwrap_err().kind, FailureKind::Cancelled);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_directory_barrier_only_accepts_approved_native_errors() {
+        use windows_sys::Win32::Foundation::{
+            ERROR_ACCESS_DENIED, ERROR_CALL_NOT_IMPLEMENTED, ERROR_INVALID_FUNCTION,
+            ERROR_NOT_SUPPORTED,
+        };
+
+        let path = Path::new(".");
+        for code in [ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED] {
+            directory_barrier(
+                &move |_| Err(io::Error::from_raw_os_error(code as i32)),
+                path,
+            )
+            .unwrap();
+        }
+        for code in [ERROR_ACCESS_DENIED, ERROR_CALL_NOT_IMPLEMENTED] {
+            let error = directory_barrier(
+                &move |_| Err(io::Error::from_raw_os_error(code as i32)),
+                path,
+            )
+            .unwrap_err();
+            assert_eq!(error.raw_os_error(), Some(code as i32));
+        }
+        directory_barrier(
+            &|_| {
+                Err(directory_flush_error(io::Error::from_raw_os_error(
+                    ERROR_ACCESS_DENIED as i32,
+                )))
+            },
+            path,
+        )
+        .unwrap();
     }
 }
