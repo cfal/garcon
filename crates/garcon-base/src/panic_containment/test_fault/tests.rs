@@ -371,3 +371,33 @@ async fn an_async_stored_scope_reaches_its_gate() {
 async fn release_resumed_refuses_a_gate_its_point_never_entered() {
     hold(SITE, "resumed.unentered").release_resumed().await;
 }
+
+#[tokio::test]
+async fn a_cancelled_held_point_unblocks_release_resumed() {
+    let mut gate = hold(SITE, "resumed.cancelled");
+    let cancel = CancellationToken::new();
+    let point = tokio::spawn({
+        let cancel = cancel.clone();
+        async move { reach_cancellable(SITE, "resumed.cancelled", &cancel).await }
+    });
+    timeout(WAIT, gate.entered()).await.unwrap();
+    cancel.cancel();
+    assert_eq!(timeout(WAIT, point).await.unwrap().unwrap(), None);
+    timeout(WAIT, gate.release_resumed()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_dropped_held_point_unblocks_release_resumed() {
+    let mut gate = hold(SITE, "resumed.dropped");
+    let point = tokio::spawn(async { reach(SITE, "resumed.dropped").await });
+    timeout(WAIT, gate.entered()).await.unwrap();
+    point.abort();
+    assert!(
+        timeout(WAIT, point)
+            .await
+            .unwrap()
+            .unwrap_err()
+            .is_cancelled()
+    );
+    timeout(WAIT, gate.release_resumed()).await.unwrap();
+}

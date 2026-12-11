@@ -1,5 +1,5 @@
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     future::{Ready, ready},
 };
 
@@ -30,12 +30,18 @@ pub fn reach_cancellable(
 }
 
 #[inline(always)]
-pub fn reach_blocking_with<S>(_site: &'static str, _scope: impl FnOnce() -> S) -> Reached {
+pub fn reach_blocking_with<S: AsRef<OsStr>>(
+    _site: &'static str,
+    _scope: impl FnOnce() -> S,
+) -> Reached {
     Reached::Proceed
 }
 
 #[inline(always)]
-pub fn reach_with<S>(_site: &'static str, _scope: impl FnOnce() -> S) -> Ready<Reached> {
+pub fn reach_with<S: AsRef<OsStr>>(
+    _site: &'static str,
+    _scope: impl FnOnce() -> S,
+) -> Ready<Reached> {
     ready(Reached::Proceed)
 }
 
@@ -45,7 +51,7 @@ const _: () = assert!(std::mem::size_of::<Scope>() == 0);
 
 impl Scope {
     #[inline(always)]
-    pub fn new<S>(_scope: impl FnOnce() -> Option<S>) -> Self {
+    pub fn new<S: Into<OsString>>(_scope: impl FnOnce() -> Option<S>) -> Self {
         Self
     }
 }
