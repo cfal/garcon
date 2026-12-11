@@ -776,11 +776,7 @@ fn mint_checkpoint(
     ) {
         return Err(invalid("Only an agent turn can supply a checkpoint."));
     }
-    validation::id("executorId", &capture.executor_id)?;
-    validation::id("chatId", &capture.chat_id)?;
-    validation::id("viewId", &capture.view_id)?;
-    validation::id("sourceTurnId", &capture.source_turn_id)?;
-    validation::id("agentOwnershipEpoch", &capture.agent_ownership_epoch)?;
+    validate_capture(capture)?;
     let id = checkpoint_id(operation_id, attempt);
     db.prepare_cached("INSERT INTO workflow_checkpoints VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")?
         .execute(params![
@@ -869,13 +865,39 @@ pub(crate) fn settle(
     }
 }
 
+fn late_outcome(outcome: &AttemptOutcome) -> FaultResult<String> {
+    match outcome {
+        AttemptOutcome::Settled {
+            settlement: Settlement::Succeeded { result, checkpoint },
+        } => {
+            validation::payload("result", result)?;
+            if let Some(capture) = checkpoint {
+                validate_capture(capture)?;
+            }
+        }
+        AttemptOutcome::Settled {
+            settlement: Settlement::Failed { reason },
+        }
+        | AttemptOutcome::Unknown { reason } => validation::reason(reason)?,
+    }
+    Ok(serde_json::to_string(outcome)?)
+}
+
+fn validate_capture(capture: &CheckpointCapture) -> FaultResult<()> {
+    validation::id("executorId", &capture.executor_id)?;
+    validation::id("chatId", &capture.chat_id)?;
+    validation::id("viewId", &capture.view_id)?;
+    validation::id("sourceTurnId", &capture.source_turn_id)?;
+    validation::id("agentOwnershipEpoch", &capture.agent_ownership_epoch)
+}
+
 fn record_fenced_settlement(
     db: &Connection,
     key: (&str, &str, u32),
     outcome: &AttemptOutcome,
     now: &str,
 ) -> FaultResult<SettleOutcome> {
-    let late = validation::payload("lateOutcome", outcome)?;
+    let late = late_outcome(outcome)?;
     let (status, reason) = match outcome {
         AttemptOutcome::Settled {
             settlement: Settlement::Succeeded { .. },
@@ -885,9 +907,6 @@ fn record_fenced_settlement(
         } => (AttemptStatus::Failed, Some(reason.as_str())),
         AttemptOutcome::Unknown { reason } => (AttemptStatus::Unknown, Some(reason.as_str())),
     };
-    if let Some(reason) = reason {
-        validation::reason(reason)?;
-    }
     finish_attempt(db, key, status, reason, now)?;
     db.prepare_cached(
         "UPDATE workflow_attempts SET late_outcome_json = ?
@@ -923,7 +942,7 @@ pub(crate) fn reconcile(
         let late = AttemptOutcome::Settled {
             settlement: request.settlement.clone(),
         };
-        let text = validation::payload("lateOutcome", &late)?;
+        let text = late_outcome(&late)?;
         let updated = db
             .prepare_cached(
                 "UPDATE workflow_attempts SET late_outcome_json = ?

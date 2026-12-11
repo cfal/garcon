@@ -22,6 +22,7 @@ use garcon_stores::workflows::{
     WorkflowJournal, WorkflowJournalOptions,
     errors::{WorkflowResult, WorkflowStoreErrorKind},
     identity::{checkpoint_id, checkpoint_source, operation_id},
+    limits::MAX_PAYLOAD_BYTES,
     records::{
         AbandonRequest, AddItemRequest, AddOperationRequest, ArchiveRequest, AttemptOutcome,
         AttemptReservation, AttemptStatus, BudgetExtended, CheckpointCapture, ClaimOutcome,
@@ -2330,5 +2331,88 @@ fn a_run_page_is_bounded_by_linked_bytes() {
         .unwrap();
     assert_eq!(rest.operations.len(), 10);
     assert_eq!(rest.next_cursor, None);
+    harness.close();
+}
+
+#[test]
+fn a_limit_sized_late_settlement_still_clears_its_claim_after_abandonment() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let (lost, live, other) = (agent(0, "write"), agent(1, "review"), agent(2, "probe"));
+    harness.commit(vec![lost.clone(), live.clone(), other.clone()]);
+    harness.claim(&lost.id, "a");
+    harness.claim(&live.id, "b");
+    harness.claim(&other.id, "c");
+    harness.settle(
+        &lost.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "The executor disconnected.".into(),
+        },
+    );
+    harness.settle(
+        &other.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "The executor disconnected.".into(),
+        },
+    );
+    harness
+        .block(harness.journal.abandon(AbandonRequest {
+            receipt: receipt("abandon"),
+            run_id: RUN.into(),
+            operation_id: lost.id.clone(),
+            attempt: 1,
+            expected_version: harness.version(),
+        }))
+        .unwrap();
+    let at_limit = || {
+        let overhead = json!({"text": ""}).to_string().len();
+        json!({"text": "x".repeat(MAX_PAYLOAD_BYTES - overhead)})
+    };
+    assert_eq!(at_limit().to_string().len(), MAX_PAYLOAD_BYTES);
+    assert_eq!(
+        harness.settle(
+            &live.id,
+            1,
+            AttemptOutcome::Settled {
+                settlement: Settlement::Succeeded {
+                    result: at_limit(),
+                    checkpoint: Some(capture("chat-b")),
+                },
+            },
+        ),
+        SettleOutcome::RecordedLate
+    );
+    assert_eq!(
+        harness
+            .block(harness.journal.reconcile(ReconcileRequest {
+                run_id: RUN.into(),
+                operation_id: other.id.clone(),
+                attempt: 1,
+                settlement: Settlement::Succeeded {
+                    result: at_limit(),
+                    checkpoint: Some(capture("chat-c")),
+                },
+            }))
+            .unwrap(),
+        SettleOutcome::RecordedLate
+    );
+    let attempts = harness
+        .block(harness.journal.attempts(RUN.into(), None))
+        .unwrap();
+    assert!(
+        attempts
+            .items
+            .iter()
+            .all(|attempt| attempt.status != AttemptStatus::Claimed)
+    );
+    harness
+        .block(harness.journal.archive(ArchiveRequest {
+            receipt: receipt("archive"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
     harness.close();
 }
