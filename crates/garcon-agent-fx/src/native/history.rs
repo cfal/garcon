@@ -4,7 +4,7 @@ use garcon_agents_acp::errors::{AcpRpcError, as_rpc_error};
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use serde_json::{Map, Value};
 
-use crate::{cli::clip, converter::is_history_newest_end};
+use crate::cli::clip;
 
 use super::binding::history_reason;
 
@@ -171,7 +171,10 @@ impl From<FxHistoryProblem> for Box<dyn Error> {
             }
             FxHistoryProblem::Refused(detail) | FxHistoryProblem::Interrupted(detail) => {
                 if !detail.is_empty() {
-                    details.insert("nativeHistoryDetail".to_owned(), Value::String(detail.clone()));
+                    details.insert(
+                        "nativeHistoryDetail".to_owned(),
+                        Value::String(detail.clone()),
+                    );
                 }
             }
             FxHistoryProblem::Damaged(where_) | FxHistoryProblem::Limit(where_) => {
@@ -250,7 +253,12 @@ pub fn decode_newest_page(
 ) -> Result<FxNewestPage, FxHistoryProblem> {
     let mut split = None;
     for (index, params) in notifications.iter().enumerate() {
-        if is_history_newest_end(params) {
+        let marked = params
+            .get("_meta")
+            .and_then(|meta| meta.get("fx"))
+            .and_then(Value::as_object)
+            .is_some_and(|fx| fx.contains_key("historyNewestEnd"));
+        if marked {
             if split.is_some() {
                 return Err(FxHistoryProblem::Malformed("marker-count"));
             }
@@ -270,13 +278,9 @@ pub fn decode_newest_page(
             .and_then(Value::as_object)
             .is_none_or(|meta| {
                 meta.len() != 1
-                    || meta
-                        .get("fx")
-                        .and_then(Value::as_object)
-                        .is_none_or(|fx| {
-                            fx.len() != 1
-                                || fx.get("historyNewestEnd") != Some(&Value::Bool(true))
-                        })
+                    || meta.get("fx").and_then(Value::as_object).is_none_or(|fx| {
+                        fx.len() != 1 || fx.get("historyNewestEnd") != Some(&Value::Bool(true))
+                    })
             })
         || notifications[split]
             .get("update")
@@ -296,7 +300,9 @@ pub fn decode_newest_page(
     for (index, params) in notifications.into_iter().enumerate() {
         if index < split {
             updates.push(validated_update(Value::Object(params), session_id)?);
-        } else if index > split && let Some((call, title)) = rename(&params, session_id)? {
+        } else if index > split
+            && let Some((call, title)) = rename(&params, session_id)?
+        {
             retitle(&mut updates, &call, &title);
         }
     }
@@ -319,7 +325,9 @@ pub fn decode_newest_page(
     };
     let cursor = match meta.and_then(|fields| fields.get("historyCursor")) {
         None | Some(Value::Null) => None,
-        Some(value) => Some(FxHistoryCursor::parse(value).ok_or(FxHistoryProblem::Malformed("cursor"))?),
+        Some(value) => {
+            Some(FxHistoryCursor::parse(value).ok_or(FxHistoryProblem::Malformed("cursor"))?)
+        }
     };
     Ok(FxNewestPage {
         page: FxHistoryPage {
@@ -363,7 +371,9 @@ pub fn decode_older_page(
     }
     let cursor = match fields.remove("cursor") {
         None | Some(Value::Null) => None,
-        Some(value) => Some(FxHistoryCursor::parse(&value).ok_or(FxHistoryProblem::Malformed("cursor"))?),
+        Some(value) => {
+            Some(FxHistoryCursor::parse(&value).ok_or(FxHistoryProblem::Malformed("cursor"))?)
+        }
     };
     if cursor.is_some_and(|next| !above.opens_older_page(next)) {
         return Err(FxHistoryProblem::Malformed("cursor-progress"));
@@ -371,7 +381,11 @@ pub fn decode_older_page(
     if cursor.is_some() && updates.is_empty() {
         return Err(FxHistoryProblem::Malformed("empty-page"));
     }
-    if continues && updates.last().is_none_or(|params| !carries_message_id(params)) {
+    if continues
+        && updates
+            .last()
+            .is_none_or(|params| !carries_message_id(params))
+    {
         return Err(FxHistoryProblem::Malformed("continuation"));
     }
     Ok(FxHistoryPage {
@@ -409,7 +423,11 @@ pub fn decode_spooled_page(
     for item in items {
         updates.push(validated_update(item, session_id)?);
     }
-    if continues && updates.last().is_none_or(|params| !carries_message_id(params)) {
+    if continues
+        && updates
+            .last()
+            .is_none_or(|params| !carries_message_id(params))
+    {
         return Err(FxHistoryProblem::Malformed("continuation"));
     }
     Ok(FxHistoryPage {
@@ -427,10 +445,7 @@ pub fn carries_message_id(params: &Map<String, Value>) -> bool {
         .is_some_and(|id| !id.is_empty())
 }
 
-fn validated_update(
-    item: Value,
-    session_id: &str,
-) -> Result<Map<String, Value>, FxHistoryProblem> {
+fn validated_update(item: Value, session_id: &str) -> Result<Map<String, Value>, FxHistoryProblem> {
     let Value::Object(params) = item else {
         return Err(FxHistoryProblem::Malformed("update"));
     };
@@ -486,6 +501,8 @@ fn retitle(updates: &mut [Map<String, Value>], call: &str, title: &str) {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     const SESSION: &str = "ZD7QdNFMq8P7";
@@ -527,7 +544,10 @@ mod tests {
                 "update".to_owned(),
                 json!({"sessionUpdate": "session_info_update"}),
             ),
-            ("_meta".to_owned(), json!({"fx": {"historyNewestEnd": true}})),
+            (
+                "_meta".to_owned(),
+                json!({"fx": {"historyNewestEnd": true}}),
+            ),
         ])
     }
 
@@ -566,12 +586,22 @@ mod tests {
 
     #[test]
     fn reads_only_the_five_field_cursor_fx_writes() {
-        let parsed = FxHistoryCursor::parse(&json!({"offset": 400, "seq": 4, "part": 12, "end": 9000, "endSeq": 90})).unwrap();
+        let parsed = FxHistoryCursor::parse(
+            &json!({"offset": 400, "seq": 4, "part": 12, "end": 9000, "endSeq": 90}),
+        );
         assert_eq!(parsed, Some(cursor(4, 12)));
         assert_eq!(parsed.unwrap().to_value()["endSeq"], 90);
         assert_eq!(
-            FxHistoryCursor::parse(&json!({"offset": 0, "seq": 1, "part": 3, "end": 9000, "endSeq": 90})),
-            Some(FxHistoryCursor { offset: 0, seq: 1, part: 3, end: 9_000, end_seq: 90 })
+            FxHistoryCursor::parse(
+                &json!({"offset": 0, "seq": 1, "part": 3, "end": 9000, "endSeq": 90})
+            ),
+            Some(FxHistoryCursor {
+                offset: 0,
+                seq: 1,
+                part: 3,
+                end: 9_000,
+                end_seq: 90
+            })
         );
         for value in [
             json!({"offset": 400, "seq": 4, "part": 0, "end": 9000}),
@@ -591,7 +621,13 @@ mod tests {
 
     #[test]
     fn a_cursor_only_opens_a_page_strictly_farther_up_the_same_log() {
-        let top = FxHistoryCursor { offset: 0, seq: 1, part: 0, end: 9_000, end_seq: 90 };
+        let top = FxHistoryCursor {
+            offset: 0,
+            seq: 1,
+            part: 0,
+            end: 9_000,
+            end_seq: 90,
+        };
         assert!(cursor(40, 0).opens_older_page(cursor(12, 30)));
         assert!(cursor(12, 300).opens_older_page(cursor(12, 44)));
         assert!(cursor(12, 0).opens_older_page(top));
@@ -599,9 +635,15 @@ mod tests {
         assert!(!cursor(40, 0).opens_older_page(cursor(40, 10)));
         assert!(!cursor(12, 44).opens_older_page(cursor(12, 300)));
         assert!(!cursor(12, 30).opens_older_page(cursor(40, 0)));
-        let moved = FxHistoryCursor { end: 9_900, ..cursor(4, 0) };
+        let moved = FxHistoryCursor {
+            end: 9_900,
+            ..cursor(4, 0)
+        };
         assert!(!cursor(40, 0).opens_older_page(moved));
-        let appended = FxHistoryCursor { end_seq: 91, ..cursor(4, 0) };
+        let appended = FxHistoryCursor {
+            end_seq: 91,
+            ..cursor(4, 0)
+        };
         assert!(!cursor(40, 0).opens_older_page(appended));
     }
 
@@ -617,12 +659,20 @@ mod tests {
         assert_eq!(newest.page.cursor, Some(cursor(7, 0)));
         assert!(!newest.page.continues);
         assert_eq!(
-            newest.page.updates.iter().map(|params| params["update"]["content"]["text"].as_str()).collect::<Vec<_>>(),
+            newest
+                .page
+                .updates
+                .iter()
+                .map(|params| params["update"]["content"]["text"].as_str())
+                .collect::<Vec<_>>(),
             [Some("first"), Some("second")]
         );
         assert_eq!(
             decode_newest_page(vec![marker()], &json!({}), SESSION).unwrap(),
-            FxNewestPage { page: FxHistoryPage::default(), damaged: false }
+            FxNewestPage {
+                page: FxHistoryPage::default(),
+                damaged: false
+            }
         );
     }
 
@@ -637,12 +687,23 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error, FxHistoryProblem::Unsupported("paging"));
-        let error = decode_newest_page(vec![marker(), user("m1", "late"), marker()], &json!({}), SESSION).unwrap_err();
+        let error = decode_newest_page(
+            vec![marker(), user("m1", "late"), marker()],
+            &json!({}),
+            SESSION,
+        )
+        .unwrap_err();
         assert_eq!(error, FxHistoryProblem::Malformed("marker-count"));
         let foreign = Map::from_iter([
             ("sessionId".to_owned(), "other-session".to_owned().into()),
-            ("update".to_owned(), json!({"sessionUpdate": "session_info_update"})),
-            ("_meta".to_owned(), json!({"fx": {"historyNewestEnd": true}})),
+            (
+                "update".to_owned(),
+                json!({"sessionUpdate": "session_info_update"}),
+            ),
+            (
+                "_meta".to_owned(),
+                json!({"fx": {"historyNewestEnd": true}}),
+            ),
         ]);
         let error = decode_newest_page(vec![foreign], &json!({}), SESSION).unwrap_err();
         assert_eq!(error, FxHistoryProblem::Malformed("marker-session"));
@@ -660,7 +721,8 @@ mod tests {
     fn every_history_update_must_belong_to_the_bound_session_and_be_shaped() {
         let mut foreign = user("m1", "elsewhere");
         foreign.insert("sessionId".to_owned(), "other-session".to_owned().into());
-        let error = decode_newest_page(vec![foreign.clone(), marker()], &json!({}), SESSION).unwrap_err();
+        let error =
+            decode_newest_page(vec![foreign.clone(), marker()], &json!({}), SESSION).unwrap_err();
         assert_eq!(error, FxHistoryProblem::Malformed("update"));
         let shapeless = Map::from_iter([("sessionId".to_owned(), SESSION.to_owned().into())]);
         let error = decode_newest_page(vec![shapeless, marker()], &json!({}), SESSION).unwrap_err();
@@ -676,19 +738,44 @@ mod tests {
 
     #[test]
     fn applies_only_strict_title_renames_after_the_marker_and_ignores_other_live_traffic() {
-        let call = update("tool_call", &[("toolCallId", "call-1".into()), ("title", "Reading".into())]);
+        let call = update(
+            "tool_call",
+            &[("toolCallId", "call-1".into()), ("title", "Reading".into())],
+        );
         let newest = decode_newest_page(
             vec![
                 user("m1", "first"),
                 call,
                 marker(),
-                update("tool_call_update", &[
-                    ("toolCallId", "call-1".into()),
-                    ("title", "Reading notes.md".into()),
-                ]),
-                update("tool_call_update", &[("toolCallId", "call-1".into()), ("title", "late live title".into()), ("status", "completed".into())]),
-                update("tool_call_update", &[("toolCallId", "call-unknown".into()), ("title", "orphan".into())]),
-                update("agent_message_chunk", &[("messageId", "live".into()), ("content", json!({"type": "text", "text": "notice"}))]),
+                update(
+                    "tool_call_update",
+                    &[
+                        ("toolCallId", "call-1".into()),
+                        ("title", "Reading notes.md".into()),
+                    ],
+                ),
+                update(
+                    "tool_call_update",
+                    &[
+                        ("toolCallId", "call-1".into()),
+                        ("title", "late live title".into()),
+                        ("status", "completed".into()),
+                    ],
+                ),
+                update(
+                    "tool_call_update",
+                    &[
+                        ("toolCallId", "call-unknown".into()),
+                        ("title", "orphan".into()),
+                    ],
+                ),
+                update(
+                    "agent_message_chunk",
+                    &[
+                        ("messageId", "live".into()),
+                        ("content", json!({"type": "text", "text": "notice"})),
+                    ],
+                ),
                 update("session_info_update", &[("title", "prompt 0".into())]),
             ],
             &json!({}),
@@ -696,8 +783,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(newest.page.updates.len(), 2);
-        assert_eq!(newest.page.updates[1]["update"]["title"], "Reading notes.md");
-        assert_eq!(newest.page.updates[1]["update"].as_object().unwrap().len(), 3);
+        assert_eq!(
+            newest.page.updates[1]["update"]["title"],
+            "Reading notes.md"
+        );
+        assert_eq!(
+            newest.page.updates[1]["update"].as_object().unwrap().len(),
+            3
+        );
     }
 
     #[test]
@@ -710,13 +803,24 @@ mod tests {
         .unwrap();
         assert!(error.damaged);
         assert_eq!(error.page.updates.len(), 1);
-        let error = decode_newest_page(vec![marker()], &json!({"_meta": {"fx": {"historyDamaged": "yes"}}}), SESSION).unwrap_err();
+        let error = decode_newest_page(
+            vec![marker()],
+            &json!({"_meta": {"fx": {"historyDamaged": "yes"}}}),
+            SESSION,
+        )
+        .unwrap_err();
         assert_eq!(error, FxHistoryProblem::Malformed("damaged-flag"));
-        let error = decode_newest_page(vec![marker()], &json!({"_meta": {"fx": {"historyCursor": {"offset": 1}}}}), SESSION).unwrap_err();
+        let error = decode_newest_page(
+            vec![marker()],
+            &json!({"_meta": {"fx": {"historyCursor": {"offset": 1}}}}),
+            SESSION,
+        )
+        .unwrap_err();
         assert_eq!(error, FxHistoryProblem::Malformed("cursor"));
         let error = decode_newest_page(vec![marker()], &json!({"_meta": []}), SESSION).unwrap_err();
         assert_eq!(error, FxHistoryProblem::Malformed("meta"));
-        let error = decode_newest_page(vec![marker()], &json!({"_meta": {"fx": []}}), SESSION).unwrap_err();
+        let error =
+            decode_newest_page(vec![marker()], &json!({"_meta": {"fx": []}}), SESSION).unwrap_err();
         assert_eq!(error, FxHistoryProblem::Malformed("meta-fx"));
         let error = decode_newest_page(vec![marker()], &json!([]), SESSION).unwrap_err();
         assert_eq!(error, FxHistoryProblem::Malformed("load-result"));
@@ -725,7 +829,12 @@ mod tests {
     #[test]
     fn decodes_an_older_page_in_wire_order_and_follows_only_a_cursor_that_moves_up() {
         let older = decode_older_page(
-            page(vec![user("a", "older"), user("b", "newer")], Some(cursor(3, 0)), false, false),
+            page(
+                vec![user("a", "older"), user("b", "newer")],
+                Some(cursor(3, 0)),
+                false,
+                false,
+            ),
             SESSION,
             cursor(9, 0),
         )
@@ -735,13 +844,32 @@ mod tests {
         assert_eq!(older.updates[0]["update"]["messageId"], "a");
         assert_eq!(older.updates[1]["update"]["messageId"], "b");
         assert_eq!(
-            decode_older_page(page(vec![user("a", "oldest")], None, false, false), SESSION, cursor(3, 0)).unwrap().cursor,
+            decode_older_page(
+                page(vec![user("a", "oldest")], None, false, false),
+                SESSION,
+                cursor(3, 0)
+            )
+            .unwrap()
+            .cursor,
             None
         );
-        let error = decode_older_page(page(vec![user("a", "stuck")], Some(cursor(9, 0)), false, false), SESSION, cursor(9, 0)).unwrap_err();
+        let error = decode_older_page(
+            page(vec![user("a", "stuck")], Some(cursor(9, 0)), false, false),
+            SESSION,
+            cursor(9, 0),
+        )
+        .unwrap_err();
         assert_eq!(error, FxHistoryProblem::Malformed("cursor-progress"));
         let error = decode_older_page(
-            page(vec![user("a", "other log")], Some(FxHistoryCursor { end: 9_900, ..cursor(3, 0) }), false, false),
+            page(
+                vec![user("a", "other log")],
+                Some(FxHistoryCursor {
+                    end: 9_900,
+                    ..cursor(3, 0)
+                }),
+                false,
+                false,
+            ),
             SESSION,
             cursor(9, 0),
         )
@@ -751,15 +879,27 @@ mod tests {
 
     #[test]
     fn a_damaged_older_page_is_a_failure_even_inside_a_successful_reply() {
-        let error = decode_older_page(page(vec![], None, true, false), SESSION, cursor(9, 0)).unwrap_err();
+        let error =
+            decode_older_page(page(vec![], None, true, false), SESSION, cursor(9, 0)).unwrap_err();
         assert_eq!(error, FxHistoryProblem::Damaged("page"));
         let error: Box<dyn Error> = error.into();
         assert_eq!(stage(error.as_ref()), Some("page"));
-        let error = decode_older_page(page(vec![], None, false, false), SESSION, cursor(9, 0)).unwrap_err();
+        let error =
+            decode_older_page(page(vec![], None, false, false), SESSION, cursor(9, 0)).unwrap_err();
         assert_eq!(error, FxHistoryProblem::Malformed("empty-page"));
-        let error = decode_older_page(json!({"updates": [], "cursor": null, "damaged": "no", "continues": false}), SESSION, cursor(9, 0)).unwrap_err();
+        let error = decode_older_page(
+            json!({"updates": [], "cursor": null, "damaged": "no", "continues": false}),
+            SESSION,
+            cursor(9, 0),
+        )
+        .unwrap_err();
         assert_eq!(error, FxHistoryProblem::Malformed("damaged-flag"));
-        let error = decode_older_page(json!({"updates": [], "cursor": null, "damaged": false}), SESSION, cursor(9, 0)).unwrap_err();
+        let error = decode_older_page(
+            json!({"updates": [], "cursor": null, "damaged": false}),
+            SESSION,
+            cursor(9, 0),
+        )
+        .unwrap_err();
         assert_eq!(error, FxHistoryProblem::Malformed("page"));
         let error = decode_older_page(json!({"updates": [], "cursor": null, "damaged": false, "continues": false, "extra": 1}), SESSION, cursor(9, 0)).unwrap_err();
         assert_eq!(error, FxHistoryProblem::Malformed("page"));
@@ -778,7 +918,18 @@ mod tests {
         assert!(continues.continues);
         assert_eq!(
             decode_older_page(
-                page(vec![update("tool_call_update", &[("toolCallId", "call-1".into()), ("status", "completed".into())])], Some(cursor(5, 0)), false, true),
+                page(
+                    vec![update(
+                        "tool_call_update",
+                        &[
+                            ("toolCallId", "call-1".into()),
+                            ("status", "completed".into())
+                        ]
+                    )],
+                    Some(cursor(5, 0)),
+                    false,
+                    true
+                ),
                 SESSION,
                 cursor(9, 0),
             )
@@ -786,45 +937,118 @@ mod tests {
             FxHistoryProblem::Malformed("continuation")
         );
         assert_eq!(
-            decode_older_page(page(vec![], Some(cursor(5, 0)), false, true), SESSION, cursor(9, 0)).unwrap_err(),
+            decode_older_page(
+                page(vec![], Some(cursor(5, 0)), false, true),
+                SESSION,
+                cursor(9, 0)
+            )
+            .unwrap_err(),
             FxHistoryProblem::Malformed("empty-page")
         );
         assert!(carries_message_id(&user("a", "text")));
-        assert!(!carries_message_id(&update("tool_call_update", &[("toolCallId", "call-1".into())])));
+        assert!(!carries_message_id(&update(
+            "tool_call_update",
+            &[("toolCallId", "call-1".into())]
+        )));
     }
 
     #[test]
     fn classifies_the_load_refusals_fx_answers() {
-        let busy = AcpRpcError::new(Some(&json!("Session is busy")), Some(json!(-32603.0)), Some(json!({"_meta": {"fx": {"holderPid": 4242}}})));
+        let busy = AcpRpcError::new(
+            Some(&json!("Session is busy")),
+            Some(json!(-32603.0)),
+            Some(json!({"_meta": {"fx": {"holderPid": 4242}}})),
+        );
         assert_eq!(load_refusal(&busy), FxHistoryProblem::Busy);
         let error: Box<dyn Error> = load_refusal(&busy).into();
         let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
         assert_eq!(error.code, AgentIntegrationErrorCode::SESSION_BUSY);
         assert!(error.retryable);
         assert_eq!(history_reason_of(error), Some("busy"));
-        for message in ["Session not found", "Invalid session ID", "Subagent child sessions cannot be resumed directly"] {
-            assert_eq!(load_refusal(&AcpRpcError::new(Some(&json!(message)), Some(json!(-32602.0)), None)), FxHistoryProblem::Missing);
+        for message in [
+            "Session not found",
+            "Invalid session ID",
+            "Subagent child sessions cannot be resumed directly",
+        ] {
+            assert_eq!(
+                load_refusal(&AcpRpcError::new(
+                    Some(&json!(message)),
+                    Some(json!(-32602.0)),
+                    None
+                )),
+                FxHistoryProblem::Missing
+            );
         }
-        assert_eq!(load_refusal(&AcpRpcError::new(Some(&json!("Session could not be loaded: permission denied")), Some(json!(-32603.0)), None)), FxHistoryProblem::Damaged("session"));
-        let refused = load_refusal(&AcpRpcError::new(Some(&json!("This session's custom connection changed in ~/.fx/settings.json")), Some(json!(-32600.0)), None));
-        assert_eq!(refused, FxHistoryProblem::Refused("This session's custom connection changed in ~/.fx/settings.json".to_owned()));
+        assert_eq!(
+            load_refusal(&AcpRpcError::new(
+                Some(&json!("Session could not be loaded: permission denied")),
+                Some(json!(-32603.0)),
+                None
+            )),
+            FxHistoryProblem::Damaged("session")
+        );
+        let refused = load_refusal(&AcpRpcError::new(
+            Some(&json!(
+                "This session's custom connection changed in ~/.fx/settings.json"
+            )),
+            Some(json!(-32600.0)),
+            None,
+        ));
+        assert_eq!(
+            refused,
+            FxHistoryProblem::Refused(
+                "This session's custom connection changed in ~/.fx/settings.json".to_owned()
+            )
+        );
         let error: Box<dyn Error> = refused.into();
         assert_eq!(history_reason_of(error.as_ref()), Some("refused"));
-        assert!(!error.downcast_ref::<AgentIntegrationError>().unwrap().retryable);
+        assert!(
+            !error
+                .downcast_ref::<AgentIntegrationError>()
+                .unwrap()
+                .retryable
+        );
         let plain: Box<dyn Error> = "ACP transport closed".into();
-        assert!(load_problem(plain).downcast_ref::<AgentIntegrationError>().is_none());
+        assert!(
+            load_problem(plain)
+                .downcast_ref::<AgentIntegrationError>()
+                .is_none()
+        );
     }
 
     #[test]
     fn classifies_the_page_refusals_fx_answers() {
-        let page = |message: &str, code: f64| page_refusal(&AcpRpcError::new(Some(&json!(message)), Some(json!(code)), None));
-        assert_eq!(page("Method not found", -32601.0), FxHistoryProblem::Unsupported("method"));
-        assert_eq!(page("Session has no history pages", -32602.0), FxHistoryProblem::Unsupported("session"));
-        assert_eq!(page("Invalid history request", -32602.0), FxHistoryProblem::Unsupported("cursor"));
-        assert_eq!(page("Session is not loaded", -32602.0), FxHistoryProblem::Interrupted("Session is not loaded".to_owned()));
+        let page = |message: &str, code: f64| {
+            page_refusal(&AcpRpcError::new(
+                Some(&json!(message)),
+                Some(json!(code)),
+                None,
+            ))
+        };
+        assert_eq!(
+            page("Method not found", -32601.0),
+            FxHistoryProblem::Unsupported("method")
+        );
+        assert_eq!(
+            page("Session has no history pages", -32602.0),
+            FxHistoryProblem::Unsupported("session")
+        );
+        assert_eq!(
+            page("Invalid history request", -32602.0),
+            FxHistoryProblem::Unsupported("cursor")
+        );
+        assert_eq!(
+            page("Session is not loaded", -32602.0),
+            FxHistoryProblem::Interrupted("Session is not loaded".to_owned())
+        );
         let error = page_problem(page("Session is not loaded", -32602.0).into());
         assert_eq!(history_reason_of(error.as_ref()), Some("interrupted"));
-        assert!(error.downcast_ref::<AgentIntegrationError>().unwrap().retryable);
+        assert!(
+            error
+                .downcast_ref::<AgentIntegrationError>()
+                .unwrap()
+                .retryable
+        );
     }
 
     #[test]
@@ -832,17 +1056,27 @@ mod tests {
         let busy: Box<dyn Error> = FxHistoryProblem::Busy.into();
         assert_eq!(history_reason_of(busy.as_ref()), Some("busy"));
         for (problem, reason) in [
-            (FxHistoryProblem::Unsupported("method"), "paging-unsupported"),
+            (
+                FxHistoryProblem::Unsupported("method"),
+                "paging-unsupported",
+            ),
             (FxHistoryProblem::Missing, "missing"),
             (FxHistoryProblem::Damaged("session"), "damaged"),
             (FxHistoryProblem::Malformed("update"), "invalid-page"),
-            (FxHistoryProblem::Interrupted("closed".to_owned()), "interrupted"),
+            (
+                FxHistoryProblem::Interrupted("closed".to_owned()),
+                "interrupted",
+            ),
             (FxHistoryProblem::Limit("pages"), "limit"),
             (FxHistoryProblem::Refused("nope".to_owned()), "refused"),
         ] {
             let error: Box<dyn Error> = problem.clone().into();
             let typed = error.downcast_ref::<AgentIntegrationError>().unwrap();
-            assert_eq!(typed.code, AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE, "{problem:?}");
+            assert_eq!(
+                typed.code,
+                AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
+                "{problem:?}"
+            );
             assert_eq!(history_reason_of(error.as_ref()), Some(reason));
             assert_eq!(typed.message, problem.describe().0);
         }
@@ -850,7 +1084,13 @@ mod tests {
 
     #[test]
     fn asks_for_pages_with_the_meta_upstream_documents() {
-        assert_eq!(history_pages_meta(), json!({"fx": {"historyPages": true}}).as_object().cloned().unwrap());
+        assert_eq!(
+            history_pages_meta(),
+            json!({"fx": {"historyPages": true}})
+                .as_object()
+                .cloned()
+                .unwrap()
+        );
         assert_eq!(HISTORY_PAGE_METHOD, "_fx/session/history");
     }
 }

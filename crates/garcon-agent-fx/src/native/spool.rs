@@ -8,9 +8,7 @@ use tokio_util::task::TaskTracker;
 
 use crate::cli::clip;
 
-use super::history::{
-    FX_PAGE_UPDATES, FxHistoryPage, FxHistoryProblem, decode_spooled_page,
-};
+use super::history::{FX_PAGE_UPDATES, FxHistoryPage, FxHistoryProblem, decode_spooled_page};
 
 pub const MAX_PAGE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_HISTORY_PAGES: usize = 4096;
@@ -101,10 +99,22 @@ impl FxHistorySpool {
         Ok(())
     }
 
-    pub async fn read(&self, page: &FxSpooledPage, session_id: &str) -> ExecutorResult<FxHistoryPage> {
-        let bytes = fs::read(&page.path)
+    pub async fn read(
+        &self,
+        page: &FxSpooledPage,
+        session_id: &str,
+    ) -> ExecutorResult<FxHistoryPage> {
+        let file = fs::File::open(&page.path)
             .await
             .map_err(|error| spool_failure("read", error))?;
+        let mut file = tokio::io::AsyncReadExt::take(file, MAX_PAGE_BYTES as u64 + 1);
+        let mut bytes = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut file, &mut bytes)
+            .await
+            .map_err(|error| spool_failure("read", error))?;
+        if bytes.len() > MAX_PAGE_BYTES {
+            return Err(FxHistoryProblem::Limit("page-bytes").into());
+        }
         let session_id = session_id.to_owned();
         let expected_continues = page.continues;
         let decoded = spawn_blocking(move || {

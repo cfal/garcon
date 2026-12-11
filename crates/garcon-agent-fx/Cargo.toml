@@ -28,3 +28,4 @@ uuid.workspace = true
 
 [dev-dependencies]
 garcon-agents-acp = { workspace = true, features = ["test-support"] }
+garcon-test-doubles.workspace = true

@@ -6,7 +6,8 @@ use garcon_base::event_loop::EventLoopSteps;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     native_history::{
-        AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream, AgentImportedTranscriptRow,
+        AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream,
+        AgentImportedTranscriptRow,
     },
     resources::{AgentInstanceCallOptions, ExecutorResult},
 };
@@ -19,11 +20,7 @@ use crate::{
     native::binding::{FxBindingProblem, FxNativeSessionCodec, binding_failure},
 };
 
-use super::{
-    history::FxHistoryProblem,
-    reader::FxHistoryReader,
-    spool::FxHistorySpool,
-};
+use super::{history::FxHistoryProblem, reader::FxHistoryReader, spool::FxHistorySpool};
 
 pub struct FxHistoryImport {
     context: FxNativeContext,
@@ -83,8 +80,8 @@ async fn prepare(
             .await
             .map_err(release_failure)?;
         check_signal(Some(&request.signal))?;
-        let reader = FxHistoryReader::connect(&context, &request.chat.project_path, &request.signal)
-            .await?;
+        let reader =
+            FxHistoryReader::connect(&context, &request.chat.project_path, &request.signal).await?;
         reader
             .read_and_close(
                 &binding.session_id,
@@ -181,7 +178,9 @@ impl FxReplay {
     }
 }
 
-fn imported_rows(messages: Vec<garcon_contract::chat_types::ChatMessage>) -> Vec<AgentImportedTranscriptRow> {
+fn imported_rows(
+    messages: Vec<garcon_contract::chat_types::ChatMessage>,
+) -> Vec<AgentImportedTranscriptRow> {
     messages
         .into_iter()
         .map(|message| AgentImportedTranscriptRow {
@@ -301,9 +300,15 @@ mod tests {
         let rows = collect(&mut replay(spool)).await.unwrap();
 
         assert_eq!(rows.len(), 3);
-        assert!(matches!(&rows[0].message, ChatMessage::User(user) if user.content == "first prompt"));
-        assert!(matches!(&rows[1].message, ChatMessage::User(user) if user.content == "same-joined"));
-        assert!(matches!(&rows[2].message, ChatMessage::Assistant(answer) if answer.content == "newest answer"));
+        assert!(
+            matches!(&rows[0].message, ChatMessage::User(user) if user.content == "first prompt")
+        );
+        assert!(
+            matches!(&rows[1].message, ChatMessage::User(user) if user.content == "same-joined")
+        );
+        assert!(
+            matches!(&rows[2].message, ChatMessage::Assistant(answer) if answer.content == "newest answer")
+        );
         assert!(rows.iter().all(|row| row.provider_meta.is_none()));
     }
 
@@ -316,7 +321,15 @@ mod tests {
         let operation = root.path().join("fx-history-spool");
         let rows = collect(&mut replay(spool)).await.unwrap();
         assert!(rows.is_empty());
-        assert!(fs::read_dir(operation).await.unwrap().next_entry().await.unwrap().is_none());
+        assert!(
+            fs::read_dir(operation)
+                .await
+                .unwrap()
+                .next_entry()
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -327,7 +340,11 @@ mod tests {
         for index in 0..32 {
             spool
                 .append(page(
-                    vec![update("user_message_chunk", "message", &format!("update {index}"))],
+                    vec![update(
+                        "user_message_chunk",
+                        "message",
+                        &format!("update {index}"),
+                    )],
                     false,
                 ))
                 .await
@@ -341,7 +358,15 @@ mod tests {
             .await
             .unwrap();
         let operation = root.path().join("fx-history-spool");
-        assert!(fs::read_dir(operation).await.unwrap().next_entry().await.unwrap().is_none());
+        assert!(
+            fs::read_dir(operation)
+                .await
+                .unwrap()
+                .next_entry()
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -358,10 +383,7 @@ mod tests {
                 .await
                 .unwrap();
             spool
-                .append(page(
-                    vec![update("user_message_chunk", "cut", "cut")],
-                    true,
-                ))
+                .append(page(vec![update("user_message_chunk", "cut", "cut")], true))
                 .await
                 .unwrap();
             let signal = CancellationToken::new();
@@ -380,7 +402,15 @@ mod tests {
             }
             replay.close_spool().await.unwrap();
             let operation = root.path().join("fx-history-spool");
-            assert!(fs::read_dir(operation).await.unwrap().next_entry().await.unwrap().is_none());
+            assert!(
+                fs::read_dir(operation)
+                    .await
+                    .unwrap()
+                    .next_entry()
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
         }
     }
 }

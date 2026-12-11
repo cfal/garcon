@@ -51,9 +51,7 @@ impl AgentNativeSessionAccess for FxNativeSessions {
     ) -> ExecutorResult<Option<AgentNativeSessionRef>> {
         check_signal(Some(&request.signal))?;
         Self::binding(&request.chat)?
-            .map(|binding| {
-                FxNativeSessionCodec::reference(&binding).map_err(binding_failure)
-            })
+            .map(|binding| FxNativeSessionCodec::reference(&binding).map_err(binding_failure))
             .transpose()
     }
 
@@ -79,10 +77,7 @@ impl AgentNativeSessionAccess for FxNativeSessions {
 
 #[cfg(test)]
 mod tests {
-    use garcon_agents_acp::{
-        agent_runtime::AcpAgentRuntimeOptions,
-        policy::AcpAgentPolicy,
-    };
+    use garcon_agents_acp::{agent_runtime::AcpAgentRuntimeOptions, policy::AcpAgentPolicy};
     use garcon_agents_common::native_session::path_native_session::{
         PathNativeSessionCodec, PathNativeSessionValue,
     };
@@ -94,9 +89,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        config::FX_AGENT_ID,
-        converter::FxAcpEventConverter,
-        native::history::history_reason_of,
+        config::FX_AGENT_ID, converter::FxAcpEventConverter, native::history::history_reason_of,
         policy::create_fx_native_path,
     };
 
@@ -197,7 +190,10 @@ mod tests {
                 .unwrap(),
             None
         );
-        assert_eq!(sessions.describe_source(request(unbound)).await.unwrap(), None);
+        assert_eq!(
+            sessions.describe_source(request(unbound)).await.unwrap(),
+            None
+        );
     }
 
     #[tokio::test]
@@ -217,12 +213,13 @@ mod tests {
         }
         let mut mismatched = chat(None);
         mismatched.native_session = Some(live("different-session"));
-        let error = sessions.release(AgentNativeSessionReleaseRequest {
-            request: request(mismatched),
-            reason: AgentNativeSessionReleaseReason::Transferred,
-        })
-        .await
-        .unwrap_err();
+        let error = sessions
+            .release(AgentNativeSessionReleaseRequest {
+                request: request(mismatched),
+                reason: AgentNativeSessionReleaseReason::Transferred,
+            })
+            .await
+            .unwrap_err();
         assert_eq!(history_reason_of(error.as_ref()), Some("binding-mismatch"));
     }
 }
