@@ -1,7 +1,9 @@
 use std::cell::RefCell;
 
 use garcon_base::errors::{NamedError, SharedDiagnosticError};
-use garcon_interface::services::RequireNativeDiscovery;
+use garcon_interface::{
+    model_discovery_error::ModelDiscoveryUnavailableError, services::RequireNativeDiscovery,
+};
 use garcon_js::json::Opaque;
 use tokio_util::sync::CancellationToken;
 
@@ -169,4 +171,27 @@ async fn wrapped_abort_name_propagates_but_message_and_code_do_not_cancel() {
             assert_eq!(warnings.0.borrow().len(), 1);
         }
     }
+}
+
+#[tokio::test]
+async fn preserves_discovery_abort_diagnostic_without_a_cancelled_signal() {
+    let warnings = Rc::new(Warnings::default());
+    let original = ModelDiscoveryUnavailableError::new("Synthetic discovery failure", vec![])
+        .with_diagnostic("AbortError", "DISCOVERY_CANCELLED");
+    let catalog = catalog(
+        warnings.clone(),
+        Box::new({
+            let original = original.clone();
+            move |_| {
+                let original = original.clone();
+                Box::pin(async move { Err(original.into()) })
+            }
+        }),
+    );
+    let request = request(false);
+    let signal = request.signal.clone();
+    let error = catalog.snapshot(request).await.unwrap_err();
+    assert_eq!(error.downcast_ref(), Some(&original));
+    assert!(!signal.is_cancelled());
+    assert!(warnings.0.borrow().is_empty());
 }

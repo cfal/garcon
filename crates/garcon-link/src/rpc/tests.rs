@@ -13,7 +13,7 @@ use crate::message_session::{MessageSessionAttachment, SessionSocket};
 use crate::rpc_journal::RpcReplyJournalOptions;
 use crate::session_transport::SessionTransportOptions;
 
-use super::codec::{decode_failure, encode_failure};
+use super::codec::{decode_failure, encode_failure, frame_reply, serialize};
 use super::outgoing::REPLY_ACK_DELAY_MS;
 use super::*;
 
@@ -867,4 +867,60 @@ fn failure_frames_keep_domain_errors_and_hide_parse_payloads() {
         }))
         .is_err()
     );
+}
+
+#[test]
+fn failure_replies_keep_their_exact_wire_bytes() {
+    use garcon_base::executor_disconnect::ExecutorSessionLostError;
+    use garcon_contract::error_codes::ErrorCode;
+    use garcon_interface::errors::AgentIntegrationError;
+
+    let cases: [(SessionError, &str); 6] = [
+        (
+            Rc::new(DomainError::new(
+                ErrorCode::EXECUTOR_NOT_FOUND,
+                "Synthetic executor",
+                404,
+                false,
+            )),
+            r#"{"type":"error","id":"fixture","error":{"domain":"executor","code":"EXECUTOR_NOT_FOUND","message":"Synthetic executor","status":404,"retryable":false}}"#,
+        ),
+        (
+            Rc::new(AgentIntegrationError::new(
+                AgentIntegrationErrorCode::RATE_LIMITED,
+                "Synthetic limit",
+                true,
+                Some([("window".into(), json!(1))].into_iter().collect()),
+            )),
+            r#"{"type":"error","id":"fixture","error":{"code":"RATE_LIMITED","message":"Synthetic limit","retryable":true,"details":{"window":1}}}"#,
+        ),
+        (
+            Rc::new(AgentCallError::new(
+                AgentDeliveryOutcome::NotDispatched,
+                "Synthetic refusal",
+            )),
+            r#"{"type":"error","id":"fixture","error":{"code":"UNAVAILABLE","message":"Synthetic refusal","retryable":false,"outcome":"not-dispatched"}}"#,
+        ),
+        (
+            Rc::new(ExecutorSessionLostError::new(
+                AgentDeliveryOutcome::Unknown,
+                "Synthetic disconnect",
+            )),
+            r#"{"type":"error","id":"fixture","error":{"code":"OUTCOME_UNKNOWN","message":"Synthetic disconnect","retryable":false,"outcome":"unknown"}}"#,
+        ),
+        (
+            Rc::new(std::io::Error::other("Synthetic fallback")),
+            r#"{"type":"error","id":"fixture","error":{"code":"PROVIDER_FAILURE","message":"Synthetic fallback","retryable":false}}"#,
+        ),
+        (
+            Rc::new(parse("SYNTHETIC_SECRET").unwrap_err()),
+            r#"{"type":"error","id":"fixture","error":{"code":"PROVIDER_FAILURE","message":"Malformed data","retryable":false}}"#,
+        ),
+    ];
+    for (error, expected) in cases {
+        assert_eq!(
+            serialize(frame_reply("fixture", Err(error))).unwrap(),
+            expected
+        );
+    }
 }
