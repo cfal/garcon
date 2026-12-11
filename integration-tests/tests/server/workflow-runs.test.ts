@@ -3,10 +3,11 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
   WorkflowBundle, WorkflowDefinition, WorkflowFixture, WorkflowPreviewRequest, WorkflowPreviewResponse,
-  WorkflowRunDetail, WorkflowRunResponse, WorkflowRunsResponse, WorkflowSimulateRequest,
+  WorkflowRunResponse, WorkflowRunsResponse, WorkflowSimulateRequest,
   WorkflowSimulateResponse, WorkflowStartRequest, WorkflowValidateResponse,
 } from '../../../contract/workflow-types.js';
-import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
+import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { waitForRunDetail } from '../../support/workflow-runs.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
@@ -66,16 +67,6 @@ test('scenario forks use exact prior completions and never create chats or live 
   });
 }, 60_000);
 
-async function runDetail(fixture: IntegrationFixture, runId: string,
-  accept: (detail: WorkflowRunDetail) => boolean): Promise<WorkflowRunDetail> {
-  const until = performance.now() + 12_000;
-  for (;;) {
-    const detail = await fixture.client.get<WorkflowRunDetail>(`${base}/runs/detail?runId=${encodeURIComponent(runId)}`);
-    if (accept(detail) || performance.now() >= until) return detail;
-    await Bun.sleep(50);
-  }
-}
-
 test('two subscribers see the same keyed occurrences once, before producer completion', async () => {
   await withIntegrationFixture('workflow-keyed-subscriptions', async fixture => {
     const source = bundle(`local research=agent{id="research",prompt="Gather.",signals={finding={text="text"}}}
@@ -131,7 +122,7 @@ return workflow{name="Synthetic choice",inputs={},run=function() return check:as
     const start: WorkflowStartRequest = { ...intent, previewDigest: preview.previewDigest, confirmBypass: false, requestId: crypto.randomUUID() };
     const { run } = await post<WorkflowRunResponse>('/runs', start);
     expect((await post<WorkflowRunResponse>('/runs', start)).run.runId).toBe(run.runId);
-    const pending = await runDetail(fixture, run.runId, d => d.pending.length === 1);
+    const pending = await waitForRunDetail(fixture, run.runId, d => d.pending.length === 1);
     expect(pending.run.status).toBe('awaiting-decision');
     const [choice] = pending.pending;
     const scenario = await post<WorkflowSimulateResponse>('/simulate', {
@@ -141,17 +132,17 @@ return workflow{name="Synthetic choice",inputs={},run=function() return check:as
     expect(simulated.operationId).not.toBe(choice.operationId);
     await rejectionOf(post('/runs/decide', { runId: run.runId, operationId: simulated.operationId,
       choice: 'yes', fields: {}, requestId: crypto.randomUUID() }));
-    expect((await runDetail(fixture, run.runId, () => true)).pending).toEqual([choice]);
+    expect((await waitForRunDetail(fixture, run.runId, () => true)).pending).toEqual([choice]);
     const updated = await post<WorkflowDefinition>('/definitions/publish', { ...publish, requestId: crypto.randomUUID(),
       expectedRevision: published.revision, bundle: bundle('return workflow{name="Changed",inputs={},run=function() return "different" end}') });
     expect(updated.bundleDigest).not.toBe(published.bundleDigest);
     await fixture.crashAndRestartGarcon();
-    expect((await runDetail(fixture, run.runId, d => d.pending.length === 1)).pending).toEqual([choice]);
+    expect((await waitForRunDetail(fixture, run.runId, d => d.pending.length === 1)).pending).toEqual([choice]);
     const answer = { requestId: crypto.randomUUID(), runId: run.runId, operationId: choice.operationId, choice: 'yes', fields: {} };
     await post<WorkflowRunResponse>('/runs/decide', answer);
     await post<WorkflowRunResponse>('/runs/decide', answer);
     expect(await rejectionOf(post('/runs/decide', { ...answer, choice: 'no' }))).toMatchObject({ status: 409 });
-    const settled = await runDetail(fixture, run.runId, d => d.run.status === 'completed');
+    const settled = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'completed');
     expect(settled).toMatchObject({ result: 'yes', run: { status: 'completed', bundleDigest: published.bundleDigest } });
     expect(settled.trace).toHaveLength(1);
     expect((await fixture.client.get<WorkflowRunsResponse>(`${base}/runs`)).runs).toHaveLength(1);
@@ -180,7 +171,7 @@ return workflow{name="Synthetic request",inputs={},run=function() return writer:
       expect(await rejectionOf(post({ ...launch, budget: { maxLaunches: 3 } }))).toMatchObject({ status: 409 });
       expect((await fixture.client.listChats()).sessions).toHaveLength(previous.length);
       const { run } = await post(launch);
-      const settled = await runDetail(fixture, run.runId, d => d.run.status === 'completed');
+      const settled = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'completed');
       expect(settled.result).toBe('Approved synthetic reply');
       expect(settled.trace[0].attempts).toMatchObject([{ number: 1, status: 'completed', chatId: expect.any(String) }]);
       expect((await post(launch)).run.runId).toBe(run.runId);
@@ -212,7 +203,7 @@ return workflow{name="Inspect data",inputs={label="text"},run=function(_, input)
     const { run } = await fixture.client.post<WorkflowRunResponse>(base + '/runs', {
       ...intent, requestId: crypto.randomUUID(), previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation,
     });
-    const settled = await runDetail(fixture, run.runId, d => d.run.status === 'completed');
+    const settled = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'completed');
     expect(settled.run.status).toBe('completed');
     expect(settled.result).toBe(0);
     expect(JSON.parse(await readFile(join(fixture.executionDirs.project, 'workflow-output.json'), 'utf8'))).toEqual({ label });
