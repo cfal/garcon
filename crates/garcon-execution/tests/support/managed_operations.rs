@@ -374,6 +374,7 @@ async fn harness(root: &Path, scenario: &str) -> Harness {
         ),
         transcripts: store.clone(),
         new_id: Rc::new(|| "unmanaged-turn".into()),
+        deletion_guard: Rc::new(|_| Ok(())),
     });
     let forks = Rc::new(NativeForks::default());
     let projector = Rc::new(CommandChatProjection {
