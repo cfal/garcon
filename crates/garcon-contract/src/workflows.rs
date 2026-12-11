@@ -9,6 +9,9 @@ use crate::request_json::RequestJson;
 pub type WorkflowData = BTreeMap<String, Value>;
 pub type WorkflowSchema = BTreeMap<String, WorkflowFieldType>;
 pub const WORKFLOW_DEFAULT_MAX_OPERATIONS: u32 = 200;
+pub const WORKFLOW_MAX_BUNDLE_FILES: usize = 64;
+pub const WORKFLOW_MAX_BUNDLE_PATH_BYTES: usize = 512;
+pub const WORKFLOW_MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 
 fn read_data<'de, D: Deserializer<'de>>(d: D) -> Result<WorkflowData, D::Error> {
     let record = BTreeMap::<String, RequestJson>::deserialize(d)?;
@@ -203,6 +206,9 @@ pub enum WorkflowObservation {
     Unknown {
         message: String,
     },
+    Stopped {
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -309,6 +315,20 @@ pub struct WorkflowPendingFixture {
     pub occurrence: u32,
     pub kind: WorkflowOperationKind,
     pub choices: Vec<WorkflowChoice>,
+    pub accepts: Vec<WorkflowObservationKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WorkflowObservationKind {
+    Agent,
+    Shell,
+    Decision,
+    Signal,
+    Close,
+    Failure,
+    Unknown,
+    Stopped,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -326,6 +346,9 @@ pub enum WorkflowSimulationStatus {
     Unknown,
     BudgetLimited,
     Invalid,
+    Error,
+    Cancelled,
+    Stopped,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -614,4 +637,64 @@ fn explicit_confirmation<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Err
     bool::deserialize(d)?
         .then_some(true)
         .ok_or_else(|| D::Error::custom("explicit confirmation required"))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn fixtures_name_one_observation_without_live_identity_fields() {
+        let valid = json!({
+            "draftRevision": 9, "bundle": {"entry": "main.lua", "files": {"main.lua": "return 1"}},
+            "inputs": {}, "limits": {"maxOperations": 5}, "scenario": [{
+                "actionId": "check", "occurrence": 1, "branchPath": ["docs"],
+                "observation": {"decision": {"choice":"accept","fields":{"labels":["a","b"]}}}
+            }]
+        });
+        let typed: WorkflowSimulateRequest = serde_json::from_value(valid.clone()).unwrap();
+        assert_eq!(serde_json::to_value(typed).unwrap(), valid);
+        for invalid in [
+            json!({"agent": {"text": "done", "checkpoint": "live-checkpoint"}}),
+            json!({"agent": {"text": "ok"}, "close": {"signalId": "done"}}),
+            json!({"decision": {"choice": "x", "fields": [true]}}),
+            json!({"shell": {"exitCode": "0", "output": "", "complete": true}}),
+        ] {
+            let mut request = valid.clone();
+            request["scenario"][0]["observation"] = invalid;
+            assert!(serde_json::from_value::<WorkflowSimulateRequest>(request).is_err());
+        }
+    }
+
+    #[test]
+    fn nested_workflow_inputs_are_bounded_before_leaving_the_request_boundary() {
+        let mut input = json!("leaf");
+        for _ in 0..40 {
+            input = json!([input]);
+        }
+        let body = json!({
+            "source": {"published": {"definitionId": "doc", "revision": 1}},
+            "inputs": {"deep": input}, "target": {"executorId":"remote","projectPath":"/work","agentId":"claude"},
+            "budget": {"maxLaunches": 3}
+        });
+        assert!(serde_json::from_value::<WorkflowPreviewRequest>(body).is_err());
+    }
+
+    #[test]
+    fn abandonment_requires_positive_confirmation_and_a_safe_journal_version() {
+        let body = json!({"runId":"run", "requestId":"request", "operationId":"op",
+            "journalVersion":11, "attempt":1,"confirm":true});
+        assert!(serde_json::from_value::<WorkflowAbandonRequest>(body.clone()).is_ok());
+        for (field, value) in [
+            ("confirm", json!(false)),
+            ("confirm", json!("true")),
+            ("journalVersion", json!(9_007_199_254_740_992_u64)),
+        ] {
+            let mut body = body.clone();
+            body[field] = value;
+            assert!(serde_json::from_value::<WorkflowAbandonRequest>(body).is_err());
+        }
+    }
 }

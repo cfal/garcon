@@ -69,7 +69,10 @@ export type WorkflowObservation =
   | { signal: { signalId: string; key: string; data: JsonObject } }
   | { close: { signalId: string } }
   | { failure: { message: string } }
-  | { unknown: { message: string } };
+  | { unknown: { message: string } }
+  | { stopped: { message: string } };
+
+export type WorkflowObservationKind = 'agent' | 'shell' | 'decision' | 'signal' | 'close' | 'failure' | 'unknown' | 'stopped';
 
 export interface WorkflowFixture {
   branchPath: string[];
@@ -80,6 +83,9 @@ export interface WorkflowFixture {
 
 export interface WorkflowLimits { maxOperations: number }
 export const WORKFLOW_DEFAULT_MAX_OPERATIONS = 200;
+export const WORKFLOW_MAX_BUNDLE_FILES = 64;
+export const WORKFLOW_MAX_BUNDLE_PATH_BYTES = 512;
+export const WORKFLOW_MAX_BUNDLE_BYTES = 1024 * 1024;
 export interface WorkflowSimulateRequest extends WorkflowValidateRequest {
   inputs: JsonObject;
   scenario: WorkflowFixture[];
@@ -118,6 +124,7 @@ export interface WorkflowPendingFixture {
   occurrence: number;
   kind: WorkflowOperationKind;
   choices: WorkflowChoice[];
+  accepts: WorkflowObservationKind[];
 }
 
 export interface WorkflowSimulateResponse {
@@ -125,7 +132,7 @@ export interface WorkflowSimulateResponse {
   draftRevision: number;
   bundleDigest: string;
   scenarioDigest: string;
-  status: 'awaiting-fixture' | 'completed' | 'failed' | 'unknown' | 'budget-limited' | 'invalid';
+  status: 'awaiting-fixture' | 'completed' | 'failed' | 'unknown' | 'budget-limited' | 'invalid' | 'error' | 'cancelled' | 'stopped';
   pending: WorkflowPendingFixture[];
   trace: WorkflowTraceOperation[];
   diagnostics: WorkflowDiagnostic[];
