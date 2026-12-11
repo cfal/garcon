@@ -1,30 +1,37 @@
 use std::{error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::{domain_error::DomainError, errors::is_abort_error, http_body::MalformedJsonError};
+use garcon_base::{
+    domain_error::DomainError, errors::is_abort_error, http_body::MalformedJsonError,
+};
 use garcon_contract::{
     error_codes::ErrorCode,
     workflows::{
-        WorkflowAbandonRequest, WorkflowAddOperationRequest, WorkflowBudgetPreviewRequest,
-        WorkflowBundleResponse, WorkflowDecideRequest, WorkflowDefinition, WorkflowDefinitionResponse,
-        WorkflowDefinitionsResponse, WorkflowExtendBudgetRequest, WorkflowItemRequest, WorkflowPreviewRequest,
+        WORKFLOW_MAX_BUNDLE_BYTES, WorkflowAbandonRequest, WorkflowAddOperationRequest,
+        WorkflowBudgetPreviewRequest, WorkflowBundleResponse, WorkflowDecideRequest,
+        WorkflowDefinition, WorkflowDefinitionResponse, WorkflowDefinitionsResponse,
+        WorkflowExtendBudgetRequest, WorkflowItemRequest, WorkflowPreviewRequest,
         WorkflowPreviewResponse, WorkflowPublishRequest, WorkflowRetryRequest, WorkflowRun,
         WorkflowRunCommand, WorkflowRunDetail, WorkflowRunResponse, WorkflowRunsResponse,
-        WorkflowSimulateRequest, WorkflowSimulateResponse, WorkflowStartRequest,
-        WorkflowValidateRequest, WorkflowValidateResponse,
+        WorkflowStartRequest,
     },
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::utf16;
 use http::{Method, StatusCode};
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal},
-    json_route::{InvalidRequestBody, json_response, read_json_request, unknown_error_response},
+    json_codec::{
+        BodyBudget, ByteLimit, EncodedJson, JsonBody, JsonCodec, decode_json_body,
+        json_bytes_response, read_bounded_body,
+    },
+    json_route::{InvalidRequestBody, unknown_error_response},
     listener::HttpRequest,
 };
 
@@ -64,13 +71,72 @@ pub trait WorkflowAuthoring {
     async fn validate(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowValidateRequest,
-    ) -> ExecutorResult<WorkflowValidateResponse>;
+        body: JsonBody,
+    ) -> ExecutorResult<EncodedJson>;
     async fn simulate(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowSimulateRequest,
-    ) -> ExecutorResult<WorkflowSimulateResponse>;
+        body: JsonBody,
+    ) -> ExecutorResult<EncodedJson>;
+}
+
+const BUNDLE_BODY_BYTES: usize = 6 * WORKFLOW_MAX_BUNDLE_BYTES + (64 << 10);
+
+pub const VALIDATE_BODY: ByteLimit = ByteLimit {
+    bytes: BUNDLE_BODY_BYTES,
+    exceeded: request_too_large,
+};
+pub const SIMULATE_BODY: ByteLimit = ByteLimit {
+    bytes: BUNDLE_BODY_BYTES + (2 << 20),
+    exceeded: request_too_large,
+};
+pub const CAPTURE_BODY: ByteLimit = VALIDATE_BODY;
+const DATA_COMMAND_BODY: ByteLimit = ByteLimit {
+    bytes: 2 << 20,
+    exceeded: request_too_large,
+};
+const SMALL_COMMAND_BODY: ByteLimit = ByteLimit {
+    bytes: 64 << 10,
+    exceeded: request_too_large,
+};
+pub const REPLY_LIMIT: ByteLimit = ByteLimit {
+    bytes: 8 << 20,
+    exceeded: reply_too_large,
+};
+
+const MAX_BUFFERED_BODY_BYTES: usize = 4 * (BUNDLE_BODY_BYTES + (2 << 20));
+static BUFFERED_BODY_BYTES: Semaphore = Semaphore::const_new(MAX_BUFFERED_BODY_BYTES);
+
+pub static WORKFLOW_BODIES: BodyBudget = BodyBudget {
+    buffered: &BUFFERED_BODY_BYTES,
+    exhausted: bodies_busy,
+};
+
+fn bodies_busy() -> DomainError {
+    DomainError::new(
+        ErrorCode::WORKFLOW_EVALUATION_BUSY,
+        "Too many workflow requests are being received. Try again shortly.",
+        503,
+        true,
+    )
+}
+
+pub fn request_too_large(limit: usize) -> DomainError {
+    DomainError::new(
+        ErrorCode::WORKFLOW_REQUEST_TOO_LARGE,
+        format!("The workflow request body exceeds {limit} bytes."),
+        413,
+        false,
+    )
+}
+
+pub fn reply_too_large(limit: usize) -> DomainError {
+    DomainError::new(
+        ErrorCode::WORKFLOW_EVALUATION_UNAVAILABLE,
+        format!("The workflow reply exceeds {limit} bytes."),
+        503,
+        false,
+    )
 }
 
 pub struct WorkflowRunsQuery {
@@ -197,6 +263,14 @@ enum RunAction {
 }
 
 impl RunAction {
+    fn body_limit(self) -> ByteLimit {
+        match self {
+            Self::Publish | Self::Preview | Self::Start => VALIDATE_BODY,
+            Self::Decide | Self::AddItem | Self::AddOperation => DATA_COMMAND_BODY,
+            _ => SMALL_COMMAND_BODY,
+        }
+    }
+
     fn is_workspace_mutation(self) -> bool {
         !matches!(
             self,
@@ -218,17 +292,22 @@ pub fn create_workflow_authoring_routes(authoring: Rc<dyn WorkflowAuthoring>) ->
         ("/simulate", Authoring::Simulate),
     ] {
         let authoring = authoring.clone();
-        let route = browser_route(move |request, _url, access| {
+        let route = browser_route(move |request, _url, access, _context| {
             let authoring = authoring.clone();
             async move {
-                match action {
+                let reply = match action {
                     Authoring::Validate => {
-                        respond(authoring.validate(&access, request_body(request).await?).await)
+                        let body =
+                            read_bounded_body(request, VALIDATE_BODY, WORKFLOW_BODIES).await?;
+                        authoring.validate(&access, body).await?
                     }
                     Authoring::Simulate => {
-                        respond(authoring.simulate(&access, request_body(request).await?).await)
+                        let body =
+                            read_bounded_body(request, SIMULATE_BODY, WORKFLOW_BODIES).await?;
+                        authoring.simulate(&access, body).await?
                     }
-                }
+                };
+                Ok(json_bytes_response(StatusCode::OK, reply))
             }
         });
         routes
@@ -239,7 +318,10 @@ pub fn create_workflow_authoring_routes(authoring: Rc<dyn WorkflowAuthoring>) ->
     routes
 }
 
-pub fn create_workflow_run_routes(runs: Rc<dyn WorkflowRuns>) -> RouteMap<Route> {
+pub fn create_workflow_run_routes(
+    runs: Rc<dyn WorkflowRuns>,
+    codec: Rc<JsonCodec>,
+) -> RouteMap<Route> {
     use RunAction::*;
     let mut routes = RouteMap::new();
     for (path, method, action) in [
@@ -262,9 +344,19 @@ pub fn create_workflow_run_routes(runs: Rc<dyn WorkflowRuns>) -> RouteMap<Route>
         ("/runs/extend-budget", Method::POST, ExtendBudget),
     ] {
         let runs = runs.clone();
-        let route = browser_route(move |request, url, access| {
+        let codec = codec.clone();
+        let route = browser_route(move |request, url, access, context| {
             let runs = runs.clone();
-            async move { handle_run_action(runs.as_ref(), action, request, &url, &access).await }
+            let codec = codec.clone();
+            async move {
+                let transport = Transport {
+                    codec: &codec,
+                    access: &access,
+                    context: &context,
+                    limit: action.body_limit(),
+                };
+                handle_run_action(runs, action, request, &url, &transport).await
+            }
         });
         let route = if action.is_workspace_mutation() {
             route.workspace_mutation()
@@ -279,62 +371,132 @@ pub fn create_workflow_run_routes(runs: Rc<dyn WorkflowRuns>) -> RouteMap<Route>
     routes
 }
 
+struct Transport<'a> {
+    codec: &'a JsonCodec,
+    access: &'a WorkflowRequest,
+    context: &'a HttpRouteContext,
+    limit: ByteLimit,
+}
+
+impl Transport<'_> {
+    async fn body<T: DeserializeOwned + Send + 'static>(
+        &self,
+        request: HttpRequest,
+    ) -> ExecutorResult<T> {
+        let body = read_bounded_body(request, self.limit, WORKFLOW_BODIES).await?;
+        self.codec
+            .decode(
+                body,
+                ErrorCode::WORKFLOW_VALIDATION_FAILED.as_str(),
+                self.access.signal(),
+            )
+            .await
+    }
+
+    async fn reply<T: Serialize + Send + 'static>(&self, result: ExecutorResult<T>) -> RouteResult {
+        let encoded = self
+            .codec
+            .encode(result?, REPLY_LIMIT, &CancellationToken::new())
+            .await?;
+        Ok(json_bytes_response(StatusCode::OK, encoded))
+    }
+
+    async fn run_reply(&self, result: ExecutorResult<WorkflowRun>) -> RouteResult {
+        self.reply(result.map(|run| WorkflowRunResponse { run }))
+            .await
+    }
+
+    async fn mutate<T: 'static, F>(
+        &self,
+        work: impl FnOnce(WorkflowRequest) -> F,
+    ) -> ExecutorResult<T>
+    where
+        F: Future<Output = ExecutorResult<T>> + 'static,
+    {
+        let detached =
+            WorkflowRequest::new(CancellationToken::new(), self.access.principal.clone());
+        self.context.workspace_write(work(detached)).await
+    }
+}
+
 async fn handle_run_action(
-    runs: &dyn WorkflowRuns,
+    runs: Rc<dyn WorkflowRuns>,
     action: RunAction,
     request: HttpRequest,
     url: &Url,
-    access: &WorkflowRequest,
+    transport: &Transport<'_>,
 ) -> RouteResult {
     use RunAction::*;
+    let access = transport.access;
+    macro_rules! mutation {
+        ($method:ident, $reply:ident) => {{
+            let body = transport.body(request).await?;
+            let result = transport
+                .mutate(move |access| async move { runs.$method(&access, body).await })
+                .await;
+            transport.$reply(result).await
+        }};
+    }
     match action {
-        Definitions => respond(runs.definitions(access, cursor(url)?).await),
-        Definition => respond(
-            runs.definition(access, required_id(url, "id")?, cursor(url)?)
-                .await,
-        ),
-        Publish => respond(runs.publish(access, request_body(request).await?).await),
-        Bundle => respond(runs.bundle(access, required_id(url, "digest")?).await),
-        Preview => respond(runs.preview(access, request_body(request).await?).await),
-        Start => respond_run(runs.start(access, request_body(request).await?).await),
-        Runs => respond(
-            runs.runs(
-                access,
-                WorkflowRunsQuery {
-                    cursor: cursor(url)?,
-                    archived: archived(url)?,
-                },
-            )
-            .await,
-        ),
-        RunDetail => respond(
-            runs.run_detail(access, required_id(url, "runId")?, cursor(url)?)
-                .await,
-        ),
-        Decide => respond_run(runs.decide(access, request_body(request).await?).await),
-        AddItem => respond_run(runs.add_item(access, request_body(request).await?).await),
-        AddOperation => respond_run(
-            runs.add_operation(access, request_body(request).await?)
-                .await,
-        ),
-        Stop => respond_run(runs.stop(access, request_body(request).await?).await),
-        Retry => respond_run(runs.retry(access, request_body(request).await?).await),
-        Abandon => respond_run(runs.abandon(access, request_body(request).await?).await),
-        Archive => respond_run(runs.archive(access, request_body(request).await?).await),
-        BudgetPreview => respond(
-            runs.budget_preview(access, request_body(request).await?)
-                .await,
-        ),
-        ExtendBudget => respond_run(
-            runs.extend_budget(access, request_body(request).await?)
-                .await,
-        ),
+        Definitions => {
+            transport
+                .reply(runs.definitions(access, cursor(url)?).await)
+                .await
+        }
+        Definition => {
+            transport
+                .reply(
+                    runs.definition(access, required_id(url, "id")?, cursor(url)?)
+                        .await,
+                )
+                .await
+        }
+        Publish => mutation!(publish, reply),
+        Bundle => {
+            transport
+                .reply(runs.bundle(access, required_id(url, "digest")?).await)
+                .await
+        }
+        Preview => {
+            let body = transport.body(request).await?;
+            transport.reply(runs.preview(access, body).await).await
+        }
+        Start => mutation!(start, run_reply),
+        Runs => {
+            let query = WorkflowRunsQuery {
+                cursor: cursor(url)?,
+                archived: archived(url)?,
+            };
+            transport.reply(runs.runs(access, query).await).await
+        }
+        RunDetail => {
+            transport
+                .reply(
+                    runs.run_detail(access, required_id(url, "runId")?, cursor(url)?)
+                        .await,
+                )
+                .await
+        }
+        Decide => mutation!(decide, run_reply),
+        AddItem => mutation!(add_item, run_reply),
+        AddOperation => mutation!(add_operation, run_reply),
+        Stop => mutation!(stop, run_reply),
+        Retry => mutation!(retry, run_reply),
+        Abandon => mutation!(abandon, run_reply),
+        Archive => mutation!(archive, run_reply),
+        BudgetPreview => {
+            let body = transport.body(request).await?;
+            transport
+                .reply(runs.budget_preview(access, body).await)
+                .await
+        }
+        ExtendBudget => mutation!(extend_budget, run_reply),
     }
 }
 
 pub(crate) fn browser_route<F, R>(handler: F) -> Route
 where
-    F: Fn(HttpRequest, Url, WorkflowRequest) -> R + 'static,
+    F: Fn(HttpRequest, Url, WorkflowRequest, HttpRouteContext) -> R + 'static,
     R: Future<Output = RouteResult> + 'static,
 {
     let handler = Rc::new(handler);
@@ -357,7 +519,7 @@ where
                 let reply = tokio::select! {
                     biased;
                     () = signal.cancelled() => return cancelled_response(),
-                    reply = handler(request, url, access) => reply,
+                    reply = handler(request, url, access, context) => reply,
                 };
                 match reply {
                     Ok(response) => Ok(response),
@@ -391,8 +553,13 @@ fn invalid_query(message: &str) -> Box<dyn Error> {
     DomainError::new(ErrorCode::WORKFLOW_VALIDATION_FAILED, message, 400, false).into()
 }
 
-async fn request_body<T: serde::de::DeserializeOwned>(request: HttpRequest) -> ExecutorResult<T> {
-    read_json_request(request, ErrorCode::WORKFLOW_VALIDATION_FAILED.as_str()).await
+async fn request_body<T: DeserializeOwned>(
+    request: HttpRequest,
+    limit: ByteLimit,
+) -> ExecutorResult<T> {
+    let body = read_bounded_body(request, limit, WORKFLOW_BODIES).await?;
+    decode_json_body(&body, ErrorCode::WORKFLOW_VALIDATION_FAILED.as_str())
+        .map_err(|error| -> Box<dyn Error> { error })
 }
 
 fn query_value(url: &Url, name: &str) -> Option<String> {
@@ -423,14 +590,6 @@ fn archived(url: &Url) -> ExecutorResult<bool> {
         Some("true") => Ok(true),
         Some(_) => Err(invalid_query("archived must be true or false")),
     }
-}
-
-fn respond<T: Serialize>(result: ExecutorResult<T>) -> RouteResult {
-    Ok(json_response(StatusCode::OK, &result?)?)
-}
-
-fn respond_run(result: ExecutorResult<WorkflowRun>) -> RouteResult {
-    respond(result.map(|run| WorkflowRunResponse { run }))
 }
 
 fn error_response(error: Box<dyn Error>) -> RouteResult {
