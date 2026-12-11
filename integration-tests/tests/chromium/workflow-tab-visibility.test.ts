@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect } from 'playwright/test';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { fullscreenDetachesAndRestoresSource, reloadRestoresVisibleSources } from '../../support/workflow-browser-scenarios.js';
 import {
   LIVE_RUN_ID,
   REVIEW_LOOP_NODES,
@@ -200,7 +201,9 @@ test('[fixture trace] narrow, mobile and fullscreen presentations hide the graph
       const panes = graphSurface.getByRole('tablist', { name: 'Workflow views' });
       await expect(panes).toBeVisible();
       await panes.getByRole('tab', { name: 'Simulation', exact: true }).click();
+      await graphSurface.getByRole('button', { name: 'Fit graph', exact: true }).click();
       const shown = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+      await waitForStoredCamera(page, shown.transform);
       expect(await selectedNode(graphSurface)).toBe('op-fix-2');
       await panes.getByRole('tab', { name: 'Source', exact: true }).click();
       await expectGraphNotPainted(page, shown, graphSurface);
@@ -312,6 +315,20 @@ test('the real validate and simulate routes paint the starter trace and hide it 
     const returned = await paintedGraph(page, graphSurface, nodeIds);
     expect(returned.transform).toBe(before.transform);
     expect(await selectedNode(graphSurface)).toBe(nodeIds[1]!);
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+test('[fixture run] a real reload restores the active editor and run with visible, editable sources', async () => {
+  await withChromiumFixture('workflow-reload-sources', async ({ page, integration, assertNoBrowserErrors }) => {
+    await reloadRestoresVisibleSources(page, integration);
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+test('[fixture trace] another pane going fullscreen detaches a workflow source editor and restores it intact', async () => {
+  await withChromiumFixture('workflow-fullscreen-sources', async ({ page, integration, assertNoBrowserErrors }) => {
+    await fullscreenDetachesAndRestoresSource(page, integration);
     assertNoBrowserErrors();
   });
 }, 180_000);

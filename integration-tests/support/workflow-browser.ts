@@ -111,6 +111,7 @@ export async function mockWorkflowRun(page: Page): Promise<void> {
     trace: reviewLoopTrace(true), pending: [],
   };
   const bundle: WorkflowBundle = { entry: 'main.lua', files: { 'main.lua': SYNTHETIC_SOURCE } };
+
   await page.route('**/api/v1/workflows/runs?*', (route) => fulfillJson(route, { runs: [run] }));
   await page.route('**/api/v1/workflows/runs', (route) => route.request().method() === 'GET'
     ? fulfillJson(route, { runs: [run] }) : route.fallback());
@@ -356,4 +357,43 @@ export async function waitForStoredCamera(page: Page, transform: string): Promis
       }
     });
   }, { x, y, zoom }), { message: `the graph camera ${transform} is recorded` }).toBe(true);
+}
+
+export const LIVE_RUN_SOURCE_MARKER = 'Synthetic review';
+
+export function sourceContent(surface: Locator): Locator {
+  return surface.locator('[data-workflow-source-editor] .cm-content');
+}
+
+export async function typeIntoSource(page: Page, surface: Locator, text: string): Promise<void> {
+  const content = sourceContent(surface);
+  await content.click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.type(text);
+  await expect(content).toContainText(text.trim());
+}
+
+export async function expectSourceNotPainted(page: Page, surfaceId: string, point: Point): Promise<void> {
+  const owner = `[data-workflow-editor-surface="${surfaceId}"], [data-workflow-run-surface="${surfaceId}"]`;
+  await expect.poll(() => page.evaluate(({ x, y, owner }) =>
+    Boolean(document.elementFromPoint(x, y)?.closest('.cm-editor')?.closest(owner)), { ...point, owner })).toBe(false);
+  await expect.poll(() => page.locator(`:is(${owner}) .cm-editor`).evaluateAll((editors) => editors.filter((editor) => {
+    const rect = editor.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 && editor.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+  }).length)).toBe(0);
+}
+
+export async function sourcePoint(surface: Locator): Promise<Point> {
+  const box = (await sourceContent(surface).boundingBox())!;
+  return { x: box.x + Math.min(40, box.width / 2), y: box.y + 8 };
+}
+
+export async function openLiveRun(page: Page): Promise<string> {
+  const sidebar = page.locator('[data-workflow-sidebar]');
+  const toggle = sidebar.locator('button[aria-expanded]').first();
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+  await sidebar.locator(`[data-workflow-run-link="${LIVE_RUN_ID}"]`).click();
+  const element = page.locator('[data-workflow-run-surface]');
+  await expect(element).toBeVisible();
+  return (await element.getAttribute('data-workflow-run-surface'))!;
 }

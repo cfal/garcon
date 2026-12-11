@@ -8,6 +8,7 @@ import { withTimeout } from '../../support/deferred.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { type IntegrationFixture, withIntegrationFixture } from '../../support/integration-fixture.js';
 import { requireCurrentWebBuild } from '../../support/web-build-gate.js';
+import { fullscreenDetachesAndRestoresSource, reloadRestoresVisibleSources } from '../../support/workflow-browser-scenarios.js';
 import {
   LIVE_RUN_ID,
   REVIEW_LOOP_NODES,
@@ -30,6 +31,7 @@ import {
   selectedNode,
   showSimulationPane,
   tabFor,
+  waitForStoredCamera,
   windowIdOf,
 } from '../../support/workflow-browser.js';
 
@@ -196,11 +198,21 @@ test('[fixture run] WebKit hides a live run graph with its tab and on mobile pan
     await page.setViewportSize({ width: 390, height: 844 });
     const panes = graphSurface.getByRole('tablist', { name: 'Workflow views' });
     await panes.getByRole('tab', { name: 'Simulation', exact: true }).click();
+    await graphSurface.getByRole('button', { name: 'Fit graph', exact: true }).click();
     const mobile = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+    await waitForStoredCamera(page, mobile.transform);
     await panes.getByRole('tab', { name: 'Source', exact: true }).click();
     await expectGraphNotPainted(page, mobile, graphSurface);
     await panes.getByRole('tab', { name: 'Simulation', exact: true }).click();
     bunExpect((await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES)).transform).toBe(mobile.transform);
     bunExpect(await selectedNode(graphSurface)).toBe('op-fix-1');
   });
+}, 180_000);
+
+test('[fixture run] WebKit reload restores the active editor and run with visible, editable sources', async () => {
+  await withWebKitPage('webkit-workflow-reload-sources', reloadRestoresVisibleSources);
+}, 180_000);
+
+test('[fixture trace] WebKit detaches a workflow source editor behind another fullscreen pane and restores it intact', async () => {
+  await withWebKitPage('webkit-workflow-fullscreen-sources', fullscreenDetachesAndRestoresSource);
 }, 180_000);
