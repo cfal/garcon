@@ -225,6 +225,7 @@ export interface WorkflowRunDetail extends WorkflowRunResponse {
   budget: { launchesUsed: number; maxLaunches: number };
   trace: WorkflowTraceOperation[];
   pending: WorkflowPendingFixture[];
+  pendingTruncated?: true;
   additions?: WorkflowRunAdditions;
   nextCursor?: string;
   result?: JsonValue;

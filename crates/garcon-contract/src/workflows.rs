@@ -626,6 +626,8 @@ pub struct WorkflowRunDetail {
     pub inputs: WorkflowData,
     pub trace: Vec<WorkflowTraceOperation>,
     pub pending: Vec<WorkflowPendingFixture>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending_truncated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub additions: Option<WorkflowRunAdditions>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -847,9 +849,15 @@ mod tests {
         let typed: WorkflowRunDetail = serde_json::from_value(without.clone()).unwrap();
         assert_eq!(typed.additions, None);
         assert_eq!(serde_json::to_value(&typed).unwrap(), without);
-        let mut unknown = detail;
+        let mut unknown = detail.clone();
         unknown["additions"]["targets"] = json!([]);
         assert!(serde_json::from_value::<WorkflowRunDetail>(unknown).is_err());
+        assert!(!typed.pending_truncated);
+        let mut truncated = detail;
+        truncated["pendingTruncated"] = json!(true);
+        let typed: WorkflowRunDetail = serde_json::from_value(truncated.clone()).unwrap();
+        assert!(typed.pending_truncated);
+        assert_eq!(serde_json::to_value(&typed).unwrap(), truncated);
     }
 
     #[test]

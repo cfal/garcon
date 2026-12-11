@@ -176,6 +176,7 @@ fn empty_page(detail: &RunDetail, pending: &[PendingDecision]) -> super::Workflo
         detail,
         operations: &[],
         pending_decisions: pending,
+        pending_truncated: true,
         next_cursor: None,
     })
 }
@@ -352,6 +353,7 @@ fn pending_decisions_are_offered_only_while_the_run_admits_them() {
     assert_eq!(active.run.status, WorkflowRunStatus::AwaitingDecision);
     assert_eq!(active.pending.len(), 1);
     assert_eq!(active.pending[0].operation_id, decision.operation_id);
+    assert!(active.pending_truncated);
     assert_eq!(active.pending[0].choices, review_choices());
     assert_eq!(
         active.pending[0].accepts,
@@ -368,12 +370,14 @@ fn pending_decisions_are_offered_only_while_the_run_admits_them() {
     ] {
         let view = empty_page(&detail(summary(status, attention)), &operations);
         assert!(view.pending.is_empty());
+        assert!(!view.pending_truncated);
         assert_eq!(view.additions, None);
     }
     let mut archived = summary(RunStatus::Active, attention);
     archived.archived_at = Some("2025-01-03T00:00:00.000Z".into());
     let view = empty_page(&detail(archived), &operations);
     assert!(view.pending.is_empty());
+    assert!(!view.pending_truncated);
     assert_eq!(view.additions, None);
 }
 
@@ -387,6 +391,7 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
         detail: &finished,
         operations: &[],
         pending_decisions: &[],
+        pending_truncated: false,
         next_cursor: Some(101),
     });
     assert_eq!(view.next_cursor.as_deref(), Some("101"));
@@ -425,6 +430,7 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
         detail: &finished,
         operations: &[],
         pending_decisions: &[],
+        pending_truncated: false,
         next_cursor: None,
     });
     assert_eq!(last.next_cursor, None);
@@ -464,6 +470,7 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
             },
         ],
         pending_decisions: &[],
+        pending_truncated: false,
         next_cursor: None,
     });
     assert_eq!(
@@ -930,6 +937,7 @@ fn repeated_wide_decisions_are_projected_within_the_pending_budget() {
     let view = live.project();
     assert!(!view.pending.is_empty());
     assert!(view.pending.len() < 30);
+    assert!(view.pending_truncated);
     assert!(
         view.pending
             .iter()

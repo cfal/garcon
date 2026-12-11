@@ -25,6 +25,7 @@ pub(crate) struct RunPage<'a> {
     pub detail: &'a RunDetail,
     pub operations: &'a [LinkedOperation],
     pub pending_decisions: &'a [PendingDecision],
+    pub pending_truncated: bool,
     pub next_cursor: Option<Cursor>,
 }
 
@@ -95,6 +96,7 @@ pub(crate) fn run_page_view(record: &RunPageRecord) -> WorkflowRunDetail {
         detail: &record.detail,
         operations: &record.operations,
         pending_decisions: &record.pending_decisions,
+        pending_truncated: record.pending_truncated,
         next_cursor: record.next_cursor,
     })
 }
@@ -121,6 +123,7 @@ pub(crate) fn run_detail_view(page: RunPage<'_>) -> WorkflowRunDetail {
         inputs: detail.snapshot.inputs.clone(),
         trace,
         pending,
+        pending_truncated: admitting && page.pending_truncated,
         additions: admitting
             .then(|| run_additions(&detail.snapshot.program.actions, page.operations)),
         next_cursor: page.next_cursor.map(encode_cursor),
