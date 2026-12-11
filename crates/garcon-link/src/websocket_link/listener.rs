@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use garcon_base::log::{Logger, create_logger};
+use garcon_base::panic_containment::{LoopPolicy, LoopStep, spawn_supervised_loop, test_fault};
 use http_body_util::Full;
 use hyper::{
     Request, Response, StatusCode, body::Incoming, server::conn::http1, service::service_fn,
@@ -28,10 +29,12 @@ use crate::noise_ws::{
     create_noise_server,
 };
 
-use super::{
-    LISTENER_ACCEPT_BACKOFF, LISTENER_HTTP_IDLE, MAX_SOCKETS, State, WebSocketLink,
-    accept_connections, displaceable_socket, link_error,
-};
+use super::{MAX_SOCKETS, State, WebSocketLink, displaceable_socket, link_error};
+
+pub(super) const LISTENER_ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
+pub(super) const LISTENER_MAX_PANICS: u32 = 5;
+const LISTENER_MAX_PANIC_BACKOFF: Duration = Duration::from_secs(2);
+const LISTENER_HTTP_IDLE: Duration = Duration::from_secs(10);
 
 const LISTENER_STOP_SETTLE_MS: u64 = 25;
 
@@ -121,9 +124,65 @@ where
     }
 }
 
+fn accept_connections(
+    listener: TcpListener,
+    tls: Option<TlsAcceptor>,
+    link: Weak<WebSocketLink>,
+    noise: Rc<NoiseServer>,
+    stop: CancellationToken,
+    exhausted: CancellationToken,
+) -> JoinHandle<()> {
+    let listener = Rc::new(listener);
+    spawn_supervised_loop(
+        "executor-link.accept",
+        Rc::new(create_logger("executor-link")),
+        stop.clone(),
+        LoopPolicy::RestartWithBackoff {
+            base_backoff: LISTENER_ACCEPT_BACKOFF,
+            max_backoff: LISTENER_MAX_PANIC_BACKOFF,
+            max_consecutive: LISTENER_MAX_PANICS,
+            on_exhausted: Some(exhausted),
+        },
+        move || {
+            let (listener, tls, link, noise, stop) = (
+                Rc::clone(&listener),
+                tls.clone(),
+                link.clone(),
+                Rc::clone(&noise),
+                stop.clone(),
+            );
+            async move {
+                test_fault::maybe_panic("executor-link.accept");
+                let Some((stream, _)) = accept_client(&stop, || listener.accept()).await else {
+                    return LoopStep::Done;
+                };
+                let _ = stream.set_nodelay(true);
+                spawn_local(async move {
+                    let serve = async move {
+                        if let Some(tls) = tls {
+                            if let Ok(Ok(stream)) =
+                                timeout(LISTENER_HTTP_IDLE, tls.accept(stream)).await
+                            {
+                                listener_connection(stream, link, noise).await;
+                            }
+                        } else {
+                            listener_connection(stream, link, noise).await;
+                        }
+                    };
+                    tokio::select! {
+                        _ = stop.cancelled() => {}
+                        () = serve => {}
+                    }
+                });
+                LoopStep::Continue
+            }
+        },
+    )
+}
+
 type HttpResponse = Response<Full<Bytes>>;
 
-pub(super) async fn listener_connection(
+async fn listener_connection(
     stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static,
     link: Weak<WebSocketLink>,
     noise: Rc<NoiseServer>,

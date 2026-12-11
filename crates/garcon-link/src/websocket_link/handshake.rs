@@ -13,10 +13,11 @@ use crate::link_handshake::{LinkDialTarget, LinkHello, LinkRole};
 use crate::message_session::SessionError;
 use crate::rpc_lane::{RpcLane, is_session_id};
 use crate::session_socket::SessionSocketFrames;
+use crate::session_transport::{SessionTransport, SessionTransportOptions};
 
 use super::{
-    Connection, ConnectionState, LINK_VERSION, LinkClosureCause, WebSocketLink, link_error,
-    send_text,
+    Connection, ConnectionState, LINK_VERSION, LinkClosureCause, WebSocketLink,
+    connection::send_text, link_error,
 };
 
 pub(super) struct Hello {
@@ -209,6 +210,66 @@ impl WebSocketLink {
         Ok(mac)
     }
 
+    fn create_session(
+        self: &Rc<Self>,
+        connection: &Rc<Connection>,
+        lane: RpcLane,
+        executor_id: String,
+        id: String,
+        primary_session_id: Option<String>,
+        runtime: String,
+    ) -> Result<Rc<SessionTransport>, SessionError> {
+        let weak_link = Rc::downgrade(self);
+        let weak_connection = Rc::downgrade(connection);
+        let session = SessionTransport::new(
+            id,
+            runtime,
+            Rc::new(move |error| {
+                if let Some((link, connection)) = weak_link.upgrade().zip(weak_connection.upgrade())
+                {
+                    let session = connection.state.borrow().session.clone();
+                    if let Some(session) = session {
+                        let mut state = link.state.borrow_mut();
+                        clear_if_current(&mut state.current, &session);
+                        clear_if_current(&mut state.bulk, &session);
+                    }
+                    link.retire(&connection, Some(error.as_ref()));
+                }
+            }),
+            SessionTransportOptions {
+                max_queued_bytes: self.options.max_queued_bytes,
+                max_queued_frames: self.options.max_queued_frames,
+                budget: Some(Rc::clone(&self.queue_budget)),
+                executor_id,
+                lane,
+                primary_session_id,
+                #[cfg(any(test, feature = "test-support"))]
+                faults: self.options.session_faults.clone(),
+            },
+        )
+        .map_err(|error| Rc::new(error) as SessionError)?;
+        match lane {
+            RpcLane::Primary => {
+                session.set_producer_turn_socket(Rc::downgrade(&connection.socket));
+                self.state.borrow_mut().current = Some(Rc::clone(&session));
+                let (link, this) = (Rc::downgrade(self), Rc::downgrade(&session));
+                let availability = session.on_availability(Rc::new(move |connected| {
+                    if !connected && let Some((link, this)) = link.upgrade().zip(this.upgrade()) {
+                        let detached =
+                            clear_if_current(&mut link.state.borrow_mut().current, &this);
+                        if detached {
+                            link.fence_bulk();
+                        }
+                    }
+                }));
+                session.retain_subscription(availability);
+            }
+            RpcLane::Bulk => self.state.borrow_mut().bulk = Some(Rc::clone(&session)),
+        }
+        connection.state.borrow_mut().session = Some(Rc::clone(&session));
+        Ok(session)
+    }
+
     pub(super) fn accept(self: &Rc<Self>, connection: &Rc<Connection>) -> Result<(), SessionError> {
         if let Some(timeout) = connection.state.borrow_mut().timeout.take() {
             timeout.abort();
@@ -325,5 +386,20 @@ impl WebSocketLink {
         }
         self.start_heartbeat(connection);
         Ok(())
+    }
+}
+
+fn clear_if_current(
+    slot: &mut Option<Rc<SessionTransport>>,
+    session: &Rc<SessionTransport>,
+) -> bool {
+    if slot
+        .as_ref()
+        .is_some_and(|current| Rc::ptr_eq(current, session))
+    {
+        *slot = None;
+        true
+    } else {
+        false
     }
 }

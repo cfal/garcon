@@ -1,38 +1,43 @@
 mod session_setup;
 mod tls;
 
-use std::cell::Cell;
+use std::{cell::Cell, rc::Weak, time::Duration};
 
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use garcon_base::panic_containment::test_fault;
 use garcon_cases::child_test::{run_child_test, run_passing_child_test};
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
-use garcon_js::json::parse;
+use garcon_js::json::{Opaque, parse, stringify};
 use hmac::{Hmac, Mac};
 use hyper::Request;
 use sha2::Sha256;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
-use tokio::task::{LocalSet, yield_now};
-use tokio::time::sleep;
+use tokio::task::{LocalSet, spawn_local, yield_now};
+use tokio::time::{sleep, timeout};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 use url::Url;
 
 use crate::bulk_connection::{BulkConnectionTiming, BulkPhase};
 use crate::fault_points;
 use crate::limits::{BULK_CONTROL_RESERVE_MESSAGES, RPC_QUEUE_MESSAGES};
-use crate::link_handshake::LinkHello;
+use crate::link_handshake::{LinkDialTarget, LinkHello};
 use crate::message_session::SessionSocket;
 use crate::noise_ws::{
-    NoiseClientOptions, NoiseFrame, NoiseTransport, RejectedWrite, connect_noise_web_socket,
+    NoiseClientOptions, NoiseErrorCode, NoiseFrame, NoiseMessage, NoiseOptions, NoiseTransport,
+    RejectedWrite, connect_noise_web_socket,
 };
 use crate::rpc::{ExecutorRpc, RpcCallOptions};
 use crate::rpc_admission::RpcAdmissionBudgets;
 use crate::rpc_connection::{ExecutorRpcConnection, ParkedRpcLanes, RpcConnectionOptions};
 use crate::rpc_journal::{RpcReplyJournal, RpcReplyJournalOptions};
 use crate::rpc_lane::{BulkConnectionControl, BulkControlType};
+use crate::session_transport::SessionTransportOptions;
+use serde_json::json;
 
 use super::handshake::hex;
+use super::listener::{LISTENER_ACCEPT_BACKOFF, LISTENER_MAX_PANICS, accept_client};
 use super::*;
 use crate::rpc_protocol::RpcMethod;
 
