@@ -538,6 +538,31 @@ async fn a_cancelled_turn_reports_its_queued_steer_as_not_delivered() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_unmarked_cancelled_late_steer_is_not_delivered() {
+    LocalSet::new()
+        .run_until(async {
+            let events = delivery_events(json!([
+                ["run"],
+                ["steer", 1000],
+                ["id", 1, 9],
+                ["sent", 1],
+                ["reply", 0, "cancelled"],
+                ["reply", 1, "cancelled"],
+            ]))
+            .await;
+            assert_eq!(
+                events,
+                json!([
+                    {"event": "boundary", "failure": null},
+                    {"event": "decision", "result": {"kind": "failed", "outcome": "not-sent", "message": "The turn ended before the agent took the steering input"}},
+                    {"event": "drained"},
+                ])
+            );
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_steer_that_started_an_ordinary_native_turn_is_accounted_without_absorption() {
     LocalSet::new()
         .run_until(async {

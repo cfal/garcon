@@ -15,7 +15,7 @@ use crate::{FxNativeContext, config::child_environment};
 
 use super::{
     history::{
-        HISTORY_PAGE_METHOD, FX_PAGE_UPDATES, FxHistoryProblem, decode_newest_page,
+        FX_PAGE_UPDATES, FxHistoryProblem, HISTORY_PAGE_METHOD, decode_newest_page,
         decode_older_page, history_pages_meta, load_problem, page_problem,
     },
     spool::{FxHistorySpool, MAX_PAGE_BYTES},
@@ -40,9 +40,7 @@ impl FxHistoryReader {
         let client = Rc::new(AcpClient::new(
             transport,
             AcpClientOptions {
-                initialize: garcon_initialize_params(Some(
-                    &json!({"clientCapabilities": {}}),
-                ))?,
+                initialize: garcon_initialize_params(Some(&json!({"clientCapabilities": {}})))?,
                 authenticate_method_id: None,
             },
         ));
@@ -59,7 +57,7 @@ impl FxHistoryReader {
         Ok(Self { client })
     }
 
-    pub fn from_client(client: Rc<AcpClient>) -> Self {
+    pub(crate) fn from_client(client: Rc<AcpClient>) -> Self {
         Self { client }
     }
 
@@ -151,7 +149,9 @@ fn verify_history_capability(client: &AcpClient) -> ExecutorResult<()> {
         .get("agentInfo")
         .and_then(Value::as_object)
         .ok_or(FxHistoryProblem::Unsupported("agent"))?;
-    if agent.get("name").and_then(Value::as_str) != Some("fx") {
+    if agent.get("name").and_then(Value::as_str) != Some("fx")
+        || agent.get("title").and_then(Value::as_str) != Some("fx")
+    {
         return Err(FxHistoryProblem::Unsupported("agent").into());
     }
     if agent.get("version").and_then(Value::as_str) != Some("0.0.20") {
@@ -206,16 +206,16 @@ mod tests {
     use std::path::PathBuf;
 
     use async_trait::async_trait;
-    use garcon_agents_acp::{
-        errors::plain_error,
-        testing::{FakeAcpControl, FakeAcpProcess},
-    };
+    use garcon_agents_acp::testing::{FakeAcpControl, FakeAcpProcess};
     use garcon_interface::{
         errors::AgentIntegrationError,
         host::{AgentLegacyDirectoryClaim, AgentScopedStorage},
     };
     use serde_json::Value;
-    use tokio::{fs, sync::mpsc::{UnboundedReceiver, unbounded_channel}};
+    use tokio::{
+        fs,
+        sync::mpsc::{UnboundedReceiver, unbounded_channel},
+    };
 
     use super::*;
     use crate::native::history::{FxHistoryCursor, history_reason_of};
@@ -258,7 +258,7 @@ mod tests {
                 process
                     .borrow_mut()
                     .take()
-                    .ok_or_else(|| plain_error("already spawned"))
+                    .ok_or_else(|| "already spawned".into())
             })),
             request_timeout_ms: Some(1_000.0),
         })
@@ -299,10 +299,13 @@ mod tests {
         received: &mut UnboundedReceiver<String>,
         initialized: Value,
     ) {
-        let (connected, ()) = tokio::join!(client.connect(&AcpSpawnSpec::default()), async {
+        let spec = AcpSpawnSpec::default();
+        let (connected, ()) = tokio::join!(client.connect(&spec), async {
             let request = frame(received).await;
             assert_eq!(request["method"], "initialize");
-            control.write_stdout_line(&json!({"id": request["id"], "result": initialized}));
+            control.write_stdout_line(
+                &json!({"jsonrpc": "2.0", "id": request["id"], "result": initialized}),
+            );
             let request = frame(received).await;
             assert_eq!(request["method"], "notifications/initialized");
         });
@@ -369,17 +372,25 @@ mod tests {
                 let request = frame(&mut received).await;
                 assert_eq!(request["method"], "session/load");
                 assert_eq!(request["params"]["sessionId"], SESSION);
-                assert_eq!(request["params"]["_meta"], json!({"fx": {"historyPages": true}}));
+                assert_eq!(
+                    request["params"]["_meta"],
+                    json!({"fx": {"historyPages": true}})
+                );
                 notify(&control, update("new", "newest"));
                 notify(&control, marker());
                 control.write_stdout_line(&json!({
+                    "jsonrpc": "2.0",
                     "id": request["id"],
                     "result": {"_meta": {"fx": {"historyCursor": cursor().to_value()}}},
                 }));
                 let request = frame(&mut received).await;
                 assert_eq!(request["method"], HISTORY_PAGE_METHOD);
-                assert_eq!(request["params"], json!({"sessionId": SESSION, "cursor": cursor().to_value()}));
+                assert_eq!(
+                    request["params"],
+                    json!({"sessionId": SESSION, "cursor": cursor().to_value()})
+                );
                 control.write_stdout_line(&json!({
+                    "jsonrpc": "2.0",
                     "id": request["id"],
                     "result": {
                         "updates": [update("old", "oldest")],
@@ -421,6 +432,7 @@ mod tests {
                 let request = frame(&mut received).await;
                 assert_eq!(request["method"], "session/load");
                 control.write_stdout_line(&json!({
+                    "jsonrpc": "2.0",
                     "id": request["id"],
                     "error": {
                         "code": -32603,
@@ -432,7 +444,10 @@ mod tests {
         );
         let error = result.unwrap_err();
         let typed = error.downcast_ref::<AgentIntegrationError>().unwrap();
-        assert_eq!(typed.code, garcon_interface::errors::AgentIntegrationErrorCode::SESSION_BUSY);
+        assert_eq!(
+            typed.code,
+            garcon_interface::errors::AgentIntegrationErrorCode::SESSION_BUSY
+        );
         assert!(typed.retryable);
         assert_eq!(history_reason_of(error.as_ref()), Some("busy"));
         assert_eq!(spool.page_count(), 0);
@@ -462,6 +477,7 @@ mod tests {
                 notify(&control, update("new", "newest"));
                 notify(&control, marker());
                 control.write_stdout_line(&json!({
+                    "jsonrpc": "2.0",
                     "id": request["id"],
                     "result": {"_meta": []},
                 }));
@@ -475,7 +491,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_corrupt_frame_mixed_with_valid_history_yields_no_import_and_preserves_existing_history() {
+    async fn a_corrupt_frame_mixed_with_valid_history_yields_no_import_and_preserves_existing_history()
+     {
         let (client, control, mut received) = client();
         initialize(&client, &control, &mut received, initialization()).await;
         let root = tempfile::tempdir().unwrap();
@@ -494,6 +511,7 @@ mod tests {
                 control.write_stdout(b"{definitely-not-json}\n");
                 notify(&control, marker());
                 control.write_stdout_line(&json!({
+                    "jsonrpc": "2.0",
                     "id": request["id"],
                     "result": {"_meta": {"fx": {}}},
                 }));
@@ -531,7 +549,10 @@ mod tests {
                 .read_and_close(SESSION, PROJECT, &mut spool, &signal)
                 .await
                 .unwrap_err();
-            assert_eq!(history_reason_of(error.as_ref()), Some("paging-unsupported"));
+            assert_eq!(
+                history_reason_of(error.as_ref()),
+                Some("paging-unsupported")
+            );
             assert_eq!(spool.page_count(), 0);
             assert!(received.try_recv().is_err());
             spool.close().await.unwrap();

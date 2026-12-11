@@ -205,6 +205,40 @@ impl RuntimeSteering for Steering {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        cell::{Cell, RefCell},
+        time::Duration,
+    };
+
+    use garcon_agents_acp::{
+        testing::{FakeAcpControl, FakeAcpProcess},
+        transport::{AcpTransport, AcpTransportOptions},
+    };
+    use garcon_agents_common::execution::producer_adapter::AgentProducerAdapter;
+    use garcon_contract::{
+        chat_command_contracts::PermissionDecisionPayload,
+        chat_types::ChatMessage,
+    };
+    use garcon_interface::{
+        errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+        execution::{
+            AgentConfigurationValidation, AgentSessionConfiguration,
+            AgentSessionConfigurationUpdate, AgentSessionConfigurationUpdates,
+        },
+        execution_v5::{AgentExecutionHandle, AgentExecutionV5, AgentStartRequestV5},
+        host::{AgentEnvironmentReader, AgentLogger},
+        producer::{
+            AgentPermissionRespondRequest, AgentPermissions, AgentProducerBindRequest,
+            AgentProducerEvent, AgentProducerNotification, AgentProducerNotificationEvent,
+            AgentProducerPermission, AgentProducers, AgentRunOutcome,
+        },
+        resources::AgentResourceScope,
+    };
+    use garcon_js::{ManualClock, json::Opaque};
+    use indexmap::IndexMap;
+    use serde_json::Value;
+    use tokio::{task::LocalSet, time::timeout};
+
     use super::*;
 
     #[test]
@@ -235,5 +269,401 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(FX_BINARY_VARIABLE, AgentConfigurationSource::Environment)]
         );
+    }
+
+    struct Environment;
+
+    impl AgentEnvironmentReader for Environment {
+        fn get(&self, _: &str) -> ExecutorResult<Option<String>> {
+            Ok(None)
+        }
+    }
+
+    struct Logger;
+
+    impl AgentLogger for Logger {
+        fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+        fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+        fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+        fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    }
+
+    struct ProducerFixture {
+        adapter: Rc<AgentProducerAdapter>,
+        runtime: AcpAgentRuntime,
+        peer: FakeAcpControl,
+        source: AgentStartRequestV5,
+        handle: AgentExecutionHandle,
+        events: Rc<RefCell<Vec<AgentProducerNotification>>>,
+        _subscription: Box<dyn Fn()>,
+    }
+
+    fn ids() -> Rc<dyn Fn() -> String> {
+        let next = Rc::new(Cell::new(0));
+        Rc::new(move || {
+            next.set(next.get() + 1);
+            format!("synthetic-id-{}", next.get())
+        })
+    }
+
+    fn config_options(effort: &str) -> Value {
+        json!([
+            {"id": "model", "currentValue": "synthetic/model", "options": [{"value": "synthetic/model"}]},
+            {"id": "mode", "currentValue": "ask", "options": [{"value": "ask", "_meta": {"fx": {"permissionMode": "ask"}}}]},
+            {"id": "effort", "currentValue": effort, "options": [{"value": "auto"}, {"value": "high"}]}
+        ])
+    }
+
+    async fn peer_request(peer: &FakeAcpControl, index: usize) -> Value {
+        loop {
+            if let Some(line) = peer.written().get(index) {
+                return garcon_js::json::from_str(line).unwrap();
+            }
+            tokio::task::yield_now().await;
+        }
+    }
+
+    fn peer_response(peer: &FakeAcpControl, request: &Value, result: Value) {
+        peer.write_stdout_line(
+            &json!({"jsonrpc": "2.0", "id": request["id"], "result": result}),
+        );
+    }
+
+    fn prompt_request(peer: &FakeAcpControl) -> Value {
+        peer.written()
+            .iter()
+            .map(|line| garcon_js::json::from_str(line).unwrap())
+            .find(|request: &Value| request["method"] == "session/prompt")
+            .unwrap()
+    }
+
+    async fn producer_fixture(initial_effort: &str) -> ProducerFixture {
+        let (process, peer) = FakeAcpProcess::create();
+        let process = Rc::new(RefCell::new(Some(process)));
+        let probes = Rc::new(FxProbes::new(FxConfig::new(Rc::new(Environment))));
+        let mut policy = create_fx_acp_policy(probes);
+        policy.command = Rc::new(|| Box::pin(std::future::ready(Ok("synthetic-fx".into()))));
+        let runtime = AcpAgentRuntime::new(
+            policy,
+            AcpAgentRuntimeOptions {
+                converter: Rc::new(FxAcpEventConverter::default()),
+                logger: None,
+                create_transport: Some(Rc::new(move || {
+                    let process = process.clone();
+                    AcpTransport::new(AcpTransportOptions {
+                        spawn: Some(Rc::new(move |_| {
+                            process
+                                .borrow_mut()
+                                .take()
+                                .ok_or_else(|| "unexpected second spawn".into())
+                        })),
+                        ..Default::default()
+                    })
+                })),
+                cancel_settle_timeout_ms: None,
+                steer_decision_timeout_ms: None,
+                clock: Some(Rc::new(ManualClock::new(0))),
+                new_permission_id: Some(ids()),
+            },
+        );
+        let scope = AgentResourceScope {
+            executor_id: "local".into(),
+            instance_id: "synthetic-instance".into(),
+            integration_id: FX_AGENT_ID.into(),
+        };
+        let execution = Rc::new(AcpExecution {
+            runtime: runtime.clone(),
+            native_sessions: Rc::new(PathNativeSessionCodec::new(FX_AGENT_ID)),
+        });
+        let adapter = create_agent_producer_adapter(execution, Rc::new(Logger), scope, ids());
+        let source: AgentStartRequestV5 = garcon_js::json::from_str(r#"{
+            "chatId":"synthetic-chat","projectPath":"/synthetic/project","model":"default",
+            "permissionMode":"default","thinkingMode":"none",
+            "settings":{"ownerId":"fx","schemaVersion":1,"values":{}},
+            "endpoint":null,"runId":"synthetic-run",
+            "producerBinding":{"executorId":"local","instanceId":"synthetic-instance","integrationId":"fx","kind":"producer","id":"synthetic-binding"},
+            "prompt":"Synthetic prompt","attachments":[],"carriedContext":null
+        }"#)
+        .unwrap();
+        adapter
+            .bind(
+                AgentProducerBindRequest {
+                    chat_id: source.context.chat_id.clone(),
+                    binding: source.context.producer_binding.clone(),
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let subscription = adapter.subscribe(Rc::new({
+            let events = events.clone();
+            move |notification| {
+                events.borrow_mut().push(notification);
+                Ok(())
+            }
+        }));
+        let starting = tokio::task::spawn_local({
+            let adapter = adapter.clone();
+            let source = source.clone();
+            async move { adapter.start(source, None).await }
+        });
+        let initialize = peer_request(&peer, 0).await;
+        assert_eq!(initialize["method"], "initialize");
+        peer_response(
+            &peer,
+            &initialize,
+            json!({
+                "protocolVersion": 1,
+                "agentCapabilities": {"_meta": {"fx": {"steering": true, "historyPages": true}}},
+                "agentInfo": {"name": "fx", "version": "0.0.20"},
+                "authMethods": []
+            }),
+        );
+        assert_eq!(
+            peer_request(&peer, 1).await["method"],
+            "notifications/initialized"
+        );
+        let new_session = peer_request(&peer, 2).await;
+        assert_eq!(new_session["method"], "session/new");
+        peer_response(
+            &peer,
+            &new_session,
+            json!({"sessionId": "native-1", "configOptions": config_options(initial_effort)}),
+        );
+        let mut index = 3;
+        loop {
+            let request = peer_request(&peer, index).await;
+            match request["method"].as_str().unwrap() {
+                "session/set_config_option" => {
+                    assert_eq!(request["params"]["configId"], "effort");
+                    assert_eq!(request["params"]["value"], "auto");
+                    peer_response(
+                        &peer,
+                        &request,
+                        json!({"configOptions": config_options("auto")}),
+                    );
+                    index += 1;
+                }
+                "session/prompt" => break,
+                method => panic!("unexpected fx request {method}"),
+            }
+        }
+        let handle = starting.await.unwrap().unwrap();
+        ProducerFixture {
+            adapter,
+            runtime,
+            peer,
+            source,
+            handle,
+            events,
+            _subscription: subscription,
+        }
+    }
+
+    async fn run_outcome(fixture: &ProducerFixture) -> AgentRunOutcome {
+        loop {
+            if let Some(outcome) = fixture.events.borrow().iter().find_map(|notification| {
+                let AgentProducerNotificationEvent::Provider(AgentProducerEvent::RunEnded {
+                    outcome,
+                    ..
+                }) = &notification.event
+                else {
+                    return None;
+                };
+                Some(outcome.clone())
+            }) {
+                return outcome;
+            }
+            tokio::task::yield_now().await;
+        }
+    }
+
+    async fn permission_response(
+        fixture: &ProducerFixture,
+        index: usize,
+    ) -> AgentPermissionRespondRequest {
+        loop {
+            let responses: Vec<_> = fixture
+                .events
+                .borrow()
+                .iter()
+                .filter_map(|notification| {
+                    let AgentProducerNotificationEvent::Provider(
+                        AgentProducerEvent::Permission {
+                            permission: AgentProducerPermission::Requested { decision, .. },
+                            ..
+                        },
+                    ) = &notification.event
+                    else {
+                        return None;
+                    };
+                    Some(AgentPermissionRespondRequest {
+                        response: decision.response.clone(),
+                        decision: PermissionDecisionPayload {
+                            allow: true,
+                            always_allow: None,
+                            response: None,
+                        },
+                    })
+                })
+                .collect();
+            if let Some(response) = responses.get(index) {
+                return response.clone();
+            }
+            tokio::task::yield_now().await;
+        }
+    }
+
+    fn rows(fixture: &ProducerFixture) -> Vec<ChatMessage> {
+        fixture
+            .events
+            .borrow()
+            .iter()
+            .flat_map(|notification| {
+                let AgentProducerNotificationEvent::Provider(AgentProducerEvent::Rows {
+                    rows,
+                    ..
+                }) = &notification.event
+                else {
+                    return Vec::new();
+                };
+                rows.iter().map(|row| row.message.clone()).collect()
+            })
+            .collect()
+    }
+
+    fn request_permission(peer: &FakeAcpControl, id: &str, tool_id: &str) {
+        peer.write_stdout_line(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "session/request_permission",
+            "params": {
+                "sessionId": "native-1",
+                "toolCall": {"toolCallId": tool_id, "title": "Synthetic permission", "kind": "execute"},
+                "options": [{"optionId": "yes", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}]
+            }
+        }));
+    }
+
+    #[tokio::test]
+    async fn refusals_and_limits_fail_after_preserving_partial_rows() {
+        LocalSet::new()
+            .run_until(timeout(Duration::from_secs(10), async {
+                for (reason, message) in [
+                    ("refusal", "Vercel fx refused the prompt."),
+                    (
+                        "max_tokens",
+                        "Vercel fx stopped after reaching the model output-token limit.",
+                    ),
+                    (
+                        "max_turn_requests",
+                        "Vercel fx stopped after reaching the model turn limit.",
+                    ),
+                ] {
+                    let fixture = producer_fixture("auto").await;
+                    fixture.peer.write_stdout_line(&json!({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": "native-1",
+                            "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Partial synthetic answer"}}
+                        }
+                    }));
+                    let prompt = prompt_request(&fixture.peer);
+                    peer_response(&fixture.peer, &prompt, json!({"stopReason": reason}));
+                    let AgentRunOutcome::Failed { error: Some(error) } = run_outcome(&fixture).await
+                    else {
+                        panic!("{reason} must fail")
+                    };
+                    assert_eq!(error.message.as_deref(), Some(message));
+                    let rows = rows(&fixture);
+                    assert!(rows.iter().any(|row| matches!(
+                        row,
+                        ChatMessage::Assistant(answer) if answer.content == "Partial synthetic answer"
+                    )));
+                    assert!(rows.iter().any(|row| matches!(
+                        row,
+                        ChatMessage::Error(error) if error.content == message
+                    )));
+                    fixture.runtime.shutdown().await.unwrap();
+                }
+            }))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn cooperative_cancel_is_interrupted_instead_of_a_terminal_failure() {
+        LocalSet::new()
+            .run_until(timeout(Duration::from_secs(10), async {
+                let fixture = producer_fixture("auto").await;
+                assert!(fixture.adapter.abort(fixture.handle.clone(), None).await.unwrap());
+                let prompt = prompt_request(&fixture.peer);
+                peer_response(&fixture.peer, &prompt, json!({"stopReason": "cancelled"}));
+                assert_eq!(run_outcome(&fixture).await, AgentRunOutcome::Interrupted);
+                assert!(!rows(&fixture).iter().any(|row| matches!(
+                    row,
+                    ChatMessage::Error(error) if error.content.contains("terminal stop reason")
+                )));
+                fixture.runtime.shutdown().await.unwrap();
+            }))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn default_effort_is_restored_and_mode_refusals_keep_permissions_interactive() {
+        LocalSet::new()
+            .run_until(timeout(Duration::from_secs(10), async {
+                let fixture = producer_fixture("high").await;
+                request_permission(&fixture.peer, "permission-1", "call-1");
+                let first = permission_response(&fixture, 0).await;
+                let configuration = AgentSessionConfiguration {
+                    model: fixture.source.context.model.clone(),
+                    permission_mode: PermissionMode::BypassPermissions,
+                    thinking_mode: fixture.source.context.thinking_mode,
+                    settings: fixture.source.context.settings.clone(),
+                    endpoint: fixture.source.context.endpoint.clone(),
+                };
+                let validator = FxSessionConfiguration;
+                let error = validator
+                    .validate(configuration.clone(), None)
+                    .await
+                    .unwrap_err();
+                assert_eq!(
+                    error.downcast_ref::<AgentIntegrationError>().map(|error| error.code),
+                    Some(AgentIntegrationErrorCode::OPERATION_UNSUPPORTED)
+                );
+                let error = validator
+                    .apply(
+                        "native-1",
+                        AgentSessionConfigurationUpdate {
+                            configuration: configuration.clone(),
+                            permission_mode_explicit: true,
+                        },
+                        AgentSessionConfiguration {
+                            permission_mode: PermissionMode::Default,
+                            ..configuration
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap_err();
+                assert_eq!(
+                    error.downcast_ref::<AgentIntegrationError>().map(|error| error.code),
+                    Some(AgentIntegrationErrorCode::OPERATION_UNSUPPORTED)
+                );
+                fixture.adapter.respond(first, None).await.unwrap();
+                request_permission(&fixture.peer, "permission-2", "call-2");
+                let second = permission_response(&fixture, 1).await;
+                fixture.adapter.respond(second, None).await.unwrap();
+                let prompt = prompt_request(&fixture.peer);
+                peer_response(&fixture.peer, &prompt, json!({"stopReason": "end_turn"}));
+                assert!(matches!(run_outcome(&fixture).await, AgentRunOutcome::Finished { .. }));
+                fixture.runtime.shutdown().await.unwrap();
+            }))
+            .await
+            .unwrap();
     }
 }

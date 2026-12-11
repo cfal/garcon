@@ -32,10 +32,7 @@ pub enum FxBindingProblem {
 impl FxBindingProblem {
     fn describe(self) -> (&'static str, &'static str) {
         match self {
-            Self::Absent => (
-                "This chat has no fx session to load.",
-                "no-session",
-            ),
+            Self::Absent => ("This chat has no fx session to load.", "no-session"),
             Self::Foreign => (
                 "This chat's fx session binding is not valid for this agent.",
                 "invalid-binding",
@@ -79,7 +76,8 @@ pub fn is_root_session_id(id: &str) -> bool {
         && !CLI_TARGETS
             .iter()
             .any(|target| target.eq_ignore_ascii_case(id))
-        && id.bytes()
+        && id
+            .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
@@ -140,10 +138,12 @@ impl FxNativeSessionCodec {
             };
             let session_id = validated_root_id(agent_session_id)?;
             let marker = create_fx_native_path(session_id);
-            let only_live = fields
-                .keys()
-                .all(|key| LIVE_KEYS.contains(&key.as_str()));
-            if !only_live || path.as_str() != marker.as_deref() {
+            let only_live = fields.keys().all(|key| LIVE_KEYS.contains(&key.as_str()));
+            let valid_endpoint = match fields.get("modelEndpointId") {
+                None | Some(Value::Null) | Some(Value::String(_)) => true,
+                _ => false,
+            };
+            if !only_live || !valid_endpoint || path.as_str() != marker.as_deref() {
                 return Err(FxBindingProblem::Foreign);
             }
             return Ok(FxNativeBinding {
@@ -154,10 +154,7 @@ impl FxNativeSessionCodec {
     }
 
     pub fn resolve(chat: &AgentChatReference) -> Result<Option<FxNativeBinding>, FxBindingProblem> {
-        let selected = chat
-            .agent_session_id
-            .as_deref()
-            .filter(|id| !id.is_empty());
+        let selected = chat.agent_session_id.as_deref().filter(|id| !id.is_empty());
         if let Some(reference) = chat.native_session.as_ref() {
             let binding = Self::decode(Some(reference))?;
             return match selected {
@@ -202,9 +199,10 @@ mod tests {
         let reason = error
             .downcast_ref::<AgentIntegrationError>()
             .and_then(|error| {
-                error.details.as_ref().and_then(|details| {
-                    details["nativeHistoryReason"].as_str()
-                })
+                error
+                    .details
+                    .as_ref()
+                    .and_then(|details| details["nativeHistoryReason"].as_str())
             });
         match reason {
             Some("no-session") => FxBindingProblem::Absent,
@@ -306,7 +304,10 @@ mod tests {
         assert!(FxNativeSessionCodec::is_opaque(&encoded));
         let wire = serde_json::to_string(&encoded).unwrap();
         let restored: AgentNativeSessionRef = serde_json::from_str(&wire).unwrap();
-        assert_eq!(FxNativeSessionCodec::decode(Some(&restored)).unwrap(), binding);
+        assert_eq!(
+            FxNativeSessionCodec::decode(Some(&restored)).unwrap(),
+            binding
+        );
         for id in ["", "last", "../escape", "child/name", "-x"] {
             assert_eq!(
                 FxNativeSessionCodec::reference(&FxNativeBinding {
@@ -326,7 +327,7 @@ mod tests {
         for value in [
             json!({"path": "!fx:other-session", "agentSessionId": ROOT}),
             json!({"path": "/real/file.jsonl", "agentSessionId": ROOT}),
-            json!({"path": "!claude:" + ROOT, "agentSessionId": ROOT}),
+            json!({"path": format!("!claude:{ROOT}"), "agentSessionId": ROOT}),
             json!({"path": format!("!fx:{ROOT}"), "agentSessionId": "last"}),
             json!({"path": format!("!fx:{ROOT}"), "agentSessionId": ROOT, "extra": 1}),
             json!({"agentSessionId": ROOT}),
@@ -413,7 +414,10 @@ mod tests {
                 session_id: ROOT.to_owned()
             })
         );
-        assert_eq!(FxNativeSessionCodec::resolve(&chat(None, None)).unwrap(), None);
+        assert_eq!(
+            FxNativeSessionCodec::resolve(&chat(None, None)).unwrap(),
+            None
+        );
         assert_eq!(
             FxNativeSessionCodec::resolve(&chat(None, Some(""))).unwrap(),
             None
@@ -457,10 +461,16 @@ mod tests {
             let error = binding_failure(expected);
             assert_eq!(problem(error.as_ref()), expected);
             let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
-            assert_eq!(error.code, AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE);
+            assert_eq!(
+                error.code,
+                AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE
+            );
             assert!(!error.retryable);
             assert_eq!(error.message, expected.describe().0);
-            assert_eq!(error.details.as_ref().unwrap()["nativeHistoryReason"], reason);
+            assert_eq!(
+                error.details.as_ref().unwrap()["nativeHistoryReason"],
+                reason
+            );
         }
     }
 }
