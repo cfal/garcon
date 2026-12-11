@@ -1,0 +1,611 @@
+use std::{cell::RefCell, collections::BTreeMap, net::SocketAddr};
+
+use garcon_base::errors::abort_error;
+use garcon_contract::{
+    js_safe_u64::JsSafeU64,
+    workflows::{
+        WorkflowBundle, WorkflowObservation, WorkflowRunStatus, WorkflowSimulationKind,
+        WorkflowSimulationStatus,
+    },
+};
+use http::{Request, header::CONTENT_TYPE};
+use serde_json::{Value, json};
+
+use crate::{
+    http_route::invoke_raw_route,
+    http_route_types::{HttpRouteContext, RouteBody},
+    listener::RequestBody,
+};
+
+use super::*;
+
+#[derive(Default)]
+struct Recorder {
+    calls: RefCell<Vec<String>>,
+    principals: RefCell<Vec<WorkflowPrincipal>>,
+    abort: std::cell::Cell<bool>,
+}
+
+impl Recorder {
+    fn record(&self, request: &WorkflowRequest, call: String) -> ExecutorResult<()> {
+        self.calls.borrow_mut().push(call);
+        self.principals
+            .borrow_mut()
+            .push(request.principal().clone());
+        if self.abort.get() {
+            return Err(abort_error());
+        }
+        Ok(())
+    }
+}
+
+fn bundle_digest(bundle: &WorkflowBundle) -> String {
+    format!("digest-of-{}", bundle.entry)
+}
+
+#[async_trait(?Send)]
+impl WorkflowAuthoring for Recorder {
+    async fn validate(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowValidateRequest,
+    ) -> ExecutorResult<WorkflowValidateResponse> {
+        self.record(request, format!("validate:{}", body.draft_revision))?;
+        Ok(WorkflowValidateResponse {
+            draft_revision: body.draft_revision,
+            bundle_digest: bundle_digest(&body.bundle),
+            program: None,
+            diagnostics: Vec::new(),
+        })
+    }
+
+    async fn simulate(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowSimulateRequest,
+    ) -> ExecutorResult<WorkflowSimulateResponse> {
+        let observations = body
+            .scenario
+            .iter()
+            .map(|fixture| match &fixture.observation {
+                WorkflowObservation::Agent { text } => format!("agent={text}"),
+                WorkflowObservation::Decision { choice, .. } => format!("decision={choice}"),
+                _ => "other".into(),
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        self.record(request, format!("simulate:{observations}"))?;
+        Ok(WorkflowSimulateResponse {
+            kind: WorkflowSimulationKind::Simulation,
+            draft_revision: body.draft_revision,
+            bundle_digest: bundle_digest(&body.bundle),
+            scenario_digest: "scenario-digest".into(),
+            status: WorkflowSimulationStatus::AwaitingFixture,
+            pending: Vec::new(),
+            trace: Vec::new(),
+            diagnostics: Vec::new(),
+            unused_fixtures: Vec::new(),
+            truncated: false,
+            result: None,
+        })
+    }
+}
+
+fn run(run_id: &str) -> WorkflowRun {
+    WorkflowRun {
+        run_id: run_id.into(),
+        name: "Synthetic workflow".into(),
+        status: WorkflowRunStatus::Running,
+        archived: false,
+        bundle_digest: "digest-a".into(),
+        journal_version: JsSafeU64::ONE,
+        is_draft_test: false,
+        created_at: "2026-01-01T00:00:00.000Z".into(),
+        updated_at: "2026-01-01T00:00:00.000Z".into(),
+    }
+}
+
+#[async_trait(?Send)]
+impl WorkflowRuns for Recorder {
+    async fn definitions(
+        &self,
+        request: &WorkflowRequest,
+        cursor: Option<String>,
+    ) -> ExecutorResult<WorkflowDefinitionsResponse> {
+        self.record(request, format!("definitions:{cursor:?}"))?;
+        Ok(WorkflowDefinitionsResponse {
+            definitions: Vec::new(),
+            next_cursor: None,
+        })
+    }
+
+    async fn definition(
+        &self,
+        request: &WorkflowRequest,
+        definition_id: String,
+        cursor: Option<String>,
+    ) -> ExecutorResult<WorkflowDefinitionResponse> {
+        self.record(request, format!("definition:{definition_id}:{cursor:?}"))?;
+        let definition = WorkflowDefinition {
+            definition_id,
+            name: "Synthetic workflow".into(),
+            revision: 1,
+            bundle_digest: "digest-a".into(),
+        };
+        Ok(WorkflowDefinitionResponse {
+            revisions: vec![definition.clone()],
+            definition,
+            next_cursor: None,
+        })
+    }
+
+    async fn publish(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowPublishRequest,
+    ) -> ExecutorResult<WorkflowDefinition> {
+        self.record(request, format!("publish:{}", body.definition_id))?;
+        Ok(WorkflowDefinition {
+            definition_id: body.definition_id,
+            name: body.name,
+            revision: body.expected_revision.unwrap_or(0) + 1,
+            bundle_digest: bundle_digest(&body.bundle),
+        })
+    }
+
+    async fn bundle(
+        &self,
+        request: &WorkflowRequest,
+        digest: String,
+    ) -> ExecutorResult<WorkflowBundleResponse> {
+        self.record(request, format!("bundle:{digest}"))?;
+        Ok(WorkflowBundleResponse {
+            bundle_digest: digest,
+            bundle: WorkflowBundle {
+                entry: "main.lua".into(),
+                files: BTreeMap::from([("main.lua".into(), "return 1".into())]),
+            },
+        })
+    }
+
+    async fn preview(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowPreviewRequest,
+    ) -> ExecutorResult<WorkflowPreviewResponse> {
+        self.record(request, format!("preview:{}", body.target.executor_id))?;
+        Err(invalid_query("preview is not part of this fake"))
+    }
+
+    async fn start(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowStartRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        self.record(request, format!("start:{}", body.request_id))?;
+        Ok(run("run-a"))
+    }
+
+    async fn runs(
+        &self,
+        request: &WorkflowRequest,
+        query: WorkflowRunsQuery,
+    ) -> ExecutorResult<WorkflowRunsResponse> {
+        self.record(
+            request,
+            format!("runs:{:?}:{}", query.cursor, query.archived),
+        )?;
+        Ok(WorkflowRunsResponse {
+            runs: vec![run("run-a")],
+            next_cursor: None,
+        })
+    }
+
+    async fn run_detail(
+        &self,
+        request: &WorkflowRequest,
+        run_id: String,
+        cursor: Option<String>,
+    ) -> ExecutorResult<WorkflowRunDetail> {
+        self.record(request, format!("detail:{run_id}:{cursor:?}"))?;
+        Ok(WorkflowRunDetail {
+            run: run(&run_id),
+            inputs: BTreeMap::new(),
+            trace: Vec::new(),
+            pending: Vec::new(),
+            next_cursor: None,
+            result: None,
+        })
+    }
+
+    async fn decide(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowDecideRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        self.record(request, format!("decide:{}:{}", body.operation_id, body.choice))?;
+        Ok(run(&body.run_id))
+    }
+
+    async fn add_item(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowItemRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        self.record(request, format!("item:{}", body.key))?;
+        Ok(run(&body.run_id))
+    }
+
+    async fn add_operation(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowAddOperationRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        self.record(request, format!("operation:{}", body.action_id))?;
+        Ok(run(&body.run_id))
+    }
+
+    async fn stop(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowRunCommand,
+    ) -> ExecutorResult<WorkflowRun> {
+        self.record(request, format!("stop:{}", body.run_id))?;
+        Ok(run(&body.run_id))
+    }
+
+    async fn retry(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowRetryRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        self.record(request, format!("retry:{}:{}", body.operation_id, body.attempt))?;
+        Ok(run(&body.run_id))
+    }
+
+    async fn abandon(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowAbandonRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        self.record(
+            request,
+            format!(
+                "abandon:{}:{}",
+                body.operation_id,
+                body.journal_version.get()
+            ),
+        )?;
+        Ok(run(&body.run_id))
+    }
+
+    async fn archive(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowRunCommand,
+    ) -> ExecutorResult<WorkflowRun> {
+        self.record(request, format!("archive:{}", body.run_id))?;
+        Ok(run(&body.run_id))
+    }
+}
+
+fn peer() -> SocketAddr {
+    ([127, 0, 0, 1], 1).into()
+}
+
+fn browser() -> HttpRouteContext {
+    HttpRouteContext::new(Some(ServerPrincipal::Local), peer())
+}
+
+async fn call(
+    routes: &RouteMap<Route>,
+    method: Method,
+    path_and_query: &str,
+    body: Option<&str>,
+    context: HttpRouteContext,
+) -> (StatusCode, Value) {
+    let url = Url::parse(&format!("http://localhost{path_and_query}")).unwrap();
+    let request = Request::builder()
+        .method(&method)
+        .uri(url.as_str())
+        .header(CONTENT_TYPE, "application/json")
+        .body(RequestBody::buffered(
+            body.unwrap_or("").to_owned().into(),
+            Default::default(),
+        ))
+        .unwrap();
+    let route = &routes[url.path()][&method];
+    let reply = invoke_raw_route(route, request, url, context).await.unwrap();
+    let status = reply.status();
+    let RouteBody::Buffered(body) = reply.into_body() else {
+        panic!("workflow responses are buffered");
+    };
+    let value = body.map_or(Value::Null, |body| {
+        garcon_js::json::from_slice(&body).unwrap()
+    });
+    (status, value)
+}
+
+const VALIDATE: &str = r#"{"draftRevision":3,"bundle":{"entry":"main.lua","files":{"main.lua":"return workflow {}"}}}"#;
+
+#[tokio::test]
+async fn validates_and_simulates_for_a_browser_principal() {
+    let recorder = Rc::new(Recorder::default());
+    let routes = create_workflow_authoring_routes(recorder.clone());
+    let (status, body) = call(
+        &routes,
+        Method::POST,
+        "/api/v1/workflows/validate",
+        Some(VALIDATE),
+        browser(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({"draftRevision": 3, "bundleDigest": "digest-of-main.lua", "diagnostics": []})
+    );
+    let simulate = json!({
+        "draftRevision": 4,
+        "bundle": {"entry": "main.lua", "files": {"main.lua": "return workflow {}"}},
+        "inputs": {"topic": "synthetic"},
+        "scenario": [
+            {"branchPath": [], "actionId": "write", "occurrence": 1,
+             "observation": {"agent": {"text": "draft"}}},
+            {"branchPath": [], "actionId": "review", "occurrence": 1,
+             "observation": {"decision": {"choice": "approved", "fields": {}}}}
+        ],
+        "limits": {"maxOperations": 10}
+    });
+    let (status, body) = call(
+        &routes,
+        Method::POST,
+        "/api/v1/workflows/simulate",
+        Some(&simulate.to_string()),
+        browser(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["kind"], "simulation");
+    assert_eq!(body["status"], "awaiting-fixture");
+    assert_eq!(
+        *recorder.calls.borrow(),
+        ["validate:3", "simulate:agent=draft,decision=approved"]
+    );
+    assert_eq!(
+        *recorder.principals.borrow(),
+        [WorkflowPrincipal::LocalBrowser, WorkflowPrincipal::LocalBrowser]
+    );
+}
+
+#[tokio::test]
+async fn passes_the_authenticated_account_as_the_principal() {
+    let recorder = Rc::new(Recorder::default());
+    let routes = create_workflow_authoring_routes(recorder.clone());
+    let context = HttpRouteContext::new(
+        Some(ServerPrincipal::Authenticated {
+            owner_key: "owner-a".into(),
+            username: "user-a".into(),
+            expires_at_ms: 1,
+            credential_revision: 1,
+            session_id: "session-a".into(),
+        }),
+        peer(),
+    );
+    let (status, _) = call(
+        &routes,
+        Method::POST,
+        "/api/v1/workflows/validate",
+        Some(VALIDATE),
+        context,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        *recorder.principals.borrow(),
+        [WorkflowPrincipal::Account {
+            owner_key: "owner-a".into()
+        }]
+    );
+}
+
+#[tokio::test]
+async fn refuses_every_route_to_the_private_cli_and_delegated_executors() {
+    let recorder = Rc::new(Recorder::default());
+    let authoring = create_workflow_authoring_routes(recorder.clone());
+    let runs = create_workflow_run_routes(recorder.clone());
+    let contexts = || {
+        [
+            HttpRouteContext::private_cli(None),
+            HttpRouteContext::delegated("executor-a".into(), peer(), || Ok(())),
+            HttpRouteContext::new(None, peer()),
+        ]
+    };
+    for routes in [&authoring, &runs] {
+        for (path, methods) in routes {
+            for method in methods.keys() {
+                for context in contexts() {
+                    let (status, body) =
+                        call(routes, method.clone(), path, Some(VALIDATE), context).await;
+                    assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");
+                    assert_eq!(body["errorCode"], "WORKFLOW_BROWSER_REQUIRED");
+                }
+            }
+        }
+    }
+    assert!(recorder.calls.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn refuses_malformed_bodies_before_reaching_the_service() {
+    let recorder = Rc::new(Recorder::default());
+    let authoring = create_workflow_authoring_routes(recorder.clone());
+    let runs = create_workflow_run_routes(recorder.clone());
+    for (routes, path, body) in [
+        (&authoring, "/api/v1/workflows/validate", "{}"),
+        (
+            &authoring,
+            "/api/v1/workflows/validate",
+            r#"{"draftRevision":"3","bundle":{"entry":"a","files":{}}}"#,
+        ),
+        (
+            &authoring,
+            "/api/v1/workflows/validate",
+            r#"{"draftRevision":3,"bundle":{"entry":"a","files":{}},"extra":1}"#,
+        ),
+        (
+            &authoring,
+            "/api/v1/workflows/simulate",
+            r#"{"draftRevision":3,"bundle":{"entry":"a","files":{}},"inputs":{},"scenario":[{"branchPath":[],"actionId":"a","occurrence":1,"observation":{"agent":{"text":"x"},"shell":{}}}],"limits":{"maxOperations":1}}"#,
+        ),
+        (
+            &runs,
+            "/api/v1/workflows/runs/abandon",
+            r#"{"requestId":"r","runId":"run-a","operationId":"o","attempt":1,"journalVersion":2,"confirm":false}"#,
+        ),
+        (
+            &runs,
+            "/api/v1/workflows/runs/stop",
+            r#"{"runId":"run-a"}"#,
+        ),
+    ] {
+        let (status, reply) = call(routes, Method::POST, path, Some(body), browser()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path} {body}");
+        assert_eq!(reply["errorCode"], "WORKFLOW_VALIDATION_FAILED", "{path}");
+    }
+    assert!(recorder.calls.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn reports_a_cancelled_service_call_as_client_closed() {
+    let recorder = Rc::new(Recorder::default());
+    recorder.abort.set(true);
+    let routes = create_workflow_authoring_routes(recorder.clone());
+    let (status, body) = call(
+        &routes,
+        Method::POST,
+        "/api/v1/workflows/validate",
+        Some(VALIDATE),
+        browser(),
+    )
+    .await;
+    assert_eq!(status.as_u16(), 499);
+    assert_eq!(body, Value::Null);
+}
+
+#[tokio::test]
+async fn reads_queries_and_wraps_run_mutations() {
+    let recorder = Rc::new(Recorder::default());
+    let routes = create_workflow_run_routes(recorder.clone());
+    let (status, body) = call(
+        &routes,
+        Method::GET,
+        "/api/v1/workflows/runs?archived=true&cursor=c1",
+        None,
+        browser(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["runs"][0]["journalVersion"], 1);
+    let (status, body) = call(
+        &routes,
+        Method::GET,
+        "/api/v1/workflows/runs/detail?runId=run-b",
+        None,
+        browser(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["run"]["runId"], "run-b");
+    for (path, query) in [
+        ("/api/v1/workflows/runs/detail", ""),
+        ("/api/v1/workflows/runs/detail", "?runId="),
+        ("/api/v1/workflows/definitions/detail", "?id"),
+        ("/api/v1/workflows/bundles", "?digest="),
+        ("/api/v1/workflows/runs", "?archived=yes"),
+        ("/api/v1/workflows/definitions", "?cursor="),
+    ] {
+        let (status, body) = call(
+            &routes,
+            Method::GET,
+            &format!("{path}{query}"),
+            None,
+            browser(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}{query}");
+        assert_eq!(body["errorCode"], "WORKFLOW_VALIDATION_FAILED");
+    }
+    let (status, body) = call(
+        &routes,
+        Method::POST,
+        "/api/v1/workflows/runs/decide",
+        Some(
+            r#"{"requestId":"r1","runId":"run-c","operationId":"op-1","choice":"approved","fields":{}}"#,
+        ),
+        browser(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["run"]["runId"], "run-c");
+    let (status, _) = call(
+        &routes,
+        Method::POST,
+        "/api/v1/workflows/runs/abandon",
+        Some(
+            r#"{"requestId":"r2","runId":"run-c","operationId":"op-1","attempt":1,"journalVersion":7,"confirm":true}"#,
+        ),
+        browser(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        *recorder.calls.borrow(),
+        [
+            "runs:Some(\"c1\"):true",
+            "detail:run-b:None",
+            "decide:op-1:approved",
+            "abandon:op-1:7",
+        ]
+    );
+}
+
+#[test]
+fn marks_only_durable_run_actions_as_workspace_mutations() {
+    let routes = create_workflow_run_routes(Rc::new(Recorder::default()));
+    let mut mutations = Vec::new();
+    for (path, methods) in &routes {
+        for (method, route) in methods {
+            if route.metadata.workspace_mutation {
+                mutations.push(format!("{method} {path}"));
+            }
+            assert!(route.metadata.no_store, "{method} {path}");
+        }
+    }
+    assert_eq!(
+        mutations,
+        [
+            "POST /api/v1/workflows/definitions/publish",
+            "POST /api/v1/workflows/runs",
+            "POST /api/v1/workflows/runs/decide",
+            "POST /api/v1/workflows/runs/items",
+            "POST /api/v1/workflows/runs/operations",
+            "POST /api/v1/workflows/runs/stop",
+            "POST /api/v1/workflows/runs/retry",
+            "POST /api/v1/workflows/runs/abandon",
+            "POST /api/v1/workflows/runs/archive",
+        ]
+    );
+    let authoring = create_workflow_authoring_routes(Rc::new(Recorder::default()));
+    assert_eq!(
+        authoring.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["/api/v1/workflows/validate", "/api/v1/workflows/simulate"]
+    );
+    assert!(
+        authoring
+            .values()
+            .flat_map(|methods| methods.values())
+            .all(|route| !route.metadata.workspace_mutation)
+    );
+    assert!(authoring.keys().all(|path| !routes.contains_key(path)));
+}
