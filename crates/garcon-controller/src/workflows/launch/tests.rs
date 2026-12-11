@@ -1,68 +1,11 @@
-use std::cell::RefCell;
-
 use garcon_contract::{
     chat_modes::PermissionMode,
-    settings::default_execution_defaults,
     workflows::{WorkflowAction, WorkflowSchema, WorkflowSettings},
 };
 use serde_json::json;
 
 use super::*;
-
-struct FakeContext {
-    permission_mode: RefCell<PermissionMode>,
-    provider_revision: RefCell<i64>,
-}
-
-impl FakeContext {
-    fn new() -> Self {
-        Self {
-            permission_mode: RefCell::new(PermissionMode::Default),
-            provider_revision: RefCell::new(1),
-        }
-    }
-}
-
-#[async_trait(?Send)]
-impl LaunchContext for FakeContext {
-    fn execution_defaults(&self) -> RemoteExecutionDefaults {
-        let mut global = default_execution_defaults();
-        global.permission_mode = *self.permission_mode.borrow();
-        RemoteExecutionDefaults {
-            global,
-            by_agent: Default::default(),
-        }
-    }
-
-    async fn catalog(&self, executor_id: &str, agent_id: &str) -> Option<Value> {
-        (executor_id == "local").then(|| {
-            json!({"catalog": {
-                "agents": [{
-                    "id": agent_id, "executionPolicy": "conversation", "selectionLabel": "Model",
-                    "inputFormatByModel": {},
-                    "models": [
-                        {"value": "native-a", "label": "Native A", "rawModel": "native-a"},
-                        {"value": "routed:remote-a", "label": "Routed", "rawModel": "remote-a",
-                         "apiProviderId": "provider-a", "endpointId": "endpoint-a",
-                         "protocol": "openai-compatible"}
-                    ],
-                    "defaultModel": "native-a",
-                    "supportedPermissionModes": ["default", "bypassPermissions", "plan"],
-                    "supportedThinkingModes": ["none"],
-                    "supportedProtocols": ["openai-compatible"], "acceptsApiProviderEndpoints": true,
-                    "requiresStrictModelDiscovery": false,
-                    "supportsFork": true, "supportsForkAtMessage": true,
-                    "defaultSettings": {"ownerId": agent_id, "schemaVersion": 1, "values": {}}
-                }],
-                "apiProviders": [{
-                    "id": "provider-a", "revision": *self.provider_revision.borrow(),
-                    "label": "Provider A",
-                    "endpoints": [{"id": "endpoint-a", "protocol": "openai-compatible"}]
-                }]
-            }})
-        })
-    }
-}
+use crate::workflows::test_support::FakeLaunchContext as FakeContext;
 
 fn action(id: &str, kind: WorkflowActionKind) -> WorkflowAction {
     WorkflowAction {
@@ -90,7 +33,6 @@ fn program() -> WorkflowProgram {
         actions: vec![
             action("write", WorkflowActionKind::Agent),
             routed,
-            action("check", WorkflowActionKind::Shell),
             action("review", WorkflowActionKind::UserDecision),
         ],
     }
@@ -238,9 +180,9 @@ async fn names_each_effectful_executor_and_provider_as_a_run_target() {
         targets.api_providers.iter().collect::<Vec<_>>(),
         ["provider-a"]
     );
-    let check = planned.action("check").unwrap();
-    assert_eq!(check.executor_id, "local");
-    assert!(check.agent.is_none());
-    let routed = planned.action("routed").unwrap();
+    let review = &planned.action("review").unwrap().target;
+    assert_eq!(review.executor_id, "local");
+    assert!(review.agent.is_none());
+    let routed = &planned.action("routed").unwrap().target;
     assert_eq!(routed.agent.as_ref().unwrap().provider_revision, Some(1));
 }

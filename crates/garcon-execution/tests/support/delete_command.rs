@@ -6,6 +6,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use garcon_base::domain_error::DomainError;
 use garcon_base::{
     json_file_store::JsonFileStore,
     panic_containment::{contain_future, test_fault},
@@ -19,7 +20,9 @@ use garcon_chats::{
     agent_ownership_journal_format::AgentOwnershipJournalFileV5,
     store::{ChatRemovalReason, RegistryEvent, RegistryWriteFailure},
 };
-use garcon_contract::chat_command_contracts::parse_delete_chat_command_request;
+use garcon_contract::{
+    chat_command_contracts::parse_delete_chat_command_request, error_codes::ErrorCode,
+};
 use garcon_execution::{
     command_ledger::{CommandLedger, InterruptionReason, LedgerAcceptInput},
     command_validation_error::CommandValidationError,
@@ -31,7 +34,11 @@ use garcon_stores::settings::SettingsStore;
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
-use super::{fixture, queue_commands::CHAT, session_commands::commands};
+use super::{
+    fixture,
+    queue_commands::CHAT,
+    session_commands::{commands, commands_with_deletion_guard},
+};
 
 struct OwnershipFixture {
     mode: String,
@@ -405,4 +412,101 @@ fn delete_command_settlement_matches_bun() {
                 .map_err(|error| CaseError::undeliverable(error.to_string()))
         },
     );
+}
+
+#[tokio::test]
+async fn a_referenced_chat_is_refused_before_any_deletion_effect_and_deletes_once_released() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (queue, ports) = fixture("delete-live");
+            ports.running.set(true);
+            let referenced = Rc::new(Cell::new(true));
+            let commands = commands_with_deletion_guard(
+                root.path(),
+                queue,
+                Rc::new({
+                    let referenced = referenced.clone();
+                    move |_| {
+                        if referenced.get() {
+                            Err(DomainError::new(
+                                ErrorCode::WORKFLOW_CHAT_IN_USE,
+                                "A workflow run references this chat.",
+                                409,
+                                false,
+                            ))
+                        } else {
+                            Ok(())
+                        }
+                    }
+                }),
+            )
+            .await;
+            let chats = commands.support.chats.clone();
+            let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                .await
+                .unwrap();
+            settings
+                .set_session_name(CHAT, "Synthetic title")
+                .await
+                .unwrap();
+            let cleanups = Rc::new(OwnershipFixture {
+                mode: "delete-live".into(),
+                ledger: commands.ledger.clone(),
+            });
+            let ownership = AgentOwnershipJournal::open(
+                root.path(),
+                chats.clone(),
+                cleanups.clone(),
+                cleanups,
+                Rc::new(|_| true),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            let handoffs = Cell::new(0);
+            let cancel_handoff = |_: &str| handoffs.set(handoffs.get() + 1);
+            let delete = || {
+                commands.delete_chat(
+                    parse_delete_chat_command_request(&json!({"chatId": CHAT})).unwrap(),
+                    ownership.clone(),
+                    settings.clone(),
+                    &cancel_handoff,
+                )
+            };
+            let error = delete().await.unwrap_err();
+            let refusal = error.downcast_ref::<DomainError>().unwrap();
+            assert_eq!(refusal.code, ErrorCode::WORKFLOW_CHAT_IN_USE);
+            assert_eq!(refusal.status, 409);
+            assert_eq!(handoffs.get(), 0);
+            assert!(ports.running.get());
+            assert!(!ports.effects.borrow().contains(&json!(["abort"])));
+            assert!(chats.has_chat(CHAT));
+            assert_eq!(settings.chat_name(CHAT).as_deref(), Some("Synthetic title"));
+            let locked = commands
+                .delete_chat_locked(CHAT.parse().unwrap(), &ownership, &settings)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                locked.downcast_ref::<DomainError>().unwrap().code,
+                ErrorCode::WORKFLOW_CHAT_IN_USE
+            );
+            assert!(chats.has_chat(CHAT));
+            referenced.set(false);
+            let deletion = delete();
+            let retire = async {
+                ports.aborting.notified().await;
+                ports.abort.notify_one();
+            };
+            let (deleted, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(deletion, retire)
+            })
+            .await
+            .unwrap();
+            assert!(deleted.unwrap().success);
+            ownership.wait_for_provider_cleanup().await;
+            assert_eq!(handoffs.get(), 1);
+            assert!(!chats.has_chat(CHAT));
+        })
+        .await;
 }

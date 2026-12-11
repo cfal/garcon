@@ -1,9 +1,13 @@
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
 
 use async_trait::async_trait;
+use garcon_base::domain_error::DomainError;
+use garcon_base::subscription::Subscription;
+use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::{
     settings::RemoteExecutionDefaults,
     start_selection::ResolvedStartSelection,
@@ -14,30 +18,144 @@ use garcon_contract::{
     },
 };
 use garcon_execution::agent_start_selection_service::AgentStartSelectionService;
-use garcon_stores::{settings::SettingsStore, workflows::records::RunTargets};
+use garcon_remote_client::{directory::AgentDirectory, executor_manager::ExecutorManager};
+use garcon_stores::workflows::records::RunSnapshot;
+use garcon_stores::{
+    api_providers::access::ApiProviderAccess,
+    settings::{SettingsChange, SettingsStore},
+    workflows::records::RunTargets,
+};
 use garcon_workflows::SEMANTICS_VERSION;
 use serde::Serialize;
 use serde_json::Value;
 
+use super::driver::ports::{AdmissionGeneration, ApprovedLaunch, LaunchAdmission, LaunchCheck};
+use super::errors::{conflict, consent_required, not_found, preview_changed};
 use super::preview::{
-    LaunchPreview, PreviewContext, ResolvedAction, ResolvedTarget, resolve_launch_preview,
+    LaunchPreview, LiteralAgent, PreviewContext, ResolvedAction, ResolvedTarget,
+    resolve_launch_preview,
 };
 
 #[async_trait(?Send)]
 pub(crate) trait LaunchContext {
     fn execution_defaults(&self) -> RemoteExecutionDefaults;
+    fn executor_ready(&self, executor_id: &str) -> bool;
+    fn generation(&self) -> AdmissionGeneration;
+    fn literal_agent(&self, executor_id: &str) -> Result<LiteralAgent, String>;
     async fn catalog(&self, executor_id: &str, agent_id: &str) -> Option<Value>;
 }
 
 pub(crate) struct WorkspaceLaunchContext {
     pub(crate) settings: Rc<SettingsStore>,
     pub(crate) selection: Rc<AgentStartSelectionService>,
+    pub(crate) executors: Rc<ExecutorManager>,
+    pub(crate) directory: Rc<AgentDirectory>,
+    pub(crate) generations: AdmissionGenerations,
+}
+
+#[derive(Default)]
+struct Counters {
+    settings: Cell<u64>,
+    executor: Cell<u64>,
+    grants: Cell<u64>,
+    providers: Cell<u64>,
+}
+
+pub(crate) struct AdmissionGenerations {
+    counters: Rc<Counters>,
+    _subscriptions: [Subscription; 5],
+}
+
+impl AdmissionGenerations {
+    pub(crate) fn attach(
+        settings: &SettingsStore,
+        providers: &ApiProviderAccess,
+        executors: &ExecutorManager,
+    ) -> Self {
+        let counters = Rc::new(Counters::default());
+        let bump = |select: fn(&Counters) -> &Cell<u64>| {
+            let counters = counters.clone();
+            move || {
+                let counter = select(&counters);
+                counter.set(counter.get().wrapping_add(1));
+            }
+        };
+        let settings_changed = bump(|counters| &counters.settings);
+        let providers_changed = bump(|counters| &counters.providers);
+        let grants_changed = bump(|counters| &counters.grants);
+        let executor_changed = bump(|counters| &counters.executor);
+        let availability_changed = bump(|counters| &counters.executor);
+        Self {
+            _subscriptions: [
+                settings.on_change(Rc::new(move |change| {
+                    if matches!(change, SettingsChange::RemoteSettings) {
+                        settings_changed();
+                    }
+                    Ok(())
+                })),
+                providers.store.on_changed(Rc::new(move || {
+                    providers_changed();
+                    Ok(())
+                })),
+                providers.assignments.on_changed(Rc::new(move || {
+                    grants_changed();
+                    Ok(())
+                })),
+                executors.on_changed(Rc::new(executor_changed)),
+                executors.on_availability_changed(Rc::new(move |_, _| availability_changed())),
+            ],
+            counters,
+        }
+    }
+
+    fn current(&self) -> AdmissionGeneration {
+        AdmissionGeneration {
+            settings: self.counters.settings.get(),
+            executor: self.counters.executor.get(),
+            grants: self.counters.grants.get(),
+            providers: self.counters.providers.get(),
+        }
+    }
 }
 
 #[async_trait(?Send)]
 impl LaunchContext for WorkspaceLaunchContext {
     fn execution_defaults(&self) -> RemoteExecutionDefaults {
         self.settings.snapshot().execution_defaults.clone()
+    }
+
+    fn executor_ready(&self, executor_id: &str) -> bool {
+        self.executors.is_ready(executor_id)
+    }
+
+    fn generation(&self) -> AdmissionGeneration {
+        self.generations.current()
+    }
+
+    fn literal_agent(&self, executor_id: &str) -> Result<LiteralAgent, String> {
+        let integrations = self
+            .directory
+            .list(Some(executor_id))
+            .map_err(|error| format!("Executor {executor_id} is unavailable: {error}"))?;
+        let mut literal = integrations.iter().filter_map(|integration| {
+            Some(LiteralAgent {
+                agent_id: integration.descriptor.id.clone(),
+                command_models: integration
+                    .literal_execution
+                    .as_ref()?
+                    .command_models
+                    .clone(),
+            })
+        });
+        match (literal.next(), literal.next()) {
+            (Some(agent), None) => Ok(agent),
+            (None, _) => Err(format!(
+                "Executor {executor_id} has no literal Shell integration."
+            )),
+            (Some(_), Some(_)) => Err(format!(
+                "Executor {executor_id} has more than one literal Shell integration."
+            )),
+        }
     }
 
     async fn catalog(&self, executor_id: &str, agent_id: &str) -> Option<Value> {
@@ -88,12 +206,11 @@ impl LaunchPlan {
         targets
     }
 
-    pub(crate) fn action(&self, action_id: &str) -> Option<&ResolvedTarget> {
+    pub(crate) fn action(&self, action_id: &str) -> Option<&ResolvedAction> {
         self.preview
             .resolved
             .iter()
-            .map(|action| &action.target)
-            .find(|target| target.action_id == action_id)
+            .find(|action| action.target.action_id == action_id)
     }
 
     pub(crate) fn preview_digest(&self, budget: &WorkflowBudget) -> String {
@@ -142,8 +259,22 @@ pub(crate) async fn plan_launch(
     context: &dyn LaunchContext,
     request: &LaunchRequest<'_>,
 ) -> LaunchPlan {
+    let literals = shell_executors(request.program, request.target)
+        .into_iter()
+        .map(|executor_id| {
+            let literal = context.literal_agent(&executor_id);
+            (executor_id, literal)
+        })
+        .collect::<BTreeMap<_, _>>();
+    let literal_targets = literals.iter().filter_map(|(executor_id, literal)| {
+        Some((executor_id.clone(), literal.as_ref().ok()?.agent_id.clone()))
+    });
     let mut catalogs = BTreeMap::new();
-    for pair in agent_targets(request.program, request.target) {
+    for pair in agent_targets(request.program, request.target)
+        .into_iter()
+        .chain(literal_targets)
+        .collect::<BTreeSet<_>>()
+    {
         if let Some(catalog) = context.catalog(&pair.0, &pair.1).await {
             catalogs.insert(pair, catalog);
         }
@@ -154,6 +285,7 @@ pub(crate) async fn plan_launch(
         target: request.target,
         defaults: &defaults,
         catalogs: &catalogs,
+        literals: &literals,
         budget: request.budget,
     });
     preview
@@ -172,6 +304,137 @@ pub(crate) async fn plan_launch(
         inputs_digest,
         launch_identity,
     }
+}
+
+fn executor_unavailable() -> DomainError {
+    DomainError::new(
+        ErrorCode::EXECUTOR_UNAVAILABLE,
+        "The executor for this workflow action is not ready.",
+        503,
+        true,
+    )
+}
+
+pub(crate) async fn verified_snapshot_plan(
+    context: &dyn LaunchContext,
+    snapshot: &RunSnapshot,
+) -> Result<LaunchPlan, DomainError> {
+    if snapshot.evaluator_version != SEMANTICS_VERSION {
+        return Err(conflict(
+            "This run was started by an unsupported workflow evaluator version.",
+        ));
+    }
+    let initial = WorkflowBudget {
+        max_launches: snapshot.budget.launches,
+    };
+    let plan = plan_launch(
+        context,
+        &LaunchRequest {
+            program: &snapshot.program,
+            bundle_digest: &snapshot.bundle_digest,
+            target: &snapshot.target,
+            inputs: &snapshot.inputs,
+            budget: &initial,
+        },
+    )
+    .await;
+    if !plan.is_launchable() || plan.preview_digest(&initial) != snapshot.consent.preview_digest {
+        return Err(preview_changed());
+    }
+    Ok(plan)
+}
+
+pub(crate) async fn admitted_target(
+    context: &dyn LaunchContext,
+    snapshot: &RunSnapshot,
+    action_id: &str,
+) -> Result<ResolvedTarget, DomainError> {
+    let plan = verified_snapshot_plan(context, snapshot).await?;
+    let action = plan
+        .action(action_id)
+        .ok_or_else(|| not_found("The workflow action is not declared by this run."))?;
+    if action.requires_bypass && !snapshot.consent.bypass_confirmed {
+        return Err(consent_required());
+    }
+    if !context.executor_ready(&action.target.executor_id) {
+        return Err(executor_unavailable());
+    }
+    Ok(action.target.clone())
+}
+
+pub(crate) struct WorkspaceLaunchAdmission {
+    pub(crate) launch: Rc<dyn LaunchContext>,
+}
+
+fn admission_changed(run_id: &str) -> DomainError {
+    DomainError::new(
+        ErrorCode::WORKFLOW_PREVIEW_CHANGED,
+        format!(
+            "Workspace settings, grants or executor readiness changed while run {run_id} was being admitted."
+        ),
+        409,
+        true,
+    )
+}
+
+#[async_trait(?Send)]
+impl LaunchAdmission for WorkspaceLaunchAdmission {
+    async fn recheck(&self, check: &LaunchCheck<'_>) -> Result<ApprovedLaunch, DomainError> {
+        let before = self.launch.generation();
+        let target =
+            admitted_target(self.launch.as_ref(), check.snapshot, &check.action.id).await?;
+        if check
+            .fork_source
+            .is_some_and(|source| source.executor_id != target.executor_id)
+        {
+            return Err(conflict("A fork must run on the executor of its source."));
+        }
+        let Some(agent) = target.agent else {
+            return Err(conflict(
+                "A user decision is not a launchable workflow action.",
+            ));
+        };
+        let generation = self.launch.generation();
+        if generation != before {
+            return Err(admission_changed(check.run_id));
+        }
+        Ok(ApprovedLaunch {
+            executor_id: target.executor_id,
+            project_path: target.project_path,
+            agent_id: agent.agent_id,
+            selection: agent.selection,
+            generation,
+        })
+    }
+
+    fn confirm(
+        &self,
+        check: &LaunchCheck<'_>,
+        approved: &ApprovedLaunch,
+    ) -> Result<(), DomainError> {
+        if self.launch.generation() != approved.generation {
+            return Err(admission_changed(check.run_id));
+        }
+        if !self.launch.executor_ready(&approved.executor_id) {
+            return Err(executor_unavailable());
+        }
+        Ok(())
+    }
+}
+
+fn shell_executors(program: &WorkflowProgram, target: &WorkflowTarget) -> BTreeSet<String> {
+    program
+        .actions
+        .iter()
+        .filter(|action| action.kind == WorkflowActionKind::Shell)
+        .map(|action| {
+            action
+                .settings
+                .executor_id
+                .clone()
+                .unwrap_or_else(|| target.executor_id.clone())
+        })
+        .collect()
 }
 
 fn agent_targets(program: &WorkflowProgram, target: &WorkflowTarget) -> BTreeSet<(String, String)> {

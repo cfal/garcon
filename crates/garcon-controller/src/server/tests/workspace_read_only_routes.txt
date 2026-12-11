@@ -65,6 +65,11 @@ GET /api/v1/tickets/detail | Reads a ticket record.
 GET /api/v1/tickets/facets | Queries ticket projects and labels.
 GET /api/v1/tickets/history | Reads ticket activity.
 GET /api/v1/usage | Reads provider usage statistics.
+GET /api/v1/workflows/bundles | Reads a pinned workflow bundle.
+GET /api/v1/workflows/definitions | Lists published workflow definitions.
+GET /api/v1/workflows/definitions/detail | Reads a workflow definition and its revisions.
+GET /api/v1/workflows/runs | Lists workflow runs.
+GET /api/v1/workflows/runs/detail | Reads one workflow run and its trace page.
 GET /chat | Serves the SPA.
 GET /chat/ | Serves the SPA.
 GET /chat/:id | Serves the SPA.
@@ -96,5 +101,7 @@ POST /api/v1/scheduled-prompts/render | Previews a prompt without scheduling or 
 POST /api/v1/snippets/expand | Expands text without changing snippets.
 POST /api/v1/tickets/project-default | Resolves an executor directory without writing a ticket.
 POST /api/v1/workflows/capture | Reads workflow source files from the selected executor without changing them.
+POST /api/v1/workflows/preview | Resolves a launch preview without starting a run.
+POST /api/v1/workflows/runs/budget-preview | Resolves a budget extension preview without changing the run.
 POST /api/v1/workflows/simulate | Evaluates a draft against synthetic fixtures without any live effect.
 POST /api/v1/workflows/validate | Validates a draft bundle without storing it.

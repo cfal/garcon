@@ -95,6 +95,7 @@ use super::execution::LocalExecutor;
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
 use super::scheduled_prompts::{ScheduledPromptDeps, ScheduledPrompts};
 use super::server_runtime::{ServerListener, advertised_server_url, log_server_ready};
+use super::workflows::open_workflow_journal;
 use super::workspace_features::{WorkspaceFeaturesOptions, compose_workspace_features};
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
 use super::workspace_version::open_workspace;
@@ -515,9 +516,19 @@ async fn bind_controller(
             std::mem::take(&mut resources.test.review_store),
         )
         .await;
+    let workflow_journal = open_workflow_journal(
+        lease.workspace_dir(),
+        clock.clone(),
+        stores
+            .providers
+            .settings_options()
+            .retain_provider_references,
+    )
+    .await;
     let chats = start_chats(
         &startup,
         ChatStageInput {
+            deletion_guard: workflow_journal.chat_deletion_guard(),
             local,
             stores: &stores,
             catalogs: &catalogs,
@@ -537,6 +548,7 @@ async fn bind_controller(
         &stores,
         &catalogs,
         FeatureInputs {
+            workflow_journal,
             telegram,
             prepared_reviews,
             telegram_transport,
@@ -594,6 +606,7 @@ async fn bind_controller(
         features.features.reviews().close_blocking();
     }
     features.features.start()?;
+    features.workflows.start();
     #[cfg(test)]
     if let Some(observe) = resources.test.before_listener_bind.take() {
         observe(tickets.clone(), features.features.reviews());
@@ -653,6 +666,7 @@ mod tests {
     mod stalled_handoff;
     mod storage_startup;
     mod telegram_shutdown;
+    mod workflow_routes;
     mod workspace_write_shutdown;
 
     use std::collections::BTreeMap;
@@ -1045,6 +1059,7 @@ mod tests {
                         "canvases",
                         "workspace writes drain",
                         "features",
+                        "workflows",
                         "tickets",
                     ]
                 );

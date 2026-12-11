@@ -129,13 +129,15 @@ async fn decodes_evaluates_and_encodes_drafts_on_the_authoring_worker() {
         )
         .await
         .unwrap();
-    let validated: WorkflowValidateResponse = garcon_js::json::from_slice(validated.bytes()).unwrap();
+    let validated: WorkflowValidateResponse =
+        garcon_js::json::from_slice(validated.bytes()).unwrap();
     assert_eq!(validated.draft_revision, 7);
     let simulated = service
         .simulate(&browser(), body(&simulate_request(3, 40, 8)))
         .await
         .unwrap();
-    let simulated: WorkflowSimulateResponse = garcon_js::json::from_slice(simulated.bytes()).unwrap();
+    let simulated: WorkflowSimulateResponse =
+        garcon_js::json::from_slice(simulated.bytes()).unwrap();
     assert_eq!(simulated.status, WorkflowSimulationStatus::Completed);
     assert_eq!(
         *evaluator.seen.lock().unwrap(),

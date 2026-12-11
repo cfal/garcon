@@ -19,6 +19,7 @@ use garcon_execution::{
     command_support::CommandSupport,
     preamble_selection::StoredPreambleSelection,
     queue_commands::QueueCommands,
+    session_commands::ChatDeletionGuard,
     session_commands::SessionCommands,
     start_commands::{RemoveFailedStart, StartCommands},
     steer_commands::{SteerCommandOptions, SteerCommands},
@@ -55,6 +56,7 @@ pub(crate) struct CommandSurface {
     pub preambles: Rc<StoredPreambleSelection>,
     pub boards: Rc<ChatBoardService>,
     pub handoffs: HandoffSurface,
+    pub deletion_guard: Rc<ChatDeletionGuard>,
 }
 
 type NotifyHandoff = dyn Fn(&str) -> ExecutionOperationResult<()>;
@@ -113,6 +115,7 @@ impl ExecutionRuntimeHandles {
             transcripts: surface.transcripts.clone(),
             tags: chat_tags.clone(),
             new_id: new_id.clone(),
+            deletion_guard: surface.deletion_guard.clone(),
         });
         let queue_commands = Rc::new(QueueCommands {
             support: surface.support.clone(),

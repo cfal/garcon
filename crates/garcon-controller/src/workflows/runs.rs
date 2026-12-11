@@ -1,0 +1,933 @@
+use std::rc::Rc;
+
+use async_trait::async_trait;
+use garcon_base::domain_error::DomainError;
+use garcon_contract::{
+    error_codes::ErrorCode,
+    workflows::{
+        WorkflowAbandonRequest, WorkflowActionKind, WorkflowAddOperationRequest, WorkflowBudget,
+        WorkflowBudgetPreviewRequest, WorkflowBundle, WorkflowBundleResponse, WorkflowCause,
+        WorkflowDecideRequest, WorkflowDefinition, WorkflowDefinitionResponse,
+        WorkflowDefinitionsResponse, WorkflowDiagnostic, WorkflowExtendBudgetRequest,
+        WorkflowItemRequest, WorkflowLaunchSource, WorkflowOperationKind, WorkflowPreviewRequest,
+        WorkflowPreviewResponse, WorkflowProgram, WorkflowPublishRequest, WorkflowRetryRequest,
+        WorkflowRun, WorkflowRunCommand, WorkflowRunDetail, WorkflowRunsResponse, WorkflowSeverity,
+        WorkflowStartRequest, WorkflowTarget, workflow_data_digest, workflow_json_digest,
+    },
+};
+use garcon_http::routes::workflows::{
+    WorkflowPrincipal, WorkflowRequest, WorkflowRuns, WorkflowRunsQuery,
+};
+use garcon_interface::resources::ExecutorResult;
+use garcon_js::{Clock, clock::to_iso_string};
+use garcon_stores::workflows::{
+    WorkflowJournal,
+    identity::operation_id,
+    limits::MAX_LAUNCH_BUDGET,
+    records::{
+        AbandonRequest, AddItemRequest, AddOperationRequest, ArchiveRequest, Cursor, DecideRequest,
+        ExtendBudgetRequest, NewOperation, OperationAdded, PinnedBundle, PublishRequest,
+        PublishedRevision, Receipt, RetryRequest, RunBudget, RunConsent, RunDetail, RunFilter,
+        RunSnapshot, RunSource, SignalOutcome, StartRunRequest, StartedRun, StopRequest,
+    },
+};
+use garcon_workflows::{SEMANTICS_VERSION, check_signal};
+use serde::Serialize;
+use serde_json::Value;
+
+use super::{
+    driver::WorkflowDriver,
+    errors::{conflict, consent_required, invalid, not_found, preview_changed, store_error},
+    launch::{LaunchContext, LaunchPlan, LaunchRequest, plan_launch, verified_snapshot_plan},
+    program::ProgramValidator,
+    projection::{
+        decode_cursor, definition_summary_view, definition_view, encode_cursor, run_page_view,
+        run_view,
+    },
+};
+
+pub(crate) struct WorkflowRunService {
+    pub(crate) journal: Rc<WorkflowJournal>,
+    pub(crate) driver: Rc<WorkflowDriver>,
+    pub(crate) programs: Rc<ProgramValidator>,
+    pub(crate) launch: Rc<dyn LaunchContext>,
+    pub(crate) clock: Rc<dyn Clock>,
+}
+
+struct Program {
+    program: Option<WorkflowProgram>,
+    bundle_digest: String,
+    diagnostics: Vec<WorkflowDiagnostic>,
+}
+
+fn actor(principal: &WorkflowPrincipal) -> String {
+    match principal {
+        WorkflowPrincipal::LocalBrowser => "browser:local".to_owned(),
+        WorkflowPrincipal::Account { owner_key } => format!("account:{owner_key}"),
+    }
+}
+
+fn receipt(request: &WorkflowRequest, request_id: &str, intent: &impl Serialize) -> Receipt {
+    Receipt {
+        actor: actor(request.principal()),
+        operation_id: request_id.to_owned(),
+        intent_digest: workflow_json_digest(serde_json::to_value(intent).unwrap_or(Value::Null)),
+    }
+}
+
+fn run_only_segment(receipt: &Receipt) -> String {
+    let digest = workflow_json_digest(Value::from(vec![
+        "run-only".to_owned(),
+        receipt.actor.clone(),
+        receipt.operation_id.clone(),
+    ]));
+    let hex = digest.trim_start_matches("sha256:");
+    format!("run-only-{}", &hex[..hex.len().min(24)])
+}
+
+fn run_id_for(receipt: &Receipt) -> String {
+    let digest = workflow_json_digest(Value::from(vec![
+        receipt.actor.clone(),
+        receipt.operation_id.clone(),
+    ]));
+    let hex = digest.trim_start_matches("sha256:");
+    format!("run-{}", &hex[..hex.len().min(32)])
+}
+
+fn check_budget(budget: &WorkflowBudget) -> Result<(), DomainError> {
+    if budget.max_launches == 0 || budget.max_launches > MAX_LAUNCH_BUDGET {
+        return Err(invalid(format!(
+            "A launch budget must allow 1 to {MAX_LAUNCH_BUDGET} launches."
+        )));
+    }
+    Ok(())
+}
+
+fn first_error(diagnostics: &[WorkflowDiagnostic]) -> Option<&WorkflowDiagnostic> {
+    diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.severity == WorkflowSeverity::Error)
+}
+
+fn decode(cursor: Option<String>) -> Result<Option<Cursor>, DomainError> {
+    cursor.as_deref().map(decode_cursor).transpose()
+}
+
+impl WorkflowRunService {
+    fn now(&self) -> ExecutorResult<String> {
+        Ok(to_iso_string(self.clock.now_ms())?)
+    }
+
+    async fn program(
+        &self,
+        request: &WorkflowRequest,
+        bundle: &WorkflowBundle,
+    ) -> ExecutorResult<Program> {
+        let validated = self
+            .programs
+            .validate(bundle.clone(), request.signal())
+            .await?;
+        let valid = first_error(&validated.diagnostics).is_none();
+        Ok(Program {
+            program: validated.program.filter(|_| valid),
+            bundle_digest: validated.bundle_digest,
+            diagnostics: validated.diagnostics,
+        })
+    }
+
+    async fn published_revision(
+        &self,
+        definition_id: &str,
+        revision: u32,
+    ) -> ExecutorResult<PublishedRevision> {
+        let mut cursor = None;
+        loop {
+            let page = self
+                .journal
+                .revisions(definition_id.to_owned(), cursor)
+                .await
+                .map_err(store_error)?;
+            if let Some(found) = page
+                .items
+                .into_iter()
+                .find(|item| item.revision == revision)
+            {
+                return Ok(found);
+            }
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => return Err(not_found("The published revision does not exist.").into()),
+            }
+        }
+    }
+
+    async fn source(
+        &self,
+        source: &WorkflowLaunchSource,
+    ) -> ExecutorResult<(RunSource, WorkflowBundle)> {
+        match source {
+            WorkflowLaunchSource::Published {
+                definition_id,
+                revision,
+            } => {
+                let published = self.published_revision(definition_id, *revision).await?;
+                let stored = self
+                    .journal
+                    .bundle(published.bundle_digest)
+                    .await
+                    .map_err(store_error)?
+                    .ok_or_else(|| not_found("The published bundle is missing."))?;
+                Ok((
+                    RunSource::Published {
+                        definition_id: definition_id.clone(),
+                        revision: *revision,
+                    },
+                    stored.bundle,
+                ))
+            }
+            WorkflowLaunchSource::Draft { bundle } => Ok((
+                RunSource::Draft {
+                    bundle: PinnedBundle {
+                        digest: bundle.digest(),
+                        bundle: bundle.clone(),
+                    },
+                },
+                bundle.clone(),
+            )),
+        }
+    }
+
+    async fn plan(
+        &self,
+        program: &WorkflowProgram,
+        bundle_digest: &str,
+        target: &WorkflowTarget,
+        inputs: &garcon_contract::workflows::WorkflowData,
+        budget: &WorkflowBudget,
+    ) -> LaunchPlan {
+        plan_launch(
+            self.launch.as_ref(),
+            &LaunchRequest {
+                program,
+                bundle_digest,
+                target,
+                inputs,
+                budget,
+            },
+        )
+        .await
+    }
+
+    async fn run_view(&self, run_id: &str) -> ExecutorResult<WorkflowRun> {
+        let detail = self.run_detail_record(run_id).await?;
+        Ok(run_view(&detail.summary))
+    }
+
+    async fn run_detail_record(&self, run_id: &str) -> ExecutorResult<RunDetail> {
+        Ok(self
+            .journal
+            .run(run_id.to_owned())
+            .await
+            .map_err(store_error)?
+            .ok_or_else(|| not_found("The workflow run does not exist."))?)
+    }
+
+    fn consent(
+        &self,
+        request: &WorkflowRequest,
+        preview_digest: String,
+        bypass: bool,
+    ) -> ExecutorResult<RunConsent> {
+        Ok(RunConsent {
+            preview_digest,
+            bypass_confirmed: bypass,
+            confirmed_by: actor(request.principal()),
+            confirmed_at: self.now()?,
+        })
+    }
+}
+
+#[async_trait(?Send)]
+impl WorkflowRuns for WorkflowRunService {
+    async fn definitions(
+        &self,
+        _request: &WorkflowRequest,
+        cursor: Option<String>,
+    ) -> ExecutorResult<WorkflowDefinitionsResponse> {
+        let page = self
+            .journal
+            .definitions(decode(cursor)?)
+            .await
+            .map_err(store_error)?;
+        Ok(WorkflowDefinitionsResponse {
+            definitions: page.items.iter().map(definition_summary_view).collect(),
+            next_cursor: page.next_cursor.map(encode_cursor),
+        })
+    }
+
+    async fn definition(
+        &self,
+        _request: &WorkflowRequest,
+        definition_id: String,
+        cursor: Option<String>,
+    ) -> ExecutorResult<WorkflowDefinitionResponse> {
+        let cursor = decode(cursor)?;
+        let head = self
+            .journal
+            .revisions(definition_id.clone(), None)
+            .await
+            .map_err(store_error)?;
+        let definition = head
+            .items
+            .first()
+            .map(definition_view)
+            .ok_or_else(|| not_found("The workflow definition does not exist."))?;
+        let page = match cursor {
+            None => head,
+            Some(cursor) => self
+                .journal
+                .revisions(definition_id, Some(cursor))
+                .await
+                .map_err(store_error)?,
+        };
+        Ok(WorkflowDefinitionResponse {
+            definition,
+            revisions: page.items.iter().map(definition_view).collect(),
+            next_cursor: page.next_cursor.map(encode_cursor),
+        })
+    }
+
+    async fn publish(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowPublishRequest,
+    ) -> ExecutorResult<WorkflowDefinition> {
+        let receipt = receipt(request, &body.request_id, &body);
+        if let Some(recorded) = self
+            .journal
+            .recorded::<PublishedRevision>(receipt.clone())
+            .await
+            .map_err(store_error)?
+        {
+            return Ok(definition_view(&recorded));
+        }
+        let program = self.program(request, &body.bundle).await?;
+        if program.program.is_none() {
+            let message = first_error(&program.diagnostics)
+                .map_or("The workflow source is invalid.", |diagnostic| {
+                    diagnostic.message.as_str()
+                });
+            return Err(invalid(message).into());
+        }
+        let published = self
+            .journal
+            .publish(PublishRequest {
+                receipt,
+                definition_id: body.definition_id,
+                name: body.name,
+                expected_head: body.expected_revision,
+                bundle: PinnedBundle {
+                    digest: program.bundle_digest,
+                    bundle: body.bundle,
+                },
+            })
+            .await
+            .map_err(store_error)?;
+        Ok(definition_view(&published))
+    }
+
+    async fn bundle(
+        &self,
+        _request: &WorkflowRequest,
+        digest: String,
+    ) -> ExecutorResult<WorkflowBundleResponse> {
+        let stored = self
+            .journal
+            .bundle(digest)
+            .await
+            .map_err(store_error)?
+            .ok_or_else(|| not_found("The workflow bundle does not exist."))?;
+        Ok(WorkflowBundleResponse {
+            bundle_digest: stored.digest,
+            bundle: stored.bundle,
+        })
+    }
+
+    async fn preview(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowPreviewRequest,
+    ) -> ExecutorResult<WorkflowPreviewResponse> {
+        check_budget(&body.budget)?;
+        let (_, bundle) = self.source(&body.source).await?;
+        let program = self.program(request, &bundle).await?;
+        let Some(source_program) = &program.program else {
+            return Ok(WorkflowPreviewResponse {
+                preview_digest: String::new(),
+                bundle_digest: program.bundle_digest,
+                inputs_digest: workflow_data_digest(&body.inputs),
+                semantics_version: SEMANTICS_VERSION.to_owned(),
+                actions: Vec::new(),
+                fork_pairs: Vec::new(),
+                requires_bypass_confirmation: false,
+                budget: body.budget,
+                diagnostics: program.diagnostics,
+            });
+        };
+        let plan = self
+            .plan(
+                source_program,
+                &program.bundle_digest,
+                &body.target,
+                &body.inputs,
+                &body.budget,
+            )
+            .await;
+        Ok(plan.response(
+            plan.preview_digest(&body.budget),
+            &program.bundle_digest,
+            &body.budget,
+        ))
+    }
+
+    async fn start(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowStartRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        let receipt = receipt(request, &body.request_id, &body);
+        if let Some(started) = self
+            .journal
+            .recorded::<StartedRun>(receipt.clone())
+            .await
+            .map_err(store_error)?
+        {
+            return self.run_view(&started.run_id).await;
+        }
+        check_budget(&body.budget)?;
+        let (source, bundle) = self.source(&body.source).await?;
+        let program = self.program(request, &bundle).await?;
+        let Some(source_program) = program.program else {
+            return Err(preview_changed().into());
+        };
+        let plan = self
+            .plan(
+                &source_program,
+                &program.bundle_digest,
+                &body.target,
+                &body.inputs,
+                &body.budget,
+            )
+            .await;
+        if !plan.is_launchable() || plan.preview_digest(&body.budget) != body.preview_digest {
+            return Err(preview_changed().into());
+        }
+        if plan.preview.requires_bypass_confirmation && !body.confirm_bypass {
+            return Err(consent_required().into());
+        }
+        let run_id = run_id_for(&receipt);
+        let consent = self.consent(
+            request,
+            body.preview_digest.clone(),
+            plan.preview.requires_bypass_confirmation,
+        )?;
+        let started = self
+            .journal
+            .start_run(StartRunRequest {
+                receipt,
+                run_id,
+                source,
+                snapshot: RunSnapshot {
+                    snapshot_version: 1,
+                    evaluator_version: SEMANTICS_VERSION.to_owned(),
+                    bundle_digest: program.bundle_digest,
+                    target: body.target,
+                    name: source_program.name.clone(),
+                    inputs: body.inputs,
+                    inputs_digest: plan.inputs_digest.clone(),
+                    program: source_program,
+                    consent,
+                    targets: plan.targets(),
+                    budget: RunBudget {
+                        launches: body.budget.max_launches,
+                        per_action: Default::default(),
+                    },
+                },
+            })
+            .await
+            .map_err(store_error)?;
+        self.driver.wake(&started.run_id);
+        self.run_view(&started.run_id).await
+    }
+
+    async fn runs(
+        &self,
+        _request: &WorkflowRequest,
+        query: WorkflowRunsQuery,
+    ) -> ExecutorResult<WorkflowRunsResponse> {
+        let filter = if query.archived {
+            RunFilter::Archived
+        } else {
+            RunFilter::Unarchived
+        };
+        let page = self
+            .journal
+            .runs(filter, decode(query.cursor)?)
+            .await
+            .map_err(store_error)?;
+        Ok(WorkflowRunsResponse {
+            runs: page.items.iter().map(run_view).collect(),
+            next_cursor: page.next_cursor.map(encode_cursor),
+        })
+    }
+
+    async fn run_detail(
+        &self,
+        _request: &WorkflowRequest,
+        run_id: String,
+        cursor: Option<String>,
+    ) -> ExecutorResult<WorkflowRunDetail> {
+        let page = self
+            .journal
+            .run_page(run_id, decode(cursor)?)
+            .await
+            .map_err(store_error)?
+            .ok_or_else(|| not_found("The workflow run does not exist."))?;
+        Ok(run_page_view(&page))
+    }
+
+    async fn decide(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowDecideRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        let receipt = receipt(request, &body.request_id, &body);
+        self.journal
+            .decide(DecideRequest {
+                receipt,
+                run_id: body.run_id.clone(),
+                operation_id: body.operation_id,
+                choice_id: body.choice,
+                fields: body.fields,
+            })
+            .await
+            .map_err(store_error)?;
+        self.driver.wake(&body.run_id);
+        self.run_view(&body.run_id).await
+    }
+
+    async fn add_item(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowItemRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        let receipt = receipt(request, &body.request_id, &body);
+        if self
+            .journal
+            .recorded::<SignalOutcome>(receipt.clone())
+            .await
+            .map_err(store_error)?
+            .is_some()
+        {
+            return self.run_view(&body.run_id).await;
+        }
+        let detail = self.run_detail_record(&body.run_id).await?;
+        let producer = self
+            .journal
+            .operation(body.run_id.clone(), body.producer_operation_id.clone())
+            .await
+            .map_err(store_error)?
+            .ok_or_else(|| not_found("The producer operation does not exist."))?;
+        check_signal(
+            &detail.snapshot.program,
+            &producer.record.action_id,
+            &body.signal_id,
+            &body.key,
+            &body.data,
+        )
+        .map_err(invalid)?;
+        let digest = workflow_data_digest(&body.data);
+        self.journal
+            .add_item(AddItemRequest {
+                receipt,
+                run_id: body.run_id.clone(),
+                producer_operation_id: body.producer_operation_id,
+                signal_id: body.signal_id,
+                item_key: body.key,
+                data: body.data,
+                digest,
+            })
+            .await
+            .map_err(store_error)?;
+        self.driver.wake(&body.run_id);
+        self.run_view(&body.run_id).await
+    }
+
+    async fn add_operation(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowAddOperationRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        let receipt = receipt(request, &body.request_id, &body);
+        if self
+            .journal
+            .recorded::<OperationAdded>(receipt.clone())
+            .await
+            .map_err(store_error)?
+            .is_some()
+        {
+            return self.run_view(&body.run_id).await;
+        }
+        let detail = self.run_detail_record(&body.run_id).await?;
+        let action = detail
+            .snapshot
+            .program
+            .actions
+            .iter()
+            .find(|action| action.id == body.action_id)
+            .ok_or_else(|| invalid("The action is not declared by this run."))?;
+        let kind = match action.kind {
+            WorkflowActionKind::Agent => WorkflowOperationKind::Agent,
+            WorkflowActionKind::Shell => WorkflowOperationKind::Shell,
+            WorkflowActionKind::UserDecision => {
+                return Err(
+                    invalid("A run-only operation must be an agent or Shell action.").into(),
+                );
+            }
+        };
+        verified_snapshot_plan(self.launch.as_ref(), &detail.snapshot).await?;
+        let branch_path = vec![run_only_segment(&receipt)];
+        let causes = vec![WorkflowCause::Completion {
+            operation_id: body.cause_operation_id.clone(),
+        }];
+        let intent_digest = workflow_json_digest(serde_json::json!({
+            "kind": "run-only",
+            "actionId": body.action_id,
+            "cause": body.cause_operation_id,
+            "data": body.data,
+        }));
+        self.journal
+            .add_operation(AddOperationRequest {
+                receipt,
+                run_id: body.run_id.clone(),
+                cause_operation_id: body.cause_operation_id,
+                operation: NewOperation {
+                    id: operation_id(&body.run_id, &branch_path, 1),
+                    branch_path,
+                    sequence: 1,
+                    action_id: body.action_id,
+                    occurrence: 1,
+                    kind,
+                    intent_digest,
+                    data: body.data,
+                    fork_source: None,
+                    causes,
+                    source: None,
+                },
+            })
+            .await
+            .map_err(store_error)?;
+        self.driver.wake(&body.run_id);
+        self.run_view(&body.run_id).await
+    }
+
+    async fn stop(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowRunCommand,
+    ) -> ExecutorResult<WorkflowRun> {
+        let receipt = receipt(request, &body.request_id, &body);
+        let fence = self.driver.fence(&body.run_id);
+        let stopped = self
+            .journal
+            .stop(StopRequest {
+                receipt,
+                run_id: body.run_id.clone(),
+            })
+            .await
+            .map_err(store_error)?;
+        self.driver
+            .cancel_claimed(stopped.claimed.into_iter().chain(stopped.unknown).collect())
+            .await;
+        drop(fence);
+        self.run_view(&body.run_id).await
+    }
+
+    async fn retry(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowRetryRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        let receipt = receipt(request, &body.request_id, &body);
+        self.journal
+            .retry(RetryRequest {
+                receipt,
+                run_id: body.run_id.clone(),
+                operation_id: body.operation_id,
+                attempt: body.attempt,
+            })
+            .await
+            .map_err(store_error)?;
+        self.driver.wake(&body.run_id);
+        self.run_view(&body.run_id).await
+    }
+
+    async fn abandon(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowAbandonRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        let receipt = receipt(request, &body.request_id, &body);
+        let fence = self.driver.fence(&body.run_id);
+        let abandoned = self
+            .journal
+            .abandon(AbandonRequest {
+                receipt,
+                run_id: body.run_id.clone(),
+                operation_id: body.operation_id,
+                attempt: body.attempt,
+                expected_version: body.journal_version.get(),
+            })
+            .await
+            .map_err(store_error)?;
+        self.driver.cancel_claimed(abandoned.claimed).await;
+        drop(fence);
+        self.run_view(&body.run_id).await
+    }
+
+    async fn archive(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowRunCommand,
+    ) -> ExecutorResult<WorkflowRun> {
+        let receipt = receipt(request, &body.request_id, &body);
+        self.journal
+            .archive(ArchiveRequest {
+                receipt,
+                run_id: body.run_id.clone(),
+            })
+            .await
+            .map_err(store_error)?;
+        self.run_view(&body.run_id).await
+    }
+
+    async fn budget_preview(
+        &self,
+        _request: &WorkflowRequest,
+        body: WorkflowBudgetPreviewRequest,
+    ) -> ExecutorResult<WorkflowPreviewResponse> {
+        check_budget(&body.budget)?;
+        let detail = self.run_detail_record(&body.run_id).await?;
+        if detail.summary.journal_version != body.journal_version.get() {
+            return Err(conflict("The run changed since it was viewed. Reload it.").into());
+        }
+        if body.budget.max_launches <= detail.summary.budget.launch_limit {
+            return Err(invalid("A budget extension must raise the launch limit.").into());
+        }
+        let plan = verified_snapshot_plan(self.launch.as_ref(), &detail.snapshot).await?;
+        Ok(plan.response(
+            plan.extension_digest(&body.run_id, body.journal_version.get(), &body.budget),
+            &detail.snapshot.bundle_digest,
+            &body.budget,
+        ))
+    }
+
+    async fn extend_budget(
+        &self,
+        request: &WorkflowRequest,
+        body: WorkflowExtendBudgetRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        let receipt = receipt(request, &body.request_id, &body);
+        if self
+            .journal
+            .recorded::<garcon_stores::workflows::records::BudgetExtended>(receipt.clone())
+            .await
+            .map_err(store_error)?
+            .is_some()
+        {
+            return self.run_view(&body.run_id).await;
+        }
+        check_budget(&body.budget)?;
+        let detail = self.run_detail_record(&body.run_id).await?;
+        let plan = verified_snapshot_plan(self.launch.as_ref(), &detail.snapshot).await?;
+        let digest = plan.extension_digest(&body.run_id, body.journal_version.get(), &body.budget);
+        if digest != body.preview_digest {
+            return Err(preview_changed().into());
+        }
+        if plan.preview.requires_bypass_confirmation && !body.confirm_bypass {
+            return Err(consent_required().into());
+        }
+        let consent = self.consent(request, digest, plan.preview.requires_bypass_confirmation)?;
+        self.journal
+            .extend_budget(ExtendBudgetRequest {
+                receipt,
+                run_id: body.run_id.clone(),
+                expected_version: body.journal_version.get(),
+                budget: RunBudget {
+                    launches: body.budget.max_launches,
+                    per_action: Default::default(),
+                },
+                consent,
+            })
+            .await
+            .map_err(store_error)?;
+        self.driver.wake(&body.run_id);
+        self.run_view(&body.run_id).await
+    }
+}
+
+pub(crate) struct UnavailableRuns;
+
+fn storage_unavailable<T>() -> ExecutorResult<T> {
+    Err(DomainError::new(
+        ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE,
+        "Workflow storage is unavailable. Restart the server or restore a valid database.",
+        503,
+        true,
+    )
+    .into())
+}
+
+#[async_trait(?Send)]
+impl WorkflowRuns for UnavailableRuns {
+    async fn definitions(
+        &self,
+        _: &WorkflowRequest,
+        _: Option<String>,
+    ) -> ExecutorResult<WorkflowDefinitionsResponse> {
+        storage_unavailable()
+    }
+
+    async fn definition(
+        &self,
+        _: &WorkflowRequest,
+        _: String,
+        _: Option<String>,
+    ) -> ExecutorResult<WorkflowDefinitionResponse> {
+        storage_unavailable()
+    }
+
+    async fn publish(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowPublishRequest,
+    ) -> ExecutorResult<WorkflowDefinition> {
+        storage_unavailable()
+    }
+
+    async fn bundle(
+        &self,
+        _: &WorkflowRequest,
+        _: String,
+    ) -> ExecutorResult<WorkflowBundleResponse> {
+        storage_unavailable()
+    }
+
+    async fn preview(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowPreviewRequest,
+    ) -> ExecutorResult<WorkflowPreviewResponse> {
+        storage_unavailable()
+    }
+
+    async fn start(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowStartRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        storage_unavailable()
+    }
+
+    async fn runs(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowRunsQuery,
+    ) -> ExecutorResult<WorkflowRunsResponse> {
+        storage_unavailable()
+    }
+
+    async fn run_detail(
+        &self,
+        _: &WorkflowRequest,
+        _: String,
+        _: Option<String>,
+    ) -> ExecutorResult<WorkflowRunDetail> {
+        storage_unavailable()
+    }
+
+    async fn decide(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowDecideRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        storage_unavailable()
+    }
+
+    async fn add_item(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowItemRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        storage_unavailable()
+    }
+
+    async fn add_operation(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowAddOperationRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        storage_unavailable()
+    }
+
+    async fn stop(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowRunCommand,
+    ) -> ExecutorResult<WorkflowRun> {
+        storage_unavailable()
+    }
+
+    async fn retry(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowRetryRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        storage_unavailable()
+    }
+
+    async fn abandon(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowAbandonRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        storage_unavailable()
+    }
+
+    async fn archive(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowRunCommand,
+    ) -> ExecutorResult<WorkflowRun> {
+        storage_unavailable()
+    }
+
+    async fn budget_preview(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowBudgetPreviewRequest,
+    ) -> ExecutorResult<WorkflowPreviewResponse> {
+        storage_unavailable()
+    }
+
+    async fn extend_budget(
+        &self,
+        _: &WorkflowRequest,
+        _: WorkflowExtendBudgetRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        storage_unavailable()
+    }
+}
+
+#[cfg(test)]
+mod tests;

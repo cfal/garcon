@@ -6,8 +6,9 @@ use garcon_stores::tickets::setup::{PreparedTickets, TicketRuntime, TicketRuntim
 
 use super::*;
 use crate::chat_surface::StartedChatSurface;
-use crate::workflows::WorkflowFeatures;
+use crate::workflows::{OpenedWorkflowJournal, WorkflowDeps, WorkflowFeatures};
 use crate::workspace_features::WorkspaceFeatures;
+use garcon_execution::session_commands::ChatDeletionGuard;
 use garcon_pull_request_reviews::setup_worker::PreparedPullRequestReviews;
 
 pub(super) struct StartupContext<'a> {
@@ -107,6 +108,7 @@ pub(super) async fn start_local_executor(
 }
 
 pub(super) struct ChatStageInput<'a> {
+    pub deletion_guard: Rc<ChatDeletionGuard>,
     pub local: Option<LocalExecutor>,
     pub stores: &'a OpenedStores<'a>,
     pub catalogs: &'a OpenedCatalogs<'a>,
@@ -176,6 +178,7 @@ pub(super) async fn start_chats<'r>(
                 ));
             }),
             ledger_connection_cache_size: input.ledger_connection_cache_size,
+            deletion_guard: input.deletion_guard,
             bind_browser: Box::new({
                 let instance_id = instance_id.to_owned();
                 let activities = activities.clone();
@@ -202,6 +205,7 @@ pub(super) async fn start_chats<'r>(
 }
 
 pub(super) struct FeatureInputs {
+    pub workflow_journal: OpenedWorkflowJournal,
     pub telegram: Rc<TelegramSettingsStore>,
     pub prepared_reviews: PreparedPullRequestReviews,
     pub telegram_transport: Option<crate::telegram::TelegramTransport>,
@@ -274,7 +278,15 @@ pub(super) fn compose_features<'r>(
             search_settings: chats.search_settings(),
             telegram_transport: inputs.telegram_transport,
         })?);
-    let workflows = slots.workflows.insert(WorkflowFeatures::compose());
+    let workflows = slots
+        .workflows
+        .insert(WorkflowFeatures::compose(WorkflowDeps {
+            journal: inputs.workflow_journal,
+            chats,
+            chat_ids: chat_ids.clone(),
+            providers: providers.access(),
+            clock: clock.clone(),
+        })?);
     let executor_sockets = slots.executor_sockets.insert(Rc::new(ExecutorSockets::new({
         let manager = Rc::downgrade(chats.executors());
         move |executor_id| manager.upgrade()?.inbound_link(executor_id)
@@ -346,12 +358,14 @@ pub(super) fn build_routes(
             let ownership = chats.ownership.clone();
             let scheduled = features.scheduled.clone();
             let reviews = features.features.reviews();
+            let workflows = features.workflows.provider_references();
             let settings = settings.clone();
             move |id| {
                 registry.references_api_provider(id)
                     || ownership.references_api_provider(id)
                     || scheduled.references_api_provider(id)
                     || reviews.references_api_provider(id)
+                    || workflows(id)
                     || settings.references_api_provider(id)
             }
         }),
