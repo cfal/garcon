@@ -7,6 +7,13 @@ use sha2::{Digest, Sha256};
 use crate::chat_modes::{PermissionMode, ThinkingMode};
 use crate::request_json::RequestJson;
 
+mod record_validation;
+
+pub use record_validation::{
+    WORKFLOW_DATA_MAX_DEPTH, WorkflowFieldError, WorkflowFieldProblem, check_workflow_record,
+    validate_workflow_decision, workflow_decision_choice, workflow_record_errors,
+};
+
 pub type WorkflowData = BTreeMap<String, Value>;
 pub type WorkflowSchema = BTreeMap<String, WorkflowFieldType>;
 pub const WORKFLOW_DEFAULT_MAX_OPERATIONS: u32 = 200;
@@ -35,7 +42,10 @@ pub fn workflow_data_digest(data: &WorkflowData) -> String {
 
 fn read_data<'de, D: Deserializer<'de>>(d: D) -> Result<WorkflowData, D::Error> {
     let record = BTreeMap::<String, RequestJson>::deserialize(d)?;
-    if !record.values().all(|v| bounded_depth(v.as_value(), 32)) {
+    if !record
+        .values()
+        .all(|v| bounded_depth(v.as_value(), WORKFLOW_DATA_MAX_DEPTH))
+    {
         return Err(D::Error::custom("workflow data exceeds nesting limit"));
     }
     Ok(record
