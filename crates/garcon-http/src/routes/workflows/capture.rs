@@ -29,22 +29,34 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_codec::{JsonCodec, json_bytes_response, read_bounded_body},
+    listener::HttpRequest,
 };
 
 use super::super::project_path_resolver::UnavailableProject;
-use super::{CAPTURE_BODY, WORKFLOWS_PATH, browser_route, request_body};
+use super::{CAPTURE_BODY, REPLY_LIMIT, WORKFLOW_BODIES, WORKFLOWS_PATH, browser_route};
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub fn create_workflow_capture_routes(executors: Rc<ExecutorManager>) -> RouteMap<Route> {
+pub fn create_workflow_capture_routes(
+    executors: Rc<ExecutorManager>,
+    codec: Rc<JsonCodec>,
+) -> RouteMap<Route> {
+    capture_routes(executors, codec, CAPTURE_TIMEOUT)
+}
+
+fn capture_routes(
+    executors: Rc<ExecutorManager>,
+    codec: Rc<JsonCodec>,
+    deadline: Duration,
+) -> RouteMap<Route> {
     let route = browser_route(move |request, _url, access, _context| {
         let executors = executors.clone();
+        let codec = codec.clone();
         let signal = access.signal().child_token();
         async move {
             let _cancel = signal.clone().drop_guard();
-            let body: WorkflowCaptureRequest = request_body(request, CAPTURE_BODY).await?;
-            tokio::time::timeout(CAPTURE_TIMEOUT, capture(&executors, body, signal))
+            tokio::time::timeout(deadline, capture_route(&executors, &codec, request, signal))
                 .await
                 .map_err(|_| {
                     DomainError::new(
@@ -64,11 +76,64 @@ pub fn create_workflow_capture_routes(executors: Rc<ExecutorManager>) -> RouteMa
     routes
 }
 
+async fn capture_route(
+    executors: &ExecutorManager,
+    codec: &JsonCodec,
+    request: HttpRequest,
+    signal: CancellationToken,
+) -> RouteResult {
+    let body = read_bounded_body(request, CAPTURE_BODY, WORKFLOW_BODIES).await?;
+    let request: WorkflowCaptureRequest = codec
+        .decode(
+            body,
+            ErrorCode::WORKFLOW_VALIDATION_FAILED.as_str(),
+            &signal,
+        )
+        .await?;
+    let captured = match capture(executors, request, signal.clone()).await? {
+        Capture::Ready(captured) => captured,
+        Capture::Unavailable(project) => return project.response(),
+    };
+    let encoded = codec
+        .encode_from(
+            captured,
+            CapturedSources::into_response,
+            REPLY_LIMIT,
+            &signal,
+        )
+        .await?;
+    Ok(json_bytes_response(StatusCode::OK, encoded))
+}
+
+enum Capture {
+    Ready(CapturedSources),
+    Unavailable(UnavailableProject),
+}
+
+struct CapturedSources {
+    executor_id: garcon_contract::executors::ExecutorId,
+    root_path: String,
+    bundle: WorkflowBundle,
+    files: Vec<WorkflowCapturedFile>,
+}
+
+impl CapturedSources {
+    fn into_response(self) -> WorkflowCaptureResponse {
+        WorkflowCaptureResponse {
+            executor_id: self.executor_id,
+            root_path: self.root_path,
+            bundle_digest: self.bundle.digest(),
+            bundle: self.bundle,
+            files: self.files,
+        }
+    }
+}
+
 async fn capture(
     executors: &ExecutorManager,
     request: WorkflowCaptureRequest,
     signal: CancellationToken,
-) -> RouteResult {
+) -> ExecutorResult<Capture> {
     if let Some(problem) = request.problem() {
         return Err(
             DomainError::new(ErrorCode::WORKFLOW_VALIDATION_FAILED, problem, 400, false).into(),
@@ -95,11 +160,10 @@ async fn capture(
             effective_project_key,
         } => effective_project_key,
         ProjectResolution::Unavailable { reason } => {
-            return UnavailableProject {
+            return Ok(Capture::Unavailable(UnavailableProject {
                 path: request.project_path,
                 reason,
-            }
-            .response();
+            }));
         }
     };
     let files = executor.get_files_service(None).await?;
@@ -108,10 +172,7 @@ async fn capture(
         root,
         signal,
     };
-    Ok(json_response(
-        StatusCode::OK,
-        &sources.capture(request).await?,
-    )?)
+    Ok(Capture::Ready(sources.capture(request).await?))
 }
 
 struct Sources<'a> {
@@ -153,10 +214,7 @@ impl Sources<'_> {
         }
     }
 
-    async fn capture(
-        &self,
-        request: WorkflowCaptureRequest,
-    ) -> ExecutorResult<WorkflowCaptureResponse> {
+    async fn capture(&self, request: WorkflowCaptureRequest) -> ExecutorResult<CapturedSources> {
         let root_path = self.resolve_root(&request).await?;
         let mut bundle = WorkflowBundle {
             entry: request.entry,
@@ -164,10 +222,9 @@ impl Sources<'_> {
         };
         let captured = self.read(&root_path, request.files, &mut bundle).await?;
         self.confirm(&root_path, &captured).await?;
-        Ok(WorkflowCaptureResponse {
+        Ok(CapturedSources {
             executor_id: request.executor_id,
             root_path,
-            bundle_digest: bundle.digest(),
             bundle,
             files: captured,
         })

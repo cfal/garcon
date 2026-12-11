@@ -208,4 +208,25 @@ async fn the_codec_decodes_and_encodes_off_the_calling_thread() {
         .expect_err("a cancelled caller does not encode");
     assert!(garcon_base::errors::is_abort_error(error.as_ref()));
     codec.close_and_join().await;
+    for error in [
+        codec
+            .encode("closed".to_owned(), limit(64), &signal)
+            .await
+            .expect_err("a closed codec encodes nothing"),
+        codec
+            .decode::<Probe>(JsonBody::json(b"{}".as_slice()), CODE, &signal)
+            .await
+            .expect_err("a closed codec decodes nothing"),
+    ] {
+        let error = error
+            .downcast_ref::<DomainError>()
+            .expect("a shutdown error");
+        assert_eq!(
+            (error.status, error.code),
+            (
+                503,
+                garcon_contract::error_codes::ErrorCode::SERVER_SHUTTING_DOWN
+            )
+        );
+    }
 }
