@@ -955,11 +955,15 @@ mod tests {
         fn refused<T: DeserializeOwned + std::fmt::Debug>(text: &str, path: Option<&str>) {
             let parsed = garcon_js::json::parse(text).unwrap();
             let error = deserialize_request::<T>(&parsed, "PROBE_INVALID").unwrap_err();
+            let response = error.response();
             assert_eq!(
-                error.response().status(),
+                response.status(),
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "{text}"
             );
+            let body = response.body().as_ref().unwrap();
+            let body: Value = garcon_js::json::from_slice(body).unwrap();
+            assert_eq!(body["errorCode"], "INTERNAL_ERROR", "{text}");
             let read = T::deserialize(RequestValue::root(&parsed)).unwrap_err();
             assert!(read.is_unsupported_shape(), "{text}");
             assert_eq!(read.path(), path, "{text}");
