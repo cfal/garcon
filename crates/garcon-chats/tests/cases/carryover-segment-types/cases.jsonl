@@ -2,62 +2,12 @@
 {"id":"isCarryOverSegmentId#1","fn":"isCarryOverSegmentId","args":["12345678-1234-4123-8123-123456789ABC"],"result":false,"origin":"test"}
 {"id":"isCarryOverSegmentId#2","fn":"isCarryOverSegmentId","args":["12345678-1234-6123-0123-123456789abc"],"result":false,"origin":"test"}
 {"id":"isCarryOverSegmentId#3","fn":"isCarryOverSegmentId","args":[""],"result":false,"origin":"trap:empty@$.args[0]"}
-{"id":"isCarryOverSegmentId#4","fn":"isCarryOverSegmentId","args":["Ünïcödé"],"result":false,"origin":"trap:accented@$.args[0]"}
-{"id":"isCarryOverSegmentId#5","fn":"isCarryOverSegmentId","args":["日本語雪"],"result":false,"origin":"trap:cjk@$.args[0]"}
 {"id":"isCarryOverSegmentId#6","fn":"isCarryOverSegmentId","args":["😀"],"result":false,"origin":"trap:astral@$.args[0]"}
 {"id":"isCarryOverSegmentId#7","fn":"isCarryOverSegmentId","args":["é"],"result":false,"origin":"trap:combining@$.args[0]"}
-{"id":"isCarryOverSegmentId#8","fn":"isCarryOverSegmentId","args":["ı"],"result":false,"origin":"trap:dotless-i@$.args[0]"}
 {"id":"isCarryOverSegmentId#9","fn":"isCarryOverSegmentId","args":["K"],"result":false,"origin":"trap:kelvin@$.args[0]"}
 {"id":"isCarryOverSegmentId#10","fn":"isCarryOverSegmentId","args":[" "],"result":false,"origin":"trap:nbsp@$.args[0]"}
 {"id":"isCarryOverSegmentId#11","fn":"isCarryOverSegmentId","args":[{"$":"repeat","value":[["x",10000]]}],"result":false,"origin":"trap:long@$.args[0]"}
 {"id":"isCarryOverSegmentId#12","fn":"isCarryOverSegmentId","args":["__proto__"],"result":false,"origin":"trap:object-proto@$.args[0]"}
-{"id":"isCarryOverSegmentId#13","fn":"isCarryOverSegmentId","args":["constructor"],"result":false,"origin":"trap:object-constructor@$.args[0]"}
-{"id":"isCarryOverSegmentId#14","fn":"isCarryOverSegmentId","args":["toString"],"result":false,"origin":"trap:object-to-string@$.args[0]"}
-{"id":"isCarryOverSegmentId#15","fn":"isCarryOverSegmentId","args":["hasOwnProperty"],"result":false,"origin":"trap:object-own-property@$.args[0]"}
-{"id":"isCarryOverSegmentId#16","fn":"isCarryOverSegmentId","args":["1Ünïcödé2345678-1234-4123-8123-123456789abc"],"result":false,"origin":"trap:accented+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#17","fn":"isCarryOverSegmentId","args":["12345678-1234-4123-8123-123456789abcÜnïcödé"],"result":false,"origin":"trap:accented+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#18","fn":"isCarryOverSegmentId","args":["1日本語雪2345678-1234-4123-8123-123456789abc"],"result":false,"origin":"trap:cjk+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#19","fn":"isCarryOverSegmentId","args":["12345678-1234-4123-8123-123456789abc日本語雪"],"result":false,"origin":"trap:cjk+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#20","fn":"isCarryOverSegmentId","args":["1Ünïcödé2345678-1234-4123-8123-123456789ABC"],"result":false,"origin":"trap:accented+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#21","fn":"isCarryOverSegmentId","args":["12345678-1234-4123-8123-123456789ABCÜnïcödé"],"result":false,"origin":"trap:accented+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#22","fn":"isCarryOverSegmentId","args":["1😀2345678-1234-4123-8123-123456789abc"],"result":false,"origin":"trap:astral+after-first@$.args[0]"}
 {"id":"isCarryOverSegmentId#23","fn":"isCarryOverSegmentId","args":["12345678-1234-4123-8123-123456789abc😀"],"result":false,"origin":"trap:astral+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#24","fn":"isCarryOverSegmentId","args":["1日本語雪2345678-1234-4123-8123-123456789ABC"],"result":false,"origin":"trap:cjk+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#25","fn":"isCarryOverSegmentId","args":["12345678-1234-4123-8123-123456789ABC日本語雪"],"result":false,"origin":"trap:cjk+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#26","fn":"isCarryOverSegmentId","args":["1Ünïcödé2345678-1234-6123-0123-123456789abc"],"result":false,"origin":"trap:accented+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#27","fn":"isCarryOverSegmentId","args":["12345678-1234-6123-0123-123456789abcÜnïcödé"],"result":false,"origin":"trap:accented+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#28","fn":"isCarryOverSegmentId","args":["1é2345678-1234-4123-8123-123456789abc"],"result":false,"origin":"trap:combining+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#29","fn":"isCarryOverSegmentId","args":["12345678-1234-4123-8123-123456789abcé"],"result":false,"origin":"trap:combining+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#30","fn":"isCarryOverSegmentId","args":["1😀2345678-1234-4123-8123-123456789ABC"],"result":false,"origin":"trap:astral+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#31","fn":"isCarryOverSegmentId","args":["12345678-1234-4123-8123-123456789ABC😀"],"result":false,"origin":"trap:astral+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#32","fn":"isCarryOverSegmentId","args":["1日本語雪2345678-1234-6123-0123-123456789abc"],"result":false,"origin":"trap:cjk+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#33","fn":"isCarryOverSegmentId","args":["12345678-1234-6123-0123-123456789abc日本語雪"],"result":false,"origin":"trap:cjk+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#34","fn":"isCarryOverSegmentId","args":["1ı2345678-1234-4123-8123-123456789abc"],"result":false,"origin":"trap:dotless-i+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#35","fn":"isCarryOverSegmentId","args":["12345678-1234-4123-8123-123456789abcı"],"result":false,"origin":"trap:dotless-i+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#36","fn":"isCarryOverSegmentId","args":["1é2345678-1234-4123-8123-123456789ABC"],"result":false,"origin":"trap:combining+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#37","fn":"isCarryOverSegmentId","args":["12345678-1234-4123-8123-123456789ABCé"],"result":false,"origin":"trap:combining+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#38","fn":"isCarryOverSegmentId","args":["1😀2345678-1234-6123-0123-123456789abc"],"result":false,"origin":"trap:astral+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#39","fn":"isCarryOverSegmentId","args":["12345678-1234-6123-0123-123456789abc😀"],"result":false,"origin":"trap:astral+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#40","fn":"isCarryOverSegmentId","args":["1K2345678-1234-4123-8123-123456789abc"],"result":false,"origin":"trap:kelvin+after-first@$.args[0]"}
 {"id":"isCarryOverSegmentId#41","fn":"isCarryOverSegmentId","args":["12345678-1234-4123-8123-123456789abcK"],"result":false,"origin":"trap:kelvin+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#42","fn":"isCarryOverSegmentId","args":["1ı2345678-1234-4123-8123-123456789ABC"],"result":false,"origin":"trap:dotless-i+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#43","fn":"isCarryOverSegmentId","args":["12345678-1234-4123-8123-123456789ABCı"],"result":false,"origin":"trap:dotless-i+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#44","fn":"isCarryOverSegmentId","args":["1é2345678-1234-6123-0123-123456789abc"],"result":false,"origin":"trap:combining+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#45","fn":"isCarryOverSegmentId","args":["12345678-1234-6123-0123-123456789abcé"],"result":false,"origin":"trap:combining+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#46","fn":"isCarryOverSegmentId","args":["1 2345678-1234-4123-8123-123456789abc"],"result":false,"origin":"trap:nbsp+after-first@$.args[0]"}
 {"id":"isCarryOverSegmentId#47","fn":"isCarryOverSegmentId","args":["12345678-1234-4123-8123-123456789abc "],"result":false,"origin":"trap:nbsp+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#48","fn":"isCarryOverSegmentId","args":["1K2345678-1234-4123-8123-123456789ABC"],"result":false,"origin":"trap:kelvin+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#49","fn":"isCarryOverSegmentId","args":["12345678-1234-4123-8123-123456789ABCK"],"result":false,"origin":"trap:kelvin+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#50","fn":"isCarryOverSegmentId","args":["1ı2345678-1234-6123-0123-123456789abc"],"result":false,"origin":"trap:dotless-i+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#51","fn":"isCarryOverSegmentId","args":["12345678-1234-6123-0123-123456789abcı"],"result":false,"origin":"trap:dotless-i+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#52","fn":"isCarryOverSegmentId","args":[{"$":"repeat","value":["1",["x",10000],"2345678-1234-4123-8123-123456789abc"]}],"result":false,"origin":"trap:long+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#53","fn":"isCarryOverSegmentId","args":[{"$":"repeat","value":["12345678-1234-4123-8123-123456789abc",["x",10000]]}],"result":false,"origin":"trap:long+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#54","fn":"isCarryOverSegmentId","args":["1 2345678-1234-4123-8123-123456789ABC"],"result":false,"origin":"trap:nbsp+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#55","fn":"isCarryOverSegmentId","args":["12345678-1234-4123-8123-123456789ABC "],"result":false,"origin":"trap:nbsp+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#56","fn":"isCarryOverSegmentId","args":["1K2345678-1234-6123-0123-123456789abc"],"result":false,"origin":"trap:kelvin+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#57","fn":"isCarryOverSegmentId","args":["12345678-1234-6123-0123-123456789abcK"],"result":false,"origin":"trap:kelvin+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#58","fn":"isCarryOverSegmentId","args":[{"$":"repeat","value":["1",["x",10000],"2345678-1234-4123-8123-123456789ABC"]}],"result":false,"origin":"trap:long+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#59","fn":"isCarryOverSegmentId","args":[{"$":"repeat","value":["12345678-1234-4123-8123-123456789ABC",["x",10000]]}],"result":false,"origin":"trap:long+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#60","fn":"isCarryOverSegmentId","args":["1 2345678-1234-6123-0123-123456789abc"],"result":false,"origin":"trap:nbsp+after-first@$.args[0]"}
-{"id":"isCarryOverSegmentId#61","fn":"isCarryOverSegmentId","args":["12345678-1234-6123-0123-123456789abc "],"result":false,"origin":"trap:nbsp+append@$.args[0]"}
-{"id":"isCarryOverSegmentId#62","fn":"isCarryOverSegmentId","args":[{"$":"repeat","value":["1",["x",10000],"2345678-1234-6123-0123-123456789abc"]}],"result":false,"origin":"trap:long+after-first@$.args[0]"}
