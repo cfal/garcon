@@ -7,6 +7,8 @@ import type {
 } from '$shared/workflow-types';
 import { WorkflowDraftSession, type WorkflowDraftSessionDeps } from '../drafts/workflow-draft-session.svelte.js';
 import {
+	WORKFLOW_PERSISTED_CAPTURE_BYTES,
+	boundedDraft,
 	parsePersistedWorkflowDraft,
 	type PersistedWorkflowDraft,
 	type WorkflowDraftStorage,
@@ -19,7 +21,10 @@ function memoryStorage(): WorkflowDraftStorage & { records: Map<string, string> 
 	return {
 		records,
 		read: (draftId) => parsePersistedWorkflowDraft(draftId, records.get(draftId) ?? null),
-		write: (draft) => records.set(draft.draftId, JSON.stringify(draft)),
+		write: (draft) => {
+			records.set(draft.draftId, JSON.stringify(draft));
+			return true;
+		},
 		remove: (draftId) => records.delete(draftId),
 		removeAll: () => records.clear(),
 	};
@@ -296,5 +301,102 @@ describe('file-backed workflow drafts', () => {
 			line: 4,
 		});
 		expect(deps.storage.read(session.id)?.manifest?.captured?.bundleDigest).toBe('sha256:captured');
+	});
+});
+
+describe('capture-gated actions and persistence', () => {
+	function manifestDraft(capture: NonNullable<WorkflowDraftSessionDeps['manifest']>['capture']) {
+		const { deps, validations, simulations } = harness();
+		const editor = {
+			executorId: 'local',
+			canonicalFileRootPath: '/synthetic/root',
+			relativePath: 'flow.lua',
+			dirty: false,
+			loading: false,
+			loadedRevision: 'rev-1',
+			text: 'captured text',
+			currentContent() {
+				return this.text;
+			},
+		};
+		const session = create(
+			{
+				...deps,
+				manifest: { resolveRoot: async () => '/synthetic/root', documents: () => [editor], capture },
+			},
+			{
+				entry: 'flow.lua',
+				content: '',
+				baseline: '',
+				manifest: {
+					executorId: 'local',
+					projectPath: '/synthetic/root',
+					rootPath: null,
+					entry: 'flow.lua',
+					helpers: [],
+					captured: null,
+				},
+			},
+		);
+		return { session, validations, simulations, editor };
+	}
+
+	it('never checks or simulates an empty, pending or stale capture', async () => {
+		const reply = Promise.withResolvers<Awaited<ReturnType<NonNullable<WorkflowDraftSessionDeps['manifest']>['capture']>>>();
+		const { session, validations, simulations, editor } = manifestDraft(() => reply.promise);
+		expect(session.canCheck).toBe(false);
+		expect(session.canSimulate).toBe(false);
+		session.checkNow();
+		session.simulate();
+		const capturing = session.manifest!.capture();
+		expect(session.manifest!.capturing).toBe(true);
+		expect(session.canSimulate).toBe(false);
+		reply.resolve({
+			executorId: 'local',
+			rootPath: '/synthetic/root',
+			bundleDigest: 'sha256:captured',
+			bundle: { entry: 'flow.lua', files: { 'flow.lua': 'captured text' } },
+			files: [{ path: 'flow.lua', revision: 'rev-1', origin: 'file' }],
+		});
+		await capturing;
+		await vi.waitFor(() => expect(validations).toHaveLength(1));
+		expect(session.canSimulate).toBe(true);
+		editor.text = 'edited after capture';
+		expect(session.canCheck).toBe(false);
+		expect(session.canSimulate).toBe(false);
+		session.checkNow();
+		session.simulate();
+		expect(validations).toHaveLength(1);
+		expect(simulations).toHaveLength(0);
+	});
+
+	it('reports a draft that could not be persisted', () => {
+		const { deps } = harness();
+		const session = create({ ...deps, storage: { ...deps.storage, write: () => false } });
+		session.persistNow();
+		expect(session.persistFailed).toBe(true);
+	});
+
+	it('drops oversized captured bytes from browser storage but keeps the manifest', () => {
+		const large = 'x'.repeat(WORKFLOW_PERSISTED_CAPTURE_BYTES + 1);
+		const draft = boundedDraft(
+			record({
+				manifest: {
+					executorId: 'local',
+					projectPath: '/p',
+					rootPath: '/p',
+					entry: 'flow.lua',
+					helpers: ['lib.lua'],
+					captured: {
+						bundleDigest: 'sha256:large',
+						bundle: { entry: 'flow.lua', files: { 'flow.lua': large } },
+						files: [],
+						capturedAt: '2026-12-11T00:00:00Z',
+					},
+				},
+			}),
+		);
+		expect(draft.manifest?.captured).toBeNull();
+		expect(draft.manifest?.helpers).toEqual(['lib.lua']);
 	});
 });

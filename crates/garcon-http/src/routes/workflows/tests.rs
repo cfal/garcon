@@ -17,6 +17,13 @@ use crate::{
     listener::RequestBody,
 };
 
+use garcon_contract::workflows::{
+    WorkflowSimulateRequest, WorkflowSimulateResponse, WorkflowValidateRequest,
+    WorkflowValidateResponse,
+};
+
+use crate::json_codec::encode_json_bounded;
+
 use super::*;
 
 #[derive(Default)]
@@ -24,6 +31,9 @@ struct Recorder {
     calls: RefCell<Vec<String>>,
     principals: RefCell<Vec<WorkflowPrincipal>>,
     abort: std::cell::Cell<bool>,
+    gate: RefCell<Option<Rc<tokio::sync::Notify>>>,
+    completed: RefCell<Vec<String>>,
+    bundle_bytes: std::cell::Cell<usize>,
 }
 
 impl Recorder {
@@ -43,15 +53,26 @@ fn bundle_digest(bundle: &WorkflowBundle) -> String {
     format!("digest-of-{}", bundle.entry)
 }
 
+fn encoded<T: Serialize>(value: &T) -> ExecutorResult<EncodedJson> {
+    encode_json_bounded(value, REPLY_LIMIT.bytes)
+        .map_err(|error| -> Box<dyn Error> { Box::new(error) })
+}
+
+fn decoded<T: DeserializeOwned>(body: &JsonBody) -> ExecutorResult<T> {
+    decode_json_body(body, ErrorCode::WORKFLOW_VALIDATION_FAILED.as_str())
+        .map_err(|error| -> Box<dyn Error> { error })
+}
+
 #[async_trait(?Send)]
 impl WorkflowAuthoring for Recorder {
     async fn validate(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowValidateRequest,
-    ) -> ExecutorResult<WorkflowValidateResponse> {
+        body: JsonBody,
+    ) -> ExecutorResult<EncodedJson> {
+        let body: WorkflowValidateRequest = decoded(&body)?;
         self.record(request, format!("validate:{}", body.draft_revision))?;
-        Ok(WorkflowValidateResponse {
+        encoded(&WorkflowValidateResponse {
             draft_revision: body.draft_revision,
             bundle_digest: bundle_digest(&body.bundle),
             program: None,
@@ -62,8 +83,9 @@ impl WorkflowAuthoring for Recorder {
     async fn simulate(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowSimulateRequest,
-    ) -> ExecutorResult<WorkflowSimulateResponse> {
+        body: JsonBody,
+    ) -> ExecutorResult<EncodedJson> {
+        let body: WorkflowSimulateRequest = decoded(&body)?;
         let observations = body
             .scenario
             .iter()
@@ -75,7 +97,7 @@ impl WorkflowAuthoring for Recorder {
             .collect::<Vec<_>>()
             .join(",");
         self.record(request, format!("simulate:{observations}"))?;
-        Ok(WorkflowSimulateResponse {
+        encoded(&WorkflowSimulateResponse {
             kind: WorkflowSimulationKind::Simulation,
             draft_revision: body.draft_revision,
             bundle_digest: bundle_digest(&body.bundle),
@@ -89,6 +111,10 @@ impl WorkflowAuthoring for Recorder {
             result: None,
         })
     }
+}
+
+fn run_routes(runs: Rc<dyn WorkflowRuns>) -> RouteMap<Route> {
+    create_workflow_run_routes(runs, Rc::new(JsonCodec::new()))
 }
 
 fn run(run_id: &str) -> WorkflowRun {
@@ -159,11 +185,15 @@ impl WorkflowRuns for Recorder {
         digest: String,
     ) -> ExecutorResult<WorkflowBundleResponse> {
         self.record(request, format!("bundle:{digest}"))?;
+        let source = match self.bundle_bytes.get() {
+            0 => "return 1".to_owned(),
+            bytes => "\u{1}".repeat(bytes),
+        };
         Ok(WorkflowBundleResponse {
             bundle_digest: digest,
             bundle: WorkflowBundle {
                 entry: "main.lua".into(),
-                files: BTreeMap::from([("main.lua".into(), "return 1".into())]),
+                files: BTreeMap::from([("main.lua".into(), source)]),
             },
         })
     }
@@ -232,6 +262,13 @@ impl WorkflowRuns for Recorder {
             request,
             format!("decide:{}:{}", body.operation_id, body.choice),
         )?;
+        let gate = self.gate.borrow().clone();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
+        self.completed
+            .borrow_mut()
+            .push(format!("decide:{}", body.operation_id));
         Ok(run(&body.run_id))
     }
 
@@ -450,7 +487,7 @@ async fn passes_the_authenticated_account_as_the_principal() {
 async fn refuses_every_route_to_the_private_cli_and_delegated_executors() {
     let recorder = Rc::new(Recorder::default());
     let authoring = create_workflow_authoring_routes(recorder.clone());
-    let runs = create_workflow_run_routes(recorder.clone());
+    let runs = run_routes(recorder.clone());
     let contexts = || {
         [
             HttpRouteContext::private_cli(None),
@@ -477,7 +514,7 @@ async fn refuses_every_route_to_the_private_cli_and_delegated_executors() {
 async fn refuses_malformed_bodies_before_reaching_the_service() {
     let recorder = Rc::new(Recorder::default());
     let authoring = create_workflow_authoring_routes(recorder.clone());
-    let runs = create_workflow_run_routes(recorder.clone());
+    let runs = run_routes(recorder.clone());
     for (routes, path, body) in [
         (&authoring, "/api/v1/workflows/validate", "{}"),
         (
@@ -536,7 +573,7 @@ async fn reports_a_cancelled_service_call_as_client_closed() {
 #[tokio::test]
 async fn reads_queries_and_wraps_run_mutations() {
     let recorder = Rc::new(Recorder::default());
-    let routes = create_workflow_run_routes(recorder.clone());
+    let routes = run_routes(recorder.clone());
     let (status, body) = call(
         &routes,
         Method::GET,
@@ -612,7 +649,7 @@ async fn reads_queries_and_wraps_run_mutations() {
 
 #[test]
 fn marks_only_durable_run_actions_as_workspace_mutations() {
-    let routes = create_workflow_run_routes(Rc::new(Recorder::default()));
+    let routes = run_routes(Rc::new(Recorder::default()));
     let mut mutations = Vec::new();
     for (path, methods) in &routes {
         for (method, route) in methods {
@@ -650,3 +687,5 @@ fn marks_only_durable_run_actions_as_workspace_mutations() {
     );
     assert!(authoring.keys().all(|path| !routes.contains_key(path)));
 }
+
+mod transport;

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { SvelteFlow, Background, useSvelteFlow, type Edge } from '@xyflow/svelte';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import '@xyflow/svelte/dist/base.css';
 	import Maximize from '@lucide/svelte/icons/maximize';
 	import ZoomIn from '@lucide/svelte/icons/zoom-in';
@@ -52,6 +52,10 @@
 	function rememberViewport(_event: unknown, viewport: { x: number; y: number; zoom: number }) {
 		if (viewportApplied) viewState.setCamera(viewport);
 	}
+
+	onDestroy(() => {
+		if (viewportApplied) viewState.setCamera(flow.getViewport());
+	});
 </script>
 
 <div class="relative h-full w-full" bind:clientWidth={width} bind:clientHeight={height}>
