@@ -1,4 +1,4 @@
-pub fn default_user_shell() -> String {
+pub(super) fn default_user_shell() -> String {
     if cfg!(windows) {
         return "powershell.exe".into();
     }

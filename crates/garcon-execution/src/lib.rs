@@ -1,3 +1,4 @@
+mod abortable_wait;
 pub mod accepted_input_handler;
 pub mod accepted_input_transcript;
 pub mod agent_command_ports;

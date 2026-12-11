@@ -4,7 +4,7 @@ use tokio::task::{JoinError, JoinHandle};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, thiserror::Error)]
-pub enum AbortableWaitError<E, A> {
+pub(crate) enum AbortableWaitError<E, A> {
     #[error(transparent)]
     Aborted(A),
     #[error(transparent)]
@@ -13,7 +13,7 @@ pub enum AbortableWaitError<E, A> {
     Join(#[from] JoinError),
 }
 
-pub fn wait_abortably_with_reason<'a, T: 'a, E: 'a, A: 'a>(
+pub(crate) fn wait_abortably_with_reason<'a, T: 'a, E: 'a, A: 'a>(
     mut work: JoinHandle<Result<T, E>>,
     signal: &'a CancellationToken,
     reason: impl FnOnce() -> A + 'a,

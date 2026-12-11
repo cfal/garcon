@@ -1,4 +1,3 @@
-pub mod abortable_wait;
 pub mod bounded_text_stream;
 pub mod chat_board_error;
 pub mod concurrency;
@@ -30,7 +29,6 @@ pub mod private_file;
 pub mod process_test_gate;
 pub mod reference_retention;
 pub mod runtime_thread;
-pub mod server_runtime;
 pub mod shutdown_signal;
 pub mod stored_json;
 pub mod subscription;
@@ -39,7 +37,6 @@ pub mod terminal_framing;
 pub mod ticket_error;
 pub mod timer_resolution;
 pub mod tracked_tasks;
-pub mod user_shell;
 pub mod workspace_lease;
 
 pub use keyed_lock::KeyedLock;

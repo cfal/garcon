@@ -2,7 +2,6 @@ use std::rc::Rc;
 
 use futures::future::join_all;
 use garcon_base::{
-    abortable_wait::wait_abortably_with_reason,
     domain_error::DomainError,
     log::{Logger, create_logger},
 };
@@ -17,7 +16,10 @@ use indexmap::IndexMap;
 use tokio::task::spawn_local;
 use tokio_util::sync::CancellationToken;
 
-use crate::{generation_limits::create_generation_request_signal, types::ExecutionOperationResult};
+use crate::{
+    abortable_wait::wait_abortably_with_reason,
+    generation_limits::create_generation_request_signal, types::ExecutionOperationResult,
+};
 use garcon_remote_client::directory::AgentDirectory;
 
 pub const CLI_UPDATE_STATUS_TIMEOUT_MS: u64 = 25_000;
