@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use garcon_contract::workflows::{
     WorkflowBundle, WorkflowCause, WorkflowData, WorkflowDiagnostic, WorkflowOperationKind,
-    WorkflowOperationStatus, WorkflowProgram, WorkflowTarget,
+    WorkflowOperationStatus, WorkflowProgram, WorkflowSourceRef, WorkflowTarget,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -313,6 +313,7 @@ pub struct NewOperation {
     pub data: WorkflowData,
     pub fork_source: Option<String>,
     pub causes: Vec<WorkflowCause>,
+    pub source: Option<WorkflowSourceRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -376,9 +377,26 @@ pub struct OperationRecord {
     pub data: WorkflowData,
     pub fork_source: Option<String>,
     pub causes: Vec<WorkflowCause>,
+    pub source: Option<WorkflowSourceRef>,
     pub attempts: u32,
     pub result_sequence: Option<u64>,
     pub created_version: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedOperation {
+    pub record: OperationRecord,
+    pub attempts: Vec<AttemptRecord>,
+    pub result: Option<JournalEvent>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunPageRecord {
+    pub detail: RunDetail,
+    pub operations: Vec<LinkedOperation>,
+    pub pending_decisions: Vec<OperationRecord>,
+    pub next_cursor: Option<Cursor>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -657,6 +675,8 @@ pub struct StopRequest {
 pub struct StoppedRun {
     pub version: u64,
     pub claimed: Vec<AttemptRef>,
+    #[serde(default)]
+    pub unknown: Vec<AttemptRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
