@@ -224,6 +224,9 @@ impl WorkflowDriver {
 
     pub(crate) async fn drain(&self) {
         self.seal();
+        for live in self.attempts.borrow().values() {
+            live.close_fence();
+        }
         self.cancel.cancel();
         self.tasks.close();
         self.tasks.wait().await;

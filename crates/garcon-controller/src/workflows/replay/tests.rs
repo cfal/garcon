@@ -25,6 +25,7 @@ fn recorded() -> OperationRecord {
         data: WorkflowData::new(),
         fork_source: None,
         causes: vec![WorkflowCause::Entry],
+        source: None,
         attempts: 1,
         result_sequence: Some(1),
         created_version: 2,

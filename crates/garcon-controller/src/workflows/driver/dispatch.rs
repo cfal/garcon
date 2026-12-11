@@ -6,7 +6,7 @@ use garcon_execution::managed_operation::{
     ManagedChatStart, ManagedDispatch, ManagedDispatchError, ManagedPointFork, ManagedStopOutcome,
     ManagedTurnEvent, ManagedTurnKey,
     dispatch::ManagedOperations,
-    observer::{ManagedTurnAlreadyWatched, ManagedTurnObserver, ManagedTurnWatch},
+    observer::{ManagedTurnObserver, ManagedTurnWatch, ManagedWatchError},
 };
 
 use super::ports::{ManagedExecution, TurnEvents};
@@ -37,10 +37,7 @@ impl TurnEvents for ManagedTurnWatch {
 
 #[async_trait(?Send)]
 impl ManagedExecution for ManagedExecutionAdapter {
-    fn watch(
-        &self,
-        turn: ManagedTurnKey,
-    ) -> Result<Box<dyn TurnEvents>, ManagedTurnAlreadyWatched> {
+    fn watch(&self, turn: ManagedTurnKey) -> Result<Box<dyn TurnEvents>, ManagedWatchError> {
         Ok(Box::new(self.observer.watch(turn)?))
     }
 

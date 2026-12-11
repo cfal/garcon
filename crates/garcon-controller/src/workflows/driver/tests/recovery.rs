@@ -118,20 +118,6 @@ fn drain_joins_observers_and_leaves_the_claim_for_restart_recovery() {
     });
 }
 
-async fn restart_with_watch(harness: Harness, turn: &ManagedTurnKey) -> Harness {
-    let (harness, opened) = harness.restart().await;
-    harness.driver.recover(&opened).await;
-    until("the recovered exact-turn watch", || {
-        harness
-            .managed
-            .watches
-            .borrow()
-            .contains_key(turn.chat_id.as_str())
-    })
-    .await;
-    harness
-}
-
 async fn dispatched_unknown(harness: &Harness) -> ManagedTurnKey {
     harness.start(ONE_AGENT, 3).await;
     harness.driver.wake(RUN);
@@ -163,91 +149,41 @@ async fn abandon(harness: &Harness, version: u64) -> Result<(), WorkflowStoreErr
 }
 
 #[test]
-fn trusted_exact_turn_evidence_after_two_restarts_reconciles_once_and_wins_over_a_stale_abandon() {
+fn two_restarts_keep_the_branch_fenced_without_waiting_subscribers_or_redispatch() {
     on_local(async {
         let harness = Harness::open().await;
-        let turn = dispatched_unknown(&harness).await;
-        let harness = restart_with_watch(harness, &turn).await;
-        let stale = harness.run().await.summary.journal_version;
+        dispatched_unknown(&harness).await;
+        let (harness, opened) = harness.restart().await;
+        assert_eq!(opened.recovered.len(), 1);
+        harness.driver.recover(&opened).await;
+        until("recovery passes", || {
+            harness.driver.passes.borrow().is_empty()
+        })
+        .await;
         let (harness, opened) = harness.restart().await;
         assert!(opened.recovered.is_empty());
         harness.driver.recover(&opened).await;
-        until("the second recovered watch", || {
-            harness
-                .managed
-                .watches
-                .borrow()
-                .contains_key(turn.chat_id.as_str())
+        until("recovery passes", || {
+            harness.driver.passes.borrow().is_empty()
         })
         .await;
-        harness.managed.succeed(&turn, "Late draft");
-        let run = harness
-            .until_run("reconciled completion", |run| {
-                run.summary.status == RunStatus::Completed
-            })
-            .await;
-        assert_eq!(
-            run.terminal,
-            Some(RunTerminal::Completed {
-                result: json!("Late draft")
-            })
-        );
-        assert_eq!(
-            abandon(&harness, stale).await,
-            Err(WorkflowStoreErrorKind::Conflict)
-        );
+        settle_quietly().await;
+        assert!(harness.managed.watches.borrow().is_empty());
+        assert_eq!(harness.managed.count(), 0);
         let attempts = harness.attempts().await;
         assert_eq!(attempts.len(), 1);
-        assert_eq!(attempts[0].status, AttemptStatus::Succeeded);
-        assert_eq!(harness.managed.count(), 0);
-        harness.close().await;
-    });
-}
-
-#[test]
-fn an_abandon_before_late_evidence_keeps_the_run_abandoned_and_records_it_late() {
-    on_local(async {
-        let harness = Harness::open().await;
-        let turn = dispatched_unknown(&harness).await;
-        let harness = restart_with_watch(harness, &turn).await;
-        let version = harness.run().await.summary.journal_version;
-        assert_eq!(abandon(&harness, version).await, Ok(()));
-        harness.managed.succeed(&turn, "Late draft");
-        let attempts = harness
-            .until_attempts("the late outcome", |attempts| {
-                attempts[0].late_outcome.is_some()
-            })
-            .await;
         assert_eq!(attempts[0].status, AttemptStatus::Unknown);
         let run = harness.run().await;
-        assert_eq!(run.summary.status, RunStatus::Abandoned);
-        assert_eq!(run.terminal, None);
+        assert_eq!(run.summary.status, RunStatus::Active);
+        assert_eq!(run.summary.attention.unknown, 1);
+        assert_eq!(
+            abandon(&harness, run.summary.journal_version - 1).await,
+            Err(WorkflowStoreErrorKind::StaleVersion)
+        );
+        assert_eq!(abandon(&harness, run.summary.journal_version).await, Ok(()));
+        assert_eq!(harness.run().await.summary.status, RunStatus::Abandoned);
         harness.driver.wake(RUN);
         settle_quietly().await;
-        assert_eq!(harness.managed.count(), 0);
-        harness.close().await;
-    });
-}
-
-#[test]
-fn incomplete_post_restart_evidence_stays_unknown_and_abandonable() {
-    on_local(async {
-        let harness = Harness::open().await;
-        let turn = dispatched_unknown(&harness).await;
-        let harness = restart_with_watch(harness, &turn).await;
-        harness.managed.emit(
-            &turn,
-            ManagedTurnEvent::Settled {
-                evidence: ManagedTurnEvidence::MissingResponse,
-            },
-        );
-        settle_quietly().await;
-        let attempts = harness.attempts().await;
-        assert_eq!(attempts[0].status, AttemptStatus::Unknown);
-        assert!(attempts[0].late_outcome.is_none());
-        let version = harness.run().await.summary.journal_version;
-        assert_eq!(abandon(&harness, version).await, Ok(()));
-        assert_eq!(harness.run().await.summary.status, RunStatus::Abandoned);
         assert_eq!(harness.managed.count(), 0);
         harness.close().await;
     });

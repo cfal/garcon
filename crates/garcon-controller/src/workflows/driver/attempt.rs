@@ -5,7 +5,9 @@ use std::{
 
 use garcon_base::log::Logger;
 use garcon_contract::workflows::{WorkflowData, WorkflowOperationKind};
-use garcon_execution::managed_operation::{ManagedDispatch, ManagedDispatchError, ManagedTurnKey};
+use garcon_execution::managed_operation::{
+    ManagedAttemptFence, ManagedDispatch, ManagedDispatchError, ManagedTurnKey,
+};
 use garcon_stores::workflows::records::{
     AttemptRef, AttemptReservation, CheckpointCapture, ClaimOutcome, ClaimRequest,
 };
@@ -27,6 +29,7 @@ pub(super) struct LiveAttempt {
     turn: RefCell<Option<ManagedTurnKey>>,
     dispatching: Cell<bool>,
     cancelled: Cell<bool>,
+    fence: ManagedAttemptFence,
 }
 
 impl LiveAttempt {
@@ -36,6 +39,11 @@ impl LiveAttempt {
 
     pub(super) fn cancel(&self) {
         self.cancelled.set(true);
+        self.fence.close();
+    }
+
+    pub(super) fn close_fence(&self) {
+        self.fence.close();
     }
 
     pub(super) fn is_cancelled(&self) -> bool {
@@ -208,7 +216,7 @@ impl WorkflowDriver {
             live: Some(live.clone()),
         };
         let Some((events, request)) = self
-            .ready_to_dispatch(&run, &prepared, &watched, &reservation)
+            .ready_to_dispatch(&run, &prepared, &watched, &reservation, live)
             .await
         else {
             return;
@@ -246,6 +254,7 @@ impl WorkflowDriver {
         prepared: &Prepared,
         watched: &Watched,
         reservation: &Reservation,
+        live: &LiveAttempt,
     ) -> Option<(Box<dyn TurnEvents>, ManagedRequest)> {
         let Some(action) = run.action(prepared.action_index) else {
             return self
@@ -295,6 +304,7 @@ impl WorkflowDriver {
                 launch: &launch,
                 reservation,
                 source: prepared.source.as_ref(),
+                fence: &live.fence,
             }) {
                 Ok(request) => request,
                 Err(message) => return self.refuse_dispatch(watched, &message).await,

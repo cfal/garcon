@@ -389,6 +389,7 @@ pub(super) fn commit_frontier(
             data: op.request.data.clone(),
             fork_source: fork.map(str::to_owned),
             causes: op.trace.causes.clone(),
+            source: op.trace.source.clone(),
         });
     }
     if history.recorded.keys().any(|k| !matched.contains(k)) {

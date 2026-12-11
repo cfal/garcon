@@ -12,8 +12,12 @@ use garcon_stores::workflows::records::{
 use serde_json::Value;
 
 use super::{
-    super::settlement::attempt_outcome, WorkflowDriver, attempt::LiveAttempt, bounded,
-    pass::RunContext, ports::TurnEvents,
+    super::settlement::{attempt_outcome, unknown_reason},
+    WorkflowDriver,
+    attempt::LiveAttempt,
+    bounded,
+    pass::RunContext,
+    ports::TurnEvents,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -56,7 +60,7 @@ impl WorkflowDriver {
         &self,
         watched: &Watched,
         mut events: Box<dyn TurnEvents>,
-        recorded: Recorded,
+        mut recorded: Recorded,
     ) {
         let mut intake = Intake::default();
         loop {
@@ -70,6 +74,11 @@ impl WorkflowDriver {
                 Some(ManagedTurnEvent::Signal { occurrence }) => {
                     self.accept_signal(watched, recorded, &mut intake, occurrence)
                         .await;
+                }
+                Some(ManagedTurnEvent::Uncertain { reason }) => {
+                    if recorded == Recorded::Claimed {
+                        recorded = self.settle(watched, unknown(unknown_reason(reason))).await;
+                    }
                 }
                 Some(ManagedTurnEvent::Settled { evidence }) => {
                     self.finish(watched, recorded, &intake, evidence).await;
