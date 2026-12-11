@@ -71,7 +71,6 @@ const STDERR_LINE_SITE: &str = "codex.app_server.stderr_line";
 const EXIT_SITE: &str = "codex.app_server.exit";
 const START_SITE: &str = "codex.app_server.start";
 const SHUTDOWN_SITE: &str = "codex.app_server.shutdown";
-#[cfg(unix)]
 const EXIT_OBSERVATION_LOST: &str = "Codex app-server exit observation was lost";
 
 pub(crate) type CodexCliResolver = Rc<
@@ -207,14 +206,14 @@ struct CodexAppServerProcess {
 
 impl CodexAppServerProcess {
     fn signal(&self, signal: TerminationSignal) -> io::Result<()> {
+        if self.exited.borrow().is_some() {
+            return Ok(());
+        }
+        if self.exited.has_changed().is_err() {
+            return Err(io::Error::other(EXIT_OBSERVATION_LOST));
+        }
         #[cfg(unix)]
         {
-            if self.exited.borrow().is_some() {
-                return Ok(());
-            }
-            if self.exited.has_changed().is_err() {
-                return Err(io::Error::other(EXIT_OBSERVATION_LOST));
-            }
             let pid = i32::try_from(self.pid).map_err(io::Error::other)?;
             let result = match signal {
                 TerminationSignal::Sigterm => signal_process(pid, signal),
@@ -344,15 +343,17 @@ mod tests {
             .await;
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_lost_exit_observer_is_not_a_reaped_process() {
         let (exit, exited) = watch::channel(None);
         drop(exit);
         let process = CodexAppServerProcess {
+            #[cfg(unix)]
             pid: u32::MAX,
             stdin: mpsc::unbounded_channel().0,
             exited,
+            #[cfg(windows)]
+            signals: mpsc::unbounded_channel().0,
         };
         assert!(
             process
@@ -380,9 +381,12 @@ mod tests {
         exit.send(Some(0)).unwrap();
         drop(exit);
         let reaped = CodexAppServerProcess {
+            #[cfg(unix)]
             pid: u32::MAX,
             stdin: mpsc::unbounded_channel().0,
             exited,
+            #[cfg(windows)]
+            signals: mpsc::unbounded_channel().0,
         };
         assert!(
             reaped
