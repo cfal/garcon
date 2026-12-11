@@ -119,4 +119,35 @@ describe('workflow source import', () => {
 		expect(existing.bundle.entry).not.toBe(bundle.entry);
 		workspace.destroy();
 	});
+
+	it('keeps untouched CRLF entry bytes through reload and publication, and follows edits', () => {
+		const first = harness();
+		first.workspace.setOwner('owner-a');
+		const bundle = {
+			entry: 'main.lua',
+			files: {
+				'main.lua': '-- synthetic entry\r\nreturn workflow { name = "Imported CRLF" }\r\n',
+				'lib/helper.lua': 'return {}\r\n',
+			},
+		};
+		const imported = first.workspace.importDraft(bundle);
+		expect(imported.bundle).toEqual(bundle);
+		first.workspace.persistAll();
+		first.workspace.destroy();
+
+		const reload = new WorkflowWorkspace(first.deps);
+		reload.setOwner('owner-a');
+		reload.restoreSurfaces([workflowEditorSurface(imported.id)]);
+		const restored = reload.draft(imported.id)!;
+		expect(restored.bundle).toEqual(bundle);
+
+		const edited = '-- synthetic entry\r\nreturn workflow { name = "Edited CRLF" }\r\n';
+		restored.source.replaceContent(edited);
+		expect(restored.bundle.files['main.lua']).toBe(edited);
+		expect(restored.bundle.files['lib/helper.lua']).toBe(bundle.files['lib/helper.lua']);
+		restored.setPublished({ definitionId: 'definition-synthetic', revision: 1 });
+		expect(restored.bundle.files['main.lua']).toBe(edited);
+		expect(restored.dirty).toBe(false);
+		reload.destroy();
+	});
 });

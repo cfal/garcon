@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect } from 'playwright/test';
 import type {
   WorkflowBundle, WorkflowDefinition, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunDetail,
-  WorkflowRunResponse, WorkflowStartRequest,
+  WorkflowRunResponse, WorkflowStartRequest, WorkflowValidateRequest, WorkflowValidateResponse,
 } from '../../../contract/workflow-types.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { fullscreenDetachesAndRestoresSource, reloadRestoresVisibleSources } from '../../support/workflow-browser-scenarios.js';
@@ -450,6 +450,52 @@ test('workflow source import and export round-trip exact bytes into a new local 
 
     expect(workflowRequests.filter((request) => request !== 'POST /api/v1/workflows/validate')).toEqual([]);
     expect((await integration.client.listChats()).sessions.length).toBe(chatsBefore);
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+const CRLF_SOURCE = {
+  entry: 'main.lua',
+  files: {
+    'main.lua': '-- synthetic CRLF entry\r\nlocal check = user_decision { id = "choose", prompt = "Continue?", choices = { { id = "yes" } } }\r\nreturn workflow { name = "Synthetic CRLF", inputs = {}, run = function() return check:ask({}).choice end }\r\n',
+    'lib/helper.lua': '﻿-- synthetic helper\r\nreturn {}\r\n',
+  },
+};
+
+test('an imported CRLF entry keeps its exact bytes for validation and export until it is edited', async () => {
+  await withChromiumFixture('workflow-source-crlf-entry', async ({ page, integration, assertNoBrowserErrors }) => {
+    await openWorkspace(page, integration);
+    const expected = await integration.client.post<WorkflowValidateResponse>('/api/v1/workflows/validate', { draftRevision: 1, bundle: CRLF_SOURCE });
+    const validations: { bundle: WorkflowBundle; digest: string }[] = [];
+    page.on('response', async (response) => {
+      if (!response.url().endsWith('/api/v1/workflows/validate') || response.status() !== 200) return;
+      const request = response.request().postDataJSON() as WorkflowValidateRequest;
+      validations.push({ bundle: request.bundle, digest: ((await response.json()) as WorkflowValidateResponse).bundleDigest });
+    });
+    await page.locator('[data-workflow-import-input]').setInputFiles({
+      name: 'crlf.workflow.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(CRLF_SOURCE), 'utf8'),
+    });
+    const draft = page.locator('[data-workflow-editor-surface]').last();
+    await expect(draft.locator('[data-workflow-source-editor] .cm-content')).toContainText('Synthetic CRLF');
+    await expect.poll(() => validations.find((entry) => entry.digest === expected.bundleDigest) !== undefined).toBe(true);
+    for (const entry of validations) expect(entry.bundle).toEqual(CRLF_SOURCE);
+    const [download] = await Promise.all([page.waitForEvent('download'), draft.locator('[data-workflow-export]').click()]);
+    expect(JSON.parse(await Bun.file((await download.path())!).text())).toEqual(CRLF_SOURCE);
+
+    const content = draft.locator('[data-workflow-source-editor] .cm-content');
+    await content.click();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type('-- synthetic edit');
+    await expect.poll(() => validations.some((entry) => entry.bundle.files['main.lua']!.includes('-- synthetic edit'))).toBe(true);
+    const edited = validations.find((entry) => entry.bundle.files['main.lua']!.includes('-- synthetic edit'))!;
+    expect(edited.digest).not.toBe(expected.bundleDigest);
+    expect(edited.bundle.files['lib/helper.lua']).toBe(CRLF_SOURCE.files['lib/helper.lua']);
+    expect(edited.bundle.files['main.lua']).toBe(`${CRLF_SOURCE.files['main.lua']}-- synthetic edit`);
+    const [after] = await Promise.all([page.waitForEvent('download'), draft.locator('[data-workflow-export]').click()]);
+    expect(JSON.parse(await Bun.file((await after.path())!).text())).toEqual({
+      entry: 'main.lua',
+      files: { ...CRLF_SOURCE.files, 'main.lua': `${CRLF_SOURCE.files['main.lua']}-- synthetic edit` },
+    });
     assertNoBrowserErrors();
   });
 }, 180_000);

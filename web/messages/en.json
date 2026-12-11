@@ -3448,6 +3448,7 @@
 	"workflow_graph_zoom_out": "Zoom out",
 	"workflow_import": "Import workflow source",
 	"workflow_import_failed": "This file cannot be imported as workflow source: {detail}",
+	"workflow_import_problem_duplicate_path": "{path} differs from another path only by letter case",
 	"workflow_import_problem_file_count": "it must contain between 1 and {max} files",
 	"workflow_import_problem_invalid_path": "{path} is not a normalized relative path",
 	"workflow_import_problem_missing_entry": "its entry file is not listed in files",

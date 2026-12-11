@@ -83,6 +83,8 @@
 				return m.workflow_import_problem_file_count({ max: WORKFLOW_MAX_BUNDLE_FILES });
 			case 'invalid-path':
 				return m.workflow_import_problem_invalid_path({ path: problem.path });
+			case 'duplicate-path':
+				return m.workflow_import_problem_duplicate_path({ path: problem.path });
 			case 'not-text':
 				return m.workflow_import_problem_not_text({ path: problem.path });
 			case 'missing-entry':

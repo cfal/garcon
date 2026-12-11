@@ -86,6 +86,17 @@ describe('workflow source files', () => {
 		});
 	});
 
+	it('refuses paths that differ only by letter case, like capture and publication', () => {
+		expect(
+			problem(
+				JSON.stringify({
+					entry: 'main.lua',
+					files: { 'main.lua': '', 'Lib/x.lua': '', 'lib/X.lua': '' },
+				}),
+			),
+		).toEqual({ kind: 'duplicate-path', path: 'lib/X.lua' });
+	});
+
 	it('enforces the shared file, byte and file-size limits', () => {
 		const files = Object.fromEntries(
 			Array.from({ length: WORKFLOW_MAX_BUNDLE_FILES + 1 }, (_, index) => [`f${index}.lua`, '']),
