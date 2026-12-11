@@ -23,17 +23,18 @@ use garcon_contract::{
     },
 };
 use garcon_execution::managed_operation::{
-    ManagedChatStart, ManagedCheckpoint, ManagedCommandOutcome, ManagedDispatch,
-    ManagedDispatchError, ManagedPointFork, ManagedSignalOccurrence, ManagedStopOutcome,
-    ManagedTurnEvent, ManagedTurnEvidence, ManagedTurnKey, ManagedUnknownReason,
-    observer::ManagedTurnAlreadyWatched,
+    ManagedAttemptFence, ManagedAttemptFenced, ManagedChatStart, ManagedCheckpoint,
+    ManagedCommandOutcome, ManagedDispatch, ManagedDispatchError, ManagedPointFork,
+    ManagedSignalOccurrence, ManagedStopOutcome, ManagedTurnEvent, ManagedTurnEvidence,
+    ManagedTurnKey, ManagedUnknownReason, observer::ManagedWatchError,
 };
 use garcon_js::clock::ManualClock;
 use garcon_stores::workflows::{
     WorkflowJournal, WorkflowJournalOptions,
+    errors::WorkflowStoreErrorKind,
     identity::operation_id,
     records::{
-        AttemptRecord, AttemptStatus, CommitOutcome, DecideRequest, JournalCommit,
+        AbandonRequest, AttemptRecord, AttemptStatus, CommitOutcome, DecideRequest, JournalCommit,
         JournalEventKind, NewOperation, OpenedJournal, OperationRecord, PinnedBundle, Receipt,
         RetryRequest, RunBudget, RunConsent, RunDetail, RunSnapshot, RunSource, RunStatus,
         RunTargets, RunTerminal, StartRunRequest, StopRequest,
@@ -48,6 +49,7 @@ use tokio::{
 };
 
 use super::{
+    super::evaluation_worker::EvaluationBudget,
     DriverDeps, WorkflowDriver,
     ports::{
         AdmissionGeneration, ApprovedLaunch, LaunchAdmission, LaunchCheck, ManagedExecution,
@@ -55,6 +57,7 @@ use super::{
     },
 };
 
+mod bounds;
 mod races;
 mod recovery;
 mod signals;
@@ -209,7 +212,12 @@ impl LaunchAdmission for FakeAdmission {
             .borrow()
             .as_ref()
             .is_some_and(|(call, _)| *call == self.calls.get());
-        if gated && let Some((_, held)) = self.gate.borrow_mut().take() {
+        let held = if gated {
+            self.gate.borrow_mut().take()
+        } else {
+            None
+        };
+        if let Some((_, held)) = held {
             let _ = held.await;
         }
         self.checks.borrow_mut().push(Checked {
@@ -256,16 +264,24 @@ pub(super) struct Dispatched {
     workflow_input: Option<String>,
     executor_id: Option<String>,
     checkpoint: Option<ManagedCheckpoint>,
+    fence: ManagedAttemptFence,
     watched: bool,
     claimed: bool,
+}
+
+struct Hold {
+    released: oneshot::Receiver<()>,
+    after_acceptance: bool,
 }
 
 pub(super) struct FakeManaged {
     journal: Rc<WorkflowJournal>,
     replies: RefCell<VecDeque<Reply>>,
-    hold: RefCell<Option<oneshot::Receiver<()>>>,
+    hold: RefCell<Option<Hold>>,
     dispatched: RefCell<Vec<Dispatched>>,
+    accepted: Cell<usize>,
     stops: RefCell<Vec<ManagedTurnKey>>,
+    fenced_stops: RefCell<Vec<bool>>,
     watches: RefCell<HashMap<String, mpsc::UnboundedSender<ManagedTurnEvent>>>,
 }
 
@@ -274,10 +290,31 @@ impl FakeManaged {
         self.replies.borrow_mut().push_back(reply);
     }
 
-    fn hold_next(&self) -> oneshot::Sender<()> {
-        let (release, held) = oneshot::channel();
-        self.hold.replace(Some(held));
+    fn hold_before_fence(&self) -> oneshot::Sender<()> {
+        self.hold(false)
+    }
+
+    fn hold_after_acceptance(&self) -> oneshot::Sender<()> {
+        self.hold(true)
+    }
+
+    fn hold(&self, after_acceptance: bool) -> oneshot::Sender<()> {
+        let (release, released) = oneshot::channel();
+        self.hold.replace(Some(Hold {
+            released,
+            after_acceptance,
+        }));
         release
+    }
+
+    async fn release_hold(&self, after_acceptance: bool) {
+        let held = self
+            .hold
+            .borrow_mut()
+            .take_if(|hold| hold.after_acceptance == after_acceptance);
+        if let Some(hold) = held {
+            let _ = hold.released.await;
+        }
     }
 
     fn count(&self) -> usize {
@@ -343,15 +380,20 @@ impl FakeManaged {
         let claimed = attempts.iter().any(|attempt| {
             attempt.status == AttemptStatus::Claimed && attempt.reservation.turn_id == turn.turn_id
         });
+        let fence = dispatched.fence.clone();
         self.dispatched.borrow_mut().push(Dispatched {
             watched: self.watches.borrow().contains_key(turn.chat_id.as_str()),
             claimed,
             ..dispatched
         });
-        let held = self.hold.borrow_mut().take();
-        if let Some(held) = held {
-            let _ = held.await;
+        self.release_hold(false).await;
+        if fence.is_closed() {
+            return Err(ManagedDispatchError::Refused(Box::new(
+                ManagedAttemptFenced,
+            )));
         }
+        self.accepted.set(self.accepted.get() + 1);
+        self.release_hold(true).await;
         match self
             .replies
             .borrow_mut()
@@ -383,13 +425,10 @@ impl TurnEvents for FakeEvents {
 
 #[async_trait(?Send)]
 impl ManagedExecution for FakeManaged {
-    fn watch(
-        &self,
-        turn: ManagedTurnKey,
-    ) -> Result<Box<dyn TurnEvents>, ManagedTurnAlreadyWatched> {
+    fn watch(&self, turn: ManagedTurnKey) -> Result<Box<dyn TurnEvents>, ManagedWatchError> {
         let mut watches = self.watches.borrow_mut();
         if watches.contains_key(turn.chat_id.as_str()) {
-            return Err(ManagedTurnAlreadyWatched {
+            return Err(ManagedWatchError::AlreadyWatched {
                 chat_id: turn.chat_id.to_string(),
             });
         }
@@ -415,6 +454,7 @@ impl ManagedExecution for FakeManaged {
                 .map(|input| input.as_str().to_owned()),
             executor_id: request.input.executor_id,
             checkpoint: None,
+            fence: request.fence,
             watched: false,
             claimed: false,
         };
@@ -436,6 +476,7 @@ impl ManagedExecution for FakeManaged {
             workflow_input: None,
             executor_id: None,
             checkpoint: Some(request.checkpoint),
+            fence: request.fence,
             watched: false,
             claimed: false,
         };
@@ -443,6 +484,12 @@ impl ManagedExecution for FakeManaged {
     }
 
     async fn stop(&self, turn: &ManagedTurnKey) -> ExecutionOperationResult<ManagedStopOutcome> {
+        let fenced = self
+            .dispatched
+            .borrow()
+            .iter()
+            .any(|dispatched| dispatched.turn == *turn && dispatched.fence.is_closed());
+        self.fenced_stops.borrow_mut().push(fenced);
         self.stops.borrow_mut().push(turn.clone());
         Ok(ManagedStopOutcome::InterruptRequested)
     }
@@ -489,20 +536,22 @@ async fn open_journal(dir: &Path) -> (Rc<WorkflowJournal>, OpenedJournal) {
     (Rc::new(journal), opened)
 }
 
-fn compose(journal: &Rc<WorkflowJournal>) -> Composed {
+fn compose(journal: &Rc<WorkflowJournal>, budget: Option<EvaluationBudget>) -> Composed {
     let managed = Rc::new(FakeManaged {
         journal: journal.clone(),
         replies: RefCell::default(),
         hold: RefCell::default(),
         dispatched: RefCell::default(),
+        accepted: Cell::new(0),
         stops: RefCell::default(),
+        fenced_stops: RefCell::default(),
         watches: RefCell::default(),
     });
     let admission = Rc::new(FakeAdmission::default());
     let allocation_fails = Rc::new(Cell::new(false));
     let next_chat = Rc::new(Cell::new(1_700_000_000_000_001u64));
     let next_id = Rc::new(Cell::new(0u64));
-    let driver = WorkflowDriver::new(DriverDeps {
+    let deps = DriverDeps {
         journal: journal.clone(),
         managed: managed.clone(),
         admission: admission.clone(),
@@ -521,7 +570,11 @@ fn compose(journal: &Rc<WorkflowJournal>) -> Composed {
             next_id.set(next_id.get() + 1);
             format!("id-{}", next_id.get())
         }),
-    });
+    };
+    let driver = match budget {
+        Some(budget) => WorkflowDriver::with_budget(deps, budget),
+        None => WorkflowDriver::new(deps),
+    };
     Composed {
         driver,
         managed,
@@ -532,18 +585,26 @@ fn compose(journal: &Rc<WorkflowJournal>) -> Composed {
 
 impl Harness {
     async fn open() -> Self {
-        let dir = tempfile::tempdir().expect("temporary workspace");
-        let (journal, _) = open_journal(dir.path()).await;
-        Self::composed(dir, journal)
+        Self::open_with(None).await
     }
 
-    fn composed(dir: tempfile::TempDir, journal: Rc<WorkflowJournal>) -> Self {
+    async fn open_with(budget: Option<EvaluationBudget>) -> Self {
+        let dir = tempfile::tempdir().expect("temporary workspace");
+        let (journal, _) = open_journal(dir.path()).await;
+        Self::composed(dir, journal, budget)
+    }
+
+    fn composed(
+        dir: tempfile::TempDir,
+        journal: Rc<WorkflowJournal>,
+        budget: Option<EvaluationBudget>,
+    ) -> Self {
         let Composed {
             driver,
             managed,
             admission,
             allocation_fails,
-        } = compose(&journal);
+        } = compose(&journal, budget);
         Self {
             dir,
             journal,
@@ -558,7 +619,7 @@ impl Harness {
         self.driver.drain().await;
         self.journal.close().await;
         let (journal, opened) = open_journal(self.dir.path()).await;
-        (Self::composed(self.dir, journal), opened)
+        (Self::composed(self.dir, journal, None), opened)
     }
 
     async fn close(self) {
@@ -902,6 +963,7 @@ fn a_changed_recorded_call_blocks_the_run_without_dispatch() {
                         data: WorkflowData::new(),
                         fork_source: None,
                         causes: Vec::new(),
+                        source: None,
                     }],
                     subscriptions: Vec::new(),
                     deliveries: Vec::new(),
