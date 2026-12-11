@@ -38,7 +38,9 @@ use super::protocol::{AcpJsonRpcId, AcpJsonRpcMessage};
 use super::shutdown::{AcpChild, AcpShutdown};
 use super::timers::delay;
 use exit::deliver_exit;
-use garcon_agents_common::lifecycle::process_exit_fence::TerminatingProcess;
+use garcon_agents_common::lifecycle::process_exit_fence::{
+    DEFAULT_TIMINGS, TerminatingProcess, UnconfirmedProcessExit,
+};
 use garcon_agents_common::lifecycle::process_group::{
     PreparedProcessGroupChild, ProcessGroupChild,
 };
@@ -51,6 +53,9 @@ const MAX_OUTPUT_DURING_SEND: usize = 4 * 1024 * 1024;
 const READ_CHUNK: usize = 64 * 1024;
 const MAX_OUTPUT_LINE_BYTES: usize = 16 * 1024 * 1024;
 const STDOUT_EXIT_DRAIN_LIMIT: Duration = Duration::from_millis(100);
+const EXIT_CONFIRM_LIMIT: Duration =
+    Duration::from_millis(DEFAULT_TIMINGS.term_ms + DEFAULT_TIMINGS.kill_ms + 1_000);
+const TRANSPORT_CHILD: &str = "ACP transport child";
 
 pub use garcon_agents_common::lifecycle::process_control::TerminationSignal as AcpSignal;
 pub use process::{
@@ -68,6 +73,8 @@ pub type SentCallback = Rc<dyn Fn() -> ExecutorResult<()>>;
 
 pub type ReplyCallback = Rc<dyn Fn(AcpReply<'_>) -> ExecutorResult<()>>;
 
+pub type RequestIdCallback = Rc<dyn Fn(AcpJsonRpcId)>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AcpOutputDuringWrite {
     Hold,
@@ -80,6 +87,7 @@ pub struct AcpRequestOptions {
     pub pause_stdout: Option<watch::Receiver<bool>>,
     pub on_sent: Option<SentCallback>,
     pub on_reply: Option<ReplyCallback>,
+    pub on_request_id: Option<RequestIdCallback>,
     pub output_during_write: Option<AcpOutputDuringWrite>,
     pub timeout_ms: Option<f64>,
 }
@@ -308,6 +316,9 @@ impl AcpTransport {
             state.next_id += 1;
             id
         };
+        if let Some(on_request_id) = &options.on_request_id {
+            on_request_id(id.clone());
+        }
         let override_timeout = options.timeout_ms.map(RequestTimeout::from_ms);
         let timeout = override_timeout.as_ref().unwrap_or(&self.0.request_timeout);
         let (settle, settled) = oneshot::channel();
@@ -428,6 +439,21 @@ impl AcpTransport {
     pub fn close(&self) {
         self.0
             .close_with_error(shared_error("ACP transport closed"), AcpSignal::Sigterm);
+    }
+
+    pub fn close_confirmed(
+        &self,
+    ) -> impl Future<Output = Result<(), UnconfirmedProcessExit>> + use<> {
+        let closed = self.0.close_for_release();
+        async move {
+            let Some((exited, child)) = closed else {
+                return Ok(());
+            };
+            match tokio::time::timeout(EXIT_CONFIRM_LIMIT, exited).await {
+                Ok(Ok(_)) => Ok(()),
+                _ => Err(UnconfirmedProcessExit::new(vec![child])),
+            }
+        }
     }
 
     pub fn on_rpc_message(

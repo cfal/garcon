@@ -214,6 +214,10 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
             Shape::CallWith("Rc::new", "AcpExecution"),
         ),
         (
+            "garcon-agent-fx/src/lib.rs",
+            Shape::CallWith("Rc::new", "AcpExecution"),
+        ),
+        (
             "garcon-agent-amp/src/lib.rs",
             Shape::CallWith("Rc::new", "CliTurnExecution::new"),
         ),
@@ -299,10 +303,11 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
     audit_covers_every_publishing_crate(&captures, &emits);
 }
 
-const SHARED_RUNTIMES: [(&str, &str); 4] = [
+const SHARED_RUNTIMES: [(&str, &str); 5] = [
     ("garcon-agent-amp", "garcon-agents-common/src/cli_turn/"),
     ("garcon-agent-antigravity", "garcon-agents-acp/src/"),
     ("garcon-agent-cursor", "garcon-agents-acp/src/"),
+    ("garcon-agent-fx", "garcon-agents-acp/src/"),
     ("garcon-agent-factory", "garcon-agents-common/src/cli_turn/"),
 ];
 

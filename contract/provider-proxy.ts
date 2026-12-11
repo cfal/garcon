@@ -1,6 +1,6 @@
 export const DEFAULT_NO_PROXY = 'localhost,127.0.0.1';
 export const NATIVE_AGENT_IDS = ['claude', 'codex', 'antigravity'] as const;
-export const OTHER_AGENT_IDS = ['amp', 'cursor', 'factory', 'opencode', 'pi'] as const;
+export const OTHER_AGENT_IDS = ['amp', 'cursor', 'factory', 'fx', 'opencode', 'pi'] as const;
 export type ProxyAgentId = typeof NATIVE_AGENT_IDS[number] | typeof OTHER_AGENT_IDS[number];
 
 export type ProviderProxyPolicy =

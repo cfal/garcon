@@ -36,6 +36,10 @@ pub(crate) struct AcpChild {
 }
 
 impl AcpChild {
+    pub(crate) fn key(&self) -> &str {
+        &self.key
+    }
+
     pub(crate) fn terminate(&self, signal: TerminationSignal) {
         if signal == TerminationSignal::Sigkill {
             let _ = self.process.kill(signal);

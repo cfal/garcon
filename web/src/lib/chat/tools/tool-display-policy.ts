@@ -21,6 +21,17 @@ function hasEmptyRequiredInput(tool: ToolUseChatMessage | undefined): boolean {
 			return tool.query === '';
 		case 'claude-monitor-tool-use':
 			return tool.description === '';
+		case 'fx-shell-tool-use':
+			return tool.sessionId === '';
+		case 'fx-monitor-tool-use':
+			return (tool.action === 'start' && tool.command === '') || (tool.action === 'stop' && tool.id === '');
+		case 'fx-subagent-tool-use':
+			return (tool.action === 'message' && (tool.agent === '' || tool.message === ''))
+				|| (['stop', 'approve', 'deny'].includes(tool.action) && tool.agent === '');
+		case 'fx-vision-tool-use':
+			return tool.focus === '';
+		case 'fx-install-skill-tool-use':
+			return tool.source === '';
 		case 'exec-tool-use':
 			return tool.code === '';
 		case 'read-tool-use':

@@ -16,6 +16,11 @@ import {
 	CodexSubagentToolUseMessage,
 	EditToolUseMessage,
 	ExecToolUseMessage,
+	FxShellToolUseMessage,
+	FxMonitorToolUseMessage,
+	FxSubagentToolUseMessage,
+	FxVisionToolUseMessage,
+	FxInstallSkillToolUseMessage,
 	WaitToolUseMessage,
 	ExitPlanModeToolUseMessage,
 	ExternalToolUseMessage,
@@ -367,6 +372,20 @@ describe('ChatToolEventRenderer', () => {
 		expect(container.textContent).toContain('synthetic-events');
 		expect(container.textContent).toContain('"persistent": true');
 		expect(container.textContent).toContain('synthetic.invalid');
+	});
+
+	it.each([
+		[new FxShellToolUseMessage('', 'fx-shell', 'stop', 'shell-1', undefined, undefined, true), 'Shell', 'shell-1'],
+		[new FxMonitorToolUseMessage('', 'fx-monitor', 'start', 'printf watch', 'Synthetic watch'), 'Monitor', 'Synthetic watch'],
+		[new FxSubagentToolUseMessage('', 'fx-subagent', 'message', 'reviewer', undefined, 'Inspect'), 'Subagent', 'reviewer'],
+		[new FxVisionToolUseMessage('', 'fx-vision', 'Compare images', [1, 2]), 'Vision', 'Compare images'],
+		[new FxInstallSkillToolUseMessage('', 'fx-install', 'example/synthetic@skill'), 'Install skill', 'example/synthetic@skill'],
+	] as const)('renders %s through its explicit typed fx contract', (toolMessage, label, value) => {
+		const { container } = render(ChatToolEventRenderer, {
+			toolMessage, mode: 'input', autoExpandTools: true,
+		});
+		expect(screen.getByText(label)).toBeTruthy();
+		expect(container.textContent).toContain(value);
 	});
 
 	it('keeps Edit collapsed when autoExpandTools is disabled and defaultOpen is false', () => {

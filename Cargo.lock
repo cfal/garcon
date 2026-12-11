@@ -1273,6 +1273,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "garcon-agent-fx"
+version = "0.5.1"
+dependencies = [
+ "async-trait",
+ "futures",
+ "garcon-agents-acp",
+ "garcon-agents-common",
+ "garcon-base",
+ "garcon-contract",
+ "garcon-interface",
+ "garcon-js",
+ "indexmap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
 name = "garcon-agent-opencode"
 version = "0.5.1"
 dependencies = [
@@ -1690,6 +1711,7 @@ dependencies = [
  "garcon-agent-cursor",
  "garcon-agent-direct",
  "garcon-agent-factory",
+ "garcon-agent-fx",
  "garcon-agent-opencode",
  "garcon-agent-pi",
  "garcon-agent-shell",

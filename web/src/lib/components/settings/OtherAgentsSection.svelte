@@ -20,6 +20,7 @@
 		amp: 'amp login',
 		cursor: 'cursor-agent login',
 		factory: 'droid',
+		fx: 'fx login',
 		opencode: 'opencode auth login',
 		pi: 'pi',
 	};

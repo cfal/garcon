@@ -9,9 +9,9 @@ pub use crate::user_message_presentation::{
 pub use messages::*;
 pub use tool_use::{
     BackgroundTaskAction, CodexSubagentAction, CodexSubagentDetails, CodexSubagentInputItem,
-    CodexSubagentLifecycleSource, CodexSubagentState, CodexSubagentStatus, ToolUseChatMessage,
-    codex_subagent_source_fingerprint, codex_subagent_source_fingerprint_utf16,
-    parse_tool_use_message,
+    CodexSubagentLifecycleSource, CodexSubagentState, CodexSubagentStatus, FxMonitorAction,
+    FxShellAction, FxSubagentAction, ToolUseChatMessage, codex_subagent_source_fingerprint,
+    codex_subagent_source_fingerprint_utf16, parse_tool_use_message,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

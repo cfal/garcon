@@ -24,6 +24,7 @@ use garcon_agents_common::execution::runtime_events::{
 };
 
 use super::*;
+use crate::client::AcpPromptSessionParams;
 use crate::event_converter::{
     AcpBlockingRequestToolUse, AcpCustomRequest, AcpRuntimeBoundary, AcpSessionUpdateContext,
     as_object, as_string,
@@ -337,6 +338,7 @@ impl AcpAgentRuntime {
             };
             let prompts = AcpTurnPrompts::new(AcpTurnPromptEvents {
                 steering: self.0.policy.steering.clone(),
+                delivery: self.0.policy.steering_delivery.clone(),
                 take_failure: Rc::new({
                     let context = context.clone();
                     move || {
@@ -538,6 +540,10 @@ impl AcpAgentRuntime {
             return;
         }
         session.borrow_mut().last_activity_at = self.0.clock.now_ms();
+        let prompts = turn.borrow().prompts.clone();
+        if prompts.observe_delivery(params) {
+            return;
+        }
         let context = self.session_update_context(session);
         let mut rows = self.0.converter.from_session_update(params, &context);
         let flags = {

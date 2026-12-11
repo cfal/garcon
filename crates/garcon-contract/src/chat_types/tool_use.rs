@@ -244,6 +244,39 @@ tool_messages! {
         "persistent" => persistent: Option<bool> [optional],
         "allowedDomains" => allowed_domains: Option<Vec<String>> [optional],
     }
+    FxShell("fx-shell-tool-use") {
+        "action" => action: FxShellAction [required],
+        "sessionId" => session_id: String [required],
+        "chars" => chars: Option<String> [optional],
+        "yieldTimeMs" => yield_time_ms: Option<Number> [optional],
+        "force" => force: Option<bool> [optional],
+    }
+    FxMonitor("fx-monitor-tool-use") {
+        "action" => action: FxMonitorAction [required],
+        "command" => command: Option<String> [optional],
+        "label" => label: Option<String> [optional],
+        "id" => id: Option<String> [optional],
+    }
+    FxSubagent("fx-subagent-tool-use") {
+        "action" => action: FxSubagentAction [required],
+        "agent" => agent: Option<String> [optional],
+        "agents" => agents: Option<Vec<String>> [optional],
+        "message" => message: Option<String> [optional],
+        "instructions" => instructions: Option<String> [optional],
+        "report" => report: Option<String> [optional],
+        "model" => model: Option<String> [optional],
+        "effort" => effort: Option<String> [optional],
+        "profile" => profile: Option<String> [optional],
+    }
+    FxVision("fx-vision-tool-use") {
+        "imageIds" => image_ids: Option<Vec<Number>> [optional],
+        "paths" => paths: Option<Vec<String>> [optional],
+        "focus" => focus: String [required],
+    }
+    FxInstallSkill("fx-install-skill-tool-use") {
+        "source" => source: String [required],
+        "skill" => skill: Option<String> [optional],
+    }
     External("external-tool-use") {
         "name" => name: String [required],
         "input" => input: Opaque [required],
@@ -280,6 +313,69 @@ impl BackgroundTaskAction {
             "status" => Some(Self::Status),
             "stop" => Some(Self::Stop),
             "send_input" => Some(Self::SendInput),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FxShellAction {
+    Interact,
+    Stop,
+}
+
+impl FxShellAction {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "interact" => Some(Self::Interact),
+            "stop" => Some(Self::Stop),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FxMonitorAction {
+    Start,
+    List,
+    Stop,
+}
+
+impl FxMonitorAction {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "start" => Some(Self::Start),
+            "list" => Some(Self::List),
+            "stop" => Some(Self::Stop),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FxSubagentAction {
+    Message,
+    Wait,
+    Status,
+    Stop,
+    Close,
+    Approve,
+    Deny,
+}
+
+impl FxSubagentAction {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "message" => Some(Self::Message),
+            "wait" => Some(Self::Wait),
+            "status" => Some(Self::Status),
+            "stop" => Some(Self::Stop),
+            "close" => Some(Self::Close),
+            "approve" => Some(Self::Approve),
+            "deny" => Some(Self::Deny),
             _ => None,
         }
     }
@@ -476,6 +572,16 @@ fn parse_codex_subagent_details(value: &Value) -> CodexSubagentDetails {
         },
         source_fingerprint: text("sourceFingerprint"),
     }
+}
+
+fn as_optional_numbers(value: &Value) -> Option<Vec<Number>> {
+    Some(
+        value
+            .as_array()?
+            .iter()
+            .filter_map(as_optional_number)
+            .collect(),
+    )
 }
 
 fn opaque_record(value: &Value) -> Opaque {
@@ -758,6 +864,49 @@ pub fn parse_tool_use_message(value: &Value) -> Option<ToolUseChatMessage> {
             web_socket_protocols: as_optional_string_array(get("webSocketProtocols")),
             persistent: flag("persistent"),
             allowed_domains: as_optional_string_array(get("allowedDomains")),
+        },
+        "fx-shell-tool-use" => ToolUseChatMessage::FxShell {
+            timestamp,
+            tool_id,
+            action: FxShellAction::parse(get("action").as_str()?)?,
+            session_id: optional("sessionId")?,
+            chars: optional("chars"),
+            yield_time_ms: numeric("yieldTimeMs"),
+            force: flag("force"),
+        },
+        "fx-monitor-tool-use" => ToolUseChatMessage::FxMonitor {
+            timestamp,
+            tool_id,
+            action: FxMonitorAction::parse(get("action").as_str()?)?,
+            command: optional("command"),
+            label: optional("label"),
+            id: optional("id"),
+        },
+        "fx-subagent-tool-use" => ToolUseChatMessage::FxSubagent {
+            timestamp,
+            tool_id,
+            action: FxSubagentAction::parse(get("action").as_str()?)?,
+            agent: optional("agent"),
+            agents: as_optional_string_array(get("agents")),
+            message: optional("message"),
+            instructions: optional("instructions"),
+            report: optional("report"),
+            model: optional("model"),
+            effort: optional("effort"),
+            profile: optional("profile"),
+        },
+        "fx-vision-tool-use" => ToolUseChatMessage::FxVision {
+            timestamp,
+            tool_id,
+            image_ids: as_optional_numbers(get("imageIds")),
+            paths: as_optional_string_array(get("paths")),
+            focus: optional("focus")?,
+        },
+        "fx-install-skill-tool-use" => ToolUseChatMessage::FxInstallSkill {
+            timestamp,
+            tool_id,
+            source: optional("source")?,
+            skill: optional("skill"),
         },
         "external-tool-use" => ToolUseChatMessage::External {
             timestamp,
