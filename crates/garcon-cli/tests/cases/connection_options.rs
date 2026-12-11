@@ -1,4 +1,4 @@
-use garcon_cases::{CaseError, replay, text, unknown};
+use garcon_cases::{CaseError, replay, unknown};
 use garcon_cli::{
     args::{
         connection_options::{connection_command_prefix, connection_option_entries},
@@ -28,18 +28,20 @@ fn connection_options_match_bun() {
 }
 
 #[test]
-fn shell_quoting_matches_bun() {
-    replay(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/shell-quote"),
-        |function, args| {
-            if function != "shellQuote" {
-                return Err(CaseError::unhandled(function));
-            }
-            Ok(json!(shell_quote(
-                text(function, args.first())?.expect("recorded string")
-            )))
-        },
-    );
+fn quotes_shell_arguments() {
+    for (input, expected) in [
+        ("", "''"),
+        ("plain", "'plain'"),
+        ("a'b''c'", "'a'\"'\"'b'\"'\"''\"'\"'c'\"'\"''"),
+        (
+            "$HOME; $(echo 'text')\nnext line",
+            "'$HOME; $(echo '\"'\"'text'\"'\"')\nnext line'",
+        ),
+        ("C:\\with space\\\"file\"", "'C:\\with space\\\"file\"'"),
+        ("\u{212a}\u{1f680}\t\0", "'\u{212a}\u{1f680}\t\0'"),
+    ] {
+        assert_eq!(shell_quote(input), expected, "{input:?}");
+    }
 }
 
 #[test]
