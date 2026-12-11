@@ -6,6 +6,8 @@ use std::{
 
 use serde_json::Value;
 
+use crate::markers;
+
 pub struct Case {
     pub id: String,
     pub function: String,
@@ -35,9 +37,12 @@ fn parse_case(line: &str) -> Result<Case, String> {
     let Some(Value::Array(args)) = fields.shift_remove("args") else {
         return Err(format!("case {id}: `args` is not an array"));
     };
-    let Some(result) = fields.shift_remove("result") else {
+    let Some(mut result) = fields.shift_remove("result") else {
         return Err(format!("case {id}: no `result`"));
     };
+    let mut args = args;
+    markers::expand_repeats(args.iter_mut().chain(std::iter::once(&mut result)))
+        .map_err(|error| format!("case {id}: {error}"))?;
     Ok(Case {
         id,
         function,
@@ -99,6 +104,45 @@ mod tests {
         assert!(
             read_error(&format!("{CASE}\n{CASE}"))
                 .ends_with("cases.jsonl:2: duplicate case ID parse#0")
+        );
+    }
+
+    #[test]
+    fn repeat_markers_in_arguments_and_results_read_as_their_text() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            directory.path().join("cases.jsonl"),
+            r#"{"id":"f#0","fn":"f","args":[{"$":"repeat","value":["a",["bc",2]]}],"result":{"$":"repeat","value":[["x",3]]}}"#,
+        )
+        .unwrap();
+        let corpus = read(directory.path()).unwrap();
+        assert_eq!(corpus.cases[0].args, [Value::from("abcbc")]);
+        assert_eq!(corpus.cases[0].result, Value::from("xxx"));
+    }
+
+    #[test]
+    fn a_malformed_repeat_marker_reports_its_line_and_case() {
+        let error = read_error(&format!(
+            "{CASE}\n{}",
+            r#"{"id":"f#1","fn":"f","args":[{"$":"repeat","value":[["",1]]}],"result":null}"#
+        ));
+        assert!(
+            error.contains("cases.jsonl:2: case f#1: a repeated run"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn repeat_markers_past_the_byte_limit_report_their_line_and_case() {
+        let half = markers::MAX_EXPANDED_BYTES / 2;
+        let error = read_error(&format!(
+            r#"{CASE}
+{{"id":"f#2","fn":"f","args":[{{"$":"repeat","value":[["a",{half}]]}}],"result":{{"$":"repeat","value":[["b",{}]]}}}}"#,
+            half + 1
+        ));
+        assert!(
+            error.contains("cases.jsonl:2: case f#2: repeat markers in one case expand beyond"),
+            "{error}"
         );
     }
 
