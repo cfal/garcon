@@ -1,5 +1,7 @@
 import {
 	abandonWorkflowOperation,
+	addWorkflowItem,
+	addWorkflowOperation,
 	archiveWorkflowRun,
 	captureWorkflow,
 	decideWorkflowOperation,
@@ -88,11 +90,13 @@ export function createWorkflowWorkspace(
 			getRun: getWorkflowRun,
 			getBundle: getWorkflowBundle,
 			decide: decideWorkflowOperation,
+			addItem: addWorkflowItem,
+			addOperation: addWorkflowOperation,
 			stop: stopWorkflowRun,
 			retry: retryWorkflowOperation,
 			abandon: abandonWorkflowOperation,
 			archive: archiveWorkflowRun,
-			previewBudget: (request) => previewWorkflowBudget(request),
+			previewBudget: previewWorkflowBudget,
 			extendBudget: extendWorkflowBudget,
 		},
 		editorSettings: () => ({

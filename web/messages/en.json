@@ -3600,6 +3600,7 @@
 	"workflow_trace_list": "List",
 	"workflow_trace_list_label": "Operations",
 	"workflow_trace_load_more": "Load more operations",
+	"workflow_trace_page_limit": "Showing the first {count} operations; later operations are not loaded.",
 	"workflow_trace_view_label": "Trace view",
 	"workflow_untitled": "Untitled workflow",
 	"workflow_unused_title": "Unused scenario responses",

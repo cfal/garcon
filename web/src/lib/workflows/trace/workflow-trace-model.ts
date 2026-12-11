@@ -19,8 +19,8 @@ export type WorkflowTraceCapabilities =
 			readonly kind: 'live';
 			readonly chatId: string | null;
 			readonly canDecide: boolean;
-			readonly canRetry: boolean;
-			readonly canAbandon: boolean;
+			readonly retryAttempt: number | null;
+			readonly abandonAttempt: number | null;
 	  };
 
 export interface WorkflowTraceNode {
@@ -60,6 +60,7 @@ export interface WorkflowTraceModel {
 
 export interface WorkflowLiveTraceContext {
 	readonly runActive: boolean;
+	readonly runAbandonable: boolean;
 }
 
 export function resultText(result: JsonValue | undefined): string | null {
@@ -136,8 +137,11 @@ function liveCapabilities(
 		kind: 'live',
 		chatId: confirmedChat?.chatId ?? null,
 		canDecide: context.runActive && awaiting && operation.kind === 'user_decision',
-		canRetry: context.runActive && operation.status === 'failed' && latest?.status === 'failed',
-		canAbandon: context.runActive && operation.status === 'unknown',
+		retryAttempt:
+			context.runActive && operation.status === 'failed' && latest?.status === 'failed'
+				? latest.number
+				: null,
+		abandonAttempt: context.runAbandonable && latest?.status === 'unknown' ? latest.number : null,
 	};
 }
 
@@ -145,7 +149,7 @@ export function buildWorkflowTraceModel(
 	origin: WorkflowTraceOrigin,
 	trace: readonly WorkflowTraceOperation[],
 	pending: readonly WorkflowPendingFixture[],
-	live: WorkflowLiveTraceContext = { runActive: false },
+	live: WorkflowLiveTraceContext = { runActive: false, runAbandonable: false },
 ): WorkflowTraceModel {
 	const operationIds = new Set(trace.map((operation) => operation.id));
 	const awaitingIds = new Set(pending.map((entry) => entry.operationId));
