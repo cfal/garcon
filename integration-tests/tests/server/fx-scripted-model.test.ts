@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { AgentAuthStatus } from '../../../contract/agent-execution.js';
 import { assistantContents, countUserContent, messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
+import { fxProbeFixtureOptions, readFxPromptTerminals } from '../../support/fx-acp-probe.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import { withIntegrationFixture, type IntegrationDirectories, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { LIVE_TURN_TIMEOUT_MS, waitForVisibleResponse } from '../../support/live-agent.js';
@@ -529,14 +530,20 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
       const turn = await fixture.client.startChat(scriptedFxStartRequest({
         chatId, projectPath: fixture.executionDirs.project, command: 'trigger the model error',
       }));
-      expect((await fixture.client.waitForTurnTerminal(chatId, turn.turnId, {
+      const terminal = await fixture.client.waitForTurnTerminal(chatId, turn.turnId, {
         afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
-      })).type).toBe('agent-run-failed');
+      });
+      const nativeTerminals = await readFxPromptTerminals(fixture.executionDirs.home);
+      expect(nativeTerminals).toEqual([
+        expect.objectContaining({ stopReason: 'refusal', error: null }),
+      ]);
+      expect(terminal.type, JSON.stringify(nativeTerminals)).toBe('agent-run-failed');
 
       const failed = (await fixture.client.getMessages(chatId)).messages;
       expect(messagesOfType(failed, 'error').map((message) => message.content))
-        .toEqual([expect.stringContaining('Scripted request rejected.')]);
-      expect(assistantContents(failed)).toEqual([]);
+        .toEqual(['Vercel fx refused the prompt.']);
+      const partial = assistantContents(failed);
+      expect(partial).toEqual([expect.stringContaining('Scripted request rejected.')]);
       const session = await fxNativeSession(fixture, chatId);
       const nextCursor = fixture.client.markEvents();
       const next = await fixture.client.runChat(scriptedFxRunRequest({ chatId, command: 'try again' }));
@@ -544,11 +551,14 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
 
       expect((await fxNativeSession(fixture, chatId)).agentSessionId).toBe(session.agentSessionId);
       const recovered = (await fixture.client.getMessages(chatId)).messages;
-      expect(assistantContents(recovered)).toEqual([reply]);
+      expect(assistantContents(recovered)).toEqual([...partial, reply]);
+      expect(fixture.client.eventsSince(cursor).filter((event) =>
+        (event.type === 'agent-run-failed' || event.type === 'agent-run-finished')
+        && event.chatId === chatId && event.turnId === turn.turnId)).toEqual([terminal]);
       expect(countUserContent(recovered, 'trigger the model error')).toBe(1);
       expect(testEnvironment.model.requests().at(-1)?.userTexts).not.toContain('trigger the model error');
       testEnvironment.model.assertSettled();
-    }, testEnvironment.fixtureOptions);
+    }, fxProbeFixtureOptions(testEnvironment.fixtureOptions, FX_BINARY));
   }, TURN_TIMEOUT_MS);
 
   test('resumes the native session after a server restart without replaying the first turn', async () => {

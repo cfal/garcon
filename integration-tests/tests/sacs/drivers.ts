@@ -53,7 +53,7 @@ import type {
   SacsPreparedHistorySource,
 } from './driver.js';
 
-const STEERING = { kind: 'steering' } as const;
+const STEERING = { kind: 'steering', acknowledgement: 'during-model-hold' } as const;
 const NATIVE_SESSIONS = { kind: 'native-sessions' } as const;
 
 async function fileExists(path: string): Promise<boolean> {
@@ -569,7 +569,7 @@ const antigravityDriver: SacsDriverFactory = {
 const fxDriver: SacsDriverFactory = {
   id: 'fx',
   label: 'Vercel fx',
-  steering: STEERING,
+  steering: { kind: 'steering', acknowledgement: 'after-model-release' },
   nativeSessions: NATIVE_SESSIONS,
   nativeHistoryImport: nativeHistoryImport(prepareFxHistorySource),
   forking: null,
