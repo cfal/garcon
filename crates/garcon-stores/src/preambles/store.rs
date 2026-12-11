@@ -15,7 +15,7 @@ use garcon_contract::preambles::{
     PreambleDefinition, PreambleErrorCode, PreambleScope, PreamblesSnapshot, is_preamble_id,
     normalize_preamble,
 };
-use garcon_js::{clock::to_iso_string, json, path::native};
+use garcon_js::{clock::to_iso_string, json};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::fs;
@@ -310,7 +310,7 @@ impl PreambleStore {
         workspace_dir: &str,
         writer: Rc<dyn AtomicBytesWriter>,
     ) -> Result<Rc<Self>> {
-        let path = native::join(&[workspace_dir, "preambles.json"]);
+        let path = Path::new(workspace_dir).join("preambles.json");
         let file = match fs::read(&path).await {
             Ok(raw) => {
                 let raw = String::from_utf8_lossy(&raw);
@@ -332,7 +332,7 @@ impl PreambleStore {
                         );
                     }
                     writer
-                        .write_bytes(Path::new(&path), &payload)
+                        .write_bytes(&path, &payload)
                         .await
                         .map_err(map_catalog_write_error::<PreamblePolicy>)?;
                 }

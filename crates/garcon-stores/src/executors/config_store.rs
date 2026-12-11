@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::future::Future;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use garcon_base::executor_connection_url::{
@@ -25,7 +25,7 @@ use garcon_contract::{
         parse_update_executor_request,
     },
 };
-use garcon_js::{path::native, trim, utf16};
+use garcon_js::{trim, utf16};
 use serde::{Serialize, Serializer, ser::SerializeStruct};
 use serde_json::Value;
 
@@ -128,7 +128,7 @@ struct State {
 }
 
 pub struct ExecutorConfigStore {
-    path: String,
+    path: PathBuf,
     state: RefCell<State>,
     lock: KeyedLock,
     persistence: Persistence,
@@ -159,10 +159,10 @@ impl ExecutorConfigStore {
         executor_id: fn() -> String,
         executor_secret: fn() -> io::Result<String>,
     ) -> Result<Rc<Self>> {
-        let path = native::join(&[workspace, "executors.json"]);
+        let path = Path::new(workspace).join("executors.json");
         assert_private_file(&path).await?;
         let executors = JsonFileStore::default()
-            .read_json_state_file(Path::new(&path), Vec::new, |value| {
+            .read_json_state_file(&path, Vec::new, |value| {
                 normalize_snapshot(&value).map_err(Into::into)
             })
             .await
@@ -387,11 +387,7 @@ impl ExecutorConfigStore {
             version: 1,
             executors: &candidate,
         };
-        if let Err(failure) = self
-            .writer
-            .write_json(Path::new(&self.path), &snapshot)
-            .await
-        {
+        if let Err(failure) = self.writer.write_json(&self.path, &snapshot).await {
             if failure.renamed {
                 self.state.replace(State {
                     executors: candidate,
@@ -549,13 +545,14 @@ fn assert_unique_executors(executors: &[RemoteExecutorConfig]) -> Result<()> {
     Ok(())
 }
 
-fn describe_open_error(path: &str, error: ReadJsonStateError) -> StoreError {
+fn describe_open_error(path: &Path, error: ReadJsonStateError) -> StoreError {
+    let path = path.display().to_string();
     if let ReadJsonStateError::Corrupt(corrupt) = &error
         && let Some(upgrade) = corrupt
             .source()
             .and_then(|cause| cause.downcast_ref::<ExecutorConfigUpgradeError>())
     {
-        let quarantine = corrupt.quarantine_path.as_deref().unwrap_or(path);
+        let quarantine = corrupt.quarantine_path.as_deref().unwrap_or(&path);
         let message = format!(
             "{upgrade} Update a copy of {quarantine} and restore it to {path} before restarting; keep the original backup."
         );

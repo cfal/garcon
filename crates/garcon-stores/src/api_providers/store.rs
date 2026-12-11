@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::future::Future;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use garcon_base::persistence::{DetachedWrites, Persistence};
@@ -25,7 +25,7 @@ use garcon_contract::{
     },
     error_codes::ErrorCode,
 };
-use garcon_js::{Clock, clock::to_iso_string, json, path::native, trim, utf16};
+use garcon_js::{Clock, clock::to_iso_string, json, trim, utf16};
 use indexmap::IndexMap;
 use serde::{Serialize, Serializer, ser::SerializeStruct};
 use serde_json::Value;
@@ -173,7 +173,7 @@ impl Default for Snapshot {
 }
 
 pub struct ApiProviderStore {
-    path: String,
+    path: PathBuf,
     clock: Rc<dyn Clock>,
     snapshot: RefCell<Snapshot>,
     unavailable: Cell<bool>,
@@ -199,10 +199,10 @@ impl ApiProviderStore {
         clock: Rc<dyn Clock>,
         writer: Rc<dyn AtomicJsonWriter<Snapshot>>,
     ) -> Result<Rc<Self>> {
-        let path = native::join(&[config_dir, "api-providers.json"]);
+        let path = Path::new(config_dir).join("api-providers.json");
         tokio::fs::create_dir_all(config_dir).await?;
         let snapshot = JsonFileStore::default()
-            .read_json_state_file(Path::new(&path), Snapshot::default, |raw| {
+            .read_json_state_file(&path, Snapshot::default, |raw| {
                 Ok(normalize_snapshot(&raw, &*clock)?)
             })
             .await?;
@@ -440,11 +440,7 @@ impl ApiProviderStore {
     }
 
     async fn write(&self, snapshot: Snapshot) -> Result<()> {
-        if let Err(error) = self
-            .writer
-            .write_json(Path::new(&self.path), &snapshot)
-            .await
-        {
+        if let Err(error) = self.writer.write_json(&self.path, &snapshot).await {
             if error.renamed {
                 self.unavailable.set(true);
             }

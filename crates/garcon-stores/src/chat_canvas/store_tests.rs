@@ -253,6 +253,8 @@ async fn confirms_a_prior_unlink_is_durable_before_returning_an_accepted_deletio
 #[cfg(unix)]
 #[tokio::test]
 async fn classifies_s_without_masking_systemic_failures() {
+    use std::path::PathBuf;
+
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -266,8 +268,8 @@ async fn classifies_s_without_masking_systemic_failures() {
                 (libc::EIO, false),
                 (libc::EMFILE, false),
             ] {
-                let read = async |path: String| {
-                    if Path::new(&path).file_name().unwrap() == "unreadable.json" {
+                let read = async |path: PathBuf| {
+                    if path.file_name().unwrap() == "unreadable.json" {
                         return Err(std::io::Error::from_raw_os_error(errno));
                     }
                     fs::read(path).await

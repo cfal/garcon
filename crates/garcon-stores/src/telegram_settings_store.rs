@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::error::Error;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::error::{StoreError, StoreResult};
@@ -13,7 +13,7 @@ use garcon_base::persistence::Persistence;
 use garcon_base::subscription::Subscription;
 use garcon_contract::settings::RemoteTelegramStatus;
 use garcon_js::clock::{parse_iso_timestamp, to_iso_string};
-use garcon_js::{Clock, Number, is_safe_integer, path::native, trim};
+use garcon_js::{Clock, Number, is_safe_integer, trim};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -68,7 +68,7 @@ pub struct TelegramPendingRecipientLink {
 }
 
 pub struct TelegramSettingsStore {
-    file_path: String,
+    file_path: PathBuf,
     clock: Rc<dyn Clock>,
     link_code: fn() -> io::Result<String>,
     snapshot: RefCell<TelegramSecrets>,
@@ -100,10 +100,10 @@ impl TelegramSettingsStore {
         writer: Rc<dyn AtomicJsonWriter<NotificationSecretsSnapshot>>,
     ) -> StoreResult<Self> {
         tokio::fs::create_dir_all(config_dir).await?;
-        let file_path = native::join(&[config_dir, "notifications.json"]);
+        let file_path = Path::new(config_dir).join("notifications.json");
         let snapshot = read(&file_path).await?;
         writer
-            .write_json(Path::new(&file_path), &snapshot)
+            .write_json(&file_path, &snapshot)
             .await
             .map_err(|error| error.cause)?;
         Ok(Self {
@@ -274,7 +274,7 @@ impl TelegramSettingsStore {
                 let (result, changed) = update(&mut snapshot.telegram)?;
                 if changed {
                     self.writer
-                        .write_json(Path::new(&self.file_path), &snapshot)
+                        .write_json(&self.file_path, &snapshot)
                         .await
                         .map_err(|error| error.cause)?;
                     self.snapshot.replace(snapshot.telegram);
@@ -359,10 +359,10 @@ fn normalize_snapshot(value: &Value) -> StoreResult<NotificationSecretsSnapshot>
     })
 }
 
-async fn read(path: &str) -> StoreResult<NotificationSecretsSnapshot> {
+async fn read(path: &Path) -> StoreResult<NotificationSecretsSnapshot> {
     Ok(JsonFileStore::default()
         .read_json_state_file(
-            Path::new(path),
+            path,
             || NotificationSecretsSnapshot {
                 version: 1,
                 telegram: TelegramSecrets::default(),

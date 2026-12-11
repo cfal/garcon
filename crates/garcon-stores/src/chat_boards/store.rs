@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{
@@ -11,7 +12,7 @@ use garcon_contract::chat_boards::{
     ChatBoardCatalog, ChatBoardId, is_chat_board_id, normalize_chat_board,
     normalize_chat_board_catalog,
 };
-use garcon_js::{json, path::native};
+use garcon_js::json;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::fs;
@@ -160,11 +161,11 @@ impl ChatBoardStore {
         workspace_dir: &str,
         writer: Rc<dyn AtomicBytesWriter>,
     ) -> Result<Rc<Self>> {
-        let path = native::join(&[workspace_dir, "chat-boards.json"]);
+        let path = Path::new(workspace_dir).join("chat-boards.json");
         let catalog = match fs::read(&path).await {
             Ok(bytes) => parse_text(&String::from_utf8_lossy(&bytes)).map_err(|cause| {
                 LoadChatBoardsError {
-                    path: path.clone(),
+                    path: path.display().to_string(),
                     cause: cause.into(),
                 }
             })?,
