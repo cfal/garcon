@@ -482,6 +482,7 @@ async fn captures_exact_source_bytes_and_bound_unsaved_buffers_into_one_bundle()
         let response: WorkflowCaptureResponse = serde_json::from_value(body).unwrap();
         assert_eq!(response.executor_id, LOCAL_EXECUTOR_ID);
         assert_eq!(response.root_path, ROOT);
+        assert_eq!(response.bundle_digest, response.bundle.digest());
         assert_eq!(
             response.bundle,
             WorkflowBundle {

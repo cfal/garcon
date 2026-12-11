@@ -55,6 +55,8 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
         files: { 'main.lua': WORKER_ENTRY, 'lib/helper.lua': HELPER, 'prompts/draft.md': PROMPT },
       });
       expect(Object.keys(worker.bundle).sort()).toEqual(['entry', 'files']);
+      expect(worker.bundleDigest).toMatch(/^sha256:[0-9a-f]{64}$/);
+      expect((await capture(client, manifest(executorId, workerRoot, FLOW_FILES))).bundleDigest).toBe(worker.bundleDigest);
       expect(worker.files.map(({ path, origin }) => [path, origin])).toEqual([
         ['main.lua', 'file'], ['lib/helper.lua', 'file'], ['prompts/draft.md', 'file'],
       ]);
@@ -81,6 +83,7 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
       const recaptured = await capture(client, manifest(executorId, workerRoot, FLOW_FILES));
       expect(recaptured.bundle.files['main.lua']).toBe('return workflow { name = "Edited after capture" }\n');
       expect(recaptured.files[0]!.revision).not.toBe(entryRevision);
+      expect(recaptured.bundleDigest).not.toBe(worker.bundleDigest);
       expect(worker.bundle).toEqual(pinned);
     }, { executionBackend: backend, projectRoots: 'separate' });
   }, 60_000);

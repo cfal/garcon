@@ -185,15 +185,17 @@ impl Sources<'_> {
                 origin,
             });
         }
-        let (bundle_files, captured) = self.read(resolved).await?;
+        let mut bundle = WorkflowBundle {
+            entry: request.entry,
+            files: BTreeMap::new(),
+        };
+        let captured = self.read(resolved, &mut bundle).await?;
         self.confirm(&root_path, &captured).await?;
         Ok(WorkflowCaptureResponse {
             executor_id: request.executor_id,
             root_path,
-            bundle: WorkflowBundle {
-                entry: request.entry,
-                files: bundle_files,
-            },
+            bundle_digest: bundle.digest(),
+            bundle,
             files: captured,
         })
     }
@@ -216,11 +218,10 @@ impl Sources<'_> {
     async fn read(
         &self,
         files: Vec<Resolved>,
-    ) -> ExecutorResult<(BTreeMap<String, String>, Vec<WorkflowCapturedFile>)> {
-        let mut contents = BTreeMap::new();
+        bundle: &mut WorkflowBundle,
+    ) -> ExecutorResult<Vec<WorkflowCapturedFile>> {
         let mut captured = Vec::with_capacity(files.len());
         let mut revisions = BTreeSet::new();
-        let mut total = 0usize;
         for Resolved { path, origin } in files {
             let (revision, content, origin) = match origin {
                 Origin::File(expected) => {
@@ -245,21 +246,20 @@ impl Sources<'_> {
                     (revision, buffer.content, WorkflowCaptureOrigin::Buffer)
                 }
             };
-            total = total.saturating_add(content.len());
-            if total > WORKFLOW_MAX_BUNDLE_BYTES {
-                return Err(too_large());
-            }
             if !revisions.insert(revision.clone()) {
                 return Err(duplicate(&path));
             }
-            contents.insert(path.clone(), content);
+            bundle.files.insert(path.clone(), content);
+            if bundle.byte_len() > WORKFLOW_MAX_BUNDLE_BYTES {
+                return Err(too_large());
+            }
             captured.push(WorkflowCapturedFile {
                 path,
                 revision,
                 origin,
             });
         }
-        Ok((contents, captured))
+        Ok(captured)
     }
 
     async fn confirm(&self, root: &str, captured: &[WorkflowCapturedFile]) -> ExecutorResult<()> {

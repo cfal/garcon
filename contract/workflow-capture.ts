@@ -33,11 +33,12 @@ export interface WorkflowCapturedFile {
 export interface WorkflowCaptureResponse {
   executorId: string;
   rootPath: string;
+  bundleDigest: string;
   bundle: WorkflowBundle;
   files: WorkflowCapturedFile[];
 }
 
-export function isWorkflowCapturePath(path: string): boolean {
+export function isWorkflowRelativePath(path: string): boolean {
   return path.length > 0
     && new TextEncoder().encode(path).length <= WORKFLOW_MAX_BUNDLE_PATH_BYTES
     && path.split('/').every((segment) =>

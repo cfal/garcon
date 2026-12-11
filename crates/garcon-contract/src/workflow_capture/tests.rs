@@ -51,6 +51,7 @@ fn the_response_carries_the_shared_bundle_shape() {
     let body = json!({
         "executorId": "local",
         "rootPath": "/work/flows",
+        "bundleDigest": "sha256:synthetic",
         "bundle": {"entry": "main.lua", "files": {"main.lua": "return 1\n"}},
         "files": [{"path": "main.lua", "revision": REVISION, "origin": "buffer"}]
     });
@@ -83,41 +84,6 @@ fn ingress_refuses_unknown_fields_and_an_implicit_executor() {
     let mut body = request();
     body["executorId"] = Value::Null;
     assert!(serde_json::from_value::<WorkflowCaptureRequest>(body).is_err());
-}
-
-#[test]
-fn only_normalized_relative_paths_name_bundle_files() {
-    for path in [
-        "main.lua",
-        "lib/helper.lua",
-        "..hidden/x.lua",
-        "a b/c.lua",
-        "unicode-\u{e9}.lua",
-    ] {
-        assert!(is_workflow_capture_path(path), "{path}");
-    }
-    let long = "a".repeat(WORKFLOW_MAX_BUNDLE_PATH_BYTES + 1);
-    for path in [
-        "",
-        "/abs.lua",
-        "./main.lua",
-        "lib/./x.lua",
-        "lib//x.lua",
-        "lib/",
-        "../escape.lua",
-        "lib/../main.lua",
-        "lib\\x.lua",
-        "C:/x.lua",
-        "stream.lua:alt",
-        "nul\0.lua",
-        "line\n.lua",
-        long.as_str(),
-    ] {
-        assert!(!is_workflow_capture_path(path), "{path:?}");
-    }
-    assert!(is_workflow_capture_path(
-        &"a".repeat(WORKFLOW_MAX_BUNDLE_PATH_BYTES)
-    ));
 }
 
 #[test]

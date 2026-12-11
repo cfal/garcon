@@ -7,8 +7,8 @@ use serde_json::Value;
 use crate::executors::{ExecutorId, is_executor_id};
 use crate::file_contracts::{CanonicalFileIdentity, FileRevision, is_file_revision};
 use crate::workflows::{
-    WORKFLOW_MAX_BUNDLE_BYTES, WORKFLOW_MAX_BUNDLE_FILES, WORKFLOW_MAX_BUNDLE_PATH_BYTES,
-    WorkflowBundle,
+    WORKFLOW_MAX_BUNDLE_BYTES, WORKFLOW_MAX_BUNDLE_FILES, WorkflowBundle,
+    validate_workflow_relative_path,
 };
 use garcon_js::utf16;
 
@@ -61,6 +61,7 @@ pub struct WorkflowCapturedFile {
 pub struct WorkflowCaptureResponse {
     pub executor_id: ExecutorId,
     pub root_path: String,
+    pub bundle_digest: String,
     pub bundle: WorkflowBundle,
     pub files: Vec<WorkflowCapturedFile>,
 }
@@ -95,19 +96,6 @@ fn bounded_files<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<WorkflowCaptureF
     d.deserialize_seq(Files)
 }
 
-pub fn is_workflow_capture_path(path: &str) -> bool {
-    !path.is_empty()
-        && path.len() <= WORKFLOW_MAX_BUNDLE_PATH_BYTES
-        && path.split('/').all(|segment| {
-            !segment.is_empty()
-                && segment != "."
-                && segment != ".."
-                && !segment
-                    .chars()
-                    .any(|c| c == '\\' || c == ':' || c.is_control())
-        })
-}
-
 fn is_path_input(path: &str) -> bool {
     !path.is_empty() && !path.contains('\0') && utf16::len(path) <= MAX_PROJECT_PATH_UNITS
 }
@@ -126,11 +114,8 @@ impl WorkflowCaptureRequest {
         let mut paths = BTreeSet::new();
         let mut buffered = 0usize;
         for file in &self.files {
-            if !is_workflow_capture_path(&file.path) {
-                return Some(format!(
-                    "{:?} is not a normalized relative path of at most {WORKFLOW_MAX_BUNDLE_PATH_BYTES} bytes",
-                    file.path
-                ));
+            if let Err(reason) = validate_workflow_relative_path(&file.path) {
+                return Some(format!("{:?} {reason}", file.path));
             }
             if !paths.insert(file.path.as_str()) {
                 return Some(format!("{:?} is listed more than once", file.path));
