@@ -102,14 +102,14 @@ fn has_open_fence(content: &str) -> bool {
         == 1
 }
 
-fn is_signal_name(value: &str) -> bool {
+pub fn is_signal_name(value: &str) -> bool {
     let mut bytes = value.bytes();
     value.len() <= WORKFLOW_SIGNAL_NAME_MAX_BYTES
         && bytes.next().is_some_and(|first| first.is_ascii_lowercase())
         && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
-fn is_item_key(value: &str) -> bool {
+pub fn is_item_key(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= WORKFLOW_SIGNAL_KEY_MAX_BYTES
         && value.trim() == value

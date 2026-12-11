@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
+use garcon_contract::garcon_workflow_signal::{WORKFLOW_SIGNAL_KEY_MAX_BYTES, is_item_key};
 use garcon_contract::workflows::{
     WorkflowActionKind, WorkflowCause, WorkflowData, WorkflowDiagnostic, WorkflowObservation,
     WorkflowObservationKind, WorkflowOperationKind, WorkflowOperationStatus, WorkflowProgram,
@@ -26,12 +27,11 @@ use crate::journal::{
     Subscription,
 };
 use crate::limits::{Interrupt, Limits};
+use crate::output::SuccessfulOutput;
 use crate::sandbox::{
     CheckpointHandle, Method, Phase, Request, RunHandle, Sandbox, Termination, error_message,
     root_error,
 };
-
-pub(crate) const MAX_ITEM_KEY_BYTES: usize = 256;
 
 pub(crate) fn check_signal_item(
     program: &WorkflowProgram,
@@ -49,9 +49,9 @@ pub(crate) fn check_signal_item(
         .signals
         .get(signal_id)
         .ok_or_else(|| format!("{action_id} declares no signal {signal_id:?}."))?;
-    if item_key.is_empty() || item_key.len() > MAX_ITEM_KEY_BYTES {
+    if !is_item_key(item_key) {
         return Err(format!(
-            "Signal item keys must have 1 to {MAX_ITEM_KEY_BYTES} bytes."
+            "Signal item keys must have 1 to {WORKFLOW_SIGNAL_KEY_MAX_BYTES} bytes, without surrounding whitespace or control characters."
         ));
     }
     check_record(
@@ -70,8 +70,6 @@ pub(crate) fn check_signal_item(
 const TRACE_OPERATION_OVERHEAD: usize = 256;
 const TRACE_ATTEMPT_BYTES: usize = 64;
 const MAX_DIAGNOSTICS: usize = 64;
-const NO_ANSWER_TEXT: &str = "The settled turn has no required answer text.";
-const RESULT_TOO_LARGE: &str = "The completed output exceeds the workflow result limit.";
 const COMMAND_UNSUCCESSFUL: &str = "The command ended unsuccessfully.";
 const COMMAND_INCOMPLETE: &str =
     "The command has no confirmed successful exit with complete output.";
@@ -1120,10 +1118,7 @@ impl Engine {
                 format!("The observation for {id} was recorded against a different call."),
             ));
         }
-        let problem = self.evidence_problem(&entry.observation);
-        let kind = problem
-            .map(|(kind, _, _)| kind)
-            .unwrap_or_else(|| observation_kind(&entry.observation));
+        let kind = observation_kind(&entry.observation);
         if !self.accepts(index).contains(&kind) {
             return Err(Rejection::new(
                 DiagnosticCode::ObservationRejected,
@@ -1145,14 +1140,56 @@ impl Engine {
                 ),
             ));
         }
-        if let Some((_, status, reason)) = problem {
-            self.settle_problem(index, attempt, status, reason);
-            return Ok(());
-        }
         match &entry.observation {
-            WorkflowObservation::Agent { text } => self.apply_agent(index, attempt, text, entry),
+            WorkflowObservation::Agent { text } => {
+                match SuccessfulOutput::Agent(text).bounded_result(self.limits.max_value_bytes) {
+                    Ok(result) => self.apply_agent(index, attempt, result, entry),
+                    Err(reason) => {
+                        self.settle_problem(
+                            index,
+                            attempt,
+                            WorkflowOperationStatus::Unknown,
+                            reason,
+                        );
+                        Ok(())
+                    }
+                }
+            }
+            WorkflowObservation::Shell { exit_code, .. } if *exit_code != 0 => {
+                self.settle_problem(
+                    index,
+                    attempt,
+                    WorkflowOperationStatus::Failed,
+                    COMMAND_UNSUCCESSFUL,
+                );
+                Ok(())
+            }
+            WorkflowObservation::Shell {
+                complete: false, ..
+            } => {
+                self.settle_problem(
+                    index,
+                    attempt,
+                    WorkflowOperationStatus::Unknown,
+                    COMMAND_INCOMPLETE,
+                );
+                Ok(())
+            }
             WorkflowObservation::Shell { output, .. } => {
-                let result = json!({ "exit_code": 0, "output": output, "complete": true });
+                let result = match SuccessfulOutput::Shell(output)
+                    .bounded_result(self.limits.max_value_bytes)
+                {
+                    Ok(result) => result,
+                    Err(reason) => {
+                        self.settle_problem(
+                            index,
+                            attempt,
+                            WorkflowOperationStatus::Unknown,
+                            reason,
+                        );
+                        return Ok(());
+                    }
+                };
                 self.settle_attempt(index, attempt, WorkflowOperationStatus::Completed, None);
                 self.complete(
                     index,
@@ -1241,51 +1278,11 @@ impl Engine {
         }
     }
 
-    fn evidence_problem(
-        &self,
-        observation: &WorkflowObservation,
-    ) -> Option<(
-        WorkflowObservationKind,
-        WorkflowOperationStatus,
-        &'static str,
-    )> {
-        let unknown = |reason| {
-            Some((
-                WorkflowObservationKind::Unknown,
-                WorkflowOperationStatus::Unknown,
-                reason,
-            ))
-        };
-        let oversized = |text: &str| {
-            serde_json::to_string(text).map_or(true, |encoded| {
-                encoded.len() + 32 > self.limits.max_value_bytes
-            })
-        };
-        match observation {
-            WorkflowObservation::Agent { text } if text.trim().is_empty() => {
-                unknown(NO_ANSWER_TEXT)
-            }
-            WorkflowObservation::Agent { text } if oversized(text) => unknown(RESULT_TOO_LARGE),
-            WorkflowObservation::Shell { exit_code, .. } if *exit_code != 0 => Some((
-                WorkflowObservationKind::Failure,
-                WorkflowOperationStatus::Failed,
-                COMMAND_UNSUCCESSFUL,
-            )),
-            WorkflowObservation::Shell {
-                complete: false, ..
-            } => unknown(COMMAND_INCOMPLETE),
-            WorkflowObservation::Shell { output, .. } if oversized(output) => {
-                unknown(RESULT_TOO_LARGE)
-            }
-            _ => None,
-        }
-    }
-
     fn apply_agent(
         &mut self,
         index: usize,
         attempt: u32,
-        text: &str,
+        result: Value,
         entry: &JournalEntry,
     ) -> Result<(), Rejection> {
         let id = self.ops[index].id.clone();
@@ -1318,7 +1315,7 @@ impl Engine {
         self.ops[index].checkpoint = Some(checkpoint.clone());
         self.complete(
             index,
-            json!({ "text": text }),
+            result,
             Some(checkpoint),
             WorkflowCause::Completion { operation_id: id },
         )

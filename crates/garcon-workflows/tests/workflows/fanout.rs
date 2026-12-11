@@ -15,6 +15,40 @@ fn finding(claim: &str) -> serde_json::Value {
 }
 
 #[test]
+fn declarations_and_fixtures_require_live_signal_names_and_item_keys() {
+    for invalid in ["Finding", "_finding", &"f".repeat(65)] {
+        let run = simulate(&request(
+            &FAN_OUT.replace("finding", invalid),
+            json!({"topic":"test"}),
+            json!([]),
+        ));
+        assert_eq!(run.response.status, WorkflowSimulationStatus::Invalid);
+        assert!(run.response.trace.is_empty());
+        assert!(
+            run.response
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("must match"))
+        );
+    }
+    for invalid in ["key ", " key", "a\nb", "a\tb"] {
+        let run = simulate(&request(
+            FAN_OUT,
+            json!({"topic":"test"}),
+            json!([fixture(
+                &[],
+                "research",
+                1,
+                signal("finding", invalid, finding("one"))
+            )]),
+        ));
+        assert_eq!(run.response.status, WorkflowSimulationStatus::Invalid);
+        assert_eq!(codes(&run.response), ["observation-rejected"]);
+        assert_eq!(ids(&run.response), ["sim/1"]);
+    }
+}
+
+#[test]
 fn two_subscribers_and_two_items_make_four_child_operations_and_ignore_a_duplicate() {
     let run = simulate(&request(
         FAN_OUT,

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use garcon_contract::chat_modes::{PERMISSION_MODE_VALUES, THINKING_MODE_VALUES};
+use garcon_contract::garcon_workflow_signal::is_signal_name;
 use garcon_contract::workflows::{
     WorkflowAction, WorkflowActionKind, WorkflowChoice, WorkflowDiagnostic, WorkflowFieldType,
     WorkflowProgram, WorkflowSchema, WorkflowSettings, WorkflowSourceRef,
@@ -344,8 +345,10 @@ fn agent(lua: &Lua, host: &Host, value: LuaValue) -> mlua::Result<ActionHandle> 
                     return Err(spec.fail("signals must map signal names to field types"));
                 };
                 let name = charged_name(lua, host, &name)?;
-                if !is_field_name(&name) {
-                    return Err(spec.fail(format!("signal {name:?} must be a name")));
+                if !is_signal_name(&name) {
+                    return Err(
+                        spec.fail(format!("signal {name:?} must match [a-z][a-z0-9_]{{0,63}}"))
+                    );
                 }
                 signals.insert(
                     name.clone(),
