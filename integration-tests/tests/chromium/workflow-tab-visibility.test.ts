@@ -1,0 +1,299 @@
+import { test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect } from 'playwright/test';
+import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import {
+  LIVE_RUN_ID,
+  REVIEW_LOOP_NODES,
+  chatComposer,
+  closeDraft,
+  contentShot,
+  editorSurface,
+  expectGraphNotPainted,
+  expectTabStopsOutside,
+  hitsOutsideGraph,
+  mockWorkflowAuthoring,
+  mockWorkflowRun,
+  openNewWorkflow,
+  openWorkspace,
+  panGraph,
+  paintedGraph,
+  pixelDifference,
+  regionWithin,
+  runSimulation,
+  runSurface,
+  selectTab,
+  selectedNode,
+  showSimulationPane,
+  tabFor,
+  windowIdOf,
+} from '../../support/workflow-browser.js';
+
+const ARTIFACTS = join(import.meta.dir, '..', '..', 'artifacts', 'chromium', 'workflow-tab-visibility');
+
+async function saveArtifact(name: string, image: Buffer): Promise<void> {
+  await mkdir(ARTIFACTS, { recursive: true });
+  await writeFile(join(ARTIFACTS, `${name}.png`), image);
+}
+
+test('a new workflow draft mounts its source editor on first open', async () => {
+  await withChromiumFixture('workflow-editor-first-open', async ({ page, integration, assertNoBrowserErrors }) => {
+    await mockWorkflowAuthoring(page);
+    await openWorkspace(page, integration);
+    const draftId = await openNewWorkflow(page);
+    await expect(editorSurface(page, draftId).locator('[data-workflow-source-editor] .cm-content')).toBeVisible({ timeout: 10_000 });
+    assertNoBrowserErrors();
+  });
+}, 120_000);
+
+test('[fixture trace] a replaced simulation tab stops painting its graph and returns with its camera and selection', async () => {
+  await withChromiumFixture('workflow-tab-visibility-simulation', async ({ page, integration, assertNoBrowserErrors }) => {
+    await mockWorkflowAuthoring(page);
+    const chatSurface = await openWorkspace(page, integration);
+    const graphId = await openNewWorkflow(page);
+    const graphSurface = editorSurface(page, graphId);
+    await runSimulation(graphSurface);
+    await showSimulationPane(graphSurface);
+    await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+    await panGraph(page, graphSurface, 40, -30);
+    await graphSurface.locator('[data-workflow-node="op-fix-1"]').click();
+    await expect(graphSurface.locator('[data-workflow-inspector]')).toContainText('fix #1');
+    const before = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+    expect(await selectedNode(graphSurface)).toBe('op-fix-1');
+    const windowId = await windowIdOf(page, graphId);
+    const graphRegion = await regionWithin(page, graphSurface.locator('[data-workflow-graph]'), windowId);
+    const withGraph = await contentShot(page, windowId);
+
+    await tabFor(page, chatSurface).click();
+    await expect(tabFor(page, graphId)).toHaveAttribute('aria-selected', 'false');
+    await expectGraphNotPainted(page, before, graphSurface);
+    expect(await hitsOutsideGraph(page, Object.values(before.nodes), graphId)).toBe(true);
+    const composer = chatComposer(page);
+    await composer.click();
+    await page.keyboard.type('Synthetic replacement input');
+    await expect(composer).toHaveValue('Synthetic replacement input');
+    await expectTabStopsOutside(page, `[data-workspace-surface-id="${graphId}"], [data-workflow-editor-surface="${graphId}"]`, composer);
+
+    await selectTab(page, graphId);
+    const returned = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+    expect(returned.transform).toBe(before.transform);
+    expect(await selectedNode(graphSurface)).toBe('op-fix-1');
+    await expect(page.locator('[data-workflow-graph] .svelte-flow')).toHaveCount(1);
+
+    for (let round = 0; round < 4; round += 1) {
+      await tabFor(page, chatSurface).click();
+      await tabFor(page, graphId).click();
+    }
+    const rapid = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+    expect(rapid.transform).toBe(before.transform);
+    expect(await selectedNode(graphSurface)).toBe('op-fix-1');
+    await expect(page.locator('[data-workflow-graph] .svelte-flow')).toHaveCount(1);
+
+    await tabFor(page, chatSurface).click();
+    await expectGraphNotPainted(page, before, graphSurface);
+    const withHiddenGraph = await contentShot(page, windowId);
+    await closeDraft(page, graphId);
+    await expect(tabFor(page, chatSurface)).toHaveAttribute('aria-selected', 'true');
+    const withoutGraph = await contentShot(page, windowId);
+    await saveArtifact('simulation-visible', withGraph);
+    await saveArtifact('replacement-with-hidden-graph', withHiddenGraph);
+    await saveArtifact('replacement-after-graph-closed', withoutGraph);
+    expect(await pixelDifference(page, withGraph, withHiddenGraph, graphRegion)).toBeGreaterThan(500);
+    expect(await pixelDifference(page, withHiddenGraph, withoutGraph)).toBe(0);
+    await expect(composer).toHaveValue('Synthetic replacement input');
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+test('[fixture trace] graph visibility follows each split pane, not global focus, through move and close', async () => {
+  await withChromiumFixture('workflow-tab-visibility-panes', async ({ page, integration, assertNoBrowserErrors }) => {
+    await mockWorkflowAuthoring(page);
+    const chatSurface = await openWorkspace(page, integration, 1600);
+    const graphId = await openNewWorkflow(page);
+    const graphSurface = editorSurface(page, graphId);
+    await runSimulation(graphSurface);
+    const chatWindow = await windowIdOf(page, graphId);
+    await page.locator(`[data-workspace-window-menu-trigger="${chatWindow}"]`).click();
+    await page.locator(`[data-workspace-window-menu="${chatWindow}"] [data-workspace-window-tab-action="move-new-right"]`).click();
+    await expect.poll(() => windowIdOf(page, graphId)).not.toBe(chatWindow);
+    const graphWindow = await windowIdOf(page, graphId);
+    await expect(tabFor(page, chatSurface)).toHaveAttribute('aria-selected', 'true');
+    await showSimulationPane(graphSurface);
+    await graphSurface.locator('[data-workflow-node="op-review-2"]').click();
+    const split = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+
+    const composer = chatComposer(page);
+    await composer.click();
+    await page.keyboard.type('Focus in the other pane');
+    await expect(composer).toHaveValue('Focus in the other pane');
+    const unfocused = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+    expect(unfocused.transform).toBe(split.transform);
+    await page.mouse.click(unfocused.nodes['op-write']!.x, unfocused.nodes['op-write']!.y);
+    await expect.poll(() => selectedNode(graphSurface)).toBe('op-write');
+
+    const coverId = await openNewWorkflow(page);
+    expect(await windowIdOf(page, coverId)).toBe(graphWindow);
+    await expectGraphNotPainted(page, unfocused, graphSurface);
+    expect(await hitsOutsideGraph(page, Object.values(unfocused.nodes), graphId)).toBe(true);
+    await composer.click();
+    await page.keyboard.type(' while hidden');
+    await expect(composer).toHaveValue('Focus in the other pane while hidden');
+
+    await selectTab(page, graphId);
+    await page.locator(`[data-workspace-window-menu-trigger="${graphWindow}"]`).click();
+    await page.locator(`[data-workspace-window-menu="${graphWindow}"] [data-workspace-window-tab-action="move-new-bottom"]`).click();
+    await expect.poll(() => windowIdOf(page, graphId)).not.toBe(graphWindow);
+    await showSimulationPane(graphSurface);
+    await graphSurface.getByRole('button', { name: 'Fit graph', exact: true }).click();
+    const moved = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+    expect(await selectedNode(graphSurface)).toBe('op-write');
+    await expect(page.locator('[data-workflow-graph] .svelte-flow')).toHaveCount(1);
+
+    await closeDraft(page, graphId);
+    await expect(page.locator('[data-workflow-node]')).toHaveCount(0);
+    await expect(page.locator('[data-workflow-graph]')).toHaveCount(0);
+    await expect(page.locator('[data-workflow-inspector]')).toHaveCount(0);
+    expect(await page.evaluate((points) => points.some(({ x, y }) =>
+      Boolean(document.elementFromPoint(x, y)?.closest('[data-workflow-graph], [data-workflow-node]'))),
+    Object.values(moved.nodes))).toBe(false);
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+test('[fixture trace] narrow, mobile and fullscreen presentations hide the graph pane without losing its view', async () => {
+  await withChromiumFixture('workflow-tab-visibility-narrow', async ({ page, integration, assertNoBrowserErrors }) => {
+    await mockWorkflowAuthoring(page);
+    await openWorkspace(page, integration);
+    const graphId = await openNewWorkflow(page);
+    const graphSurface = editorSurface(page, graphId);
+    await runSimulation(graphSurface);
+    await showSimulationPane(graphSurface);
+    await graphSurface.locator('[data-workflow-node="op-fix-2"]').click();
+    const windowId = await windowIdOf(page, graphId);
+
+    await page.locator(`[data-workspace-window-fullscreen="${windowId}"]`).click();
+    await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+    await page.locator(`[data-workspace-window-fullscreen="${windowId}"]`).click();
+    await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+    expect(await selectedNode(graphSurface)).toBe('op-fix-2');
+
+    for (const viewport of [{ width: 820, height: 900 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport);
+      const panes = graphSurface.getByRole('tablist', { name: 'Workflow views' });
+      await expect(panes).toBeVisible();
+      await panes.getByRole('tab', { name: 'Simulation', exact: true }).click();
+      const shown = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+      expect(await selectedNode(graphSurface)).toBe('op-fix-2');
+      await panes.getByRole('tab', { name: 'Source', exact: true }).click();
+      await expectGraphNotPainted(page, shown, graphSurface);
+      expect(await hitsOutsideGraph(page, Object.values(shown.nodes), '')).toBe(true);
+      await panes.getByRole('tab', { name: 'Simulation', exact: true }).click();
+      const back = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+      expect(back.transform).toBe(shown.transform);
+      expect(await selectedNode(graphSurface)).toBe('op-fix-2');
+    }
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+test('[fixture run] a live run graph hides with its tab while simulation exposes no live controls', async () => {
+  await withChromiumFixture('workflow-tab-visibility-live', async ({ page, integration, assertNoBrowserErrors }) => {
+    await mockWorkflowAuthoring(page);
+    await mockWorkflowRun(page);
+    const chatSurface = await openWorkspace(page, integration);
+    const simulationId = await openNewWorkflow(page);
+    const simulation = editorSurface(page, simulationId);
+    await runSimulation(simulation);
+    await showSimulationPane(simulation);
+    await simulation.locator('[data-workflow-node="op-write"]').click();
+    await expect(simulation.locator('[data-workflow-inspector]')).toContainText('write #1');
+    await expect(simulation.locator('[data-workflow-stop], [data-workflow-live-actions], [data-workflow-run-status]')).toHaveCount(0);
+    await expect(simulation.getByRole('button', { name: 'Open chat', exact: true })).toHaveCount(0);
+
+    const sidebar = page.locator('[data-workflow-sidebar]');
+    const toggle = sidebar.locator('button[aria-expanded]').first();
+    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+    await sidebar.locator(`[data-workflow-run-link="${LIVE_RUN_ID}"]`).click();
+    const runElement = page.locator('[data-workflow-run-surface]');
+    await expect(runElement).toBeVisible();
+    const runId = (await runElement.getAttribute('data-workflow-run-surface'))!;
+    const run = runSurface(page, runId);
+    await expect(run.locator('[data-workflow-run-status="awaiting-decision"]')).toBeVisible();
+    await expect(run.locator('[data-workflow-stop]')).toBeVisible();
+    await run.locator('[data-workflow-node="op-fix-1"]').click();
+    await expect(run.getByRole('button', { name: 'Open chat', exact: true })).toBeVisible();
+    await panGraph(page, run, -40, 25);
+    const before = await paintedGraph(page, run, REVIEW_LOOP_NODES);
+    const windowId = await windowIdOf(page, runId);
+
+    await tabFor(page, chatSurface).click();
+    await expectGraphNotPainted(page, before, run);
+    await expect(run.locator('[data-workflow-stop]')).toBeHidden();
+    expect(await hitsOutsideGraph(page, Object.values(before.nodes), runId)).toBe(true);
+
+    await selectTab(page, runId);
+    const returned = await paintedGraph(page, run, REVIEW_LOOP_NODES);
+    expect(returned.transform).toBe(before.transform);
+    expect(await selectedNode(run)).toBe('op-fix-1');
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+test('[fixture trace] a simulation reply that lands while its tab is hidden paints nothing until the tab returns', async () => {
+  await withChromiumFixture('workflow-tab-visibility-late-reply', async ({ page, integration, assertNoBrowserErrors }) => {
+    const authoring = await mockWorkflowAuthoring(page);
+    const chatSurface = await openWorkspace(page, integration);
+    const graphId = await openNewWorkflow(page);
+    const graphSurface = editorSurface(page, graphId);
+    await runSimulation(graphSurface);
+    const first = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+    const release = authoring.holdNextSimulation();
+    await graphSurface.locator('[data-workflow-simulate]').click();
+    await expect.poll(() => authoring.simulations()).toBe(2);
+    await expect(graphSurface.locator('[data-workflow-simulation-status]')).toContainText('Simulating');
+    const windowId = await windowIdOf(page, graphId);
+    await tabFor(page, chatSurface).click();
+    await expectGraphNotPainted(page, first, graphSurface);
+    const beforeReply = await contentShot(page, windowId);
+    const replied = page.waitForResponse('**/api/v1/workflows/simulate');
+    release();
+    await replied;
+    await page.waitForTimeout(500);
+    await expect(page.locator('[data-workflow-node]')).toHaveCount(0);
+    const afterReply = await contentShot(page, windowId);
+    expect(await pixelDifference(page, beforeReply, afterReply)).toBe(0);
+    await selectTab(page, graphId);
+    await expect(graphSurface.locator('[data-workflow-simulation-status]')).toContainText('Complete');
+    await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+test('the real validate and simulate routes paint the starter trace and hide it with its tab', async () => {
+  await withChromiumFixture('workflow-tab-visibility-real-authoring', async ({ page, integration, assertNoBrowserErrors }) => {
+    const simulated: number[] = [];
+    page.on('response', (response) => {
+      if (response.url().endsWith('/api/v1/workflows/simulate')) simulated.push(response.status());
+    });
+    const chatSurface = await openWorkspace(page, integration);
+    const graphId = await openNewWorkflow(page);
+    const graphSurface = editorSurface(page, graphId);
+    await runSimulation(graphSurface);
+    await showSimulationPane(graphSurface);
+    expect(simulated).toEqual([200]);
+    const nodeIds = await graphSurface.locator('[data-workflow-node]').evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute('data-workflow-node')!));
+    expect(nodeIds.length).toBeGreaterThanOrEqual(3);
+    await graphSurface.locator(`[data-workflow-node="${nodeIds[1]}"]`).click();
+    const before = await paintedGraph(page, graphSurface, nodeIds);
+    const windowId = await windowIdOf(page, graphId);
+    await tabFor(page, chatSurface).click();
+    await expectGraphNotPainted(page, before, graphSurface);
+    await selectTab(page, graphId);
+    const returned = await paintedGraph(page, graphSurface, nodeIds);
+    expect(returned.transform).toBe(before.transform);
+    expect(await selectedNode(graphSurface)).toBe(nodeIds[1]!);
+    assertNoBrowserErrors();
+  });
+}, 180_000);
