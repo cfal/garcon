@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import type { ChatMessage } from '../../../contract/chat-types.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { LedgerFixture, readLedgerSnapshot, type LedgerRow } from '../../support/ledger-fixture.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
@@ -105,7 +106,8 @@ for (const driverFactory of sacsScriptedDriverFactories) {
       }, activeDriver.fixtureOptions);
     }, SACS_TIMEOUT_MS);
 
-    if (driverFactory.steering) {
+    const steering = driverFactory.steering;
+    if (steering) {
       test('[TLV5-L04.02-SACS-SCRIPTED-01] commits steering before the provider receives it', async () => {
         const activeDriver = requireDriver(driver, driverFactory.label);
         const prompt = marker(activeDriver.id, 'STEER_INITIAL');
@@ -126,18 +128,32 @@ for (const driverFactory of sacsScriptedDriverFactories) {
             }));
             await held.requested;
 
-            expect(await fixture.client.steer({
+            const baseline = await fixture.client.getMessages(chatId);
+            await fixture.client.subscribe(chatId, baseline.transcriptViewId, baseline.lastOrdinal);
+            const afterIndex = fixture.client.markEvents();
+            const delivery = fixture.client.steer({
               clientRequestId: crypto.randomUUID(),
               clientMessageId: crypto.randomUUID(),
               chatId,
               content: steer,
-            })).toMatchObject({ status: 'accepted', turnId: turn.turnId });
-
-            const beforeDelivery = await fixture.client.getMessages(chatId);
-            expect(userContents(beforeDelivery.messages)).toEqual([prompt, steer]);
-            expectAddressedRows(beforeDelivery.transcriptViewId, beforeDelivery.messages);
-
-            held.release();
+            });
+            const beforeRelease = steering.acknowledgement === 'during-model-hold'
+              ? delivery
+              : fixture.client.waitForEvent((event): event is ChatMessagesMessage =>
+                  event.type === 'chat-messages' && event.chatId === chatId
+                  && event.transcriptViewId === baseline.transcriptViewId
+                  && event.messages.some(({ message }) => message.type === 'user-message' && message.content === steer),
+                'committed steering input', { afterIndex });
+            const [receipt] = await Promise.all([
+              delivery,
+              beforeRelease.then(async () => {
+                const committed = await fixture.client.getMessages(chatId);
+                expect(userContents(committed.messages)).toEqual([prompt, steer]);
+                expectAddressedRows(committed.transcriptViewId, committed.messages);
+                held.release();
+              }),
+            ]);
+            expect(receipt).toMatchObject({ status: 'accepted', turnId: turn.turnId });
             expect((await fixture.client.waitForTurnTerminal(chatId, turn.turnId)).type)
               .toBe('agent-run-finished');
             const requests = activeDriver.requestsSince(fixture, requestCursor);

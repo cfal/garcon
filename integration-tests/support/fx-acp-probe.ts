@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { existsSync, watch } from 'node:fs';
+import { existsSync, readFileSync, watch } from 'node:fs';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -17,6 +17,7 @@ export type FxProbeMarker =
   | 'steer-written'
   | 'steer-echo'
   | 'steer-absorbed'
+  | 'steer-dropped'
   | 'steer-queued'
   | 'original-reply'
   | 'release-steer'
@@ -68,6 +69,10 @@ export function fxProbeFixtureOptions(
       await options.prepareWorkspace?.(directories);
       await writeFxProbe(directories.home);
     },
+    extraDiagnostics: (directories) => ({
+      ...options.extraDiagnostics?.(directories),
+      fxPromptTerminals: readFxPromptTerminalsSync(directories.home),
+    }),
   };
 }
 
@@ -111,18 +116,21 @@ function steeringPromptId(value: Record<string, unknown> | null): string | numbe
 }
 
 function steeringEchoId(value: Record<string, unknown> | null): string | number | null {
-  if (value?.method !== 'session/update' || !isRecord(value.params)) return null;
-  const meta = value.params._meta;
+  if (value?.method !== 'session/update' || !isRecord(value.params) || !isRecord(value.params.update)) {
+    return null;
+  }
+  const meta = value.params.update._meta;
   if (!isRecord(meta) || !isRecord(meta.fx) || !isRecord(meta.fx.steering)) return null;
   const id = meta.fx.steering.requestId;
   return typeof id === 'string' || typeof id === 'number' ? id : null;
 }
 
-function absorbedSteeringId(value: Record<string, unknown> | null): string | number | null {
+function steeringDisposition(value: Record<string, unknown> | null) {
   if (!isRecord(value?.result) || !isRecord(value.result._meta)) return null;
   const meta = value.result._meta;
-  if (!isRecord(meta.fx) || meta.fx.steering !== 'absorbed') return null;
-  return typeof value.id === 'string' || typeof value.id === 'number' ? value.id : null;
+  if (!isRecord(meta.fx) || (meta.fx.steering !== 'absorbed' && meta.fx.steering !== 'dropped')) return null;
+  if (typeof value.id !== 'string' && typeof value.id !== 'number') return null;
+  return { id: value.id, outcome: meta.fx.steering };
 }
 
 function isTurnTerminal(value: Record<string, unknown> | null): boolean {
@@ -134,14 +142,64 @@ async function matchingSteeringId(home: string, id: string | number): Promise<bo
   return written.trim() === String(id);
 }
 
+const QUEUE_PROBE_ID = 'fx-probe-overlap';
+
+function queueProbePrompt(value: Record<string, unknown> | null): string | null {
+  if (!isRecord(value?.params) || typeof value.params.sessionId !== 'string') return null;
+  return JSON.stringify({
+    jsonrpc: '2.0',
+    id: QUEUE_PROBE_ID,
+    method: 'session/prompt',
+    params: {
+      sessionId: value.params.sessionId,
+      prompt: [{ type: 'text', text: 'Synthetic queue admission probe' }],
+    },
+  });
+}
+
+function isQueueProbeRefusal(value: Record<string, unknown> | null): boolean {
+  return value?.id === QUEUE_PROBE_ID && isRecord(value.error)
+    && value.error.code === -32600 && value.error.message === 'Prompt already in progress';
+}
+
+export interface FxPromptTerminal {
+  readonly id: string | number | null;
+  readonly stopReason: string | null;
+  readonly meta: unknown;
+  readonly error: unknown;
+}
+
+function readFxPromptTerminalsSync(home: string): FxPromptTerminal[] {
+  try {
+    return readFileSync(join(home, 'fx-prompt-terminals.jsonl'), 'utf8')
+      .split('\n')
+      .filter(line => line.trim())
+      .map(line => JSON.parse(line) as FxPromptTerminal);
+  } catch {
+    return [];
+  }
+}
+
+export async function readFxPromptTerminals(home: string): Promise<FxPromptTerminal[]> {
+  try {
+    const contents = await readFile(join(home, 'fx-prompt-terminals.jsonl'), 'utf8');
+    return contents.split('\n').filter(line => line.trim()).map(line => JSON.parse(line) as FxPromptTerminal);
+  } catch {
+    return [];
+  }
+}
+
 async function relay(input: boolean): Promise<void> {
   const home = process.env.HOME;
   if (!home) throw new Error('fx probe requires HOME.');
   for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
     const parsed = frame(line);
+    if (!input && parsed?.id === QUEUE_PROBE_ID) {
+      if (isQueueProbeRefusal(parsed)) await writeFile(join(home, 'steer-queued'), '');
+      continue;
+    }
     const steering = input ? steeringPromptId(parsed) : null;
     const echo = input ? null : steeringEchoId(parsed);
-    const absorbed = input ? null : absorbedSteeringId(parsed);
     if (steering !== null) {
       await writeFile(join(home, 'steer-written'), String(steering));
       if (process.env.SCRIPTED_FX_LATE_STEER === '1') {
@@ -152,10 +210,26 @@ async function relay(input: boolean): Promise<void> {
       await writeFile(join(home, 'steer-echo'), String(echo));
       if (process.env.SCRIPTED_FX_DIE_AFTER_STEER === '1') process.exit(88);
     }
-    if (absorbed !== null && await matchingSteeringId(home, absorbed)) {
-      await writeFile(join(home, 'steer-absorbed'), String(absorbed));
+    if (!input && (isTurnTerminal(parsed) || isRecord(parsed?.error))) {
+      const result = isRecord(parsed?.result) ? parsed.result : null;
+      const terminal: FxPromptTerminal = {
+        id: typeof parsed?.id === 'string' || typeof parsed?.id === 'number' ? parsed.id : null,
+        stopReason: typeof result?.stopReason === 'string' ? result.stopReason : null,
+        meta: result?._meta ?? null,
+        error: parsed?.error ?? null,
+      };
+      await appendFile(join(home, 'fx-prompt-terminals.jsonl'), `${JSON.stringify(terminal)}\n`);
+    }
+    const disposition = input ? null : steeringDisposition(parsed);
+    if (disposition && await matchingSteeringId(home, disposition.id)) {
+      await writeFile(join(home, `steer-${disposition.outcome}`), String(disposition.id));
     }
     await forward(line);
+    if (steering !== null && process.env.SCRIPTED_FX_QUEUE_PROBE === '1') {
+      const probe = queueProbePrompt(parsed);
+      if (!probe) throw new Error('fx steering prompt had no native session ID.');
+      await forward(probe);
+    }
     if (steering !== null && process.env.SCRIPTED_FX_DIE_AFTER_STEER === '1') process.exit(87);
     if (!input && process.env.SCRIPTED_FX_LATE_STEER === '1' && isTurnTerminal(parsed)) {
       await writeFile(join(home, 'original-reply'), '');

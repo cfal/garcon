@@ -5,6 +5,7 @@ import { assistantContents, countUserContent, userContents } from '../../support
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import {
   fxProbeFixtureOptions,
+  readFxPromptTerminals,
   waitForFxProbeMarker,
 } from '../../support/fx-acp-probe.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
@@ -30,6 +31,17 @@ function requireEnvironment(): ScriptedFxTestEnvironment {
 
 function marker(name: string): string {
   return `SCRIPTED_FX_STEER_${name}_${crypto.randomUUID().replaceAll('-', '')}`;
+}
+
+async function waitForRequestCount(
+  environment: ScriptedFxTestEnvironment,
+  count: number,
+): Promise<void> {
+  const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS;
+  while (environment.model.requests().length < count) {
+    if (Date.now() >= deadline) throw new Error(`fx dispatched ${environment.model.requests().length} model requests; expected ${count}.`);
+    await Bun.sleep(20);
+  }
 }
 
 describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
@@ -70,7 +82,7 @@ describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
           content: steer,
         };
         const pending = fixture.client.steer(request);
-        await waitForFxProbeMarker(fixture.executionDirs.home, 'steer-written', LIVE_TURN_TIMEOUT_MS);
+        await waitForFxProbeMarker(fixture.executionDirs.home, 'steer-queued', LIVE_TURN_TIMEOUT_MS);
         held.release();
         await Promise.all([
           waitForFxProbeMarker(fixture.executionDirs.home, 'steer-echo', LIVE_TURN_TIMEOUT_MS),
@@ -92,7 +104,7 @@ describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
         expect(testEnvironment.model.requests()[0]?.userTexts.join('\n')).not.toContain(steer);
         expect(testEnvironment.model.requests()[1]?.userTexts.join('\n').split(steer)).toHaveLength(2);
         testEnvironment.model.assertSettled();
-      }, fxProbeFixtureOptions(testEnvironment.fixtureOptions, FX_BINARY));
+      }, fxProbeFixtureOptions(testEnvironment.fixtureOptions, FX_BINARY, { queueProbe: true }));
     } finally {
       held.release();
     }
@@ -153,13 +165,15 @@ describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
     }
   }, TURN_TIMEOUT_MS);
 
-  test('reports a dropped steer on Stop without dispatching or replaying it', async () => {
+  test('reports unknown before Stop drops the steer and folds the interrupted inputs into an explicit successor', async () => {
     const testEnvironment = requireEnvironment();
     const prompt = marker('STOP_PROMPT');
     const steer = marker('DROPPED_GUIDANCE');
     const recovery = marker('RECOVERY_PROMPT');
     const recoveryReply = marker('RECOVERY_REPLY');
-    const held = testEnvironment.model.scriptHeldTurn([chatCompletionsText(marker('CANCELLED_REPLY'))]);
+    const gate = Promise.withResolvers<void>();
+    testEnvironment.model.scriptSplitTurn([], [chatCompletionsText(marker('CANCELLED_REPLY'))], gate.promise);
+    const held = { requested: waitForRequestCount(testEnvironment, 1), release: gate.resolve };
     testEnvironment.model.scriptTurn([chatCompletionsText(recoveryReply)]);
 
     try {
@@ -171,21 +185,32 @@ describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
         }));
         await held.requested;
         const session = await fxNativeSession(fixture, chatId);
-        const pending = fixture.client.steer({
+        const rejected = rejectionOf(fixture.client.steer({
           clientRequestId: crypto.randomUUID(),
           clientMessageId: crypto.randomUUID(),
           chatId,
           content: steer,
-        });
-        await waitForFxProbeMarker(fixture.executionDirs.home, 'steer-written', LIVE_TURN_TIMEOUT_MS);
+        }));
+        await waitForFxProbeMarker(fixture.executionDirs.home, 'steer-queued', LIVE_TURN_TIMEOUT_MS);
 
         const stopCursor = fixture.client.markEvents();
-        expect((await fixture.client.stopChat({ chatId, clientRequestId: crypto.randomUUID() })).outcome)
-          .toBe('interrupt-requested');
-        expect(await rejectionOf(pending)).toMatchObject({
+        const [stop, rejection] = await Promise.all([
+          fixture.client.stopChat({ chatId, clientRequestId: crypto.randomUUID() }),
+          rejected,
+        ]);
+        expect(stop.outcome).toBe('interrupt-requested');
+        expect(rejection).toMatchObject({
           status: 500,
-          body: { errorCode: 'STEER_NOT_DELIVERED' },
+          body: { errorCode: 'STEER_OUTCOME_UNKNOWN', retryable: false },
         });
+        await waitForFxProbeMarker(fixture.executionDirs.home, 'steer-dropped', LIVE_TURN_TIMEOUT_MS);
+        const nativeTerminals = await readFxPromptTerminals(fixture.executionDirs.home);
+        expect(nativeTerminals).toContainEqual(expect.objectContaining({
+          stopReason: 'cancelled',
+          meta: expect.objectContaining({
+            fx: expect.objectContaining({ steering: 'dropped' }),
+          }),
+        }));
         await fixture.client.waitForProcessing(chatId, false, {
           afterIndex: stopCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
         });
@@ -203,10 +228,14 @@ describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
         expect(countUserContent(transcript, prompt)).toBe(1);
         expect(countUserContent(transcript, steer)).toBe(1);
         expect(countUserContent(transcript, recovery)).toBe(1);
-        expect(testEnvironment.model.requests()).toHaveLength(2);
-        expect(testEnvironment.model.requests().every(request => !request.userTexts.includes(steer))).toBe(true);
+        const requests = testEnvironment.model.requests();
+        expect(requests).toHaveLength(2);
+        expect(requests[0]?.userTexts).toEqual([prompt]);
+        expect(requests[1]?.userTexts.filter(text => text.includes(steer))).toEqual([
+          [prompt, steer, recovery].join('\n\n'),
+        ]);
         testEnvironment.model.assertSettled();
-      }, fxProbeFixtureOptions(testEnvironment.fixtureOptions, FX_BINARY));
+      }, fxProbeFixtureOptions(testEnvironment.fixtureOptions, FX_BINARY, { queueProbe: true }));
     } finally {
       held.release();
     }
@@ -230,15 +259,15 @@ describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
         }));
         await held.requested;
         const session = await fxNativeSession(fixture, chatId);
-        const pending = fixture.client.steer({
+        const rejected = rejectionOf(fixture.client.steer({
           clientRequestId: crypto.randomUUID(),
           clientMessageId: crypto.randomUUID(),
           chatId,
           content: steer,
-        });
+        }));
         await waitForFxProbeMarker(fixture.executionDirs.home, 'steer-written', LIVE_TURN_TIMEOUT_MS);
 
-        expect(await rejectionOf(pending)).toMatchObject({
+        expect(await rejected).toMatchObject({
           status: 500,
           body: { errorCode: 'STEER_OUTCOME_UNKNOWN' },
         });
