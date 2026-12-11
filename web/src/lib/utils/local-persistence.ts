@@ -96,6 +96,23 @@ export function removeLocalStorageItem(key: LocalStorageKey): void {
 	}
 }
 
+export function removeLocalStorageItemsWithPrefix(
+	prefix: (typeof LOCAL_STORAGE_PREFIXES)[keyof typeof LOCAL_STORAGE_PREFIXES],
+): void {
+	if (!canPersistBrowserData()) return;
+	try {
+		const storage = getBrowserStorage('local');
+		if (!storage) return;
+		const keys: string[] = [];
+		for (let index = 0; index < storage.length; index += 1) {
+			const key = storage.key(index);
+			if (key?.startsWith(prefix)) keys.push(key);
+		}
+		for (const key of keys) storage.removeItem(key);
+	} catch {
+	}
+}
+
 export function getSessionStorageItem(key: SessionStorageKey): string | null {
 	try {
 		return getBrowserStorage('session')?.getItem(key) ?? null;

@@ -58,6 +58,7 @@ export interface WorkflowRunViewStorage {
 	read(runId: string): WorkflowRunViewSnapshot | null;
 	write(runId: string, snapshot: WorkflowRunViewSnapshot): void;
 	remove(runId: string): void;
+	removeAll(): void;
 }
 
 export interface WorkflowRunApi {
