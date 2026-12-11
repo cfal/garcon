@@ -1,11 +1,16 @@
 use std::collections::HashSet;
 
-use garcon_base::{event_loop::yield_to_event_loop, panic_containment::contain_sync};
+use garcon_base::{
+    event_loop::yield_to_event_loop,
+    panic_containment::{contain_sync, test_fault},
+};
 
 use crate::{
     blocking_store::OpenFailure,
+    connection_entry::ConnectionEntry,
     connection_setup::{rehydrate_checked_out_connection, restore_checked_out_writer},
     failure_fences::{ReadFence, StagedWriteError, staged_write_error},
+    fault_points,
     sqlite_operations::{run_transaction, with_warm_writer_io},
     staging_views::{Batch, delete_staging_batch, warn_staging_cleanup_deferred},
 };
@@ -140,7 +145,13 @@ impl Stage {
     async fn discard(&self) -> LedgerResult<()> {
         loop {
             let result = self
-                .run_batch(None, &|| Ok(()), delete_staging_batch)
+                .run_batch(None, &|| Ok(()), |entry, view| {
+                    test_fault::reach_blocking(
+                        fault_points::DELETE_STAGING_BATCH,
+                        &entry.directory,
+                    );
+                    delete_staging_batch(&entry.db, view)
+                })
                 .await?;
             if result.unwrap_or(true) {
                 return Ok(());
@@ -162,8 +173,8 @@ impl Stage {
             check_work(signal, check)?;
             let batch = Batch::encode(&self.view.view_id, rows, &mut cursor, &mut client_ids)?;
             resend = self
-                .run_batch(signal, check, move |db, view| {
-                    batch.insert(db, view, resend)
+                .run_batch(signal, check, move |entry, view| {
+                    batch.insert(&entry.db, view, resend)
                 })
                 .await?
                 .ok_or_else(|| self.abandoned())?;
@@ -175,7 +186,7 @@ impl Stage {
         &self,
         signal: Option<TranscriptReadSignal<'_>>,
         check: &impl Fn() -> LedgerResult<()>,
-        sql: impl FnOnce(&rusqlite::Connection, &TranscriptViewId) -> BatchOutcome<T> + Send + 'static,
+        sql: impl FnOnce(&ConnectionEntry, &TranscriptViewId) -> BatchOutcome<T> + Send + 'static,
     ) -> LedgerResult<Option<T>> {
         let store = &self.store;
         let ticket = loop {
@@ -224,7 +235,7 @@ impl Stage {
         let view = self.view.view_id.clone();
         let job = tokio::task::spawn_blocking(move || {
             let mut entry = entry;
-            let result = match contain_sync("ledger.staging.batch", || sql(&entry.db, &view)) {
+            let result = match contain_sync("ledger.staging.batch", || sql(&entry, &view)) {
                 Ok(result) => result.map_err(|error| {
                     staged_write_error(&mut entry, error, rehydrate_checked_out_connection)
                 }),
@@ -436,6 +447,15 @@ impl TranscriptLedgerStore {
         staged: &mut ManagedStagedView,
         pin: &LedgerPin,
     ) -> LedgerResult<TranscriptView> {
+        self.replace_and_schedule_obsolete_view_cleanup(staged, pin)
+            .map(|(current, _cleanup)| current)
+    }
+
+    pub(in crate::store) fn replace_and_schedule_obsolete_view_cleanup(
+        self: &Rc<Self>,
+        staged: &mut ManagedStagedView,
+        pin: &LedgerPin,
+    ) -> LedgerResult<(TranscriptView, tokio::task::JoinHandle<()>)> {
         let source = staged.replacement_source(self, pin)?.1.clone();
         let ManagedStagedView { stage, resend } = staged;
         let stage = stage.as_ref().ok_or_else(|| {
@@ -465,8 +485,7 @@ impl TranscriptLedgerStore {
             generation: stage.generation,
         };
         staged.disarm();
-        obsolete.spawn_discard();
-        Ok(current)
+        Ok((current, obsolete.spawn_discard()))
     }
 
     pub async fn discard_managed_staging_view(&self, mut staged: ManagedStagedView) {

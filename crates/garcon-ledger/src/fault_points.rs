@@ -5,3 +5,4 @@ pub const PASSIVE_CHECKPOINT_CLOSE: &str = "ledger.passive_checkpoint.close";
 pub const PASSIVE_CHECKPOINT_CLOSED: &str = "ledger.passive_checkpoint.closed";
 pub const CLOSE: &str = "ledger.close";
 pub const SHUTDOWN_CLOSE: &str = "ledger.shutdown_close";
+pub(crate) const DELETE_STAGING_BATCH: &str = "ledger.staging.delete_batch";
