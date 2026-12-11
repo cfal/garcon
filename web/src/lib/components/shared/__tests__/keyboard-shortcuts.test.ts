@@ -1055,6 +1055,40 @@ describe('KeyboardShortcuts', () => {
 		expect(onPrimaryScroll).not.toHaveBeenCalled();
 	});
 
+	it('leaves page shortcuts to a focused browser tab but keeps window navigation', () => {
+		const onPrimaryScroll = vi.fn();
+		const onCycleWindowFocus = vi.fn();
+		const appShell = createMockAppShell();
+		render(KeyboardShortcutsHost, {
+			appShell,
+			navigation: createMockNavigation(),
+			focusOwner: 'browser',
+			onPrimaryScroll,
+			onCycleWindowFocus,
+		});
+		const pageInput = screen.getByRole('textbox', { name: 'Browser page input' });
+		const pageKeys = [
+			{ key: 'u', ctrlKey: true },
+			{ key: 'd', ctrlKey: true },
+			{ key: 'n', ctrlKey: true },
+		].map((init) => new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true }));
+		for (const event of pageKeys) pageInput.dispatchEvent(event);
+		expect(pageKeys.map((event) => event.defaultPrevented)).toEqual([false, false, false]);
+		expect(onPrimaryScroll).not.toHaveBeenCalled();
+		expect(appShell.requestNewChat).not.toHaveBeenCalled();
+
+		const cycle = new KeyboardEvent('keydown', {
+			key: 'o',
+			ctrlKey: true,
+			shiftKey: true,
+			bubbles: true,
+			cancelable: true,
+		});
+		pageInput.dispatchEvent(cycle);
+		expect(cycle.defaultPrevented).toBe(true);
+		expect(onCycleWindowFocus).toHaveBeenCalledOnce();
+	});
+
 	it('keeps Meta-P global while a terminal owns input', () => {
 		const onToggleCommandMenu = vi.fn();
 		render(KeyboardShortcutsHost, {

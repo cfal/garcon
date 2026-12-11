@@ -4,6 +4,7 @@ pub mod api_provider_discovery;
 pub mod api_providers;
 pub mod app_settings;
 pub mod auth;
+pub mod browser;
 pub mod chat_boards;
 pub mod chat_canvases;
 pub mod chat_commands;

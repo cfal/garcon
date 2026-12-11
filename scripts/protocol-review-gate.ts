@@ -16,18 +16,19 @@ export const sharedWireFiles = new Set([
   'common/command-output.ts', 'common/usage.ts', 'common/agent-auth.ts',
   'common/input-format.ts', 'common/slash-commands.ts', 'common/json.ts',
   'common/user-message-presentation.ts', 'common/transcript-notice-details.ts', 'common/chat-stop.ts',
+  'common/browser.ts',
 ]);
 
 export const rustWireFiles = new Set([
   rustProtocol,
   ...[
-    'bulk_connection', 'cli_protocol', 'file_protocol', 'git_protocol', 'history_pages',
+    'browser_protocol', 'bulk_connection', 'cli_protocol', 'file_protocol', 'git_protocol', 'history_pages',
     'link_handshake', 'message_session', 'rpc', 'rpc_connection', 'rpc_lane', 'rpc_routing',
     'session_socket', 'session_transport', 'terminal_protocol', 'websocket_link',
   ].map(module => `rust/garcon-link/src/${module}.rs`),
   ...[
     'agent_auth', 'agent_execution', 'agent_integration', 'agent_settings', 'agents', 'api_providers',
-    'async_user_questions', 'attachments', 'chat_command_contracts', 'chat_message_coercion',
+    'async_user_questions', 'attachments', 'browser', 'chat_command_contracts', 'chat_message_coercion',
     'chat_modes', 'chat_plan', 'chat_stop', 'chat_types', 'command_output', 'executor_path',
     'executors', 'file_contracts', 'gh', 'git', 'git_execution', 'git_request_validation',
     'http_error', 'input_format', 'js_safe_u64', 'json', 'project_resolution', 'server_runtime',
@@ -35,7 +36,7 @@ export const rustWireFiles = new Set([
     'transcript_notice_details', 'transcript_seed', 'usage', 'user_message_presentation',
   ].map(module => `rust/garcon-contract/src/${module}.rs`),
   ...[
-    'cli_updates', 'errors', 'execution', 'execution_runtime', 'execution_v5', 'files', 'git',
+    'browser', 'cli_updates', 'errors', 'execution', 'execution_runtime', 'execution_v5', 'files', 'git',
     'host', 'integration', 'native_fork', 'native_history', 'producer', 'resources', 'services',
     'terminals', 'transcript', 'usage_history',
   ].map(module => `rust/garcon-interface/src/${module}.rs`),

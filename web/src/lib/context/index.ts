@@ -36,6 +36,7 @@ import type { WorkspaceLayoutReader } from '$lib/workspace/surface-types';
 import type { WorkspaceContextStore } from '$lib/workspace/workspace-context.svelte';
 import type { ProjectResolutionStore } from '$lib/workspace/project-resolution-store.svelte';
 import type { TerminalRegistry } from '$lib/terminal/sessions/terminal-registry.svelte.js';
+import type { BrowserTabRegistry } from '$lib/browser/tabs/browser-tab-registry.svelte.js';
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte';
 import type { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte';
 import type { SurfaceFrameRegistry } from '$lib/workspace/surface-frame-registry';
@@ -89,6 +90,7 @@ export const [getWorkspaceLayout, setWorkspaceLayout] = createContext<WorkspaceL
 export const [getWorkspaceContext, setWorkspaceContext] = createContext<WorkspaceContextStore>();
 export const [getProjectResolution, setProjectResolution] = createContext<ProjectResolutionStore>();
 export const [getTerminalRegistry, setTerminalRegistry] = createContext<TerminalRegistry>();
+export const [getBrowserTabs, setBrowserTabs] = createContext<BrowserTabRegistry>();
 export const [getWorkspaceCoordinator, setWorkspaceCoordinator] =
 	createContext<WorkspaceCoordinator>();
 export const [getWorkspaceWindowDnd, setWorkspaceWindowDnd] =

@@ -64,6 +64,25 @@ pub async fn publish_atomic_document(
     signal: Option<&CancellationToken>,
     random_uuid: impl FnOnce() -> Uuid,
 ) -> Result<(), CliError> {
+    publish_atomic_bytes(
+        input,
+        document.as_bytes(),
+        force,
+        temporary_suffix,
+        signal,
+        random_uuid,
+    )
+    .await
+}
+
+pub async fn publish_atomic_bytes(
+    input: DocumentOutput<'_>,
+    content: &[u8],
+    force: bool,
+    temporary_suffix: &str,
+    signal: Option<&CancellationToken>,
+    random_uuid: impl FnOnce() -> Uuid,
+) -> Result<(), CliError> {
     let temporary_path = native::join(&[
         &native::dirname(input.output_path),
         &format!(
@@ -72,14 +91,14 @@ pub async fn publish_atomic_document(
             random_uuid()
         ),
     ]);
-    let result = publish(input, document, force, &temporary_path, signal).await;
+    let result = publish(input, content, force, &temporary_path, signal).await;
     let _ = fs::remove_file(&temporary_path).await;
     result
 }
 
 async fn publish(
     input: DocumentOutput<'_>,
-    document: &str,
+    content: &[u8],
     force: bool,
     temporary_path: &str,
     signal: Option<&CancellationToken>,
@@ -97,7 +116,7 @@ async fn publish(
     #[cfg(unix)]
     options.mode(0o600);
     let mut file = options.open(temporary_path).await.map_err(failed)?;
-    file.write_all(document.as_bytes()).await.map_err(failed)?;
+    file.write_all(content).await.map_err(failed)?;
     file.flush().await.map_err(failed)?;
     drop(file);
     if signal.is_some_and(CancellationToken::is_cancelled) {

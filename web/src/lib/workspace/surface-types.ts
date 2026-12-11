@@ -64,10 +64,19 @@ export type SurfaceDescriptor =
 	| PortableSingletonDescriptor
 	| { id: string; type: 'terminal'; terminalId: string }
 	| { id: string; type: 'file'; fileSessionId: string }
+	| BrowserSurfaceDescriptor
 	| { id: typeof TERMINAL_LAUNCHER_ID; type: 'terminal-launcher' };
 
+export interface BrowserSurfaceDescriptor {
+	readonly id: string;
+	readonly type: 'browser';
+	readonly executorId: string;
+	readonly runtimeId: string;
+	readonly tabId: string;
+}
+
 export type ActiveSurfaceKind =
-	PortableSingletonKind | 'chat' | 'terminal' | 'file' | 'terminal-launcher';
+	PortableSingletonKind | 'chat' | 'terminal' | 'file' | 'browser' | 'terminal-launcher';
 
 export interface WorkspaceWindowTabState {
 	readonly order: readonly string[];
@@ -250,6 +259,28 @@ export function terminalSurfaceId(terminalId: string): string {
 
 export function fileSurfaceId(fileSessionId: string): string {
 	return `file:${fileSessionId}`;
+}
+
+export function browserSurfaceId(tab: {
+	readonly executorId: string;
+	readonly runtimeId: string;
+	readonly tabId: string;
+}): string {
+	return `browser:${[tab.executorId, tab.runtimeId, tab.tabId].map(encodeURIComponent).join('/')}`;
+}
+
+export function browserSurfaceDescriptor(tab: {
+	readonly executorId: string;
+	readonly runtimeId: string;
+	readonly tabId: string;
+}): BrowserSurfaceDescriptor {
+	return {
+		id: browserSurfaceId(tab),
+		type: 'browser',
+		executorId: tab.executorId,
+		runtimeId: tab.runtimeId,
+		tabId: tab.tabId,
+	};
 }
 
 export function isPortableSingleton(

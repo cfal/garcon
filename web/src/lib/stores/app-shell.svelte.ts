@@ -14,6 +14,7 @@ export const SETTINGS_TABS = [
 	'notifications',
 	'github',
 	'executors',
+	'browser',
 ] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 

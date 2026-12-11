@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::rpc_lane::RpcLane;
 
-pub const EXECUTOR_PROTOCOL_REVISION: u32 = 80;
+pub const EXECUTOR_PROTOCOL_REVISION: u32 = 81;
 
 pub const NULLABLE_AGENT_FACETS: &[&str] = &[
     "readiness",
@@ -248,6 +248,17 @@ declare_rpc_methods! {
     TerminalsInput = "terminals.input", Session, Fixed(Primary);
     TerminalsResize = "terminals.resize", Session, Fixed(Primary);
     TerminalsDetach = "terminals.detach", Session, Fixed(Primary);
+    BrowserSubscribe = "browser.subscribe", Session, Fixed(Primary);
+    BrowserList = "browser.list", Session, Fixed(Primary);
+    BrowserOpen = "browser.open", Session, Fixed(Primary);
+    BrowserClose = "browser.close", Journaled, Fixed(Primary);
+    BrowserNavigate = "browser.navigate", Session, Fixed(Primary);
+    BrowserControl = "browser.control", Session, Fixed(Primary);
+    BrowserDialog = "browser.dialog", Session, Fixed(Primary);
+    BrowserWatch = "browser.watch", Session, Fixed(Bulk);
+    BrowserInput = "browser.input", Session, Fixed(Primary);
+    BrowserResize = "browser.resize", Session, Fixed(Primary);
+    BrowserAutomate = "browser.automate", Session, Fixed(Bulk);
     ControllerCliDescribe = "controllerCli.describe", Session, Fixed(Primary);
     ControllerCliRequest = "controllerCli.request", Session, CliOperation;
     FilesIdentity = "files.identity", Journaled, Fixed(Primary);

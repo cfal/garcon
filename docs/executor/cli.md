@@ -341,6 +341,23 @@ mutation acknowledgement is an unknown outcome, not proof of rejection. History
 is only the latest 200 process-local dispatch outcomes. See
 [Scheduled Prompts](../cli.md#scheduled-prompts) for inputs and recovery rules.
 
+Browser automation forwards exactly `GET`, `POST`, and `DELETE`
+`/api/v1/browser/tabs` plus `POST /api/v1/browser/tabs/navigate`, `/control`,
+`/dialog`, and `/automate`, with ordinary workspace CLI authority
+(`management:false`) on bulk. The list is a short-pool read. Close, control,
+and dialog are short-pool mutations with a 30-second deadline. Open, navigate,
+and automate are long-pool mutations with a 120-second deadline, because they
+can launch Chromium, wait for a page or a 30-second agent wait, and return
+screenshots of several MiB as base64 JSON within the 8 MiB reply bound. Both
+gateway and dispatcher require an explicit valid `executorId`, as the only
+query pair of the list and in every other body, so an omitted target can never
+mean Local. Every forwarded or direct CLI request acts as an agent: the
+controller attaches its site policy and the executor enforces it.
+`/api/v1/browser/policy` and the viewer's watch and input traffic remain
+excluded, so an agent cannot change the policy that governs it. Actions are
+never retried; an oversized or lost reply is an unknown outcome. Protocol
+revision 81 requires matched builds.
+
 ## Execution Targeting
 
 Origin and target are different identities. Origin is derived from the authenticated worker link and determines CLI authority. Target is a validated executor or existing chat selected by the operation.
@@ -359,6 +376,7 @@ Origin and target are different identities. Origin is derived from the authentic
 | New-chat schedule create/update | Require an explicit executor and absolute target-local project path in the JSON definition. Preserve path bytes; the selected executor validates readiness, modes, and project scope. No origin-derived defaults. |
 | Existing-chat schedules | Use the saved chat's executor and current confirmed cwd; retain literal selection guards on same-chat edits. |
 | Schedule list/show/history/enable/disable/delete | Controller-side operations, available without target readiness. The gateway origin still needs a healthy authorized connection. |
+| Browser tabs | Use explicit `--executor` or the context default executor. Resolve relative upload paths against the CLI's cwd only when the target is that default; another executor's paths must be absolute and are sent unchanged. Write screenshots where the CLI runs. |
 
 Require explicit executor fields for bridged executor-sensitive requests where omission would otherwise mean Local. Do not repair them by blindly rewriting every executor or path at the gateway. The context default is not an authorization ceiling: an existing chat may legitimately belong to another executor. New cross-executor selection flags are not required to make this bridge useful.
 

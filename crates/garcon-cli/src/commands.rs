@@ -1,3 +1,4 @@
+pub mod browser;
 pub mod catalog_query;
 pub mod catalog_selection;
 pub mod chat_catalog;

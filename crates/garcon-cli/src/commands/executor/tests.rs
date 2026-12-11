@@ -26,6 +26,7 @@ fn services(available: bool) -> Value {
         "gh": available,
         "terminals": available,
         "directoryCreation": available,
+        "browser": available,
     })
 }
 

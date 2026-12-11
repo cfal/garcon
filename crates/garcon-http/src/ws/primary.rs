@@ -4,6 +4,7 @@ use bytes::Bytes;
 use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_base::panic_containment::contain_sync;
+use garcon_contract::browser::{BrowserStreamClientMessage, is_browser_stream_client_message_type};
 use garcon_contract::terminal::parse_terminal_stream_client_message;
 use garcon_contract::ws_events::{
     ClientRequestErrorCode, ClientRequestErrorMessage, SessionWsMessage, WsFaultMessage,
@@ -15,11 +16,13 @@ use garcon_contract::ws_requests::{
     parse_client_ws_message,
 };
 use garcon_js::{Clock, json, to_iso_string};
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::server_sockets::{BrowserCloseDiagnostic, PrimaryRequests};
 use super::terminal_stream::TerminalStreams;
 use super::{chat_session_state::BrowserChatServices, primary_delivery::PrimaryPeer};
+use crate::browser_hub::BrowserHub;
 
 const CHAT_LOG_SCOPE: &str = "ws:chat";
 
@@ -28,6 +31,7 @@ pub(super) struct PrimaryHandler {
     clock: Rc<dyn Clock>,
     chat_services: BrowserChatServices,
     terminal_streams: TerminalStreams,
+    browser: Option<Rc<BrowserHub>>,
     activities: Rc<ActivityTracker>,
     logger: ScopedLogger,
     chat_logger: Rc<dyn Logger>,
@@ -46,10 +50,16 @@ impl PrimaryHandler {
             clock,
             chat_services,
             terminal_streams,
+            browser: None,
             activities,
             logger: create_logger("ws:primary"),
             chat_logger: Rc::new(create_logger(CHAT_LOG_SCOPE)),
         }
+    }
+
+    pub(super) fn with_browser_hub(mut self, browser: Rc<BrowserHub>) -> Self {
+        self.browser = Some(browser);
+        self
     }
 
     #[cfg(test)]
@@ -159,6 +169,14 @@ impl PrimaryHandler {
                 .await;
             return None;
         }
+        if is_browser_stream_client_message_type(&raw["type"]) {
+            if let Some(browser) = &self.browser {
+                browser
+                    .message(peer, BrowserStreamClientMessage::deserialize(raw).ok())
+                    .await;
+            }
+            return None;
+        }
         self.reply_raw(raw, Some(peer)).await
     }
 }
@@ -202,6 +220,9 @@ impl PrimaryRequests for PrimaryHandler {
     fn closed(&self, peer: &Rc<PrimaryPeer>, close: BrowserCloseDiagnostic) {
         let cleanup = contain_sync("ws.primary.closed", || {
             self.terminal_streams.closed(peer);
+            if let Some(browser) = &self.browser {
+                browser.closed(peer);
+            }
         });
         let reason = if close.reason.is_empty() {
             String::new()
@@ -219,6 +240,9 @@ impl PrimaryRequests for PrimaryHandler {
 
     fn drained(&self, peer: &Rc<PrimaryPeer>) {
         self.terminal_streams.drained(peer);
+        if let Some(browser) = &self.browser {
+            browser.drained(peer);
+        }
     }
 }
 

@@ -65,6 +65,7 @@
 		setWorkspaceContext,
 		setProjectResolution,
 		setTerminalRegistry,
+		setBrowserTabs,
 		setWorkspaceCoordinator,
 		setWorkspaceWindowDnd,
 		setWorkspaceHostGeometry,
@@ -237,6 +238,7 @@
 	setWorkspaceContext(workspaceContext);
 	setProjectResolution(projectResolution);
 	setTerminalRegistry(terminals);
+	setBrowserTabs(workspaceServices.browserTabs);
 	setWorkspaceCoordinator(workspace);
 	setWorkspaceWindowDnd(workspaceServices.windowDnd);
 	setWorkspaceHostGeometry(workspaceServices.hostGeometry);
@@ -439,6 +441,13 @@
 			window.removeEventListener('pagehide', handlePageHide);
 			window.removeEventListener('pageshow', handlePageShow);
 		};
+	});
+
+	$effect(() => {
+		if (!auth.isAuthenticated) return;
+		untrack(() => {
+			void workspaceServices.browserTabs.initialize();
+		});
 	});
 
 	$effect(() => {

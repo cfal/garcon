@@ -9,8 +9,8 @@ use garcon_http::{cli_listener::CloseError, routes::auth::AuthRoutes, ws::Execut
 use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::service::TranscriptLedgerService;
 use garcon_stores::{
-    chat_canvas::store::CanvasStore, executors::config_store::ExecutorConfigStore,
-    tickets::setup::TicketRuntimeOwner,
+    browser_policy_store::BrowserPolicyStore, chat_canvas::store::CanvasStore,
+    executors::config_store::ExecutorConfigStore, tickets::setup::TicketRuntimeOwner,
 };
 use tokio::{
     sync::oneshot,
@@ -50,6 +50,7 @@ pub(super) struct ControllerResources {
     pub executors: Option<Rc<ExecutorConfigStore>>,
     pub catalogs: Option<CatalogConfiguration>,
     pub canvases: Option<Rc<CanvasStore>>,
+    pub browser_policy: Option<Rc<BrowserPolicyStore>>,
     pub chats: Option<StartedChatSurface>,
     pub scheduled: Option<Rc<ScheduledPrompts>>,
     pub features: Option<WorkspaceFeatures>,
@@ -389,6 +390,16 @@ impl ControllerResources {
                 .drain_writes("canvas drain", canvases.drain(), [canvases.persistence()])
                 .await;
             sequence.closed("canvases");
+        }
+        if let Some(policy) = self.browser_policy.take() {
+            sequence
+                .drain_writes(
+                    "browser policy drain",
+                    std::future::ready(()),
+                    [policy.persistence()],
+                )
+                .await;
+            sequence.closed("browser_policy");
         }
         if let Some(writes) = http_workspace_writes {
             sequence.closed("workspace writes drain");

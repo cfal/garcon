@@ -1,3 +1,4 @@
+mod browser_commands;
 mod document_output;
 mod ipc_teardown_descendants;
 mod receipt_poller;

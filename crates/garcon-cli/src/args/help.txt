@@ -2,6 +2,7 @@ Usage:
   garcon-cli [connection options] schedule <list|show|history|create|update|enable|disable|delete> [schedule-id] [options]
   garcon-cli [connection options] executor <list|show|create|update|enable|disable|delete|connection|wait|providers|assign-provider|unassign-provider> [executor-id] [options]
   garcon-cli [connection options] ticket <create|list|read|update|claim|release|close|reopen|comment|comment-edit|comment-delete|link|unlink|history> [ticket-id] [options]
+  garcon-cli [connection options] browser <tabs|open|close|navigate|back|forward|reload|snapshot|click|hover|type|press|select|scroll|upload|evaluate|wait|screenshot|dialog|release> [tab-id] [arguments] [--executor <local|uuid>] [--json]
   garcon-cli [options] start [--parent <chat-id>] [--no-preamble | --preamble <id>...] [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>
   garcon-cli [options] start-async [--parent <chat-id>] [--no-preamble | --preamble <id>...] [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>
   garcon-cli [options] resume <chat-id> [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>
@@ -80,6 +81,35 @@ Executor management:
   Remote administration requires both CLI grants. Self-disruptive changes require another origin.
   No automatic mutation retries. After an uncertain result, inspect configuration before retrying.
 
+Browser management:
+  Agent automation; every command accepts --executor <local|uuid> and --json.
+  tabs                           Open tabs on the executor, with their holder
+  open [<url>]                   Open a tab held by the agent; prints its tab ID
+  close <tab-id>
+  navigate <tab-id> <url>
+  back|forward|reload <tab-id>
+  snapshot <tab-id>              Accessibility tree with [ref=eN] element refs
+  click <tab-id> <ref> [--button left|middle|right] [--double]
+  hover <tab-id> <ref>
+  type <tab-id> <ref> <text|-> [--submit]   Replaces the field's value; --submit presses Enter
+  press <tab-id> <key>           A key such as Enter, Tab or Control+A
+  select <tab-id> <ref> <value>...  Option values or visible labels
+  scroll <tab-id> [--ref <ref>] [--dx <px>] [--dy <px>]   Write negative values as --dy=-600
+  upload <tab-id> <ref> <path>...   Files on the tab's executor
+  evaluate <tab-id> <expression|->  Prints the JSON result
+  wait <tab-id> [--text <text>] [--url <fragment>] [--timeout-ms <1..30000>]
+  screenshot <tab-id> --output <file.png> [--force]
+  dialog <tab-id> accept|dismiss [--text <prompt-text>]
+  release <tab-id>               Lets a person or another agent use the tab
+  Without --executor, commands use the CLI's own executor (Local on the controller).
+  The CLI acts as an agent under the site policy set in Garcon settings. Refs come from
+  the tab's latest snapshot and expire when the page navigates or a new snapshot is taken.
+  A person who takes control of a tab blocks agent actions until they let the agent continue.
+  - reads typed text (one trailing newline is removed) or the expression from UTF-8 stdin.
+  Relative upload paths resolve against the current directory only when the tab is on this
+  executor; other executors need absolute paths. Actions are never retried automatically;
+  after an uncertain result, inspect the tab before retrying.
+
 Ticket management:
   create --title <text> [--description <text> | --stdin] [--project <text>]
     [--cwd <directory>] [--priority <0|1|2|3>] [--label <text>...] [--assignee <owner>] [--parent-id <G-n>]
@@ -132,7 +162,7 @@ Chat research:
 Options:
   --config-dir <path>          Garcon config root (default: ~/.garcon)
   --runtime <role>             auto, controller, or executor (default: auto)
-  --executor <local|uuid>      Execution target for start, scoped lists, or native-session lookup
+  --executor <local|uuid>      Execution target for start, scoped lists, native-session lookup, or browser tabs
   --cwd <path>                 Project directory for a new chat (default: current directory)
   --parent <chat-id>           Record an existing parent for a new delegated chat
   --no-preamble               Disable all preambles for this new chat
@@ -177,8 +207,8 @@ Options:
                                handoff artifact (default: 500000). Garcon limits
                                the artifact to 75% of this token capacity using
                                an estimate; token usage varies by model.
-  --output <path>              Write export or handoff artifact atomically to a file
-  --force                      Replace an existing export or handoff output file
+  --output <path>              Write export, handoff artifact, or screenshot atomically to a file
+  --force                      Replace an existing export, handoff, or screenshot output file
   --json                       Print supported command results as JSON
   --help                       Show this help
   --version                    Show the Garcon version

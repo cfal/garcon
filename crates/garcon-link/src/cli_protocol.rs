@@ -98,6 +98,10 @@ const WRITE_PRIMARY: CliPolicy = CliPolicy {
     lane: RpcLane::Primary,
     ..WRITE
 };
+const BROWSER_ACTION: CliPolicy = CliPolicy {
+    mutation: true,
+    ..DOCUMENT
+};
 
 pub const CLI_OPERATIONS: &[(&str, CliPolicy)] = &[
     ("GET /api/v1/scheduled-prompts", READ),
@@ -151,6 +155,13 @@ pub const CLI_OPERATIONS: &[(&str, CliPolicy)] = &[
     ("GET /api/v1/tickets/history", READ),
     ("POST /api/v1/tickets/project-default", READ),
     ("POST /api/v1/tickets/mutate", WRITE),
+    ("GET /api/v1/browser/tabs", READ),
+    ("POST /api/v1/browser/tabs", BROWSER_ACTION),
+    ("DELETE /api/v1/browser/tabs", WRITE),
+    ("POST /api/v1/browser/tabs/navigate", BROWSER_ACTION),
+    ("POST /api/v1/browser/tabs/control", WRITE),
+    ("POST /api/v1/browser/tabs/dialog", WRITE),
+    ("POST /api/v1/browser/tabs/automate", BROWSER_ACTION),
 ];
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -474,6 +485,17 @@ fn validate_operation(
             return Err(invalid());
         }
     }
+    if method == "GET /api/v1/browser/tabs"
+        && !(query.len() == 1 && query_param("executorId").is_some_and(|id| is_executor_id(&id)))
+    {
+        return Err(invalid());
+    }
+    if method.contains(" /api/v1/browser/tabs")
+        && !get
+        && (!query.is_empty() || !body.get("executorId").is_some_and(is_executor_id))
+    {
+        return Err(invalid());
+    }
     if method.contains("/api/v1/executors") && !query.is_empty()
         || method == "DELETE /api/v1/executors/:executorId" && !body.is_null()
     {
@@ -550,6 +572,7 @@ mod properties;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn executor_and_provider_assignment_writes_require_management() {
@@ -566,6 +589,118 @@ mod tests {
             assert!(policy.management, "{method} {path}");
             assert!(policy.mutation, "{method} {path}");
             assert_eq!(policy.lane, RpcLane::Bulk, "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn browser_operations_use_bulk_with_long_actions_and_ordinary_authority() {
+        for (method, path, timeout, pool, mutation) in [
+            ("GET", "/api/v1/browser/tabs", 30_000, CliPool::Short, false),
+            ("POST", "/api/v1/browser/tabs", 120_000, CliPool::Long, true),
+            (
+                "DELETE",
+                "/api/v1/browser/tabs",
+                30_000,
+                CliPool::Short,
+                true,
+            ),
+            (
+                "POST",
+                "/api/v1/browser/tabs/navigate",
+                120_000,
+                CliPool::Long,
+                true,
+            ),
+            (
+                "POST",
+                "/api/v1/browser/tabs/control",
+                30_000,
+                CliPool::Short,
+                true,
+            ),
+            (
+                "POST",
+                "/api/v1/browser/tabs/dialog",
+                30_000,
+                CliPool::Short,
+                true,
+            ),
+            (
+                "POST",
+                "/api/v1/browser/tabs/automate",
+                120_000,
+                CliPool::Long,
+                true,
+            ),
+        ] {
+            let route = cli_route(method, path).unwrap();
+            let policy = cli_policy(route.operation, &Value::Null);
+            assert_eq!(policy.timeout_ms, Some(timeout), "{method} {path}");
+            assert_eq!(policy.pool, pool, "{method} {path}");
+            assert_eq!(policy.mutation, mutation, "{method} {path}");
+            assert!(!policy.management, "{method} {path}");
+            assert_eq!(policy.lane, RpcLane::Bulk, "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn the_browser_site_policy_is_not_reachable_through_the_cli() {
+        for method in ["GET", "PUT"] {
+            let error = cli_route(method, "/api/v1/browser/policy").unwrap_err();
+            assert_eq!(error.code, ErrorCode::CLI_ACCESS_DENIED, "{method}");
+        }
+        assert!(cli_route("POST", "/api/v1/browser/tabs/watch").is_err());
+        assert!(cli_route("POST", "/api/v1/browser/tabs/input").is_err());
+    }
+
+    #[test]
+    fn browser_requests_require_an_explicit_executor_target() {
+        let request = |operation: &str, query: Value, body: Value| {
+            parse_controller_cli_request(&json!({
+                "expectedServerInstanceId": "fixture",
+                "http": {"operation": operation, "query": query, "body": body},
+            }))
+        };
+        let remote = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        let list = "GET /api/v1/browser/tabs";
+        assert!(request(list, json!([["executorId", "local"]]), Value::Null).is_ok());
+        assert!(request(list, json!([["executorId", remote]]), Value::Null).is_ok());
+        for query in [
+            json!([]),
+            json!([["executorId", "not-an-executor"]]),
+            json!([["executorId", "local"], ["executorId", remote]]),
+            json!([["executorId", "local"], ["tabId", "tab"]]),
+        ] {
+            let error = request(list, query.clone(), Value::Null).unwrap_err();
+            assert_eq!(error.code, ErrorCode::VALIDATION_FAILED, "{query}");
+        }
+        for operation in [
+            "POST /api/v1/browser/tabs",
+            "DELETE /api/v1/browser/tabs",
+            "POST /api/v1/browser/tabs/navigate",
+            "POST /api/v1/browser/tabs/control",
+            "POST /api/v1/browser/tabs/dialog",
+            "POST /api/v1/browser/tabs/automate",
+        ] {
+            let body = json!({"executorId": remote, "tabId": "tab"});
+            assert!(
+                request(operation, json!([]), body.clone()).is_ok(),
+                "{operation}"
+            );
+            for (query, body) in [
+                (json!([]), json!({"tabId": "tab"})),
+                (json!([]), json!({"executorId": null, "tabId": "tab"})),
+                (json!([]), json!({"executorId": "Local", "tabId": "tab"})),
+                (json!([["executorId", "local"]]), body.clone()),
+                (json!([]), Value::Null),
+            ] {
+                let error = request(operation, query, body.clone()).unwrap_err();
+                assert_eq!(
+                    error.code,
+                    ErrorCode::VALIDATION_FAILED,
+                    "{operation}: {body}"
+                );
+            }
         }
     }
 }

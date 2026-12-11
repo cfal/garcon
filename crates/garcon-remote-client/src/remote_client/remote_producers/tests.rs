@@ -50,6 +50,7 @@ impl Connected {
                 gh: false,
                 terminals: false,
                 directory_creation: false,
+                browser: false,
             },
         });
         let transport = SessionTransport::new(

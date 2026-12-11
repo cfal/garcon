@@ -1,0 +1,211 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FakePrimaryConnection } from '$lib/ws/__tests__/fake-primary-connection.js';
+import { BrowserTabRegistry } from '../browser-tab-registry.svelte.js';
+import {
+	FakeBrowserExecutors,
+	REMOTE_ID,
+	browserList,
+	browserLocal,
+	browserRemote,
+	browserTab,
+	fakeBrowserApi,
+} from './browser-test-fixtures.svelte.js';
+
+const registries: BrowserTabRegistry[] = [];
+
+function setup(options: { lists?: Parameters<typeof fakeBrowserApi>[0] } = {}) {
+	const connection = new FakePrimaryConnection();
+	connection.isConnected = true;
+	const executors = new FakeBrowserExecutors([browserLocal, browserRemote]);
+	const api = fakeBrowserApi(options.lists);
+	const registry = new BrowserTabRegistry({ connection, executors, api });
+	registries.push(registry);
+	return { connection, executors, api, registry };
+}
+
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>((settle) => (resolve = settle));
+	return { promise, resolve };
+}
+
+const localRef = { executorId: 'local', runtimeId: 'runtime-1', tabId: 'tab-1' };
+
+afterEach(() => {
+	for (const registry of registries.splice(0)) registry.destroy();
+});
+
+describe('BrowserTabRegistry', () => {
+	it('derives creation hosts from the browser capability with Local first', () => {
+		const { executors, registry } = setup();
+		executors.set([
+			browserRemote,
+			{ ...browserLocal, executorServices: { ...browserLocal.executorServices, browser: false } },
+		]);
+		expect(registry.hosts.map((host) => host.id)).toEqual([REMOTE_ID]);
+		expect(registry.hasRemoteHosts).toBe(true);
+		executors.set([browserRemote, browserLocal]);
+		expect(registry.hosts.map((host) => host.id)).toEqual(['local', REMOTE_ID]);
+		expect(registry.canCreate('local')).toBe(true);
+	});
+
+	it('lists every ready host on initialize and applies live tab events', async () => {
+		const { connection, registry, api } = setup({
+			lists: { local: browserList({ tabs: [browserTab()] }) },
+		});
+		await registry.initialize();
+		expect(api.list).toHaveBeenCalledWith('local');
+		expect(api.list).toHaveBeenCalledWith(REMOTE_ID);
+		expect(registry.tab(localRef)?.title).toBe('Example');
+
+		connection.receive({
+			type: 'browser-tab-updated',
+			executorId: 'local',
+			runtimeId: 'runtime-1',
+			tab: browserTab({ tabId: 'tab-2', openedBy: 'agent', holder: 'agent', createdAtMs: 2_000 }),
+		});
+		expect(registry.orderedTabs.map((entry) => entry.ref.tabId)).toEqual(['tab-1', 'tab-2']);
+
+		connection.receive({
+			type: 'browser-tab-closed',
+			executorId: 'local',
+			runtimeId: 'runtime-1',
+			tabId: 'tab-1',
+			reason: 'crashed',
+		});
+		expect(registry.tab(localRef)).toBeNull();
+		expect(registry.closure(localRef)).toBe('crashed');
+		registry.release(localRef);
+		expect(registry.closure(localRef)).toBeNull();
+	});
+
+	it('keeps tab events that arrive while a list is in flight', async () => {
+		const { connection, registry, api } = setup();
+		const pending = deferred<ReturnType<typeof browserList>>();
+		api.list.mockImplementationOnce(() => pending.promise);
+		const listing = registry.list('local');
+		connection.receive({
+			type: 'browser-tab-updated',
+			executorId: 'local',
+			runtimeId: 'runtime-1',
+			tab: browserTab({ tabId: 'tab-new' }),
+		});
+		connection.receive({
+			type: 'browser-tab-closed',
+			executorId: 'local',
+			runtimeId: 'runtime-1',
+			tabId: 'tab-1',
+			reason: 'closed',
+		});
+		pending.resolve(browserList({ tabs: [browserTab()] }));
+		await listing;
+		expect(registry.orderedTabs.map((entry) => entry.ref.tabId)).toEqual(['tab-new']);
+	});
+
+	it('retires every tab of a replaced runtime and stops watching them', async () => {
+		const { connection, registry } = setup({
+			lists: { local: browserList({ tabs: [browserTab()] }) },
+		});
+		await registry.list('local');
+		const detach = registry.attachViewer(localRef, () => undefined);
+		expect(connection.sent.at(-1)).toMatchObject({ type: 'browser-watch', tabId: 'tab-1' });
+
+		connection.receive({
+			type: 'browser-tab-updated',
+			executorId: 'local',
+			runtimeId: 'runtime-2',
+			tab: browserTab({ tabId: 'tab-9' }),
+		});
+		expect(registry.tab(localRef)).toBeNull();
+		expect(registry.closure(localRef)).toBe('browser-exited');
+		expect(registry.inventory('local')?.runtimeId).toBe('runtime-2');
+		expect(connection.sent.at(-1)).toEqual({
+			type: 'browser-unwatch',
+			executorId: 'local',
+			tabId: 'tab-1',
+		});
+		expect(registry.ackFrame(localRef, 1)).toBe(false);
+		detach();
+	});
+
+	it('relists an executor whose browser subscribed again', async () => {
+		const { connection, registry, api } = setup();
+		await registry.list(REMOTE_ID);
+		api.list.mockClear();
+		connection.receive({ type: 'browser-runtime-changed', executorId: REMOTE_ID });
+		await vi.waitFor(() => expect(api.list).toHaveBeenCalledWith(REMOTE_ID));
+	});
+
+	it('routes frames to attached viewers and watches each tab once', async () => {
+		const { connection, registry } = setup({
+			lists: { local: browserList({ tabs: [browserTab()] }) },
+		});
+		await registry.list('local');
+		const first = vi.fn();
+		const second = vi.fn();
+		const detachFirst = registry.attachViewer(localRef, first);
+		const detachSecond = registry.attachViewer(localRef, second);
+		expect(connection.sent.filter((message) => message.type === 'browser-watch')).toHaveLength(1);
+		connection.receive({
+			type: 'browser-frame',
+			executorId: 'local',
+			runtimeId: 'runtime-1',
+			tabId: 'tab-1',
+			seq: 7,
+			dataBase64: 'AAAA',
+			width: 10,
+			height: 10,
+			viewportWidth: 10,
+			viewportHeight: 10,
+		});
+		expect(first).toHaveBeenCalledOnce();
+		expect(second).toHaveBeenCalledOnce();
+		detachFirst();
+		expect(connection.sent.some((message) => message.type === 'browser-unwatch')).toBe(false);
+		detachSecond();
+		expect(connection.sent.at(-1)).toEqual({
+			type: 'browser-unwatch',
+			executorId: 'local',
+			tabId: 'tab-1',
+		});
+	});
+
+	it('records stream errors on the tab and prunes executors that lose the browser service', async () => {
+		const { api, connection, executors, registry } = setup({
+			lists: { [REMOTE_ID]: browserList({ runtimeId: 'remote-runtime', tabs: [browserTab()] }) },
+		});
+		await registry.list(REMOTE_ID);
+		const remoteRef = { executorId: REMOTE_ID, runtimeId: 'remote-runtime', tabId: 'tab-1' };
+		connection.receive({
+			type: 'browser-error',
+			executorId: REMOTE_ID,
+			tabId: 'tab-1',
+			code: 'BROWSER_AGENT_IN_CONTROL',
+			message: 'An agent is using this tab.',
+		});
+		expect(registry.tabError(remoteRef)?.code).toBe('BROWSER_AGENT_IN_CONTROL');
+		executors.set([browserLocal]);
+		expect(registry.tab(remoteRef)).toBeNull();
+		expect(registry.inventory(REMOTE_ID)).toBeNull();
+		expect(registry.tabError(remoteRef)).toBeNull();
+		api.list.mockClear();
+		await registry.list(REMOTE_ID);
+		expect(api.list).not.toHaveBeenCalled();
+		expect(registry.inventory(REMOTE_ID)).toBeNull();
+	});
+
+	it('applies mutation responses and fences them by the executor that served them', async () => {
+		const { registry, api } = setup();
+		await registry.list('local');
+		const ref = await registry.open('local');
+		expect(ref).toEqual(localRef);
+		expect(api.open).toHaveBeenCalledWith({ executorId: 'local', url: null, viewport: null });
+		await registry.control(ref, 'release');
+		expect(api.control).toHaveBeenCalledWith({ ...ref, action: 'release' });
+		expect(registry.tab(ref)?.holder).toBe('none');
+		await registry.close(ref);
+		expect(registry.tab(ref)).toBeNull();
+		expect(registry.closure(ref)).toBe('closed');
+		await expect(registry.open('missing-executor')).rejects.toThrow();
+	});
+});

@@ -27,6 +27,7 @@ export async function withBulkFixture(
   name: string,
   executionBackend: BulkBackend,
   run: (fixture: IntegrationFixture, proxy: Awaited<ReturnType<typeof tcpLinkProxy>>, primary: ProxyConnection, bulk: ProxyConnection) => Promise<void>,
+  options: { serverEnvironment?: Record<string, string> } = {},
 ) {
   let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
   try {
@@ -37,7 +38,7 @@ export async function withBulkFixture(
       finally { proxy!.restore(); }
     }, {
       executionBackend, projectRoots: 'separate',
-      serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh' },
+      serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh', ...options.serverEnvironment },
       interceptExecutorConnection: async url => { proxy = await tcpLinkProxy(url); return proxy.url; },
     });
   } finally { await proxy?.close(); }

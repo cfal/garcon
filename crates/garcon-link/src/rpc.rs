@@ -16,6 +16,10 @@ use tokio::task::{JoinHandle, spawn_local};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use crate::browser_protocol::{
+    BrowserFrameNotification, BrowserNotification, parse_browser_frame_notification,
+    parse_browser_notification,
+};
 use crate::fault_points;
 use crate::limits::{BULK_CONTROL_BYTES, RPC_INSTALLATION_CALL_LIMIT};
 use crate::message_session::SessionError;
@@ -61,6 +65,8 @@ pub type LateResultHandler =
 pub type ProducerHandler = Rc<dyn Fn(RawProducerFrame<'_>) -> Result<(), SessionError>>;
 pub type ProducerAckHandler = Rc<dyn Fn(Vec<ProducerAcknowledgement>) -> Result<(), SessionError>>;
 pub type TerminalHandler = Rc<dyn Fn(TerminalNotification) -> Result<(), SessionError>>;
+pub type BrowserHandler = Rc<dyn Fn(BrowserNotification) -> Result<(), SessionError>>;
+pub type BrowserFrameHandler = Rc<dyn Fn(BrowserFrameNotification) -> Result<(), SessionError>>;
 pub type TerminalDetachHandler =
     Rc<dyn Fn(Opaque) -> LocalBoxFuture<'static, Result<(), SessionError>>>;
 pub type BulkControlHandler = Rc<dyn Fn(BulkConnectionControl) -> Result<(), SessionError>>;
@@ -113,6 +119,8 @@ struct State {
     producer_ack: Option<ProducerAckHandler>,
     terminal: Option<TerminalHandler>,
     terminal_detach: Option<TerminalDetachHandler>,
+    browser: Option<BrowserHandler>,
+    browser_frame: Option<BrowserFrameHandler>,
     retired: bool,
     incoming_open: bool,
     outgoing_open: bool,
@@ -141,6 +149,8 @@ impl State {
             producer_ack: None,
             terminal: None,
             terminal_detach: None,
+            browser: None,
+            browser_frame: None,
             retired: false,
             incoming_open: !recovering,
             outgoing_open: !recovering,
@@ -295,6 +305,8 @@ impl ExecutorRpc {
             state.producer_ack = None;
             state.terminal = None;
             state.terminal_detach = None;
+            state.browser = None;
+            state.browser_frame = None;
             if let Some(timer) = state.reply_ack_timer.take() {
                 timer.abort();
             }
@@ -386,6 +398,29 @@ impl ExecutorRpc {
     }
 
     pub fn publish_terminal_control(&self, frame: &TerminalNotification) {
+        if !self.retired()
+            && self.transport.connected()
+            && let Ok(wire) = serialize(frame)
+        {
+            let _ = self.transport.send(wire);
+        }
+    }
+
+    pub fn set_browser_handler(&self, handler: BrowserHandler) {
+        self.state.borrow_mut().browser = Some(handler);
+    }
+
+    pub fn set_browser_frame_handler(&self, handler: BrowserFrameHandler) {
+        self.state.borrow_mut().browser_frame = Some(handler);
+    }
+
+    pub fn offer_browser_frame(&self, frame: &BrowserFrameNotification) -> bool {
+        self.transport.lane == RpcLane::Bulk
+            && !self.retired()
+            && serialize(frame).is_ok_and(|wire| self.transport.channel.try_send(wire))
+    }
+
+    pub fn publish_browser_event(&self, frame: &BrowserNotification) {
         if !self.retired()
             && self.transport.connected()
             && let Ok(wire) = serialize(frame)
@@ -508,16 +543,37 @@ impl ExecutorRpc {
         if self.transport.lane == RpcLane::Bulk
             && matches!(
                 kind,
-                "terminal" | "terminal-detach" | "producer" | "producer-ack"
+                "terminal" | "terminal-detach" | "producer" | "producer-ack" | "browser"
             )
         {
             return Err(protocol_error("Primary notification on the bulk lane"));
+        }
+        if self.transport.lane == RpcLane::Primary && kind == "browser-frame" {
+            return Err(protocol_error("Bulk notification on the primary lane"));
         }
         match kind {
             "terminal" => {
                 let handler = self.state.borrow().terminal.clone();
                 if let Some(handler) = handler {
                     let notification = parse_terminal_notification(&frame)
+                        .map_err(|error| Rc::new(error) as SessionError)?;
+                    handler(notification)?;
+                }
+                return Ok(());
+            }
+            "browser" => {
+                let handler = self.state.borrow().browser.clone();
+                if let Some(handler) = handler {
+                    let notification = parse_browser_notification(&frame)
+                        .map_err(|error| Rc::new(error) as SessionError)?;
+                    handler(notification)?;
+                }
+                return Ok(());
+            }
+            "browser-frame" => {
+                let handler = self.state.borrow().browser_frame.clone();
+                if let Some(handler) = handler {
+                    let notification = parse_browser_frame_notification(&frame)
                         .map_err(|error| Rc::new(error) as SessionError)?;
                     handler(notification)?;
                 }

@@ -8,6 +8,7 @@ import { ApiError } from '$lib/api/client.js';
 import type { TerminalRuntimeOptions } from '$lib/terminal/runtime/terminal-runtime.svelte.js';
 import { TerminalTransport } from '$lib/ws/terminal-transport.svelte.js';
 import type { TerminalListResponse, TerminalMetadata } from '$shared/terminal';
+import type { ExecutorSnapshot } from '$shared/executors';
 import { TerminalThemeStore } from '$lib/terminal/runtime/terminal-theme.js';
 import type { TerminalThemePresentation } from '$lib/terminal/runtime/terminal-theme.js';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
@@ -15,6 +16,11 @@ import { ModuleImportError } from '$lib/utils/module-import-error.js';
 import * as m from '$lib/paraglide/messages.js';
 import { parseTerminalReference } from '$shared/terminal-identity';
 import { TERMINAL_SESSION_LIMIT } from '$shared/terminal';
+import {
+	canCreateOnServiceHost,
+	executorServiceHosts,
+	hasRemoteServiceHosts,
+} from '$lib/executors/executor-service-hosts.js';
 import { terminalDisplayName } from './terminal-display-name.js';
 import { TerminalAttachmentStream } from './terminal-attachment-stream.js';
 import { TerminalCreateRetryTracker } from './terminal-create-retry-tracker.svelte.js';
@@ -49,6 +55,10 @@ async function loadRuntime(): Promise<TerminalRuntimeModule> {
 function reloadApplication(): void {
 	if (typeof window !== 'undefined') window.location.reload();
 }
+
+type TerminalHostExecutor = Pick<ExecutorSnapshot, 'id' | 'label' | 'enabled' | 'availability'> & {
+	readonly executorServices: Pick<ExecutorSnapshot['executorServices'], 'terminals'>;
+};
 
 export class TerminalRegistry {
 	sessions = $state<Record<string, TerminalClientSession>>({});
@@ -171,37 +181,27 @@ export class TerminalRegistry {
 			const id = this.executorIdFor(metadata.terminalId);
 			sessionCountByExecutor.set(id, (sessionCountByExecutor.get(id) ?? 0) + 1);
 		}
-		const executors = this.#deps.executors?.executors ?? [
+		const executors: readonly TerminalHostExecutor[] = this.#deps.executors?.executors ?? [
 			{
 				id: 'local',
 				label: 'Local',
 				enabled: true,
-				availability: 'ready',
+				availability: 'ready' as const,
 				executorServices: { terminals: true },
 			},
 		];
-		const hosts = executors
-			.filter((executor) => executor.id === 'local' || executor.executorServices.terminals)
-			.map((executor) => ({
-				id: executor.id,
-				label: executor.label,
-				available:
-					executor.enabled &&
-					executor.availability === 'ready' &&
-					executor.executorServices.terminals,
-				full: (sessionCountByExecutor.get(executor.id) ?? 0) >= TERMINAL_SESSION_LIMIT,
-			}));
-		const local = hosts.findIndex((host) => host.id === 'local');
-		if (local > 0) hosts.unshift(...hosts.splice(local, 1));
-		return hosts;
+		return executorServiceHosts(executors, {
+			supports: (executor) => executor.executorServices.terminals,
+			listUnsupported: (executor) => executor.id === 'local',
+			isFull: (id) => (sessionCountByExecutor.get(id) ?? 0) >= TERMINAL_SESSION_LIMIT,
+		});
 	});
 
 	get hasRemoteHosts(): boolean {
-		return this.hosts.some((host) => host.id !== 'local' && host.available);
+		return hasRemoteServiceHosts(this.hosts);
 	}
 	canCreate(executorId: string): boolean {
-		const host = this.hosts.find((host) => host.id === executorId);
-		return Boolean(host?.available && !host.full);
+		return canCreateOnServiceHost(this.hosts, executorId);
 	}
 
 	#orderedSessions = $derived.by(() =>

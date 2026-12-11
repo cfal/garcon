@@ -75,7 +75,7 @@ test('public snapshots exclude credentials and preserve unavailable remote targe
     id: remoteId, label: 'Worker', enabled: true, kind: 'remote', direction: 'executor-connects',
     availability: 'offline', instanceId: null, projectBasePath: null, lastError: null,
     bulk: { availability: 'offline', lastError: null },
-    executorServices: { files: false, git: false, gh: false, terminals: false, directoryCreation: false },
+    executorServices: { files: false, git: false, gh: false, terminals: false, directoryCreation: false, browser: false },
     allowControllerCli: false, allowExecutorManagement: false,
   };
   expect(parseExecutors([remote])).toEqual([remote]);

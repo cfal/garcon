@@ -73,7 +73,7 @@ fn description(instance: &str) -> Value {
         "info": {
             "executorId": LOCAL_EXECUTOR_ID, "instanceId": instance, "projectBasePath": PROJECT,
             "integrationIds": ["fixture"],
-            "services": {"files":true,"git":true,"gh":true,"terminals":true,"directoryCreation":true},
+            "services": {"files":true,"git":true,"gh":true,"terminals":true,"directoryCreation":true,"browser":false},
         },
         "integrations": [{
             "descriptor": {"id":"fixture","label":"Fixture","icon":null,"supportedPermissionModes":[],"supportedThinkingModes":[],"supportsImages":false,"supportsProjectPathUpdate":false,"requiresNativePathForProjectPathUpdate":false,"supportedEndpointProtocols":["openai-compatible"],"configuration":[]},
@@ -93,7 +93,7 @@ fn ready_wire(instance: &str) -> String {
             r#""allowControllerCli":true,"allowExecutorManagement":true,"availability":"ready","#,
             r#""projectBasePath":"{}","instanceId":"{}","bulk":null,"lastError":null,"#,
             r#""executorServices":{{"files":true,"git":true,"gh":true,"terminals":true,"#,
-            r#""directoryCreation":true}}}}"#,
+            r#""directoryCreation":true,"browser":false}}}}"#,
         ),
         PROJECT, instance
     )
