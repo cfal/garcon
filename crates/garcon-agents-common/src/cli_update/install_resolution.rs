@@ -16,7 +16,7 @@ pub struct CliCommandPaths {
     pub real: String,
 }
 
-pub type NativeInstallerEnvironment = Rc<dyn Fn(&CliCommandPaths) -> Environment>;
+pub(crate) type NativeInstallerEnvironment = Rc<dyn Fn(&CliCommandPaths) -> Environment>;
 
 pub struct NativeCliInstaller {
     pub owns_command_path: Rc<dyn Fn(&str) -> bool>,

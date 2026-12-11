@@ -59,7 +59,7 @@ fn is_executable_file(path: &Path) -> bool {
     true
 }
 
-pub async fn probe_cli_version(
+pub(crate) async fn probe_cli_version(
     executable: &str,
     env: &Environment,
     timeout: Duration,

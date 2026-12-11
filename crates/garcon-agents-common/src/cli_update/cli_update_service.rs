@@ -65,9 +65,9 @@ pub struct NativeReleaseSource {
     pub lookup: LatestVersionLookup,
 }
 
-pub type CliUpdateTargetResolver =
+pub(crate) type CliUpdateTargetResolver =
     Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<CliUpdateTarget>>>;
-pub type NativeReleaseResolver =
+pub(crate) type NativeReleaseResolver =
     Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<NativeReleaseSource>>>;
 
 pub struct CliUpdateServiceOptions {

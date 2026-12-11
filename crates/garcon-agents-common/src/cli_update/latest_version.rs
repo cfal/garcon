@@ -143,7 +143,7 @@ impl LatestVersionCache {
     }
 }
 
-pub fn npm_latest_version(package_name: String, env: Environment) -> LatestVersionLookup {
+pub(crate) fn npm_latest_version(package_name: String, env: Environment) -> LatestVersionLookup {
     Box::new(move || {
         async move {
             let Some(npm) = find_executable_async("npm", &env).await else {
@@ -185,7 +185,7 @@ async fn fetch_npm_registry_version(package_name: &str) -> Option<String> {
     body.get("version")?.as_str().map(str::to_owned)
 }
 
-pub fn homebrew_latest_version(
+pub(crate) fn homebrew_latest_version(
     brew: String,
     name: String,
     cask: bool,

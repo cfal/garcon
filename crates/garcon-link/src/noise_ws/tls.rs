@@ -11,17 +11,17 @@ use rustls_pki_types::pem::PemObject;
 use tokio_tungstenite::Connector;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ClientTls {
+pub(crate) enum ClientTls {
     Verified,
     Unverified,
     Authorities(Vec<u8>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TlsSetup;
+pub(crate) struct TlsSetup;
 
 impl ClientTls {
-    pub fn new(ca: Option<&[u8]>, allow_unverified: bool) -> Self {
+    pub(crate) fn new(ca: Option<&[u8]>, allow_unverified: bool) -> Self {
         if allow_unverified {
             return Self::Unverified;
         }
@@ -31,7 +31,7 @@ impl ClientTls {
         }
     }
 
-    pub fn connector(&self) -> Result<Connector, TlsSetup> {
+    pub(crate) fn connector(&self) -> Result<Connector, TlsSetup> {
         let config = match self {
             Self::Verified => {
                 verified_client_config(|message| create_logger("tls-roots").warn(message))

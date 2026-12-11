@@ -1,6 +1,6 @@
 use std::{path::Path, process::Command};
 
-pub fn bun_fixtures(script: &str) -> String {
+pub(crate) fn bun_fixtures(script: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/oracles")
         .join(script);

@@ -24,7 +24,7 @@ use serde_json::json;
 use tokio::sync::oneshot;
 
 #[derive(Default)]
-pub struct NativeProvider {
+pub(crate) struct NativeProvider {
     pub publishers: RefCell<Vec<AgentRuntimePublisher>>,
     pub aborts: Cell<usize>,
     pub last_aborted_session: RefCell<Option<String>>,
@@ -35,13 +35,13 @@ pub struct NativeProvider {
     pub ignore_start_cancellation: Cell<bool>,
 }
 
-pub struct StartPause {
+pub(crate) struct StartPause {
     pub publish_session: bool,
     pub entered: oneshot::Sender<()>,
     pub release: oneshot::Receiver<()>,
 }
 
-pub struct ResumePause {
+pub(crate) struct ResumePause {
     pub entered: oneshot::Sender<()>,
     pub release: oneshot::Receiver<()>,
     pub observed_cancellation: oneshot::Sender<bool>,
@@ -56,7 +56,10 @@ impl AgentLogger for Silent {
 }
 
 impl NativeProvider {
-    pub fn install(scope: AgentResourceScope, integration: &mut AgentIntegration) -> Rc<Self> {
+    pub(crate) fn install(
+        scope: AgentResourceScope,
+        integration: &mut AgentIntegration,
+    ) -> Rc<Self> {
         let provider = Rc::new(Self::default());
         let adapter = create_agent_producer_adapter(
             provider.clone(),
@@ -70,12 +73,12 @@ impl NativeProvider {
         provider
     }
 
-    pub fn publish(&self, index: usize, event: AgentRuntimeEvent) {
+    pub(crate) fn publish(&self, index: usize, event: AgentRuntimeEvent) {
         let publisher = self.publishers.borrow()[index].clone();
         publisher(event);
     }
 
-    pub fn end(&self, index: usize, run_id: String) {
+    pub(crate) fn end(&self, index: usize, run_id: String) {
         self.publish(
             index,
             AgentRuntimeEvent::RunEnded {
@@ -152,7 +155,7 @@ impl AgentRuntimeExecution for NativeProvider {
     }
 }
 
-pub fn assistant_row(content: &str) -> AgentProducedRow {
+pub(crate) fn assistant_row(content: &str) -> AgentProducedRow {
     serde_json::from_value(json!({
         "message": {"type":"assistant-message", "timestamp":"2026-01-01T00:00:00.000Z", "content":content}
     })).unwrap()

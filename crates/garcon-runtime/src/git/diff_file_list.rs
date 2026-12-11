@@ -4,7 +4,7 @@ use garcon_js::{array_index, parse_int};
 use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
 
-pub type NumstatMap = IndexMap<String, DiffStats>;
+pub(crate) type NumstatMap = IndexMap<String, DiffStats>;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

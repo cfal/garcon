@@ -6,7 +6,7 @@ const WILDCARD: &str = "[..]";
 const DESCRIBED_CHARS: usize = 120;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Difference {
+pub(crate) struct Difference {
     pub path: String,
     pub kind: &'static str,
     pub expected: String,
@@ -200,7 +200,7 @@ fn wildcard_matches(pattern: &str, actual: &str) -> bool {
     matches(&parts(pattern), actual)
 }
 
-pub fn wildcard_paths(value: &Value, path: &str) -> Vec<String> {
+pub(crate) fn wildcard_paths(value: &Value, path: &str) -> Vec<String> {
     match value {
         Value::String(text) if has_wildcard(text) => vec![path.to_owned()],
         Value::Array(items) => items
@@ -219,7 +219,7 @@ pub fn wildcard_paths(value: &Value, path: &str) -> Vec<String> {
     }
 }
 
-pub fn first_difference(expected: &Value, actual: &Value) -> Option<Difference> {
+pub(crate) fn first_difference(expected: &Value, actual: &Value) -> Option<Difference> {
     difference(expected, actual, "$")
 }
 

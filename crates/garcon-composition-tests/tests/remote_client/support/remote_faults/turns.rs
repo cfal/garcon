@@ -58,9 +58,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::{AGENT, Fixture, mark};
 
-pub const CHAT: &str = "1783725900000000";
+pub(crate) const CHAT: &str = "1783725900000000";
 
-pub fn start_options() -> StartSessionOptions {
+pub(crate) fn start_options() -> StartSessionOptions {
     StartSessionOptions {
         on_context_preparation: None,
         images: None,
@@ -80,7 +80,7 @@ pub fn start_options() -> StartSessionOptions {
     }
 }
 
-pub struct Turns {
+pub(crate) struct Turns {
     runner: RegisteredTurnRunner,
     registry: Rc<AgentRegistry>,
     ledger: Rc<TranscriptLedgerService>,
@@ -91,7 +91,7 @@ pub struct Turns {
 }
 
 impl Turns {
-    pub async fn new(fixture: &Fixture) -> Rc<Self> {
+    pub(crate) async fn new(fixture: &Fixture) -> Rc<Self> {
         mark("opening the chat registry");
         let root = Path::new(&fixture.project);
         let chats = ChatRegistry::open(root).await.unwrap();
@@ -217,14 +217,14 @@ impl Turns {
         })
     }
 
-    pub async fn start(&self, options: StartSessionOptions) -> ExecutionOperationResult<()> {
+    pub(crate) async fn start(&self, options: StartSessionOptions) -> ExecutionOperationResult<()> {
         mark("starting the turn through the controller");
         self.runner
             .start_session(CHAT, "Synthetic input", options)
             .await
     }
 
-    pub fn spawn_start(
+    pub(crate) fn spawn_start(
         self: &Rc<Self>,
         options: StartSessionOptions,
     ) -> JoinHandle<ExecutionOperationResult<()>> {
@@ -232,7 +232,7 @@ impl Turns {
         tokio::task::spawn_local(async move { turns.start(options).await })
     }
 
-    pub fn stop(&self) {
+    pub(crate) fn stop(&self) {
         assert!(
             self.registry
                 .runtime_sessions()
@@ -241,21 +241,21 @@ impl Turns {
         );
     }
 
-    pub async fn drain_commits(&self) {
+    pub(crate) async fn drain_commits(&self) {
         mark("draining transcript commit notifications");
         self.ledger.drain_commit_notifications().await;
         assert!(self.registry.events().get_active_turn(CHAT).is_none());
     }
 
-    pub fn running(&self) -> bool {
+    pub(crate) fn running(&self) -> bool {
         self.registry.is_chat_running(CHAT)
     }
 
-    pub fn run_id(&self) -> String {
+    pub(crate) fn run_id(&self) -> String {
         self.ledger.active_run_id(CHAT).unwrap()
     }
 
-    pub async fn rows(&self) -> Vec<LedgerRowData> {
+    pub(crate) async fn rows(&self) -> Vec<LedgerRowData> {
         self.ledger_rows()
             .await
             .into_iter()
@@ -263,7 +263,7 @@ impl Turns {
             .collect()
     }
 
-    pub async fn ledger_rows(&self) -> Vec<LedgerRow> {
+    pub(crate) async fn ledger_rows(&self) -> Vec<LedgerRow> {
         let _pin = self
             .store
             .probe_existing_pinned(&self.key)
@@ -273,11 +273,11 @@ impl Turns {
         self.store.current_rows(self.key.chat_id()).unwrap()
     }
 
-    pub fn interrupt(&self) {
+    pub(crate) fn interrupt(&self) {
         assert!(self.ledger.interrupt_run(CHAT).unwrap().is_some());
     }
 
-    pub async fn append_notice(&self, content: &str) -> LedgerRow {
+    pub(crate) async fn append_notice(&self, content: &str) -> LedgerRow {
         let _pin = self
             .store
             .probe_existing_pinned(&self.key)
@@ -294,18 +294,18 @@ impl Turns {
         self.ledger.append_notice(CHAT, &view, notice).unwrap()
     }
 
-    pub fn store(&self) -> &Rc<TranscriptLedgerStore> {
+    pub(crate) fn store(&self) -> &Rc<TranscriptLedgerStore> {
         &self.store
     }
 
-    pub fn reopen_producer(&self) {
+    pub(crate) fn reopen_producer(&self) {
         self.registry
             .runtime_sessions()
             .reopen_producer(CHAT)
             .unwrap();
     }
 
-    pub async fn ends(&self) -> Vec<(RunOutcome, RunOrigin, Option<AgentRunFailureDetail>)> {
+    pub(crate) async fn ends(&self) -> Vec<(RunOutcome, RunOrigin, Option<AgentRunFailureDetail>)> {
         self.rows()
             .await
             .into_iter()
@@ -320,7 +320,7 @@ impl Turns {
             .collect()
     }
 
-    pub async fn wait_for_ends(&self, count: usize) {
+    pub(crate) async fn wait_for_ends(&self, count: usize) {
         mark(format!("waiting for {count} run-ended ledger rows"));
         loop {
             let ended = self.ends().await.len();
@@ -446,7 +446,7 @@ impl LaunchContext for EmptyInputs {
 }
 
 #[derive(Default)]
-pub struct Admission(pub CancellationToken);
+pub(crate) struct Admission(pub CancellationToken);
 
 #[async_trait(?Send)]
 impl AgentExecutionAdmission for Admission {

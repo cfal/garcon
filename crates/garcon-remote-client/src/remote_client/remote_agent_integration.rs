@@ -68,7 +68,7 @@ pub(super) struct RemoteAgentIntegration {
 }
 
 impl RemoteAgentIntegration {
-    pub fn new(
+    pub(crate) fn new(
         manifest: IntegrationManifest,
         sessions: Rc<RemoteSessions>,
         logger: Rc<dyn Logger>,
@@ -146,15 +146,15 @@ impl RemoteAgentIntegration {
         Ok(Rc::new(Self { state, api }))
     }
 
-    pub fn api(&self) -> Rc<AgentIntegration> {
+    pub(crate) fn api(&self) -> Rc<AgentIntegration> {
         self.api.clone()
     }
 
-    pub fn manifest(&self) -> &IntegrationManifest {
+    pub(crate) fn manifest(&self) -> &IntegrationManifest {
         &self.state.manifest
     }
 
-    pub async fn initialize_replacement(
+    pub(crate) async fn initialize_replacement(
         &self,
         backing: &RemoteSessionBacking,
         initial: bool,
@@ -176,15 +176,18 @@ impl RemoteAgentIntegration {
         Ok(())
     }
 
-    pub fn retire(&self) {
+    pub(crate) fn retire(&self) {
         self.state.producers.retire();
     }
 
-    pub async fn resume(&self, backing: &Rc<RemoteSessionBacking>) -> Result<(), SessionError> {
+    pub(crate) async fn resume(
+        &self,
+        backing: &Rc<RemoteSessionBacking>,
+    ) -> Result<(), SessionError> {
         self.state.producers.resume(backing).await
     }
 
-    pub fn receive(
+    pub(crate) fn receive(
         &self,
         frame: RawProducerFrame<'_>,
         backing: &Rc<RemoteSessionBacking>,

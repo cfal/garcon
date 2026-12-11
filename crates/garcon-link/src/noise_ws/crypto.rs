@@ -3,7 +3,7 @@ use super::cipher::NoiseCipher;
 use super::errors::{NoiseError, NoiseErrorCode};
 use super::handshake::NoiseHandshake;
 
-pub struct NoiseCrypto {
+pub(crate) struct NoiseCrypto {
     handshake: Option<NoiseHandshake>,
     send_cipher: Option<NoiseCipher>,
     receive_cipher: Option<NoiseCipher>,
@@ -11,7 +11,7 @@ pub struct NoiseCrypto {
 }
 
 impl NoiseCrypto {
-    pub fn new(
+    pub(crate) fn new(
         initiator: bool,
         psk: &[u8],
         prologue: &[u8],
@@ -25,11 +25,11 @@ impl NoiseCrypto {
         })
     }
 
-    pub fn send_remaining(&self) -> u64 {
+    pub(crate) fn send_remaining(&self) -> u64 {
         self.send_cipher.as_ref().map_or(0, NoiseCipher::remaining)
     }
 
-    pub fn send_handshake(&mut self) -> Result<Vec<u8>, NoiseError> {
+    pub(crate) fn send_handshake(&mut self) -> Result<Vec<u8>, NoiseError> {
         let sent = (|| {
             let handshake = self
                 .handshake
@@ -45,7 +45,7 @@ impl NoiseCrypto {
         sent
     }
 
-    pub fn receive_handshake(&mut self, frame: &[u8]) -> Result<(), NoiseError> {
+    pub(crate) fn receive_handshake(&mut self, frame: &[u8]) -> Result<(), NoiseError> {
         let received = (|| {
             let handshake = self
                 .handshake
@@ -63,7 +63,7 @@ impl NoiseCrypto {
         received
     }
 
-    pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, NoiseError> {
+    pub(crate) fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, NoiseError> {
         let encrypted = match self.send_cipher.as_mut() {
             Some(cipher) => cipher.encrypt(plaintext, &[]),
             None => Err(NoiseErrorCode::NotOpen.into()),
@@ -74,7 +74,7 @@ impl NoiseCrypto {
         encrypted
     }
 
-    pub fn decrypt(&mut self, ciphertext: &[u8]) -> Result<Vec<u8>, NoiseError> {
+    pub(crate) fn decrypt(&mut self, ciphertext: &[u8]) -> Result<Vec<u8>, NoiseError> {
         let decrypted = match self.receive_cipher.as_mut() {
             Some(cipher) => cipher.decrypt(ciphertext, &[]),
             None => Err(NoiseErrorCode::NotOpen.into()),
@@ -85,7 +85,7 @@ impl NoiseCrypto {
         decrypted
     }
 
-    pub fn destroy(&mut self) {
+    pub(crate) fn destroy(&mut self) {
         if let Some(cipher) = self.send_cipher.as_mut() {
             cipher.destroy();
         }

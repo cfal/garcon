@@ -76,7 +76,7 @@ pub fn is_recoverable_load_failure(error: &(dyn Error + 'static)) -> bool {
     is_method_not_found_error(error) || is_session_not_found_error(error)
 }
 
-pub fn as_rpc_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a AcpRpcError> {
+pub(crate) fn as_rpc_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a AcpRpcError> {
     let mut error = Some(error);
     while let Some(current) = error {
         if let Some(rpc) = current.downcast_ref::<AcpRpcError>() {

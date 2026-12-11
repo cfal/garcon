@@ -69,7 +69,7 @@ type MutationTail = Shared<LocalBoxFuture<'static, ()>>;
 type ChangedListener = dyn Fn();
 type AvailabilityListener = dyn Fn(&str, ExecutorAvailability);
 pub type AssertExecutorAuthority = Rc<dyn Fn() -> Result<(), DomainError>>;
-pub type AssertExecutorConfig = Rc<dyn Fn(&str) -> ExecutionOperationResult<()>>;
+pub(crate) type AssertExecutorConfig = Rc<dyn Fn(&str) -> ExecutionOperationResult<()>>;
 pub type ResolveExecutorCredential = Rc<
     dyn Fn(
         String,

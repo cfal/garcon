@@ -4,7 +4,7 @@ const EXIT_STATUS_GRACE_MS: u64 = 100;
 
 #[derive(Debug, thiserror::Error)]
 #[error("{provider} process exited while receiving its prompt (code {code})")]
-pub struct PromptInputExitFailure {
+pub(crate) struct PromptInputExitFailure {
     pub provider: &'static str,
     pub code: i32,
     #[source]

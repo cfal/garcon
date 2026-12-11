@@ -36,7 +36,7 @@ pub struct AcpSessionStatePatch {
     pub models: Option<Value>,
 }
 
-pub type ApplySessionState = Rc<dyn Fn(AcpSessionStatePatch)>;
+pub(crate) type ApplySessionState = Rc<dyn Fn(AcpSessionStatePatch)>;
 
 pub struct AcpSessionConfigurationContext<'a> {
     pub client: Rc<AcpClient>,
@@ -51,11 +51,11 @@ pub struct AcpSessionConfigurationContext<'a> {
 pub type ConfigureSession = Rc<
     dyn for<'a> Fn(AcpSessionConfigurationContext<'a>) -> LocalBoxFuture<'a, ExecutorResult<()>>,
 >;
-pub type BuildEnv = Rc<dyn Fn(&AcpExecutionRequest) -> ExecutorResult<AcpChildEnv>>;
-pub type BuildPrompt = Rc<dyn Fn(&AcpExecutionRequest) -> ExecutorResult<AcpPrompt>>;
-pub type ResolveNativePath = Rc<dyn Fn(&str) -> Option<String>>;
+pub(crate) type BuildEnv = Rc<dyn Fn(&AcpExecutionRequest) -> ExecutorResult<AcpChildEnv>>;
+pub(crate) type BuildPrompt = Rc<dyn Fn(&AcpExecutionRequest) -> ExecutorResult<AcpPrompt>>;
+pub(crate) type ResolveNativePath = Rc<dyn Fn(&str) -> Option<String>>;
 
-pub type ResolveCommand = Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<String>>>;
+pub(crate) type ResolveCommand = Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<String>>>;
 
 pub struct AcpAgentPolicy {
     pub agent_id: String,

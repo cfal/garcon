@@ -11,7 +11,7 @@ pub struct AcpSplitChunk {
     pub failure: Option<String>,
 }
 
-pub type AcpFailureSplitter = Rc<dyn Fn(&str) -> AcpSplitChunk>;
+pub(crate) type AcpFailureSplitter = Rc<dyn Fn(&str) -> AcpSplitChunk>;
 
 const TEXT_OUTPUT_UPDATES: [&str; 3] = [
     "agent_message_chunk",
@@ -19,14 +19,14 @@ const TEXT_OUTPUT_UPDATES: [&str; 3] = [
     "agent_thought_chunk",
 ];
 
-pub const ACP_NEW_OUTPUT_UPDATES: [&str; 4] = [
+pub(crate) const ACP_NEW_OUTPUT_UPDATES: [&str; 4] = [
     "agent_message_chunk",
     "agent_message",
     "agent_thought_chunk",
     "tool_call",
 ];
 
-pub fn is_acp_new_output_update(update_type: &str) -> bool {
+pub(crate) fn is_acp_new_output_update(update_type: &str) -> bool {
     ACP_NEW_OUTPUT_UPDATES.contains(&update_type)
 }
 

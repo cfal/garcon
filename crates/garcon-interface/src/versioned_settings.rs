@@ -13,7 +13,7 @@ use crate::{
     services::AgentSettings,
 };
 
-pub type MigrateSettingValues =
+pub(crate) type MigrateSettingValues =
     Box<dyn Fn(i64, Opaque) -> LocalBoxFuture<'static, ExecutorResult<Opaque>>>;
 
 pub struct VersionedSettings {

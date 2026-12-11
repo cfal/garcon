@@ -20,7 +20,7 @@ fn parse_secret(value: &Value) -> ExecutorResult<String> {
     Err("Invalid executor listener credential".into())
 }
 
-pub async fn read_listener_secret(data_dir: &str) -> ExecutorResult<String> {
+pub(crate) async fn read_listener_secret(data_dir: &str) -> ExecutorResult<String> {
     let file = native::join(&[data_dir, SECRET_FILE]);
     assert_private_file(&file).await?;
     let secret = async {
@@ -33,7 +33,7 @@ pub async fn read_listener_secret(data_dir: &str) -> ExecutorResult<String> {
     })
 }
 
-pub async fn load_listener_secret(data_dir: &str) -> ExecutorResult<String> {
+pub(crate) async fn load_listener_secret(data_dir: &str) -> ExecutorResult<String> {
     let file = native::join(&[data_dir, SECRET_FILE]);
     assert_private_file(&file).await?;
     let store = JsonFileStore::default();

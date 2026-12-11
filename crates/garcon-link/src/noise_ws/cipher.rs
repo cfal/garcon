@@ -9,18 +9,18 @@ use super::options::{MAX_FRAME_BYTES, MAX_RECORDS_PER_DIRECTION, is_safe_integer
 
 const TAG_BYTES: usize = 16;
 
-pub struct NoiseCipher {
+pub(crate) struct NoiseCipher {
     cipher: Option<Aes256Gcm>,
     counter: u64,
     limit: u64,
 }
 
 impl NoiseCipher {
-    pub fn new(key: &[u8]) -> Result<Self, TypeError> {
+    pub(crate) fn new(key: &[u8]) -> Result<Self, TypeError> {
         Self::with_limit(key, MAX_RECORDS_PER_DIRECTION as u64)
     }
 
-    pub fn with_limit(key: &[u8], limit: u64) -> Result<Self, TypeError> {
+    pub(crate) fn with_limit(key: &[u8], limit: u64) -> Result<Self, TypeError> {
         let invalid = || TypeError::new("Invalid Noise cipher configuration");
         if !is_safe_integer(limit) || limit < 1 || limit > MAX_RECORDS_PER_DIRECTION as u64 {
             return Err(invalid());
@@ -33,14 +33,14 @@ impl NoiseCipher {
         })
     }
 
-    pub fn remaining(&self) -> u64 {
+    pub(crate) fn remaining(&self) -> u64 {
         match self.cipher {
             Some(_) => self.limit - self.counter,
             None => 0,
         }
     }
 
-    pub fn encrypt(
+    pub(crate) fn encrypt(
         &mut self,
         plaintext: &[u8],
         additional_data: &[u8],
@@ -75,7 +75,7 @@ impl NoiseCipher {
         }
     }
 
-    pub fn decrypt(
+    pub(crate) fn decrypt(
         &mut self,
         ciphertext: &[u8],
         additional_data: &[u8],
@@ -112,7 +112,7 @@ impl NoiseCipher {
         }
     }
 
-    pub fn destroy(&mut self) {
+    pub(crate) fn destroy(&mut self) {
         self.cipher = None;
     }
 

@@ -7,7 +7,7 @@ use garcon_interface::{
 use indexmap::IndexMap;
 
 pub const DEFAULT_AGENT_RESOURCE_LIMIT: usize = 4096;
-pub const MAX_PENDING_PERMISSIONS_PER_CHAT: usize = 16;
+pub(crate) const MAX_PENDING_PERMISSIONS_PER_CHAT: usize = 16;
 
 pub struct AgentResourceTable<K, T> {
     pub scope: AgentResourceScope,

@@ -15,9 +15,9 @@ pub struct RemoteExecutorInventory {
     pub integrations: Vec<IntegrationManifest>,
 }
 
-pub type RemoteBulkListener = Rc<dyn Fn(ExecutorBulkStatus)>;
+pub(crate) type RemoteBulkListener = Rc<dyn Fn(ExecutorBulkStatus)>;
 pub type BindReverseRequests = Rc<dyn Fn(Rc<ExecutorRpc>)>;
-pub type ReportRemoteSetupError = Rc<dyn Fn(&str)>;
+pub(crate) type ReportRemoteSetupError = Rc<dyn Fn(&str)>;
 
 pub struct CreateRemoteExecutor {
     pub executor_id: String,

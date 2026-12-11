@@ -14,7 +14,8 @@ use crate::js::{Number as JsNumber, array_index, number_to_string, sort_object_k
 pub const MAX_JSON_DEPTH: usize = 3_072;
 
 const REVERSE_CLI_SNAPSHOT_OUTER_CONTAINERS: usize = 6;
-pub const TRANSCRIPT_ENVELOPE_DEPTH_MARGIN: usize = REVERSE_CLI_SNAPSHOT_OUTER_CONTAINERS - 1;
+pub(crate) const TRANSCRIPT_ENVELOPE_DEPTH_MARGIN: usize =
+    REVERSE_CLI_SNAPSHOT_OUTER_CONTAINERS - 1;
 pub const MAX_TRANSCRIPT_ENVELOPE_DEPTH: usize = MAX_JSON_DEPTH + TRANSCRIPT_ENVELOPE_DEPTH_MARGIN;
 
 const SERDE_DEFAULT_DEPTH: usize = 128;

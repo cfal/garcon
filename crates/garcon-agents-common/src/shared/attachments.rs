@@ -71,7 +71,7 @@ pub fn parse_attachment_data_url(data: Option<&str>) -> Option<DataUrlParts<'_>>
     })
 }
 
-pub fn attachment_mime_type(attachment: AttachmentInput<'_>) -> String {
+pub(crate) fn attachment_mime_type(attachment: AttachmentInput<'_>) -> String {
     attachment
         .mime_type
         .map(str::to_lowercase)
@@ -92,7 +92,7 @@ pub fn image_attachments<'a>(
         .collect()
 }
 
-pub fn non_image_attachments<'a>(
+pub(crate) fn non_image_attachments<'a>(
     attachments: impl IntoIterator<Item = AttachmentInput<'a>>,
 ) -> Vec<AttachmentInput<'a>> {
     attachments
@@ -101,7 +101,7 @@ pub fn non_image_attachments<'a>(
         .collect()
 }
 
-pub fn is_text_attachment(attachment: AttachmentInput<'_>) -> bool {
+pub(crate) fn is_text_attachment(attachment: AttachmentInput<'_>) -> bool {
     is_text_attachment_mime_type(&attachment_mime_type(attachment))
 }
 

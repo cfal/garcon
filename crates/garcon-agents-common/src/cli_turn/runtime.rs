@@ -990,7 +990,7 @@ impl<P: CliTurnProtocol> Drop for OpenLaunch<'_, P> {
 }
 
 #[derive(Debug)]
-pub struct LaunchFailed {
+pub(crate) struct LaunchFailed {
     provider: &'static str,
     cause: Box<dyn Error>,
 }

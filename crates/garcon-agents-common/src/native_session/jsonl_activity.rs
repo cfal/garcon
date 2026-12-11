@@ -20,7 +20,7 @@ use crate::execution::admission::check_signal;
 const DEFAULT_TAIL_BYTES: u64 = 256 * 1024;
 
 pub type JsonlActivityTimestamp = OptionalNullable<String>;
-pub type ActivityTimestampReader = dyn Fn(&Opaque) -> ExecutorResult<JsonlActivityTimestamp>;
+pub(crate) type ActivityTimestampReader = dyn Fn(&Opaque) -> ExecutorResult<JsonlActivityTimestamp>;
 
 pub struct JsonlNativeActivityProbeOptions {
     pub native_sessions: Rc<PathNativeSessionCodec>,

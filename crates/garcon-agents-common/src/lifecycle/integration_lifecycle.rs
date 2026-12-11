@@ -5,7 +5,7 @@ use futures::future::LocalBoxFuture;
 use garcon_interface::resources::ExecutorResult;
 use garcon_interface::services::AgentLifecycle;
 
-pub type LifecycleOperation = Box<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<()>>>;
+pub(crate) type LifecycleOperation = Box<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<()>>>;
 
 #[derive(Default)]
 pub struct IntegrationLifecycleOptions {

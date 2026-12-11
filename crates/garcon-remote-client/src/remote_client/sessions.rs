@@ -40,7 +40,7 @@ pub(super) struct RemoteSessionBacking {
 }
 
 impl RemoteSessionBacking {
-    pub fn scope(&self, integration_id: &str) -> AgentResourceScope {
+    pub(crate) fn scope(&self, integration_id: &str) -> AgentResourceScope {
         AgentResourceScope {
             executor_id: self.info.executor_id.clone(),
             instance_id: self.info.instance_id.clone(),
@@ -86,7 +86,7 @@ pub(super) struct HeldSession {
 }
 
 impl HeldSession {
-    pub fn rpc_options(&self, options: &HeldCallOptions) -> RpcCallOptions {
+    pub(crate) fn rpc_options(&self, options: &HeldCallOptions) -> RpcCallOptions {
         RpcCallOptions {
             signal: options.signal.clone(),
             timeout: self.timeout_ms.map_or(RpcTimeout::None, |ms| {
@@ -135,11 +135,11 @@ impl Default for RemoteSessions {
 }
 
 impl RemoteSessions {
-    pub fn availability(&self) -> ExecutorAvailability {
+    pub(crate) fn availability(&self) -> ExecutorAvailability {
         self.availability.get()
     }
 
-    pub fn set_availability(&self, availability: ExecutorAvailability) -> bool {
+    pub(crate) fn set_availability(&self, availability: ExecutorAvailability) -> bool {
         if self.availability.replace(availability) == availability {
             return false;
         }
@@ -151,7 +151,7 @@ impl RemoteSessions {
         true
     }
 
-    pub fn set_backing(&self, lane: RpcLane, backing: Option<Rc<RemoteSessionBacking>>) {
+    pub(crate) fn set_backing(&self, lane: RpcLane, backing: Option<Rc<RemoteSessionBacking>>) {
         self.current(lane).replace(backing.clone());
         if let Some(backing) = backing {
             if lane == RpcLane::Primary {
@@ -166,14 +166,14 @@ impl RemoteSessions {
         }
     }
 
-    pub fn current(&self, lane: RpcLane) -> &RefCell<Option<Rc<RemoteSessionBacking>>> {
+    pub(crate) fn current(&self, lane: RpcLane) -> &RefCell<Option<Rc<RemoteSessionBacking>>> {
         match lane {
             RpcLane::Primary => &self.primary,
             RpcLane::Bulk => &self.bulk,
         }
     }
 
-    pub fn latest(&self) -> ExecutorResult<Rc<RemoteSessionBacking>> {
+    pub(crate) fn latest(&self) -> ExecutorResult<Rc<RemoteSessionBacking>> {
         self.latest
             .borrow()
             .as_ref()
@@ -182,11 +182,11 @@ impl RemoteSessions {
             .ok_or_else(|| self.unavailable().into())
     }
 
-    pub fn scope(&self, integration_id: &str) -> ExecutorResult<AgentResourceScope> {
+    pub(crate) fn scope(&self, integration_id: &str) -> ExecutorResult<AgentResourceScope> {
         Ok(self.latest()?.scope(integration_id))
     }
 
-    pub async fn acquire(
+    pub(crate) async fn acquire(
         &self,
         lane: RpcLane,
         options: &HeldCallOptions,
@@ -204,7 +204,7 @@ impl RemoteSessions {
         Ok(session)
     }
 
-    pub async fn send<T, F: Future<Output = ExecutorResult<T>>>(
+    pub(crate) async fn send<T, F: Future<Output = ExecutorResult<T>>>(
         &self,
         lane: RpcLane,
         mut options: HeldCallOptions,
@@ -245,7 +245,7 @@ impl RemoteSessions {
         }
     }
 
-    pub async fn call(
+    pub(crate) async fn call(
         &self,
         integration_id: &str,
         method: RpcMethod,

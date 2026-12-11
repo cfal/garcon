@@ -10,15 +10,15 @@ use crate::errors::{ErrorInput, js_string};
 use crate::executor_disconnect::as_agent_call_error;
 use crate::log::{Logger, ScopedLogger, create_logger};
 
-pub const DEFAULT_VALIDATION_ERROR_CODE: &str = "VALIDATION_FAILED";
-pub const DEFAULT_INTERNAL_ERROR_CODE: &str = "INTERNAL_ERROR";
+pub(crate) const DEFAULT_VALIDATION_ERROR_CODE: &str = "VALIDATION_FAILED";
+pub(crate) const DEFAULT_INTERNAL_ERROR_CODE: &str = "INTERNAL_ERROR";
 const DEFAULT_INTERNAL_ERROR_MESSAGE: &str = "Internal server error";
 
 thread_local! {
     static LOGGER: ScopedLogger = create_logger("http:error");
 }
 
-pub fn default_error_code_for_status(status: StatusCode) -> &'static str {
+pub(crate) fn default_error_code_for_status(status: StatusCode) -> &'static str {
     if default_retryable_for_status(status) {
         DEFAULT_INTERNAL_ERROR_CODE
     } else {
@@ -26,7 +26,7 @@ pub fn default_error_code_for_status(status: StatusCode) -> &'static str {
     }
 }
 
-pub fn default_retryable_for_status(status: StatusCode) -> bool {
+pub(crate) fn default_retryable_for_status(status: StatusCode) -> bool {
     status.as_u16() >= 500
 }
 

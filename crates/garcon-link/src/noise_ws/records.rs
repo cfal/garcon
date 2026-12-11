@@ -1,9 +1,9 @@
 use super::errors::{NoiseError, NoiseErrorCode};
 use super::options::{MAX_FRAME_BYTES, NoiseMessage};
 
-pub const CLIENT_READY: u8 = 1;
-pub const SERVER_READY: u8 = 2;
-pub const CLOSE: u8 = 3;
+pub(crate) const CLIENT_READY: u8 = 1;
+pub(crate) const SERVER_READY: u8 = 2;
+pub(crate) const CLOSE: u8 = 3;
 const TEXT: u8 = 16;
 const BINARY: u8 = 17;
 const CONTINUE: u8 = 18;
@@ -12,18 +12,18 @@ const TAG_BYTES: usize = 16;
 const FIRST_PAYLOAD_BYTES: usize = MAX_FRAME_BYTES - TAG_BYTES - START_HEADER_BYTES;
 const NEXT_PAYLOAD_BYTES: usize = MAX_FRAME_BYTES - TAG_BYTES - 1;
 
-pub fn record_count(length: usize) -> usize {
+pub(crate) fn record_count(length: usize) -> usize {
     1 + length
         .saturating_sub(FIRST_PAYLOAD_BYTES)
         .div_ceil(NEXT_PAYLOAD_BYTES)
 }
 
-pub fn encoded_bytes(length: usize) -> usize {
+pub(crate) fn encoded_bytes(length: usize) -> usize {
     let count = record_count(length);
     length + 4 + count * (1 + TAG_BYTES + 14)
 }
 
-pub fn message_records(payload: &[u8], text: bool) -> MessageRecords<'_> {
+pub(crate) fn message_records(payload: &[u8], text: bool) -> MessageRecords<'_> {
     let total = u32::try_from(payload.len()).expect("a message length fits in 32 bits");
     MessageRecords {
         payload,
@@ -34,7 +34,7 @@ pub fn message_records(payload: &[u8], text: bool) -> MessageRecords<'_> {
     }
 }
 
-pub struct MessageRecords<'a> {
+pub(crate) struct MessageRecords<'a> {
     payload: &'a [u8],
     kind: u8,
     total: u32,
@@ -71,7 +71,7 @@ impl Iterator for MessageRecords<'_> {
 }
 
 #[derive(Default)]
-pub struct MessageAssembler {
+pub(crate) struct MessageAssembler {
     payload: Vec<u8>,
     received: usize,
     total: usize,
@@ -80,11 +80,11 @@ pub struct MessageAssembler {
 }
 
 impl MessageAssembler {
-    pub fn active(&self) -> bool {
+    pub(crate) fn active(&self) -> bool {
         self.active
     }
 
-    pub fn receive(
+    pub(crate) fn receive(
         &mut self,
         record: &[u8],
         max_bytes: usize,
@@ -135,7 +135,7 @@ impl MessageAssembler {
             .map_err(|_| NoiseErrorCode::ProtocolError.into())
     }
 
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.payload = Vec::new();
         self.total = 0;
         self.received = 0;

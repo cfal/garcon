@@ -7,14 +7,14 @@ use super::{CHAT, Controller, TcpStream, Value};
 pub(super) struct Browser(WebSocketStream<MaybeTlsStream<TcpStream>>);
 
 impl Browser {
-    pub async fn connect(controller: &Controller) -> Self {
+    pub(crate) async fn connect(controller: &Controller) -> Self {
         let (socket, _) = connect_async(format!("ws://127.0.0.1:{}/ws", controller.port))
             .await
             .unwrap();
         Self(socket)
     }
 
-    pub async fn request(&mut self, id: &str, body: Value) -> Value {
+    pub(crate) async fn request(&mut self, id: &str, body: Value) -> Value {
         self.0
             .send(Message::Text(serde_json::to_string(&body).unwrap().into()))
             .await
@@ -27,7 +27,7 @@ impl Browser {
         }
     }
 
-    pub async fn next_event(&mut self) -> Value {
+    pub(crate) async fn next_event(&mut self) -> Value {
         loop {
             match self
                 .0
@@ -43,12 +43,12 @@ impl Browser {
         }
     }
 
-    pub async fn reload(&mut self, id: &str) -> Value {
+    pub(crate) async fn reload(&mut self, id: &str) -> Value {
         let body = ChatReloadRequest::new(Some(id.into()), Some(CHAT.into()));
         self.request(id, serde_json::to_value(body).unwrap()).await
     }
 
-    pub async fn replay(
+    pub(crate) async fn replay(
         &mut self,
         id: &str,
         view: &str,

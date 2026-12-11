@@ -8,13 +8,13 @@ use serde_json::{Map, Value};
 
 use super::json_values::member;
 
-pub type AcpSessionNewResult = Value;
+pub(crate) type AcpSessionNewResult = Value;
 
 pub type AcpSessionPromptResult = Value;
 
-pub type AcpSessionLoadResult = Value;
+pub(crate) type AcpSessionLoadResult = Value;
 
-pub type AcpInitializeResult = Value;
+pub(crate) type AcpInitializeResult = Value;
 
 pub type AcpSessionUpdateNotification = Map<String, Value>;
 

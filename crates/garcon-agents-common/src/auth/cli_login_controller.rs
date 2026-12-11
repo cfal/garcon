@@ -79,9 +79,9 @@ pub enum CliLoginPtyEvent {
     },
 }
 
-pub type TerminateLogin = Rc<dyn Fn() -> io::Result<()>>;
-pub type LoginInput = Pin<Box<dyn AsyncWrite>>;
-pub type LoginOutput = Pin<Box<dyn AsyncRead>>;
+pub(crate) type TerminateLogin = Rc<dyn Fn() -> io::Result<()>>;
+pub(crate) type LoginInput = Pin<Box<dyn AsyncWrite>>;
+pub(crate) type LoginOutput = Pin<Box<dyn AsyncRead>>;
 
 pub struct CliLoginPty {
     pub events: mpsc::UnboundedReceiver<CliLoginPtyEvent>,
@@ -97,15 +97,16 @@ pub struct CliLoginProcess {
     pub kill: TerminateLogin,
 }
 
-pub type CliLoginPtySpawner = dyn Fn(
+pub(crate) type CliLoginPtySpawner = dyn Fn(
     CliLoginCommand,
     CliLoginProcessOptions,
-) -> LocalBoxFuture<'static, ExecutorResult<CliLoginPty>>;
-pub type CliLoginProcessSpawner =
+)
+    -> LocalBoxFuture<'static, ExecutorResult<CliLoginPty>>;
+pub(crate) type CliLoginProcessSpawner =
     dyn Fn(CliLoginCommand, CliLoginProcessOptions) -> io::Result<CliLoginProcess>;
-pub type CliLoginEnvironment = dyn Fn() -> ExecutorResult<IndexMap<OsString, OsString>>;
-pub type ValidateCode = dyn Fn(&str) -> Option<String>;
-pub type ParseOutputError = dyn Fn(&str) -> Option<CliLoginOutputError>;
+pub(crate) type CliLoginEnvironment = dyn Fn() -> ExecutorResult<IndexMap<OsString, OsString>>;
+pub(crate) type ValidateCode = dyn Fn(&str) -> Option<String>;
+pub(crate) type ParseOutputError = dyn Fn(&str) -> Option<CliLoginOutputError>;
 
 type ResolveLoginCommand = dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<CliLoginCommand>>;
 

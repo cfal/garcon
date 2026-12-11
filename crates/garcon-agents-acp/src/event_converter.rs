@@ -94,7 +94,7 @@ pub trait AcpEventConverter {
     fn release_session(&self, _session_id: &str) {}
 }
 
-pub const ACP_TERMINAL_TOOL_STATUSES: [&str; 5] =
+pub(crate) const ACP_TERMINAL_TOOL_STATUSES: [&str; 5] =
     ["completed", "failed", "errored", "rejected", "cancelled"];
 
 pub fn is_acp_terminal_tool_status(status: &str) -> bool {

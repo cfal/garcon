@@ -194,7 +194,7 @@ pub(super) fn pair(left_options: Overrides, right_options: Overrides) -> Pair {
 }
 
 impl Pair {
-    pub fn start(&self) {
+    pub(crate) fn start(&self) {
         self.right.attach(self.transport(
             Rc::clone(&self.left),
             Rc::clone(&self.right_frames),
@@ -221,7 +221,7 @@ impl Pair {
         })
     }
 
-    pub async fn ready(&self) {
+    pub(crate) async fn ready(&self) {
         let (left, right) = deadline(
             futures::future::join(self.left.ready(), self.right.ready()),
             2_000,
@@ -231,19 +231,19 @@ impl Pair {
         right.expect("the responder opens");
     }
 
-    pub fn set_filter(&self, filter: Filter) {
+    pub(crate) fn set_filter(&self, filter: Filter) {
         *self.control.filter.borrow_mut() = Some(filter);
     }
 
-    pub fn set_buffered_amount(&self, value: usize) {
+    pub(crate) fn set_buffered_amount(&self, value: usize) {
         self.control.buffered_amount.set(value);
     }
 
-    pub fn set_write_error(&self, value: bool) {
+    pub(crate) fn set_write_error(&self, value: bool) {
         self.control.write_error.set(value);
     }
 
-    pub fn close(&self) {
+    pub(crate) fn close(&self) {
         self.left.close();
         self.right.close();
     }

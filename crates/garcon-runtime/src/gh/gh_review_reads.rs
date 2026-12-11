@@ -112,7 +112,7 @@ async fn complete_connection(
     }
 }
 
-pub async fn read_pull_request_list(
+pub(crate) async fn read_pull_request_list(
     project: &str,
     identity: &GhRepositoryIdentity,
     signal: Option<&CancellationToken>,
@@ -189,7 +189,7 @@ fn pull_not_found() -> GhDomainError {
     GhDomainError::new("NOT_FOUND", "Pull request not found.")
 }
 
-pub async fn read_review_target(
+pub(crate) async fn read_review_target(
     project: &str,
     identity: &GhRepositoryIdentity,
     number: u64,

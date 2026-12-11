@@ -47,14 +47,14 @@ use serde_json::json;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-pub const AGENT: &str = "fixture";
-pub const CHAT: &str = "1783725900000000";
+pub(crate) const AGENT: &str = "fixture";
+pub(crate) const CHAT: &str = "1783725900000000";
 
 type Listener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
 type Pause = (oneshot::Sender<CancellationToken>, oneshot::Receiver<()>);
 type PathPause = (oneshot::Sender<()>, oneshot::Receiver<()>);
 
-pub struct Provider {
+pub(crate) struct Provider {
     scope: AgentResourceScope,
     listeners: ListenerSet<Listener>,
     pub launches: Cell<usize>,
@@ -75,7 +75,7 @@ pub struct Provider {
 }
 
 impl Provider {
-    pub fn new(host: AgentHost) -> Self {
+    pub(crate) fn new(host: AgentHost) -> Self {
         Self {
             scope: host.scope,
             listeners: ListenerSet::default(),
@@ -97,7 +97,7 @@ impl Provider {
         }
     }
 
-    pub fn integration(self: &Rc<Self>) -> AgentIntegration {
+    pub(crate) fn integration(self: &Rc<Self>) -> AgentIntegration {
         AgentIntegration {
             descriptor: AgentDescriptor {
                 id: AGENT.into(),
@@ -180,7 +180,7 @@ impl Provider {
         })
     }
 
-    pub fn publish(&self, event: AgentProducerNotification) {
+    pub(crate) fn publish(&self, event: AgentProducerNotification) {
         for listener in self.listeners.iter_live() {
             listener(event.clone()).unwrap();
         }
@@ -388,7 +388,7 @@ impl AgentNativeFork for Provider {
     }
 }
 
-pub fn session() -> AgentEstablishedSession {
+pub(crate) fn session() -> AgentEstablishedSession {
     AgentEstablishedSession {
         agent_session_id: "synthetic-session".into(),
         native_session: None,
@@ -404,7 +404,7 @@ fn settings() -> AgentSettingsEnvelope {
     }
 }
 
-pub fn chat(project: &str) -> AgentChatReference {
+pub(crate) fn chat(project: &str) -> AgentChatReference {
     AgentChatReference {
         chat_id: CHAT.into(),
         project_path: project.into(),
@@ -418,7 +418,7 @@ pub fn chat(project: &str) -> AgentChatReference {
     }
 }
 
-pub async fn context(
+pub(crate) async fn context(
     integration: &AgentIntegration,
     project: &str,
     run: &str,
@@ -426,7 +426,7 @@ pub async fn context(
     context_for_chat(integration, project, CHAT, run).await
 }
 
-pub async fn context_for_chat(
+pub(crate) async fn context_for_chat(
     integration: &AgentIntegration,
     project: &str,
     chat_id: &str,
@@ -448,7 +448,7 @@ pub async fn context_for_chat(
     context
 }
 
-pub fn unbound_context(
+pub(crate) fn unbound_context(
     integration: &AgentIntegration,
     project: &str,
     chat_id: &str,
@@ -473,7 +473,7 @@ pub fn unbound_context(
     }
 }
 
-pub fn resume(context: AgentExecutionContextV5) -> AgentResumeRequestV5 {
+pub(crate) fn resume(context: AgentExecutionContextV5) -> AgentResumeRequestV5 {
     AgentResumeRequestV5 {
         context,
         agent_session_id: session().agent_session_id,
@@ -483,7 +483,7 @@ pub fn resume(context: AgentExecutionContextV5) -> AgentResumeRequestV5 {
     }
 }
 
-pub fn start(context: AgentExecutionContextV5) -> AgentStartRequestV5 {
+pub(crate) fn start(context: AgentExecutionContextV5) -> AgentStartRequestV5 {
     AgentStartRequestV5 {
         context,
         prompt: "Synthetic input".into(),
@@ -492,14 +492,14 @@ pub fn start(context: AgentExecutionContextV5) -> AgentStartRequestV5 {
     }
 }
 
-pub fn cancelled(signal: &CancellationToken) -> Option<ExecutorCallOptions> {
+pub(crate) fn cancelled(signal: &CancellationToken) -> Option<ExecutorCallOptions> {
     Some(ExecutorCallOptions {
         signal: Some(signal.clone()),
         ..Default::default()
     })
 }
 
-pub fn assert_unknown(error: &(dyn std::error::Error + 'static)) {
+pub(crate) fn assert_unknown(error: &(dyn std::error::Error + 'static)) {
     assert_eq!(
         as_agent_call_error(error).unwrap().outcome,
         AgentDeliveryOutcome::Unknown

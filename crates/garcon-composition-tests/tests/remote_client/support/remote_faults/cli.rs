@@ -14,13 +14,13 @@ use garcon_remote_client::{
     },
 };
 
-pub const CONTROLLER: &str = "controller";
+pub(crate) const CONTROLLER: &str = "controller";
 
-pub fn bind_dispatcher(routes: Rc<dyn ControllerCliRoutes>) -> BindReverseRequests {
+pub(crate) fn bind_dispatcher(routes: Rc<dyn ControllerCliRoutes>) -> BindReverseRequests {
     bind(routes, None)
 }
 
-pub fn bind_discoverable_dispatcher(
+pub(crate) fn bind_discoverable_dispatcher(
     routes: Rc<dyn ControllerCliRoutes>,
 ) -> (BindReverseRequests, Rc<Cell<bool>>) {
     let described = Rc::new(Cell::new(false));
@@ -77,7 +77,7 @@ fn bind(
     })
 }
 
-pub async fn discover_client(config_dir: &str, runtime: RuntimeSelection) -> GarconClient {
+pub(crate) async fn discover_client(config_dir: &str, runtime: RuntimeSelection) -> GarconClient {
     let discovered = discover_runtime(RuntimeDiscoveryOptions {
         config_dir,
         runtime,

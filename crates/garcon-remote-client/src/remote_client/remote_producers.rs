@@ -169,7 +169,7 @@ pub(super) struct RemoteProducers {
 }
 
 impl RemoteProducers {
-    pub fn new(
+    pub(crate) fn new(
         integration_id: String,
         sessions: Rc<RemoteSessions>,
         logger: Rc<dyn Logger>,
@@ -185,7 +185,7 @@ impl RemoteProducers {
         })
     }
 
-    pub fn retire(&self) {
+    pub(crate) fn retire(&self) {
         for (_, binding) in self.bindings.take() {
             binding.fence();
         }
@@ -217,7 +217,7 @@ impl RemoteProducers {
         }
     }
 
-    pub async fn bind(
+    pub(crate) async fn bind(
         &self,
         request: AgentProducerBindRequest,
         options: Option<ExecutorCallOptions>,
@@ -270,7 +270,7 @@ impl RemoteProducers {
         result.map(|_| ())
     }
 
-    pub async fn close(
+    pub(crate) async fn close(
         &self,
         reference: AgentProducerBinding,
         options: Option<ExecutorCallOptions>,
@@ -323,7 +323,7 @@ impl RemoteProducers {
         Ok(())
     }
 
-    pub async fn launch(
+    pub(crate) async fn launch(
         &self,
         method: RpcMethod,
         binding_ref: &AgentProducerBinding,
@@ -483,7 +483,10 @@ impl RemoteProducers {
         });
     }
 
-    pub async fn resume(&self, backing: &Rc<RemoteSessionBacking>) -> Result<(), SessionError> {
+    pub(crate) async fn resume(
+        &self,
+        backing: &Rc<RemoteSessionBacking>,
+    ) -> Result<(), SessionError> {
         let suspended: Vec<_> = self
             .bindings
             .borrow()
@@ -584,7 +587,7 @@ impl RemoteProducers {
         Ok(())
     }
 
-    pub fn receive(
+    pub(crate) fn receive(
         &self,
         frame: RawProducerFrame<'_>,
         backing: &Rc<RemoteSessionBacking>,

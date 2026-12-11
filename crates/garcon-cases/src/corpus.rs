@@ -8,14 +8,14 @@ use serde_json::Value;
 
 use crate::markers;
 
-pub struct Case {
+pub(crate) struct Case {
     pub id: String,
     pub function: String,
     pub args: Vec<Value>,
     pub result: Value,
 }
 
-pub struct Corpus {
+pub(crate) struct Corpus {
     pub path: PathBuf,
     pub cases: Vec<Case>,
 }
@@ -51,7 +51,7 @@ fn parse_case(line: &str) -> Result<Case, String> {
     })
 }
 
-pub fn read(directory: &Path) -> Result<Corpus, String> {
+pub(crate) fn read(directory: &Path) -> Result<Corpus, String> {
     let path = directory.join("cases.jsonl");
     let text = fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     let mut ids = HashSet::new();
