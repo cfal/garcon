@@ -305,11 +305,11 @@ export async function withE2eFixture<T>(
     return result;
   } catch (error) {
     scenarioFailed = true;
-    try {
-      const artifact = await fixture.writeDiagnostics(testName, error);
-      if (error instanceof Error) error.message = `${error.message}\nE2E diagnostics: ${artifact}`;
-    } catch {
-      // An unavailable artifact must not replace the scenario error.
+    const artifact = await fixture.writeDiagnostics(testName, error).catch(() => null);
+    if (artifact && error instanceof Error) {
+      try {
+        error.message = `${error.message}\nE2E diagnostics: ${artifact}`;
+      } catch {}
     }
     throw error;
   } finally {
@@ -319,12 +319,8 @@ export async function withE2eFixture<T>(
       if (scenarioFailed) {
         console.error(options.redactSensitiveDiagnostics ? 'E2E fixture cleanup failed.' : disposeError);
       } else {
-        try {
-          const artifact = await fixture.writeDiagnostics(testName, disposeError, 'disposal');
-          console.error(`E2E disposal diagnostics: ${artifact}`);
-        } catch {
-          // The original cleanup exception is still the outcome.
-        }
+        const artifact = await fixture.writeDiagnostics(testName, disposeError, 'disposal').catch(() => null);
+        if (artifact) console.error(`E2E disposal diagnostics: ${artifact}`);
         throw disposeError;
       }
     }
