@@ -8,6 +8,9 @@ use std::{
 use async_trait::async_trait;
 use garcon_base::{domain_error::as_domain_error, errors::error_metadata};
 use garcon_cases::{CaseError, replay, unknown};
+use garcon_chats::generation_limits::{
+    GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal, is_generation_timeout_error,
+};
 use garcon_contract::{
     agent_execution::{AgentAuthSource, AgentAuthStatus},
     agents::AgentCatalogEntry,
@@ -23,10 +26,6 @@ use garcon_execution::{
     generation_effective::{
         resolve_effective_generation_config, resolve_effective_generation_ui_config,
         resolve_generation_ui_snapshot,
-    },
-    generation_limits::{
-        GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal,
-        is_generation_timeout_error,
     },
     title_model::{
         TITLE_MODEL_UNAVAILABLE_MESSAGE, resolve_automatic_title_model_query,

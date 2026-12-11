@@ -11,11 +11,11 @@ use crate::{
     catalog_service::AgentCatalogService,
     generation_config_source::{AgentGenerationSource, resolve_generation_context_for_selection},
     generation_effective::{EffectiveGenerationConfig, resolve_effective_generation_config},
-    generation_limits::{GenerationRequestSignal, create_generation_request_signal},
     runtime_router::{SingleQueryOptions, SingleQueryService},
     session_loss_retry::{SessionLossRetrySignal, retry_after_session_loss},
     types::ExecutionOperationResult,
 };
+use garcon_chats::generation_limits::{GenerationRequestSignal, create_generation_request_signal};
 use garcon_remote_client::directory::AgentDirectory;
 
 #[derive(Clone)]

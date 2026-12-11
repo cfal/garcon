@@ -3,6 +3,7 @@ use std::{collections::HashSet, error::Error, rc::Rc};
 use async_trait::async_trait;
 use futures::future::try_join_all;
 use garcon_base::log::{Logger, create_logger};
+use garcon_chats::generation_limits::GenerationRequestSignal;
 use garcon_contract::{
     agent_execution::{AgentAuthSource, AgentAuthStatus},
     agents::{AgentCatalogEntry, AgentGeneration, AgentModelOption},
@@ -22,7 +23,6 @@ use crate::{
         generation_catalog_needed, is_auto_candidate, needs_generation_availability,
         resolve_effective_generation_config,
     },
-    generation_limits::GenerationRequestSignal,
     types::ExecutionOperationResult,
 };
 use garcon_remote_client::directory::AgentDirectory;
