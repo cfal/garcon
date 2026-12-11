@@ -131,6 +131,8 @@ export async function clearBrowserPrivateData(logout: BrowserLogout): Promise<bo
 			(key) =>
 				localKeys.has(key) ||
 				key.startsWith(LOCAL_STORAGE_PREFIXES.chatDraft) ||
+				key.startsWith(LOCAL_STORAGE_PREFIXES.workflowDraft) ||
+				key.startsWith(LOCAL_STORAGE_PREFIXES.workflowRunView) ||
 				key.startsWith(CHAT_TRANSCRIPT_SNAPSHOT_PREFIX) ||
 				key.startsWith('garcon_terminal_client_identity_claim_v1:'),
 		);

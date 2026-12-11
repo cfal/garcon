@@ -59,7 +59,11 @@
 	bind:clientWidth={width}
 	data-workflow-editor-surface={surfaceId}
 >
-	{#if !session}
+	{#if !workflows.ownerReady}
+		<div class="grid h-full place-items-center text-sm text-muted-foreground" role="status">
+			{m.workflow_loading()}
+		</div>
+	{:else if !session}
 		<div class="grid h-full place-items-center text-sm text-muted-foreground">
 			<div class="text-center">
 				<p>{m.workflow_draft_unavailable()}</p>

@@ -155,6 +155,39 @@ impl ChatExecutionCoordinator {
         task
     }
 
+    pub(super) async fn stop_exact_turn(
+        &self,
+        chat_id: &str,
+        turn: &TurnIdentity,
+    ) -> ExecutionOperationResult<ManagedStopOutcome> {
+        loop {
+            let Some(attempt) = self
+                .ownership
+                .attempt(chat_id)
+                .filter(|attempt| attempt.matches(Some(turn)))
+            else {
+                return Ok(ManagedStopOutcome::NotCurrent);
+            };
+            if attempt.has_terminal_commit() {
+                return Ok(ManagedStopOutcome::AlreadyIdle);
+            }
+            let running = self.query_state.stop_tasks.borrow().get(chat_id).cloned();
+            if let Some(running) = running {
+                let _ = running.wait().await;
+                continue;
+            }
+            let outcome = self
+                .request_stop(chat_id, ChatStopIntent::Stop)
+                .wait()
+                .await?;
+            return Ok(match outcome {
+                ChatStopOutcome::InterruptRequested => ManagedStopOutcome::InterruptRequested,
+                ChatStopOutcome::AlreadyIdle => ManagedStopOutcome::AlreadyIdle,
+                ChatStopOutcome::Failed => ManagedStopOutcome::Failed,
+            });
+        }
+    }
+
     pub(super) async fn stop(
         &self,
         chat_id: &str,

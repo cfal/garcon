@@ -3608,5 +3608,6 @@
 	"workflow_validation_errors": "{count} problems",
 	"workflow_validation_failed": "Check failed",
 	"workflow_validation_ok": "No problems",
-	"workflow_validation_warnings": "{count} warnings"
+	"workflow_validation_warnings": "{count} warnings",
+	"workflow_run_needs_attention": "This run needs attention. Inspect the operations below before taking action."
 }
