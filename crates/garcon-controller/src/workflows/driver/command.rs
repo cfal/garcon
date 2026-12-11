@@ -5,7 +5,8 @@ use garcon_contract::{
 };
 use garcon_execution::{
     managed_operation::{
-        ManagedChatStart, ManagedCheckpoint, ManagedForkSettings, ManagedPointFork, ManagedTurnKey,
+        ManagedAttemptFence, ManagedChatStart, ManagedCheckpoint, ManagedForkSettings,
+        ManagedPointFork, ManagedTurnKey,
     },
     start_commands::ChatStartInput,
 };
@@ -44,6 +45,7 @@ pub(super) struct Dispatch<'a> {
     pub(super) launch: &'a ApprovedLaunch,
     pub(super) reservation: &'a Reservation,
     pub(super) source: Option<&'a CheckpointCapture>,
+    pub(super) fence: &'a ManagedAttemptFence,
 }
 
 pub(super) fn managed_request(dispatch: &Dispatch<'_>) -> Result<ManagedRequest, String> {
@@ -124,6 +126,7 @@ fn fresh_start(
             ordered_preamble_ids: None,
         },
         workflow_input,
+        fence: dispatch.fence.clone(),
     }))
 }
 
@@ -159,5 +162,6 @@ fn point_fork(
             model: Some(launch.selection.model_selection.model.clone()),
             routing: routing(launch),
         },
+        fence: dispatch.fence.clone(),
     })))
 }

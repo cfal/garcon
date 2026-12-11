@@ -57,11 +57,11 @@ fn a_failed_stop_releases_the_fence_without_cancelling_the_attempt() {
 }
 
 #[test]
-fn stop_during_dispatch_interrupts_only_the_exact_accepted_turn() {
+fn stop_after_acceptance_closes_the_fence_and_interrupts_only_the_exact_turn() {
     on_local(async {
         let harness = Harness::open().await;
         harness.start(ONE_AGENT, 2).await;
-        let release = harness.managed.hold_next();
+        let release = harness.managed.hold_after_acceptance();
         harness.driver.wake(RUN);
         harness.until_dispatched(1).await;
         let turn = harness.managed.dispatched(0).turn;
@@ -76,6 +76,8 @@ fn stop_during_dispatch_interrupts_only_the_exact_accepted_turn() {
         })
         .await;
         assert_eq!(harness.managed.stops(), vec![turn.clone(), turn.clone()]);
+        assert_eq!(*harness.managed.fenced_stops.borrow(), vec![true, true]);
+        assert_eq!(harness.managed.accepted.get(), 1);
         harness.managed.emit(
             &turn,
             ManagedTurnEvent::Settled {
@@ -296,6 +298,81 @@ fn a_stale_admission_generation_is_a_definite_failure_without_dispatch() {
         settle_quietly().await;
         assert_eq!(harness.managed.count(), 0);
         assert_eq!(harness.admission.confirmed.get(), 1);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn stop_inside_managed_admission_leaves_no_effect() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(ONE_AGENT, 2).await;
+        let release = harness.managed.hold_before_fence();
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let turn = harness.managed.dispatched(0).turn;
+        let fence = harness.driver.fence(RUN);
+        let claimed = harness.stop().await;
+        harness.driver.cancel_claimed(claimed).await;
+        drop(fence);
+        assert_eq!(harness.managed.stops(), vec![turn]);
+        assert_eq!(*harness.managed.fenced_stops.borrow(), vec![true]);
+        release.send(()).expect("the admission is held");
+        let attempts = harness
+            .until_attempts("the refused attempt", |attempts| {
+                attempts[0].status == AttemptStatus::Failed
+            })
+            .await;
+        assert!(
+            attempts[0]
+                .reason
+                .as_deref()
+                .is_some_and(|reason| reason.starts_with("The dispatch was refused"))
+        );
+        harness.driver.wake(RUN);
+        settle_quietly().await;
+        assert_eq!(harness.managed.accepted.get(), 0);
+        assert_eq!(harness.managed.count(), 1);
+        assert_eq!(harness.run().await.summary.status, RunStatus::Stopped);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn nonfinal_uncertainty_records_unknown_and_an_exact_terminal_reconciles_it() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(ONE_AGENT, 2).await;
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let turn = harness.managed.dispatched(0).turn;
+        harness.managed.emit(
+            &turn,
+            ManagedTurnEvent::Uncertain {
+                reason: ManagedUnknownReason::CoreTerminal,
+            },
+        );
+        harness
+            .until_attempts("the unknown attempt", |attempts| {
+                attempts[0].status == AttemptStatus::Unknown
+            })
+            .await;
+        harness.driver.wake(RUN);
+        settle_quietly().await;
+        assert_eq!(harness.managed.count(), 1);
+        harness.managed.succeed(&turn, "Exact draft");
+        let run = harness
+            .until_run("reconciled completion", |run| {
+                run.summary.status == RunStatus::Completed
+            })
+            .await;
+        assert_eq!(
+            run.terminal,
+            Some(RunTerminal::Completed {
+                result: json!("Exact draft")
+            })
+        );
+        assert_eq!(harness.managed.count(), 1);
         harness.close().await;
     });
 }

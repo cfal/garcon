@@ -117,3 +117,74 @@ fn drain_joins_observers_and_leaves_the_claim_for_restart_recovery() {
         harness.journal.close().await;
     });
 }
+
+async fn dispatched_unknown(harness: &Harness) -> ManagedTurnKey {
+    harness.start(ONE_AGENT, 3).await;
+    harness.driver.wake(RUN);
+    harness.until_dispatched(1).await;
+    harness
+        .until_attempts("the confirmed chat", |attempts| {
+            attempts
+                .first()
+                .is_some_and(|attempt| attempt.chat_confirmed)
+        })
+        .await;
+    harness.managed.dispatched(0).turn
+}
+
+async fn abandon(harness: &Harness, version: u64) -> Result<(), WorkflowStoreErrorKind> {
+    let operation = harness.operations().await.remove(0);
+    harness
+        .journal
+        .abandon(AbandonRequest {
+            receipt: receipt(&format!("abandon-{version}")),
+            run_id: RUN.into(),
+            operation_id: operation.id,
+            attempt: 1,
+            expected_version: version,
+        })
+        .await
+        .map(|_| ())
+        .map_err(|error| error.kind)
+}
+
+#[test]
+fn two_restarts_keep_the_branch_fenced_without_waiting_subscribers_or_redispatch() {
+    on_local(async {
+        let harness = Harness::open().await;
+        dispatched_unknown(&harness).await;
+        let (harness, opened) = harness.restart().await;
+        assert_eq!(opened.recovered.len(), 1);
+        harness.driver.recover(&opened).await;
+        until("recovery passes", || {
+            harness.driver.passes.borrow().is_empty()
+        })
+        .await;
+        let (harness, opened) = harness.restart().await;
+        assert!(opened.recovered.is_empty());
+        harness.driver.recover(&opened).await;
+        until("recovery passes", || {
+            harness.driver.passes.borrow().is_empty()
+        })
+        .await;
+        settle_quietly().await;
+        assert!(harness.managed.watches.borrow().is_empty());
+        assert_eq!(harness.managed.count(), 0);
+        let attempts = harness.attempts().await;
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0].status, AttemptStatus::Unknown);
+        let run = harness.run().await;
+        assert_eq!(run.summary.status, RunStatus::Active);
+        assert_eq!(run.summary.attention.unknown, 1);
+        assert_eq!(
+            abandon(&harness, run.summary.journal_version - 1).await,
+            Err(WorkflowStoreErrorKind::StaleVersion)
+        );
+        assert_eq!(abandon(&harness, run.summary.journal_version).await, Ok(()));
+        assert_eq!(harness.run().await.summary.status, RunStatus::Abandoned);
+        harness.driver.wake(RUN);
+        settle_quietly().await;
+        assert_eq!(harness.managed.count(), 0);
+        harness.close().await;
+    });
+}
