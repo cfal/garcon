@@ -1,13 +1,18 @@
 mod bundle;
 mod canonical;
+mod data;
+mod declarations;
 mod diagnostics;
+mod engine;
 mod identity;
 mod journal;
 mod limits;
+mod sandbox;
+mod simulation;
 
 use garcon_contract::workflows::{
-    WorkflowSimulateRequest, WorkflowSimulateResponse, WorkflowSimulationKind,
-    WorkflowSimulationStatus, WorkflowValidateRequest, WorkflowValidateResponse,
+    WorkflowSimulateRequest, WorkflowSimulateResponse, WorkflowValidateRequest,
+    WorkflowValidateResponse,
 };
 
 pub use bundle::{Bundle, BundleRejected, bundle_digest};
@@ -17,50 +22,71 @@ pub use identity::{
     parallel_segment,
 };
 pub use journal::{
-    EvaluatedOperation, Evaluation, EvaluationRequest, EvaluationStatus, JournalEntry,
+    Delivery, EvaluatedOperation, Evaluation, EvaluationRequest, EvaluationStatus, JournalEntry,
     OperationRequest, ReplayPrefix, Subscription,
 };
 pub use limits::{Interrupt, Limits};
+pub use simulation::{SimulationRun, run_simulation, scenario_digest, simulation_status};
+
+use engine::Engine;
 
 pub const SEMANTICS_VERSION: &str = "garcon-workflows/1 lua-5.4";
 
-pub fn validate(request: &WorkflowValidateRequest, _interrupt: &Interrupt) -> WorkflowValidateResponse {
-    let diagnostics = match Bundle::capture(&request.bundle, &Limits::SERVER) {
-        Ok(_) => Vec::new(),
-        Err(rejected) => rejected.diagnostics,
+pub fn validate(
+    request: &WorkflowValidateRequest,
+    interrupt: &Interrupt,
+) -> WorkflowValidateResponse {
+    let bundle_digest = bundle_digest(&request.bundle);
+    let (program, diagnostics) = match Bundle::capture(&request.bundle, &Limits::SERVER) {
+        Err(rejected) => (None, rejected.diagnostics),
+        Ok(bundle) => match Engine::load(&bundle, Domain::Simulation, &Limits::SERVER, interrupt) {
+            Ok(engine) => (Some(engine.program().clone()), Vec::new()),
+            Err(halt) => (halt.program, halt.diagnostics),
+        },
     };
     WorkflowValidateResponse {
         draft_revision: request.draft_revision,
-        bundle_digest: bundle_digest(&request.bundle),
-        program: None,
+        bundle_digest,
+        program,
         diagnostics,
     }
 }
 
-pub fn simulate(request: &WorkflowSimulateRequest, _interrupt: &Interrupt) -> WorkflowSimulateResponse {
-    WorkflowSimulateResponse {
-        kind: WorkflowSimulationKind::Simulation,
-        draft_revision: request.draft_revision,
-        bundle_digest: bundle_digest(&request.bundle),
-        scenario_digest: String::new(),
-        status: WorkflowSimulationStatus::Invalid,
-        pending: Vec::new(),
-        trace: Vec::new(),
-        diagnostics: Vec::new(),
-        unused_fixtures: Vec::new(),
-        truncated: false,
-        result: None,
-    }
+pub fn simulate(
+    request: &WorkflowSimulateRequest,
+    interrupt: &Interrupt,
+) -> WorkflowSimulateResponse {
+    run_simulation(request, interrupt).response
 }
 
 pub fn evaluate(request: EvaluationRequest<'_>) -> Evaluation {
-    Evaluation {
-        bundle_digest: request.bundle.digest().to_owned(),
-        program: None,
-        status: EvaluationStatus::Invalid,
-        operations: Vec::new(),
-        applied: 0,
-        diagnostics: Vec::new(),
-        result: None,
+    let limits = request.limits.clamped();
+    let mut engine = match Engine::load(
+        request.bundle,
+        request.domain.clone(),
+        &limits,
+        request.interrupt,
+    ) {
+        Ok(engine) => engine,
+        Err(halt) => return halt.into_evaluation(request.bundle.digest()),
+    };
+    engine.begin(request.inputs, request.prefix.intents.clone());
+    engine.drive();
+    let mut applied = 0;
+    for entry in &request.prefix.journal {
+        if engine.is_halted() {
+            break;
+        }
+        match engine.apply(entry) {
+            Ok(()) => {
+                applied += 1;
+                engine.drive();
+            }
+            Err(rejection) => {
+                engine.reject(rejection, &format!("Journal entry {applied}: "));
+                break;
+            }
+        }
     }
+    engine.finish(applied)
 }
