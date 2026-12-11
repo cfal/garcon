@@ -1,285 +1,36 @@
-use std::{cell::RefCell, cmp::Ordering, future::Future, rc::Rc};
+use std::{cell::RefCell, cmp::Ordering, rc::Rc};
 
-use garcon_base::{
-    errors::{DiagnosticError, ErrorMetadata},
-    event_loop::microtask_hop,
-};
-use garcon_contract::{
-    chat_command_contracts::SteerDeliveryOutcome, chat_stop::ChatStopOutcome,
-    transcript_seed::NativeSeedReceipt,
-};
-use garcon_interface::{
-    producer::AgentFinalResponse, resources::AgentResourceScope, transcript::AgentNativeSessionRef,
-};
+use garcon_base::errors::{DiagnosticError, ErrorMetadata};
+use garcon_interface::producer::AgentFinalResponse;
 use garcon_js::{
-    OptionalNullable,
     clock::{Clock, InvalidTimeValue, to_iso_string},
     is_safe_integer,
-    json::{self, Opaque},
-    utf16,
+    json::Opaque,
 };
 use indexmap::{IndexMap, IndexSet};
-use serde::{Deserialize, Serialize, Serializer, ser::SerializeMap};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
-use tokio::sync::oneshot;
-use tokio_util::sync::CancellationToken;
+
+mod chat_deletion;
+mod payload;
+mod receipt;
+mod terminal_wait;
+
+pub use chat_deletion::ChatDeletionReceipts;
+use payload::compacted_payload_hash;
+pub use payload::{command_payload_hash, compact_command_payload};
+pub use receipt::{
+    CommandLedgerChange, CommandLedgerDetail, CommandLedgerRecord, CommandLedgerStatus,
+    CommandTerminalStatus, CommandTurnResult, ForkPreparationPhase, ForkPreparationState,
+    InterruptionReason, NativeForkCleanup, StartedAgentSession, UnavailableTurnResultReason,
+};
+use terminal_wait::Waiter;
 
 pub(crate) const LEDGER_RECORD_LIMIT: usize = 1000;
 pub(crate) const STEER_IDENTITY_LIMIT: usize = 10_000;
 pub const TURN_RESULT_BYTE_LIMIT: usize = 4 * 1024 * 1024;
 pub(crate) const TOTAL_TURN_RESULT_BYTE_LIMIT: usize = 64 * 1024 * 1024;
 pub const PRE_SCHEDULE_FAILURE_ERROR_CODE: &str = "PRE_SCHEDULE_FAILED";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum CommandLedgerStatus {
-    Accepted,
-    Scheduled,
-    Running,
-    Finished,
-    Failed,
-    Rejected,
-}
-
-impl CommandLedgerStatus {
-    fn terminal(self) -> bool {
-        matches!(self, Self::Finished | Self::Failed | Self::Rejected)
-    }
-
-    fn unsuccessful(self) -> bool {
-        matches!(self, Self::Failed | Self::Rejected)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum CommandTerminalStatus {
-    Finished,
-    Failed,
-}
-
-impl From<CommandTerminalStatus> for CommandLedgerStatus {
-    fn from(status: CommandTerminalStatus) -> Self {
-        match status {
-            CommandTerminalStatus::Finished => Self::Finished,
-            CommandTerminalStatus::Failed => Self::Failed,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ForkPreparationPhase {
-    Creating,
-    Created,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StartedAgentSession {
-    pub agent_session_id: String,
-    pub native_session: Option<AgentNativeSessionRef>,
-    pub native_seed_receipt: Option<NativeSeedReceipt>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct NativeForkCleanup {
-    pub scope: AgentResourceScope,
-    pub session: StartedAgentSession,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ForkPreparationState {
-    pub phase: ForkPreparationPhase,
-    pub source_chat_id: String,
-    #[serde(
-        default = "absent_native_cleanup",
-        skip_serializing_if = "OptionalNullable::is_absent"
-    )]
-    pub native_cleanup: OptionalNullable<NativeForkCleanup>,
-}
-
-fn absent_native_cleanup() -> OptionalNullable<NativeForkCleanup> {
-    OptionalNullable::ABSENT
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum InterruptionReason {
-    UserStop,
-    ChatDeleted,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum UnavailableTurnResultReason {
-    NoFinalResponse,
-    TooLarge,
-    RetentionPressure,
-    Expired,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "availability", rename_all = "lowercase")]
-pub enum CommandTurnResult {
-    Available { text: String, bytes: usize },
-    Unavailable { reason: UnavailableTurnResultReason },
-}
-
-impl CommandTurnResult {
-    fn unavailable(reason: UnavailableTurnResultReason) -> Self {
-        Self::Unavailable { reason }
-    }
-}
-
-macro_rules! record_details {
-    ($($variant:ident($ty:ty) => $getter:ident, $key:literal);+ $(;)?) => {
-        #[derive(Debug, Clone, PartialEq)]
-        pub enum CommandLedgerDetail {
-            $($variant(Option<$ty>)),+
-        }
-
-        impl CommandLedgerDetail {
-            fn serialize_entry<M: SerializeMap>(&self, map: &mut M) -> Result<(), M::Error> {
-                match self {
-                    $(Self::$variant(Some(value)) => map.serialize_entry($key, value),)+
-                    _ => Ok(()),
-                }
-            }
-        }
-
-        impl CommandLedgerRecord {
-            $(pub fn $getter(&self) -> Option<&$ty> {
-                self.details.iter().find_map(|detail| match detail {
-                    CommandLedgerDetail::$variant(value) => value.as_ref(),
-                    _ => None,
-                })
-            })+
-        }
-    };
-}
-
-record_details! {
-    Error(String) => error, "error";
-    ErrorCode(String) => error_code, "errorCode";
-    DeliveryOutcome(SteerDeliveryOutcome) => delivery_outcome, "deliveryOutcome";
-    ForkPreparation(Box<ForkPreparationState>) => fork_preparation, "forkPreparation";
-    StopOutcome(ChatStopOutcome) => stop_outcome, "stopOutcome";
-    RunTerminalObserved(bool) => run_terminal_observed, "runTerminalObserved";
-    TurnResult(CommandTurnResult) => turn_result, "turnResult";
-    InterruptionReason(InterruptionReason) => interruption_reason, "interruptionReason";
-    PublicTerminalAt(String) => public_terminal_at, "publicTerminalAt";
-    RetainedPrivateTerminal(bool) => retained_private_terminal, "retainedPrivateTerminal";
-    TerminalRetentionOrdinal(u64) => terminal_retention_ordinal, "terminalRetentionOrdinal";
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct CommandLedgerRecord {
-    pub key: String,
-    pub command_type: String,
-    pub chat_id: String,
-    pub client_request_id: String,
-    pub payload_hash: String,
-    pub payload: Opaque,
-    pub status: CommandLedgerStatus,
-    pub accepted_at: String,
-    pub updated_at: String,
-    pub turn_id: Option<String>,
-    pub entry_id: Option<String>,
-    details: Vec<CommandLedgerDetail>,
-    payload_at_end: bool,
-}
-
-impl CommandLedgerRecord {
-    fn set_detail(&mut self, detail: CommandLedgerDetail) {
-        let key = std::mem::discriminant(&detail);
-        if let Some(slot) = self
-            .details
-            .iter_mut()
-            .find(|slot| std::mem::discriminant(*slot) == key)
-        {
-            *slot = detail;
-        } else {
-            self.details.push(detail);
-        }
-    }
-
-    fn as_steer_tombstone(&self) -> Self {
-        let mut result = self.clone();
-        result.payload = empty_payload();
-        result.payload_at_end = true;
-        result.details.retain(|detail| {
-            !matches!(
-                detail,
-                CommandLedgerDetail::ForkPreparation(_) | CommandLedgerDetail::StopOutcome(_)
-            )
-        });
-        result
-    }
-}
-
-impl Serialize for CommandLedgerRecord {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(None)?;
-        map.serialize_entry("key", &self.key)?;
-        map.serialize_entry("commandType", &self.command_type)?;
-        map.serialize_entry("chatId", &self.chat_id)?;
-        map.serialize_entry("clientRequestId", &self.client_request_id)?;
-        map.serialize_entry("payloadHash", &self.payload_hash)?;
-        if !self.payload_at_end {
-            map.serialize_entry("payload", &self.payload)?;
-        }
-        map.serialize_entry("status", &self.status)?;
-        map.serialize_entry("acceptedAt", &self.accepted_at)?;
-        map.serialize_entry("updatedAt", &self.updated_at)?;
-        if let Some(turn_id) = &self.turn_id {
-            map.serialize_entry("turnId", turn_id)?;
-        }
-        if let Some(entry_id) = &self.entry_id {
-            map.serialize_entry("entryId", entry_id)?;
-        }
-        for detail in &self.details {
-            detail.serialize_entry(&mut map)?;
-        }
-        if self.payload_at_end {
-            map.serialize_entry("payload", &self.payload)?;
-        }
-        map.end()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum CommandLedgerChange {
-    CommandType(String),
-    ChatId(String),
-    ClientRequestId(String),
-    PayloadHash(String),
-    Payload(Opaque),
-    Status(CommandLedgerStatus),
-    AcceptedAt(String),
-    TurnId(Option<String>),
-    EntryId(Option<String>),
-    Detail(CommandLedgerDetail),
-}
-
-impl CommandLedgerChange {
-    fn apply(self, record: &mut CommandLedgerRecord) {
-        match self {
-            Self::CommandType(value) => record.command_type = value,
-            Self::ChatId(value) => record.chat_id = value,
-            Self::ClientRequestId(value) => record.client_request_id = value,
-            Self::PayloadHash(value) => record.payload_hash = value,
-            Self::Payload(value) => record.payload = value,
-            Self::Status(value) => record.status = value,
-            Self::AcceptedAt(value) => record.accepted_at = value,
-            Self::TurnId(value) => record.turn_id = value,
-            Self::EntryId(value) => record.entry_id = value,
-            Self::Detail(value) => record.set_detail(value),
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -360,92 +111,6 @@ impl DiagnosticError for CommandLedgerError {
     }
 }
 
-fn stable_stringify(value: &Value, out: &mut String) {
-    match value {
-        Value::Array(elements) => {
-            out.push('[');
-            for (index, element) in elements.iter().enumerate() {
-                if index != 0 {
-                    out.push(',');
-                }
-                stable_stringify(element, out);
-            }
-            out.push(']');
-        }
-        Value::Object(object) => {
-            let mut fields: Vec<_> = object.iter().collect();
-            fields.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
-            out.push('{');
-            for (index, (key, value)) in fields.into_iter().enumerate() {
-                if index != 0 {
-                    out.push(',');
-                }
-                out.push_str(&json::stringify(&Value::String(key.clone())));
-                out.push(':');
-                stable_stringify(value, out);
-            }
-            out.push('}');
-        }
-        other => out.push_str(&json::stringify(other)),
-    }
-}
-
-fn sha256(text: &str) -> String {
-    format!("{:x}", Sha256::digest(text.as_bytes()))
-}
-
-fn compact_attachment(value: &Value) -> Value {
-    let Some(object) = value.as_object() else {
-        return value.clone();
-    };
-    let Some(data) = object.get("data").and_then(Value::as_str) else {
-        return value.clone();
-    };
-    let mut compact: Map<_, _> = object
-        .iter()
-        .filter(|(key, _)| key.as_str() != "data")
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect();
-    compact.insert("dataSha256".into(), Value::String(sha256(data)));
-    compact.insert("dataLength".into(), Value::from(utf16::len(data)));
-    Value::Object(compact)
-}
-
-fn compact_payload_value(value: &Value, key: Option<&str>) -> Value {
-    match value {
-        Value::Array(elements) if key == Some("images") => {
-            Value::Array(elements.iter().map(compact_attachment).collect())
-        }
-        Value::Array(elements) => Value::Array(
-            elements
-                .iter()
-                .map(|item| compact_payload_value(item, None))
-                .collect(),
-        ),
-        Value::Object(object) => Value::Object(
-            object
-                .iter()
-                .map(|(key, value)| (key.clone(), compact_payload_value(value, Some(key))))
-                .collect(),
-        ),
-        other => other.clone(),
-    }
-}
-
-pub fn compact_command_payload(payload: &Opaque) -> Opaque {
-    Opaque::from_value(compact_payload_value(payload.as_value(), None))
-}
-
-pub fn command_payload_hash(payload: &Opaque) -> String {
-    compacted_payload_hash(&compact_command_payload(payload))
-}
-
-fn compacted_payload_hash(payload: &Opaque) -> String {
-    let mut text = String::new();
-    stable_stringify(payload, &mut text);
-    sha256(&text)
-}
-
 pub fn command_ledger_key(command_type: &str, chat_id: &str, client_request_id: &str) -> String {
     format!("{command_type}:{chat_id}:{client_request_id}")
 }
@@ -460,16 +125,6 @@ fn empty_payload() -> Opaque {
 
 type LiveRecord = Rc<RefCell<CommandLedgerRecord>>;
 type RequestIdentity = (String, String);
-
-pub struct ChatDeletionReceipts {
-    marker: Rc<()>,
-    keys: Vec<String>,
-}
-
-struct Waiter {
-    signal: CancellationToken,
-    done: oneshot::Sender<Option<CommandLedgerRecord>>,
-}
 
 #[derive(Default)]
 struct LedgerState {
@@ -487,24 +142,6 @@ struct LedgerState {
     next_terminal_retention_ordinal: u64,
 }
 
-struct WaitRegistration {
-    state: Rc<RefCell<LedgerState>>,
-    key: String,
-    id: u64,
-}
-
-impl Drop for WaitRegistration {
-    fn drop(&mut self) {
-        let mut state = self.state.borrow_mut();
-        if let Some(waiters) = state.terminal_waiters.get_mut(&self.key) {
-            waiters.shift_remove(&self.id);
-            if waiters.is_empty() {
-                state.terminal_waiters.shift_remove(&self.key);
-            }
-        }
-    }
-}
-
 pub struct CommandLedger {
     state: Rc<RefCell<LedgerState>>,
     clock: Rc<dyn Clock>,
@@ -512,15 +149,6 @@ pub struct CommandLedger {
     record_limit: f64,
     turn_result_byte_limit: f64,
     total_turn_result_byte_limit: f64,
-}
-
-enum TurnWait {
-    NotRetained,
-    Terminal(Box<CommandLedgerRecord>),
-    Registered(
-        WaitRegistration,
-        oneshot::Receiver<Option<CommandLedgerRecord>>,
-    ),
 }
 
 impl CommandLedger {
@@ -565,75 +193,6 @@ impl CommandLedger {
             .borrow()
             .record_for_turn(chat_id, turn_id)
             .map(|record| record.borrow().clone())
-    }
-
-    pub fn wait_for_turn_terminal<E, F: FnOnce() -> E>(
-        &self,
-        chat_id: &str,
-        turn_id: &str,
-        signal: &CancellationToken,
-        abort_reason: F,
-    ) -> impl Future<Output = Result<Option<CommandLedgerRecord>, E>> + use<E, F> {
-        let wait =
-            (!signal.is_cancelled()).then(|| self.register_turn_wait(chat_id, turn_id, signal));
-        let signal = signal.clone();
-        async move {
-            let (registration, mut received) = match wait {
-                None => return Err(abort_reason()),
-                Some(TurnWait::NotRetained) => return Ok(None),
-                Some(TurnWait::Terminal(record)) => return Ok(Some(*record)),
-                Some(TurnWait::Registered(registration, received)) => (registration, received),
-            };
-            let result = tokio::select! {
-                biased;
-                result = &mut received => result.map_err(|_| abort_reason()),
-                () = signal.cancelled() => Err(abort_reason()),
-            };
-            drop(registration);
-            result
-        }
-    }
-
-    fn register_turn_wait(
-        &self,
-        chat_id: &str,
-        turn_id: &str,
-        signal: &CancellationToken,
-    ) -> TurnWait {
-        let key = turn_index_key(chat_id, turn_id);
-        let mut state = self.state.borrow_mut();
-        let Some(record) = state.record_for_turn(chat_id, turn_id) else {
-            return TurnWait::NotRetained;
-        };
-        let record = record.borrow();
-        if record.retained_private_terminal() == Some(&true) {
-            return TurnWait::NotRetained;
-        }
-        if record.public_terminal_at().is_some_and(|at| !at.is_empty()) {
-            return TurnWait::Terminal(Box::new(record.clone()));
-        }
-        let (done, received) = oneshot::channel();
-        state.next_waiter += 1;
-        let id = state.next_waiter;
-        state
-            .terminal_waiters
-            .entry(key.clone())
-            .or_default()
-            .insert(
-                id,
-                Waiter {
-                    signal: signal.clone(),
-                    done,
-                },
-            );
-        TurnWait::Registered(
-            WaitRegistration {
-                state: self.state.clone(),
-                key,
-                id,
-            },
-            received,
-        )
     }
 
     pub async fn set_turn_result(
@@ -758,112 +317,6 @@ impl CommandLedger {
         state.expire_terminal_results(0, self.total_turn_result_byte_limit);
         state.trim_records(self.record_limit);
         Ok(live.borrow().clone())
-    }
-
-    pub fn begin_chat_deletion(&self, chat_id: &str) {
-        self.state
-            .borrow_mut()
-            .pending_chat_deletions
-            .insert(chat_id.to_owned());
-    }
-
-    pub async fn cancel_chat_deletion(&self, chat_id: &str) -> Result<(), CommandLedgerError> {
-        if !self
-            .state
-            .borrow_mut()
-            .pending_chat_deletions
-            .shift_remove(chat_id)
-        {
-            return Ok(());
-        }
-        let mut cursor = 0;
-        loop {
-            let live = self.state.borrow().next_record(&mut cursor);
-            let Some(live) = live else {
-                return Ok(());
-            };
-            let (turn_id, reason) = {
-                let mut record = live.borrow_mut();
-                if self
-                    .state
-                    .borrow()
-                    .captured_chat_deletion_receipts
-                    .contains_key(&record.key)
-                {
-                    continue;
-                }
-                let Some(turn_id) = unpublished_turn(&record, chat_id).map(str::to_owned) else {
-                    continue;
-                };
-                if record.interruption_reason() == Some(&InterruptionReason::ChatDeleted) {
-                    record.set_detail(CommandLedgerDetail::InterruptionReason(Some(
-                        InterruptionReason::UserStop,
-                    )));
-                }
-                if !record.status.terminal() {
-                    continue;
-                }
-                (turn_id, record.interruption_reason().copied())
-            };
-            let published = self.mark_public_terminal(chat_id, &turn_id, reason).await;
-            microtask_hop().await;
-            published?;
-        }
-    }
-
-    pub fn capture_chat_deletion(&self, chat_id: &str) -> ChatDeletionReceipts {
-        let mut state = self.state.borrow_mut();
-        state.pending_chat_deletions.shift_remove(chat_id);
-        let keys: Vec<_> = state
-            .records
-            .values()
-            .filter_map(|(_, live)| {
-                let record = live.borrow();
-                let turn_id = unpublished_turn(&record, chat_id)?;
-                (record.retained_private_terminal() != Some(&true)
-                    && state
-                        .turn_owner_index
-                        .get(&turn_index_key(chat_id, turn_id))
-                        == Some(&record.key)
-                    && !state
-                        .captured_chat_deletion_receipts
-                        .contains_key(&record.key))
-                .then(|| record.key.clone())
-            })
-            .collect();
-        let marker = Rc::new(());
-        for key in &keys {
-            state
-                .captured_chat_deletion_receipts
-                .insert(key.clone(), marker.clone());
-        }
-        ChatDeletionReceipts { marker, keys }
-    }
-
-    pub fn settle_chat_deletion(
-        &self,
-        receipts: ChatDeletionReceipts,
-    ) -> Result<(), CommandLedgerError> {
-        let mut state = self.state.borrow_mut();
-        for key in receipts.keys {
-            if !state
-                .captured_chat_deletion_receipts
-                .get(&key)
-                .is_some_and(|marker| Rc::ptr_eq(marker, &receipts.marker))
-            {
-                continue;
-            }
-            state.captured_chat_deletion_receipts.shift_remove(&key);
-            if let Some(live) = state.live_record(&key) {
-                self.publish_terminal(
-                    &mut state,
-                    &live,
-                    Some(InterruptionReason::ChatDeleted),
-                    false,
-                )?;
-            }
-        }
-        Ok(())
     }
 
     pub fn unsettled_queue_receipt_keys(&self, chat_id: &str) -> IndexSet<String> {
@@ -1098,13 +551,6 @@ fn identity(chat_id: &str, client_request_id: &str) -> RequestIdentity {
     (chat_id.into(), client_request_id.into())
 }
 
-fn unpublished_turn<'a>(record: &'a CommandLedgerRecord, chat_id: &str) -> Option<&'a str> {
-    (record.chat_id == chat_id && record.public_terminal_at().is_none_or(String::is_empty))
-        .then_some(record.turn_id.as_deref())
-        .flatten()
-        .filter(|turn| !turn.is_empty())
-}
-
 impl LedgerState {
     fn live_record(&self, key: &str) -> Option<LiveRecord> {
         self.records.get(key).map(|(_, record)| Rc::clone(record))
@@ -1205,31 +651,6 @@ impl LedgerState {
         if self.turn_owner_index.get(&key) == Some(&record.key) {
             self.turn_owner_index.shift_remove(&key);
             self.complete_waiters(&key, None);
-        }
-    }
-
-    fn notify_terminal_waiters(&mut self, record: &CommandLedgerRecord) {
-        let private = record.retained_private_terminal() == Some(&true);
-        let public = record.public_terminal_at().is_some_and(|at| !at.is_empty());
-        let Some(turn_id) = record.turn_id.as_deref().filter(|turn| !turn.is_empty()) else {
-            return;
-        };
-        if !public && !private {
-            return;
-        }
-        let key = turn_index_key(&record.chat_id, turn_id);
-        if self.turn_owner_index.get(&key) == Some(&record.key) {
-            self.complete_waiters(&key, (!private).then_some(record));
-        }
-    }
-
-    fn complete_waiters(&mut self, key: &str, record: Option<&CommandLedgerRecord>) {
-        if let Some(waiters) = self.terminal_waiters.shift_remove(key) {
-            for waiter in waiters.into_values() {
-                if !waiter.signal.is_cancelled() {
-                    let _ = waiter.done.send(record.cloned());
-                }
-            }
         }
     }
 
