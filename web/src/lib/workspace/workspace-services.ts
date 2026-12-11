@@ -59,8 +59,11 @@ import {
 	type WorkspaceSplitAdmissionResolver,
 } from './window-geometry-policy.js';
 import { computeWindowRects } from './window-tree.js';
+import { createWorkflowWorkspace } from '$lib/workflows/workflow-workspace-factory.js';
+import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 import { visiblePresentationMap } from './visible-presentations.js';
 import {
+	isWorkflowSurface,
 	singletonSurfaceId,
 	type DesktopPlacement,
 	type WorkspaceWindowId,
@@ -147,6 +150,7 @@ export interface WorkspaceServices {
 	gitViews: GitViewLauncher;
 	singletonSurfaces: SingletonSurfaceRegistry;
 	files: FileSessionRegistry;
+	workflows: WorkflowWorkspace;
 	coordinator: WorkspaceCoordinator;
 	windowDnd: WorkspaceWindowDndController;
 	hostGeometry: WorkspaceHostGeometryState;
@@ -478,6 +482,10 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		openMainInert: (commitOpen) => transientLayers.open('main-inert', commitOpen),
 		isDocumentVisible: (documentId) => visibleFileDocuments.has(documentId),
 	});
+	const workflows = createWorkflowWorkspace(deps.localSettings);
+	workflows.restoreSurfaces(
+		Object.values(restore.snapshot.surfaces).filter((surface) => isWorkflowSurface(surface)),
+	);
 	const coordinator = new WorkspaceCoordinator({
 		arbiter: new WorkspaceTransitionArbiter(layout, layout),
 		terminals,
@@ -487,6 +495,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		workspaceInteractionGate,
 		transientLayers,
 		files,
+		workflows,
 		singletons: singletonSurfaces,
 		gitMutations,
 		surfaceFrames,
@@ -570,6 +579,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		gitViews,
 		singletonSurfaces,
 		files,
+		workflows,
 		coordinator,
 		windowDnd,
 		hostGeometry,
@@ -583,6 +593,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 			terminalLayoutBinding?.destroy();
 			terminals.destroy();
 			void files.destroyAll();
+			workflows.destroy();
 			surfaceFrames.destroy();
 			singletonSurfaces.destroy();
 			gitQuickSummary.destroy();

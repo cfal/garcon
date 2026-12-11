@@ -8,6 +8,7 @@ describe('WorkspacePresentationFrames', () => {
 		const presentation = new WorkspacePresentationFrames({
 			frames,
 			files: { get: () => null },
+			workflows: { draft: () => null },
 			terminals: { prepareRendererTransfer: () => {} },
 		});
 		for (let index = 0; index < 100; index += 1) {
@@ -33,6 +34,7 @@ describe('WorkspacePresentationFrames', () => {
 		const presentation = new WorkspacePresentationFrames({
 			frames,
 			files: { get: () => null },
+			workflows: { draft: () => null },
 			terminals: { prepareRendererTransfer: () => {} },
 		});
 		const attachment = Promise.withResolvers<void>();

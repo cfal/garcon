@@ -1,4 +1,8 @@
-import type { WorkspaceFiles, WorkspaceSingletons } from './workspace-resource-ports.js';
+import type {
+	WorkspaceFiles,
+	WorkspaceSingletons,
+	WorkspaceWorkflows,
+} from './workspace-resource-ports.js';
 import type { GitMutationCoordinator } from '$lib/git/surface/git-mutations.svelte.js';
 import {
 	disposeClosedSurface,
@@ -25,6 +29,7 @@ interface WorkspaceWindowDestructionServiceDeps {
 	layout: WorkspaceLayoutReader;
 	files: WorkspaceFiles;
 	singletons: WorkspaceSingletons;
+	workflows: WorkspaceWorkflows;
 	gitMutations?: Pick<GitMutationCoordinator, 'pendingCount'>;
 	surfaceReservations: ReservationSet<string>;
 	windowReservations: ReservationSet<WorkspaceWindowId>;

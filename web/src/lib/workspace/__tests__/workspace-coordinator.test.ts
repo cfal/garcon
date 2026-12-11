@@ -54,6 +54,7 @@ import type {
 	ProjectResolutionSnapshot,
 } from '../project-resolution-store.svelte.ts';
 import type { ProjectResolver } from '../workspace-project-path-resolution';
+import type { WorkspaceWorkflows } from '../workspace-resource-ports';
 import { AppShellChatNavigationController } from '$lib/components/layout/app-shell-chat-navigation-controller.svelte.js';
 import { TerminalLayoutBinding } from '../terminal-layout-binding.js';
 
@@ -114,6 +115,7 @@ function createHarness(
 		resolvePartitionRatioBounds?: WorkspacePartitionRatioBoundsResolver;
 		currentProjectTarget?: ProjectTarget | null;
 		projectResolution?: ProjectResolver;
+		workflows?: WorkspaceWorkflows;
 	} = {},
 ) {
 	const layout = createWorkspaceLayoutStore();
@@ -258,6 +260,11 @@ function createHarness(
 		workspaceInteractionGate,
 		transientLayers,
 		files,
+		workflows: options.workflows ?? {
+			needsCloseConfirmation: () => false,
+			disposeSurface: () => {},
+			draft: () => null,
+		},
 		singletons,
 		gitMutations: {
 			pendingCount: (surfaceId: string) =>

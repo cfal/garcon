@@ -1,0 +1,486 @@
+import type { JsonObject, JsonValue } from '$shared/json';
+import type {
+	WorkflowAction,
+	WorkflowActionKind,
+	WorkflowBundle,
+	WorkflowBundleResponse,
+	WorkflowCause,
+	WorkflowChoice,
+	WorkflowDefinition,
+	WorkflowDefinitionResponse,
+	WorkflowDefinitionsResponse,
+	WorkflowDiagnostic,
+	WorkflowFieldType,
+	WorkflowObservationKind,
+	WorkflowOperationKind,
+	WorkflowOperationStatus,
+	WorkflowPendingFixture,
+	WorkflowPreviewAction,
+	WorkflowPreviewResponse,
+	WorkflowProgram,
+	WorkflowRun,
+	WorkflowRunDetail,
+	WorkflowRunResponse,
+	WorkflowRunStatus,
+	WorkflowRunsResponse,
+	WorkflowSchema,
+	WorkflowSettings,
+	WorkflowSimulateResponse,
+	WorkflowSourceRef,
+	WorkflowTraceOperation,
+	WorkflowValidateResponse,
+} from '$shared/workflow-types';
+
+export class WorkflowDecodeError extends Error {
+	constructor(path: string) {
+		super(`Invalid workflow response at ${path}`);
+		this.name = 'WorkflowDecodeError';
+	}
+}
+
+type Decoder<T> = (value: unknown, path: string) => T;
+
+function record(value: unknown, path: string): Record<string, unknown> {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+		throw new WorkflowDecodeError(path);
+	}
+	return value as Record<string, unknown>;
+}
+
+function text(value: unknown, path: string): string {
+	if (typeof value !== 'string') throw new WorkflowDecodeError(path);
+	return value;
+}
+
+function integer(value: unknown, path: string): number {
+	if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new WorkflowDecodeError(path);
+	return value;
+}
+
+function flag(value: unknown, path: string): boolean {
+	if (typeof value !== 'boolean') throw new WorkflowDecodeError(path);
+	return value;
+}
+
+function list<T>(value: unknown, path: string, item: Decoder<T>): T[] {
+	if (!Array.isArray(value)) throw new WorkflowDecodeError(path);
+	return value.map((entry, index) => item(entry, `${path}[${index}]`));
+}
+
+function optional<T>(value: unknown, path: string, decode: Decoder<T>): T | undefined {
+	return value === undefined || value === null ? undefined : decode(value, path);
+}
+
+function oneOf<T extends string>(values: readonly T[]): Decoder<T> {
+	return (value, path) => {
+		if (typeof value !== 'string' || !values.includes(value as T)) {
+			throw new WorkflowDecodeError(path);
+		}
+		return value as T;
+	};
+}
+
+function jsonValue(value: unknown, path: string): JsonValue {
+	if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+	if (typeof value === 'number') {
+		if (!Number.isFinite(value)) throw new WorkflowDecodeError(path);
+		return value;
+	}
+	if (Array.isArray(value)) return value.map((entry, index) => jsonValue(entry, `${path}[${index}]`));
+	return jsonObject(value, path);
+}
+
+function jsonObject(value: unknown, path: string): JsonObject {
+	const source = record(value, path);
+	const result: Record<string, JsonValue> = {};
+	for (const [key, entry] of Object.entries(source)) {
+		result[key] = jsonValue(entry, `${path}.${key}`);
+	}
+	return result;
+}
+
+function stringRecord(value: unknown, path: string): Record<string, string> {
+	const source = record(value, path);
+	const result: Record<string, string> = {};
+	for (const [key, entry] of Object.entries(source)) result[key] = text(entry, `${path}.${key}`);
+	return result;
+}
+
+const fieldType = oneOf<WorkflowFieldType>(['text', 'number', 'boolean', 'json']);
+const actionKind = oneOf<WorkflowActionKind>(['agent', 'shell', 'user_decision']);
+const operationKind = oneOf<WorkflowOperationKind>(['agent', 'shell', 'user_decision', 'fork']);
+const operationStatus = oneOf<WorkflowOperationStatus>([
+	'pending',
+	'running',
+	'completed',
+	'failed',
+	'unknown',
+	'stopped',
+	'budget-limited',
+]);
+const runStatus = oneOf<WorkflowRunStatus>([
+	'running',
+	'awaiting-decision',
+	'needs-attention',
+	'completed',
+	'failed',
+	'stopped',
+	'abandoned',
+]);
+const simulationStatus = oneOf<WorkflowSimulateResponse['status']>([
+	'awaiting-fixture',
+	'completed',
+	'failed',
+	'unknown',
+	'budget-limited',
+	'invalid',
+	'error',
+	'cancelled',
+	'stopped',
+]);
+const observationKind = oneOf<WorkflowObservationKind>([
+	'agent',
+	'shell',
+	'decision',
+	'signal',
+	'close',
+	'failure',
+	'unknown',
+	'stopped',
+]);
+
+function schema(value: unknown, path: string): WorkflowSchema {
+	const source = record(value, path);
+	const result: WorkflowSchema = {};
+	for (const [key, entry] of Object.entries(source)) result[key] = fieldType(entry, `${path}.${key}`);
+	return result;
+}
+
+function choice(value: unknown, path: string): WorkflowChoice {
+	const source = record(value, path);
+	return { id: text(source.id, `${path}.id`), fields: schema(source.fields ?? {}, `${path}.fields`) };
+}
+
+function sourceRef(value: unknown, path: string): WorkflowSourceRef {
+	const source = record(value, path);
+	const range = optional(source.range, `${path}.range`, (raw, rangePath) => {
+		const bounds = record(raw, rangePath);
+		return {
+			start: integer(bounds.start, `${rangePath}.start`),
+			end: integer(bounds.end, `${rangePath}.end`),
+		};
+	});
+	return {
+		bundleDigest: text(source.bundleDigest, `${path}.bundleDigest`),
+		relativeFile: text(source.relativeFile, `${path}.relativeFile`),
+		line: integer(source.line, `${path}.line`),
+		...(range ? { range } : {}),
+	};
+}
+
+function diagnostic(value: unknown, path: string): WorkflowDiagnostic {
+	const source = record(value, path);
+	const ref = optional(source.source, `${path}.source`, sourceRef);
+	return {
+		severity: oneOf<WorkflowDiagnostic['severity']>(['error', 'warning'])(
+			source.severity,
+			`${path}.severity`,
+		),
+		code: text(source.code, `${path}.code`),
+		message: text(source.message, `${path}.message`),
+		...(ref ? { source: ref } : {}),
+	};
+}
+
+function settings(value: unknown, path: string): WorkflowSettings {
+	const source = record(value ?? {}, path);
+	const result: Record<string, string> = {};
+	for (const key of [
+		'executorId',
+		'projectPath',
+		'agentId',
+		'model',
+		'permissionMode',
+		'thinkingMode',
+		'apiProviderId',
+		'modelEndpointId',
+	] as const) {
+		const entry = optional(source[key], `${path}.${key}`, text);
+		if (entry !== undefined) result[key] = entry;
+	}
+	return result as WorkflowSettings;
+}
+
+function action(value: unknown, path: string): WorkflowAction {
+	const source = record(value, path);
+	const signals: Record<string, WorkflowSchema> = {};
+	for (const [key, entry] of Object.entries(record(source.signals ?? {}, `${path}.signals`))) {
+		signals[key] = schema(entry, `${path}.signals.${key}`);
+	}
+	const prompt = optional(source.prompt, `${path}.prompt`, text);
+	const script = optional(source.script, `${path}.script`, text);
+	return {
+		id: text(source.id, `${path}.id`),
+		kind: actionKind(source.kind, `${path}.kind`),
+		...(prompt !== undefined ? { prompt } : {}),
+		...(script !== undefined ? { script } : {}),
+		settings: settings(source.settings, `${path}.settings`),
+		choices: list(source.choices ?? [], `${path}.choices`, choice),
+		forkSources: list(source.forkSources ?? [], `${path}.forkSources`, text),
+		signals,
+	};
+}
+
+function program(value: unknown, path: string): WorkflowProgram {
+	const source = record(value, path);
+	return {
+		name: text(source.name, `${path}.name`),
+		inputs: schema(source.inputs ?? {}, `${path}.inputs`),
+		actions: list(source.actions, `${path}.actions`, action),
+	};
+}
+
+function cause(value: unknown, path: string): WorkflowCause {
+	const source = record(value, path);
+	switch (source.kind) {
+		case 'entry':
+			return { kind: 'entry' };
+		case 'completion':
+			return { kind: 'completion', operationId: text(source.operationId, `${path}.operationId`) };
+		case 'choice':
+			return {
+				kind: 'choice',
+				operationId: text(source.operationId, `${path}.operationId`),
+				choiceId: text(source.choiceId, `${path}.choiceId`),
+			};
+		case 'signal':
+			return {
+				kind: 'signal',
+				operationId: text(source.operationId, `${path}.operationId`),
+				occurrenceId: text(source.occurrenceId, `${path}.occurrenceId`),
+				signalId: text(source.signalId, `${path}.signalId`),
+				itemKey: text(source.itemKey, `${path}.itemKey`),
+			};
+		case 'join':
+			return {
+				kind: 'join',
+				groupId: text(source.groupId, `${path}.groupId`),
+				memberRefs: list(source.memberRefs, `${path}.memberRefs`, text),
+			};
+		default:
+			throw new WorkflowDecodeError(`${path}.kind`);
+	}
+}
+
+function traceOperation(value: unknown, path: string): WorkflowTraceOperation {
+	const source = record(value, path);
+	const forkFrom = optional(source.forkFrom, `${path}.forkFrom`, text);
+	const ref = optional(source.source, `${path}.source`, sourceRef);
+	const result = source.result === undefined ? undefined : jsonValue(source.result, `${path}.result`);
+	return {
+		id: text(source.id, `${path}.id`),
+		kind: operationKind(source.kind, `${path}.kind`),
+		branchPath: list(source.branchPath, `${path}.branchPath`, text),
+		actionId: text(source.actionId, `${path}.actionId`),
+		occurrence: integer(source.occurrence, `${path}.occurrence`),
+		status: operationStatus(source.status, `${path}.status`),
+		data: jsonObject(source.data ?? {}, `${path}.data`),
+		...(result !== undefined ? { result } : {}),
+		attempts: list(source.attempts ?? [], `${path}.attempts`, (raw, attemptPath) => {
+			const attempt = record(raw, attemptPath);
+			const chatId = optional(attempt.chatId, `${attemptPath}.chatId`, text);
+			return {
+				number: integer(attempt.number, `${attemptPath}.number`),
+				status: operationStatus(attempt.status, `${attemptPath}.status`),
+				...(chatId ? { chatId } : {}),
+			};
+		}),
+		causes: list(source.causes ?? [], `${path}.causes`, cause),
+		...(forkFrom ? { forkFrom } : {}),
+		...(ref ? { source: ref } : {}),
+	};
+}
+
+function pendingFixture(value: unknown, path: string): WorkflowPendingFixture {
+	const source = record(value, path);
+	return {
+		operationId: text(source.operationId, `${path}.operationId`),
+		branchPath: list(source.branchPath, `${path}.branchPath`, text),
+		actionId: text(source.actionId, `${path}.actionId`),
+		occurrence: integer(source.occurrence, `${path}.occurrence`),
+		kind: operationKind(source.kind, `${path}.kind`),
+		choices: list(source.choices ?? [], `${path}.choices`, choice),
+		accepts: list(source.accepts ?? [], `${path}.accepts`, observationKind),
+	};
+}
+
+function bundle(value: unknown, path: string): WorkflowBundle {
+	const source = record(value, path);
+	return { entry: text(source.entry, `${path}.entry`), files: stringRecord(source.files, `${path}.files`) };
+}
+
+function definition(value: unknown, path: string): WorkflowDefinition {
+	const source = record(value, path);
+	return {
+		definitionId: text(source.definitionId, `${path}.definitionId`),
+		name: text(source.name, `${path}.name`),
+		revision: integer(source.revision, `${path}.revision`),
+		bundleDigest: text(source.bundleDigest, `${path}.bundleDigest`),
+	};
+}
+
+function run(value: unknown, path: string): WorkflowRun {
+	const source = record(value, path);
+	return {
+		runId: text(source.runId, `${path}.runId`),
+		name: text(source.name, `${path}.name`),
+		status: runStatus(source.status, `${path}.status`),
+		archived: flag(source.archived, `${path}.archived`),
+		bundleDigest: text(source.bundleDigest, `${path}.bundleDigest`),
+		journalVersion: integer(source.journalVersion, `${path}.journalVersion`),
+		isDraftTest: flag(source.isDraftTest, `${path}.isDraftTest`),
+		createdAt: text(source.createdAt, `${path}.createdAt`),
+		updatedAt: text(source.updatedAt, `${path}.updatedAt`),
+	};
+}
+
+function previewAction(value: unknown, path: string): WorkflowPreviewAction {
+	const source = record(value, path);
+	const script = optional(source.script, `${path}.script`, text);
+	return {
+		...settings(source, path),
+		actionId: text(source.actionId, `${path}.actionId`),
+		kind: actionKind(source.kind, `${path}.kind`),
+		inherited: list(source.inherited ?? [], `${path}.inherited`, text),
+		...(script !== undefined ? { script } : {}),
+		maxActivations: integer(source.maxActivations, `${path}.maxActivations`),
+	};
+}
+
+export function decodeValidateResponse(value: unknown): WorkflowValidateResponse {
+	const source = record(value, 'validate');
+	const decoded = optional(source.program, 'validate.program', program);
+	return {
+		draftRevision: integer(source.draftRevision, 'validate.draftRevision'),
+		bundleDigest: text(source.bundleDigest, 'validate.bundleDigest'),
+		...(decoded ? { program: decoded } : {}),
+		diagnostics: list(source.diagnostics ?? [], 'validate.diagnostics', diagnostic),
+	};
+}
+
+export function decodeSimulateResponse(value: unknown): WorkflowSimulateResponse {
+	const source = record(value, 'simulate');
+	if (source.kind !== 'simulation') throw new WorkflowDecodeError('simulate.kind');
+	const result = source.result === undefined ? undefined : jsonValue(source.result, 'simulate.result');
+	return {
+		kind: 'simulation',
+		draftRevision: integer(source.draftRevision, 'simulate.draftRevision'),
+		bundleDigest: text(source.bundleDigest, 'simulate.bundleDigest'),
+		scenarioDigest: text(source.scenarioDigest, 'simulate.scenarioDigest'),
+		status: simulationStatus(source.status, 'simulate.status'),
+		pending: list(source.pending ?? [], 'simulate.pending', pendingFixture),
+		trace: list(source.trace ?? [], 'simulate.trace', traceOperation),
+		diagnostics: list(source.diagnostics ?? [], 'simulate.diagnostics', diagnostic),
+		unusedFixtures: list(source.unusedFixtures ?? [], 'simulate.unusedFixtures', (raw, path) => {
+			const entry = record(raw, path);
+			return { index: integer(entry.index, `${path}.index`), reason: text(entry.reason, `${path}.reason`) };
+		}),
+		truncated: flag(source.truncated ?? false, 'simulate.truncated'),
+		...(result !== undefined ? { result } : {}),
+	};
+}
+
+export function decodeDefinitionsResponse(value: unknown): WorkflowDefinitionsResponse {
+	const source = record(value, 'definitions');
+	const nextCursor = optional(source.nextCursor, 'definitions.nextCursor', text);
+	return {
+		definitions: list(source.definitions, 'definitions.definitions', definition),
+		...(nextCursor ? { nextCursor } : {}),
+	};
+}
+
+export function decodeDefinitionResponse(value: unknown): WorkflowDefinitionResponse {
+	const source = record(value, 'definitionDetail');
+	const nextCursor = optional(source.nextCursor, 'definitionDetail.nextCursor', text);
+	return {
+		definition: definition(source.definition, 'definitionDetail.definition'),
+		revisions: list(source.revisions ?? [], 'definitionDetail.revisions', definition),
+		...(nextCursor ? { nextCursor } : {}),
+	};
+}
+
+export function decodeDefinition(value: unknown): WorkflowDefinition {
+	return definition(value, 'definition');
+}
+
+export function decodeBundleResponse(value: unknown): WorkflowBundleResponse {
+	const source = record(value, 'bundle');
+	return {
+		bundleDigest: text(source.bundleDigest, 'bundle.bundleDigest'),
+		bundle: bundle(source.bundle, 'bundle.bundle'),
+	};
+}
+
+export function decodeBundle(value: unknown): WorkflowBundle {
+	return bundle(value, 'bundle');
+}
+
+export function decodePreviewResponse(value: unknown): WorkflowPreviewResponse {
+	const source = record(value, 'preview');
+	return {
+		previewDigest: text(source.previewDigest, 'preview.previewDigest'),
+		bundleDigest: text(source.bundleDigest, 'preview.bundleDigest'),
+		inputsDigest: text(source.inputsDigest, 'preview.inputsDigest'),
+		semanticsVersion: text(source.semanticsVersion, 'preview.semanticsVersion'),
+		actions: list(source.actions, 'preview.actions', previewAction),
+		forkPairs: list(source.forkPairs ?? [], 'preview.forkPairs', (raw, path) => {
+			const entry = record(raw, path);
+			const reason = optional(entry.reason, `${path}.reason`, text);
+			return {
+				sourceActionId: text(entry.sourceActionId, `${path}.sourceActionId`),
+				targetActionId: text(entry.targetActionId, `${path}.targetActionId`),
+				status: oneOf(['supported', 'unverified', 'refused'] as const)(entry.status, `${path}.status`),
+				...(reason ? { reason } : {}),
+			};
+		}),
+		requiresBypassConfirmation: flag(
+			source.requiresBypassConfirmation,
+			'preview.requiresBypassConfirmation',
+		),
+		budget: {
+			maxLaunches: integer(record(source.budget, 'preview.budget').maxLaunches, 'preview.budget.maxLaunches'),
+		},
+		diagnostics: list(source.diagnostics ?? [], 'preview.diagnostics', diagnostic),
+	};
+}
+
+export function decodeRunResponse(value: unknown): WorkflowRunResponse {
+	return { run: run(record(value, 'runResponse').run, 'runResponse.run') };
+}
+
+export function decodeRunsResponse(value: unknown): WorkflowRunsResponse {
+	const source = record(value, 'runs');
+	const nextCursor = optional(source.nextCursor, 'runs.nextCursor', text);
+	return { runs: list(source.runs, 'runs.runs', run), ...(nextCursor ? { nextCursor } : {}) };
+}
+
+export function decodeRunDetail(value: unknown): WorkflowRunDetail {
+	const source = record(value, 'runDetail');
+	const nextCursor = optional(source.nextCursor, 'runDetail.nextCursor', text);
+	const result = source.result === undefined ? undefined : jsonValue(source.result, 'runDetail.result');
+	return {
+		run: run(source.run, 'runDetail.run'),
+		inputs: jsonObject(source.inputs ?? {}, 'runDetail.inputs'),
+		budget: (() => {
+			const budget = record(source.budget, 'runDetail.budget');
+			return {
+				launchesUsed: integer(budget.launchesUsed, 'runDetail.budget.launchesUsed'),
+				maxLaunches: integer(budget.maxLaunches, 'runDetail.budget.maxLaunches'),
+			};
+		})(),
+		trace: list(source.trace ?? [], 'runDetail.trace', traceOperation),
+		pending: list(source.pending ?? [], 'runDetail.pending', pendingFixture),
+		...(nextCursor ? { nextCursor } : {}),
+		...(result !== undefined ? { result } : {}),
+	};
+}

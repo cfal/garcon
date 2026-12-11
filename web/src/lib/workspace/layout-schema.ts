@@ -10,6 +10,8 @@ import {
 	chatViewSurfaceId,
 	portableSingletonDescriptor,
 	terminalSurfaceId,
+	workflowEditorSurface,
+	workflowRunSurface,
 	type DesktopWorkspaceNode,
 	type ChatViewSurfaceDescriptor,
 	type PortableSingletonKind,
@@ -59,21 +61,36 @@ function parseV2Ref(value: unknown): PersistedWorkspaceSurfaceRef | null {
 	if (value.type === 'terminal' && typeof value.terminalId === 'string' && value.terminalId) {
 		return { type: 'terminal', terminalId: value.terminalId };
 	}
+	if (value.type === 'workflow-editor' && typeof value.draftId === 'string' && value.draftId) {
+		return { type: 'workflow-editor', draftId: value.draftId };
+	}
+	if (value.type === 'workflow-run' && typeof value.runId === 'string' && value.runId) {
+		return { type: 'workflow-run', runId: value.runId };
+	}
 	return null;
 }
 
 function globalRefKey(ref: Exclude<PersistedWorkspaceSurfaceRef, { type: 'chat' }>): string {
-	if (ref.type === 'singleton') return `singleton:${ref.kind}`;
-	return terminalSurfaceId(ref.terminalId);
+	return descriptorForGlobalRef(ref).id;
 }
 
 function descriptorForGlobalRef(
 	ref: Exclude<PersistedWorkspaceSurfaceRef, { type: 'chat' }>,
 ): SurfaceDescriptor {
-	if (ref.type === 'terminal') {
-		return { id: terminalSurfaceId(ref.terminalId), type: 'terminal', terminalId: ref.terminalId };
+	switch (ref.type) {
+		case 'terminal':
+			return {
+				id: terminalSurfaceId(ref.terminalId),
+				type: 'terminal',
+				terminalId: ref.terminalId,
+			};
+		case 'workflow-editor':
+			return workflowEditorSurface(ref.draftId);
+		case 'workflow-run':
+			return workflowRunSurface(ref.runId);
+		case 'singleton':
+			return portableSingletonDescriptor(ref.kind);
 	}
-	return portableSingletonDescriptor(ref.kind);
 }
 
 function asWindowId(id: unknown): WorkspaceWindowId | null {
@@ -309,6 +326,8 @@ function persistedRef(surface: SurfaceDescriptor): PersistedWorkspaceSurfaceRef 
 	if (surface.type === 'chat') return { type: 'chat', chatId: surface.chatId };
 	if (surface.type === 'terminal') return { type: 'terminal', terminalId: surface.terminalId };
 	if (surface.type === 'singleton') return { type: 'singleton', kind: surface.kind };
+	if (surface.type === 'workflow-editor') return { type: 'workflow-editor', draftId: surface.draftId };
+	if (surface.type === 'workflow-run') return { type: 'workflow-run', runId: surface.runId };
 	return null;
 }
 
