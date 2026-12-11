@@ -8,15 +8,18 @@ use garcon_contract::workflows::{WorkflowData, WorkflowOperationKind};
 use garcon_execution::managed_operation::{
     ManagedAttemptFence, ManagedDispatch, ManagedDispatchError, ManagedTurnKey,
 };
-use garcon_stores::workflows::records::{
-    AttemptRef, AttemptReservation, CheckpointCapture, ClaimOutcome, ClaimRequest,
+use garcon_stores::workflows::{
+    errors::WorkflowStoreErrorKind,
+    records::{
+        AttemptRef, AttemptReservation, BudgetProbe, CheckpointCapture, ClaimOutcome, ClaimRequest,
+    },
 };
 
 use super::{
-    DISPATCH_DRAIN_GRACE, WorkflowDriver,
+    DISPATCH_DRAIN_GRACE, PassEnd, WorkflowDriver,
     command::{Dispatch, ManagedRequest, Reservation, managed_request},
     observe::{Recorded, SignalIntake, Watched, failed, unknown},
-    pass::{Candidate, RunContext},
+    pass::{MAX_PREPARED_PER_PASS, RunContext},
     ports::{ApprovedLaunch, LaunchCheck, TurnEvents},
 };
 
@@ -89,46 +92,37 @@ impl WorkflowDriver {
         });
     }
 
-    pub(super) fn spawn_budget_probe(&self, run: Rc<RunContext>, candidate: Candidate) {
-        let Some(driver) = self.this.upgrade() else {
-            return;
-        };
-        let key = (run.run_id.clone(), candidate.operation_id.clone());
-        let live = Rc::new(LiveAttempt::default());
-        self.attempts.borrow_mut().insert(key.clone(), live.clone());
-        self.tasks.spawn_local(async move {
-            driver.probe_budget(&run, &candidate).await;
-            let mut attempts = driver.attempts.borrow_mut();
-            if attempts
-                .get(&key)
-                .is_some_and(|current| Rc::ptr_eq(current, &live))
-            {
-                attempts.remove(&key);
+    pub(super) async fn limit_exhausted(
+        &self,
+        run_id: &str,
+        operations: impl ExactSizeIterator<Item = String>,
+    ) -> PassEnd {
+        let has_more = operations.len() > MAX_PREPARED_PER_PASS;
+        for operation_id in operations.take(MAX_PREPARED_PER_PASS) {
+            if self.sealed.get() {
+                return PassEnd::Done;
             }
-        });
-    }
-
-    async fn probe_budget(&self, run: &RunContext, candidate: &Candidate) {
-        let reservation = AttemptReservation {
-            executor_id: run.snapshot.target.executor_id.clone(),
-            chat_id: None,
-            request_id: (self.deps.new_id)(),
-            turn_id: (self.deps.new_id)(),
-            client_message_id: (self.deps.new_id)(),
-        };
-        let Some(attempt) = self
-            .claim(&run.run_id, &candidate.operation_id, reservation)
-            .await
-        else {
-            return;
-        };
-        self.record_settlement(
-            &run.run_id,
-            &attempt.operation_id,
-            attempt.number,
-            failed("The launch budget changed while this operation was admitted."),
-        )
-        .await;
+            match self
+                .deps
+                .journal
+                .limit_if_exhausted(run_id.to_owned(), operation_id)
+                .await
+            {
+                Ok(BudgetProbe::Limited { .. }) => {}
+                Ok(BudgetProbe::Available { .. } | BudgetProbe::Moved { .. }) => {
+                    return PassEnd::Again;
+                }
+                Err(error) if error.kind == WorkflowStoreErrorKind::Conflict => {
+                    return PassEnd::Done;
+                }
+                Err(error) => return self.store_failure(run_id, &error),
+            }
+        }
+        if has_more {
+            PassEnd::Again
+        } else {
+            PassEnd::Done
+        }
     }
 
     async fn claim(

@@ -25,7 +25,7 @@ use super::{
 };
 
 const LOAD_ATTEMPTS: usize = 3;
-const MAX_PREPARED_PER_PASS: usize = 64;
+pub(super) const MAX_PREPARED_PER_PASS: usize = 64;
 
 pub(super) struct RunContext {
     pub(super) run_id: String,
@@ -235,10 +235,9 @@ impl WorkflowDriver {
             })
             .collect();
         if remaining == 0 {
-            for candidate in candidates {
-                self.spawn_budget_probe(run.clone(), candidate);
-            }
-            return PassEnd::Done;
+            return self
+                .limit_exhausted(&run.run_id, candidates.into_iter().map(|c| c.operation_id))
+                .await;
         }
         let limit = MAX_PREPARED_PER_PASS.min(usize::try_from(remaining).unwrap_or(usize::MAX));
         self.admit(run, candidates, limit, &frontier.signals).await
