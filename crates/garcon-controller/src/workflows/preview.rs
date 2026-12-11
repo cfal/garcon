@@ -25,12 +25,23 @@ pub(crate) struct PreviewContext<'a> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ResolvedAction {
+pub(crate) struct ResolvedAgent {
+    pub(crate) agent_id: String,
+    pub(crate) selection: ResolvedStartSelection,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ResolvedTarget {
     pub(crate) action_id: String,
     pub(crate) kind: WorkflowActionKind,
     pub(crate) executor_id: String,
     pub(crate) project_path: String,
-    pub(crate) selection: Option<(String, ResolvedStartSelection)>,
+    pub(crate) agent: Option<ResolvedAgent>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ResolvedAction {
+    pub(crate) target: ResolvedTarget,
     pub(crate) requires_bypass: bool,
 }
 
@@ -147,11 +158,16 @@ fn resolve_action(
             },
         },
         ResolvedAction {
-            action_id: action.id.clone(),
-            kind: action.kind,
-            executor_id,
-            project_path,
-            selection,
+            target: ResolvedTarget {
+                action_id: action.id.clone(),
+                kind: action.kind,
+                executor_id,
+                project_path,
+                agent: selection.map(|(agent_id, selection)| ResolvedAgent {
+                    agent_id,
+                    selection,
+                }),
+            },
             requires_bypass,
         },
     ))
@@ -209,7 +225,7 @@ fn resolve_agent(
 fn fork_pairs(context: &PreviewContext<'_>, resolved: &[ResolvedAction]) -> Vec<WorkflowForkPair> {
     let by_id = resolved
         .iter()
-        .map(|action| (action.action_id.as_str(), action))
+        .map(|action| (action.target.action_id.as_str(), &action.target))
         .collect::<BTreeMap<_, _>>();
     let mut pairs = Vec::new();
     for action in &context.program.actions {
@@ -234,12 +250,20 @@ fn fork_pairs(context: &PreviewContext<'_>, resolved: &[ResolvedAction]) -> Vec<
 
 fn fork_support(
     context: &PreviewContext<'_>,
-    source: &ResolvedAction,
-    target: &ResolvedAction,
+    source: &ResolvedTarget,
+    target: &ResolvedTarget,
 ) -> (WorkflowForkSupport, Option<String>) {
     let refused = |reason: &str| (WorkflowForkSupport::Refused, Some(reason.to_owned()));
-    let (Some((source_agent, source_selection)), Some((target_agent, target_selection))) =
-        (&source.selection, &target.selection)
+    let (
+        Some(ResolvedAgent {
+            agent_id: source_agent,
+            selection: source_selection,
+        }),
+        Some(ResolvedAgent {
+            agent_id: target_agent,
+            selection: target_selection,
+        }),
+    ) = (&source.agent, &target.agent)
     else {
         return refused("Only agent actions can supply or receive a conversation checkpoint.");
     };
@@ -248,6 +272,9 @@ fn fork_support(
     }
     if source.executor_id != target.executor_id {
         return refused("A fork must run on the executor of its source.");
+    }
+    if source.project_path != target.project_path {
+        return refused("A fork must use the folder of its source.");
     }
     if source_selection.model_selection != target_selection.model_selection {
         return refused("A fork cannot change the model route of its source.");
@@ -266,17 +293,10 @@ fn fork_support(
             .as_ref()
             .is_some_and(|agent| agent.as_value()[name].as_bool() == Some(true))
     };
-    if !capability("supportsFork") {
-        return refused("The agent does not support native forks.");
+    if !capability("supportsFork") || !capability("supportsForkAtMessage") {
+        return refused("The agent cannot fork a conversation at a specific turn.");
     }
-    if capability("supportsForkAtMessage") {
-        (WorkflowForkSupport::Supported, None)
-    } else {
-        (
-            WorkflowForkSupport::Unverified,
-            Some("The checkpoint can be forked only while it is still the source's latest turn.".into()),
-        )
-    }
+    (WorkflowForkSupport::Supported, None)
 }
 
 fn permission_rank(mode: PermissionMode) -> u8 {

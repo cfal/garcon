@@ -95,3 +95,6 @@ POST /api/v1/prompts/refine | Returns generated text without replacing the promp
 POST /api/v1/scheduled-prompts/render | Previews a prompt without scheduling or claiming it.
 POST /api/v1/snippets/expand | Expands text without changing snippets.
 POST /api/v1/tickets/project-default | Resolves an executor directory without writing a ticket.
+POST /api/v1/workflows/capture | Reads workflow source files from the selected executor without changing them.
+POST /api/v1/workflows/simulate | Evaluates a draft against synthetic fixtures without any live effect.
+POST /api/v1/workflows/validate | Validates a draft bundle without storing it.

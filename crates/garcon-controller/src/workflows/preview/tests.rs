@@ -266,8 +266,11 @@ fn classifies_each_declared_fork_pair_before_launch() {
     let mut wider = action("wider", WorkflowActionKind::Agent);
     wider.settings.permission_mode = Some(PermissionMode::BypassPermissions);
     wider.fork_sources = vec!["write".into()];
+    let mut moved = action("moved", WorkflowActionKind::Agent);
+    moved.settings.project_path = Some("/projects/other".into());
+    moved.fork_sources = vec!["write".into()];
     let review = action("review", WorkflowActionKind::UserDecision);
-    let program = program(vec![write, fix, other, wider, review]);
+    let program = program(vec![write, fix, other, wider, moved, review]);
     let statuses = |catalogs: &BTreeMap<(String, String), Value>| {
         preview(&program, &defaults(PermissionMode::Default), catalogs)
             .fork_pairs
@@ -289,11 +292,12 @@ fn classifies_each_declared_fork_pair_before_launch() {
             ("review->fix".to_owned(), Refused),
             ("write->other".to_owned(), Refused),
             ("write->wider".to_owned(), Refused),
+            ("write->moved".to_owned(), Refused),
         ]
     );
     assert_eq!(
         statuses(&catalogs(&[("agent-a", true, false), ("agent-b", true, false)]))[0],
-        ("write->fix".to_owned(), Unverified)
+        ("write->fix".to_owned(), Refused)
     );
     assert_eq!(
         statuses(&catalogs(&[("agent-a", false, false), ("agent-b", false, false)]))[0],
