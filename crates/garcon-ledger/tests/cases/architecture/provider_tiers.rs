@@ -176,52 +176,25 @@ fn assert_pinned_binaries(read: &impl Fn(&str) -> String) {
 }
 
 fn direct_integration_ids(crates: &Path) -> Vec<String> {
-    let contract = fs::read_to_string(crates.join("garcon-contract/src/agents.rs")).unwrap();
-    let mut ids = Vec::new();
-    let mut directories = vec![crates.join("garcon-agent-direct/src")];
-    while let Some(directory) = directories.pop() {
-        for path in fs::read_dir(directory)
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-        {
-            if path.is_dir() {
-                directories.push(path);
-                continue;
-            }
-            let source = fs::read_to_string(&path).unwrap();
-            for implementation in source.split("impl AgentIntegrationClass for ").skip(1) {
-                let (_, body) = implementation
-                    .split_once("fn integration_id(&self) -> &str {")
-                    .unwrap_or_else(|| panic!("{path:?} implements an integration without an id"));
-                let expression = body.split_once('}').unwrap().0.trim();
-                ids.push(
-                    resolve_integration_id(expression, &source, &contract).unwrap_or_else(|| {
-                        panic!("{path:?} integration id {expression} cannot be resolved")
-                    }),
-                );
-            }
-        }
-    }
-    ids
-}
-
-fn resolve_integration_id(expression: &str, source: &str, contract: &str) -> Option<String> {
-    if let Some(literal) = expression.strip_prefix('"') {
-        return literal.strip_suffix('"').map(str::to_owned);
-    }
-    let words: Vec<_> = source
-        .split(|character: char| !(character.is_alphanumeric() || character == '_'))
-        .filter(|word| !word.is_empty())
-        .collect();
-    let constant = words
-        .windows(3)
-        .find(|window| window[1] == "as" && window[2] == expression)
-        .map_or(expression, |window| window[0]);
-    let declaration = format!("const {constant}: &str = \"");
-    [source, contract].into_iter().find_map(|text| {
-        let (_, value) = text.split_once(&declaration)?;
-        Some(value.split_once('"')?.0.to_owned())
-    })
+    let roster =
+        fs::read_to_string(crates.join("garcon-executor/src/default_agent_integrations.rs"))
+            .unwrap();
+    let (_, list) = roster
+        .split_once("const DIRECT_INTEGRATIONS: [&str; ")
+        .expect("the executor roster test lists DIRECT_INTEGRATIONS");
+    let (_, list) = list.split_once("= [").unwrap();
+    let (list, _) = list.split_once("];").unwrap();
+    list.split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| {
+            entry
+                .strip_prefix('"')
+                .and_then(|entry| entry.strip_suffix('"'))
+                .unwrap_or_else(|| panic!("DIRECT_INTEGRATIONS entry {entry} is not a literal"))
+                .to_owned()
+        })
+        .collect()
 }
 
 #[test]
