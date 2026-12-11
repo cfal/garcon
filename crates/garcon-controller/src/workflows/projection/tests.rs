@@ -7,7 +7,7 @@ use garcon_contract::{
         WorkflowAction, WorkflowActionKind, WorkflowBundle, WorkflowCause, WorkflowChoice,
         WorkflowDiagnostic, WorkflowFieldType, WorkflowObservationKind, WorkflowOperationKind,
         WorkflowOperationStatus, WorkflowProgram, WorkflowRunStatus, WorkflowSettings,
-        WorkflowSeverity, WorkflowTarget,
+        WorkflowSeverity, WorkflowSourceRef, WorkflowTarget,
     },
 };
 use garcon_js::clock::ManualClock;
@@ -17,9 +17,9 @@ use garcon_stores::workflows::{
     records::{
         AbandonRequest, AttemptOutcome, AttemptRecord, AttemptReservation, AttemptStatus,
         BudgetUsage, CheckpointCapture, ClaimOutcome, ClaimRequest, ConfirmLinkRequest,
-        DecideRequest, DefinitionSummary, JournalCommit, NewOperation, OperationRecord,
-        PinnedBundle, PublishedRevision, Receipt, RetryRequest, RunAttention, RunBudget,
-        RunConsent, RunDetail, RunFilter, RunSnapshot, RunSource, RunStatus, RunSummary,
+        DecideRequest, DefinitionSummary, JournalCommit, LinkedOperation, NewOperation,
+        OperationRecord, PinnedBundle, PublishedRevision, Receipt, RetryRequest, RunAttention,
+        RunBudget, RunConsent, RunDetail, RunFilter, RunSnapshot, RunSource, RunStatus, RunSummary,
         RunTargets, RunTerminal, SettleOutcome, SettleRequest, Settlement, StartRunRequest,
     },
     store::WorkflowStoreOptions,
@@ -29,7 +29,7 @@ use tokio::{runtime::Runtime, task::LocalSet};
 
 use super::{
     RunPage, budget_view, decode_cursor, definition_summary_view, definition_view, encode_cursor,
-    run_detail_view, run_view,
+    run_detail_view, run_page_view, run_view,
 };
 
 const RUN: &str = "run-1";
@@ -162,18 +162,18 @@ fn record(sequence: u32, action: &str, kind: WorkflowOperationKind) -> Operation
         data: BTreeMap::new(),
         fork_source: None,
         causes: vec![WorkflowCause::Entry],
+        source: None,
         attempts: 0,
         result_sequence: None,
         created_version: 1,
     }
 }
 
-fn empty_page(detail: &RunDetail, operations: &[OperationRecord]) -> super::WorkflowRunDetail {
+fn empty_page(detail: &RunDetail, pending: &[OperationRecord]) -> super::WorkflowRunDetail {
     run_detail_view(RunPage {
         detail,
-        operations,
-        attempts: &[],
-        events: &[],
+        operations: &[],
+        pending_decisions: pending,
         next_cursor: None,
     })
 }
@@ -382,8 +382,7 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
     let view = run_detail_view(RunPage {
         detail: &finished,
         operations: &[],
-        attempts: &[],
-        events: &[],
+        pending_decisions: &[],
         next_cursor: Some(101),
     });
     assert_eq!(view.next_cursor.as_deref(), Some("101"));
@@ -421,8 +420,7 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
     let last = run_detail_view(RunPage {
         detail: &finished,
         operations: &[],
-        attempts: &[],
-        events: &[],
+        pending_decisions: &[],
         next_cursor: None,
     });
     assert_eq!(last.next_cursor, None);
@@ -445,9 +443,12 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
     ];
     let view = run_detail_view(RunPage {
         detail: &detail(summary(RunStatus::Active, RunAttention::default())),
-        operations: std::slice::from_ref(&failing),
-        attempts: &attempts,
-        events: &[],
+        operations: &[LinkedOperation {
+            record: failing,
+            attempts: attempts.to_vec(),
+            result: None,
+        }],
+        pending_decisions: &[],
         next_cursor: None,
     });
     let trace = &view.trace[0];
@@ -605,22 +606,21 @@ impl Live {
     }
 
     fn project(&self) -> super::WorkflowRunDetail {
-        let detail = self.detail();
-        let operations = self
-            .block(self.journal.operations(RUN.into(), None))
+        let page = self
+            .block(self.journal.run_page(RUN.into(), None))
+            .unwrap()
             .unwrap();
-        let attempts = self.block(self.journal.attempts(RUN.into(), None)).unwrap();
-        let events = self.block(self.journal.events(RUN.into(), None)).unwrap();
-        assert_eq!(operations.next_cursor, None);
-        assert_eq!(attempts.next_cursor, None);
-        assert_eq!(events.next_cursor, None);
-        run_detail_view(RunPage {
-            detail: &detail,
-            operations: &operations.items,
-            attempts: &attempts.items,
-            events: &events.events,
-            next_cursor: operations.next_cursor,
-        })
+        assert_eq!(page.next_cursor, None);
+        run_page_view(&page)
+    }
+}
+
+fn source_ref(sequence: u32) -> WorkflowSourceRef {
+    WorkflowSourceRef {
+        bundle_digest: draft_bundle().digest(),
+        relative_file: "main.lua".into(),
+        line: sequence + 3,
+        range: None,
     }
 }
 
@@ -641,6 +641,7 @@ fn new_operation(
         data: BTreeMap::from([("topic".into(), json!("synthetic"))]),
         fork_source,
         causes: vec![WorkflowCause::Entry],
+        source: Some(source_ref(sequence)),
     }
 }
 
@@ -729,6 +730,8 @@ fn a_live_journal_projects_exact_fork_lineage_attempts_and_unknown_outcomes() {
     assert_eq!(view.run.journal_version.get(), live.version());
     assert!(view.run.is_draft_test);
     assert_eq!(trace[&write.id].fork_from, None);
+    assert_eq!(trace[&write.id].source, Some(source_ref(0)));
+    assert_eq!(trace[&second_fix.id].source, Some(source_ref(2)));
     assert_eq!(
         trace[&first_fix.id].fork_from.as_deref(),
         Some(write.id.as_str())

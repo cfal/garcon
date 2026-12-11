@@ -89,6 +89,7 @@ pub(super) const WORKFLOW_SCHEMA_V1: &[&str] = &[
   data_json TEXT NOT NULL,
   fork_source TEXT,
   causes_json TEXT NOT NULL,
+  source_json TEXT,
   attempts INTEGER NOT NULL CHECK (attempts >= 0),
   result_sequence INTEGER,
   created_version INTEGER NOT NULL,
@@ -121,6 +122,7 @@ pub(super) const WORKFLOW_SCHEMA_V1: &[&str] = &[
 ) STRICT",
     "CREATE INDEX workflow_attempts_run ON workflow_attempts(run_id, sequence)",
     "CREATE INDEX workflow_attempts_claimed ON workflow_attempts(run_id) WHERE status = 'claimed'",
+    "CREATE INDEX workflow_attempts_unknown ON workflow_attempts(sequence) WHERE status = 'unknown' AND late_outcome_json IS NULL",
     "CREATE TABLE workflow_checkpoints (
   run_id TEXT NOT NULL,
   id TEXT NOT NULL,
