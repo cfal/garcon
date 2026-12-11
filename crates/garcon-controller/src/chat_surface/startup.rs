@@ -108,21 +108,6 @@ type BindBrowser =
 mod handles;
 mod shutdown;
 
-#[cfg(test)]
-mod search_custody_tests {
-    use std::rc::Rc;
-
-    use super::StartedChatSurface;
-    use crate::search::controller::TranscriptSearchController;
-
-    impl StartedChatSurface {
-        pub(crate) fn search_index_for_test(&self) -> Rc<TranscriptSearchController> {
-            self.search.index.clone()
-        }
-    }
-}
-mod store_bootstrap;
-
 use shutdown::record_error;
 #[cfg(test)]
 use shutdown::{BackgroundDrain, settle_shutdown_cleanups};
@@ -680,5 +665,16 @@ impl StartedChatSurface {
         &self,
     ) -> Rc<garcon_chats::transcript_rendering::TranscriptRenderingWorker> {
         self.artifacts.rendering_for_test()
+    }
+}
+
+#[cfg(test)]
+mod search_custody_tests {
+    use super::*;
+
+    impl StartedChatSurface {
+        pub(crate) fn search_index_for_test(&self) -> Rc<TranscriptSearchController> {
+            self.search.index.clone()
+        }
     }
 }

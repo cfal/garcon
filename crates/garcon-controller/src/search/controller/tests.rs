@@ -101,7 +101,11 @@ impl Fixture {
         Self::with_logger(workspace, ids, create_agent_logger("search"))
     }
 
-    fn with_logger(workspace: tempfile::TempDir, ids: &[&str], logger: Rc<dyn AgentLogger>) -> Self {
+    fn with_logger(
+        workspace: tempfile::TempDir,
+        ids: &[&str],
+        logger: Rc<dyn AgentLogger>,
+    ) -> Self {
         let activities = Rc::<ActivityTracker>::default();
         let store = Rc::new(
             TranscriptLedgerStore::new_managed(
