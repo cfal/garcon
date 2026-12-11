@@ -655,10 +655,14 @@ async fn migrates_schema_v1_transactionally_on_lazy_open_without_rewriting_row_a
     let store = store(root.path());
     let db = write_legacy_ledger(root.path(), CHAT_ID, VIEW, &[ticket_outcome(VIEW, 1)]);
     db.execute_batch(
-        "DROP INDEX transcript_ticket_outcome_correlation; DROP INDEX transcript_session_rows; PRAGMA user_version = 1",
+        "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA wal_autocheckpoint = 0;
+         DROP INDEX transcript_ticket_outcome_correlation; DROP INDEX transcript_session_rows; PRAGMA user_version = 1",
     ).unwrap();
+    db.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true).unwrap();
     db.close().unwrap();
-    let database = root.path().join(CHAT_ID).join(LEGACY_LEDGER_FILENAME);
+    let directory = root.path().join(CHAT_ID);
+    let database = directory.join(LEGACY_LEDGER_FILENAME);
+    let wal = directory.join(format!("{LEGACY_LEDGER_FILENAME}-wal"));
     let mut original = None;
 
     let source = TicketSource {
@@ -667,8 +671,11 @@ async fn migrates_schema_v1_transactionally_on_lazy_open_without_rewriting_row_a
         ordinal: 1,
     };
     let reader = reader(&store);
-    for _ in 0..2 {
+    for attempt in 0..2 {
         let pin = probe_pin(&store, CHAT_ID).await;
+        if attempt == 0 {
+            assert!(std::fs::metadata(&wal).unwrap().len() > 0);
+        }
         assert_eq!(
             reader.resolve_ticket_source(&source, None).unwrap(),
             TicketSourceResolution::Found {

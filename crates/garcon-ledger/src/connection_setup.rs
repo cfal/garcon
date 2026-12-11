@@ -20,8 +20,9 @@ use crate::{
     },
     contracts::{TranscriptView, TranscriptViewId, TranscriptViewStatus, transcript_view_id},
     directories::{
-        LedgerFormat, ensure_ledger_chat_directory, existing_ledger_chat_directory,
-        prepare_v4_file, repair_sqlite_sidecars, resolve_ledger_file,
+        LedgerFormat, SQLITE_SIDECAR_SUFFIXES, ensure_ledger_chat_directory,
+        existing_ledger_chat_directory, prepare_v4_file, repair_sqlite_sidecars,
+        resolve_ledger_file,
     },
     errors::LedgerError,
     input_composition::ResendCache,
@@ -436,7 +437,7 @@ fn configure_read_only(db: &Connection) -> rusqlite::Result<()> {
 
 pub(crate) fn open_legacy_writer(path: &std::path::Path) -> LedgerResult<Connection> {
     private_file::repair_read_only(path)?;
-    repair_sqlite_sidecars(path)?;
+    repair_sqlite_sidecars(path, &SQLITE_SIDECAR_SUFFIXES)?;
     Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -447,6 +448,8 @@ pub(crate) fn open_legacy_writer(path: &std::path::Path) -> LedgerResult<Connect
 fn upgrade_legacy_indexes(path: &str, version: i64) -> LedgerResult<()> {
     let db = open_legacy_writer(std::path::Path::new(path))?;
     db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT).map_err(as_error)?;
+    db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .map_err(as_error)?;
     migrate_schema(&db, version)?;
     db.close().map_err(|(_, error)| as_error(error))
 }

@@ -147,18 +147,18 @@ fn validated_chat_directory(
 
 pub(crate) fn prepare_v4_file(path: &Path, create: bool) -> io::Result<()> {
     restrict_v4_file(path, create)?;
-    repair_sqlite_sidecars(path)
+    repair_sqlite_sidecars(path, &[WAL_SUFFIX, SHM_SUFFIX])
 }
 
-pub(crate) fn repair_sqlite_sidecars(path: &Path) -> io::Result<()> {
+pub(crate) fn repair_sqlite_sidecars(path: &Path, suffixes: &[&str]) -> io::Result<()> {
     #[cfg(windows)]
-    for suffix in SQLITE_SIDECAR_SUFFIXES {
+    for suffix in suffixes {
         let mut sidecar = path.as_os_str().to_owned();
         sidecar.push(suffix);
         private_file::repair_read_only(sidecar)?;
     }
     #[cfg(not(windows))]
-    let _ = path;
+    let _ = (path, suffixes);
     Ok(())
 }
 

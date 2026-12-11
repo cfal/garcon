@@ -124,6 +124,8 @@ async fn a_read_only_v1_legacy_ledger_upgrades_the_indexes_before_serving_reads(
                 })
                 .unwrap();
             assert_eq!(version, 3);
+            let wal = directory.join(format!("{LEGACY_LEDGER_FILENAME}-wal"));
+            assert!(std::fs::metadata(wal).unwrap().len() > 0);
 
             migrate_and_check_publish(&store, &directory, pin, 3).await;
         })
