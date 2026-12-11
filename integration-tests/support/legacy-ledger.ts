@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
 import { chmodSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { LEGACY_LEDGER_FILE, V4_LEDGER_FILE, readCurrentRows, type StoredRow } from './ledger-v4.js';
+import { LEGACY_LEDGER_FILE, V4_LEDGER_FILE, readStoredRows, type StoredRow } from './ledger-v4.js';
 
 const LEGACY_SCHEMA = `
   CREATE TABLE transcript_views (
@@ -38,15 +38,10 @@ interface CurrentView {
   contentStartOrdinal: number;
 }
 
-export interface LegacyLedger {
-  viewId: string;
-  rows: StoredRow[];
-}
-
 export function convertToLegacyLedger(
   chatDirectory: string,
   extraRows: (viewId: string, nextOrdinal: number) => StoredRow[] = () => [],
-): LegacyLedger {
+): StoredRow[] {
   const v4Path = join(chatDirectory, V4_LEDGER_FILE);
   const source = new Database(v4Path, { readwrite: true });
   let view: CurrentView | null;
@@ -57,7 +52,7 @@ export function convertToLegacyLedger(
       SELECT view_id AS viewId, created_at AS createdAt, content_start_ordinal AS contentStartOrdinal
       FROM transcript_views WHERE status = 'current'
     `).get();
-    rows = readCurrentRows(source)?.rows ?? [];
+    rows = view ? readStoredRows(source, view.viewId) : [];
   } finally {
     source.close();
   }
@@ -86,5 +81,5 @@ export function convertToLegacyLedger(
     legacy.close();
   }
   chmodSync(legacyPath, 0o600);
-  return { viewId: view.viewId, rows };
+  return rows;
 }

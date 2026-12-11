@@ -5,7 +5,7 @@ import { AssistantMessage } from '../../../contract/chat-types.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { encodeLedgerDraft } from '../../support/ledger-fixture.js';
 import { LEGACY_LEDGER_FILE, V4_LEDGER_FILE, readCurrentLedgerFile, type StoredRow } from '../../support/ledger-v4.js';
-import { convertToLegacyLedger, type LegacyLedger } from '../../support/legacy-ledger.js';
+import { convertToLegacyLedger } from '../../support/legacy-ledger.js';
 import { captureFixtureSettingsBeforeRestart } from '../../support/startup-preferences-barrier.js';
 
 const AT = '2026-01-01T00:00:00.000Z';
@@ -56,7 +56,7 @@ test('legacy ledgers serve reads at startup, take writes in ledger-v4, and migra
     for (const chatId of [read, written]) before.set(chatId, await fixture.client.getMessages(chatId));
 
     await captureFixtureSettingsBeforeRestart(fixture.client);
-    const legacy = new Map<string, LegacyLedger>();
+    const legacy = new Map<string, StoredRow[]>();
     await fixture.restartGarcon({ beforeStart: async () => {
       for (const chatId of chats) {
         legacy.set(chatId, convertToLegacyLedger(
@@ -91,12 +91,12 @@ test('legacy ledgers serve reads at startup, take writes in ledger-v4, and migra
       const directory = chatDirectory(fixture, chatId);
       expect(existsSync(join(directory, `${LEGACY_LEDGER_FILE}-wal`))).toBe(false);
       const migrated = readCurrentLedgerFile(join(directory, V4_LEDGER_FILE));
-      const original = legacy.get(chatId)!.rows;
+      const original = legacy.get(chatId)!;
       expect(migrated.slice(0, original.length)).toEqual(original);
       if (chatId !== written) expect(migrated.length).toBe(original.length);
     }
     const page = await fixture.client.getMessages(large, { limit: 5 });
-    expect(page.lastOrdinal).toBe(legacy.get(large)!.rows.length);
+    expect(page.lastOrdinal).toBe(legacy.get(large)!.length);
     expect((await fixture.client.getMessages(read)).messages).toEqual(before.get(read)!.messages);
 
     const logs = fixture.garcon.logs;

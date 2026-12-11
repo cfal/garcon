@@ -111,18 +111,14 @@ function readViewRows(db: Database, viewId: string): StoredRow[] {
   return rows;
 }
 
-export function readCurrentRows(db: Database): { viewId: string; rows: StoredRow[] } | null {
-  return db.transaction(() => {
-    const view = db.query<{ viewId: string }, []>("SELECT view_id AS viewId FROM transcript_views WHERE status = 'current'").get();
-    return view ? { viewId: view.viewId, rows: readStoredRows(db, view.viewId) } : null;
-  })();
-}
-
 export function readCurrentLedgerFile(path: string): StoredRow[] {
   const db = new Database(path, { readonly: true });
   try {
     db.run('PRAGMA busy_timeout = 5000');
-    return readCurrentRows(db)?.rows ?? [];
+    return db.transaction(() => {
+      const view = db.query<{ viewId: string }, []>("SELECT view_id AS viewId FROM transcript_views WHERE status = 'current'").get();
+      return view ? readViewRows(db, view.viewId) : [];
+    })();
   } finally {
     db.close();
   }
