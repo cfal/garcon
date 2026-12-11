@@ -302,11 +302,7 @@ fn hash_chunks(
         hasher.update(&buffer[..read]);
         after_chunk()?;
     }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 pub fn create_exclusive(path: &Path) -> io::Result<()> {

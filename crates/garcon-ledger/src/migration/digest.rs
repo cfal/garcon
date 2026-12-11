@@ -59,11 +59,7 @@ impl RowDigest {
     }
 
     pub(crate) fn finish(self) -> String {
-        self.hasher
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        format!("{:x}", self.hasher.finalize())
     }
 }
 
