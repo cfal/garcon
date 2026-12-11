@@ -6,9 +6,9 @@ use std::{
 };
 
 use garcon_base::domain_error::{DomainError, as_domain_error};
-use garcon_base::portable_path::is_canonical_executor_path;
 use garcon_contract::{
     error_codes::ErrorCode,
+    executor_path::is_canonical_executor_path,
     file_contracts::{CanonicalFileIdentity, FileRevision, FileRevisionResponse},
     project_resolution::ProjectResolution,
     workflow_capture::{

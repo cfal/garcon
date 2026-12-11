@@ -1,13 +1,13 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::operation_result::ExecutionOperationResult;
 use garcon_execution::managed_operation::{
     ManagedChatStart, ManagedDispatch, ManagedDispatchError, ManagedPointFork, ManagedStopOutcome,
     ManagedTurnEvent, ManagedTurnKey,
     dispatch::ManagedOperations,
     observer::{ManagedTurnObserver, ManagedTurnWatch, ManagedWatchError},
 };
+use garcon_remote_client::operation_result::ExecutionOperationResult;
 
 use super::ports::{ManagedExecution, TurnEvents};
 

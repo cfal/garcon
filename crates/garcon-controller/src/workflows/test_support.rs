@@ -1,7 +1,6 @@
 use std::{cell::RefCell, collections::BTreeMap, time::Duration};
 
 use async_trait::async_trait;
-use garcon_base::operation_result::ExecutionOperationResult;
 use garcon_contract::{
     chat_modes::PermissionMode,
     settings::{RemoteExecutionDefaults, default_execution_defaults},
@@ -15,6 +14,7 @@ use garcon_execution::managed_operation::{
     ManagedChatStart, ManagedDispatch, ManagedDispatchError, ManagedPointFork, ManagedStopOutcome,
     ManagedTurnKey, observer::ManagedWatchError,
 };
+use garcon_remote_client::operation_result::ExecutionOperationResult;
 use garcon_workflows::Interrupt;
 use serde_json::{Value, json};
 
