@@ -6,7 +6,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::{errors::abort_error, log::Logger};
+use garcon_base::{errors::abort_error, log::Logger, panic_containment::test_fault};
 use garcon_contract::{
     api_providers::ApiProviderModelDiscoveryResponse,
     executors::{ExecutorBulkAvailability, ExecutorBulkStatus, ExecutorError},
@@ -54,6 +54,7 @@ use crate::executor_manager_ports::{
     BindReverseRequests, CreateRemoteExecutor, ManagedRemoteExecutor, RemoteBulkListener,
     RemoteExecutorFactory, RemoteExecutorInventory, ReportRemoteSetupError,
 };
+use crate::fault_points::CANDIDATE_INITIALIZED;
 
 use super::{
     remote_agent_integration::RemoteAgentIntegration,
@@ -70,12 +71,7 @@ struct RemoteExecutorClientOptions {
     report_error: ReportRemoteSetupError,
     setup_rpc: BindReverseRequests,
     logger: Rc<dyn Logger>,
-    #[cfg(feature = "test-support")]
-    after_initialize: Option<AfterInitialize>,
 }
-
-#[cfg(feature = "test-support")]
-pub type AfterInitialize = Rc<dyn Fn(ExecutorInfo) -> futures::future::LocalBoxFuture<'static, ()>>;
 
 type Integrations = IndexMap<String, Rc<RemoteAgentIntegration>>;
 type ManifestMap = IndexMap<String, IntegrationManifest>;
@@ -87,12 +83,7 @@ impl RemoteExecutorFactory for RemoteExecutorClientFactory {
         &self,
         options: CreateRemoteExecutor,
     ) -> ExecutorResult<Rc<dyn ManagedRemoteExecutor>> {
-        create_client(
-            options,
-            EXECUTOR_RECONNECT_GRACE_MS,
-            #[cfg(feature = "test-support")]
-            None,
-        )
+        create_client(options, EXECUTOR_RECONNECT_GRACE_MS)
     }
 }
 
@@ -101,21 +92,12 @@ pub fn test_client_with_grace(
     options: CreateRemoteExecutor,
     reconnect_grace_ms: u64,
 ) -> ExecutorResult<Rc<dyn ManagedRemoteExecutor>> {
-    create_client(options, reconnect_grace_ms, None)
-}
-
-#[cfg(feature = "test-support")]
-pub fn test_client_with_initialization_barrier(
-    options: CreateRemoteExecutor,
-    barrier: AfterInitialize,
-) -> ExecutorResult<Rc<dyn ManagedRemoteExecutor>> {
-    create_client(options, EXECUTOR_RECONNECT_GRACE_MS, Some(barrier))
+    create_client(options, reconnect_grace_ms)
 }
 
 fn create_client(
     options: CreateRemoteExecutor,
     reconnect_grace_ms: u64,
-    #[cfg(feature = "test-support")] after_initialize: Option<AfterInitialize>,
 ) -> ExecutorResult<Rc<dyn ManagedRemoteExecutor>> {
     Ok(RemoteExecutorClient::new(
         options.executor_id,
@@ -126,8 +108,6 @@ fn create_client(
             setup_rpc: options.bind_reverse_requests,
             logger: options.logger,
             reconnect_grace_ms,
-            #[cfg(feature = "test-support")]
-            after_initialize,
         },
     )?)
 }
@@ -334,10 +314,7 @@ impl RemoteExecutorClient {
                 .await?;
             self.assert_candidate(connection)?;
         }
-        #[cfg(feature = "test-support")]
-        if let Some(barrier) = &self.options.after_initialize {
-            barrier((*backing.info).clone()).await;
-        }
+        test_fault::reach(CANDIDATE_INITIALIZED, &backing.info.project_base_path).await;
         self.assert_candidate(connection)?;
         if initial {
             self.integrations.replace(Some(integrations.clone()));
