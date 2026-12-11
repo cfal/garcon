@@ -4,16 +4,17 @@ import { join } from 'node:path';
 import type { FileIdentityResponse, FileRevisionResponse } from '../../../contract/file-contracts.js';
 import type { WorkflowCaptureFile, WorkflowCaptureRequest, WorkflowCaptureResponse } from '../../../contract/workflow-capture.js';
 import { WORKFLOW_CAPTURE_PATH } from '../../../contract/workflow-capture.js';
+import type { WorkflowSimulateResponse, WorkflowValidateResponse } from '../../../contract/workflow-types.js';
 import { WORKFLOW_MAX_BUNDLE_BYTES } from '../../../contract/workflow-types.js';
-import type { GarconClient } from '../../support/garcon-client.js';
+import type { GarconTestClient } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-const WORKER_ENTRY = '﻿-- worker entry\r\nreturn workflow { name = "Synthetic worker flow" }\r\n';
+const WORKER_ENTRY = '-- worker entry\r\nlocal helper = require("lib.helper")\r\nlocal prompt = bundled_text("prompts/draft.md")\r\nreturn workflow { name = "Synthetic worker flow", run = function() return helper.greeting .. ": " .. prompt end }\r\n';
 const CONTROLLER_ENTRY = '-- controller entry\nreturn workflow { name = "Synthetic controller flow" }\n';
 const TOUCHED_ENTRY = `${WORKER_ENTRY}-- edited on disk\r\n`;
 const HELPER = 'return { greeting = "synthetic" }\n';
-const PROMPT = 'Draft a synthetic note.\n';
+const PROMPT = '\uFEFFDraft a synthetic note.\n';
 
 async function writeFlow(root: string, entry: string): Promise<void> {
   await mkdir(join(root, 'lib'), { recursive: true });
@@ -29,11 +30,11 @@ function manifest(executorId: string, projectPath: string, files: WorkflowCaptur
 
 const FLOW_FILES: WorkflowCaptureFile[] = [{ path: 'main.lua' }, { path: 'lib/helper.lua' }, { path: 'prompts/draft.md' }];
 
-function capture(client: GarconClient, request: WorkflowCaptureRequest): Promise<WorkflowCaptureResponse> {
+function capture(client: GarconTestClient, request: WorkflowCaptureRequest): Promise<WorkflowCaptureResponse> {
   return client.post<WorkflowCaptureResponse>(WORKFLOW_CAPTURE_PATH, request);
 }
 
-async function refusal(client: GarconClient, request: unknown): Promise<unknown> {
+async function refusal(client: GarconTestClient, request: unknown): Promise<unknown> {
   return rejectionOf(client.post(WORKFLOW_CAPTURE_PATH, request));
 }
 
@@ -77,7 +78,15 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
       const pinned = structuredClone(worker.bundle);
       const entryRevision = worker.files[0]!.revision;
       await writeFile(join(workerRoot, 'main.lua'), 'return workflow { name = "Edited after capture" }\n');
-      expect(worker.bundle).toEqual(pinned);
+      await writeFile(join(workerRoot, 'lib/helper.lua'), 'return { greeting = "changed" }\n');
+      const validated = await client.post<WorkflowValidateResponse>('/api/v1/workflows/validate', { draftRevision: 1, bundle: pinned });
+      expect(validated.bundleDigest).toBe(worker.bundleDigest);
+      expect(validated.program?.name).toBe('Synthetic worker flow');
+      const simulated = await client.post<WorkflowSimulateResponse>('/api/v1/workflows/simulate', {
+        draftRevision: 1, bundle: pinned, inputs: {}, scenario: [], limits: { maxOperations: 1 },
+      });
+      expect(simulated.bundleDigest).toBe(worker.bundleDigest);
+      expect(simulated).toMatchObject({ status: 'completed', result: 'synthetic: ' + PROMPT });
       expect(await refusal(client, manifest(executorId, workerRoot, [{ path: 'main.lua', expectedRevision: entryRevision }])))
         .toMatchObject({ status: 409, body: { errorCode: 'FILE_REVISION_CONFLICT' } });
       const recaptured = await capture(client, manifest(executorId, workerRoot, FLOW_FILES));
@@ -96,6 +105,7 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
       const workerRoot = join(base, 'flows');
       await writeFlow(workerRoot, WORKER_ENTRY);
       await writeFile(join(fixture.dirs.project, 'outside.lua'), 'return "controller secret"\n');
+      await link(join(workerRoot, 'main.lua'), join(base, 'different.lua'));
 
       const documentQuery = new URLSearchParams({ executorId, projectPath: base, path: 'flows/main.lua' });
       const { identity } = await client.get<FileIdentityResponse>(`/api/v1/files/identity?${documentQuery}`);
@@ -114,11 +124,16 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
         .toMatchObject({ status: 409, body: { errorCode: 'WORKFLOW_CAPTURE_BUFFER_MISMATCH' } });
       expect(await refusal(client, buffered({ ...identity, executorId: 'local' })))
         .toMatchObject({ status: 400, body: { errorCode: 'WORKFLOW_VALIDATION_FAILED' } });
+      expect(await refusal(client, buffered({ ...identity, normalizedRelativePath: 'different.lua' })))
+        .toMatchObject({ status: 409, body: { errorCode: 'WORKFLOW_CAPTURE_BUFFER_MISMATCH' } });
       await writeFile(join(workerRoot, 'main.lua'), TOUCHED_ENTRY);
       expect(await refusal(client, buffered()))
         .toMatchObject({ status: 409, body: { errorCode: 'FILE_REVISION_CONFLICT' } });
 
       const refusals: Array<[string, () => Promise<void>, WorkflowCaptureFile[], number, string]> = [
+        ['ambiguous path case', async () => {}, [{ path: 'main.lua' }, { path: 'MAIN.lua' }], 400, 'WORKFLOW_VALIDATION_FAILED'],
+        ['file exceeds viewer limit', () => writeFile(join(workerRoot, 'large.txt'), new Uint8Array(4 * 1024 * 1024 + 1)),
+          [{ path: 'main.lua' }, { path: 'large.txt' }], 413, 'WORKFLOW_CAPTURE_TOO_LARGE'],
         ['in-root alias', () => symlink(join(workerRoot, 'lib', 'helper.lua'), join(workerRoot, 'alias.lua')),
           [{ path: 'main.lua' }, { path: 'alias.lua' }], 409, 'WORKFLOW_CAPTURE_ALIAS'],
         ['hard-linked duplicate', () => link(join(workerRoot, 'lib', 'helper.lua'), join(workerRoot, 'twin.lua')),

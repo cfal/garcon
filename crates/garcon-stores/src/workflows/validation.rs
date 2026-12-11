@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use garcon_contract::workflows::{
     WORKFLOW_MAX_BUNDLE_BYTES, WORKFLOW_MAX_BUNDLE_FILES, WorkflowData,
     validate_workflow_relative_path,
@@ -86,9 +88,15 @@ pub(crate) fn bundle(pinned: &PinnedBundle) -> FaultResult<u64> {
     if !bundle.files.contains_key(&bundle.entry) {
         return Err(invalid("The bundle entry file is missing."));
     }
+    let mut folded = HashSet::new();
     for path in bundle.files.keys() {
         validate_workflow_relative_path(path)
             .map_err(|reason| invalid(format!("A bundle path {reason}.")))?;
+        if !folded.insert(path.to_lowercase()) {
+            return Err(invalid(
+                "Bundle paths must stay distinct when letter case is ignored.",
+            ));
+        }
     }
     let size = bundle.byte_len();
     if size > WORKFLOW_MAX_BUNDLE_BYTES {

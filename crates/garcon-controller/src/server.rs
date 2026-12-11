@@ -65,6 +65,7 @@ use garcon_http::routes::{
     terminals::create_terminal_routes,
     ticket_projects::create_ticket_project_routes,
     tickets::create_ticket_routes,
+    workflows::capture::create_workflow_capture_routes,
 };
 use garcon_http::ws::{
     BrowserSocketLimits, BrowserSocketOptions, BrowserSockets, CHAT_TOPIC, ExecutorSockets,

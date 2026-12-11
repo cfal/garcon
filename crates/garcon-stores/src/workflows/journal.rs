@@ -1,8 +1,8 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use garcon_contract::workflows::{
     WorkflowCause, WorkflowDiagnostic, WorkflowOperationKind, WorkflowOperationStatus,
-    WorkflowSeverity,
+    WorkflowSeverity, workflow_data_digest,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -11,9 +11,9 @@ use super::{
         attempt_status, operation_kind, operation_origin, operation_status, read_attempt_status,
         read_operation_kind, read_operation_origin, read_operation_status, run_status,
     },
-    definitions::page,
+    definitions::{lower, page},
     errors::{FaultResult, conflict, invalid, limit_reached, not_found, stale_version},
-    identity::{branch_key, occurrence_id, operation_id},
+    identity::{branch_key, checkpoint_id, occurrence_id, operation_id},
     limits::{
         JOURNAL_PAGE_BYTES, JOURNAL_PAGE_ROWS, MAX_ATTEMPTS_PER_OPERATION, MAX_BRANCH_DEPTH,
         MAX_COMMIT_ENTRIES, MAX_RUN_OPERATIONS, MAX_RUN_SIGNALS, PAGE_SIZE,
@@ -198,7 +198,21 @@ pub(crate) fn commit(
         }
     }
     let mut deliveries = Vec::with_capacity(commit.deliveries.len());
+    let mut named = HashMap::new();
     for delivery in &commit.deliveries {
+        let key = (
+            &delivery.producer_operation_id,
+            &delivery.signal_id,
+            &delivery.item_key,
+            &delivery.subscription_id,
+        );
+        match named.insert(key, &delivery.operation_id) {
+            Some(previous) if previous == &delivery.operation_id => continue,
+            Some(_) => {
+                return Err(invalid("A commit assigns one delivery to two operations."));
+            }
+            None => {}
+        }
         match assigned_delivery(db, run_id, delivery)? {
             Some(assigned) if assigned == delivery.operation_id => {
                 deliveries.push((delivery, true))
@@ -322,6 +336,9 @@ pub(crate) fn commit(
             ])?;
         changed = true;
     }
+    if !admitted.is_empty() {
+        validation::journal_bytes(bytes)?;
+    }
     let mut status = RunStatus::Active;
     if let Some(terminal) = &commit.terminal {
         if !matches!(terminal, RunTerminal::Blocked { .. }) && run_only_unsettled(db, run_id)? {
@@ -347,7 +364,6 @@ pub(crate) fn commit(
             admitted,
         });
     }
-    validation::journal_bytes(bytes)?;
     db.prepare_cached(
         "UPDATE workflow_runs SET status = ?, journal_version = ?, journal_bytes = ?, updated_at = ?
          WHERE id = ?",
@@ -467,6 +483,7 @@ pub(crate) fn add_operation(
                 "A run is limited to {MAX_RUN_OPERATIONS} operations."
             )));
         }
+        let charged = (encoded.0.len() + encoded.1.len()) as u64;
         insert_operation(
             db,
             &request.run_id,
@@ -476,6 +493,10 @@ pub(crate) fn add_operation(
             state.journal_version + 1,
             OperationOrigin::RunOnly,
         )?;
+        db.prepare_cached(
+            "UPDATE workflow_runs SET journal_bytes = journal_bytes + ? WHERE id = ?",
+        )?
+        .execute(params![Int(charged), request.run_id])?;
         let (sequence, version) = append_event(
             db,
             &request.run_id,
@@ -719,10 +740,6 @@ fn record_settlement(
         version,
         checkpoint_id: checkpoint,
     })
-}
-
-fn checkpoint_id(operation_id: &str, attempt: u32) -> String {
-    format!("{operation_id}/checkpoint/{attempt}")
 }
 
 fn mint_checkpoint(
@@ -982,6 +999,9 @@ fn accept_occurrence(
     validation::id("signalId", occurrence.signal_id)?;
     validation::id("itemKey", occurrence.item_key)?;
     validation::id("digest", occurrence.digest)?;
+    if workflow_data_digest(occurrence.data) != occurrence.digest {
+        return Err(invalid("The signal digest does not match its data."));
+    }
     let identity = occurrence_id(
         occurrence.producer_operation_id,
         occurrence.signal_id,
@@ -1183,17 +1203,18 @@ pub(crate) fn close_intake(
         });
     }
     state.require_admitting()?;
-    attempt_state(
+    let settled = attempt_state(
         db,
         &request.run_id,
         &request.producer_operation_id,
         request.attempt,
     )?;
-    if operation_state(db, &request.run_id, &request.producer_operation_id)?.attempts
-        != request.attempt
+    if settled != AttemptStatus::Succeeded
+        || operation_state(db, &request.run_id, &request.producer_operation_id)?.attempts
+            != request.attempt
     {
         return Err(conflict(
-            "Only the producer's latest attempt can close its intake.",
+            "Only the producer's latest successful attempt can close its intake.",
         ));
     }
     let (sequence, version) = append_event(
@@ -1237,11 +1258,8 @@ pub(crate) fn events(
         "SELECT sequence, version, at, payload_json FROM workflow_events
          WHERE run_id = ? AND sequence > ? ORDER BY sequence LIMIT ?",
     )?;
-    let mut selected = statement.query(params![
-        run_id,
-        Int(after.unwrap_or(0)),
-        JOURNAL_PAGE_ROWS as i64 + 1
-    ])?;
+    let mut selected =
+        statement.query(params![run_id, lower(after), JOURNAL_PAGE_ROWS as i64 + 1])?;
     let (mut events, mut bytes, mut more) = (Vec::new(), 0usize, false);
     while let Some(row) = selected.next()? {
         let payload: String = row.get(3)?;
@@ -1279,7 +1297,7 @@ pub(crate) fn operations(
         "SELECT ordinal, id, branch_key, sequence, action_id, occurrence, kind, status, intent_digest,
                 data_json, fork_source, causes_json, attempts, result_sequence, created_version, origin
          FROM workflow_operations WHERE run_id = ? AND ordinal > ? ORDER BY ordinal LIMIT ?",
-        params![run_id, Int(after.unwrap_or(0)), PAGE_SIZE as i64 + 1],
+        params![run_id, lower(after), PAGE_SIZE as i64 + 1],
         |row| {
             Ok((
                 uint(row, 0)?,
@@ -1319,7 +1337,7 @@ pub(crate) fn attempts(
                     reason, late_outcome_json, {RESERVATION_COLUMNS}
              FROM workflow_attempts WHERE run_id = ? AND sequence > ? ORDER BY sequence LIMIT ?"
         ),
-        params![run_id, Int(after.unwrap_or(0)), PAGE_SIZE as i64 + 1],
+        params![run_id, lower(after), PAGE_SIZE as i64 + 1],
         |row| {
             Ok((
                 uint(row, 0)?,

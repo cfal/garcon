@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
-  WorkflowBundle, WorkflowDefinition, WorkflowFixture, WorkflowPreviewRequest, WorkflowPreviewResponse,
+  WorkflowBudgetPreviewRequest, WorkflowBundle, WorkflowDefinition, WorkflowExtendBudgetRequest, WorkflowFixture, WorkflowPreviewRequest, WorkflowPreviewResponse,
   WorkflowRunResponse, WorkflowRunsResponse, WorkflowSimulateRequest,
   WorkflowSimulateResponse, WorkflowStartRequest, WorkflowValidateResponse,
 } from '../../../contract/workflow-types.js';
@@ -31,6 +31,21 @@ end}`);
 
 const fixtureFor = (actionId: string, occurrence: number, observation: WorkflowFixture['observation']): WorkflowFixture =>
   ({ actionId, occurrence, branchPath: [], observation });
+
+test('workflow authoring requires a browser session before reading the request', async () => {
+  await withIntegrationFixture('workflow-browser-authority', async fixture => {
+    for (const path of ['/validate', '/simulate']) {
+      const refused = await fetch(fixture.client.baseUrl + base + path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{',
+      });
+      expect(refused.status).toBe(401);
+      expect(refused.headers.get('cache-control')).toBe('no-store');
+      expect(await refused.json()).toMatchObject({ errorCode: 'AUTH_SESSION_INVALID' });
+    }
+    const validated = await fixture.client.post<WorkflowValidateResponse>(base + '/validate', { draftRevision: 1, bundle: review });
+    expect(validated.program?.actions).toHaveLength(3);
+  });
+}, 60_000);
 
 test('scenario forks use exact prior completions and never create chats or live runs', async () => {
   await withIntegrationFixture('workflow-simulation-isolation', async fixture => {
@@ -151,13 +166,17 @@ return workflow{name="Synthetic choice",inputs={},run=function() return check:as
 
 test('an inherited bypass needs one confirmation bound to the displayed source and budget', async () => {
   const environment = await startScriptedClaudeTestEnvironment();
+  environment.model.scriptTurn([claudeText('First synthetic reply')]);
   environment.model.scriptTurn([claudeText('Approved synthetic reply')]);
   try {
     await withIntegrationFixture('workflow-consent', async fixture => {
       const source = bundle(`local writer=agent{id="write",prompt="Return a synthetic label."}
-return workflow{name="Synthetic request",inputs={},run=function() return writer:run({}).text end}`);
+return workflow{name="Synthetic request",inputs={},run=function()
+  local first = writer:run {}
+  return writer:run({previous=first.text}).text
+end}`);
       const intent: WorkflowPreviewRequest = {
-        source: { draft: { bundle: source } }, inputs: {}, budget: { maxLaunches: 2 },
+        source: { draft: { bundle: source } }, inputs: {}, budget: { maxLaunches: 1 },
         target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
       };
       const preview = await fixture.client.post<WorkflowPreviewResponse>(base + '/preview', intent);
@@ -171,11 +190,28 @@ return workflow{name="Synthetic request",inputs={},run=function() return writer:
       expect(await rejectionOf(post({ ...launch, budget: { maxLaunches: 3 } }))).toMatchObject({ status: 409 });
       expect((await fixture.client.listChats()).sessions).toHaveLength(previous.length);
       const { run } = await post(launch);
+      const parked = await waitForRunDetail(fixture, run.runId, d => d.trace.some(op => op.status === 'budget-limited'));
+      expect(parked.trace.at(-1)).toMatchObject({ status: 'budget-limited', data: { previous: 'First synthetic reply' }, attempts: [] });
+      expect(parked.budget).toEqual({ maxLaunches: 1, launchesUsed: 1 });
+      expect(environment.model.requests()).toHaveLength(1);
+      const extension: WorkflowBudgetPreviewRequest = { runId: run.runId, journalVersion: parked.run.journalVersion, budget: { maxLaunches: 2 } };
+      const enlarged = await fixture.client.post<WorkflowPreviewResponse>(base + '/runs/budget-preview', extension);
+      expect(enlarged.requiresBypassConfirmation).toBe(true);
+      expect(enlarged.previewDigest).not.toBe(preview.previewDigest);
+      const accept: WorkflowExtendBudgetRequest = { ...extension, previewDigest: enlarged.previewDigest,
+        confirmBypass: true, requestId: crypto.randomUUID() };
+      const extend = (body: WorkflowExtendBudgetRequest) => fixture.client.post<WorkflowRunResponse>(base + '/runs/extend-budget', body);
+      await rejectionOf(extend({ ...accept, confirmBypass: false }));
+      expect(await rejectionOf(extend({ ...accept, budget: { maxLaunches: 3 } }))).toMatchObject({ status: 409 });
+      expect((await extend(accept)).run.runId).toBe(run.runId);
       const settled = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'completed');
       expect(settled.result).toBe('Approved synthetic reply');
       expect(settled.trace[0].attempts).toMatchObject([{ number: 1, status: 'completed', chatId: expect.any(String) }]);
       expect((await post(launch)).run.runId).toBe(run.runId);
-      expect((await fixture.client.listChats()).sessions).toHaveLength(previous.length + 1);
+      expect((await extend(accept)).run.runId).toBe(run.runId);
+      expect(settled.budget).toEqual({ maxLaunches: 2, launchesUsed: 2 });
+      expect((await fixture.client.listChats()).sessions).toHaveLength(previous.length + 2);
+      environment.model.assertSettled();
     }, {
       projectRoots: 'separate', serverEnvironment: environment.serverEnvironment,
       prepareControllerWorkspace: async dirs => {

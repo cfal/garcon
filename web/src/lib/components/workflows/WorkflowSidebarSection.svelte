@@ -1,0 +1,147 @@
+<script lang="ts">
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import FileCode from '@lucide/svelte/icons/file-code';
+	import FolderOpen from '@lucide/svelte/icons/folder-open';
+	import Plus from '@lucide/svelte/icons/plus';
+	import type { WorkflowBundle, WorkflowDefinition } from '$shared/workflow-types';
+	import { getNotifications, getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
+	import { startVisibilityPolling } from '$lib/components/shared/visibility-polling';
+	import {
+		workflowEditorSurface,
+		workflowRunSurface,
+	} from '$lib/workspace/surface-types.js';
+	import * as m from '$lib/paraglide/messages.js';
+	import WorkflowFromFilesDialog from './WorkflowFromFilesDialog.svelte';
+	import WorkflowOpenDialog from './WorkflowOpenDialog.svelte';
+	import { runStatusLabel, statusTone } from './workflow-labels.js';
+	import './workflows.css';
+
+	const RUN_LIST_POLL_INTERVAL_MS = 15_000;
+
+	const workflows = getWorkflowWorkspace();
+	const workspace = getWorkspaceCoordinator();
+	const notifications = getNotifications();
+	let expanded = $state(false);
+	let opening = $state(false);
+	let fromFiles = $state(false);
+
+	$effect(() => {
+		if (!expanded) return;
+		return startVisibilityPolling({
+			intervalMs: RUN_LIST_POLL_INTERVAL_MS,
+			pollImmediately: true,
+			poll: () => void workflows.refreshRunList(),
+		});
+	});
+
+	function reportFailure(error: unknown): void {
+		notifications.error(error instanceof Error ? error.message : m.workspace_open_failed());
+	}
+
+	function newWorkflow(): void {
+		const session = workflows.createDraft();
+		void workspace.openWorkflowSurface(workflowEditorSurface(session.id)).catch(reportFailure);
+	}
+
+	function openDefinition(definition: WorkflowDefinition, bundle: WorkflowBundle): void {
+		opening = false;
+		const session = workflows.createDraftFromDefinition(definition, bundle);
+		void workspace.openWorkflowSurface(workflowEditorSurface(session.id)).catch(reportFailure);
+	}
+
+	function createFromFiles(manifest: {
+		executorId: string;
+		projectPath: string;
+		entry: string;
+		helpers: string[];
+	}): void {
+		fromFiles = false;
+		const session = workflows.createManifestDraft(manifest);
+		void workspace.openWorkflowSurface(workflowEditorSurface(session.id)).catch(reportFailure);
+	}
+
+	function openRun(runId: string): void {
+		workflows.openRun(runId);
+		void workspace.openWorkflowSurface(workflowRunSurface(runId)).catch(reportFailure);
+	}
+</script>
+
+<section class="shrink-0 border-t border-border" aria-label={m.workflow_sidebar_title()} data-workflow-sidebar>
+	<div class="flex items-center gap-0.5 px-2 py-1">
+		<button
+			type="button"
+			class="flex min-w-0 flex-1 items-center gap-1 rounded px-1 py-1 text-left text-xs font-semibold text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			aria-expanded={expanded}
+			onclick={() => (expanded = !expanded)}
+		>
+			<ChevronRight class={['h-3.5 w-3.5 transition-transform', expanded && 'rotate-90']} aria-hidden="true" />
+			{m.workflow_sidebar_title()}
+		</button>
+		<button
+			type="button"
+			class="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			aria-label={m.workflow_new()}
+			title={m.workflow_new()}
+			disabled={!workflows.ownerReady}
+			onclick={newWorkflow}
+			data-workflow-new
+		>
+			<Plus class="h-3.5 w-3.5" aria-hidden="true" />
+		</button>
+		<button
+			type="button"
+			class="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			aria-label={m.workflow_from_files_title()}
+			title={m.workflow_from_files_title()}
+			disabled={!workflows.ownerReady}
+			onclick={() => (fromFiles = true)}
+			data-workflow-from-files-open
+		>
+			<FileCode class="h-3.5 w-3.5" aria-hidden="true" />
+		</button>
+		<button
+			type="button"
+			class="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			aria-label={m.workflow_open()}
+			title={m.workflow_open()}
+			disabled={!workflows.ownerReady}
+			onclick={() => (opening = true)}
+		>
+			<FolderOpen class="h-3.5 w-3.5" aria-hidden="true" />
+		</button>
+	</div>
+	{#if expanded}
+		<div class="max-h-48 overflow-auto px-2 pb-2 text-xs">
+			<h3 class="px-1 py-0.5 text-[11px] font-medium text-muted-foreground">{m.workflow_runs_title()}</h3>
+			{#if workflows.runListError}
+				<p class="px-1 text-destructive" role="alert">{workflows.runListError}</p>
+			{:else if workflows.runList.length === 0}
+				<p class="px-1 text-muted-foreground">
+					{workflows.runListLoading ? m.workflow_loading() : m.workflow_runs_empty()}
+				</p>
+			{/if}
+			<ul>
+				{#each workflows.runList as run (run.runId)}
+					<li>
+						<button
+							type="button"
+							class="flex w-full items-center gap-1.5 rounded px-1 py-1 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+							onclick={() => openRun(run.runId)}
+							data-workflow-run-link={run.runId}
+						>
+							<span class="workflow-status-shape" data-tone={statusTone(run.status)} aria-hidden="true"></span>
+							<span class="min-w-0 flex-1 truncate">{run.name}</span>
+							<span class="shrink-0 text-muted-foreground">{runStatusLabel(run.status)}</span>
+						</button>
+					</li>
+				{/each}
+			</ul>
+		</div>
+	{/if}
+</section>
+
+{#if opening}
+	<WorkflowOpenDialog onopen={openDefinition} onclose={() => (opening = false)} />
+{:else if fromFiles}
+	<WorkflowFromFilesDialog oncreate={createFromFiles} onclose={() => (fromFiles = false)} />
+{/if}

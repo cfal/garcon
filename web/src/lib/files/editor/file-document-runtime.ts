@@ -21,6 +21,17 @@ import {
 
 const mirroredDocumentChange = Annotation.define<string>();
 
+export type FileDocumentRuntimeHost = Pick<
+	FileDocumentState,
+	| 'lineSeparator'
+	| 'mixedLineEndings'
+	| 'baseline'
+	| 'dirty'
+	| 'bufferVersion'
+	| 'notifyChanged'
+	| 'attachRuntime'
+>;
+
 export interface FileDocumentViewAdapter {
 	readonly id: string;
 	currentState(): EditorState;
@@ -37,7 +48,7 @@ export class FileDocumentRuntime implements FileDocumentRuntimePort {
 	#baseline: { content: string; doc: Text; metadata: FileTextMetadata };
 
 	constructor(
-		readonly document: FileDocumentState,
+		readonly document: FileDocumentRuntimeHost,
 		content: string,
 	) {
 		this.#canonical = this.#createCanonicalState(normalizeDocument(content));

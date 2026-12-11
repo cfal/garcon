@@ -5,9 +5,14 @@ use garcon_js::utf16;
 use serde_json::Value;
 
 pub fn decode_file_data(value: &Value) -> Result<Vec<u8>, DomainError> {
+    decode_bounded_file_data(value, MAX_FILE_VIEW_BYTES)
+}
+
+pub fn decode_bounded_file_data(value: &Value, max_bytes: usize) -> Result<Vec<u8>, DomainError> {
+    let limit = max_bytes.min(MAX_FILE_VIEW_BYTES);
     let value = value.as_str().ok_or_else(invalid_file_data)?;
-    if utf16::len(value) > 4 * MAX_FILE_VIEW_BYTES.div_ceil(3) {
-        return Err(file_too_large());
+    if utf16::len(value) > 4 * limit.div_ceil(3) {
+        return Err(file_too_large(limit));
     }
     let Ok(bytes) = STANDARD.decode(value) else {
         let digits = value
@@ -17,14 +22,14 @@ pub fn decode_file_data(value: &Value) -> Result<Vec<u8>, DomainError> {
                 byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'-' | b'_')
             })
             .count();
-        return Err(if digits * 6 / 8 > MAX_FILE_VIEW_BYTES {
-            file_too_large()
+        return Err(if digits * 6 / 8 > limit {
+            file_too_large(limit)
         } else {
             invalid_file_data()
         });
     };
-    if bytes.len() > MAX_FILE_VIEW_BYTES {
-        return Err(file_too_large());
+    if bytes.len() > limit {
+        return Err(file_too_large(limit));
     }
     Ok(bytes)
 }
@@ -42,10 +47,14 @@ pub fn invalid_file_data() -> DomainError {
     )
 }
 
-fn file_too_large() -> DomainError {
+fn file_too_large(limit: usize) -> DomainError {
     DomainError::new(
         ErrorCode::FILE_TOO_LARGE,
-        "File exceeds the 4 MiB limit",
+        if limit == MAX_FILE_VIEW_BYTES {
+            "File exceeds the 4 MiB limit".to_owned()
+        } else {
+            format!("File exceeds the {limit} byte read limit")
+        },
         413,
         false,
     )
@@ -72,6 +81,12 @@ pub fn validate_file_rpc_request(method: &str, request: &Value) -> Result<(), Do
         _ => {
             valid_path(request.get("projectPath"))
                 && (method == "files.list" || valid_path(request.get("filePath")))
+                && (method != "files.read"
+                    || request.get("maxBytes").is_none_or(|limit| {
+                        limit
+                            .as_u64()
+                            .is_some_and(|n| n <= MAX_FILE_VIEW_BYTES as u64)
+                    }))
         }
     };
     if valid {
@@ -90,6 +105,30 @@ mod tests {
     const PIECES: [&str; 15] = [
         "A", "Q", "g", "w", "E", "B", "f", "+", "/", "=", "-", "_", " ", "\n", "\u{e9}",
     ];
+
+    #[test]
+    fn read_limits_can_only_narrow_the_file_service_cap() {
+        let read = |n| {
+            validate_file_rpc_request(
+                "files.read",
+                &json!({
+                    "projectPath": "/example", "filePath": "example.txt", "maxBytes": n
+                }),
+            )
+        };
+        for cap in [json!(0), json!(1), json!(MAX_FILE_VIEW_BYTES)] {
+            assert!(read(cap).is_ok());
+        }
+        for cap in [
+            json!(-1),
+            json!(0.1),
+            json!("1"),
+            json!(MAX_FILE_VIEW_BYTES + 1),
+            Value::Null,
+        ] {
+            assert!(read(cap).is_err());
+        }
+    }
 
     fn matches_reencode_check(input: &str) -> bool {
         let reencoded = STANDARD

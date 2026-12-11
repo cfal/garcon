@@ -4,8 +4,8 @@ use garcon_base::errors::abort_error;
 use garcon_contract::{
     js_safe_u64::JsSafeU64,
     workflows::{
-        WorkflowBudgetUsage, WorkflowBundle, WorkflowObservation, WorkflowRunStatus, WorkflowSimulationKind,
-        WorkflowSimulationStatus,
+        WorkflowBudgetUsage, WorkflowBundle, WorkflowObservation, WorkflowRunStatus,
+        WorkflowSimulationKind, WorkflowSimulationStatus,
     },
 };
 use http::{Request, header::CONTENT_TYPE};
@@ -210,6 +210,7 @@ impl WorkflowRuns for Recorder {
         self.record(request, format!("detail:{run_id}:{cursor:?}"))?;
         Ok(WorkflowRunDetail {
             run: run(&run_id),
+            diagnostic: None,
             budget: WorkflowBudgetUsage {
                 launches_used: 1,
                 max_launches: 4,
@@ -227,7 +228,10 @@ impl WorkflowRuns for Recorder {
         request: &WorkflowRequest,
         body: WorkflowDecideRequest,
     ) -> ExecutorResult<WorkflowRun> {
-        self.record(request, format!("decide:{}:{}", body.operation_id, body.choice))?;
+        self.record(
+            request,
+            format!("decide:{}:{}", body.operation_id, body.choice),
+        )?;
         Ok(run(&body.run_id))
     }
 
@@ -263,7 +267,10 @@ impl WorkflowRuns for Recorder {
         request: &WorkflowRequest,
         body: WorkflowRetryRequest,
     ) -> ExecutorResult<WorkflowRun> {
-        self.record(request, format!("retry:{}:{}", body.operation_id, body.attempt))?;
+        self.record(
+            request,
+            format!("retry:{}:{}", body.operation_id, body.attempt),
+        )?;
         Ok(run(&body.run_id))
     }
 
@@ -340,7 +347,9 @@ async fn call(
         ))
         .unwrap();
     let route = &routes[url.path()][&method];
-    let reply = invoke_raw_route(route, request, url, context).await.unwrap();
+    let reply = invoke_raw_route(route, request, url, context)
+        .await
+        .unwrap();
     let status = reply.status();
     let RouteBody::Buffered(body) = reply.into_body() else {
         panic!("workflow responses are buffered");
@@ -399,7 +408,10 @@ async fn validates_and_simulates_for_a_browser_principal() {
     );
     assert_eq!(
         *recorder.principals.borrow(),
-        [WorkflowPrincipal::LocalBrowser, WorkflowPrincipal::LocalBrowser]
+        [
+            WorkflowPrincipal::LocalBrowser,
+            WorkflowPrincipal::LocalBrowser
+        ]
     );
 }
 
@@ -488,11 +500,7 @@ async fn refuses_malformed_bodies_before_reaching_the_service() {
             "/api/v1/workflows/runs/abandon",
             r#"{"requestId":"r","runId":"run-a","operationId":"o","attempt":1,"journalVersion":2,"confirm":false}"#,
         ),
-        (
-            &runs,
-            "/api/v1/workflows/runs/stop",
-            r#"{"runId":"run-a"}"#,
-        ),
+        (&runs, "/api/v1/workflows/runs/stop", r#"{"runId":"run-a"}"#),
     ] {
         let (status, reply) = call(routes, Method::POST, path, Some(body), browser()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path} {body}");

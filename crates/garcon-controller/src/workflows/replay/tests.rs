@@ -141,6 +141,7 @@ fn missing_evidence_and_changed_calls_cannot_admit_even_an_independent_sibling()
 fn agent_and_shell_settlement_require_their_distinct_proofs() {
     assert!(success(WorkflowOperationKind::Fork, &json!({"text":"draft"}), false).is_err());
     assert!(success(WorkflowOperationKind::Agent, &json!({}), true).is_err());
+    assert!(success(WorkflowOperationKind::Agent, &json!({"text":"  "}), true).is_err());
     assert!(
         success(
             WorkflowOperationKind::Shell,
@@ -164,5 +165,28 @@ fn agent_and_shell_settlement_require_their_distinct_proofs() {
             true
         )
         .is_err()
+    );
+}
+
+#[test]
+fn a_waiting_sibling_cannot_turn_a_limited_operation_into_a_claimable_intent() {
+    let h = history(&domain(), &[], &[]).unwrap();
+    let mut waiting = evaluated(&recorded());
+    waiting.trace.status = WorkflowOperationStatus::Pending;
+    let mut limited = evaluated(&recorded());
+    limited.key.branch_path.push("other".into());
+    limited.trace.id = domain().operation_id(&limited.key);
+    limited
+        .trace
+        .branch_path
+        .clone_from(&limited.key.branch_path);
+    limited.trace.status = WorkflowOperationStatus::BudgetLimited;
+    let mut outcome = evaluation(vec![waiting, limited]);
+    outcome.applied = 0;
+    assert_eq!(
+        commit_frontier(&domain(), 1, &h, &outcome)
+            .unwrap_err()
+            .code,
+        "workflow-operation-limit"
     );
 }

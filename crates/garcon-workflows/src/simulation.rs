@@ -92,7 +92,7 @@ pub fn run_simulation(request: &WorkflowSimulateRequest, interrupt: &Interrupt) 
             }
         },
     };
-    let response = respond(request, &digest, &evaluation, unused, &limits);
+    let response = respond(request, &digest, &evaluation, unused);
     SimulationRun {
         response,
         evaluation,
@@ -182,7 +182,6 @@ fn respond(
     digest: &str,
     evaluation: &Evaluation,
     unused_fixtures: Vec<WorkflowUnusedFixture>,
-    limits: &Limits,
 ) -> WorkflowSimulateResponse {
     let program = evaluation.program.as_ref();
     let pending = evaluation
@@ -208,11 +207,9 @@ fn respond(
             accepts: operation.accepts.clone(),
         })
         .collect();
-    let truncated = evaluation.operations.len() > limits.max_trace_operations;
     let trace = evaluation
         .operations
         .iter()
-        .take(limits.max_trace_operations)
         .map(|operation| operation.trace.clone())
         .collect();
     WorkflowSimulateResponse {
@@ -225,7 +222,7 @@ fn respond(
         trace,
         diagnostics: evaluation.diagnostics.clone(),
         unused_fixtures,
-        truncated,
+        truncated: false,
         result: evaluation.result.clone(),
     }
 }
