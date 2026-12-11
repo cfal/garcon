@@ -245,6 +245,16 @@ impl WorkflowDriver {
                     .await;
                 self.observe(&watched, events, recorded).await;
             }
+            Err(ManagedDispatchError::ForkCopyUncertain(error)) => {
+                drop(events);
+                self.settle(
+                    &watched,
+                    unknown(&format!(
+                        "The point fork copy may exist, but no turn was admitted: {error}"
+                    )),
+                )
+                .await;
+            }
         }
     }
 
