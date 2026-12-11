@@ -82,7 +82,8 @@ impl TranscriptSearchAdoption for Adoption {
 
 pub(crate) struct Fixture {
     pub(crate) controller: Rc<TranscriptSearchController>,
-    store: Rc<TranscriptLedgerStore>,
+    pub(crate) store: Rc<TranscriptLedgerStore>,
+    pub(crate) ledger: Rc<TranscriptLedgerService>,
     registry: Rc<RefCell<Vec<String>>>,
     pub(crate) adoption: Rc<Adoption>,
     _workspace: tempfile::TempDir,
@@ -147,7 +148,7 @@ impl Fixture {
                 move |id| registry.borrow().iter().any(|item| item == id)
             }),
             store: store.clone(),
-            ledger,
+            ledger: ledger.clone(),
             adoption: adoption.clone(),
             service: TranscriptSearchService::new(
                 garcon_search::transcript_search_service::TranscriptSearchServiceOptions {
@@ -163,10 +164,15 @@ impl Fixture {
         Self {
             controller,
             store,
+            ledger,
             registry,
             adoption,
             _workspace: workspace,
         }
+    }
+
+    pub(crate) fn workspace(&self) -> &Path {
+        self._workspace.path()
     }
 
     async fn search(

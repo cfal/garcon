@@ -726,69 +726,24 @@ mod tests {
             .await;
     }
 
-    struct NoAdoption;
-
-    #[async_trait::async_trait(?Send)]
-    impl crate::search::controller::TranscriptSearchAdoption for NoAdoption {
-        async fn ensure(
-            &self,
-            key: &garcon_ledger::store::LedgerKey,
-            _: &CancellationToken,
-        ) -> garcon_interface::resources::ExecutorResult<garcon_ledger::contracts::TranscriptView>
-        {
-            Err(format!("no adoption for {}", key.chat_id()).into())
-        }
-    }
-
     #[tokio::test]
     async fn dropped_retirements_release_the_search_index_only_after_the_ledger_drains() {
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
-                let workspace = root.path().join("workspace");
+                let fixture = crate::search::controller::tests::Fixture::within(root.path(), &[]);
                 let lease = Rc::new(
-                    acquire_controller_lease(root.path(), &workspace, Rc::new(|_| {}))
+                    acquire_controller_lease(root.path(), fixture.workspace(), Rc::new(|_| {}))
                         .await
                         .unwrap(),
                 );
-                let ledgers = root.path().join("ledgers");
-                std::fs::create_dir_all(&ledgers).unwrap();
-                let store = Rc::new(
-                    TranscriptLedgerStore::new_managed(
-                        ledgers.to_str().unwrap(),
-                        Default::default(),
-                    )
-                    .unwrap(),
-                );
-                let key = store.register_chat_key("held").unwrap();
-                let pin = store.ensure_open_pinned(&key).await.unwrap();
-                let service = Rc::new(TranscriptLedgerService::new(
-                    store.clone(),
-                    Default::default(),
-                ));
-                let logger = garcon_base::log::create_agent_logger("search");
-                let index = TranscriptSearchController::new(
-                    crate::search::controller::TranscriptSearchControllerDeps {
-                        list_chat_ids: Rc::new(Vec::new),
-                        has_chat: Rc::new(|_| false),
-                        store: store.clone(),
-                        ledger: service.clone(),
-                        adoption: Rc::new(NoAdoption),
-                        service: garcon_search::transcript_search_service::TranscriptSearchService::new(
-                            garcon_search::transcript_search_service::TranscriptSearchServiceOptions {
-                                workspace_directory: workspace.clone(),
-                                logger: logger.clone(),
-                                reader_request_timeout: None,
-                            },
-                        ),
-                        logger,
-                        activities: Rc::default(),
-                        timeout: None,
-                    },
-                );
+                let key = fixture.store.register_chat_key("held").unwrap();
+                let pin = fixture.store.ensure_open_pinned(&key).await.unwrap();
+                let index = &fixture.controller;
                 index.initialize(true).await.unwrap();
                 let (ledger_retired, after_ledger_retired) = oneshot::channel();
-                let ledger = LedgerRetirement::new(service, lease.clone(), None, ledger_retired);
+                let ledger =
+                    LedgerRetirement::new(fixture.ledger.clone(), lease.clone(), None, ledger_retired);
                 let search = SearchRetirement::new(index.clone(), lease.clone(), after_ledger_retired);
 
                 drop(ledger);
@@ -806,7 +761,6 @@ mod tests {
                 })
                 .await
                 .unwrap();
-                drop((index, store));
                 tokio::time::timeout(Duration::from_secs(10), async {
                     while Rc::strong_count(&lease) > 1 {
                         tokio::time::sleep(Duration::from_millis(5)).await;
