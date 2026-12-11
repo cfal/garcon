@@ -57,6 +57,7 @@ mod unix {
         shared::private_temp_dir::PrivateTempDir,
         spawn_failure::spawn_failure_async,
     };
+    use garcon_base::private_file;
     use tokio::{
         fs,
         io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
@@ -248,10 +249,9 @@ mod unix {
     }
 
     async fn write_private(path: &Path, content: &str) -> io::Result<()> {
-        let mut file = fs::OpenOptions::new()
+        let mut file = private_file::async_file_options()
             .create_new(true)
             .write(true)
-            .mode(0o600)
             .open(path)
             .await?;
         file.write_all(content.as_bytes()).await?;

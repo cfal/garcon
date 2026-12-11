@@ -5,6 +5,7 @@ use garcon_base::{
     errors::{ErrorInput, NamedError, has_node_error_code},
     event_loop::EventLoopSteps,
     file_stat::FileIdentity,
+    private_file,
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, SystemClock, json::Opaque, path::native as path, utf16};
@@ -643,10 +644,8 @@ impl<F: Fn() -> ExecutorResult<String>> TargetWriter<F> {
             return Ok(());
         }
         let path = (self.create_path)()?;
-        let mut options = fs::OpenOptions::new();
+        let mut options = private_file::async_file_options();
         options.create_new(true).write(true);
-        #[cfg(unix)]
-        options.mode(0o600);
         let file = match options.open(&path).await {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {

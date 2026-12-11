@@ -1,9 +1,9 @@
 use std::{
-    fs::OpenOptions,
     io::Write,
     path::{Path, PathBuf},
 };
 
+use garcon_base::private_file;
 use garcon_interface::resources::ExecutorResult;
 
 const CATALOG_NAME: &str = "codex-model-catalog.json";
@@ -21,14 +21,11 @@ impl CompiledCodexModelCatalog {
                 .prefix("garcon-codex-model-catalog-")
                 .tempdir()?;
             let path = directory.path().join(CATALOG_NAME);
-            let mut file = OpenOptions::new();
-            file.create_new(true).write(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                file.mode(0o600);
-            }
-            file.open(&path)?.write_all(CATALOG)?;
+            private_file::file_options()
+                .create_new(true)
+                .write(true)
+                .open(&path)?
+                .write_all(CATALOG)?;
             Ok(Self {
                 path,
                 directory: Some(directory),

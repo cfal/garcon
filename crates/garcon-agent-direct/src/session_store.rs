@@ -11,6 +11,7 @@ use garcon_base::errors::NamedError;
 use garcon_base::event_loop::EventLoopSteps;
 use garcon_base::file_stat::{FileIdentity, stat_handle};
 use garcon_base::json_file_store::sync_directory;
+use garcon_base::private_file;
 use garcon_contract::agent_execution::{AgentAttachment, AgentAttachmentKind};
 use garcon_interface::host::AgentScopedStorage;
 use garcon_interface::resources::ExecutorResult;
@@ -205,17 +206,12 @@ impl DirectSessionStore {
             payload.push(b'\n');
             json::to_writer(&mut payload, &record)?;
             payload.push(b'\n');
-            let mut open = open_options_without_symlink();
+            let mut open = without_symlink(private_file::async_file_options());
             open.write(true).create_new(true);
-            #[cfg(unix)]
-            open.mode(0o600);
             let mut file = open.open(&path).await?;
             #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                file.set_permissions(std::fs::Permissions::from_mode(0o600))
-                    .await?;
-            }
+            file.set_permissions(private_file::OwnerOnly::File.permissions())
+                .await?;
             file.write_all(&payload).await?;
             file.flush().await?;
             file.sync_all().await?;
@@ -499,8 +495,7 @@ fn validate_checkpoint_fields(checkpoint: &DirectResponsesCheckpointV1) -> Execu
     Ok(())
 }
 
-fn open_options_without_symlink() -> OpenOptions {
-    let mut open = OpenOptions::new();
+fn without_symlink(mut open: OpenOptions) -> OpenOptions {
     #[cfg(unix)]
     open.custom_flags(libc::O_NOFOLLOW);
     #[cfg(windows)]
@@ -509,7 +504,12 @@ fn open_options_without_symlink() -> OpenOptions {
 }
 
 async fn open_regular_file(path: &str, write: bool) -> ExecutorResult<File> {
-    let file = open_options_without_symlink()
+    #[cfg(windows)]
+    if write {
+        let path = path.to_owned();
+        tokio::task::spawn_blocking(move || private_file::repair_read_only(path)).await??;
+    }
+    let file = without_symlink(OpenOptions::new())
         .read(true)
         .write(write)
         .open(path)
@@ -519,7 +519,7 @@ async fn open_regular_file(path: &str, write: bool) -> ExecutorResult<File> {
     if metadata.is_symlink() {
         return Err(io::Error::from_raw_os_error(1921).into());
     }
-    if !metadata.is_file() {
+    if !private_file::is_regular_file(&metadata) {
         return Err(type_error("Direct session source is not a regular file"));
     }
     Ok(file)

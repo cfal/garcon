@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use garcon_base::errors::NamedError;
+use garcon_base::private_file;
 use tokio::{sync::Mutex, task::spawn_blocking};
 use uuid::Uuid;
 
@@ -94,27 +95,21 @@ fn plugin_error(message: impl Into<String>) -> Box<dyn Error + Send + Sync> {
 }
 
 fn write_plugin(path: &Path) -> std::io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut output = options.open(path)?;
+    let mut output = private_file::file_options()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
     output.write_all(GARCON_SESSION_IDENTITY_PLUGIN.as_bytes())
 }
 
 #[cfg(unix)]
 fn create_private_directory() -> BlockingResult<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
-
     for _ in 0..3 {
         let directory = temporary_directory().join(format!(
             "{PLUGIN_DIRECTORY_PREFIX}{}",
             Uuid::new_v4().simple()
         ));
-        match std::fs::DirBuilder::new().mode(0o700).create(&directory) {
+        match private_file::directory_builder().create(&directory) {
             Ok(()) => return Ok(directory),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error.into()),
@@ -131,7 +126,7 @@ fn create_private_directory() -> BlockingResult<PathBuf> {
         "{PLUGIN_DIRECTORY_PREFIX}{}",
         Uuid::new_v4().simple()
     ));
-    std::fs::create_dir(&directory)?;
+    private_file::directory_builder().create(&directory)?;
     Ok(directory)
 }
 
