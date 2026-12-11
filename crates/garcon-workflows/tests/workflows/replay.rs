@@ -1,0 +1,531 @@
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+use garcon_contract::workflows::{
+    WorkflowBundle, WorkflowObservation, WorkflowObservationKind, WorkflowOperationStatus,
+    WorkflowSimulateRequest, WorkflowSimulationStatus,
+};
+use garcon_workflows::{
+    Bundle, CheckpointOrigin, Domain, Evaluation, EvaluationRequest, EvaluationStatus, Interrupt,
+    JournalEntry, Limits, ReplayPrefix, evaluate,
+};
+use serde_json::{Value, json};
+
+use crate::support::*;
+
+fn bundle_for(request: &WorkflowSimulateRequest) -> Bundle {
+    Bundle::capture(&request.bundle, &Limits::SERVER).expect("valid bundle")
+}
+
+fn replay(request: &WorkflowSimulateRequest, domain: Domain, prefix: &ReplayPrefix) -> Evaluation {
+    evaluate(EvaluationRequest {
+        bundle: &bundle_for(request),
+        inputs: &request.inputs,
+        domain,
+        prefix,
+        limits: &Limits::with_max_operations(request.limits.max_operations),
+        interrupt: &Interrupt::new(),
+    })
+}
+
+fn live() -> Domain {
+    Domain::Live {
+        run_id: "run-1".to_owned(),
+        launch_digest: "sha256:synthetic-launch".to_owned(),
+    }
+}
+
+fn observation(value: Value) -> WorkflowObservation {
+    serde_json::from_value(value).expect("a well-formed observation")
+}
+
+fn assert_same_history(left: &Evaluation, right: &Evaluation) {
+    assert_eq!(left.status, right.status);
+    assert_eq!(left.result, right.result);
+    assert_eq!(left.deliveries, right.deliveries);
+    assert_eq!(left.operations.len(), right.operations.len());
+    for (left, right) in left.operations.iter().zip(&right.operations) {
+        assert_eq!(left, right);
+    }
+}
+
+fn review_scenario() -> WorkflowSimulateRequest {
+    request(
+        REVIEW_LOOP,
+        json!({ "topic": "synthetic" }),
+        json!([
+            fixture(&[], "write", 1, agent("A")),
+            fixture(
+                &[],
+                "review",
+                1,
+                decision("changes_requested", json!({ "feedback": "1" }))
+            ),
+            fixture(&[], "fix", 1, agent("B")),
+            fixture(
+                &[],
+                "review",
+                2,
+                decision("changes_requested", json!({ "feedback": "2" }))
+            ),
+            fixture(&[], "fix", 2, agent("C")),
+            fixture(&[], "review", 3, decision("approved", json!({}))),
+        ]),
+    )
+}
+
+fn fan_out_scenario() -> WorkflowSimulateRequest {
+    request(
+        FAN_OUT,
+        json!({ "topic": "synthetic" }),
+        json!([
+            fixture(
+                &[],
+                "research",
+                1,
+                signal("finding", "F-7", json!({ "claim": "7" }))
+            ),
+            fixture(&["1:verify:F-7"], "verify", 1, agent("V7")),
+            fixture(
+                &[],
+                "research",
+                1,
+                signal("finding", "F-9", json!({ "claim": "9" }))
+            ),
+            fixture(&["1:audit:F-9"], "audit", 1, agent("A9")),
+            fixture(&["1:audit:F-7"], "audit", 1, agent("A7")),
+            fixture(&[], "research", 1, agent("done")),
+            fixture(&["1:verify:F-9"], "verify", 1, agent("V9")),
+            fixture(&[], "research", 1, close("finding")),
+            fixture(&[], "summary", 1, agent("S")),
+        ]),
+    )
+}
+
+#[test]
+fn replaying_a_simulation_journal_in_a_fresh_vm_reproduces_the_history() {
+    for scenario in [review_scenario(), fan_out_scenario()] {
+        let run = simulate(&scenario);
+        assert_status(&run.response, WorkflowSimulationStatus::Completed);
+        let replayed = replay(&scenario, Domain::Simulation, &run.prefix);
+        assert_eq!(replayed.applied, run.prefix.journal.len());
+        assert_same_history(&run.evaluation, &replayed);
+    }
+}
+
+#[test]
+fn restarting_at_every_boundary_reproduces_intents_causes_and_lineage() {
+    for scenario in [review_scenario(), fan_out_scenario()] {
+        let run = simulate(&scenario);
+        let complete: BTreeMap<_, _> = run
+            .evaluation
+            .operations
+            .iter()
+            .map(|operation| (operation.trace.id.clone(), operation))
+            .collect();
+        for boundary in 0..=run.prefix.journal.len() {
+            let prefix = ReplayPrefix {
+                intents: run.prefix.intents.clone(),
+                journal: run.prefix.journal[..boundary].to_vec(),
+            };
+            let partial = replay(&scenario, Domain::Simulation, &prefix);
+            assert!(
+                matches!(
+                    partial.status,
+                    EvaluationStatus::Waiting | EvaluationStatus::Completed
+                ),
+                "boundary {boundary}: {:#?}",
+                partial.diagnostics
+            );
+            for operation in &partial.operations {
+                let finished = complete[&operation.trace.id];
+                assert_eq!(operation.key, finished.key);
+                assert_eq!(operation.intent, finished.intent);
+                assert_eq!(operation.request, finished.request);
+                assert_eq!(operation.trace.causes, finished.trace.causes);
+                assert_eq!(operation.trace.fork_from, finished.trace.fork_from);
+            }
+            assert!(partial.frontier().count() > 0 || boundary == run.prefix.journal.len());
+        }
+    }
+}
+
+const SHARED_CAPTURES: &str = r#"
+local writer = agent { id = "write", prompt = "Draft." }
+local fixer = agent { id = "fix", fork_sources = { "write" }, prompt = "Fix." }
+return workflow {
+  name = "Shared captures",
+  run = function(wf)
+    local log = {}
+    local latest
+    wf:parallel {
+      a = function() local draft = writer:run { part = "a" }; log[#log + 1] = "a"; latest = draft end,
+      b = function() local draft = writer:run { part = "b" }; log[#log + 1] = "b"; latest = draft end,
+    }
+    local fixed = fixer:fork(latest.checkpoint, { order = table.concat(log, ",") })
+    return { order = table.concat(log, ","), fixed = fixed.text }
+  end
+}
+"#;
+
+fn shared(first: &str, second: &str) -> WorkflowSimulateRequest {
+    request(
+        SHARED_CAPTURES,
+        json!({}),
+        json!([
+            fixture(&[&format!("1:{first}")], "write", 1, agent(first)),
+            fixture(&[&format!("1:{second}")], "write", 1, agent(second)),
+            fixture(&[], "fix", 1, agent("fixed")),
+        ]),
+    )
+}
+
+#[test]
+fn shared_captures_follow_the_journaled_completion_order_and_replay_exactly() {
+    let b_first = shared("b", "a");
+    let a_first = shared("a", "b");
+    let b_run = simulate(&b_first);
+    let a_run = simulate(&a_first);
+    assert_eq!(
+        b_run.response.result,
+        Some(json!({ "order": "b,a", "fixed": "fixed" }))
+    );
+    assert_eq!(
+        a_run.response.result,
+        Some(json!({ "order": "a,b", "fixed": "fixed" }))
+    );
+    assert_eq!(
+        operation(&b_run.response, "sim/2").fork_from.as_deref(),
+        Some("sim/1:a/1")
+    );
+    assert_eq!(
+        operation(&a_run.response, "sim/2").fork_from.as_deref(),
+        Some("sim/1:b/1")
+    );
+    for (scenario, run) in [(&b_first, &b_run), (&a_first, &a_run)] {
+        for boundary in 0..=run.prefix.journal.len() {
+            let prefix = ReplayPrefix {
+                intents: run.prefix.intents.clone(),
+                journal: run.prefix.journal[..boundary].to_vec(),
+            };
+            let replayed = replay(scenario, Domain::Simulation, &prefix);
+            assert!(
+                replayed.diagnostics.is_empty(),
+                "{:#?}",
+                replayed.diagnostics
+            );
+        }
+        assert_same_history(
+            &run.evaluation,
+            &replay(scenario, Domain::Simulation, &run.prefix),
+        );
+    }
+    let crossed = ReplayPrefix {
+        intents: b_run.prefix.intents.clone(),
+        journal: a_run.prefix.journal.clone(),
+    };
+    let mismatch = replay(&a_first, Domain::Simulation, &crossed);
+    assert_eq!(mismatch.status, EvaluationStatus::Invalid);
+    assert_eq!(mismatch.diagnostics[0].code, "history-mismatch");
+}
+
+#[test]
+fn a_changed_program_halts_on_recorded_history_instead_of_issuing_a_different_call() {
+    let original = review_scenario();
+    let run = simulate(&original);
+    let changed_source = REVIEW_LOOP.replace("Revise the draft", "Rewrite the draft");
+    let changed: WorkflowSimulateRequest = WorkflowSimulateRequest {
+        bundle: WorkflowBundle {
+            entry: "main.lua".into(),
+            files: [("main.lua".to_owned(), changed_source)].into(),
+        },
+        ..original.clone()
+    };
+    let replayed = replay(&changed, Domain::Simulation, &run.prefix);
+    assert_eq!(replayed.status, EvaluationStatus::Invalid);
+    assert_eq!(replayed.diagnostics[0].code, "history-mismatch");
+    assert!(replayed.frontier().next().is_none());
+}
+
+fn live_step(
+    scenario: &WorkflowSimulateRequest,
+    prefix: &mut ReplayPrefix,
+    action: &str,
+    observed: Value,
+    checkpoint: Option<&str>,
+) -> Evaluation {
+    let before = replay(scenario, live(), prefix);
+    let target = before
+        .operations
+        .iter()
+        .rev()
+        .find(|operation| operation.request.action_id == action && !operation.accepts.is_empty())
+        .unwrap_or_else(|| panic!("no live frontier for {action}: {:#?}", before.diagnostics));
+    for operation in &before.operations {
+        prefix
+            .intents
+            .insert(operation.key.clone(), operation.intent.clone());
+    }
+    prefix.journal.push(JournalEntry {
+        operation: target.key.clone(),
+        intent: target.intent.clone(),
+        attempt: target.next_attempt,
+        observation: observation(observed),
+        checkpoint: checkpoint.map(str::to_owned),
+        occurrence_id: None,
+    });
+    replay(scenario, live(), prefix)
+}
+
+#[test]
+fn a_live_run_uses_its_own_identities_and_checkpoint_references() {
+    let scenario = review_scenario();
+    let mut prefix = ReplayPrefix::default();
+    let first = replay(&scenario, live(), &prefix);
+    assert_eq!(first.operations[0].trace.id, "run/run-1/1");
+    live_step(
+        &scenario,
+        &mut prefix,
+        "write",
+        agent("A"),
+        Some("checkpoint-a"),
+    );
+    live_step(
+        &scenario,
+        &mut prefix,
+        "review",
+        decision("changes_requested", json!({ "feedback": "1" })),
+        None,
+    );
+    let after = replay(&scenario, live(), &prefix);
+    let fix = after.frontier().next().expect("the fix is eligible");
+    let source = fix.request.fork_source.as_ref().expect("a fork source");
+    assert_eq!(
+        source.origin,
+        CheckpointOrigin::Live {
+            run_id: "run-1".to_owned(),
+            reference: "checkpoint-a".to_owned(),
+        }
+    );
+    assert_eq!(fix.trace.fork_from.as_deref(), Some("run/run-1/1"));
+
+    let simulated = simulate(&scenario);
+    let pasted = replay(&scenario, live(), &simulated.prefix);
+    assert_eq!(pasted.status, EvaluationStatus::Invalid);
+    assert_eq!(pasted.diagnostics[0].code, "history-mismatch");
+
+    let mut missing = ReplayPrefix::default();
+    let before = replay(&scenario, live(), &missing);
+    let write = &before.operations[0];
+    missing.journal.push(JournalEntry {
+        operation: write.key.clone(),
+        intent: write.intent.clone(),
+        attempt: 1,
+        observation: observation(agent("A")),
+        checkpoint: None,
+        occurrence_id: None,
+    });
+    let refused = replay(&scenario, live(), &missing);
+    assert_eq!(refused.status, EvaluationStatus::Invalid);
+    assert!(
+        refused.diagnostics[0]
+            .message
+            .contains("checkpoint reference")
+    );
+
+    let other_run = Domain::Live {
+        run_id: "run-2".to_owned(),
+        launch_digest: "sha256:synthetic-launch".to_owned(),
+    };
+    let foreign = replay(&scenario, other_run, &prefix);
+    assert_eq!(foreign.status, EvaluationStatus::Invalid);
+    assert_eq!(foreign.diagnostics[0].code, "history-mismatch");
+}
+
+#[test]
+fn retries_follow_definite_failure_and_unknown_never_buys_a_new_attempt() {
+    let scenario = review_scenario();
+    let mut prefix = ReplayPrefix::default();
+    let failed = live_step(&scenario, &mut prefix, "write", failure("x"), None);
+    assert_eq!(failed.status, EvaluationStatus::Failed);
+    let write = &failed.operations[0];
+    assert_eq!(write.trace.status, WorkflowOperationStatus::Failed);
+    assert_eq!(write.next_attempt, 2);
+    assert!(write.accepts.contains(&WorkflowObservationKind::Agent));
+    let retried = live_step(
+        &scenario,
+        &mut prefix,
+        "write",
+        agent("A"),
+        Some("checkpoint-a2"),
+    );
+    let write = &retried.operations[0];
+    assert_eq!(write.trace.status, WorkflowOperationStatus::Completed);
+    let attempts: Vec<(u32, WorkflowOperationStatus)> = write
+        .trace
+        .attempts
+        .iter()
+        .map(|attempt| (attempt.number, attempt.status))
+        .collect();
+    assert_eq!(
+        attempts,
+        [
+            (1, WorkflowOperationStatus::Failed),
+            (2, WorkflowOperationStatus::Completed)
+        ]
+    );
+    assert_eq!(
+        write
+            .checkpoint
+            .as_ref()
+            .map(|checkpoint| checkpoint.attempt),
+        Some(2)
+    );
+    assert_eq!(retried.status, EvaluationStatus::Waiting);
+
+    let mut unknown_prefix = ReplayPrefix::default();
+    let uncertain = live_step(
+        &scenario,
+        &mut unknown_prefix,
+        "write",
+        unknown("lost reply"),
+        None,
+    );
+    assert_eq!(uncertain.status, EvaluationStatus::Unknown);
+    let write = &uncertain.operations[0];
+    assert_eq!(write.next_attempt, 1);
+    assert_eq!(
+        write.accepts,
+        [
+            WorkflowObservationKind::Agent,
+            WorkflowObservationKind::Failure
+        ]
+    );
+    let mut second_attempt = unknown_prefix.clone();
+    second_attempt.journal.push(JournalEntry {
+        attempt: 2,
+        observation: observation(agent("A")),
+        checkpoint: Some("checkpoint-a".to_owned()),
+        ..unknown_prefix.journal[0].clone()
+    });
+    let refused = replay(&scenario, live(), &second_attempt);
+    assert_eq!(refused.status, EvaluationStatus::Invalid);
+    let reconciled = live_step(
+        &scenario,
+        &mut unknown_prefix,
+        "write",
+        agent("A"),
+        Some("checkpoint-a"),
+    );
+    let attempts: Vec<(u32, WorkflowOperationStatus)> = reconciled.operations[0]
+        .trace
+        .attempts
+        .iter()
+        .map(|attempt| (attempt.number, attempt.status))
+        .collect();
+    assert_eq!(attempts, [(1, WorkflowOperationStatus::Completed)]);
+}
+
+#[test]
+fn settled_and_stopped_operations_refuse_further_observations() {
+    let decided = request(
+        REVIEW_LOOP,
+        json!({ "topic": "synthetic" }),
+        json!([
+            fixture(&[], "write", 1, agent("A")),
+            fixture(
+                &[],
+                "review",
+                1,
+                decision("changes_requested", json!({ "feedback": "1" }))
+            ),
+            fixture(&[], "review", 1, decision("approved", json!({}))),
+        ]),
+    );
+    let run = simulate(&decided);
+    assert_status(&run.response, WorkflowSimulationStatus::Invalid);
+    assert_eq!(codes(&run.response), ["observation-rejected"]);
+
+    let stopped = request(
+        REVIEW_LOOP,
+        json!({ "topic": "synthetic" }),
+        json!([
+            fixture(
+                &[],
+                "write",
+                1,
+                json!({ "stopped": { "message": "stopped by a user" } })
+            ),
+            fixture(&[], "write", 1, agent("late")),
+        ]),
+    );
+    let run = simulate(&stopped);
+    assert_status(&run.response, WorkflowSimulationStatus::Invalid);
+    assert_eq!(
+        operation(&run.response, "sim/1").status,
+        WorkflowOperationStatus::Stopped
+    );
+    assert_eq!(ids(&run.response), ["sim/1"]);
+
+    let only_stopped = request(
+        REVIEW_LOOP,
+        json!({ "topic": "synthetic" }),
+        json!([fixture(
+            &[],
+            "write",
+            1,
+            json!({ "stopped": { "message": "stopped" } })
+        )]),
+    );
+    assert_status(
+        &simulate(&only_stopped).response,
+        WorkflowSimulationStatus::Stopped,
+    );
+}
+
+#[test]
+fn a_long_review_run_replays_within_its_budget() {
+    let passes = 249u32;
+    let mut scenario = vec![fixture(&[], "write", 1, agent("draft 0"))];
+    for pass in 1..=passes {
+        scenario.push(fixture(
+            &[],
+            "review",
+            pass,
+            decision(
+                "changes_requested",
+                json!({ "feedback": format!("pass {pass}") }),
+            ),
+        ));
+        scenario.push(fixture(&[], "fix", pass, agent(&format!("draft {pass}"))));
+    }
+    scenario.push(fixture(
+        &[],
+        "review",
+        passes + 1,
+        decision("approved", json!({})),
+    ));
+    let long = request_with_limit(
+        REVIEW_LOOP,
+        json!({ "topic": "synthetic" }),
+        json!(scenario),
+        1_000,
+    );
+    let started = Instant::now();
+    let run = simulate(&long);
+    let simulated = started.elapsed();
+    assert_status(&run.response, WorkflowSimulationStatus::Completed);
+    assert_eq!(run.response.trace.len(), 2 * passes as usize + 2);
+    let started = Instant::now();
+    let replayed = replay(&long, Domain::Simulation, &run.prefix);
+    let replay_time = started.elapsed();
+    assert_same_history(&run.evaluation, &replayed);
+    let bytes = serde_json::to_string(&run.response)
+        .map(|text| text.len())
+        .unwrap_or(0);
+    println!(
+        "{} operations: simulate {simulated:?}, full replay {replay_time:?}, response {bytes} bytes",
+        run.response.trace.len()
+    );
+    assert!(replay_time.as_secs() < 10);
+}

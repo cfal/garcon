@@ -367,3 +367,81 @@ return workflow {
     );
     assert_eq!(response.result, Some(json!(["B", "C"])));
 }
+
+#[test]
+fn shell_and_agent_evidence_settle_like_live_settlement() {
+    let source = r#"
+local check = shell { id = "check", script = "bin/check" }
+local report = agent { id = "report", prompt = "Report." }
+return workflow {
+  name = "Shell",
+  run = function(wf)
+    local result = check:run { files = { "a.txt", "b.txt" }, options = { strict = true, depth = 2 } }
+    return report:run({ output = result.output }).text
+  end
+}
+"#;
+    let shell = |code: i32, complete: bool| json!({ "shell": { "exitCode": code, "output": "synthetic output", "complete": complete } });
+    let success = simulate(&request(
+        source,
+        json!({}),
+        json!([
+            fixture(&[], "check", 1, shell(0, true)),
+            fixture(&[], "report", 1, agent("Report.")),
+        ]),
+    ));
+    assert_status(&success.response, WorkflowSimulationStatus::Completed);
+    let check = operation(&success.response, "sim/1");
+    assert_eq!(check.kind, WorkflowOperationKind::Shell);
+    assert_eq!(
+        check.data,
+        [
+            ("files".to_owned(), json!(["a.txt", "b.txt"])),
+            ("options".to_owned(), json!({ "depth": 2, "strict": true })),
+        ]
+        .into()
+    );
+    assert_eq!(
+        check.result,
+        Some(json!({ "exit_code": 0, "output": "synthetic output", "complete": true }))
+    );
+    for (observation, status, operation_status, reason) in [
+        (
+            shell(3, true),
+            WorkflowSimulationStatus::Failed,
+            WorkflowOperationStatus::Failed,
+            "The command ended unsuccessfully.",
+        ),
+        (
+            shell(0, false),
+            WorkflowSimulationStatus::Unknown,
+            WorkflowOperationStatus::Unknown,
+            "The command has no confirmed successful exit with complete output.",
+        ),
+    ] {
+        let run = simulate(&request(
+            source,
+            json!({}),
+            json!([fixture(&[], "check", 1, observation)]),
+        ));
+        assert_status(&run.response, status);
+        assert_eq!(ids(&run.response), ["sim/1"]);
+        let check = operation(&run.response, "sim/1");
+        assert_eq!(check.status, operation_status);
+        assert_eq!(check.result, None);
+        assert_eq!(check.attempts[0].reason.as_deref(), Some(reason));
+    }
+    let blank = simulate(&request(
+        REVIEW_LOOP,
+        json!({ "topic": "synthetic" }),
+        json!([fixture(&[], "write", 1, agent(" \n\t"))]),
+    ));
+    assert_status(&blank.response, WorkflowSimulationStatus::Unknown);
+    assert_eq!(ids(&blank.response), ["sim/1"]);
+    assert_eq!(
+        operation(&blank.response, "sim/1").attempts[0]
+            .reason
+            .as_deref(),
+        Some("The settled turn has no required answer text.")
+    );
+}

@@ -1,5 +1,4 @@
 use std::cell::{Cell, RefCell};
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Instant;
@@ -10,12 +9,12 @@ use mlua::{
     Function, HookTriggers, Lua, LuaOptions, MultiValue, StdLib, Table, UserData, UserDataFields,
     Value as LuaValue, VmState,
 };
-use serde_json::Value;
 
 use crate::bundle::Bundle;
-use crate::data::{Converter, Purpose};
+use crate::data::{Converter, OBJECT_SHAPES, Purpose};
 use crate::declarations::{self, Declarations};
 use crate::identity::{Checkpoint, Domain};
+use crate::keys::{EntriesError, is_orderable, sorted_entries};
 use crate::limits::{Interrupt, Limits};
 
 pub(crate) const HOOK_INTERVAL: u32 = 1_000;
@@ -23,6 +22,7 @@ const ACTION_METHODS: &str = "garcon.workflows.action_methods";
 const RUN_METHODS: &str = "garcon.workflows.run_methods";
 const PRELUDE_NAME: &str = "=[garcon prelude]";
 const MEMORY_ERROR_MESSAGE: &str = "not enough memory";
+const MAX_PAIRS_KEYS: usize = 100_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Termination {
@@ -98,6 +98,7 @@ pub(crate) struct Host {
     interrupt: Interrupt,
     deadline: Instant,
     instructions: Cell<u64>,
+    program_bytes: Cell<usize>,
     termination: Cell<Option<Termination>>,
     phase: Cell<Phase>,
     request: RefCell<Option<Request>>,
@@ -207,6 +208,21 @@ impl Host {
         }
     }
 
+    pub(crate) fn charge_program(&self, lua: &Lua, bytes: usize) -> mlua::Result<()> {
+        let total = self.program_bytes.get().saturating_add(bytes);
+        if total > self.limits.max_program_bytes {
+            return Err(self.located(
+                lua,
+                format!(
+                    "the workflow declarations exceed {} bytes",
+                    self.limits.max_program_bytes
+                ),
+            ));
+        }
+        self.program_bytes.set(total);
+        Ok(())
+    }
+
     pub(crate) fn require_phase(&self, lua: &Lua, phase: Phase, what: &str) -> mlua::Result<()> {
         self.tick(lua, 0)?;
         if self.phase.get() == phase {
@@ -227,8 +243,12 @@ impl Host {
         value: &LuaValue,
         subject: &str,
     ) -> mlua::Result<WorkflowData> {
-        let mut converter =
-            Converter::new(Purpose::Data, &self.domain, self.limits.max_value_bytes);
+        let mut converter = Converter::new(
+            lua,
+            Purpose::Data,
+            &self.domain,
+            self.limits.max_value_bytes,
+        );
         let record = converter
             .record(value)
             .map_err(|reason| self.located(lua, format!("{subject}: {reason}")))?;
@@ -304,6 +324,7 @@ impl Sandbox {
             interrupt: interrupt.clone(),
             deadline: Instant::now() + limits.wall_clock,
             instructions: Cell::new(0),
+            program_bytes: Cell::new(0),
             termination: Cell::new(None),
             phase: Cell::new(Phase::Load),
             request: RefCell::new(None),
@@ -326,6 +347,15 @@ impl Sandbox {
             "describe",
             lua.create_function(|_, error: LuaValue| Ok(describe(&error)))?,
         )?;
+        functions.set(
+            "host_error",
+            lua.create_function(|lua, error: LuaValue| match error {
+                LuaValue::Error(failure) => Ok(LuaValue::String(
+                    lua.create_string(error_message(&failure))?,
+                )),
+                other => Ok(other),
+            })?,
+        )?;
         functions.set("pairs", pairs_function(&lua, &host)?)?;
         functions.set(
             "tostring",
@@ -344,6 +374,7 @@ impl Sandbox {
         let env: Table = prelude.get("env")?;
         lua.set_named_registry_value(ACTION_METHODS, prelude.get::<Table>("action_methods")?)?;
         lua.set_named_registry_value(RUN_METHODS, prelude.get::<Table>("run_methods")?)?;
+        lua.set_named_registry_value(OBJECT_SHAPES, prelude.get::<Table>("object_shapes")?)?;
         let run_branch: Function = prelude.get("run_branch")?;
         *host.env.borrow_mut() = Some(env.clone());
 
@@ -365,34 +396,6 @@ impl Sandbox {
     }
 }
 
-#[derive(PartialEq)]
-enum KeyOrder {
-    Number(f64, i64),
-    Text(Vec<u8>),
-    Boolean(bool),
-}
-
-impl KeyOrder {
-    fn rank(&self) -> u8 {
-        match self {
-            KeyOrder::Number(..) => 0,
-            KeyOrder::Text(_) => 1,
-            KeyOrder::Boolean(_) => 2,
-        }
-    }
-
-    fn compare(&self, other: &KeyOrder) -> Ordering {
-        match (self, other) {
-            (KeyOrder::Number(left, left_integer), KeyOrder::Number(right, right_integer)) => {
-                left.total_cmp(right).then(left_integer.cmp(right_integer))
-            }
-            (KeyOrder::Text(left), KeyOrder::Text(right)) => left.cmp(right),
-            (KeyOrder::Boolean(left), KeyOrder::Boolean(right)) => left.cmp(right),
-            _ => self.rank().cmp(&other.rank()),
-        }
-    }
-}
-
 fn pairs_function(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Function> {
     let host = Rc::clone(host);
     lua.create_function(move |lua, value: LuaValue| {
@@ -405,30 +408,25 @@ fn pairs_function(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Function> {
                 ),
             ));
         };
-        let mut keys: Vec<(KeyOrder, LuaValue)> = Vec::new();
-        for pair in table.pairs::<LuaValue, LuaValue>() {
-            let (key, _) = pair?;
-            let order = match &key {
-                LuaValue::Integer(number) => KeyOrder::Number(*number as f64, *number),
-                LuaValue::Number(number) => KeyOrder::Number(*number, 0),
-                LuaValue::String(text) => KeyOrder::Text(text.as_bytes().to_vec()),
-                LuaValue::Boolean(flag) => KeyOrder::Boolean(*flag),
-                other => {
-                    return Err(host.located(
-                        lua,
-                        format!(
-                            "pairs cannot order a key of type {}; use string or number keys",
-                            other.type_name()
-                        ),
-                    ));
-                }
-            };
-            keys.push((order, key));
+        let entries = sorted_entries(&table, MAX_PAIRS_KEYS).map_err(|failure| match failure {
+            EntriesError::TooMany => host.located(
+                lua,
+                format!("pairs supports tables with at most {MAX_PAIRS_KEYS} keys"),
+            ),
+            EntriesError::Lua(failure) => failure,
+        })?;
+        if let Some((key, _)) = entries.iter().find(|(key, _)| !is_orderable(key)) {
+            return Err(host.located(
+                lua,
+                format!(
+                    "pairs cannot order a key of type {}; use string or number keys",
+                    key.type_name()
+                ),
+            ));
         }
-        let count = keys.len() as u64;
+        let count = entries.len() as u64;
         host.tick(lua, count.saturating_mul(u64::from(count.max(2).ilog2())))?;
-        keys.sort_by(|left, right| left.0.compare(&right.0));
-        let keys: Vec<LuaValue> = keys.into_iter().map(|(_, key)| key).collect();
+        let keys: Vec<LuaValue> = entries.into_iter().map(|(key, _)| key).collect();
         let position = Cell::new(0usize);
         let iterator = lua.create_function(move |_, (table, _): (Table, LuaValue)| {
             while let Some(key) = keys.get(position.get()) {
@@ -584,7 +582,7 @@ fn capture_function(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Function> {
         move |lua, (method, receiver, first, second): (String, LuaValue, LuaValue, LuaValue)| {
             let request = match method.as_str() {
                 "run" | "fork" | "ask" => {
-                    host.require_phase(lua, Phase::Run, &format!("{method}"))?;
+                    host.require_phase(lua, Phase::Run, &method)?;
                     capture_action(lua, &host, &method, &receiver, &first, &second)?
                 }
                 "parallel" => {
@@ -709,20 +707,6 @@ fn capture_action(
             host.convert_record(lua, first, &format!("{id} data"))?,
         ),
     };
-    if kind == WorkflowActionKind::Shell {
-        for (name, value) in &data {
-            if !declarations::is_field_name(name)
-                || !matches!(value, Value::String(_) | Value::Number(_) | Value::Bool(_))
-            {
-                return Err(host.located(
-                    lua,
-                    format!(
-                        "{id} data becomes environment variables; field {name:?} must be a name bound to text, a number or a boolean"
-                    ),
-                ));
-            }
-        }
-    }
     Ok(Request::Action {
         method,
         action,
@@ -741,9 +725,19 @@ fn named_functions(
     let LuaValue::Table(table) = value else {
         return Err(host.located(lua, format!("{subject} needs a table of named functions")));
     };
-    let mut members = BTreeMap::new();
-    for pair in table.pairs::<LuaValue, LuaValue>() {
-        let (key, item) = pair?;
+    let entries =
+        sorted_entries(table, host.limits.max_branches).map_err(|failure| match failure {
+            EntriesError::TooMany => host.located(
+                lua,
+                format!(
+                    "{subject} accepts at most {} functions",
+                    host.limits.max_branches
+                ),
+            ),
+            EntriesError::Lua(failure) => failure,
+        })?;
+    let mut members = Vec::with_capacity(entries.len());
+    for (key, item) in entries {
         let (LuaValue::String(name), LuaValue::Function(function)) = (&key, item) else {
             return Err(host.located(
                 lua,
@@ -757,20 +751,26 @@ fn named_functions(
         if name.is_empty() || name.len() > 64 {
             return Err(host.located(lua, format!("{subject} names must have 1 to 64 bytes")));
         }
-        members.insert(name, function);
+        members.push((name, function));
     }
     if members.is_empty() {
         return Err(host.located(lua, format!("{subject} needs at least one function")));
     }
-    Ok(members.into_iter().collect())
+    Ok(members)
 }
 
 fn capture_each(lua: &Lua, host: &Host, spec: &LuaValue) -> mlua::Result<Request> {
     let LuaValue::Table(table) = spec else {
         return Err(host.located(lua, "wf:each needs a table"));
     };
-    for pair in table.pairs::<LuaValue, LuaValue>() {
-        let (key, _) = pair?;
+    let entries = sorted_entries(table, 8).map_err(|failure| match failure {
+        EntriesError::TooMany => host.located(
+            lua,
+            "wf:each accepts only producer, data, signal and consumers",
+        ),
+        EntriesError::Lua(failure) => failure,
+    })?;
+    for (key, _) in entries {
         let known = matches!(&key, LuaValue::String(name)
             if matches!(name.as_bytes().as_ref(), b"producer" | b"data" | b"signal" | b"consumers"));
         if !known {
@@ -826,10 +826,13 @@ local yield = coroutine.yield
 local raw_pcall, raw_xpcall, raw_error, raw_select = pcall, xpcall, error, select
 local raw_type, math_type, math_min = type, math.type, math.min
 local terminated, describe, capture = host.terminated, host.describe, host.capture
+local host_error = host.host_error
 
 local function settle(ok, ...)
-  if not ok and terminated((...)) then raw_error((...), 0) end
-  return ok, ...
+  if ok then return ok, ... end
+  local err = ...
+  if terminated(err) then raw_error(err, 0) end
+  return false, host_error(err)
 end
 
 local function safe_pcall(f, ...)
@@ -839,7 +842,7 @@ end
 local function safe_xpcall(f, handler, ...)
   return settle(raw_xpcall(f, function(e)
     if terminated(e) then return e end
-    return handler(e)
+    return handler(host_error(e))
   end, ...))
 end
 
@@ -1011,5 +1014,6 @@ return {
   run_branch = run_branch,
   action_methods = action_methods,
   run_methods = run_methods,
+  object_shapes = setmetatable({}, { __mode = "k" }),
 }
 "##;

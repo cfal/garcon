@@ -1,11 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use garcon_contract::workflows::{
-    WORKFLOW_MAX_BUNDLE_PATH_BYTES, WorkflowBundle, WorkflowDiagnostic,
+    WorkflowBundle, WorkflowDiagnostic, validate_workflow_relative_path,
 };
-use serde_json::{Map, Value};
 
-use crate::canonical::{digest_of, sha256};
 use crate::diagnostics::{DiagnosticCode, error};
 use crate::limits::Limits;
 
@@ -25,7 +23,7 @@ pub struct BundleRejected {
 impl Bundle {
     pub fn capture(source: &WorkflowBundle, limits: &Limits) -> Result<Bundle, BundleRejected> {
         let limits = limits.clamped();
-        let digest = bundle_digest(source);
+        let digest = source.digest();
         let mut diagnostics = Vec::new();
         if source.files.len() > limits.max_source_files {
             diagnostics.push(error(
@@ -38,11 +36,7 @@ impl Bundle {
                 None,
             ));
         }
-        let total: usize = source
-            .files
-            .iter()
-            .map(|(path, text)| path.len() + text.len())
-            .sum();
+        let total = source.byte_len();
         if total > limits.max_source_bytes {
             diagnostics.push(error(
                 DiagnosticCode::BundleTooLarge,
@@ -55,7 +49,7 @@ impl Bundle {
         }
         let mut folded = BTreeSet::new();
         for path in source.files.keys() {
-            if let Err(reason) = check_path(path) {
+            if let Err(reason) = validate_workflow_relative_path(path) {
                 diagnostics.push(error(
                     DiagnosticCode::BundleInvalidPath,
                     format!("Bundle path {path:?} {reason}."),
@@ -96,6 +90,25 @@ impl Bundle {
         })
     }
 
+    pub fn capture_pinned(
+        source: &WorkflowBundle,
+        limits: &Limits,
+        pinned_digest: &str,
+    ) -> Result<Bundle, BundleRejected> {
+        let bundle = Bundle::capture(source, limits)?;
+        if bundle.digest != pinned_digest {
+            return Err(BundleRejected {
+                digest: bundle.digest,
+                diagnostics: vec![error(
+                    DiagnosticCode::BundleDigestMismatch,
+                    "The bundle bytes do not match the digest pinned by the run.",
+                    None,
+                )],
+            });
+        }
+        Ok(bundle)
+    }
+
     pub fn digest(&self) -> &str {
         &self.digest
     }
@@ -114,37 +127,5 @@ impl Bundle {
 }
 
 pub fn bundle_digest(source: &WorkflowBundle) -> String {
-    let files: Map<String, Value> = source
-        .files
-        .iter()
-        .map(|(path, text)| (path.clone(), Value::String(sha256(text.as_bytes()))))
-        .collect();
-    let mut manifest = Map::new();
-    manifest.insert("entry".to_owned(), Value::String(source.entry.clone()));
-    manifest.insert("files".to_owned(), Value::Object(files));
-    digest_of(&Value::Object(manifest))
-}
-
-fn check_path(path: &str) -> Result<(), &'static str> {
-    if path.is_empty() {
-        return Err("is empty");
-    }
-    if path.len() > WORKFLOW_MAX_BUNDLE_PATH_BYTES {
-        return Err("is too long");
-    }
-    if path
-        .chars()
-        .any(|character| character.is_control() || matches!(character, '\\' | ':'))
-    {
-        return Err("contains a backslash, colon or control character");
-    }
-    for segment in path.split('/') {
-        if segment.is_empty() {
-            return Err("must be relative, with no empty segments");
-        }
-        if segment == "." || segment == ".." {
-            return Err("must not contain . or .. segments");
-        }
-    }
-    Ok(())
+    source.digest()
 }
