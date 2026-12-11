@@ -3,7 +3,10 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Instant;
 
-use garcon_contract::workflows::{WorkflowActionKind, WorkflowData, WorkflowSourceRef};
+use garcon_contract::workflows::{
+    WORKFLOW_INPUT_JSON_MAX_BYTES, WorkflowActionKind, WorkflowData, WorkflowSourceRef,
+    workflow_data_json,
+};
 use mlua::chunk::ChunkMode;
 use mlua::{
     Function, HookTriggers, Lua, LuaOptions, MultiValue, StdLib, Table, UserData, UserDataFields,
@@ -707,6 +710,16 @@ fn capture_action(
             host.convert_record(lua, first, &format!("{id} data"))?,
         ),
     };
+    if kind == WorkflowActionKind::Shell
+        && workflow_data_json(&data).len() > WORKFLOW_INPUT_JSON_MAX_BYTES
+    {
+        return Err(host.located(
+            lua,
+            format!(
+                "{id}: Shell input exceeds {WORKFLOW_INPUT_JSON_MAX_BYTES} UTF-8 bytes of JSON"
+            ),
+        ));
+    }
     Ok(Request::Action {
         method,
         action,
