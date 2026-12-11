@@ -3,7 +3,7 @@ use std::error::Error;
 use bytes::Bytes;
 use garcon_base::domain_error::DomainError;
 use garcon_base::errors::{ErrorInput, NamedError};
-use garcon_base::{errors, http_body, http_error, portable_path, terminal_framing};
+use garcon_base::{errors, http_body, http_error, terminal_framing};
 use garcon_cases::{CaseError, markers, replay, round_tripped, text, unknown};
 use garcon_contract::{
     error_codes::is_error_code,
@@ -35,39 +35,6 @@ fn duplicate_header_values(
 ) -> Result<Vec<String>, CaseError> {
     let raw = unknown(function, argument)?;
     serde_json::from_value(raw.into_owned()).map_err(|_| CaseError::unhandled(function))
-}
-
-#[test]
-fn portable_path_cases_match() {
-    let stats = replay(
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/cases/server-common/portable-path"
-        ),
-        |function, args| {
-            if function == "isCanonicalExecutorPath"
-                && let Some(input) = args
-                    .first()
-                    .filter(|value| markers::kind(value) == Some("utf16"))
-            {
-                let units = serde_json::from_value::<Vec<u16>>(input["value"].clone())
-                    .map_err(|_| CaseError::unhandled(function))?;
-                return Ok(json!(portable_path::is_canonical_executor_path_utf16(
-                    &units
-                )));
-            }
-            let input = required_text(function, args.first())?;
-            match function {
-                "isCanonicalExecutorPath" => {
-                    Ok(json!(portable_path::is_canonical_executor_path(input)))
-                }
-                "parentExecutorPath" => Ok(json!(portable_path::parent_executor_path(input))),
-                _ => Err(CaseError::unhandled(function)),
-            }
-        },
-    );
-    assert_eq!(stats.passed, stats.total);
-    assert_eq!(stats.with_wildcards, 0);
 }
 
 #[test]

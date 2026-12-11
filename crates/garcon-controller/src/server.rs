@@ -24,7 +24,6 @@ use std::rc::Rc;
 
 use garcon_base::event_loop::report_slow_steps;
 use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
-use garcon_base::executor_path::to_executor_path;
 use garcon_base::log::{Logger, create_logger};
 use garcon_base::panic_containment::{contain_future, test_fault};
 use garcon_base::runtime_thread::build_server_runtime;
@@ -32,6 +31,7 @@ use garcon_base::shutdown_signal::ShutdownSignal;
 use garcon_base::subscription::Subscription;
 use garcon_base::timer_resolution::HighResolutionTimerGuard;
 use garcon_chats::chat_id_allocator::ChatIdAllocator;
+use garcon_contract::executor_path::to_executor_path;
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
 use garcon_contract::git_execution::GH_DETAIL_TIMEOUT_MS;
 use garcon_contract::server_runtime::CliContext;
