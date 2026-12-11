@@ -1,6 +1,6 @@
 use crate::{remote_fault_test, support::remote_faults};
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_base::panic_containment::test_fault;
@@ -164,7 +164,9 @@ async fn a_superseded_candidate_cannot_publish_over_the_accepted_session() {
         assert_eq!(accepted.project_base_path, "/accepted");
         let integration = fixture.integration().await;
         assert!(!old.connected());
-        stale.release();
+        tokio::time::timeout(Duration::from_secs(10), stale.release_resumed())
+            .await
+            .expect("the stale installation did not resume after its release");
         fixture.round_trip().await;
         assert_eq!(fixture.client.get_info(None).await.unwrap(), accepted);
         assert!(Rc::ptr_eq(&integration, &fixture.integration().await));
