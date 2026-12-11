@@ -1,5 +1,5 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     ffi::{OsStr, OsString},
     future::IntoFuture,
     io,
@@ -31,6 +31,9 @@ use tokio::{
     task::AbortHandle,
 };
 use tokio_util::task::TaskTracker;
+
+#[cfg(unix)]
+use std::cell::Cell;
 
 #[cfg(unix)]
 use tokio::sync::watch;
@@ -163,28 +166,127 @@ impl CliLoginControllerOptions {
     }
 }
 
-#[derive(Default)]
 struct LoginSession {
     id: String,
-    completion_pending: Cell<bool>,
-    kill: RefCell<Option<TerminateLogin>>,
-    stdin: RefCell<Option<Rc<Mutex<LoginInput>>>>,
-    browser_process: Cell<bool>,
-    device_auth: RefCell<Option<AgentDeviceAuthInfo>>,
-    retryable_error: RefCell<Option<String>>,
-    failure_error: RefCell<Option<String>>,
-    watchdog: RefCell<Option<AbortHandle>>,
+    state: RefCell<LoginState>,
+}
+
+#[derive(Default)]
+struct LoginState {
+    process: LoginProcess,
+    completion_pending: bool,
+    device_auth: Option<AgentDeviceAuthInfo>,
+    retryable_error: Option<String>,
+    failure_error: Option<String>,
+    watchdog: Option<AbortHandle>,
+}
+
+#[derive(Default)]
+enum LoginProcess {
+    #[default]
+    Unattached,
+    Browser {
+        kill: TerminateLogin,
+        stdin: Option<Rc<Mutex<LoginInput>>>,
+    },
+    Pty {
+        kill: TerminateLogin,
+    },
 }
 
 impl LoginSession {
+    fn new(id: String) -> Self {
+        Self {
+            id,
+            state: RefCell::default(),
+        }
+    }
+
     fn stop_watchdog(&self) {
-        if let Some(timer) = self.watchdog.take() {
+        if let Some(timer) = self.take_watchdog() {
             timer.abort();
         }
     }
+
+    fn take_watchdog(&self) -> Option<AbortHandle> {
+        self.state.borrow_mut().watchdog.take()
+    }
+
+    fn set_watchdog(&self, watchdog: AbortHandle) {
+        let displaced = self.state.borrow_mut().watchdog.replace(watchdog);
+        drop(displaced);
+    }
+
     fn kill(&self) -> io::Result<()> {
-        let kill = self.kill.borrow().clone();
+        let kill = match &self.state.borrow().process {
+            LoginProcess::Unattached => None,
+            LoginProcess::Browser { kill, .. } | LoginProcess::Pty { kill } => Some(kill.clone()),
+        };
         kill.map_or(Ok(()), |kill| kill())
+    }
+
+    fn attach(&self, process: LoginProcess) {
+        let displaced = std::mem::replace(&mut self.state.borrow_mut().process, process);
+        drop(displaced);
+    }
+
+    fn is_browser(&self) -> bool {
+        matches!(self.state.borrow().process, LoginProcess::Browser { .. })
+    }
+
+    fn stdin(&self) -> Option<Rc<Mutex<LoginInput>>> {
+        match &self.state.borrow().process {
+            LoginProcess::Browser { stdin, .. } => stdin.clone(),
+            LoginProcess::Unattached | LoginProcess::Pty { .. } => None,
+        }
+    }
+
+    fn device_auth(&self) -> Option<AgentDeviceAuthInfo> {
+        self.state.borrow().device_auth.clone()
+    }
+
+    fn set_device_auth(&self, auth: AgentDeviceAuthInfo) {
+        self.state.borrow_mut().device_auth = Some(auth);
+    }
+
+    fn is_completion_pending(&self) -> bool {
+        self.state.borrow().completion_pending
+    }
+
+    fn begin_completion(&self) {
+        let mut state = self.state.borrow_mut();
+        state.completion_pending = true;
+        state.retryable_error = None;
+    }
+
+    fn reject_code(&self, message: String) {
+        self.state.borrow_mut().retryable_error = Some(message);
+    }
+
+    fn reopen_completion(&self, message: String) {
+        let mut state = self.state.borrow_mut();
+        if std::mem::replace(&mut state.completion_pending, false) {
+            state.retryable_error = Some(message);
+        }
+    }
+
+    fn fail_with(&self, message: String) {
+        self.state.borrow_mut().failure_error = Some(message);
+    }
+
+    fn failure_error(&self) -> Option<String> {
+        self.state.borrow().failure_error.clone()
+    }
+
+    fn running_status(&self) -> AgentAuthLoginStatus {
+        let state = self.state.borrow();
+        AgentAuthLoginStatus::Running {
+            running: true,
+            session_id: self.id.clone(),
+            completion_pending: state.completion_pending,
+            retryable_error: state.retryable_error.clone(),
+            device_auth: state.device_auth.clone(),
+        }
     }
 }
 
@@ -226,16 +328,9 @@ impl CliLoginController {
             self.0.processes.reopen();
         }
         if let Some(active) = self.0.active.borrow().as_ref() {
-            return Ok(launch_result(
-                active,
-                false,
-                active.device_auth.borrow().clone(),
-            ));
+            return Ok(launch_result(active, false, active.device_auth()));
         }
-        let session = Rc::new(LoginSession {
-            id: (self.0.options.new_session_id)(),
-            ..Default::default()
-        });
+        let session = Rc::new(LoginSession::new((self.0.options.new_session_id)()));
         self.0.active.replace(Some(session.clone()));
         self.0.start_watchdog(session.clone());
         let abandoned = defer(|| {
@@ -267,13 +362,7 @@ impl CliLoginController {
         if let Some(active) = self.0.active.borrow().as_ref()
             && expected.is_none_or(|id| id == active.id)
         {
-            return AgentAuthLoginStatus::Running {
-                running: true,
-                session_id: active.id.clone(),
-                completion_pending: active.completion_pending.get(),
-                retryable_error: active.retryable_error.borrow().clone(),
-                device_auth: active.device_auth.borrow().clone(),
-            };
+            return active.running_status();
         }
         match expected {
             None => AgentAuthLoginStatus::Idle { running: false },
@@ -298,7 +387,7 @@ impl CliLoginController {
             .active
             .borrow()
             .clone()
-            .filter(|session| session.id == session_id && session.browser_process.get())
+            .filter(|session| session.id == session_id && session.is_browser())
             .ok_or_else(|| {
                 CliLoginSessionError::new("No matching pending auth login").into_integration()
             })?;
@@ -307,11 +396,9 @@ impl CliLoginController {
             return Err("code is required".into());
         }
         let stdin = session
-            .stdin
-            .borrow()
-            .clone()
+            .stdin()
             .ok_or("Pending auth login cannot accept a code")?;
-        if session.completion_pending.get() {
+        if session.is_completion_pending() {
             return Err(
                 CliLoginSessionError::new("Auth login completion is already pending")
                     .into_integration()
@@ -326,7 +413,7 @@ impl CliLoginController {
             .and_then(|validate| validate(trimmed))
             .filter(|message| !message.is_empty())
         {
-            session.retryable_error.replace(Some(message.clone()));
+            session.reject_code(message.clone());
             return Err(AgentIntegrationError::new(
                 AgentIntegrationErrorCode::AUTH_LOGIN_CODE_INVALID,
                 message,
@@ -335,8 +422,7 @@ impl CliLoginController {
             )
             .into());
         }
-        session.completion_pending.set(true);
-        session.retryable_error.take();
+        session.begin_completion();
         let written: io::Result<()> = async {
             let mut stdin = stdin.lock().await;
             stdin.write_all(format!("{trimmed}\n").as_bytes()).await?;
@@ -446,7 +532,7 @@ impl Inner {
             if let Some(inner) = weak.upgrade()
                 && inner.is_current(&timer_session)
             {
-                timer_session.watchdog.take();
+                drop(timer_session.take_watchdog());
                 inner.finish(&timer_session, Err(SESSION_EXPIRED_ERROR.to_owned()));
                 if timer_session.kill().is_err() {
                     inner
@@ -456,7 +542,7 @@ impl Inner {
                 }
             }
         });
-        session.watchdog.replace(Some(task.abort_handle()));
+        session.set_watchdog(task.abort_handle());
     }
 
     fn finish_from_exit(self: &Rc<Self>, session: &Rc<LoginSession>, exit_code: i32) {
@@ -464,9 +550,7 @@ impl Inner {
             Ok(())
         } else {
             Err(session
-                .failure_error
-                .borrow()
-                .clone()
+                .failure_error()
                 .unwrap_or_else(|| SESSION_FAILED_ERROR.to_owned()))
         };
         self.finish(session, outcome);
@@ -535,11 +619,10 @@ impl Inner {
             exited,
             kill,
         } = process;
-        session.browser_process.set(true);
-        session
-            .stdin
-            .replace(stdin.map(|input| Rc::new(Mutex::new(input))));
-        session.kill.replace(Some(kill));
+        session.attach(LoginProcess::Browser {
+            kill,
+            stdin: stdin.map(|input| Rc::new(Mutex::new(input))),
+        });
         let exited = self.observe_process_exit(format!("browser login {}", session.id), exited);
 
         let (url, initial) = oneshot::channel();
@@ -567,13 +650,9 @@ impl Inner {
                         .and_then(|parse| parse(&line))
                 {
                     if error.retryable {
-                        if listener_session.completion_pending.replace(false) {
-                            listener_session
-                                .retryable_error
-                                .replace(Some(error.message));
-                        }
+                        listener_session.reopen_completion(error.message);
                     } else {
-                        listener_session.failure_error.replace(Some(error.message));
+                        listener_session.fail_with(error.message);
                     }
                 }
             };
@@ -616,7 +695,7 @@ impl Inner {
             session.kill()?;
             return Err("Auth login did not print a sign-in URL".into());
         };
-        session.device_auth.replace(Some(auth.clone()));
+        session.set_device_auth(auth.clone());
         Ok(launch_result(&session, true, Some(auth)))
     }
 
@@ -647,7 +726,7 @@ impl Inner {
                 kill()?;
                 return Err(SESSION_EXPIRED_ERROR.into());
             }
-            starting_session.kill.replace(Some(kill));
+            starting_session.attach(LoginProcess::Pty { kill });
             Ok::<_, Box<dyn std::error::Error>>(events)
         }));
         let mut events = startup.await??;
@@ -668,7 +747,7 @@ impl Inner {
                             && let Some(sender) = sender.take()
                         {
                             if inner.is_current(&event_session) {
-                                event_session.device_auth.replace(Some(auth.clone()));
+                                event_session.set_device_auth(auth.clone());
                             }
                             let _ = sender.send(auth);
                             output.clear();

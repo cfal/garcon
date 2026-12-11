@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use super::*;
 
 use garcon_cases::{CaseError, replay, text};
@@ -870,4 +872,76 @@ async fn does_not_publish_a_url_after_stop_interrupts_its_discovery() {
             stop.await.unwrap();
         })
         .await;
+}
+
+struct ReadsSessionOnDrop {
+    session: std::rc::Weak<LoginSession>,
+    reads: Rc<Cell<usize>>,
+}
+
+impl Drop for ReadsSessionOnDrop {
+    fn drop(&mut self) {
+        if let Some(session) = self.session.upgrade() {
+            session.is_browser();
+            session.is_completion_pending();
+            self.reads.set(self.reads.get() + 1);
+        }
+    }
+}
+
+struct GuardedInput {
+    _guard: ReadsSessionOnDrop,
+}
+
+impl AsyncWrite for GuardedInput {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<io::Result<usize>> {
+        std::task::Poll::Ready(Ok(buf.len()))
+    }
+
+    fn poll_flush(
+        self: Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(
+        self: Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+#[test]
+fn a_replaced_login_process_drops_after_the_session_borrow_is_released() {
+    let session = Rc::new(LoginSession::new("synthetic-login".into()));
+    let reads = Rc::new(Cell::new(0));
+    let guard = || ReadsSessionOnDrop {
+        session: Rc::downgrade(&session),
+        reads: reads.clone(),
+    };
+    let kill = |guard: ReadsSessionOnDrop| -> TerminateLogin {
+        Rc::new(move || {
+            assert!(guard.session.upgrade().is_some());
+            Ok(())
+        })
+    };
+    let input: LoginInput = Box::pin(GuardedInput { _guard: guard() });
+    session.attach(LoginProcess::Browser {
+        kill: kill(guard()),
+        stdin: Some(Rc::new(Mutex::new(input))),
+    });
+    session.attach(LoginProcess::Pty {
+        kill: kill(guard()),
+    });
+    assert_eq!(reads.get(), 2);
+    session.attach(LoginProcess::Pty {
+        kill: kill(guard()),
+    });
+    assert_eq!(reads.get(), 3);
 }
