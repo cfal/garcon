@@ -185,4 +185,28 @@ describe('WorkflowEditorToolbar publish recovery', () => {
 		expect(server.publishDefinition).not.toHaveBeenCalled();
 		draft.dispose();
 	});
+
+	it('clears an earlier refusal as soon as publishing is submitted again', async () => {
+		const reply = Promise.withResolvers<void>();
+		const server = committingPublisher([]);
+		const publishDefinition = vi.fn(async (request: WorkflowPublishRequest) => {
+			await reply.promise;
+			return server.publishDefinition(request);
+		});
+		const receiptStorage = new MemoryIntentReceiptStorage();
+		receiptStorage.refuseWrites = true;
+		const draft = session(() => true, undefined, { publishDefinition, receiptStorage });
+		render(WorkflowEditorToolbarTestHost, { session: draft, visible: true });
+		const name = await openPublish(draft);
+		await fireEvent.input(name, { target: { value: 'Synthetic review' } });
+		await fireEvent.click(element('[data-workflow-publish-submit]'));
+		await waitFor(() => expect(document.querySelector('[data-workflow-publish-refused]')).not.toBeNull());
+		receiptStorage.refuseWrites = false;
+		await fireEvent.click(element('[data-workflow-publish-submit]'));
+		await waitFor(() => expect(publishDefinition).toHaveBeenCalledTimes(1));
+		expect(document.querySelector('[data-workflow-publish-refused]')).toBeNull();
+		reply.resolve();
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		draft.dispose();
+	});
 });

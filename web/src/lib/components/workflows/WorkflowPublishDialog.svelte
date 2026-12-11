@@ -23,6 +23,7 @@
 		const trimmed = name.trim();
 		if (session.publishing || !trimmed || !session.canLaunch || recovery === 'blocked') return;
 		error = null;
+		refusal = null;
 		const result = await session.publish(trimmed, asNew);
 		if (result.ok) onclose();
 		else {
