@@ -4,10 +4,24 @@ import type {
 	WorkflowRunStatus,
 	WorkflowSimulateResponse,
 } from '$shared/workflow-types';
+import type { WorkflowRunActionError } from '$lib/workflows/runs/workflow-run-session.svelte.js';
 import type { WorkflowSimulationActivity } from '$lib/workflows/simulation/workflow-simulation.svelte.js';
 import type { WorkflowTraceNode } from '$lib/workflows/trace/workflow-trace-model.js';
 import { branchLabel } from '$lib/workflows/trace/workflow-trace-model.js';
 import * as m from '$lib/paraglide/messages.js';
+
+export function runActionErrorText(error: WorkflowRunActionError): string {
+	switch (error.refusal) {
+		case 'receipts-full':
+			return m.workflow_run_receipts_full();
+		case 'receipt-unrecorded':
+			return m.workflow_run_receipt_unrecorded();
+		case null:
+			return error.outcomeUnknown
+				? m.workflow_action_outcome_unknown({ detail: error.message })
+				: error.message;
+	}
+}
 
 export function operationStatusLabel(status: WorkflowOperationStatus, awaiting = false): string {
 	if (awaiting) return m.workflow_status_awaiting();

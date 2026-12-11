@@ -4,7 +4,7 @@
 	import { WorkflowBudgetExtension } from '$lib/workflows/runs/workflow-budget-extension.svelte.js';
 	import type { WorkflowRunSession } from '$lib/workflows/runs/workflow-run-session.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
-	import { operationKindLabel } from './workflow-labels.js';
+	import { operationKindLabel, runActionErrorText } from './workflow-labels.js';
 	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
 
 	let {
@@ -77,7 +77,7 @@
 			{/if}
 			{#if extension.error}<p role="alert" class="text-destructive">{extension.error}</p>{/if}
 			{#if session.actionError?.action === 'extend-budget'}
-				<p role="alert" class="text-destructive">{session.actionError.message}</p>
+				<p role="alert" class="text-destructive">{runActionErrorText(session.actionError)}</p>
 			{/if}
 		</div>
 		<Dialog.Footer>

@@ -17,11 +17,16 @@ import type {
 	WorkflowRunResponse,
 	WorkflowRunStatus,
 	WorkflowSourceRef,
+	WorkflowTraceOperation,
 } from '$shared/workflow-types';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
-import { createRandomId } from '$lib/utils/random-id.js';
 import type { EditorPresentationSettings } from '$lib/files/editor/code-editor-controller.svelte.js';
 import { isDefiniteWorkflowRejection } from '../launch/workflow-intent-receipt.svelte.js';
+import {
+	memoryRunReceiptStorage,
+	WorkflowRunReceipts,
+	type WorkflowReceiptRefusal,
+} from './workflow-run-receipts.js';
 import type { WorkflowEditorRuntimeModule } from '../source/workflow-editor-runtime.js';
 import { WorkflowSourceBuffer } from '../source/workflow-source-buffer.svelte.js';
 import { canonicalLfText, columnOf, sourceRefRange } from '../source/workflow-source-offsets.js';
@@ -34,7 +39,7 @@ import {
 } from '../trace/workflow-trace-view-state.svelte.js';
 
 export const WORKFLOW_RUN_POLL_INTERVAL_MS = 4_000;
-export const WORKFLOW_RUN_MAX_TRACE_PAGES = 10;
+export const WORKFLOW_TRACE_WINDOW_PAGES = 10;
 const TRACE_CHAIN_ATTEMPTS = 3;
 
 export type WorkflowRunAction =
@@ -51,6 +56,12 @@ export interface WorkflowRunActionError {
 	readonly action: WorkflowRunAction;
 	readonly message: string;
 	readonly outcomeUnknown: boolean;
+	readonly refusal: WorkflowReceiptRefusal | null;
+}
+
+export interface WorkflowRunSessionOptions {
+	readonly receipts?: WorkflowRunReceipts;
+	readonly onRunCommitted?: (run: WorkflowRun) => void;
 }
 
 export type WorkflowRunPane = 'trace' | 'source';
@@ -112,6 +123,11 @@ export function parseRunViewSnapshot(value: unknown): WorkflowRunViewSnapshot | 
 	};
 }
 
+interface WorkflowTraceWindow {
+	readonly start: string | undefined;
+	readonly pages: number;
+}
+
 interface WorkflowTraceChain {
 	readonly detail: WorkflowRunDetail;
 	readonly pages: number;
@@ -150,14 +166,17 @@ export class WorkflowRunSession {
 	readonly traceView: WorkflowTraceViewState;
 	#bundleDigest: string | null = null;
 	#bundleRequest: string | null = null;
+	#traceWindowIndex = $state(0);
 	#pagesLoaded = $state(0);
-	#pageTarget = 1;
+	#windows = $state.raw<readonly WorkflowTraceWindow[]>([{ start: undefined, pages: 1 }]);
+	#publishedWindow = $state.raw<WorkflowTraceWindow | null>(null);
 	#reloadRequested = false;
 	#load: Promise<void> | null = null;
 	#controller: AbortController | null = null;
 	#bundleController: AbortController | null = null;
 	#disposed = false;
-	readonly #intentIds = new Map<string, string>();
+	readonly #receipts: WorkflowRunReceipts;
+	readonly #onRunCommitted: (run: WorkflowRun) => void;
 	readonly #decisionDrafts = new Map<string, WorkflowDecisionDraft>();
 	readonly #model = $derived.by(() => {
 		const detail = this.detail;
@@ -173,8 +192,10 @@ export class WorkflowRunSession {
 		private readonly api: WorkflowRunApi,
 		private readonly storage: WorkflowRunViewStorage,
 		private readonly sourceDeps: WorkflowRunSourceDeps,
-		private readonly onRunCommitted: (run: WorkflowRun) => void = () => {},
+		options: WorkflowRunSessionOptions = {},
 	) {
+		this.#receipts = options.receipts ?? new WorkflowRunReceipts(memoryRunReceiptStorage(), () => runId);
+		this.#onRunCommitted = options.onRunCommitted ?? (() => {});
 		const snapshot = storage.read(runId);
 		this.pane = snapshot?.pane ?? 'trace';
 		this.selectedFile = snapshot?.selectedFile ?? null;
@@ -197,12 +218,36 @@ export class WorkflowRunSession {
 		return run !== null && !isTerminalRunStatus(run.status);
 	}
 
-	get hasMoreTrace(): boolean {
-		return this.detail?.nextCursor !== undefined && this.#pagesLoaded < WORKFLOW_RUN_MAX_TRACE_PAGES;
+	get traceWindowIndex(): number {
+		return this.#traceWindowIndex;
 	}
 
-	get traceLimitReached(): boolean {
-		return this.detail?.nextCursor !== undefined && this.#pagesLoaded >= WORKFLOW_RUN_MAX_TRACE_PAGES;
+	get hasMoreTrace(): boolean {
+		return (
+			this.#windowSettled &&
+			this.detail?.nextCursor !== undefined &&
+			this.#pagesLoaded < WORKFLOW_TRACE_WINDOW_PAGES
+		);
+	}
+
+	get hasNextTraceWindow(): boolean {
+		return (
+			this.#windowSettled &&
+			this.detail?.nextCursor !== undefined &&
+			this.#pagesLoaded >= WORKFLOW_TRACE_WINDOW_PAGES
+		);
+	}
+
+	get hasPreviousTraceWindow(): boolean {
+		return this.#windowSettled && this.#windows.length > 1;
+	}
+
+	get #currentWindow(): WorkflowTraceWindow {
+		return this.#windows[this.#windows.length - 1];
+	}
+
+	get #windowSettled(): boolean {
+		return this.#publishedWindow === this.#currentWindow;
 	}
 
 	get actionsLocked(): boolean {
@@ -267,7 +312,23 @@ export class WorkflowRunSession {
 
 	loadMoreTrace(): Promise<void> {
 		if (!this.hasMoreTrace) return Promise.resolve();
-		this.#pageTarget = this.#pagesLoaded + 1;
+		const current = this.#currentWindow;
+		this.#windows = [...this.#windows.slice(0, -1), { start: current.start, pages: this.#pagesLoaded + 1 }];
+		return this.refresh();
+	}
+
+	showNextTraceWindow(): Promise<void> {
+		const start = this.detail?.nextCursor;
+		if (!this.hasNextTraceWindow || start === undefined) return Promise.resolve();
+		this.#windows = [...this.#windows, { start, pages: 1 }];
+		this.#controller?.abort();
+		return this.refresh();
+	}
+
+	showPreviousTraceWindow(): Promise<void> {
+		if (!this.hasPreviousTraceWindow) return Promise.resolve();
+		this.#windows = this.#windows.slice(0, -1);
+		this.#controller?.abort();
 		return this.refresh();
 	}
 
@@ -389,15 +450,19 @@ export class WorkflowRunSession {
 	): Promise<boolean> {
 		if (this.pendingAction || this.#disposed) return false;
 		const key = stableJsonStringify(intent);
-		const requestId = this.#intentIds.get(key) ?? createRandomId();
-		this.#intentIds.set(key, requestId);
+		const receipt = this.#receipts.claim(this.runId, key);
+		if (receipt.refusal) {
+			this.actionError = { action, message: '', outcomeUnknown: false, refusal: receipt.refusal };
+			return false;
+		}
 		this.pendingAction = action;
 		this.actionError = null;
 		try {
-			const response = await send(requestId);
-			this.#intentIds.delete(key);
+			const response = await send(receipt.requestId);
+			this.#receipts.release(this.runId, key);
+			if (response.run.archived) this.#receipts.releaseRun(this.runId);
 			if (this.#disposed) return true;
-			this.onRunCommitted(response.run);
+			this.#onRunCommitted(response.run);
 			const detail = this.detail;
 			if (detail && response.run.journalVersion >= detail.run.journalVersion) {
 				this.detail = { ...detail, run: response.run };
@@ -406,12 +471,13 @@ export class WorkflowRunSession {
 			return true;
 		} catch (error) {
 			const definite = isDefiniteWorkflowRejection(error);
-			if (definite) this.#intentIds.delete(key);
+			if (definite) this.#receipts.release(this.runId, key);
 			if (!this.#disposed) {
 				this.actionError = {
 					action,
 					message: error instanceof Error ? error.message : String(error),
 					outcomeUnknown: !definite,
+					refusal: null,
 				};
 				if (!definite) void this.refresh();
 			}
@@ -437,16 +503,18 @@ export class WorkflowRunSession {
 	async #reload(): Promise<void> {
 		const controller = new AbortController();
 		this.#controller = controller;
+		const traceWindow = this.#currentWindow;
+		const windowIndex = this.#windows.length - 1;
 		try {
-			let chain = await this.#readTraceChain(this.#pageTarget, controller.signal);
+			let chain = await this.#readTraceChain(traceWindow, controller.signal);
 			for (let attempt = 1; chain === null && attempt < TRACE_CHAIN_ATTEMPTS; attempt += 1) {
-				chain = await this.#readTraceChain(this.#pageTarget, controller.signal);
+				chain = await this.#readTraceChain(traceWindow, controller.signal);
 			}
-			if (this.#disposed) return;
+			if (this.#disposed || traceWindow !== this.#currentWindow) return;
 			this.loadError = null;
 			this.traceStale = chain === null;
 			if (chain === null) return;
-			this.#publish(chain);
+			this.#publish(chain, traceWindow, windowIndex);
 			void this.#ensureBundle(chain.detail.run.bundleDigest);
 		} catch (error) {
 			if (this.#disposed || isAbortError(error)) return;
@@ -456,15 +524,23 @@ export class WorkflowRunSession {
 		}
 	}
 
-	async #readTraceChain(target: number, signal: AbortSignal): Promise<WorkflowTraceChain | null> {
+	async #readTraceChain(
+		traceWindow: WorkflowTraceWindow,
+		signal: AbortSignal,
+	): Promise<WorkflowTraceChain | null> {
 		const first = await this.api.getRun(this.runId, undefined, signal);
-		const trace = [...first.trace];
+		const trace: WorkflowTraceOperation[] = [];
 		const pending = [...first.pending];
 		const openSignals: Record<string, string[]> = {};
-		addOpenSignals(openSignals, first.additions);
-		let cursor = first.nextCursor;
-		let pages = 1;
-		while (cursor !== undefined && pages < target) {
+		let cursor = traceWindow.start;
+		let pages = 0;
+		if (traceWindow.start === undefined) {
+			trace.push(...first.trace);
+			addOpenSignals(openSignals, first.additions);
+			cursor = first.nextCursor;
+			pages = 1;
+		}
+		while (cursor !== undefined && pages < traceWindow.pages) {
 			const page = await this.api.getRun(this.runId, cursor, signal);
 			if (page.run.journalVersion !== first.run.journalVersion) return null;
 			trace.push(...page.trace);
@@ -485,10 +561,17 @@ export class WorkflowRunSession {
 		return { detail, pages };
 	}
 
-	#publish({ detail, pages }: WorkflowTraceChain): void {
+	#publish(
+		{ detail, pages }: WorkflowTraceChain,
+		traceWindow: WorkflowTraceWindow,
+		windowIndex: number,
+	): void {
 		const current = this.detail;
 		if (current && detail.run.journalVersion < current.run.journalVersion) return;
 		this.#pagesLoaded = pages;
+		this.#publishedWindow = traceWindow;
+		this.#traceWindowIndex = windowIndex;
+		if (detail.run.archived) this.#receipts.releaseRun(this.runId);
 		const pendingIds = new Set(detail.pending.map((entry) => entry.operationId));
 		for (const operationId of this.#decisionDrafts.keys()) {
 			if (!pendingIds.has(operationId)) this.#decisionDrafts.delete(operationId);

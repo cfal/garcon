@@ -13,6 +13,12 @@ import {
 	type WorkflowRunApi,
 	type WorkflowRunViewSnapshot,
 } from '../runs/workflow-run-session.svelte.js';
+import {
+	memoryRunReceiptStorage,
+	WORKFLOW_RUN_RECEIPT_LIMIT,
+	WorkflowRunReceipts,
+	workflowIntentDigest,
+} from '../runs/workflow-run-receipts.js';
 import { outstanding, pendingDecision, reviewLoopTrace } from './workflow-fixtures.js';
 
 function run(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
@@ -49,12 +55,15 @@ function pagedServer(version: number, pages: WorkflowTraceOperation[][]) {
 		pending: [pendingDecision('op-review-1', 1)],
 		additions: [] as (WorkflowRunAdditions | undefined)[],
 		pendingTruncated: [] as boolean[],
+		run: {} as Partial<WorkflowRun>,
+		outstanding: outstanding(),
 	};
 	const getRun = vi.fn<WorkflowRunApi['getRun']>(async (_runId, cursor) => {
 		const index = cursor === undefined ? 0 : Number(cursor.replace('page-', ''));
 		const additions = state.additions[index];
 		return detail({
-			run: run({ journalVersion: state.version }),
+			run: run({ ...state.run, journalVersion: state.version }),
+			outstanding: state.outstanding,
 			trace: structuredClone(state.pages[index]),
 			pending: structuredClone(state.pending),
 			nextCursor: index + 1 < state.pages.length ? `page-${index + 1}` : undefined,
@@ -63,6 +72,22 @@ function pagedServer(version: number, pages: WorkflowTraceOperation[][]) {
 		});
 	});
 	return { state, getRun };
+}
+
+function pagedOperation(index: number, extra: Partial<WorkflowTraceOperation> = {}): WorkflowTraceOperation {
+	return {
+		...reviewLoopTrace()[0],
+		id: `op-p${index}`,
+		occurrence: index,
+		causes: [{ kind: 'entry' }],
+		...extra,
+	};
+}
+
+function twelvePages(): WorkflowTraceOperation[][] {
+	const pages = Array.from({ length: 12 }, (_, index) => [pagedOperation(index + 1)]);
+	pages[10] = [pagedOperation(11, { status: 'unknown', attempts: [{ number: 1, status: 'unknown' }] })];
+	return pages;
 }
 
 function live(operation: WorkflowTraceOperation): WorkflowTraceOperation {
@@ -75,7 +100,11 @@ function deferred<T>() {
 	return { promise, resolve };
 }
 
-function harness(api: Partial<WorkflowRunApi> = {}, onRunCommitted?: (run: WorkflowRun) => void) {
+function harness(
+	api: Partial<WorkflowRunApi> = {},
+	onRunCommitted?: (run: WorkflowRun) => void,
+	receipts?: WorkflowRunReceipts,
+) {
 	const views = new Map<string, WorkflowRunViewSnapshot>();
 	const fullApi: WorkflowRunApi = {
 		getRun: vi.fn(async () => detail()),
@@ -112,7 +141,7 @@ function harness(api: Partial<WorkflowRunApi> = {}, onRunCommitted?: (run: Workf
 				fontSize: 12,
 			}),
 		},
-		onRunCommitted,
+		{ onRunCommitted, receipts },
 	);
 	return { session, api: fullApi, views };
 }
@@ -251,8 +280,19 @@ describe('workflow run session', () => {
 		await session.refresh();
 		await session.loadMoreTrace();
 		expect(session.model.nodes.map((node) => node.id)).toEqual(['op-write', 'op-review-1']);
-		expect(session.hasMoreTrace).toBe(true);
 		expect(session.traceStale).toBe(true);
+		expect(session.hasMoreTrace).toBe(false);
+		const reads = getRun.mock.calls.length;
+		session.poll();
+		await vi.waitFor(() => expect(getRun.mock.calls.length - reads).toBe(6));
+		expect(getRun.mock.calls.slice(reads).map(([, cursor]) => cursor)).toEqual([
+			undefined,
+			'page-1',
+			undefined,
+			'page-1',
+			undefined,
+			'page-1',
+		]);
 	});
 
 	it('preserves a coherent multi-page trace and selection when every reread disagrees, then recovers', async () => {
@@ -567,6 +607,69 @@ describe('workflow run session', () => {
 		expect(stop.mock.calls[1][0].requestId).toBe(stop.mock.calls[0][0].requestId);
 	});
 
+	it('records the receipt before sending, keeps no raw operator data and refuses rather than evicting', async () => {
+		const storage = memoryRunReceiptStorage();
+		const receipts = new WorkflowRunReceipts(storage, () => 'owner-a');
+		const recordedBeforeSend: string[][] = [];
+		const addOperation = vi.fn<WorkflowRunApi['addOperation']>(async () => {
+			recordedBeforeSend.push([...storage.keys()]);
+			throw new TypeError('network');
+		});
+		const { session } = harness({ addOperation }, undefined, receipts);
+		sessions.push(session);
+		await session.refresh();
+		expect(await session.addOperation('op-write', 'fix', { feedback: 'Private synthetic feedback' })).toBe(false);
+		const [key] = storage.keys();
+		expect(recordedBeforeSend).toEqual([[key]]);
+		const stored = `${key} ${storage.read(key)}`;
+		expect(stored).not.toContain('Private synthetic feedback');
+		expect(stored).not.toContain('fix');
+		expect(JSON.parse(storage.read(key) ?? '{}')).toEqual({
+			owner: 'owner-a',
+			requestId: addOperation.mock.calls[0][0].requestId,
+		});
+
+		for (let index = 1; index < WORKFLOW_RUN_RECEIPT_LIMIT; index += 1) {
+			storage.write(`run-other/${workflowIntentDigest(String(index))}`, JSON.stringify({ owner: 'owner-a', requestId: `r-${index}` }));
+		}
+		const before = storage.keys().map((entry) => [entry, storage.read(entry)]);
+		expect(await session.addOperation('op-write', 'check', {})).toBe(false);
+		expect(session.actionError).toMatchObject({ action: 'add-operation', refusal: 'receipts-full', outcomeUnknown: false });
+		expect(addOperation).toHaveBeenCalledTimes(1);
+		expect(storage.keys().map((entry) => [entry, storage.read(entry)])).toEqual(before);
+
+		addOperation.mockResolvedValue({ run: run({ journalVersion: 4, status: 'running' }) });
+		expect(await session.addOperation('op-write', 'fix', { feedback: 'Private synthetic feedback' })).toBe(true);
+		expect(addOperation.mock.calls[1][0].requestId).toBe(addOperation.mock.calls[0][0].requestId);
+		expect(storage.keys()).toHaveLength(WORKFLOW_RUN_RECEIPT_LIMIT - 1);
+	});
+
+	it('sends nothing when the receipt cannot be recorded', async () => {
+		const storage = { ...memoryRunReceiptStorage(), write: () => undefined };
+		const stop = vi.fn<WorkflowRunApi['stop']>();
+		const { session } = harness({ stop }, undefined, new WorkflowRunReceipts(storage, () => 'owner-a'));
+		sessions.push(session);
+		await session.refresh();
+		expect(await session.stop()).toBe(false);
+		expect(session.actionError).toMatchObject({ action: 'stop', refusal: 'receipt-unrecorded' });
+		expect(stop).not.toHaveBeenCalled();
+	});
+
+	it('forgets the receipts of a run once it is archived', async () => {
+		const storage = memoryRunReceiptStorage();
+		const getRun = vi.fn<WorkflowRunApi['getRun']>().mockResolvedValue(detail());
+		const decide = vi.fn<WorkflowRunApi['decide']>().mockRejectedValue(new TypeError('network'));
+		const { session } = harness({ getRun, decide }, undefined, new WorkflowRunReceipts(storage, () => 'owner-a'));
+		sessions.push(session);
+		await session.refresh();
+		expect(await session.decide('op-review-1', 'approved', {})).toBe(false);
+		await vi.waitFor(() => expect(session.loading).toBe(false));
+		expect(storage.keys()).toHaveLength(1);
+		getRun.mockResolvedValue(detail({ run: run({ status: 'stopped', archived: true, journalVersion: 6 }), pending: [] }));
+		await session.refresh();
+		expect(storage.keys()).toHaveLength(0);
+	});
+
 	it('drops the receipt only after a coded client error', async () => {
 		const addOperation = vi
 			.fn<WorkflowRunApi['addOperation']>()
@@ -684,6 +787,85 @@ describe('workflow run session', () => {
 		});
 		expect(session.model.byId.get('op-fix-1')?.capabilities).toMatchObject({ openSignals: ['question'] });
 		expect(session.detail?.pendingTruncated).toBeUndefined();
+	});
+
+	it('reaches page 11 through a bounded later window, abandons its attempt at the head version and returns', async () => {
+		const server = pagedServer(7, twelvePages());
+		server.state.run = { status: 'stopped' };
+		server.state.pending = [];
+		server.state.outstanding = outstanding({ unknownAttempts: 1, canAbandon: true });
+		const abandon = vi.fn<WorkflowRunApi['abandon']>(async () => {
+			server.state.version = 8;
+			server.state.run = { status: 'abandoned' };
+			server.state.outstanding = outstanding({ unknownAttempts: 1, canArchive: true });
+			return { run: run({ status: 'abandoned', journalVersion: 8 }) };
+		});
+		const { session } = harness({ getRun: server.getRun, abandon });
+		sessions.push(session);
+		await session.refresh();
+		for (let page = 2; page <= 10; page += 1) await session.loadMoreTrace();
+		expect(session.model.nodes.map((node) => node.id)).toEqual(
+			Array.from({ length: 10 }, (_, index) => `op-p${index + 1}`),
+		);
+		expect(session.hasMoreTrace).toBe(false);
+		expect(session.hasNextTraceWindow).toBe(true);
+		expect(session.hasPreviousTraceWindow).toBe(false);
+		session.traceView.select('op-p3');
+		let reads = server.getRun.mock.calls.length;
+		await session.refresh();
+		expect(server.getRun.mock.calls.length - reads).toBe(10);
+
+		await session.showNextTraceWindow();
+		expect(session.traceWindowIndex).toBe(1);
+		expect(session.model.nodes.map((node) => node.id)).toEqual(['op-p11']);
+		expect(session.run?.journalVersion).toBe(7);
+		expect(session.hasMoreTrace).toBe(true);
+		expect(session.hasPreviousTraceWindow).toBe(true);
+		reads = server.getRun.mock.calls.length;
+		await session.refresh();
+		expect(server.getRun.mock.calls.slice(reads).map(([, cursor]) => cursor)).toEqual([undefined, 'page-10']);
+
+		session.traceView.select('op-p11');
+		expect(session.model.byId.get('op-p11')?.capabilities).toMatchObject({ abandonAttempt: 1 });
+		expect(await session.abandon('op-p11', 1)).toBe(true);
+		expect(abandon.mock.calls[0][0]).toMatchObject({ operationId: 'op-p11', attempt: 1, journalVersion: 7 });
+		await vi.waitFor(() => expect(session.loading).toBe(false));
+		expect(session.model.byId.get('op-p11')?.capabilities).toMatchObject({ abandonAttempt: null });
+
+		await session.showPreviousTraceWindow();
+		expect(session.traceWindowIndex).toBe(0);
+		expect(session.model.nodes).toHaveLength(10);
+		expect(session.traceView.selectedId).toBe('op-p11');
+		expect(session.hasNextTraceWindow).toBe(true);
+		expect(session.canArchive).toBe(true);
+	});
+
+	it('keeps the earlier window until a later window reads at one journal version', async () => {
+		const server = pagedServer(3, twelvePages());
+		let drifting = false;
+		const getRun = vi.fn<WorkflowRunApi['getRun']>(async (runId, cursor, signal) => {
+			if (drifting && cursor === 'page-10') server.state.version += 1;
+			return server.getRun(runId, cursor, signal);
+		});
+		const { session } = harness({ getRun });
+		sessions.push(session);
+		await session.refresh();
+		for (let page = 2; page <= 10; page += 1) await session.loadMoreTrace();
+		const earlier = session.detail;
+		drifting = true;
+		await session.showNextTraceWindow();
+		expect(session.detail).toBe(earlier);
+		expect(session.traceWindowIndex).toBe(0);
+		expect(session.traceStale).toBe(true);
+		expect(session.hasNextTraceWindow).toBe(false);
+		expect(session.hasPreviousTraceWindow).toBe(false);
+
+		drifting = false;
+		session.poll();
+		await vi.waitFor(() => expect(session.traceWindowIndex).toBe(1));
+		expect(session.traceStale).toBe(false);
+		expect(session.model.nodes.map((node) => node.id)).toEqual(['op-p11']);
+		expect(session.run?.journalVersion).toBe(server.state.version);
 	});
 
 	it('reports truncated pending decisions only from the head page of each publish', async () => {

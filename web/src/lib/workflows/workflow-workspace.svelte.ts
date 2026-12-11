@@ -26,6 +26,7 @@ import {
 	type WorkflowRunApi,
 	type WorkflowRunViewStorage,
 } from './runs/workflow-run-session.svelte.js';
+import { WorkflowRunReceipts, type WorkflowRunReceiptStorage } from './runs/workflow-run-receipts.js';
 
 const STARTER_PRESET: WorkflowPresetId = 'approve-immediately';
 
@@ -33,6 +34,7 @@ export interface WorkflowWorkspaceDeps
 	extends Omit<WorkflowDraftSessionDeps, 'editorSettings' | 'storage'> {
 	draftStorage: WorkflowDraftStorage;
 	runViewStorage: WorkflowRunViewStorage;
+	runReceiptStorage: WorkflowRunReceiptStorage;
 	runApi: WorkflowRunApi;
 	listRuns(signal: AbortSignal): Promise<readonly WorkflowRun[]>;
 	editorSettings(): Omit<EditorPresentationSettings, 'editorThemeId'>;
@@ -49,8 +51,11 @@ export class WorkflowWorkspace {
 	#pendingRestore: WorkflowSurfaceDescriptor[] = [];
 	#editorThemeId = $state<RendererThemeId>('standard-light');
 	#runListController: AbortController | null = null;
+	readonly #receipts: WorkflowRunReceipts;
 
-	constructor(private readonly deps: WorkflowWorkspaceDeps) {}
+	constructor(private readonly deps: WorkflowWorkspaceDeps) {
+		this.#receipts = new WorkflowRunReceipts(deps.runReceiptStorage, () => this.#owner);
+	}
 
 	draft(draftId: string): WorkflowDraftSession | null {
 		return this.drafts[draftId] ?? null;
@@ -259,6 +264,7 @@ export class WorkflowWorkspace {
 		this.#pendingRestore = [];
 		this.deps.draftStorage.removeAll();
 		this.deps.runViewStorage.removeAll();
+		this.#receipts.removeAll();
 	}
 
 	suspendRequests(): void {
@@ -308,7 +314,7 @@ export class WorkflowWorkspace {
 				loadEditorRuntime: this.deps.loadEditorRuntime,
 				editorSettings: () => this.#editorSettings(),
 			},
-			(run) => this.#applyCommittedRun(run),
+			{ receipts: this.#receipts, onRunCommitted: (run) => this.#applyCommittedRun(run) },
 		);
 	}
 

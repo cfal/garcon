@@ -32,6 +32,7 @@ export const LOCAL_STORAGE_PREFIXES = {
 	chatDraft: 'chat_draft_',
 	workflowDraft: 'workflow_draft_v1_',
 	workflowRunView: 'workflow_run_view_v1_',
+	workflowRunReceipt: 'workflow_run_receipt_v1_',
 } as const;
 
 export const SESSION_STORAGE_KEYS = {
@@ -43,7 +44,8 @@ export const SESSION_STORAGE_KEYS = {
 export type ChatDraftStorageKey = `${typeof LOCAL_STORAGE_PREFIXES.chatDraft}${string}`;
 export type WorkflowStorageKey =
 	| `${typeof LOCAL_STORAGE_PREFIXES.workflowDraft}${string}`
-	| `${typeof LOCAL_STORAGE_PREFIXES.workflowRunView}${string}`;
+	| `${typeof LOCAL_STORAGE_PREFIXES.workflowRunView}${string}`
+	| `${typeof LOCAL_STORAGE_PREFIXES.workflowRunReceipt}${string}`;
 export type LocalStorageKey =
 	| ValueOf<typeof LOCAL_STORAGE_KEYS>
 	| ChatDraftStorageKey
@@ -70,6 +72,27 @@ export function workflowDraftStorageKey(draftId: string): WorkflowStorageKey {
 
 export function workflowRunViewStorageKey(runId: string): WorkflowStorageKey {
 	return `${LOCAL_STORAGE_PREFIXES.workflowRunView}${runId}`;
+}
+
+export function workflowRunReceiptStorageKey(key: string): WorkflowStorageKey {
+	return `${LOCAL_STORAGE_PREFIXES.workflowRunReceipt}${key}`;
+}
+
+export function localStorageKeysWithPrefix(
+	prefix: (typeof LOCAL_STORAGE_PREFIXES)[keyof typeof LOCAL_STORAGE_PREFIXES],
+): string[] {
+	try {
+		const storage = getBrowserStorage('local');
+		if (!storage) return [];
+		const keys: string[] = [];
+		for (let index = 0; index < storage.length; index += 1) {
+			const key = storage.key(index);
+			if (key?.startsWith(prefix)) keys.push(key.slice(prefix.length));
+		}
+		return keys;
+	} catch {
+		return [];
+	}
 }
 
 export function getLocalStorageItem(key: LocalStorageKey): string | null {
