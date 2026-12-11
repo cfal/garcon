@@ -657,7 +657,7 @@ pub enum SignalSource {
     },
     Manual {
         actor: String,
-        producer_attempt: Option<u32>,
+        producer_attempt: u32,
     },
 }
 

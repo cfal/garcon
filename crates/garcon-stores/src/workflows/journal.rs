@@ -1103,6 +1103,18 @@ pub(crate) fn add_item(
     with_receipt(db, &request.receipt, "add-item", request, || {
         run_state(db, &request.run_id)?.require_admitting()?;
         let producer = operation_state(db, &request.run_id, &request.producer_operation_id)?;
+        if producer.attempts == 0
+            || attempt_state(
+                db,
+                &request.run_id,
+                &request.producer_operation_id,
+                producer.attempts,
+            )? != AttemptStatus::Claimed
+        {
+            return Err(conflict(
+                "Items can only be added while the producer's attempt is live.",
+            ));
+        }
         accept_occurrence(
             db,
             Occurrence {
@@ -1114,7 +1126,7 @@ pub(crate) fn add_item(
                 digest: &request.digest,
                 source: SignalSource::Manual {
                     actor: request.receipt.actor.clone(),
-                    producer_attempt: (producer.attempts > 0).then_some(producer.attempts),
+                    producer_attempt: producer.attempts,
                 },
             },
             now,
