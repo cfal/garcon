@@ -56,27 +56,42 @@ pub(super) fn attempt_outcome(
         ManagedTurnEvidence::Interrupted => {
             failed("The owning executor confirmed interruption of the reserved turn.")
         }
-        ManagedTurnEvidence::Unknown { reason } => unknown(match reason {
-            ManagedUnknownReason::TranscriptAbandoned => {
-                "The transcript writer abandoned the reserved turn."
-            }
-            ManagedUnknownReason::ViewReplaced => {
-                "The transcript view changed before the turn settled."
-            }
-            ManagedUnknownReason::PublicationGap => {
-                "Part of the required turn evidence is missing."
-            }
-            ManagedUnknownReason::CommandOutcomeUnknown => {
-                "The owning executor cannot confirm the command outcome."
-            }
-            ManagedUnknownReason::ObserverClosed => {
-                "The exact-turn observer closed before settlement."
-            }
-        }),
+        ManagedTurnEvidence::Unknown { reason } => unknown(unknown_reason(reason)),
         ManagedTurnEvidence::MissingResponse => {
             unknown("The reserved turn has no complete response and checkpoint.")
         }
         _ => unknown("The completion kind does not match the reserved operation."),
+    }
+}
+
+pub(super) fn unknown_reason(reason: ManagedUnknownReason) -> &'static str {
+    match reason {
+        ManagedUnknownReason::TranscriptAbandoned => {
+            "The transcript writer abandoned the reserved turn."
+        }
+        ManagedUnknownReason::ViewReplaced => {
+            "The transcript view changed before the turn settled."
+        }
+        ManagedUnknownReason::PublicationGap => "Part of the required turn evidence is missing.",
+        ManagedUnknownReason::CommandOutcomeUnknown => {
+            "The owning executor cannot confirm the command outcome."
+        }
+        ManagedUnknownReason::SignalLimitExceeded => {
+            "The turn produced more signal data than the workflow can retain."
+        }
+        ManagedUnknownReason::ResultTooLarge => {
+            "The completed output exceeds the workflow result limit."
+        }
+        ManagedUnknownReason::CoreTerminal => {
+            "The controller ended the turn without confirmation from the executor."
+        }
+        ManagedUnknownReason::DispatchUncertain => {
+            "The executor may have started the reserved turn; its outcome is not confirmed."
+        }
+        ManagedUnknownReason::LateAttach => {
+            "Observation began after the turn started; the earlier evidence is unavailable."
+        }
+        ManagedUnknownReason::ObserverClosed => "The exact-turn observer closed before settlement.",
     }
 }
 
