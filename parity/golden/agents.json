@@ -804,6 +804,46 @@
               {
                 "acceptsApiProviderEndpoints": false,
                 "authLoginSupported": false,
+                "defaultModel": "default",
+                "defaultSettings": {
+                  "ownerId": "fx",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "executionPolicy": "conversation",
+                "fileAttachmentMimeTypes": [],
+                "generation": null,
+                "id": "fx",
+                "inputFormatByModel": {},
+                "kind": "agent",
+                "label": "Vercel fx",
+                "models": [],
+                "requiresStrictModelDiscovery": true,
+                "selectionLabel": "Model",
+                "settings": [],
+                "supportedPermissionModes": [
+                  "default"
+                ],
+                "supportedProtocols": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "supportsCompact": false,
+                "supportsFork": true,
+                "supportsForkAtMessage": true,
+                "supportsForkWhileRunning": true,
+                "supportsImages": false,
+                "supportsSteering": true,
+                "supportsUpdateProjectPath": false
+              },
+              {
+                "acceptsApiProviderEndpoints": false,
+                "authLoginSupported": false,
                 "defaultModel": "bash",
                 "defaultSettings": {
                   "ownerId": "shell",
@@ -1676,6 +1716,46 @@
               {
                 "acceptsApiProviderEndpoints": false,
                 "authLoginSupported": false,
+                "defaultModel": "default",
+                "defaultSettings": {
+                  "ownerId": "fx",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "executionPolicy": "conversation",
+                "fileAttachmentMimeTypes": [],
+                "generation": null,
+                "id": "fx",
+                "inputFormatByModel": {},
+                "kind": "agent",
+                "label": "Vercel fx",
+                "models": [],
+                "requiresStrictModelDiscovery": true,
+                "selectionLabel": "Model",
+                "settings": [],
+                "supportedPermissionModes": [
+                  "default"
+                ],
+                "supportedProtocols": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "supportsCompact": false,
+                "supportsFork": true,
+                "supportsForkAtMessage": true,
+                "supportsForkWhileRunning": true,
+                "supportsImages": false,
+                "supportsSteering": true,
+                "supportsUpdateProjectPath": false
+              },
+              {
+                "acceptsApiProviderEndpoints": false,
+                "authLoginSupported": false,
                 "defaultModel": "bash",
                 "defaultSettings": {
                   "ownerId": "shell",
@@ -1912,6 +1992,13 @@
               "label": "Factory",
               "source": "none"
             },
+            "fx": {
+              "authenticated": false,
+              "canReauth": false,
+              "detail": "Vercel fx CLI not found on this executor. Install fx or set GARCON_FX_BINARY.",
+              "label": "",
+              "source": "none"
+            },
             "opencode": {
               "authenticated": false,
               "canReauth": false,
@@ -2007,6 +2094,13 @@
               "authenticated": false,
               "canReauth": false,
               "label": "Factory",
+              "source": "none"
+            },
+            "fx": {
+              "authenticated": false,
+              "canReauth": false,
+              "detail": "Vercel fx CLI not found on this executor. Install fx or set GARCON_FX_BINARY.",
+              "label": "",
               "source": "none"
             },
             "opencode": {
@@ -2243,6 +2337,13 @@
               "label": "Factory",
               "source": "none"
             },
+            "fx": {
+              "authenticated": false,
+              "canReauth": false,
+              "detail": "Vercel fx CLI not found on this executor. Install fx or set GARCON_FX_BINARY.",
+              "label": "",
+              "source": "none"
+            },
             "opencode": {
               "authenticated": false,
               "canReauth": false,
@@ -2388,6 +2489,12 @@
               "nativeReady": false,
               "ready": false,
               "reason": "No native authentication or compatible API provider endpoint is configured."
+            },
+            "fx": {
+              "endpointReady": false,
+              "nativeReady": false,
+              "ready": false,
+              "reason": "Vercel fx CLI not found on this executor. Install fx or set GARCON_FX_BINARY."
             },
             "opencode": {
               "endpointReady": false,
@@ -3252,7 +3359,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "13880",
+          "content-length": "14590",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -4083,6 +4190,46 @@
                 "supportsImages": false,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
+              },
+              {
+                "acceptsApiProviderEndpoints": false,
+                "authLoginSupported": false,
+                "defaultModel": "default",
+                "defaultSettings": {
+                  "ownerId": "fx",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "executionPolicy": "conversation",
+                "fileAttachmentMimeTypes": [],
+                "generation": null,
+                "id": "fx",
+                "inputFormatByModel": {},
+                "kind": "agent",
+                "label": "Vercel fx",
+                "models": [],
+                "requiresStrictModelDiscovery": true,
+                "selectionLabel": "Model",
+                "settings": [],
+                "supportedPermissionModes": [
+                  "default"
+                ],
+                "supportedProtocols": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "supportsCompact": false,
+                "supportsFork": true,
+                "supportsForkAtMessage": true,
+                "supportsForkWhileRunning": true,
+                "supportsImages": false,
+                "supportsSteering": true,
+                "supportsUpdateProjectPath": false
               },
               {
                 "acceptsApiProviderEndpoints": false,
@@ -4999,6 +5146,46 @@
               {
                 "acceptsApiProviderEndpoints": false,
                 "authLoginSupported": false,
+                "defaultModel": "default",
+                "defaultSettings": {
+                  "ownerId": "fx",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "executionPolicy": "conversation",
+                "fileAttachmentMimeTypes": [],
+                "generation": null,
+                "id": "fx",
+                "inputFormatByModel": {},
+                "kind": "agent",
+                "label": "Vercel fx",
+                "models": [],
+                "requiresStrictModelDiscovery": true,
+                "selectionLabel": "Model",
+                "settings": [],
+                "supportedPermissionModes": [
+                  "default"
+                ],
+                "supportedProtocols": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "supportsCompact": false,
+                "supportsFork": true,
+                "supportsForkAtMessage": true,
+                "supportsForkWhileRunning": true,
+                "supportsImages": false,
+                "supportsSteering": true,
+                "supportsUpdateProjectPath": false
+              },
+              {
+                "acceptsApiProviderEndpoints": false,
+                "authLoginSupported": false,
                 "defaultModel": "bash",
                 "defaultSettings": {
                   "ownerId": "shell",
@@ -5127,7 +5314,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "13880",
+          "content-length": "14590",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -6042,6 +6229,46 @@
                 "supportsImages": false,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
+              },
+              {
+                "acceptsApiProviderEndpoints": false,
+                "authLoginSupported": false,
+                "defaultModel": "default",
+                "defaultSettings": {
+                  "ownerId": "fx",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "executionPolicy": "conversation",
+                "fileAttachmentMimeTypes": [],
+                "generation": null,
+                "id": "fx",
+                "inputFormatByModel": {},
+                "kind": "agent",
+                "label": "Vercel fx",
+                "models": [],
+                "requiresStrictModelDiscovery": true,
+                "selectionLabel": "Model",
+                "settings": [],
+                "supportedPermissionModes": [
+                  "default"
+                ],
+                "supportedProtocols": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "supportsCompact": false,
+                "supportsFork": true,
+                "supportsForkAtMessage": true,
+                "supportsForkWhileRunning": true,
+                "supportsImages": false,
+                "supportsSteering": true,
+                "supportsUpdateProjectPath": false
               },
               {
                 "acceptsApiProviderEndpoints": false,
@@ -6978,7 +7205,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1374",
+          "content-length": "1537",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -7071,6 +7298,13 @@
               "authenticated": false,
               "canReauth": false,
               "label": "Factory",
+              "source": "none"
+            },
+            "fx": {
+              "authenticated": false,
+              "canReauth": false,
+              "detail": "Vercel fx CLI not found on this executor. Install fx or set GARCON_FX_BINARY.",
+              "label": "",
               "source": "none"
             },
             "opencode": {
@@ -7210,6 +7444,13 @@
               "label": "Factory",
               "source": "none"
             },
+            "fx": {
+              "authenticated": false,
+              "canReauth": false,
+              "detail": "Vercel fx CLI not found on this executor. Install fx or set GARCON_FX_BINARY.",
+              "label": "",
+              "source": "none"
+            },
             "opencode": {
               "authenticated": false,
               "canReauth": false,
@@ -7303,7 +7544,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1374",
+          "content-length": "1537",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -7480,6 +7721,13 @@
               "authenticated": false,
               "canReauth": false,
               "label": "Factory",
+              "source": "none"
+            },
+            "fx": {
+              "authenticated": false,
+              "canReauth": false,
+              "detail": "Vercel fx CLI not found on this executor. Install fx or set GARCON_FX_BINARY.",
+              "label": "",
               "source": "none"
             },
             "opencode": {
@@ -8595,7 +8843,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1374",
+          "content-length": "1537",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -8668,6 +8916,13 @@
               "authenticated": false,
               "canReauth": false,
               "label": "Factory",
+              "source": "none"
+            },
+            "fx": {
+              "authenticated": false,
+              "canReauth": false,
+              "detail": "Vercel fx CLI not found on this executor. Install fx or set GARCON_FX_BINARY.",
+              "label": "",
               "source": "none"
             },
             "opencode": {
@@ -8767,6 +9022,13 @@
               "label": "Factory",
               "source": "none"
             },
+            "fx": {
+              "authenticated": false,
+              "canReauth": false,
+              "detail": "Vercel fx CLI not found on this executor. Install fx or set GARCON_FX_BINARY.",
+              "label": "",
+              "source": "none"
+            },
             "opencode": {
               "authenticated": false,
               "canReauth": false,
@@ -8862,6 +9124,13 @@
               "authenticated": false,
               "canReauth": false,
               "label": "Factory",
+              "source": "none"
+            },
+            "fx": {
+              "authenticated": false,
+              "canReauth": false,
+              "detail": "Vercel fx CLI not found on this executor. Install fx or set GARCON_FX_BINARY.",
+              "label": "",
               "source": "none"
             },
             "opencode": {
@@ -8961,6 +9230,13 @@
               "label": "Factory",
               "source": "none"
             },
+            "fx": {
+              "authenticated": false,
+              "canReauth": false,
+              "detail": "Vercel fx CLI not found on this executor. Install fx or set GARCON_FX_BINARY.",
+              "label": "",
+              "source": "none"
+            },
             "opencode": {
               "authenticated": false,
               "canReauth": false,
@@ -9056,6 +9332,13 @@
               "authenticated": false,
               "canReauth": false,
               "label": "Factory",
+              "source": "none"
+            },
+            "fx": {
+              "authenticated": false,
+              "canReauth": false,
+              "detail": "Vercel fx CLI not found on this executor. Install fx or set GARCON_FX_BINARY.",
+              "label": "",
               "source": "none"
             },
             "opencode": {
@@ -9553,7 +9836,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1966",
+          "content-length": "2118",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -9644,6 +9927,12 @@
               "nativeReady": false,
               "ready": false,
               "reason": "No native authentication or compatible API provider endpoint is configured."
+            },
+            "fx": {
+              "endpointReady": false,
+              "nativeReady": false,
+              "ready": false,
+              "reason": "Vercel fx CLI not found on this executor. Install fx or set GARCON_FX_BINARY."
             },
             "opencode": {
               "endpointReady": false,
@@ -9778,6 +10067,12 @@
               "nativeReady": false,
               "ready": false,
               "reason": "No native authentication or compatible API provider endpoint is configured."
+            },
+            "fx": {
+              "endpointReady": false,
+              "nativeReady": false,
+              "ready": false,
+              "reason": "Vercel fx CLI not found on this executor. Install fx or set GARCON_FX_BINARY."
             },
             "opencode": {
               "endpointReady": false,
