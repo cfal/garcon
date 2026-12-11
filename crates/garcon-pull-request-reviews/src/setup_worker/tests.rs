@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use super::*;
-use crate::pull_request_reviews::test_support::{
+use crate::test_support::{
     Archive, Commands, Executors, Gh, GitHub, Host, NOW, REMOTE, deferred, ledger, list_result,
     on_local_set, pull, scan, scoped, stored_repository,
 };

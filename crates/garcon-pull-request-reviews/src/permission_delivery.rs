@@ -19,14 +19,14 @@ use coalescer::{Delta, PermissionUpdates, Update};
 
 type Reschedule = Rc<dyn Fn(Option<i64>)>;
 
-pub struct PermissionSettlements {
-    pub db: Rc<ReviewDb>,
-    pub clock: Rc<dyn Clock>,
-    pub stop: CancellationToken,
-    pub tasks: TaskTracker,
+pub(crate) struct PermissionSettlements {
+    pub(crate) db: Rc<ReviewDb>,
+    pub(crate) clock: Rc<dyn Clock>,
+    pub(crate) stop: CancellationToken,
+    pub(crate) tasks: TaskTracker,
 }
 
-pub struct RunPermissions {
+pub(crate) struct RunPermissions {
     run: String,
     chat: String,
     owner: Rc<PermissionSettlements>,
@@ -40,7 +40,7 @@ pub struct RunPermissions {
 }
 
 impl RunPermissions {
-    pub fn new(
+    pub(crate) fn new(
         run: String,
         chat: String,
         owner: Rc<PermissionSettlements>,
@@ -60,7 +60,11 @@ impl RunPermissions {
         })
     }
 
-    pub fn observe(self: &Rc<Self>, event: &LedgerPermissionLifecycle, deadline: i64) -> bool {
+    pub(crate) fn observe(
+        self: &Rc<Self>,
+        event: &LedgerPermissionLifecycle,
+        deadline: i64,
+    ) -> bool {
         if !self.is_live() {
             return false;
         }
@@ -102,29 +106,29 @@ impl RunPermissions {
         observed.overflowed
     }
 
-    pub fn is_live(&self) -> bool {
+    pub(crate) fn is_live(&self) -> bool {
         !self.detached.get() && !self.owner.stop.is_cancelled()
     }
 
-    pub fn detach(&self) {
+    pub(crate) fn detach(&self) {
         if !self.detached.replace(true) {
             (self.reschedule)(None);
         }
     }
 
-    pub fn take_overflow(&self) -> bool {
+    pub(crate) fn take_overflow(&self) -> bool {
         self.overflowed.replace(false)
     }
 
-    pub fn mark_timed_out(&self) {
+    pub(crate) fn mark_timed_out(&self) {
         self.timed_out.set(true);
     }
 
-    pub fn timed_out(&self) -> bool {
+    pub(crate) fn timed_out(&self) -> bool {
         self.timed_out.get()
     }
 
-    pub async fn drain(&self) {
+    pub(crate) async fn drain(&self) {
         let drained = self.drained.borrow().clone();
         if let Some(drained) = drained {
             drained.cancelled().await;
@@ -132,7 +136,7 @@ impl RunPermissions {
         drop(self.serial.lock().await);
     }
 
-    pub async fn record_stop_retry(&self) -> ExecutorResult<()> {
+    pub(crate) async fn record_stop_retry(&self) -> ExecutorResult<()> {
         let _serial = self.serial.lock().await;
         if !self.is_live() {
             return Ok(());

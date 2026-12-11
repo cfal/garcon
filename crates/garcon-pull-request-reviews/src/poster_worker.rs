@@ -50,7 +50,7 @@ const POST_REJECTION_CODES: &[GitServiceErrorCode] = &[
     GitServiceErrorCode::GIT_SERVICE_BUSY,
 ];
 
-pub struct PullRequestReviewPoster {
+pub(crate) struct PullRequestReviewPoster {
     store: Rc<ReviewStorage>,
     executors: Rc<dyn GhServiceSource>,
     clock: Rc<dyn Clock>,
@@ -59,7 +59,7 @@ pub struct PullRequestReviewPoster {
     stop_io: CancellationToken,
 }
 
-pub type PostReadback = (StoredRun, SnapshotRows);
+pub(crate) type PostReadback = (StoredRun, SnapshotRows);
 struct PreparedPost {
     run: StoredRun,
     repository: StoredRepository,
@@ -69,13 +69,13 @@ struct PreparedPost {
 }
 
 #[derive(Clone)]
-pub struct PostAuthority {
-    pub signal: CancellationToken,
-    pub assert_current: Rc<dyn Fn() -> ExecutorResult<()>>,
+pub(crate) struct PostAuthority {
+    pub(crate) signal: CancellationToken,
+    pub(crate) assert_current: Rc<dyn Fn() -> ExecutorResult<()>>,
 }
 
 impl PostAuthority {
-    pub fn check(&self) -> ExecutorResult<()> {
+    pub(crate) fn check(&self) -> ExecutorResult<()> {
         if self.signal.is_cancelled() {
             return Err(abort_error());
         }
@@ -117,7 +117,7 @@ fn posting_pull_key(repository: &GhRepositoryIdentity, number: garcon_js::Number
 }
 
 impl PullRequestReviewPoster {
-    pub fn new(
+    pub(crate) fn new(
         store: Rc<ReviewStorage>,
         executors: Rc<dyn GhServiceSource>,
         clock: Rc<dyn Clock>,
@@ -132,18 +132,18 @@ impl PullRequestReviewPoster {
         }
     }
 
-    pub async fn lock_reservations(&self) -> OwnedMutexGuard<()> {
+    pub(crate) async fn lock_reservations(&self) -> OwnedMutexGuard<()> {
         self.reservations.clone().lock_owned().await
     }
 
-    pub fn is_posting_repository(&self, id: &str) -> bool {
+    pub(crate) fn is_posting_repository(&self, id: &str) -> bool {
         self.posting_pulls
             .borrow()
             .values()
             .any(|current| current == id)
     }
 
-    pub async fn abandon(
+    pub(crate) async fn abandon(
         &self,
         request: &PostAuthority,
         run_id: &str,
@@ -183,11 +183,11 @@ impl PullRequestReviewPoster {
             .await??)
     }
 
-    pub async fn post_automatic(self: &Rc<Self>, run_id: &str) -> ExecutorResult<()> {
+    pub(crate) async fn post_automatic(self: &Rc<Self>, run_id: &str) -> ExecutorResult<()> {
         self.post(None, run_id).await.map(|_| ())
     }
 
-    pub async fn post(
+    pub(crate) async fn post(
         self: &Rc<Self>,
         request: Option<&PostAuthority>,
         run_id: &str,
@@ -622,7 +622,7 @@ impl PullRequestReviewPoster {
             .await?)
     }
 
-    pub fn stop_io(&self) {
+    pub(crate) fn stop_io(&self) {
         self.stop_io.cancel();
     }
 

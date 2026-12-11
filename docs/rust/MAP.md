@@ -18,6 +18,7 @@ they own, not by the binary that happens to link them.
 | `garcon-stores` | Workspace stores for auth, settings, API providers, executors, snippets, preambles, boards, canvases, schedules, shares, reviews and tickets. |
 | `garcon-ledger` | View identity, authoritative per-chat SQLite transcript, writer fencing, staging and read folds. Never chooses a provider. |
 | `garcon-search` | Derived transcript index and query implementation; the ledger remains authoritative. |
+| `garcon-pull-request-reviews` | Automatic pull request reviews: repository scanning, review selection and queueing, review runs, permission delivery and comment posting, over the reviews store in `garcon-stores`. Does not import the controller. |
 | `garcon-runtime` | Executor-side Git/GH, files, projects, terminals, host services and integration hosting. Does not import the controller. |
 | `garcon-agent-*` | One provider per crate: its launch protocol, native history, model conversion and lifecycle. The worker registers these in its [integration roster](../../crates/garcon-executor/src/default_agent_integrations.rs). |
 | `garcon-agents-common` | Shared provider-side facilities, including ACP, provider HTTP, subprocess support and common history utilities. |

@@ -107,8 +107,7 @@ async fn read_storage<T: Send + 'static>(
     read: impl FnOnce(&PullRequestReviewStore) -> garcon_stores::error::StoreResult<T> + Send + 'static,
 ) -> T {
     reviews
-        .storage_for_test()
-        .db()
+        .db_for_test()
         .reserve_settlement(NormalPayload::Small)
         .await
         .unwrap()
@@ -633,8 +632,7 @@ async fn invalidates_a_completed_review_immediately_when_its_chat_is_deleted() {
 async fn observe_removed_chat(reviews: &PullRequestReviewsRuntime, chat: &str) {
     let chat = chat.to_owned();
     reviews
-        .storage_for_test()
-        .db()
+        .db_for_test()
         .reserve_removal()
         .await
         .unwrap()

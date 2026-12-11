@@ -11,7 +11,7 @@ use serde_json::json;
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 
 use super::*;
-use crate::pull_request_reviews::test_support::{NOW, pull, scan, stored_repository};
+use crate::test_support::{NOW, pull, scan, stored_repository};
 
 const WAIT: Duration = Duration::from_secs(10);
 

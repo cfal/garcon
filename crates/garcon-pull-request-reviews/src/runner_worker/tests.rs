@@ -2,7 +2,7 @@ use garcon_js::clock::ManualClock;
 use serde_json::json;
 
 use super::*;
-use crate::pull_request_reviews::test_support::{
+use crate::test_support::{
     Commands, Executors, Gate, GitHub, HEAD, NOW, ledger, on_local_set, pull, scan,
     stored_repository, until,
 };

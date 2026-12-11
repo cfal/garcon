@@ -53,7 +53,7 @@ pub async fn prepare_reviews(workspace: &Path, now_ms: i64) -> PreparedPullReque
     prepared_reviews(ReviewStorage::open(workspace, now_ms).await)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub async fn prepare_reviews_with_test_options(
     workspace: &Path,
     now_ms: i64,
@@ -103,27 +103,27 @@ impl PullRequestReviewsRuntime {
             .ok_or_else(|| review_storage_unavailable().into())
     }
 
-    #[cfg(test)]
-    pub(crate) fn check_database(&self) -> ExecutorResult<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn check_database(&self) -> ExecutorResult<()> {
         if self.service()?.store.db().is_sealed() {
             return Err(review_storage_unavailable().into());
         }
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn seal_observer_for_test(&self) -> tokio_util::sync::CancellationToken {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seal_observer_for_test(&self) -> tokio_util::sync::CancellationToken {
         self.service().unwrap().store.db().seal_observer_for_test()
     }
 
-    #[cfg(test)]
-    pub(crate) fn stop_observer_for_test(&self) -> tokio_util::sync::CancellationToken {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn stop_observer_for_test(&self) -> tokio_util::sync::CancellationToken {
         self.service().unwrap().store.db().public_shutdown().clone()
     }
 
-    #[cfg(test)]
-    pub(crate) fn storage_for_test(&self) -> &ReviewStorage {
-        &self.service().unwrap().store
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn db_for_test(&self) -> &Rc<garcon_stores::pull_request_reviews::database::ReviewDb> {
+        self.service().unwrap().store.db()
     }
 
     #[cfg(test)]

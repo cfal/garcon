@@ -128,7 +128,10 @@ cargo clippy --locked -p garcon-controller --all-targets -- -D warnings
 cargo test --locked -p garcon-controller
 ```
 
-Substitute the owning crate. Run affected dependents for shared changes and
+Substitute the owning crate. A crate whose `test-support` items other crates'
+tests call is also tested with that feature, for example
+`cargo test --locked -p garcon-pull-request-reviews --features test-support`.
+Run affected dependents for shared changes and
 use `--release` to reproduce release-only behavior, or `--profile ci-test` to
 reproduce the CI unit test build. For manifest or role
 boundary changes, run `cargo test --locked -p garcon-composition-tests --test composition workspace_structure`.
@@ -181,6 +184,7 @@ source of truth, and this table must change in the same commit as they do.
 | --- | --- | --- | --- |
 | Windows ([rust-windows.yml](../../.github/workflows/rust-windows.yml)) | `garcon-ipc` | `--lib`, with a second local account | |
 | Windows | `garcon-controller` | `--lib` | |
+| Windows | `garcon-pull-request-reviews` | `--lib` | |
 | Windows | `garcon-executor` | `--lib` | |
 | Windows | `garcon-executor` | `--test integration managed_local::` | 1 passed |
 | Windows | `garcon-ledger` | `--lib blocking_store::tests::` | 25 passed |
@@ -199,11 +203,11 @@ source of truth, and this table must change in the same commit as they do.
 
 Every other crate has no test run on that platform: on Windows, all workspace
 crates except `garcon-agent-codex`, `garcon-base`, `garcon-cli`,
-`garcon-controller`, `garcon-executor`, `garcon-ipc`, `garcon-ledger` and
-`garcon-runtime`; on macOS, all except `garcon-contract` and `garcon-ipc`. Both
-smoke workflows also build the controller, executor and CLI for Bun process
-smokes, and Rust Lint type-checks every target for `x86_64-pc-windows-gnu`
-without running it.
+`garcon-controller`, `garcon-executor`, `garcon-ipc`, `garcon-ledger`,
+`garcon-pull-request-reviews` and `garcon-runtime`; on macOS, all except
+`garcon-contract` and `garcon-ipc`. Both smoke workflows also build the
+controller, executor and CLI for Bun process smokes, and Rust Lint type-checks
+every target for `x86_64-pc-windows-gnu` without running it.
 
 ## Rules For Changes
 

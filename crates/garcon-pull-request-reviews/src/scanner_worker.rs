@@ -53,13 +53,13 @@ pub trait ArchiveReviewChat {
     async fn archive_chat(&self, chat_id: &str) -> ExecutorResult<()>;
 }
 
-pub struct PullRequestReviewScannerDeps {
-    pub store: Rc<ReviewStorage>,
-    pub executors: Rc<dyn GhServiceSource>,
-    pub pump: Rc<dyn Fn()>,
-    pub archive: Rc<dyn ArchiveReviewChat>,
-    pub clock: Rc<dyn Clock>,
-    pub tasks: TrackedTasks,
+pub(crate) struct PullRequestReviewScannerDeps {
+    pub(crate) store: Rc<ReviewStorage>,
+    pub(crate) executors: Rc<dyn GhServiceSource>,
+    pub(crate) pump: Rc<dyn Fn()>,
+    pub(crate) archive: Rc<dyn ArchiveReviewChat>,
+    pub(crate) clock: Rc<dyn Clock>,
+    pub(crate) tasks: TrackedTasks,
 }
 
 #[derive(Default)]
@@ -82,7 +82,7 @@ struct EvaluationHold {
     release: tokio::sync::oneshot::Receiver<()>,
 }
 
-pub struct PullRequestReviewScanner {
+pub(crate) struct PullRequestReviewScanner {
     deps: PullRequestReviewScannerDeps,
     state: RefCell<State>,
     dispatching: Cell<bool>,
@@ -92,7 +92,7 @@ pub struct PullRequestReviewScanner {
 }
 
 impl PullRequestReviewScanner {
-    pub fn new(deps: PullRequestReviewScannerDeps) -> Self {
+    pub(crate) fn new(deps: PullRequestReviewScannerDeps) -> Self {
         Self {
             deps,
             state: RefCell::default(),
@@ -129,7 +129,7 @@ impl PullRequestReviewScanner {
         !self.dispatching.get() && state.scanning.is_empty() && state.maintaining.is_empty()
     }
 
-    pub fn start(self: &Rc<Self>) {
+    pub(crate) fn start(self: &Rc<Self>) {
         let timer = CancellationToken::new();
         if let Some(previous) = self.state.borrow_mut().timer.replace(timer.clone()) {
             previous.cancel();
@@ -151,7 +151,7 @@ impl PullRequestReviewScanner {
         self.scan_due();
     }
 
-    pub fn stop(&self) {
+    pub(crate) fn stop(&self) {
         let mut state = self.state.borrow_mut();
         if let Some(timer) = state.timer.take() {
             timer.cancel();
@@ -159,7 +159,7 @@ impl PullRequestReviewScanner {
         state.maintenance_requested.clear();
     }
 
-    pub fn auto_review_status(
+    pub(crate) fn auto_review_status(
         &self,
         id: &str,
         number: Number,
@@ -172,7 +172,7 @@ impl PullRequestReviewScanner {
             .copied()
     }
 
-    pub async fn request_scan(
+    pub(crate) async fn request_scan(
         self: &Rc<Self>,
         signal: &CancellationToken,
         assert_authority: impl Fn() -> ExecutorResult<()>,
@@ -213,7 +213,7 @@ impl PullRequestReviewScanner {
         Ok(())
     }
 
-    pub fn request_repository_scan(self: &Rc<Self>, id: &str) {
+    pub(crate) fn request_repository_scan(self: &Rc<Self>, id: &str) {
         let mut state = self.state.borrow_mut();
         state.generation += 1;
         state.scan_generation.remove(id);
@@ -222,7 +222,7 @@ impl PullRequestReviewScanner {
         self.scan_due();
     }
 
-    pub fn forget(&self, id: &str) {
+    pub(crate) fn forget(&self, id: &str) {
         let mut state = self.state.borrow_mut();
         state.generation += 1;
         state.scan_generation.remove(id);
@@ -238,7 +238,7 @@ impl PullRequestReviewScanner {
         self.state.borrow().timer.is_some()
     }
 
-    pub fn scan_due(self: &Rc<Self>) {
+    pub(crate) fn scan_due(self: &Rc<Self>) {
         self.dispatch_pending.set(true);
         if self.dispatching.replace(true) {
             return;

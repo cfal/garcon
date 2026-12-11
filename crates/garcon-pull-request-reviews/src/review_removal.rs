@@ -3,7 +3,7 @@ use garcon_chats::store::PreparedRemoval;
 use garcon_stores::pull_request_reviews::database::ReviewDb;
 use tokio_util::task::TaskTracker;
 
-pub async fn prepare_review_removal(
+pub(crate) async fn prepare_review_removal(
     db: &ReviewDb,
     settlements: &TaskTracker,
     chat: String,

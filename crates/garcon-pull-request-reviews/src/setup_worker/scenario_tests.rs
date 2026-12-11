@@ -45,12 +45,12 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::{PullRequestReviewsRuntime as WorkerReviews, *};
-use crate::pull_request_reviews::commands::ScheduledReviewStart;
+use crate::commands::ScheduledReviewStart;
 
 const REPOSITORY: &str = "repository-1";
 const AT: &str = "2026-01-01T00:00:00.000Z";
 
-use crate::pull_request_reviews::test_support::seed_queued_review as seed;
+use crate::test_seeds::seed_queued_review as seed;
 
 struct Commands {
     ledger: Rc<CommandLedger>,
@@ -491,8 +491,7 @@ async fn scan_started_before_a_review_write_cannot_invalidate_the_review() {
                 .await
                 .unwrap();
             reviews
-                .storage_for_test()
-                .db()
+                .db_for_test()
                 .reserve_settlement(NormalPayload::Small)
                 .await
                 .unwrap()
@@ -838,8 +837,8 @@ fn rejects_an_http_golden_case_without_a_status() {
 #[tokio::test]
 async fn original_review_scenario_matches_the_injected_native_http_handlers() {
     LocalSet::new().run_until(async {
-        let source = include_str!("../../../tests/fixtures/scenarios/pull-request-reviews.json");
-        let raw = include_str!("../../../tests/fixtures/golden/pull-request-reviews.json");
+        let source = include_str!("../../tests/fixtures/scenarios/pull-request-reviews.json");
+        let raw = include_str!("../../tests/fixtures/golden/pull-request-reviews.json");
         let exchanges = recorded_http_exchanges(source, raw);
         let root = tempfile::tempdir().unwrap();
         let (reviews, _, gh) = worker_fixture(root.path(), false).await;

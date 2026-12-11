@@ -1426,6 +1426,7 @@ dependencies = [
  "garcon-ledger",
  "garcon-link",
  "garcon-outbound",
+ "garcon-pull-request-reviews",
  "garcon-remote-client",
  "garcon-search",
  "garcon-stores",
@@ -1691,6 +1692,34 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "garcon-pull-request-reviews"
+version = "0.4.2"
+dependencies = [
+ "async-trait",
+ "futures",
+ "garcon-base",
+ "garcon-cases",
+ "garcon-chats",
+ "garcon-contract",
+ "garcon-execution",
+ "garcon-http",
+ "garcon-interface",
+ "garcon-js",
+ "garcon-ledger",
+ "garcon-remote-client",
+ "garcon-stores",
+ "indexmap",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "url",
+ "uuid",
 ]
 
 [[package]]

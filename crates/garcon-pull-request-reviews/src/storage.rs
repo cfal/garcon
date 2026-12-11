@@ -123,7 +123,7 @@ impl Publication {
     }
 }
 
-pub struct ReviewStorage {
+pub(crate) struct ReviewStorage {
     db: Rc<ReviewDb>,
     publication: Rc<Publication>,
     settlements: TaskTracker,
@@ -131,14 +131,14 @@ pub struct ReviewStorage {
 }
 
 impl ReviewStorage {
-    pub async fn open(workspace: &Path, now: i64) -> ExecutorResult<Rc<Self>> {
+    pub(crate) async fn open(workspace: &Path, now: i64) -> ExecutorResult<Rc<Self>> {
         let publication = Publication::new();
         let opened = ReviewDb::open(workspace, now, Publication::publisher(&publication)).await;
         Self::from_opened(publication, opened).await
     }
 
-    #[cfg(test)]
-    pub async fn open_with_test_options(
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) async fn open_with_test_options(
         workspace: &Path,
         now: i64,
         options: garcon_stores::pull_request_reviews::store::ReviewStoreTestOptions,
@@ -179,38 +179,38 @@ impl ReviewStorage {
         }))
     }
 
-    pub fn bind_invalidation(&self, callback: Invalidate) {
+    pub(crate) fn bind_invalidation(&self, callback: Invalidate) {
         assert!(
             self.publication.invalidated.set(callback).is_ok(),
             "review invalidation callback installed twice"
         );
     }
 
-    pub fn bind_repository_changes(&self, callback: RepositoryChanged) {
+    pub(crate) fn bind_repository_changes(&self, callback: RepositoryChanged) {
         assert!(self.publication.repository_changed.set(callback).is_ok());
     }
 
-    pub fn db(&self) -> &Rc<ReviewDb> {
+    pub(crate) fn db(&self) -> &Rc<ReviewDb> {
         &self.db
     }
 
-    pub fn scan_projection_installed(&self) {
+    pub(crate) fn scan_projection_installed(&self) {
         self.publication.scan_projection_installed();
     }
 
-    pub fn scan_validation_is_current(&self, revision: u64) -> bool {
+    pub(crate) fn scan_validation_is_current(&self, revision: u64) -> bool {
         self.publication.committed_revision.get() == revision
     }
 
-    pub fn serve_snapshot_revision(&self, db_revision: u64) -> u64 {
+    pub(crate) fn serve_snapshot_revision(&self, db_revision: u64) -> u64 {
         self.publication.serve_revision(db_revision)
     }
 
-    pub fn settlements(&self) -> &TaskTracker {
+    pub(crate) fn settlements(&self) -> &TaskTracker {
         &self.settlements
     }
 
-    pub fn references_provider(&self, id: &str) -> bool {
+    pub(crate) fn references_provider(&self, id: &str) -> bool {
         self.db.is_sealed()
             || match &*self.publication.references.borrow() {
                 ProviderReferences::Ready(repos) => {
@@ -220,7 +220,7 @@ impl ReviewStorage {
             }
     }
 
-    pub fn retain_through_settlement<T: 'static>(
+    pub(crate) fn retain_through_settlement<T: 'static>(
         self: &Rc<Self>,
         reply: impl Future<Output = StoreResult<T>> + 'static,
         leases: Vec<ReferenceLease>,
@@ -237,7 +237,7 @@ impl ReviewStorage {
         })
     }
 
-    pub async fn close(&self) {
+    pub(crate) async fn close(&self) {
         self.db.stop_public();
         self.settlements.close();
         self.settlements.wait().await;
@@ -245,7 +245,7 @@ impl ReviewStorage {
         self.uncertain_references.borrow_mut().clear();
     }
 
-    pub fn close_blocking(&self) {
+    pub(crate) fn close_blocking(&self) {
         self.db.stop_public();
         self.db.close_blocking();
     }

@@ -125,7 +125,7 @@ async fn hold_review_update(root: &Path) -> HeldReviewWrite {
     }
 }
 
-use crate::pull_request_reviews::test_support::seed_queued_review as seed_reviews;
+use garcon_pull_request_reviews::test_seeds::seed_queued_review as seed_reviews;
 
 async fn wait_for_boot_scan(controller: &Controller) -> Value {
     timeout(WAIT, async {
@@ -427,7 +427,7 @@ async fn two_review_permissions_and_the_attention_listener_progress_while_storag
                 }
             }));
             let reviews = controller.reviews();
-            let db = reviews.storage_for_test().db();
+            let db = reviews.db_for_test();
             let mut normal = Vec::new();
             for _ in 0..28 {
                 normal.push(db.reserve_settlement(NormalPayload::Small).await.unwrap());
