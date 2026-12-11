@@ -448,7 +448,7 @@ pub(crate) fn add_operation(
     request: &AddOperationRequest,
     now: &str,
 ) -> FaultResult<OperationAdded> {
-    with_receipt(db, &request.receipt, "add-operation", request, || {
+    with_receipt(db, &request.receipt, || {
         let state = run_state(db, &request.run_id)?;
         state.require_admitting()?;
         let cause = operation_state(db, &request.run_id, &request.cause_operation_id)?;
@@ -935,7 +935,7 @@ pub(crate) fn retry(
     request: &RetryRequest,
     now: &str,
 ) -> FaultResult<RetryAdmitted> {
-    with_receipt(db, &request.receipt, "retry", request, || {
+    with_receipt(db, &request.receipt, || {
         run_state(db, &request.run_id)?.require_admitting()?;
         let operation = operation_state(db, &request.run_id, &request.operation_id)?;
         if operation.status != WorkflowOperationStatus::Failed
@@ -976,7 +976,7 @@ pub(crate) fn retry(
 }
 
 pub(crate) fn decide(db: &Connection, request: &DecideRequest, now: &str) -> FaultResult<Decided> {
-    with_receipt(db, &request.receipt, "decide", request, || {
+    with_receipt(db, &request.receipt, || {
         run_state(db, &request.run_id)?.require_admitting()?;
         validation::id("choiceId", &request.choice_id)?;
         validation::data("fields", &request.fields)?;
@@ -1169,7 +1169,7 @@ pub(crate) fn add_item(
     request: &AddItemRequest,
     now: &str,
 ) -> FaultResult<SignalOutcome> {
-    with_receipt(db, &request.receipt, "add-item", request, || {
+    with_receipt(db, &request.receipt, || {
         run_state(db, &request.run_id)?.require_admitting()?;
         let producer = operation_state(db, &request.run_id, &request.producer_operation_id)?;
         if producer.attempts == 0

@@ -51,7 +51,8 @@ pub(crate) fn reason(value: &str) -> FaultResult<()> {
 
 pub(crate) fn receipt(receipt: &Receipt) -> FaultResult<()> {
     id("actor", &receipt.actor)?;
-    id("operationId", &receipt.operation_id)
+    id("operationId", &receipt.operation_id)?;
+    id("intentDigest", &receipt.intent_digest)
 }
 
 pub(crate) fn payload(field: &str, value: &impl Serialize) -> FaultResult<String> {
