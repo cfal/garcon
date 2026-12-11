@@ -1,5 +1,7 @@
 pub mod ledger_transcript_source;
 mod preview;
+#[cfg(test)]
+mod shutdown_tests;
 
 use std::{
     cell::{Cell, RefCell},
@@ -31,6 +33,7 @@ use serde::Serialize;
 use tokio::sync::{Mutex, oneshot};
 
 use crate::{
+    ShutdownFlushPhase,
     carryover::segments::carry_over_revision,
     chat_activity_outcomes::{ActivityOutcomeAttempt, ChatActivityOutcomes},
     debounced_save::DebouncedSave,
@@ -378,6 +381,11 @@ impl MetadataIndex {
         let _ = receiver.await;
     }
 
+    pub async fn close_for_shutdown(&self, phase: &Cell<ShutdownFlushPhase>) {
+        phase.set(ShutdownFlushPhase::JoiningMetadataClose);
+        self.close().await;
+    }
+
     async fn repair_from_transcripts(self: &Rc<Self>) {
         let repairs: Vec<_> = self
             .registry
@@ -723,9 +731,16 @@ impl MetadataIndex {
         self.persistence.seal();
     }
 
-    pub async fn flush_on_shutdown(&self) -> Result<(), BoxError> {
+    pub async fn flush_on_shutdown(
+        &self,
+        phase: &Cell<ShutdownFlushPhase>,
+    ) -> Result<(), BoxError> {
+        phase.set(ShutdownFlushPhase::DrainingSaves);
+        self.drain_saves().await;
         self.cancel_save_waits();
+        phase.set(ShutdownFlushPhase::TakingWriteLock);
         let _lock = self.write_lock.lock().await;
+        phase.set(ShutdownFlushPhase::WritingFinalSnapshot);
         self.write_snapshot().await
     }
 

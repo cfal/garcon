@@ -1,0 +1,104 @@
+use garcon_base::json_file_store::testing::hold_rename;
+use garcon_contract::preambles::ChatPreambleSelection;
+use tokio::{task::LocalSet, time::timeout};
+
+use super::*;
+use crate::store::NewChatRegistryEntry;
+
+struct HeldPreview(RefCell<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>);
+
+impl MetadataTranscriptSource for HeldPreview {
+    fn pin_preview(&self, _: &ChatId) -> Option<PreviewAdmission> {
+        let (entered, release) = self.0.borrow_mut().take()?;
+        Some(Box::pin(async move {
+            entered.send(()).unwrap();
+            release.await.unwrap();
+            Ok(None)
+        }))
+    }
+
+    fn existing_view_id(&self, _: &ChatId) -> Result<Option<String>, BoxError> {
+        Ok(None)
+    }
+
+    fn existing_preview(
+        &self,
+        _: &ChatRegistryEntry,
+        _: &ChatId,
+    ) -> Result<Option<ExistingTranscriptPreview>, BoxError> {
+        Ok(None)
+    }
+}
+
+#[tokio::test]
+async fn reports_the_await_holding_metadata_shutdown() {
+    const WAIT: Duration = Duration::from_secs(10);
+    use ShutdownFlushPhase::*;
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            let chat = ChatId::parse_str("1787000000000001").unwrap();
+            registry
+                .add_chat(NewChatRegistryEntry::new(
+                    chat.clone(),
+                    "codex".into(),
+                    "fixture-model".into(),
+                    "/fixture".into(),
+                    ChatPreambleSelection { revision: 0, ordered_preamble_ids: vec![] },
+                ))
+                .unwrap();
+            registry.flush().await.unwrap();
+            let (entered, reached) = oneshot::channel();
+            let (release, held) = oneshot::channel();
+            let path = root.path().join(METADATA_FILE);
+            let index = MetadataIndex::open(
+                registry,
+                Rc::new(HeldPreview(RefCell::new(Some((entered, held))))),
+                MetadataIndexOptions {
+                    path: Some(path.clone()),
+                    save_delay: Duration::ZERO,
+                    ..Default::default()
+                },
+            )
+            .await;
+            let repair = tokio::task::spawn_local({
+                let index = index.clone();
+                async move { index.repair().await }
+            });
+            timeout(WAIT, reached).await.unwrap().unwrap();
+            let first_rename = hold_rename(&path, 0);
+            index.add_new_chat_metadata(&chat, "Synthetic preview").unwrap();
+            timeout(WAIT, first_rename.entered).await.unwrap().unwrap();
+
+            let phase = Cell::new(WritingFinalSnapshot);
+            let mut close = pin!(index.close_for_shutdown(&phase));
+            assert!(futures::poll!(&mut close).is_pending());
+            assert_eq!(phase.get(), JoiningMetadataClose);
+            release.send(()).unwrap();
+            timeout(WAIT, close).await.unwrap();
+            repair.await.unwrap();
+
+            let mut lock = pin!(index.write_lock.lock());
+            assert!(futures::poll!(&mut lock).is_pending());
+            let mut flush = pin!(index.flush_on_shutdown(&phase));
+            assert!(futures::poll!(&mut flush).is_pending());
+            assert_eq!(phase.get(), DrainingSaves);
+            first_rename.release.send(Ok(())).unwrap();
+            let guard = timeout(WAIT, lock).await.unwrap();
+
+            assert!(futures::poll!(&mut flush).is_pending());
+            assert_eq!(phase.get(), TakingWriteLock);
+            let final_rename = hold_rename(&path, 0);
+            drop(guard);
+            tokio::select! {
+                result = &mut flush => panic!("metadata flush finished before snapshot rename: {result:?}"),
+                entered = timeout(WAIT, final_rename.entered) => entered.unwrap().unwrap(),
+            }
+            assert_eq!(phase.get(), WritingFinalSnapshot);
+            final_rename.release.send(Ok(())).unwrap();
+            timeout(WAIT, flush).await.unwrap().unwrap();
+        })
+        .await;
+}
