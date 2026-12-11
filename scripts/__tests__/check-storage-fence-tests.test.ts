@@ -80,8 +80,10 @@ test('the native parity workflow checks the fence tests against the unit test lo
     jobs: Record<string, { steps: Array<{ run?: string }> }>;
   };
   const runs = workflow.jobs['rust-parity']!.steps.map(step => step.run ?? '');
-  const unit = runs.findIndex(run => run.includes('cargo test --locked --profile ci-test') && run.includes('tee "$RUNNER_TEMP/unit-tests.log"'));
-  const check = runs.indexOf('bun scripts/check-storage-fence-tests.ts "$RUNNER_TEMP/unit-tests.log"');
+  const unit = runs.findIndex(run => run.includes('cargo test --locked --profile ci-test'));
   expect(unit).toBeGreaterThanOrEqual(0);
+  expect(runs[unit]).toContain('set -o pipefail');
+  expect(runs[unit]).toContain('cargo test --locked --profile ci-test 2>&1 | tee "$RUNNER_TEMP/unit-tests.log"');
+  const check = runs.indexOf('bun scripts/check-storage-fence-tests.ts "$RUNNER_TEMP/unit-tests.log"');
   expect(check).toBeGreaterThan(unit);
 });
