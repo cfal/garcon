@@ -22,7 +22,9 @@ use super::clear::{AdoptExisting, store};
 
 const WAIT: Duration = Duration::from_secs(20);
 
-pub(super) fn gated_migration(store: &Rc<TranscriptLedgerStore>) -> (Rc<LedgerMigration>, CutoverGate) {
+pub(super) fn gated_migration(
+    store: &Rc<TranscriptLedgerStore>,
+) -> (Rc<LedgerMigration>, CutoverGate) {
     let gate = CutoverGate::default();
     let migration = LedgerMigration::start(
         store,

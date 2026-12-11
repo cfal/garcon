@@ -17,8 +17,8 @@ use super::{
     failure::{FailureKind, MigrationFailure},
     files::{
         ChatFiles, FileIdentity, Publication, SourceGeneration, directory_barrier, fingerprint,
-        is_published, non_empty_size, publish, remove_database, remove_if_exists, sha256_file_unpaced,
-        sqlite_sidecars,
+        is_published, non_empty_size, publish, remove_database, remove_if_exists,
+        sha256_file_unpaced, sqlite_sidecars,
     },
     prepare::{FinalName, claim_final_name},
     verifier::read_receipt,

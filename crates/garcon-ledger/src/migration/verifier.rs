@@ -254,30 +254,54 @@ fn read_target_facts(db: &Connection) -> rusqlite::Result<(LookupFacts, BTreeSet
         db,
         "SELECT view_seq, ordinal, client_message_id FROM transcript_submissions",
         &mut seqs,
-        |row| Ok(facts.submissions.insert((non_negative_integer(row.get(1)?, 1)?, row.get(2)?))),
+        |row| {
+            Ok(facts
+                .submissions
+                .insert((non_negative_integer(row.get(1)?, 1)?, row.get(2)?)))
+        },
     )?;
-    visit_facts(db, "SELECT view_seq, ordinal FROM transcript_sessions", &mut seqs, |row| {
-        Ok(facts.sessions.insert(non_negative_integer(row.get(1)?, 1)?))
-    })?;
+    visit_facts(
+        db,
+        "SELECT view_seq, ordinal FROM transcript_sessions",
+        &mut seqs,
+        |row| Ok(facts.sessions.insert(non_negative_integer(row.get(1)?, 1)?)),
+    )?;
     visit_facts(
         db,
         "SELECT view_seq, request_view_id, request_ordinal, ordinal
          FROM transcript_ticket_outcomes",
         &mut seqs,
-        |row| Ok(facts.ticket_outcomes.insert((row.get(1)?, row.get(2)?, non_negative_integer(row.get(3)?, 3)?))),
+        |row| {
+            Ok(facts.ticket_outcomes.insert((
+                row.get(1)?,
+                row.get(2)?,
+                non_negative_integer(row.get(3)?, 3)?,
+            )))
+        },
     )?;
     visit_facts(
         db,
         "SELECT view_seq, boundary_kind, ownership_epoch, ordinal, selection_revision
          FROM transcript_preamble_boundaries",
         &mut seqs,
-        |row| Ok(facts.preamble_boundaries.insert((row.get(1)?, row.get(2)?, non_negative_integer(row.get(3)?, 3)?, row.get(4)?))),
+        |row| {
+            Ok(facts.preamble_boundaries.insert((
+                row.get(1)?,
+                row.get(2)?,
+                non_negative_integer(row.get(3)?, 3)?,
+                row.get(4)?,
+            )))
+        },
     )?;
     visit_facts(
         db,
         "SELECT view_seq, ordinal, outcome FROM transcript_activity_markers",
         &mut seqs,
-        |row| Ok(facts.activity_markers.insert((non_negative_integer(row.get(1)?, 1)?, row.get(2)?))),
+        |row| {
+            Ok(facts
+                .activity_markers
+                .insert((non_negative_integer(row.get(1)?, 1)?, row.get(2)?)))
+        },
     )?;
     Ok((facts, seqs))
 }

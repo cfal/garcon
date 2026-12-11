@@ -71,7 +71,8 @@ impl TranscriptLedgerStore {
         self: &Rc<Self>,
         key: &LedgerKey,
     ) -> LedgerResult<Option<LedgerPin>> {
-        self.acquire_writable_pinned(key, OpenMode::ProbeExisting).await
+        self.acquire_writable_pinned(key, OpenMode::ProbeExisting)
+            .await
     }
 }
 

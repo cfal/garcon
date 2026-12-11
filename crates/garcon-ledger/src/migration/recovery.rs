@@ -1,4 +1,4 @@
-use std::{io, ops::ControlFlow, path::Path};
+use std::{ops::ControlFlow, path::Path};
 
 use garcon_base::log::Logger;
 use rusqlite::Connection;
@@ -20,7 +20,9 @@ use super::{
     control::BuildControl,
     digest::RowDigest,
     failure::{FailureKind, MigrationFailure},
-    files::{ChatFiles, directory_barrier, fingerprint, is_published, non_empty_size, remove_database},
+    files::{
+        ChatFiles, directory_barrier, fingerprint, is_published, non_empty_size, remove_database,
+    },
     prepare::{FinalName, claim_final_name},
     verifier::read_receipt,
 };

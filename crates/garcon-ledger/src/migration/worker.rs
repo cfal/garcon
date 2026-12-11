@@ -36,6 +36,7 @@ pub(crate) struct BuildJob {
     pub reply: oneshot::Sender<Result<VerifiedLedger, MigrationFailure>>,
 }
 
+#[derive(Debug)]
 pub(super) struct VerifiedLedger {
     pub receipt: ReceiptRecord,
     pub target_bytes: u64,
@@ -72,7 +73,14 @@ impl MigrationWorker {
     }
 }
 
-fn run(steps: &WorkerSteps, BuildJob { request, control, reply }: BuildJob) {
+fn run(
+    steps: &WorkerSteps,
+    BuildJob {
+        request,
+        control,
+        reply,
+    }: BuildJob,
+) {
     let result = contained(|| build(steps, &request, &control));
     if result
         .as_ref()

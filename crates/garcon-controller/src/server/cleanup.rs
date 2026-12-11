@@ -742,9 +742,14 @@ mod tests {
                 let index = &fixture.controller;
                 index.initialize(true).await.unwrap();
                 let (ledger_retired, after_ledger_retired) = oneshot::channel();
-                let ledger =
-                    LedgerRetirement::new(fixture.ledger.clone(), lease.clone(), None, ledger_retired);
-                let search = SearchRetirement::new(index.clone(), lease.clone(), after_ledger_retired);
+                let ledger = LedgerRetirement::new(
+                    fixture.ledger.clone(),
+                    lease.clone(),
+                    None,
+                    ledger_retired,
+                );
+                let search =
+                    SearchRetirement::new(index.clone(), lease.clone(), after_ledger_retired);
 
                 drop(ledger);
                 drop(search);

@@ -20,9 +20,9 @@ use crate::{
         builder::{BuildRequest, BuiltLedger, LegacyLedgerBuilder, MigrationBuilder},
         control::BuildControl,
         coordinator::{Item, Placement, Queue},
-        scan::ItemKind,
         failure::{FailureKind, MigrationFailure},
         files::ChatFiles,
+        scan::ItemKind,
     },
     store::LedgerPin,
 };
