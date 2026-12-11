@@ -114,7 +114,9 @@
 				if (typeof data !== 'object' || data === null || Array.isArray(data)) {
 					return m.workflow_fixture_invalid_json();
 				}
-				if (!isWorkflowData(data as JsonObject)) return m.workflow_fixture_invalid_data();
+				if (!Object.values(data as JsonObject).every((value) => isWorkflowData(value))) {
+					return m.workflow_fixture_invalid_data();
+				}
 				if (!signalId || !signalKey) return m.workflow_fixture_signal_required();
 				return { signal: { signalId, key: signalKey, data: data as JsonObject } };
 			}

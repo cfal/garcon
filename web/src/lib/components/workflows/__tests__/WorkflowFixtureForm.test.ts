@@ -1,8 +1,16 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { JsonValue } from '$shared/json';
+import { WORKFLOW_DATA_MAX_DEPTH } from '$lib/workflows/fields/workflow-field-values.js';
 import WorkflowFixtureForm from '../WorkflowFixtureForm.svelte';
 
 afterEach(cleanup);
+
+function nested(levels: number): JsonValue {
+	let value: JsonValue = 1;
+	for (let level = 0; level < levels; level += 1) value = [value];
+	return value;
+}
 
 describe('WorkflowFixtureForm', () => {
 	it('names a decision field whose JSON contains null and submits once it is valid', async () => {
@@ -47,5 +55,31 @@ describe('WorkflowFixtureForm', () => {
 			'Signal data cannot contain null or nest deeper than 32 levels.',
 		);
 		expect(onsubmit).not.toHaveBeenCalled();
+	});
+
+	it('applies the nesting limit to each signal field value, as the server does', async () => {
+		const onsubmit = vi.fn();
+		render(WorkflowFixtureForm, {
+			formId: 'signal-depth-form',
+			accepts: ['signal'],
+			choices: [],
+			signals: { found: { label: 'json' } },
+			submitLabel: 'Add',
+			onsubmit,
+		});
+		const data = screen.getByRole('textbox', { name: 'Data (JSON object)' });
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Item key' }), { target: { value: 'item-1' } });
+		await fireEvent.input(data, {
+			target: { value: JSON.stringify({ label: nested(WORKFLOW_DATA_MAX_DEPTH + 1) }) },
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+		expect(screen.getByRole('alert').textContent).toBe(
+			'Signal data cannot contain null or nest deeper than 32 levels.',
+		);
+		expect(onsubmit).not.toHaveBeenCalled();
+		const accepted = { label: nested(WORKFLOW_DATA_MAX_DEPTH) };
+		await fireEvent.input(data, { target: { value: JSON.stringify(accepted) } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+		expect(onsubmit).toHaveBeenCalledWith({ signal: { signalId: 'found', key: 'item-1', data: accepted } });
 	});
 });
