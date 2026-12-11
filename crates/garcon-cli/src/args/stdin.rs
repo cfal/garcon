@@ -17,7 +17,7 @@ pub(crate) async fn read_bounded_utf8(
     read_utf8(source, signal, Some(limit), true, invalid_message).await
 }
 
-pub async fn read_prompt_stdin(
+pub(crate) async fn read_prompt_stdin(
     source: impl AsyncRead + Unpin,
     signal: Option<&CancellationToken>,
     strict: bool,

@@ -37,14 +37,14 @@ pub struct ExportCliCommand {
     pub force: bool,
 }
 
-pub fn format_name(format: TranscriptExportFormat) -> &'static str {
+pub(crate) fn format_name(format: TranscriptExportFormat) -> &'static str {
     match format {
         TranscriptExportFormat::Markdown => "markdown",
         TranscriptExportFormat::Xml => "xml",
     }
 }
 
-pub fn export_category_name(category: TranscriptExportCategory) -> &'static str {
+pub(crate) fn export_category_name(category: TranscriptExportCategory) -> &'static str {
     use garcon_contract::transcript_entry_categories::TranscriptEntryOptionalCategory::*;
     match category {
         ToolCalls => "tool-calls",
@@ -56,7 +56,10 @@ pub fn export_category_name(category: TranscriptExportCategory) -> &'static str 
     }
 }
 
-pub fn render_export_receipt(response: &TranscriptExportResponse, output_path: &str) -> String {
+pub(crate) fn render_export_receipt(
+    response: &TranscriptExportResponse,
+    output_path: &str,
+) -> String {
     let omitted = response
         .omitted
         .iter()
@@ -82,7 +85,7 @@ pub fn render_export_receipt(response: &TranscriptExportResponse, output_path: &
     .join("\n")
 }
 
-pub async fn run_chat_export(
+pub(crate) async fn run_chat_export(
     command: &ExportCliCommand,
     client: &GarconClient,
     output: &mut CliOutput<impl Write, impl Write>,

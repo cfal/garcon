@@ -40,7 +40,7 @@ pub struct ReadCliCommand {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CliChatReadResult<'a> {
+pub(crate) struct CliChatReadResult<'a> {
     pub chat_id: &'a str,
     pub transcript_view_id: String,
     pub anchor_ordinal: u64,
@@ -103,7 +103,7 @@ async fn get_complete_history(
     }
 }
 
-pub async fn read_chat_window<'a>(
+pub(crate) async fn read_chat_window<'a>(
     command: &'a ReadCliCommand,
     client: &GarconClient,
     signal: Option<&CancellationToken>,
@@ -215,7 +215,7 @@ pub async fn read_chat_window<'a>(
     })
 }
 
-pub fn format_chat_read_result(
+pub(crate) fn format_chat_read_result(
     result: &CliChatReadResult<'_>,
     json: bool,
 ) -> Result<String, serde_json::Error> {
@@ -233,7 +233,7 @@ pub fn format_chat_read_result(
     Ok(terminal_body(&lines.join("\n")))
 }
 
-pub async fn run_chat_read(
+pub(crate) async fn run_chat_read(
     command: &ReadCliCommand,
     client: &GarconClient,
     output: &mut CliOutput<impl Write, impl Write>,

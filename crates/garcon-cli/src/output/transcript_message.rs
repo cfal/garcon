@@ -8,7 +8,9 @@ const MESSAGE_TEXT_LIMIT: usize = 4_000;
 const DATA_URL_OMISSION: &str = "[data URL omitted from text output]";
 const TRUNCATION_MARKER: &str = "... [truncated; use read --json for the complete bounded value or export for the complete transcript]";
 
-pub fn format_transcript_message(entry: &TranscriptMessage) -> Result<String, serde_json::Error> {
+pub(crate) fn format_transcript_message(
+    entry: &TranscriptMessage,
+) -> Result<String, serde_json::Error> {
     let mut wire = json::to_value(&entry.message)?;
     let message = wire.as_object_mut().ok_or_else(|| {
         serde_json::Error::io(std::io::Error::other("transcript message is not an object"))
@@ -74,7 +76,7 @@ pub fn format_transcript_message(entry: &TranscriptMessage) -> Result<String, se
     ))
 }
 
-pub fn format_permission_requested_tool(
+pub(crate) fn format_permission_requested_tool(
     tool: &ToolUseChatMessage,
 ) -> Result<String, serde_json::Error> {
     let mut wire = json::to_value(tool)?;

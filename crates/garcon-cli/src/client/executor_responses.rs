@@ -22,7 +22,7 @@ pub struct ExecutorProvider {
     pub executor_ids: Vec<String>,
 }
 
-pub fn executor_response_error() -> CliError {
+pub(crate) fn executor_response_error() -> CliError {
     CliError::new(
         CliErrorPhase::Executors,
         "server returned an invalid executor management response",
@@ -50,7 +50,7 @@ impl Serialize for ExecutorListingEntry {
     }
 }
 
-pub fn executor_snapshots(value: &Value) -> Result<Vec<ExecutorListingEntry>, CliError> {
+pub(crate) fn executor_snapshots(value: &Value) -> Result<Vec<ExecutorListingEntry>, CliError> {
     let raw = &value["executors"];
     let values = raw.as_array().ok_or_else(executor_response_error)?;
     let snapshots = parse_executors(raw).ok_or_else(executor_response_error)?;
@@ -64,7 +64,7 @@ pub fn executor_snapshots(value: &Value) -> Result<Vec<ExecutorListingEntry>, Cl
         .collect())
 }
 
-pub fn executor_providers(value: &Value) -> Result<Vec<ExecutorProvider>, CliError> {
+pub(crate) fn executor_providers(value: &Value) -> Result<Vec<ExecutorProvider>, CliError> {
     let providers = value
         .get("providers")
         .and_then(Value::as_array)

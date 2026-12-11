@@ -23,7 +23,7 @@ pub(super) struct Descendant<'a> {
 }
 
 impl Descendant<'_> {
-    pub fn survivor_error(&self) -> io::Error {
+    pub(crate) fn survivor_error(&self) -> io::Error {
         io::Error::other(format!(
             "fixture child {:?} (pid {}, creation FILETIME {}) survived forced teardown; parent pid {}, creation FILETIME {}",
             self.process.image,
