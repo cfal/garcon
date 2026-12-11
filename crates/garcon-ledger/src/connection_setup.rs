@@ -206,32 +206,24 @@ fn open_connection_timed(
         LedgerFormat::Legacy => OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         LedgerFormat::V4 => OpenFlags::default(),
     };
-    let db = timings
-        .measure("sqliteOpen", || {
-            #[cfg(feature = "test-support")]
-            {
-                crate::storage_gate::sqlite_open_started();
-                crate::storage_gate::sqlite_entry("open", std::path::Path::new(&database_path));
-            }
-            Connection::open_with_flags(&database_path, flags)
-        })
-        .map_err(as_error)?;
-    #[cfg(feature = "test-support")]
-    let db = {
-        let mut db = db;
-        crate::storage_gate::track_handle(&mut db);
-        db
-    };
+    let mut db = open_serving_database(&database_path, flags, timings)?;
     match (file.format, file.existed) {
         (LedgerFormat::Legacy, _) => {
-            timings
-                .measure("busyTimeout", || configure_read_only(&db))
-                .map_err(as_error)?;
-            let version = timings.measure("schema", || check_legacy_schema(&db))?;
+            let version = read_legacy_version(&db, timings)?;
             if version < LEGACY_LEDGER_SCHEMA_VERSION {
+                timings.measure("legacyProbeClose", || {
+                    db.close().map_err(|(_, error)| as_error(error))
+                })?;
                 timings.measure("indexMigration", || {
                     upgrade_legacy_indexes(&database_path, version)
                 })?;
+                db = open_serving_database(&database_path, flags, timings)?;
+                if read_legacy_version(&db, timings)? != LEGACY_LEDGER_SCHEMA_VERSION {
+                    return Err(LedgerError::Schema(
+                        "Legacy transcript ledger index upgrade did not persist".into(),
+                    )
+                    .into());
+                }
             }
         }
         (LedgerFormat::V4, true) => {
@@ -290,6 +282,37 @@ fn open_connection_timed(
         next_ordinal: ordinal,
         memory,
     })
+}
+
+fn open_serving_database(
+    path: &str,
+    flags: OpenFlags,
+    timings: &mut OpenTimings<'_>,
+) -> LedgerResult<Connection> {
+    let db = timings
+        .measure("sqliteOpen", || {
+            #[cfg(feature = "test-support")]
+            {
+                crate::storage_gate::sqlite_open_started();
+                crate::storage_gate::sqlite_entry("open");
+            }
+            Connection::open_with_flags(path, flags)
+        })
+        .map_err(as_error)?;
+    #[cfg(feature = "test-support")]
+    let db = {
+        let mut db = db;
+        crate::storage_gate::track_handle(&mut db);
+        db
+    };
+    Ok(db)
+}
+
+fn read_legacy_version(db: &Connection, timings: &mut OpenTimings<'_>) -> LedgerResult<i64> {
+    timings
+        .measure("busyTimeout", || configure_read_only(db))
+        .map_err(as_error)?;
+    timings.measure("schema", || check_legacy_schema(db))
 }
 
 pub(crate) const OFF_LOOP_BUSY_TIMEOUT: std::time::Duration =
@@ -468,7 +491,7 @@ impl OpenTimings<'_> {
         let started = (self.now)();
         let result = work();
         let elapsed = (self.now)() - started;
-        self.phases_ms.insert(phase, elapsed.as_secs_f64() * 1000.0);
+        *self.phases_ms.entry(phase).or_default() += elapsed.as_secs_f64() * 1000.0;
         result
     }
 }

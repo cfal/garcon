@@ -13,6 +13,10 @@ use crate::file_stat::{
 
 pub const LEGACY_LEDGER_FILENAME: &str = "ledger.sqlite";
 pub const V4_LEDGER_FILENAME: &str = "ledger-v4.sqlite";
+pub(crate) const WAL_SUFFIX: &str = "-wal";
+pub(crate) const SHM_SUFFIX: &str = "-shm";
+pub(crate) const JOURNAL_SUFFIX: &str = "-journal";
+pub(crate) const SQLITE_SIDECAR_SUFFIXES: [&str; 3] = [WAL_SUFFIX, SHM_SUFFIX, JOURNAL_SUFFIX];
 
 pub(crate) fn is_chat_directory_name(name: &str) -> bool {
     !name.is_empty()
@@ -148,7 +152,7 @@ pub(crate) fn prepare_v4_file(path: &Path, create: bool) -> io::Result<()> {
 
 pub(crate) fn repair_sqlite_sidecars(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
-    for suffix in ["-wal", "-shm"] {
+    for suffix in SQLITE_SIDECAR_SUFFIXES {
         let mut sidecar = path.as_os_str().to_owned();
         sidecar.push(suffix);
         private_file::repair_read_only(sidecar)?;

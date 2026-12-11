@@ -9,14 +9,13 @@ use std::{
 use garcon_base::log::Logger;
 use sha2::{Digest, Sha256};
 
-use crate::directories::{LEGACY_LEDGER_FILENAME, V4_LEDGER_FILENAME};
+use crate::directories::{
+    JOURNAL_SUFFIX, LEGACY_LEDGER_FILENAME, SQLITE_SIDECAR_SUFFIXES, V4_LEDGER_FILENAME, WAL_SUFFIX,
+};
 
 use super::{control::BuildControl, failure::MigrationFailure};
 
 pub(crate) const TEMPORARY_PREFIX: &str = "ledger-v4.sqlite.tmp.";
-const WAL_SUFFIX: &str = "-wal";
-const SHM_SUFFIX: &str = "-shm";
-const JOURNAL_SUFFIX: &str = "-journal";
 const HEADER_BYTES: usize = 100;
 const HASH_CHUNK_BYTES: usize = 1024 * 1024;
 
@@ -192,22 +191,13 @@ impl ChatFiles {
             && non_empty_size(&sidecar(&legacy, JOURNAL_SUFFIX))? == 0
             && self.source_generation()?.as_ref() == Some(expected))
     }
-
-    pub(super) fn remove_legacy(&self) -> io::Result<()> {
-        let legacy = self.legacy();
-        for file in sqlite_sidecars(&legacy).into_iter().chain([legacy]) {
-            private_file::repair_read_only(&file)?;
-            remove_if_exists(&file)?;
-        }
-        Ok(())
-    }
 }
 
 fn is_generated_temporary_name(name: &str) -> bool {
     let Some(generated) = name.strip_prefix(TEMPORARY_PREFIX) else {
         return false;
     };
-    let identifier = [WAL_SUFFIX, SHM_SUFFIX, JOURNAL_SUFFIX]
+    let identifier = SQLITE_SIDECAR_SUFFIXES
         .iter()
         .find_map(|suffix| generated.strip_suffix(suffix))
         .unwrap_or(generated);
@@ -226,11 +216,7 @@ pub fn wal(database: &Path) -> PathBuf {
 }
 
 pub fn sqlite_sidecars(database: &Path) -> [PathBuf; 3] {
-    [
-        sidecar(database, WAL_SUFFIX),
-        sidecar(database, SHM_SUFFIX),
-        sidecar(database, JOURNAL_SUFFIX),
-    ]
+    SQLITE_SIDECAR_SUFFIXES.map(|suffix| sidecar(database, suffix))
 }
 
 pub fn fingerprint(path: &Path) -> io::Result<Option<FileFingerprint>> {

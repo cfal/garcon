@@ -20,7 +20,9 @@ use super::{
     control::BuildControl,
     digest::RowDigest,
     failure::{FailureKind, MigrationFailure},
-    files::{ChatFiles, directory_barrier, fingerprint, is_published, non_empty_size},
+    files::{
+        ChatFiles, directory_barrier, fingerprint, is_published, non_empty_size, remove_database,
+    },
     prepare::{FinalName, claim_final_name},
     verifier::read_receipt,
 };
@@ -122,7 +124,7 @@ pub fn recover_under_custody(
             "The legacy ledger changed during recovery",
         ));
     }
-    if let Err(error) = files.remove_legacy() {
+    if let Err(error) = remove_database(&files.legacy()) {
         return Ok(RecoveryOutcome::Kept(format!(
             "the redundant legacy ledger could not be removed: {error}"
         )));
