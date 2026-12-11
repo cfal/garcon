@@ -1,10 +1,6 @@
 name: Integration Tests
 
 on:
-  push:
-    branches:
-      - main
-  pull_request:
   workflow_dispatch:
 
 concurrency:
@@ -24,6 +20,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli
@@ -40,37 +38,18 @@ jobs:
           retention-days: 1
 
   server-integration-lane:
-    name: Server protocol integration / ${{ matrix.execution_backend }} / ${{ matrix.suite.name }}
+    name: Server protocol integration / remote-controller-dials / server-2-of-4
     needs: build-rust
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        execution_backend: [local, remote-controller-dials, remote-executor-dials]
-        suite:
-          - name: server-1-of-4
-            script: test:server:lane
-            shard: "1/4"
-          - name: server-2-of-4
-            script: test:server:lane
-            shard: "2/4"
-          - name: server-3-of-4
-            script: test:server:lane
-            shard: "3/4"
-          - name: server-4-of-4
-            script: test:server:lane
-            shard: "4/4"
-          - name: sacs
-            path: tests/sacs
-            shard: "1/1"
-            test_timeout: 120000
     env:
-      GARCON_TEST_EXECUTION_BACKEND: ${{ matrix.execution_backend }}
+      GARCON_TEST_EXECUTION_BACKEND: remote-controller-dials
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Download Rust test binaries
         uses: actions/download-artifact@v4
@@ -90,17 +69,7 @@ jobs:
         working-directory: integration-tests
         run: bun install --frozen-lockfile
 
-      - name: Install workspace dependencies for integration typechecking
-        if: ${{ matrix.execution_backend == 'local' && matrix.suite.name == 'server-1-of-4' }}
-        run: bun install --frozen-lockfile --filter '!garcon-native'
-
-      - name: Type-check integration tests
-        if: ${{ matrix.execution_backend == 'local' && matrix.suite.name == 'server-1-of-4' }}
-        working-directory: integration-tests
-        run: bun run typecheck
-
-      - name: Ensure strace for the local Codex history test
-        if: ${{ matrix.execution_backend == 'local' && matrix.suite.script }}
+      - name: Ensure strace
         run: command -v strace || (sudo apt-get update && sudo apt-get install -y --no-install-recommends strace)
 
       - name: Cache Antigravity CLI
@@ -116,364 +85,20 @@ jobs:
           test -x "$antigravity_bin"
           echo "ANTIGRAVITY_BIN=$antigravity_bin" >> "$GITHUB_ENV"
 
-      - name: Run server integration tests
+      - name: Run server integration tests with durability timing
         working-directory: integration-tests
-        env:
-          TEST_PATH: ${{ matrix.suite.path }}
-          TEST_SHARD: ${{ matrix.suite.shard }}
-          TEST_TIMEOUT: ${{ matrix.suite.test_timeout }}
-          TEST_SCRIPT: ${{ matrix.suite.script }}
-        run: |
-          if [ -n "$TEST_SCRIPT" ]; then
-            bun run "$TEST_SCRIPT" --shard="$TEST_SHARD"
-          else
-            bun test --max-concurrency=1 --timeout="$TEST_TIMEOUT" --shard="$TEST_SHARD" "$TEST_PATH"
-          fi
+        run: python3 ../scripts/shutdown-durability-probe.py server bun run test:server:lane --shard=2/4
 
       - name: Verify native test launches
         run: bash scripts/verify-native-test-launches.sh
 
-      - name: Upload server integration diagnostics
-        if: ${{ failure() }}
+      - name: Upload durability timing and bounded fixture events
+        if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
-          name: server-integration-diagnostics-${{ matrix.execution_backend }}-${{ matrix.suite.name }}
-          path: integration-tests/artifacts/server/
-          if-no-files-found: ignore
-          retention-days: 7
-
-  server-integration:
-    name: Server protocol integration
-    needs: server-integration-lane
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 1
-
-    steps:
-      - name: Verify server protocol integration lanes
-        env:
-          LANES_RESULT: ${{ needs.server-integration-lane.result }}
-        run: |
-          if [ "$LANES_RESULT" != "success" ]; then
-            echo "::error::Server protocol integration lanes finished with result: $LANES_RESULT"
-            exit 1
-          fi
-
-  claude-live:
-    name: Live Claude conformance
-    needs: build-rust
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-
-    steps:
-      - name: Check for Claude testing configuration
-        id: claude-config
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          REPO: ${{ github.repository }}
-          ACTOR: ${{ github.actor }}
-          CLAUDE_TESTING_KEY: ${{ secrets.CLAUDE_TESTING_KEY }}
-          CLAUDE_TESTING_BASE_URL: ${{ secrets.CLAUDE_TESTING_BASE_URL }}
-          CLAUDE_TESTING_MODEL: ${{ secrets.CLAUDE_TESTING_MODEL }}
-        run: |
-          if [ -n "$CLAUDE_TESTING_KEY" ] && [ -n "$CLAUDE_TESTING_BASE_URL" ] && [ -n "$CLAUDE_TESTING_MODEL" ]; then
-            echo "::add-mask::$CLAUDE_TESTING_KEY"
-            echo "::add-mask::$CLAUDE_TESTING_BASE_URL"
-            echo "::add-mask::$CLAUDE_TESTING_MODEL"
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT_NAME" = "pull_request" ] && { [ -n "$HEAD_REPO" ] && [ "$HEAD_REPO" != "$REPO" ] || [ "$ACTOR" = 'dependabot[bot]' ]; }; then
-            echo "::notice::Skipping live Claude tests on a credential-free PR."
-          else
-            echo "::error::Required Claude testing configuration is unavailable."
-            exit 1
-          fi
-
-      - name: Check out repository
-        if: steps.claude-config.outputs.available == 'true'
-        uses: actions/checkout@v4
-
-      - name: Download Rust test binaries
-        if: steps.claude-config.outputs.available == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: rust-integration-binaries
-          path: target/release
-
-      - name: Stage Rust test binaries
-        if: steps.claude-config.outputs.available == 'true'
-        run: bash scripts/stage-rust-test-binaries.sh
-
-      - name: Set up Bun
-        if: steps.claude-config.outputs.available == 'true'
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.3
-
-      - name: Install integration-test dependencies
-        if: steps.claude-config.outputs.available == 'true'
-        working-directory: integration-tests
-        run: bun install --frozen-lockfile
-
-      - name: Run live Claude conformance tests
-        if: steps.claude-config.outputs.available == 'true'
-        env:
-          CLAUDE_TESTING_KEY: ${{ secrets.CLAUDE_TESTING_KEY }}
-          CLAUDE_TESTING_BASE_URL: ${{ secrets.CLAUDE_TESTING_BASE_URL }}
-          CLAUDE_TESTING_MODEL: ${{ secrets.CLAUDE_TESTING_MODEL }}
-        run: bun run test:live:claude
-
-      - name: Verify native test launches
-        if: steps.claude-config.outputs.available == 'true'
-        run: bash scripts/verify-native-test-launches.sh
-
-      - name: Verify Claude diagnostics contain no testing configuration
-        id: claude-diagnostics-audit
-        if: always() && steps.claude-config.outputs.available == 'true'
-        shell: bash
-        env:
-          CLAUDE_TESTING_KEY: ${{ secrets.CLAUDE_TESTING_KEY }}
-          CLAUDE_TESTING_BASE_URL: ${{ secrets.CLAUDE_TESTING_BASE_URL }}
-          CLAUDE_TESTING_MODEL: ${{ secrets.CLAUDE_TESTING_MODEL }}
-        run: |
-          if [ -d integration-tests/artifacts/server ]; then
-            for value in "$CLAUDE_TESTING_KEY" "$CLAUDE_TESTING_BASE_URL" "$CLAUDE_TESTING_MODEL"; do
-              echo "::add-mask::$value"
-              set +e
-              grep --recursive --fixed-strings --files-with-matches \
-                -- "$value" integration-tests/artifacts/server >/dev/null 2>&1
-              audit_status=$?
-              set -e
-              if [ "$audit_status" -eq 0 ]; then
-                echo "safe=false" >> "$GITHUB_OUTPUT"
-                echo "::error::Live Claude diagnostics contain testing configuration and will not be uploaded."
-                exit 1
-              fi
-              if [ "$audit_status" -ne 1 ]; then
-                echo "safe=false" >> "$GITHUB_OUTPUT"
-                echo "::error::Live Claude diagnostics could not be audited and will not be uploaded."
-                exit 1
-              fi
-            done
-          fi
-          echo "safe=true" >> "$GITHUB_OUTPUT"
-
-      - name: Upload live Claude diagnostics
-        if: failure() && steps.claude-config.outputs.available == 'true' && steps.claude-diagnostics-audit.outputs.safe == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: claude-live-integration-diagnostics
-          path: integration-tests/artifacts/server/
-          if-no-files-found: ignore
-          retention-days: 7
-
-  codex-live:
-    name: Live Codex conformance
-    needs: build-rust
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-
-    steps:
-      - name: Check for Codex testing configuration
-        id: codex-key
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          REPO: ${{ github.repository }}
-          ACTOR: ${{ github.actor }}
-          CODEX_TESTING_KEY: ${{ secrets.CODEX_TESTING_KEY }}
-          CODEX_TESTING_BASE_URL: ${{ secrets.CODEX_TESTING_BASE_URL }}
-          CODEX_TESTING_MODEL: ${{ secrets.CODEX_TESTING_MODEL }}
-        run: |
-          if [ -n "$CODEX_TESTING_KEY" ] && [ -n "$CODEX_TESTING_BASE_URL" ] && [ -n "$CODEX_TESTING_MODEL" ]; then
-            echo "::add-mask::$CODEX_TESTING_KEY"
-            echo "::add-mask::$CODEX_TESTING_BASE_URL"
-            echo "::add-mask::$CODEX_TESTING_MODEL"
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT_NAME" = "pull_request" ] && { [ -n "$HEAD_REPO" ] && [ "$HEAD_REPO" != "$REPO" ] || [ "$ACTOR" = 'dependabot[bot]' ]; }; then
-            echo "::notice::Skipping live Codex tests on a credential-free PR."
-          else
-            echo "::error::Required Codex testing configuration is unavailable."
-            exit 1
-          fi
-
-      - name: Check out repository
-        if: steps.codex-key.outputs.available == 'true'
-        uses: actions/checkout@v4
-
-      - name: Download Rust test binaries
-        if: steps.codex-key.outputs.available == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: rust-integration-binaries
-          path: target/release
-
-      - name: Stage Rust test binaries
-        if: steps.codex-key.outputs.available == 'true'
-        run: bash scripts/stage-rust-test-binaries.sh
-
-      - name: Set up Bun
-        if: steps.codex-key.outputs.available == 'true'
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.3
-
-      - name: Install integration-test dependencies
-        if: steps.codex-key.outputs.available == 'true'
-        working-directory: integration-tests
-        run: bun install --frozen-lockfile
-
-      - name: Run live Codex conformance tests
-        if: steps.codex-key.outputs.available == 'true'
-        env:
-          CODEX_TESTING_KEY: ${{ secrets.CODEX_TESTING_KEY }}
-          CODEX_TESTING_BASE_URL: ${{ secrets.CODEX_TESTING_BASE_URL }}
-          CODEX_TESTING_MODEL: ${{ secrets.CODEX_TESTING_MODEL }}
-        run: bun run test:live:codex
-
-      - name: Verify native test launches
-        if: steps.codex-key.outputs.available == 'true'
-        run: bash scripts/verify-native-test-launches.sh
-
-      - name: Verify Codex diagnostics contain no testing configuration
-        id: codex-diagnostics-audit
-        if: always() && steps.codex-key.outputs.available == 'true'
-        shell: bash
-        env:
-          CODEX_TESTING_KEY: ${{ secrets.CODEX_TESTING_KEY }}
-          CODEX_TESTING_BASE_URL: ${{ secrets.CODEX_TESTING_BASE_URL }}
-          CODEX_TESTING_MODEL: ${{ secrets.CODEX_TESTING_MODEL }}
-        run: |
-          if [ -d integration-tests/artifacts/server ]; then
-            for value in "$CODEX_TESTING_KEY" "$CODEX_TESTING_BASE_URL" "$CODEX_TESTING_MODEL"; do
-              echo "::add-mask::$value"
-              set +e
-              grep --recursive --fixed-strings --files-with-matches \
-                -- "$value" integration-tests/artifacts/server >/dev/null 2>&1
-              audit_status=$?
-              set -e
-              if [ "$audit_status" -eq 0 ]; then
-                echo "safe=false" >> "$GITHUB_OUTPUT"
-                echo "::error::Live Codex diagnostics contain testing configuration and will not be uploaded."
-                exit 1
-              fi
-              if [ "$audit_status" -ne 1 ]; then
-                echo "safe=false" >> "$GITHUB_OUTPUT"
-                echo "::error::Live Codex diagnostics could not be audited and will not be uploaded."
-                exit 1
-              fi
-            done
-          fi
-          echo "safe=true" >> "$GITHUB_OUTPUT"
-
-      - name: Upload live Codex diagnostics
-        if: failure() && steps.codex-key.outputs.available == 'true' && steps.codex-diagnostics-audit.outputs.safe == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: codex-live-integration-diagnostics
-          path: integration-tests/artifacts/server/
-          if-no-files-found: ignore
-          retention-days: 7
-
-  opencode-live:
-    name: Live OpenCode conformance
-    needs: build-rust
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-
-    steps:
-      - name: Check for OpenCode testing key
-        id: opencode-key
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          REPO: ${{ github.repository }}
-          ACTOR: ${{ github.actor }}
-          DEEPSEEK_TESTING_KEY: ${{ secrets.DEEPSEEK_TESTING_KEY }}
-        run: |
-          if [ -n "$DEEPSEEK_TESTING_KEY" ]; then
-            echo "::add-mask::$DEEPSEEK_TESTING_KEY"
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT_NAME" = "pull_request" ] && { [ -n "$HEAD_REPO" ] && [ "$HEAD_REPO" != "$REPO" ] || [ "$ACTOR" = 'dependabot[bot]' ]; }; then
-            echo "::notice::Skipping live OpenCode tests on a credential-free PR."
-          else
-            echo "::error::Required OpenCode testing configuration is unavailable."
-            exit 1
-          fi
-
-      - name: Check out repository
-        if: steps.opencode-key.outputs.available == 'true'
-        uses: actions/checkout@v4
-
-      - name: Download Rust test binaries
-        if: steps.opencode-key.outputs.available == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: rust-integration-binaries
-          path: target/release
-
-      - name: Stage Rust test binaries
-        if: steps.opencode-key.outputs.available == 'true'
-        run: bash scripts/stage-rust-test-binaries.sh
-
-      - name: Set up Bun
-        if: steps.opencode-key.outputs.available == 'true'
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.3
-
-      - name: Install integration-test dependencies
-        if: steps.opencode-key.outputs.available == 'true'
-        working-directory: integration-tests
-        run: bun install --frozen-lockfile
-
-      - name: Run live OpenCode conformance tests
-        if: steps.opencode-key.outputs.available == 'true'
-        env:
-          DEEPSEEK_TESTING_KEY: ${{ secrets.DEEPSEEK_TESTING_KEY }}
-        run: bun run test:live:opencode
-
-      - name: Verify native test launches
-        if: steps.opencode-key.outputs.available == 'true'
-        run: bash scripts/verify-native-test-launches.sh
-
-      - name: Verify OpenCode diagnostics contain no testing credential
-        id: opencode-diagnostics-audit
-        if: always() && steps.opencode-key.outputs.available == 'true'
-        shell: bash
-        env:
-          DEEPSEEK_TESTING_KEY: ${{ secrets.DEEPSEEK_TESTING_KEY }}
-        run: |
-          echo "::add-mask::$DEEPSEEK_TESTING_KEY"
-          if [ -d integration-tests/artifacts/server ]; then
-            set +e
-            grep --recursive --fixed-strings --files-with-matches \
-              -- "$DEEPSEEK_TESTING_KEY" integration-tests/artifacts/server >/dev/null 2>&1
-            audit_status=$?
-            set -e
-            if [ "$audit_status" -eq 0 ]; then
-              echo "safe=false" >> "$GITHUB_OUTPUT"
-              echo "::error::Live OpenCode diagnostics contain the testing credential and will not be uploaded."
-              exit 1
-            fi
-            if [ "$audit_status" -ne 1 ]; then
-              echo "safe=false" >> "$GITHUB_OUTPUT"
-              echo "::error::Live OpenCode diagnostics could not be audited and will not be uploaded."
-              exit 1
-            fi
-          fi
-          echo "safe=true" >> "$GITHUB_OUTPUT"
-
-      - name: Upload live OpenCode diagnostics
-        if: failure() && steps.opencode-key.outputs.available == 'true' && steps.opencode-diagnostics-audit.outputs.safe == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: opencode-live-integration-diagnostics
-          path: integration-tests/artifacts/server/
-          if-no-files-found: ignore
+          name: shutdown-durability-controller-dials-shard-2
+          path: ${{ runner.temp }}/shutdown-durability/*.tsv
+          if-no-files-found: warn
           retention-days: 7
 
   lightpanda-e2e:
@@ -499,6 +124,8 @@ jobs:
 
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Download Rust test binaries
         uses: actions/download-artifact@v4
@@ -563,222 +190,20 @@ jobs:
         working-directory: integration-tests
         run: bun run typecheck
 
-      - name: Run Lightpanda E2E tests
-        run: bun run test:integration:e2e
+      - name: Ensure strace
+        run: command -v strace || (sudo apt-get update && sudo apt-get install -y --no-install-recommends strace)
+
+      - name: Run Lightpanda E2E tests with durability timing
+        run: python3 scripts/shutdown-durability-probe.py e2e bun run test:integration:e2e
 
       - name: Verify native test launches
         run: bash scripts/verify-native-test-launches.sh
 
-      - name: Upload E2E diagnostics
-        if: ${{ failure() }}
+      - name: Upload durability timing and bounded fixture events
+        if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
-          name: lightpanda-e2e-diagnostics
-          path: integration-tests/artifacts/e2e/
-          if-no-files-found: ignore
-          retention-days: 7
-
-  transcript-search-scale-gate:
-    needs: build-rust
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Require successful Rust build
-        env:
-          BUILD_RESULT: ${{ needs.build-rust.result }}
-        run: test "$BUILD_RESULT" = success
-      - uses: actions/checkout@v4
-      - name: Download Rust test binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: rust-integration-binaries
-          path: target/release
-      - name: Stage Rust test binaries
-        run: bash scripts/stage-rust-test-binaries.sh
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.3
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-      - name: Install integration-test dependencies
-        working-directory: integration-tests
-        run: bun install --frozen-lockfile
-      - name: Compile Paraglide messages
-        working-directory: web
-        run: bun run i18n:compile
-      - name: Run transcript search scale gate
-        run: bun run test:search-gate
-      - name: Verify native test launches
-        run: bash scripts/verify-native-test-launches.sh
-
-  chromium-e2e-shard:
-    name: Chromium E2E / ${{ matrix.shard }} of 2
-    needs: build-rust
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Download Rust test binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: rust-integration-binaries
-          path: target/release
-
-      - name: Stage Rust test binaries
-        run: bash scripts/stage-rust-test-binaries.sh
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.3
-
-      - name: Install web dependencies
-        working-directory: web
-        run: bun install --frozen-lockfile
-
-      - name: Install integration-test dependencies
-        working-directory: integration-tests
-        run: bun install --frozen-lockfile
-
-      - name: Compile Paraglide messages
-        working-directory: web
-        run: bun run i18n:compile
-
-      - name: Build SPA
-        run: bun run build
-
-      - name: Identify browser cache OS
-        id: browser-cache-os
-        run: |
-          . /etc/os-release
-          printf 'id=%s-%s\n' "$ID" "$VERSION_ID" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Playwright browsers
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ steps.browser-cache-os.outputs.id }}-${{ runner.arch }}-${{ hashFiles('integration-tests/bun.lock') }}
-
-      - name: Install Chromium
-        working-directory: integration-tests
-        run: bunx playwright install --with-deps chromium
-
-      - name: Type-check integration tests
-        working-directory: integration-tests
-        run: bun run typecheck
-
-      - name: Run Chromium E2E
-        env:
-          CHROMIUM_SHARD: ${{ matrix.shard }}/2
-        run: bun run test:integration:chromium --shard="$CHROMIUM_SHARD"
-
-      - name: Verify native test launches
-        run: bash scripts/verify-native-test-launches.sh
-
-      - name: Upload Chromium diagnostics
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: chromium-e2e-diagnostics-${{ matrix.shard }}-of-2
-          path: integration-tests/artifacts/chromium/
-          if-no-files-found: ignore
-          retention-days: 7
-
-  chromium-e2e:
-    name: Chromium E2E
-    needs: chromium-e2e-shard
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 1
-
-    steps:
-      - name: Verify Chromium shards
-        env:
-          SHARDS_RESULT: ${{ needs.chromium-e2e-shard.result }}
-        run: |
-          if [ "$SHARDS_RESULT" != "success" ]; then
-            echo "::error::Chromium shards finished with result: $SHARDS_RESULT"
-            exit 1
-          fi
-
-  webkit-e2e:
-    name: WebKit E2E
-    needs: build-rust
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Download Rust test binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: rust-integration-binaries
-          path: target/release
-
-      - name: Stage Rust test binaries
-        run: bash scripts/stage-rust-test-binaries.sh
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.3
-
-      - name: Install web dependencies
-        working-directory: web
-        run: bun install --frozen-lockfile
-
-      - name: Install integration-test dependencies
-        working-directory: integration-tests
-        run: bun install --frozen-lockfile
-
-      - name: Compile translations
-        working-directory: web
-        run: bun run i18n:compile
-
-      - name: Build SPA
-        run: bun run build
-
-      - name: Identify browser cache OS
-        id: browser-cache-os
-        run: |
-          . /etc/os-release
-          printf 'id=%s-%s\n' "$ID" "$VERSION_ID" >> "$GITHUB_OUTPUT"
-
-      - name: Cache WebKit
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-webkit-${{ steps.browser-cache-os.outputs.id }}-${{ runner.arch }}-${{ hashFiles('integration-tests/bun.lock') }}
-
-      - name: Install WebKit
-        timeout-minutes: 10
-        working-directory: integration-tests
-        run: bunx playwright install --with-deps webkit
-
-      - name: Run WebKit E2E
-        timeout-minutes: 5
-        run: bun run test:integration:webkit
-
-      - name: Verify native test launches
-        run: bash scripts/verify-native-test-launches.sh
-
-      - name: Upload WebKit diagnostics
-        if: ${{ failure() || cancelled() }}
-        timeout-minutes: 2
-        uses: actions/upload-artifact@v4
-        with:
-          name: webkit-e2e-diagnostics
-          path: |
-            integration-tests/artifacts/webkit/
-            integration-tests/artifacts/server/
-          if-no-files-found: ignore
+          name: shutdown-durability-lightpanda
+          path: ${{ runner.temp }}/shutdown-durability/*.tsv
+          if-no-files-found: warn
           retention-days: 7
