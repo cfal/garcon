@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use garcon_contract::workflows::{
     WorkflowCause, WorkflowDiagnostic, WorkflowOperationKind, WorkflowOperationStatus,
-    WorkflowSeverity,
+    WorkflowSeverity, workflow_data_digest,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -978,6 +978,9 @@ fn accept_occurrence(
     validation::id("signalId", occurrence.signal_id)?;
     validation::id("itemKey", occurrence.item_key)?;
     validation::id("digest", occurrence.digest)?;
+    if workflow_data_digest(occurrence.data) != occurrence.digest {
+        return Err(invalid("The signal digest does not match its data."));
+    }
     let identity = occurrence_id(
         occurrence.producer_operation_id,
         occurrence.signal_id,

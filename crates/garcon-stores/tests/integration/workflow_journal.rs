@@ -15,7 +15,7 @@ use std::{
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use garcon_contract::workflows::{
     WorkflowBundle, WorkflowCause, WorkflowOperationKind, WorkflowOperationStatus, WorkflowProgram,
-    WorkflowTarget,
+    WorkflowTarget, workflow_data_digest,
 };
 use garcon_js::clock::ManualClock;
 use garcon_stores::workflows::{
@@ -817,7 +817,7 @@ fn signal_items_are_keyed_per_producer_and_close_once() {
             signal_id: "finding".into(),
             item_key: key.into(),
             data: BTreeMap::from([("text".into(), json!("manual"))]),
-            digest: format!("digest-{key}"),
+            digest: workflow_data_digest(&BTreeMap::from([("text".into(), json!("manual"))])),
         }))
     };
     assert_eq!(
@@ -825,15 +825,16 @@ fn signal_items_are_keyed_per_producer_and_close_once() {
         WorkflowStoreErrorKind::Conflict
     );
     harness.claim(&research.id, "a");
-    let signal = |key: &str, digest: &str, attempt: u32| {
+    let signal = |key: &str, text: &str, attempt: u32| {
+        let data = BTreeMap::from([("text".into(), json!(text))]);
         harness.block(harness.journal.record_signal(SignalRequest {
             run_id: RUN.into(),
             producer_operation_id: research.id.clone(),
             attempt,
             signal_id: "finding".into(),
             item_key: key.into(),
-            data: BTreeMap::from([("text".into(), json!(digest))]),
-            digest: digest.into(),
+            digest: workflow_data_digest(&data),
+            data,
         }))
     };
     let SignalOutcome::Recorded {
@@ -859,6 +860,17 @@ fn signal_items_are_keyed_per_producer_and_close_once() {
         kind(signal("F-8", "other", 2)),
         WorkflowStoreErrorKind::NotFound
     );
+    let forged = harness.block(harness.journal.record_signal(SignalRequest {
+        run_id: RUN.into(),
+        producer_operation_id: research.id.clone(),
+        attempt: 1,
+        signal_id: "finding".into(),
+        item_key: "F-forged".into(),
+        data: BTreeMap::from([("text".into(), json!("payload"))]),
+        digest: workflow_data_digest(&BTreeMap::from([("text".into(), json!("other"))])),
+    }));
+    assert_eq!(kind(forged), WorkflowStoreErrorKind::Invalid);
+    assert!(harness.journal.is_available());
     assert!(matches!(
         manual("manual", "F-9").unwrap(),
         SignalOutcome::Recorded { .. }
@@ -1221,7 +1233,7 @@ fn reads_are_paged_and_payloads_are_bounded() {
                 signal_id: "finding".into(),
                 item_key: format!("F-{item}"),
                 data: BTreeMap::new(),
-                digest: format!("digest-{item}"),
+                digest: workflow_data_digest(&BTreeMap::new()),
             }))
             .unwrap();
     }
