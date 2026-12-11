@@ -10,9 +10,7 @@ use std::{
 };
 
 use crate::{
-    ShellIntegration,
-    native_store::{NativeLog, testing as store_testing},
-    output::COMMAND_OUTPUT_BYTES,
+    ShellIntegration, native_store::testing as store_testing, output::COMMAND_OUTPUT_BYTES,
 };
 use futures::{FutureExt, TryStreamExt};
 use garcon_base::errors::abort_error;
@@ -417,13 +415,16 @@ fn reject_inserts(path: &str, condition: &str, message: &str) {
 
 fn reject_records(condition: &'static str, message: &'static str) -> impl Drop {
     store_testing::set_hooks(
-        Some(Rc::new(move |log: &NativeLog| {
-            log.execute_batch(&format!(
-                "CREATE TRIGGER reject_records BEFORE INSERT ON records
-                WHEN {condition}
-                BEGIN SELECT RAISE(FAIL, '{message}'); END;"
-            ))
-            .unwrap();
+        Some(store_testing::on_open_async(move |log| {
+            Box::pin(async move {
+                log.execute_batch(&format!(
+                    "CREATE TRIGGER reject_records BEFORE INSERT ON records
+                    WHEN {condition}
+                    BEGIN SELECT RAISE(FAIL, '{message}'); END;"
+                ))
+                .await
+                .unwrap();
+            })
         })),
         None,
     )
@@ -440,14 +441,12 @@ shell_test!(
         .unwrap();
         assert!(f.integration.auth.is_none());
         assert!(f.integration.single_query.is_none());
-        assert_eq!(
-            f.integration
-                .literal_execution
-                .as_ref()
-                .unwrap()
-                .selection_label,
-            "Mode"
-        );
+        let literal = f.integration.literal_execution.as_ref().unwrap();
+        assert_eq!(literal.selection_label, "Mode");
+        assert_eq!(literal.command_models, ["sh", "bash", "zsh", "fish"]);
+        for notes in ["notes", "notes-markdown"] {
+            assert!(!literal.runs_commands(notes));
+        }
         assert!(
             f.integration
                 .readiness
@@ -566,6 +565,8 @@ shell_test!(
             .collect();
         assert_eq!(models, ["notes", "notes-markdown"]);
         assert_eq!(catalog.default_model, "notes");
+        let literal = f.integration.literal_execution.as_ref().unwrap();
+        assert!(models.iter().all(|model| !literal.runs_commands(model)));
         let presentation = UserMessagePresentation::Collapsed;
         let prompt = "  /md **Synthetic note**\n$(touch never-executed)\n<garcon-get-chat-id />  ";
         for model in ["notes", "notes-markdown"] {
@@ -961,8 +962,10 @@ shell_test!(
     |f| {
         let cancellation = CancellationToken::new();
         let cancelled = cancellation.clone();
-        let _reset =
-            store_testing::set_hooks(Some(Rc::new(move |_: &NativeLog| cancelled.cancel())), None);
+        let _reset = store_testing::set_hooks(
+            Some(store_testing::on_open(move |_| cancelled.cancel())),
+            None,
+        );
         f.integration
             .execution
             .start(
@@ -1123,7 +1126,7 @@ shell_test!(
         let producers = f.integration.producers.clone();
         let binding = f.producer_binding.clone();
         let _reset = store_testing::set_hooks(
-            Some(Rc::new(move |_: &NativeLog| {
+            Some(store_testing::on_open(move |_| {
                 producers.detach(binding.clone())
             })),
             None,

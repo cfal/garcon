@@ -1,17 +1,20 @@
 use std::{error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::{domain_error::DomainError, errors::is_abort_error, http_body::MalformedJsonError};
+use garcon_base::{
+    domain_error::DomainError, errors::is_abort_error, http_body::MalformedJsonError,
+};
 use garcon_contract::{
     error_codes::ErrorCode,
     workflows::{
         WorkflowAbandonRequest, WorkflowAddOperationRequest, WorkflowBudgetPreviewRequest,
-        WorkflowBundleResponse, WorkflowDecideRequest, WorkflowDefinition, WorkflowDefinitionResponse,
-        WorkflowDefinitionsResponse, WorkflowExtendBudgetRequest, WorkflowItemRequest, WorkflowPreviewRequest,
-        WorkflowPreviewResponse, WorkflowPublishRequest, WorkflowRetryRequest, WorkflowRun,
-        WorkflowRunCommand, WorkflowRunDetail, WorkflowRunResponse, WorkflowRunsResponse,
-        WorkflowSimulateRequest, WorkflowSimulateResponse, WorkflowStartRequest,
-        WorkflowValidateRequest, WorkflowValidateResponse,
+        WorkflowBundleResponse, WorkflowDecideRequest, WorkflowDefinition,
+        WorkflowDefinitionResponse, WorkflowDefinitionsResponse, WorkflowExtendBudgetRequest,
+        WorkflowItemRequest, WorkflowPreviewRequest, WorkflowPreviewResponse,
+        WorkflowPublishRequest, WorkflowRetryRequest, WorkflowRun, WorkflowRunCommand,
+        WorkflowRunDetail, WorkflowRunResponse, WorkflowRunsResponse, WorkflowSimulateRequest,
+        WorkflowSimulateResponse, WorkflowStartRequest, WorkflowValidateRequest,
+        WorkflowValidateResponse,
     },
 };
 use garcon_interface::resources::ExecutorResult;
@@ -222,12 +225,16 @@ pub fn create_workflow_authoring_routes(authoring: Rc<dyn WorkflowAuthoring>) ->
             let authoring = authoring.clone();
             async move {
                 match action {
-                    Authoring::Validate => {
-                        respond(authoring.validate(&access, request_body(request).await?).await)
-                    }
-                    Authoring::Simulate => {
-                        respond(authoring.simulate(&access, request_body(request).await?).await)
-                    }
+                    Authoring::Validate => respond(
+                        authoring
+                            .validate(&access, request_body(request).await?)
+                            .await,
+                    ),
+                    Authoring::Simulate => respond(
+                        authoring
+                            .simulate(&access, request_body(request).await?)
+                            .await,
+                    ),
                 }
             }
         });

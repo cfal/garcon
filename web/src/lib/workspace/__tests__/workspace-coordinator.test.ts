@@ -264,6 +264,7 @@ function createHarness(
 			needsCloseConfirmation: () => false,
 			disposeSurface: () => {},
 			draft: () => null,
+			run: () => null,
 		},
 		singletons,
 		gitMutations: {

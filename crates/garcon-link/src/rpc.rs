@@ -1,3 +1,4 @@
+use garcon_base::panic_containment::test_fault::{self, Reached};
 use garcon_base::subscription::Subscription;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -15,6 +16,7 @@ use tokio::task::{JoinHandle, spawn_local};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use crate::fault_points;
 use crate::limits::{BULK_CONTROL_BYTES, RPC_INSTALLATION_CALL_LIMIT};
 use crate::message_session::SessionError;
 use crate::rpc_admission::{RpcAdmission, RpcAdmissionBudgets, RpcAdmissionLease};
@@ -409,7 +411,10 @@ impl ExecutorRpc {
     }
 
     pub fn offer_producer(&self, payload: String) -> bool {
-        !self.retired() && self.transport.channel.offer(payload)
+        !self.retired()
+            && test_fault::reach_blocking(fault_points::PRODUCER_OFFER, &self.transport.id)
+                == Reached::Proceed
+            && self.transport.channel.offer(payload)
     }
 
     pub fn set_producer_ack_handler(&self, handler: ProducerAckHandler) {

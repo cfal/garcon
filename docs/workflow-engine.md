@@ -6,7 +6,7 @@ A workflow connects ordinary Garcon chats, literal Shell commands and user decis
 
 ## An example
 
-This is the proposed host API, illustrated with a complete entry file. The Lua control flow is ordinary Lua; the named constructors and methods are supplied by Garcon. Declarations are evaluated without performing work. Defaults, including executor and permission mode, are resolved and shown before launch.
+The following complete entry uses ordinary Lua control flow and Garcon's action constructors. Loading a declaration performs no work. Defaults, including executor and permission mode, are resolved and shown before launch.
 
 ```lua
 local writer = agent {
@@ -40,7 +40,7 @@ return workflow {
 
 **Read the trace:** first approval creates one chat and no fix. Reject twice, then approve: Write creates A; the first Fix forks A into B; the second Fix forks B into C. The result is C. The feedback is the human decision's text, not part of A's checkpoint. A later human message in A never enters B. To fork a particular earlier draft instead, keep its completion in a separate Lua variable and pass *that* checkpoint. Two parallel draft chains do not share a mutable "latest draft."
 
-The choice array is also the display order. An accepted answer contains `choice` plus only the validated fields of that choice. A complete text-producing agent result contains `text` and a host-minted `checkpoint`; a command result instead exposes its exit and bounded output. The declared prompt is the instruction. The argument record is supplied separately as named input data (canonical JSON, sorted keys), never evaluated as Lua, re-interpolated into another prompt or substituted into Shell code. The intent digest covers both.
+The choice array is also the display order. An accepted answer contains `choice` plus only the validated fields of that choice. A successful agent result contains `text` and a host-minted `checkpoint`; a command result instead exposes its exit and bounded output. For an agent, Garcon sends the declared prompt followed by a `Workflow input (JSON):` section when the argument record is nonempty. For a Shell command, the record is an environment value, never substituted into the script. Use non-secret input: the data is visible in the trace and to the selected agent or command.
 
 A review can have any number of passes without the author guessing a number in advance. That is not permission to run forever: a finite launch budget limits new work. At exhaustion retain the pending operation, feedback and checkpoint, report **needs attention**, and issue no further effect. Approving a final draft is different from exhausting a budget. An unknown, failed or stopped turn is not a verdict the script can accidentally treat as approval.
 
@@ -73,6 +73,10 @@ Declare workflow inputs, choice fields and signal payload fields using `text`, `
 
 A source bundle names one entry and contains at most 64 UTF-8 files, with 1 MiB total across paths and file contents. Paths are slash-separated, relative to the selected root, and at most 512 UTF-8 bytes. Include helpers and prompt files explicitly. The digest covers the entry path and each path's exact contents: even a line-ending edit changes the snapshot. Opening the same relative path on a different executor does not authorize a switch to that executor.
 
+When a JSON input passes through Lua, records remain records and arrays remain arrays, including empty ones. A newly authored empty Lua table has no keys to distinguish the two shapes: as a nested JSON value or a return value, `{}` becomes `[]`. At a call site that requires a record, such as `writer:run {}`, it means an empty argument record.
+
+Each evaluation has independent safety limits: 10 seconds, 100 million Lua instructions, 64 MiB of Lua heap, 512 call frames, 1,000 operations, 1,000 branches and 1,000 signal items per producer. The host also limits retained declarations to 1 MiB, individual data values to 256 KiB and trace data to 2 MiB. Literal Shell input has a separate 16 KiB UTF-8 JSON limit so it fits in one environment variable. Increasing a run's launch budget does not raise any of these limits.
+
 ## What the graph means
 
 | Term | Definition |
@@ -99,6 +103,8 @@ flowchart LR
 A solid link is a cause; a dashed link is chat lineage. A prompt consumes only explicit inputs plus the chosen conversation. A run is an acyclic history of activations even when the program contains loops. Results can arrive in any order; the journal records which occurrence was accepted. A join combines results, not transcripts. Source location is navigation metadata: ten passes may all point to the same line.
 
 ## The web experience
+
+To try the starter without starting any chats, open **Workflows → New workflow**, choose **Request changes twice** in **Simulation**, and run the scenario. Inspect the two Fix operations: each has a different fork source. Switch to the list to see the same operations in order. For a file-backed workflow, choose **New workflow from files**, select the owning executor and folder, list the entry and helpers, then **Capture files**. This freezes the captured bytes; it does not save unsaved Files buffers to disk.
 
 **Workflow editor** means a source editor, not the graph builder formerly called Studio. New Workflow opens a Lua starter; Open selects a definition or file on its owning executor. The editor provides Lua highlighting, indentation, undo, find, keyboard save, line/column diagnostics and a list of errors that jumps to the relevant file and range. Keep the draft, selection, scroll and dirty state across tab switches. A diagnostic or background refresh must not move focus. Syntax highlighting is not validation; Rust validates the exact bundle. Conflicting saves preserve the local draft and expose comparison/reload/save-as choices. Source export contains authored files, never run inputs, grants or transcripts; literal secrets in source are still exported.
 
@@ -148,7 +154,7 @@ A producer emits a signal at the end of a live assistant message, on its own lin
 <garcon-workflow-signal signal="finding" key="F-7">{"text":"Missing example."}</garcon-workflow-signal>
 ```
 
-The payload must match the declaration. Consumers receive the item key and data; the collection for each consumer is an array of `{key, value}` records. In a simulation, submit a `signal` observation for the producer, not a real chat message. To finish intake, supply its successful final response and then a `close` observation. A temporarily empty list is not a close.
+Signal names begin with a lowercase ASCII letter and may contain lowercase letters, digits and underscores, up to 64 bytes. An item key has 1 to 256 UTF-8 bytes, without surrounding whitespace or control characters. These rules also apply in simulation. The payload must match the declaration. Consumers receive the item key and data; the collection for each consumer is an array of `{key, value}` records. In a simulation, submit a `signal` observation for the producer, not a real chat message. To finish intake, supply its successful final response and then a `close` observation. A temporarily empty list is not a close.
 
 **Point forks.** At trusted successful settlement capture the exact view and ordinal before a later human turn. The [existing prompted fork](https://github.com/cfal/garcon/blob/f7a98f7586f7773106ba517ffcfd8eba5bd4d6c8/crates/garcon-execution/src/fork_commands.rs#L201-L210) currently selects the tip. The workflow operation must carry both point fields through first-turn admission and require a materialized native point on the source executor. The [ordinary fork contract](transcript-ledger-v5-design.md#123-fork) supports native forks for specific providers and can otherwise create a sessionless child. Do not silently downgrade, append to the source or choose another provider. A stale view, missing source, unsupported mode or unproved checkpoint blocks. Source authorization and the child's approved settings both apply. Independent forked writers sharing a checkout still see each other's writes.
 

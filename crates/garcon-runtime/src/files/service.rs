@@ -6,12 +6,12 @@ use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop::spawn_started;
-use garcon_base::executor_path::{to_executor_path, to_native_path};
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::path_boundary::{
     ProjectPathError, assert_real_within_base, resolve_real_within_base,
 };
 use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::executor_path::{to_executor_path, to_native_path};
 use garcon_contract::file_contracts::{
     CanonicalFileIdentity, DirectoryEntry, DirectoryNameProblem, FileRevisionResponse,
     FileSaveConflictResolution, FileTreeDirectory, FileTreeEntry, FileTreeEntryType,
@@ -418,14 +418,18 @@ impl ExecutionFilesService for FilesService {
         .await
     }
 
-    async fn read(
+    async fn read_bounded(
         &self,
-        request: ExecutionFileTarget,
+        request: garcon_interface::files::ExecutionFileReadRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ExecutionFileRead> {
         self.run_content(options.as_ref(), |this| async move {
-            let target = this.target(&request).await?;
-            let result = read_versioned_file(&target, VersionedReadOptions::default()).await?;
+            let target = this.target(&request.target).await?;
+            let mut bounds = VersionedReadOptions::default();
+            if let Some(limit) = request.max_bytes {
+                bounds.max_bytes = limit.min(bounds.max_bytes);
+            }
+            let result = read_versioned_file(&target, bounds).await?;
             Ok(ExecutionFileRead {
                 bytes: result.bytes,
                 path: to_executor_path(&target, None),

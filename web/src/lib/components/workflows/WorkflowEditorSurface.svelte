@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import X from '@lucide/svelte/icons/x';
 	import type { WorkflowSourceRef } from '$shared/workflow-types';
 	import { getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
@@ -8,10 +9,12 @@
 	import type { WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowEditorToolbar from './WorkflowEditorToolbar.svelte';
+	import WorkflowManifestPanel from './WorkflowManifestPanel.svelte';
 	import WorkflowPaneResizer from './WorkflowPaneResizer.svelte';
 	import WorkflowProblems from './WorkflowProblems.svelte';
 	import WorkflowSimulationPanel from './WorkflowSimulationPanel.svelte';
 	import WorkflowSourceEditor from './WorkflowSourceEditor.svelte';
+	import { retainedLayoutWidth } from './workflow-layout-width.js';
 	import './workflows.css';
 
 	const WIDE_EDITOR_PX = 900;
@@ -42,10 +45,16 @@
 		session ? !session.validation.isCurrent(session.bundle) && session.validation.result !== null : false,
 	);
 
-	$effect(() => frame.provideRenderer(host));
+	$effect(() => untrack(() => frame.provideRenderer(host)));
+	$effect(() => {
+		if (!visible) return;
+		untrack(() => {
+			if (!host.attached) void host.attach();
+		});
+	});
 
 	function showSourceRef(ref: WorkflowSourceRef): void {
-		session?.showSource(ref);
+		session?.showSource(ref, presentation);
 	}
 
 	function selectPane(pane: WorkflowEditorPane): void {
@@ -56,7 +65,7 @@
 <div
 	class="flex h-full min-h-0 flex-col bg-background"
 	style:display={visible ? undefined : 'none'}
-	bind:clientWidth={width}
+	{@attach retainedLayoutWidth((next) => (width = next))}
 	data-workflow-editor-surface={surfaceId}
 >
 	{#if !workflows.ownerReady}
@@ -101,12 +110,20 @@
 					style:flex-grow={wide ? 0 : 1}
 				>
 					<div class="min-h-0 flex-1">
-						<WorkflowSourceEditor
-							view={session.view}
-							{host}
-							primary
-							label={m.workflow_source_label()}
-						/>
+						{#if session.manifest}
+							<WorkflowManifestPanel
+								manifest={session.manifest}
+								onOpenFile={(path) =>
+									session.showSource({ bundleDigest: '', relativeFile: path, line: 1 }, presentation)}
+							/>
+						{:else}
+							<WorkflowSourceEditor
+								view={session.view}
+								{host}
+								primary
+								label={m.workflow_source_label()}
+							/>
+						{/if}
 					</div>
 					<div class="max-h-[30%] shrink-0 overflow-auto border-t border-border">
 						<WorkflowProblems

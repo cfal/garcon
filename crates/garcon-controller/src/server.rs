@@ -24,15 +24,14 @@ use std::rc::Rc;
 
 use garcon_base::event_loop::report_slow_steps;
 use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
-use garcon_base::executor_path::to_executor_path;
 use garcon_base::log::{Logger, create_logger};
 use garcon_base::panic_containment::{contain_future, test_fault};
 use garcon_base::runtime_thread::build_server_runtime;
-use garcon_base::server_runtime::{ServerListener, advertised_server_url, log_server_ready};
 use garcon_base::shutdown_signal::ShutdownSignal;
 use garcon_base::subscription::Subscription;
 use garcon_base::timer_resolution::HighResolutionTimerGuard;
 use garcon_chats::chat_id_allocator::ChatIdAllocator;
+use garcon_contract::executor_path::to_executor_path;
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
 use garcon_contract::git_execution::GH_DETAIL_TIMEOUT_MS;
 use garcon_contract::server_runtime::CliContext;
@@ -65,6 +64,7 @@ use garcon_http::routes::{
     terminals::create_terminal_routes,
     ticket_projects::create_ticket_project_routes,
     tickets::create_ticket_routes,
+    workflows::capture::create_workflow_capture_routes,
 };
 use garcon_http::ws::{
     BrowserSocketLimits, BrowserSocketOptions, BrowserSockets, CHAT_TOPIC, ExecutorSockets,
@@ -93,11 +93,12 @@ use super::chat_surface::{ChatSurfaceOptions, start_chat_surface};
 use super::config::{ServerConfig, help_text};
 use super::execution::LocalExecutor;
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
-use super::pull_request_reviews::setup_worker::PullRequestReviewsRuntime;
 use super::scheduled_prompts::{ScheduledPromptDeps, ScheduledPrompts};
+use super::server_runtime::{ServerListener, advertised_server_url, log_server_ready};
 use super::workspace_features::{WorkspaceFeaturesOptions, compose_workspace_features};
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
 use super::workspace_version::open_workspace;
+use garcon_pull_request_reviews::setup_worker::PullRequestReviewsRuntime;
 
 pub use garcon_base::panic_containment::install_panic_hook;
 pub use garcon_base::runtime_thread::run_on_server_thread;
@@ -501,14 +502,14 @@ async fn bind_controller(
     )
     .await;
     #[cfg(not(test))]
-    let prepared_reviews = super::pull_request_reviews::setup_worker::prepare_reviews(
+    let prepared_reviews = garcon_pull_request_reviews::setup_worker::prepare_reviews(
         lease.workspace_dir(),
         clock.now_ms(),
     )
     .await;
     #[cfg(test)]
     let prepared_reviews =
-        super::pull_request_reviews::setup_worker::prepare_reviews_with_test_options(
+        garcon_pull_request_reviews::setup_worker::prepare_reviews_with_test_options(
             lease.workspace_dir(),
             clock.now_ms(),
             std::mem::take(&mut resources.test.review_store),

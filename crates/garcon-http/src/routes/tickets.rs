@@ -117,7 +117,11 @@ fn mutation_payload<'de, D: Deserializer<'de>>(
 
 pub(super) fn ticket_request<T: DeserializeOwned>(raw: &Value) -> Result<T, Box<dyn Error>> {
     deserialize_request(raw, ErrorCode::TICKET_VALIDATION_FAILED.as_str()).map_err(|invalid| {
-        ticket_error(ErrorCode::TICKET_VALIDATION_FAILED, invalid.message()).into()
+        if invalid.is_unsupported_shape() {
+            invalid.into()
+        } else {
+            ticket_error(ErrorCode::TICKET_VALIDATION_FAILED, invalid.message()).into()
+        }
     })
 }
 

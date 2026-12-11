@@ -212,6 +212,9 @@ POST /api/v1/snippets/expand
 POST /api/v1/terminals
 POST /api/v1/tickets/mutate
 POST /api/v1/tickets/project-default
+POST /api/v1/workflows/capture
+POST /api/v1/workflows/simulate
+POST /api/v1/workflows/validate
 PUT /api/v1/api-provider-assignments
 PUT /api/v1/api-providers
 PUT /api/v1/app/folders

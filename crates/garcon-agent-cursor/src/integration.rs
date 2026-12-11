@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
+use garcon_agents_acp::{
+    agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
+    execution::AcpExecution,
+    shutdown::AcpShutdown,
+};
 use garcon_agents_common::{
-    acp::{
-        agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
-        execution::AcpExecution,
-        shutdown::AcpShutdown,
-    },
     catalog::model_catalog::ModelCatalog,
     execution::{
         producer_adapter::create_agent_producer_adapter,

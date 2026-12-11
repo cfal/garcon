@@ -1,7 +1,7 @@
 use garcon_agent_claude::ClaudeAgentIntegration;
-use garcon_agent_direct_anthropic_compatible::DirectAnthropicCompatibleIntegration;
-use garcon_agent_direct_openai_compatible::DirectOpenAiCompatibleIntegration;
-use garcon_agent_direct_openai_responses_compatible::DirectOpenAiResponsesCompatibleIntegration;
+use garcon_agent_direct::DirectAnthropicCompatibleIntegration;
+use garcon_agent_direct::DirectOpenAiCompatibleIntegration;
+use garcon_agent_direct::DirectOpenAiResponsesCompatibleIntegration;
 use garcon_agent_opencode::OpenCodeAgentIntegration;
 use garcon_interface::integration::AgentIntegrationClass;
 
@@ -58,6 +58,12 @@ mod tests {
         "shell",
     ];
 
+    const DIRECT_INTEGRATIONS: [&str; 3] = [
+        "direct-openai-responses-compatible",
+        "direct-openai-compatible",
+        "direct-anthropic-compatible",
+    ];
+
     #[derive(Deserialize)]
     struct Metadata {
         packages: Vec<Package>,
@@ -96,12 +102,13 @@ mod tests {
             .dependencies
             .into_iter()
             .filter(|dependency| dependency.kind.is_none())
-            .filter_map(|dependency| {
-                dependency
-                    .name
-                    .strip_prefix("garcon-agent-")
-                    .map(str::to_owned)
-            })
+            .flat_map(
+                |dependency| match dependency.name.strip_prefix("garcon-agent-") {
+                    Some("direct") => DIRECT_INTEGRATIONS.map(str::to_owned).to_vec(),
+                    Some(id) => vec![id.to_owned()],
+                    None => Vec::new(),
+                },
+            )
             .filter(|id| id != "shell" || cfg!(any(target_os = "linux", target_os = "macos")))
             .collect::<Vec<_>>();
         ids.sort_by_key(|id| {

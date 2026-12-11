@@ -154,7 +154,7 @@ impl GarconClient {
             "nativeSessionId": request.native_session_id,
         });
         if let Some(agent) = &request.agent {
-            body["agent"] = Value::String(agent.clone());
+            body["agent"] = Value::String(agent.as_str().to_owned());
         }
         let value = self
             .request(

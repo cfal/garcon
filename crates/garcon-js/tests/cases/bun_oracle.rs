@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use garcon_js::{
     Number, encode_uri_component,
-    json::{self, Opaque, contains_unpaired_surrogate_escape},
+    json::{self, Opaque},
     math_round, number_to_string, parse_int,
     path::{posix, win32},
     string_to_number, utf16,
@@ -61,18 +61,8 @@ fn native_result(section: &str, input: &Value) -> Value {
             let radix = input[1].as_u64().unwrap().try_into().unwrap();
             json!(parse_int(text(&input[0]), radix).map(bits))
         }
-        "jsonUnpairedSurrogate" => {
-            json!(contains_unpaired_surrogate_escape(text(input).as_bytes()))
-        }
         "jsonRoundTrip" => json_outcome(
             json::from_str::<Opaque>(text(input)).and_then(|value| serde_json::to_string(&value)),
-        ),
-        "jsonReplaceUnpairedValues" => json_outcome(
-            json::parse_replacing_unpaired_surrogate_values(
-                text(&input[0]),
-                input[1].as_bool().unwrap(),
-            )
-            .map(|value| json::stable_stringify(&value)),
         ),
         "truthy" => json!({ "value": json::is_truthy(&json::parse(text(input)).unwrap()) }),
         "iso" => match garcon_js::to_iso_string(text(input).parse().unwrap()) {
@@ -120,13 +110,9 @@ fn expected_result(section: &str, expected: Value) -> Value {
             assert_eq!(expected["nan"], true);
             Value::Null
         }),
-        "jsonRoundTrip" | "jsonReplaceUnpairedValues" if expected.get("error").is_some() => {
+        "jsonRoundTrip" if expected.get("error").is_some() => {
             assert_eq!(expected["error"]["name"], "SyntaxError");
             json!({ "error": "SyntaxError" })
-        }
-        "jsonReplaceUnpairedValues" => {
-            let value = json::parse(text(&expected["value"])).unwrap();
-            json!({ "value": json::stable_stringify(&value) })
         }
         _ => expected,
     }
@@ -149,7 +135,7 @@ fn readable_spec_vectors() {
             );
         }
     }
-    assert_eq!(count, 17_474);
+    assert_eq!(count, 16_735);
 }
 
 #[test]
@@ -273,11 +259,6 @@ const SEEDED_DIGESTS: &[(&str, usize, &str)] = &[
         "a6d952c702bef8483a4b477013dd2cacad17ff717dfe8650c211e42f334e0c2c",
     ),
     (
-        "jsonReplaceUnpairedValues",
-        92,
-        "2c9389ec7d42824ce097aba437319adc9615bbd0e88024178f7fbded0e036379",
-    ),
-    (
         "jsonRoundTrip",
         24036,
         "fb2f233b093a7c420f33237f163e3b68e0781b5162dfd97772fc79a24181e668",
@@ -286,11 +267,6 @@ const SEEDED_DIGESTS: &[(&str, usize, &str)] = &[
         "jsonStringify",
         60045,
         "1e114421fcb472da959a2c7cdee620c1916ed2df57ab144c222f06880993175b",
-    ),
-    (
-        "jsonUnpairedSurrogate",
-        675,
-        "365b74351574e823627738a4f7feb0e67852a6ff4cb9c32d5c9257bd14dfd086",
     ),
     (
         "mathRound",
@@ -396,10 +372,8 @@ const SEEDED_DIGESTS: &[(&str, usize, &str)] = &[
 
 const LEXICAL_CWD: &str = "/tmp/garcon-w4-bun-cwd/workspace/fixture/posix/generated/cases";
 
-const GENERATORS: [fn() -> Value; 15] = [
+const GENERATORS: [fn() -> Value; 13] = [
     string_number_inputs,
-    surrogate_inputs,
-    surrogate_replacement_inputs,
     number_inputs,
     rounding_inputs,
     parse_int_inputs,
@@ -737,70 +711,6 @@ fn string_number_inputs() -> Value {
         inputs.push(format!("{character}+1{character}"));
     }
     json!({"stringToNumber": inputs})
-}
-
-fn surrogate_inputs() -> Value {
-    let fragments = [
-        "",
-        "plain",
-        r"\\",
-        r#"\""#,
-        r"\\uD800",
-        r"\uD800",
-        r"\udbff",
-        r"\udc00",
-        r"\uDFFF",
-        r"\uFFFD",
-        r"\u0041",
-        r"\n",
-        r"\uD83D\uDE80",
-        "\u{fffd}",
-        "\u{1f680}",
-    ];
-    let mut inputs = Vec::new();
-    for left in fragments {
-        for right in fragments {
-            inputs.push(format!(r#""{left}{right}""#));
-            inputs.push(format!(r#"{{"outer":[{{"{left}{right}":null}},3]}}"#));
-            inputs.push(format!(r#"[null,{{"first":"{left}","second":"{right}"}}]"#));
-        }
-    }
-    json!({"jsonUnpairedSurrogate": inputs})
-}
-
-fn surrogate_replacement_inputs() -> Value {
-    let literals = [
-        r#""\ud800""#,
-        r#""x\udc00\ud800y""#,
-        r#""\ufffd""#,
-        r#""\ud83d\ude80""#,
-        r#""\\ud800""#,
-        r#""\u0061\"b\n""#,
-    ];
-    let mut texts = vec![
-        r#"{"\ud800" : "\ud800", "__proto__":{"value":"\ud800"}}"#.to_owned(),
-        r#"{"z":[1.0,9007199254740993,"\ud800"],"2":null,"1":"\udc00"}"#.to_owned(),
-        r#""\ud800\q""#.to_owned(),
-        r#""\q\ud800""#.to_owned(),
-        r#""\ud800\u00ZZ""#.to_owned(),
-        r#""\ud800"#.to_owned(),
-        "[\"\\ud800\u{0000}\"]".to_owned(),
-        r#"["\ud800",]"#.to_owned(),
-        r#"{"\ud800":"\ud800""#.to_owned(),
-        r#"["\ud800"true]"#.to_owned(),
-    ];
-    for first in literals {
-        for last in literals {
-            texts.push(format!(
-                r#"{{"input":{first},"unchanged":"\ufffd","\u0069nput":{{"title":{first},"\u0074itle":{last},"labels":[{first},{{"assignee":{{"ownerKey":{last}}}}}]}},"patch":{{"x":{last}}},"patch":{first}}}"#
-            ));
-        }
-    }
-    let inputs: Vec<_> = texts
-        .iter()
-        .flat_map(|text| [(text, true), (text, false)])
-        .collect();
-    json!({ "jsonReplaceUnpairedValues": inputs })
 }
 
 fn number_inputs() -> Value {

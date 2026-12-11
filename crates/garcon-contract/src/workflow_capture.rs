@@ -117,9 +117,10 @@ impl WorkflowCaptureRequest {
             if let Err(reason) = validate_workflow_relative_path(&file.path) {
                 return Some(format!("{:?} {reason}", file.path));
             }
-            if !paths.insert(file.path.as_str()) {
+            if !paths.insert(file.path.to_lowercase()) {
                 return Some(format!("{:?} is listed more than once", file.path));
             }
+            buffered = buffered.saturating_add(file.path.len());
             if let Some(revision) = &file.expected_revision
                 && !is_file_revision(&Value::String(revision.clone()))
             {
@@ -143,14 +144,14 @@ impl WorkflowCaptureRequest {
                     ));
                 }
                 buffered = buffered.saturating_add(buffer.content.len());
-                if buffered > WORKFLOW_MAX_BUNDLE_BYTES {
-                    return Some(format!(
-                        "Unsaved workflow sources exceed {WORKFLOW_MAX_BUNDLE_BYTES} bytes"
-                    ));
-                }
+            }
+            if buffered > WORKFLOW_MAX_BUNDLE_BYTES {
+                return Some(format!(
+                    "Unsaved workflow sources exceed {WORKFLOW_MAX_BUNDLE_BYTES} bytes"
+                ));
             }
         }
-        if !paths.contains(self.entry.as_str()) {
+        if !self.files.iter().any(|file| file.path == self.entry) {
             return Some("The entry file must be listed in files".into());
         }
         None

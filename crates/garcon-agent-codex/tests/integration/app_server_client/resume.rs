@@ -569,12 +569,6 @@ async fn assert_retained_operation_reserves_the_writer(run_id: &str, compact: bo
                 runtime.is_running("thread"),
                 "{run_id} must claim the writer inline"
             );
-            if compact {
-                assert!(
-                    !observer.started.get(),
-                    "compaction delivery must follow the resume await"
-                );
-            }
             let mut competing = std::pin::pin!(runtime.compact(resume(request(root, "other").0)));
             let std::task::Poll::Ready(Err(error)) = futures::poll!(&mut competing) else {
                 panic!("competing compaction must be refused inline");

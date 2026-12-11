@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+base64.workspace = true
 garcon-js.workspace = true
 # Pins Unicode 17 normalization, matching Bun 1.4.3 and the collation data generation.
 icu_normalizer.workspace = true

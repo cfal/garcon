@@ -129,6 +129,35 @@ async fn listings_and_identities_use_their_own_methods_and_lanes() {
 }
 
 #[tokio::test]
+async fn smaller_read_limits_travel_with_the_target_and_bound_the_reply() {
+    LocalSet::new()
+        .run_until(async {
+            let worker = Worker::new(reply(
+                json!({"path":"/fixture/notes.txt","revision":"v1:example","data":"YWJj"}),
+            ));
+            let service = files(&worker);
+            let read = |limit| {
+                service.read_bounded(
+                    garcon_interface::files::ExecutionFileReadRequest {
+                        target: target(),
+                        max_bytes: Some(limit),
+                    },
+                    None,
+                )
+            };
+            assert_eq!(domain_code(read(2).await).0, ErrorCode::FILE_TOO_LARGE);
+            assert_eq!(read(3).await.unwrap().bytes, b"abc");
+            let call = &worker.calls.borrow()[0].request;
+            garcon_link::file_protocol::validate_file_rpc_request("files.read", call).unwrap();
+            let decoded: garcon_interface::files::ExecutionFileReadRequest =
+                serde::Deserialize::deserialize(call).unwrap();
+            assert_eq!(decoded.target, target());
+            assert_eq!(decoded.max_bytes, Some(2));
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn a_read_with_an_invalid_revision_is_refused() {
     LocalSet::new()
         .run_until(async {

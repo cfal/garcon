@@ -1,5 +1,9 @@
 import type { JsonObject, JsonValue } from '$shared/json';
 import type {
+	WorkflowCaptureResponse,
+	WorkflowCapturedFile,
+} from '$shared/workflow-capture';
+import type {
 	WorkflowAction,
 	WorkflowActionKind,
 	WorkflowBundle,
@@ -486,5 +490,25 @@ export function decodeRunDetail(value: unknown): WorkflowRunDetail {
 		pending: list(source.pending ?? [], 'runDetail.pending', pendingFixture),
 		...(nextCursor ? { nextCursor } : {}),
 		...(result !== undefined ? { result } : {}),
+	};
+}
+
+function capturedFile(value: unknown, path: string): WorkflowCapturedFile {
+	const source = record(value, path);
+	return {
+		path: text(source.path, `${path}.path`),
+		revision: text(source.revision, `${path}.revision`),
+		origin: oneOf(['file', 'buffer'] as const)(source.origin, `${path}.origin`),
+	};
+}
+
+export function decodeCaptureResponse(value: unknown): WorkflowCaptureResponse {
+	const source = record(value, 'capture');
+	return {
+		executorId: text(source.executorId, 'capture.executorId'),
+		rootPath: text(source.rootPath, 'capture.rootPath'),
+		bundleDigest: text(source.bundleDigest, 'capture.bundleDigest'),
+		bundle: bundle(source.bundle, 'capture.bundle'),
+		files: list(source.files, 'capture.files', capturedFile),
 	};
 }

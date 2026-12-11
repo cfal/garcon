@@ -234,7 +234,6 @@
 							onclick={() => selectItem(item)}
 							onfocus={() => (selectedIndex = i)}
 							onmouseenter={(event) => {
-								// A focused result owns native Enter and Space activation.
 								if (!event.currentTarget.parentElement?.contains(document.activeElement)) {
 									selectedIndex = i;
 								}

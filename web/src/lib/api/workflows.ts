@@ -13,9 +13,11 @@ import type {
 	WorkflowStartRequest,
 	WorkflowValidateRequest,
 } from '$shared/workflow-types';
+import { WORKFLOW_CAPTURE_PATH, type WorkflowCaptureRequest } from '$shared/workflow-capture';
 import { apiGet, apiPost } from './client.js';
 import {
 	decodeBundleResponse,
+	decodeCaptureResponse,
 	decodeDefinition,
 	decodeDefinitionResponse,
 	decodeDefinitionsResponse,
@@ -128,4 +130,10 @@ export async function previewWorkflowBudget(request: WorkflowBudgetPreviewReques
 
 export async function extendWorkflowBudget(request: WorkflowExtendBudgetRequest) {
 	return decodeRunResponse(await apiPost<unknown>(`${endpoint}/runs/extend-budget`, request));
+}
+
+export async function captureWorkflow(request: WorkflowCaptureRequest, signal?: AbortSignal) {
+	return decodeCaptureResponse(
+		await apiPost<unknown>(WORKFLOW_CAPTURE_PATH, request, { signal, timeoutMs: SIMULATION_TIMEOUT_MS }),
+	);
 }

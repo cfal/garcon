@@ -5,11 +5,11 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use garcon_base::detached_failures::DetachedFailures;
 use garcon_base::errors::ErrorInput;
-use garcon_base::executor_path::{to_executor_path, to_native_path};
 use garcon_base::log::{Logger, create_logger};
 use garcon_base::path_boundary::{
     ProjectPathError, assert_real_within_base, resolve_real_within_base,
 };
+use garcon_contract::executor_path::{to_executor_path, to_native_path};
 use garcon_contract::gh::{
     CreatePullRequestCommentRequest, GetPullRequestRequest, GetPullRequestReviewTargetRequest,
     GhMethod, GhStatusRequest, GhStatusResponse, ListPullRequestsRequest,

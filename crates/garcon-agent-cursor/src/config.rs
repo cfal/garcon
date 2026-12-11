@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
-use garcon_agents_common::{
-    acp::shutdown::AcpShutdown, environment::read_environment::read_environment,
-};
+use garcon_agents_common::environment::read_environment::read_environment;
+
+use garcon_agents_acp::shutdown::AcpShutdown;
 use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
 
 #[derive(Clone)]

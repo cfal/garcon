@@ -149,6 +149,41 @@ jobs:
             }
           }
 
+      - name: Test the pull request reviews
+        run: |
+          $defaultVolume = [IO.Path]::GetPathRoot([IO.Path]::GetTempPath())
+          $runnerVolume = [IO.Path]::GetPathRoot($env:RUNNER_TEMP)
+          $originalTemp = $env:TEMP
+          $originalTmp = $env:TMP
+          $testTemp = $null
+          try {
+            if ($runnerVolume -ine $defaultVolume) {
+              try {
+                $path = Join-Path $env:RUNNER_TEMP ("garcon-pull-request-reviews-" + [guid]::NewGuid())
+                $testTemp = (New-Item -ItemType Directory -Path $path).FullName
+                $env:TEMP = $testTemp
+                $env:TMP = $testTemp
+              } catch {
+                Write-Output "Alternate pull request reviews test temp unavailable: $_"
+              }
+            }
+            $effectiveVolume = [IO.Path]::GetPathRoot([IO.Path]::GetTempPath())
+            Write-Output "Pull request reviews test temp volume: original=$defaultVolume effective=$effectiveVolume"
+            cargo test --locked -p garcon-pull-request-reviews --lib
+            $result = $LASTEXITCODE
+          } finally {
+            $env:TEMP = $originalTemp
+            $env:TMP = $originalTmp
+            if ($testTemp) {
+              try {
+                Remove-Item -LiteralPath $testTemp -Recurse -Force
+              } catch {
+                Write-Output "Could not remove pull request reviews test temp directory: $_"
+              }
+            }
+          }
+          exit $result
+
       - name: Test the executor
         run: cargo test --locked -p garcon-executor --lib
 
@@ -188,7 +223,14 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked -p garcon-base --lib private_file::windows_tests:: | tee "$RUNNER_TEMP/private-file.log"
-          grep -q '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/private-file.log"
+          grep -q '^test result: ok\. 5 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/private-file.log"
+
+      - name: Test SQLite owners reopening read-only files
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p garcon-ledger -p garcon-stores -p garcon-search --lib read_only_windows | tee "$RUNNER_TEMP/read-only-sqlite.log"
+          test "$(grep -c '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/read-only-sqlite.log")" -eq 3
 
       - name: Test Win32 error code mapping
         shell: bash

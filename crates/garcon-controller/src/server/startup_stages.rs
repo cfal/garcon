@@ -6,9 +6,9 @@ use garcon_stores::tickets::setup::{PreparedTickets, TicketRuntime, TicketRuntim
 
 use super::*;
 use crate::chat_surface::StartedChatSurface;
-use crate::pull_request_reviews::setup_worker::PreparedPullRequestReviews;
 use crate::workflows::WorkflowFeatures;
 use crate::workspace_features::WorkspaceFeatures;
+use garcon_pull_request_reviews::setup_worker::PreparedPullRequestReviews;
 
 pub(super) struct StartupContext<'a> {
     pub config: &'a ServerConfig,
@@ -470,6 +470,7 @@ pub(super) fn compose_workspace_routes(
         &create_fork_handoff_routes(chats.fork_handoff.clone()),
         &chats.search_routes,
         &create_files_routes(chats.registry(), chats.executors().clone()),
+        &create_workflow_capture_routes(chats.executors().clone()),
         &create_gh_routes(chats.executors().clone(), git_budget_ms),
         &create_git_routes(chats.executors().clone(), git_budget_ms),
         &generation_routes::create_git_generation_routes(chats, chats.settings.clone()),

@@ -11,7 +11,7 @@ use std::{
 
 use futures::FutureExt;
 use futures::future::{LocalBoxFuture, Shared};
-use garcon_agents_common::acp::transport::{
+use garcon_agents_acp::transport::{
     AcpProcess, AcpSignal, AcpStdin, AcpStdinHandle, ExitedFuture, StdinReport,
 };
 use garcon_js::{json::parse, json::stringify, number_to_string, trim};

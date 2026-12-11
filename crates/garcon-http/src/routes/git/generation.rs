@@ -9,6 +9,9 @@ use garcon_base::{
     http_error::json_error,
     log::{Logger, create_logger},
 };
+use garcon_chats::generation_limits::{
+    GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal,
+};
 use garcon_contract::{
     chat_modes::ThinkingMode,
     error_codes::ErrorCode,
@@ -27,7 +30,6 @@ use garcon_execution::{
         GenerationDiscoveryAgents, resolve_generation_context_for_selection,
     },
     generation_effective::resolve_effective_generation_config,
-    generation_limits::{GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal},
     runtime_router::{SingleQueryOptions, SingleQueryService},
     title_model::resolve_on_demand_title_model_query,
     types::ExecutionOperationResult,

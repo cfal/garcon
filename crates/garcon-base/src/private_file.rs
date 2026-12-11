@@ -65,6 +65,26 @@ impl OwnerOnly {
     }
 }
 
+pub fn repair_read_only(path: impl AsRef<Path>) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        let (file, metadata) = match attribute_handle(path.as_ref()) {
+            Ok(opened) => opened,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if is_regular_file(&metadata) {
+            clear_read_only_on(&file, &metadata)?;
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
 pub fn is_regular_file(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
@@ -78,11 +98,16 @@ pub fn is_regular_file(metadata: &fs::Metadata) -> bool {
 }
 
 #[cfg(windows)]
-#[expect(
-    clippy::permissions_set_readonly_false,
-    reason = "On Windows this clears only the read-only attribute, as Node's chmod(0o600) does"
-)]
 fn clear_read_only(path: &Path) -> io::Result<()> {
+    let (file, metadata) = attribute_handle(path)?;
+    if !is_regular_file(&metadata) {
+        return Err(io::Error::other("Private file path is not a regular file"));
+    }
+    clear_read_only_on(&file, &metadata)
+}
+
+#[cfg(windows)]
+fn attribute_handle(path: &Path) -> io::Result<(fs::File, fs::Metadata)> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
@@ -93,9 +118,15 @@ fn clear_read_only(path: &Path) -> io::Result<()> {
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)?;
     let metadata = file.metadata()?;
-    if !is_regular_file(&metadata) {
-        return Err(io::Error::other("Private file path is not a regular file"));
-    }
+    Ok((file, metadata))
+}
+
+#[cfg(windows)]
+#[expect(
+    clippy::permissions_set_readonly_false,
+    reason = "On Windows this clears only the read-only attribute, as Node's chmod(0o600) does"
+)]
+fn clear_read_only_on(file: &fs::File, metadata: &fs::Metadata) -> io::Result<()> {
     let mut permissions = metadata.permissions();
     if permissions.readonly() {
         permissions.set_readonly(false);

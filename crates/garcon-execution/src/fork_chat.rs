@@ -10,6 +10,7 @@ use futures::TryStreamExt;
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
     event_loop::EventLoopSteps,
+    executor_disconnect::as_agent_integration_error,
     log::{Logger, create_logger},
 };
 use garcon_chats::{
@@ -27,7 +28,7 @@ use garcon_contract::{
     preambles::ChatPreambleSelection,
     transcript_notice_details::is_preamble_application_notice_detail,
 };
-use garcon_interface::producer::AgentEstablishedSession;
+use garcon_interface::{errors::AgentIntegrationErrorCode, producer::AgentEstablishedSession};
 use garcon_js::{Clock, clock::to_iso_string, json::Opaque};
 use garcon_ledger::{
     contracts::{
@@ -141,6 +142,17 @@ impl ForkedChat {
         self.rollback.run().await
     }
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("The native fork may exist on the source executor: {source}")]
+pub struct NativeForkMaterializationUnknown {
+    #[source]
+    source: Box<dyn Error>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("The native fork may still exist on the source executor")]
+pub struct UnresolvedNativeFork;
 
 #[derive(Debug, thiserror::Error)]
 #[error("{failure}")]
@@ -313,6 +325,9 @@ impl ForkChatService {
                         "The native fork is not materialized yet. Try again shortly or confirm a handoff fork.", 409, true).into());
                 }
                 Ok(_) => {}
+                Err(error) if required_point.is_some() && reply_unknown(error.as_ref()) => {
+                    return Err(Box::new(NativeForkMaterializationUnknown { source: error }));
+                }
                 Err(error) => {
                     signal.check()?;
                     if !allow_handoff_fork
@@ -330,7 +345,7 @@ impl ForkChatService {
             .and_then(|()| validate_seed_receipt(source, native.as_ref()))
         {
             return Err(self
-                .discard_after_failure(error, cleanup.as_ref(), None)
+                .discard_after_failure(error, cleanup.as_ref(), None, &fidelity)
                 .await);
         }
         let collision =
@@ -356,7 +371,7 @@ impl ForkChatService {
             Ok(target) => target,
             Err(error) => {
                 return Err(self
-                    .discard_after_failure(error, cleanup.as_ref(), None)
+                    .discard_after_failure(error, cleanup.as_ref(), None, &fidelity)
                     .await);
             }
         };
@@ -388,7 +403,7 @@ impl ForkChatService {
                 Ok(seed) => seed,
                 Err(error) => {
                     return Err(self
-                        .discard_after_failure(error, cleanup.as_ref(), Some(signal))
+                        .discard_after_failure(error, cleanup.as_ref(), Some(signal), &fidelity)
                         .await);
                 }
             }
@@ -465,7 +480,7 @@ impl ForkChatService {
             Ok(seeded) => seeded,
             Err(error) => {
                 return Err(self
-                    .discard_after_failure(error, cleanup.as_ref(), None)
+                    .discard_after_failure(error, cleanup.as_ref(), None, &fidelity)
                     .await);
             }
         };
@@ -483,7 +498,7 @@ impl ForkChatService {
             .await;
         if let Err(failure) = registered {
             return Err(self
-                .discard_after_failure(failure, cleanup.as_ref(), None)
+                .discard_after_failure(failure, cleanup.as_ref(), None, &fidelity)
                 .await);
         }
 
@@ -598,6 +613,7 @@ impl ForkChatService {
         error: Box<dyn Error>,
         cleanup: Option<&NativeForkCleanup>,
         signal: Option<TranscriptReadSignal<'_>>,
+        fidelity: &ForkFidelity,
     ) -> Box<dyn Error> {
         let failure = match cleanup {
             Some(cleanup) => self.sessions.discard(cleanup).await.err(),
@@ -606,13 +622,19 @@ impl ForkChatService {
         let error = signal
             .and_then(|signal| signal.check().err())
             .unwrap_or(error);
-        match failure {
-            Some(failure) => Box::new(ForkCleanupErrors {
-                message: error.to_string(),
-                primary: error,
-                other: vec![failure],
-            }),
-            None => error,
+        let Some(failure) = failure else {
+            return error;
+        };
+        let unresolved = Box::new(ForkCleanupErrors {
+            message: error.to_string(),
+            primary: error,
+            other: vec![failure],
+        });
+        match fidelity {
+            ForkFidelity::RequiredNativePoint { .. } => {
+                Box::new(NativeForkMaterializationUnknown { source: unresolved })
+            }
+            ForkFidelity::Ordinary { .. } => unresolved,
         }
     }
 
@@ -703,6 +725,11 @@ async fn rollback_target(
 
 fn unavailable(message: &'static str) -> DomainError {
     DomainError::new(ErrorCode::TRANSCRIPT_UNAVAILABLE, message, 422, false)
+}
+
+fn reply_unknown(error: &(dyn Error + 'static)) -> bool {
+    as_agent_integration_error(error)
+        .is_some_and(|error| error.code == AgentIntegrationErrorCode::OUTCOME_UNKNOWN)
 }
 
 fn native_point_refused(code: ErrorCode, message: &'static str) -> DomainError {

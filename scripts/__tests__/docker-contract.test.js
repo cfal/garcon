@@ -146,7 +146,7 @@ describe('Docker contract', () => {
     const directories = await readdir(path.join(repositoryRoot, 'crates'), { withFileTypes: true });
     const prefix = 'garcon-agent-';
     const agentIds = directories
-      .filter(entry => entry.isDirectory() && entry.name.startsWith(prefix) && !entry.name.startsWith(prefix + 'direct-'))
+      .filter(entry => entry.isDirectory() && entry.name.startsWith(prefix) && entry.name !== prefix + 'direct')
       .map(entry => entry.name.slice(prefix.length))
       .sort();
 

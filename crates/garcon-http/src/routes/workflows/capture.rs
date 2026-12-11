@@ -2,22 +2,24 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
     rc::Rc,
+    time::Duration,
 };
 
 use garcon_base::domain_error::{DomainError, as_domain_error};
+use garcon_base::portable_path::is_canonical_executor_path;
 use garcon_contract::{
     error_codes::ErrorCode,
     file_contracts::{CanonicalFileIdentity, FileRevision, FileRevisionResponse},
     project_resolution::ProjectResolution,
     workflow_capture::{
-        WorkflowCaptureBuffer, WorkflowCaptureOrigin, WorkflowCaptureRequest,
+        WorkflowCaptureFile, WorkflowCaptureOrigin, WorkflowCaptureRequest,
         WorkflowCaptureResponse, WorkflowCapturedFile,
     },
     workflows::{WORKFLOW_MAX_BUNDLE_BYTES, WorkflowBundle},
 };
 use garcon_interface::{
     execution_runtime::ExecutionProjectInspectRequest,
-    files::{ExecutionFileTarget, ExecutionFilesService},
+    files::{ExecutionFileReadRequest, ExecutionFileTarget, ExecutionFilesService},
     resources::{ExecutorCallOptions, ExecutorResult},
 };
 use garcon_remote_client::executor_manager::ExecutorManager;
@@ -33,15 +35,25 @@ use crate::{
 use super::super::project_path_resolver::UnavailableProject;
 use super::{WORKFLOWS_PATH, browser_route, request_body};
 
-const FILE_CALL_TIMEOUT_MS: f64 = 30_000.0;
+const CAPTURE_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn create_workflow_capture_routes(executors: Rc<ExecutorManager>) -> RouteMap<Route> {
     let route = browser_route(move |request, _url, access| {
         let executors = executors.clone();
-        let signal = access.signal().clone();
+        let signal = access.signal().child_token();
         async move {
+            let _cancel = signal.clone().drop_guard();
             let body: WorkflowCaptureRequest = request_body(request).await?;
-            capture(&executors, body, signal).await
+            tokio::time::timeout(CAPTURE_TIMEOUT, capture(&executors, body, signal))
+                .await
+                .map_err(|_| {
+                    DomainError::new(
+                        ErrorCode::REQUEST_TIMEOUT,
+                        "Workflow source capture timed out",
+                        504,
+                        true,
+                    )
+                })?
         }
     });
     let mut routes = RouteMap::new();
@@ -108,25 +120,11 @@ struct Sources<'a> {
     signal: CancellationToken,
 }
 
-struct Resolved {
-    path: String,
-    origin: Origin,
-}
-
-enum Origin {
-    File(Option<FileRevision>),
-    Buffer {
-        revision: FileRevision,
-        buffer: WorkflowCaptureBuffer,
-        target: ExecutionFileTarget,
-    },
-}
-
 impl Sources<'_> {
     fn options(&self) -> Option<ExecutorCallOptions> {
         Some(ExecutorCallOptions {
             signal: Some(self.signal.clone()),
-            timeout_ms: Some(FILE_CALL_TIMEOUT_MS),
+            timeout_ms: Some(CAPTURE_TIMEOUT.as_secs_f64() * 1000.0),
             ..Default::default()
         })
     }
@@ -160,36 +158,11 @@ impl Sources<'_> {
         request: WorkflowCaptureRequest,
     ) -> ExecutorResult<WorkflowCaptureResponse> {
         let root_path = self.resolve_root(&request).await?;
-        let mut resolved = Vec::with_capacity(request.files.len());
-        for file in request.files {
-            let origin = match (file.buffer, file.expected_revision) {
-                (None, expected) => Origin::File(expected),
-                (Some(buffer), Some(revision)) => {
-                    let target = ExecutionFileTarget {
-                        project_path: buffer.identity.canonical_file_root_path.clone(),
-                        file_path: buffer.identity.normalized_relative_path.clone(),
-                    };
-                    if self.identity(target.clone()).await? != buffer.identity {
-                        return Err(buffer_mismatch(&file.path));
-                    }
-                    Origin::Buffer {
-                        revision,
-                        buffer,
-                        target,
-                    }
-                }
-                (Some(_), None) => return Err(revision_conflict(&file.path)),
-            };
-            resolved.push(Resolved {
-                path: file.path,
-                origin,
-            });
-        }
         let mut bundle = WorkflowBundle {
             entry: request.entry,
             files: BTreeMap::new(),
         };
-        let captured = self.read(resolved, &mut bundle).await?;
+        let captured = self.read(&root_path, request.files, &mut bundle).await?;
         self.confirm(&root_path, &captured).await?;
         Ok(WorkflowCaptureResponse {
             executor_id: request.executor_id,
@@ -217,42 +190,84 @@ impl Sources<'_> {
 
     async fn read(
         &self,
-        files: Vec<Resolved>,
+        root: &str,
+        files: Vec<WorkflowCaptureFile>,
         bundle: &mut WorkflowBundle,
     ) -> ExecutorResult<Vec<WorkflowCapturedFile>> {
         let mut captured = Vec::with_capacity(files.len());
         let mut revisions = BTreeSet::new();
-        for Resolved { path, origin } in files {
-            let (revision, content, origin) = match origin {
-                Origin::File(expected) => {
-                    let read = self.files.read(self.target(&path), self.options()).await?;
+        let known_bytes: usize = files
+            .iter()
+            .map(|file| {
+                file.path.len()
+                    + file
+                        .buffer
+                        .as_ref()
+                        .map_or(0, |buffer| buffer.content.len())
+            })
+            .sum();
+        let mut remaining = WORKFLOW_MAX_BUNDLE_BYTES
+            .checked_sub(known_bytes)
+            .ok_or_else(too_large)?;
+        for WorkflowCaptureFile {
+            path,
+            expected_revision,
+            buffer,
+        } in files
+        {
+            let (revision, content, origin) = match (buffer, expected_revision) {
+                (None, expected) => {
+                    let read = self
+                        .files
+                        .read_bounded(
+                            ExecutionFileReadRequest {
+                                target: self.target(&path),
+                                max_bytes: Some(remaining),
+                            },
+                            self.options(),
+                        )
+                        .await
+                        .map_err(|error| {
+                            if as_domain_error(error.as_ref())
+                                .is_some_and(|e| e.code == ErrorCode::FILE_TOO_LARGE)
+                            {
+                                too_large()
+                            } else {
+                                error
+                            }
+                        })?;
+                    remaining = remaining
+                        .checked_sub(read.bytes.len())
+                        .ok_or_else(too_large)?;
                     if expected.is_some_and(|expected| expected != read.revision) {
                         return Err(revision_conflict(&path));
                     }
                     let content = String::from_utf8(read.bytes).map_err(|_| not_utf8(&path))?;
                     (read.revision, content, WorkflowCaptureOrigin::File)
                 }
-                Origin::Buffer {
-                    revision,
-                    buffer,
-                    target,
-                } => {
+                (Some(buffer), Some(revision)) => {
+                    let document = &buffer.identity;
+                    let document_root = &document.canonical_file_root_path;
+                    if !is_canonical_executor_path(document_root)
+                        || format!(
+                            "{}/{}",
+                            document_root.trim_end_matches('/'),
+                            document.normalized_relative_path
+                        ) != format!("{}/{path}", root.trim_end_matches('/'))
+                    {
+                        return Err(buffer_mismatch(&path));
+                    }
                     if self.revision(self.target(&path)).await? != revision {
                         return Err(revision_conflict(&path));
                     }
-                    if self.revision(target).await? != revision {
-                        return Err(buffer_mismatch(&path));
-                    }
                     (revision, buffer.content, WorkflowCaptureOrigin::Buffer)
                 }
+                (Some(_), None) => return Err(revision_conflict(&path)),
             };
             if !revisions.insert(revision.clone()) {
                 return Err(duplicate(&path));
             }
             bundle.files.insert(path.clone(), content);
-            if bundle.byte_len() > WORKFLOW_MAX_BUNDLE_BYTES {
-                return Err(too_large());
-            }
             captured.push(WorkflowCapturedFile {
                 path,
                 revision,
@@ -300,7 +315,7 @@ fn alias(path: &str, resolved: &str) -> Box<dyn Error> {
 fn duplicate(path: &str) -> Box<dyn Error> {
     capture_error(
         ErrorCode::WORKFLOW_CAPTURE_ALIAS,
-        format!("{path:?} names a file that is already listed under another path"),
+        format!("Cannot distinguish {path:?} from another source with the same file revision"),
         409,
     )
 }

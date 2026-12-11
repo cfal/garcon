@@ -16,8 +16,45 @@ pub(crate) const CHAT_BOARD_NAME_MAX_CODE_POINTS: usize = 80;
 pub(crate) const CHAT_BOARD_TAG_MAX_CODE_POINTS: usize = 64;
 pub const CHAT_BOARDS_FILE_MAX_BYTES: usize = 4 * 1024 * 1024;
 
-pub(crate) type ChatBoardId = String;
-pub(crate) type ChatBoardColumnId = String;
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ChatBoardId(String);
+
+impl ChatBoardId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<ChatBoardUuid> for ChatBoardId {
+    fn from(id: ChatBoardUuid) -> Self {
+        Self(id.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ChatBoardColumnId(String);
+
+impl ChatBoardColumnId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<ChatBoardUuid> for ChatBoardColumnId {
+    fn from(id: ChatBoardUuid) -> Self {
+        Self(id.0)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -146,12 +183,6 @@ pub use is_chat_board_id as is_chat_board_column_id;
 #[serde(transparent)]
 pub struct ChatBoardUuid(String);
 
-impl ChatBoardUuid {
-    pub fn into_string(self) -> String {
-        self.0
-    }
-}
-
 impl<'de> Deserialize<'de> for ChatBoardUuid {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let id = String::deserialize(deserializer)?;
@@ -218,7 +249,7 @@ pub fn normalize_chat_board_column(value: &Value) -> Option<ChatBoardColumn> {
     let name = canonical_name(raw.get("name")?)?;
     let tags = canonical_rule_tags(raw.get("tags")?.as_array()?)?;
     Some(ChatBoardColumn {
-        id: raw.get("id")?.as_str()?.to_owned(),
+        id: ChatBoardColumnId::new(raw.get("id")?.as_str()?),
         name,
         rule: ChatBoardColumnRule {
             r#match: mode,
@@ -257,7 +288,7 @@ pub fn normalize_chat_board(value: &Value) -> Option<ChatBoard> {
         return None;
     }
     Some(ChatBoard {
-        id: raw.get("id")?.as_str()?.to_owned(),
+        id: ChatBoardId::new(raw.get("id")?.as_str()?),
         name,
         columns,
     })
@@ -335,7 +366,7 @@ pub fn normalize_create_chat_board_response(value: &Value) -> Option<CreateChatB
             success: true,
             catalog,
         },
-        board_id: board_id.as_str()?.into(),
+        board_id: ChatBoardId::new(board_id.as_str()?),
     })
 }
 
@@ -424,7 +455,7 @@ mod tests {
             serde_json::from_value::<ChatBoardUuid>(written).unwrap(),
             read
         );
-        assert_eq!(read.into_string(), BOARD);
+        assert_eq!(ChatBoardId::from(read).as_str(), BOARD);
         for value in [
             json!("AAAAAAAA-1111-4111-8111-111111111111"),
             json!("11111111-1111-1111-8111-111111111111"),
@@ -436,6 +467,26 @@ mod tests {
                 "{value}"
             );
         }
+    }
+
+    #[test]
+    fn board_and_column_ids_keep_their_bare_string_form() {
+        let catalog = json!({"revision":4,"boards":[{"id":BOARD,"name":"Delivery","columns":[
+            {"id":COLUMN_A,"name":"Ready","match":"all","tags":["ready"]}
+        ]}]});
+        let read: ChatBoardCatalog = serde_json::from_value(catalog.clone()).unwrap();
+        assert_eq!(read.boards[0].id.as_str(), BOARD);
+        assert_eq!(read.boards[0].columns[0].id.as_str(), COLUMN_A);
+        assert_eq!(
+            serde_json::to_vec(&read).unwrap(),
+            serde_json::to_vec(&catalog).unwrap()
+        );
+        let reorder = json!({"expectedRevision":4,"orderedBoardIds":[BOARD,"board"]});
+        let read: ReorderChatBoardsRequest = serde_json::from_value(reorder.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&read).unwrap(), reorder);
+        let uuid: ChatBoardUuid = serde_json::from_value(json!(COLUMN_B)).unwrap();
+        assert_eq!(ChatBoardId::from(uuid.clone()).as_str(), COLUMN_B);
+        assert_eq!(ChatBoardColumnId::from(uuid).as_str(), COLUMN_B);
     }
 
     #[test]

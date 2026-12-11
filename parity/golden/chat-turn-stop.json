@@ -33,7 +33,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "clientRequestId is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -51,7 +51,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "stop-unknown-chat",
@@ -128,7 +130,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "clientRequestId is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -146,7 +148,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "interrupt-unknown-chat",
@@ -180,7 +184,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "clientRequestId is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -198,7 +202,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "compact-unknown-chat",

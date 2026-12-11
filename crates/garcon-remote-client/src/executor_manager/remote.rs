@@ -5,7 +5,6 @@ use std::{
 };
 
 use garcon_base::domain_error::DomainError;
-use garcon_base::operation_result::ExecutionOperationResult;
 use garcon_base::subscription::Subscription;
 use garcon_contract::{
     agent_execution::AgentCredentialReference, error_codes::ErrorCode, executors::ExecutorError,
@@ -43,6 +42,7 @@ use super::{
     ExecutorManager, Integrations, ManagedRemote, RemoteExecutorConnection, describe_runtime,
     same_connector,
 };
+use crate::operation_result::ExecutionOperationResult;
 
 const LINK_FAILURE_NOTICE_INTERVAL: Duration = Duration::from_secs(1);
 

@@ -140,7 +140,7 @@ pub fn create_chat_preamble_routes(
                         &NewChatPreambleContext {
                             canonical_project_path: &canonical_project_path,
                             executor_id,
-                            agent_id: &input.agent_id,
+                            agent_id: input.agent_id.as_str(),
                             tags: &input.tags,
                         },
                     )

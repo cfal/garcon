@@ -1391,6 +1391,9 @@ async fn native_routes_cover_the_original_inventory() {
                 "POST /api/v1/app/telegram/recipient/link",
                 "POST /api/v1/app/telegram/recipient/resolve",
                 "DELETE /api/v1/app/telegram/recipient",
+                "POST /api/v1/workflows/capture",
+                "POST /api/v1/workflows/simulate",
+                "POST /api/v1/workflows/validate",
             ]
             .map(str::to_owned),
         )

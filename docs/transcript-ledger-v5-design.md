@@ -2598,7 +2598,7 @@ or export.
 
 ### 13.1 Native storage and execution context
 
-`DirectSessionStore` in `crates/garcon-agents-common/src/direct/session_store.rs`
+`DirectSessionStore` in `crates/garcon-agent-direct/src/session_store.rs`
 stores one `<sessionId>.jsonl` in the owning integration's
 `direct-sessions-v1` storage namespace. The version-one header binds provider
 owner and session ID. User records retain the actual dispatched prompt and
@@ -2658,10 +2658,10 @@ retry. One-shot `singleQuery` remains separate and uses `store: false`.
 
 Implementation and regression references:
 
-- [Shared Direct runtime, storage, history adapters, and unit tests](../crates/garcon-agents-common/src/direct)
-- [OpenAI Chat Completions](../crates/garcon-agent-direct-openai-compatible/src/lib.rs),
-  [OpenAI Responses](../crates/garcon-agent-direct-openai-responses-compatible/src/lib.rs), and
-  [Anthropic Messages](../crates/garcon-agent-direct-anthropic-compatible/src/lib.rs) integrations
+- [Shared Direct runtime, storage, history adapters, and unit tests](../crates/garcon-agent-direct/src)
+- [OpenAI Chat Completions](../crates/garcon-agent-direct/src/openai.rs),
+  [OpenAI Responses](../crates/garcon-agent-direct/src/openai_responses.rs), and
+  [Anthropic Messages](../crates/garcon-agent-direct/src/anthropic.rs) integrations
 - [Provider composition boundaries](../crates/garcon-composition-tests/tests/composition/workspace_structure.rs)
 - `integration-tests/tests/server/direct-native-history.test.ts` and
   `integration-tests/tests/sacs/native-history-import.test.ts`

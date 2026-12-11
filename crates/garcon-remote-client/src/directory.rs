@@ -1,11 +1,13 @@
 use std::rc::Rc;
 
-use garcon_base::{domain_error::DomainError, operation_result::ExecutionOperationResult};
+use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     error_codes::ErrorCode,
     executors::{AgentExecutionTarget, effective_executor_id},
 };
 use garcon_interface::integration::AgentIntegration;
+
+use crate::operation_result::ExecutionOperationResult;
 
 pub trait ExecutionIntegrationDirectory {
     fn require_integration(

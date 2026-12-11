@@ -14,6 +14,7 @@ use serde_json::Value;
 pub(super) struct RequestError {
     message: String,
     path: Option<String>,
+    unsupported_shape: bool,
 }
 
 impl RequestError {
@@ -21,7 +22,19 @@ impl RequestError {
         Self {
             message,
             path: None,
+            unsupported_shape: false,
         }
+    }
+
+    fn unsupported_shape() -> Self {
+        Self {
+            unsupported_shape: true,
+            ..Self::new("the request type reads this value as self-describing JSON".to_owned())
+        }
+    }
+
+    pub(super) fn is_unsupported_shape(&self) -> bool {
+        self.unsupported_shape
     }
 
     fn within(mut self, path: &Path<'_>) -> Self {
@@ -219,8 +232,8 @@ macro_rules! entry_points {
 impl<'de, 'p> Deserializer<'de> for RequestValue<'de, 'p> {
     type Error = Error;
 
-    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        self.refuse(visitor)
+    fn deserialize_any<V: Visitor<'de>>(self, _visitor: V) -> Result<V::Value, Error> {
+        Err(Error::unsupported_shape())
     }
 
     entry_points! {
@@ -524,8 +537,8 @@ impl<'de> VariantAccess<'de> for VariantContent<'de, '_> {
 
     fn unit_variant(self) -> Result<(), Error> {
         match self.content {
-            None | Some(Value::Null) => Ok(()),
-            Some(other) => Err(Error::invalid_type(unexpected(other), &"unit variant")),
+            None => Ok(()),
+            Some(_) => Err(Error::invalid_type(Unexpected::Map, &"a variant name")),
         }
     }
 

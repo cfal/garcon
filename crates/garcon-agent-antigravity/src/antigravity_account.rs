@@ -1,8 +1,8 @@
 use std::{cell::RefCell, rc::Rc};
 
 use async_trait::async_trait;
+use garcon_agents_acp::shutdown::AcpShutdown;
 use garcon_agents_common::{
-    acp::shutdown::AcpShutdown,
     auth::cli_login_controller::{CliLoginController, CliLoginControllerOptions, CliLoginMode},
     lifecycle::process_exit_fence::UnconfirmedProcessExit,
 };

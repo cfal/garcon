@@ -69,17 +69,21 @@ to maintain a second implementation or to keep unobservable JS quirks.
   `garcon_js::json::parse_well_formed`: every HTTP request body (browser,
   controller CLI listener, executor CLI gateway) through
   `garcon_base::http_body::parse_request_json`, the CLI's own JSON
-  arguments, and Garcon command markup. A lone surrogate escape anywhere in
-  it refuses the whole text. A request body gets 400 `VALIDATION_FAILED`
-  "Request body is not well-formed Unicode." on every route, and the
-  gateway refuses it with the same reply before forwarding. Everything else
-  (provider streams and replies, native histories, executor link frames,
-  WebSocket client messages, files) is read with `from_str` and
-  `from_slice`, which replace a lone surrogate escape with U+FFFD; nothing
-  downstream learns that a replacement happened. Never carry the original
-  token past the boundary, never make a validator reject a genuine U+FFFD,
-  and never add a lossless string type to carry surrogates. Functions that
-  work on UTF-16 code units are tested on those units. `garcon_js::utf16`
+  arguments, Garcon command markup, and each line of a direct-session JSONL
+  file. A lone surrogate escape anywhere in it refuses the whole text, and
+  a direct-session line holding one fails as malformed. A request body gets
+  400 `VALIDATION_FAILED` "Request body is not well-formed Unicode." on
+  every route, and the gateway refuses it with the same reply before
+  forwarding. Everything else (provider streams and replies, native
+  histories, executor link frames, WebSocket client messages, other
+  files) is read with `from_str` and `from_slice`, which replace a lone
+  surrogate escape with U+FFFD; nothing downstream learns that a
+  replacement happened, except that a stored scheduled prompt whose prompt
+  text held one loads disabled, so a stored command never runs altered.
+  Never carry the original token past the boundary, never make a validator
+  reject a genuine U+FFFD, and never add a lossless string type to carry
+  surrogates. Functions that work on UTF-16 code units are tested on those
+  units. `garcon_js::utf16`
   slicing drops the half of a surrogate pair that a boundary splits, so the
   result keeps whole characters and is never longer than the JavaScript
   result. Where the original's lone half reached output through a JSON
@@ -115,15 +119,18 @@ to maintain a second implementation or to keep unobservable JS quirks.
   fields unless the type denies them, and reads every value through an
   entry point that names the one JSON kind it accepts: a struct or map an
   object, a sequence or tuple an array, an integer or float a number, a
-  string or character a string, a boolean a boolean, a unit null, an enum a
-  string or a one-key object. `deserialize_any` refuses every value, so raw
-  JSON in a request is a `RequestJson`, never a `serde_json::Value`, and a
-  type that needs a self-describing value (`serde_json::Value`, an
-  internally tagged or untagged enum, a flattened field) is refused on every
-  input and fails its route's tests. An adjacently tagged enum is read
-  directly when its tag comes first and refused when its content does, so a
-  request type does not use one; express a tagged request as a struct with
-  an explicit kind field and a `TryFrom`. `json_route/request_value/tests.rs`
+  string or character a string, a boolean a boolean, a unit null, a unit
+  enum variant only its name string (any object form is refused), and a
+  variant with data a one-key object, though no request type has one
+  today. Raw JSON in a request is a `RequestJson`, never a
+  `serde_json::Value`. A type that needs a self-describing value
+  (`serde_json::Value`, an internally tagged or untagged enum, a flattened
+  field) reaches `deserialize_any`, which the reader treats as a server
+  defect: the request answers 500 and the log names the request type and
+  field path, so any test that sends the route a body fails. An adjacently
+  tagged enum is read directly when its tag comes first and answers 500
+  when its content does, so a request type does not use one; express a
+  tagged request as a struct with an explicit kind field and a `TryFrom`. `json_route/request_value/tests.rs`
   pins the kinds each entry point accepts. A refused body answers 400 with
   the route family's error code, a named constant in its contract module. The status and the code are the
   contract; the message names the field path (declared field names and

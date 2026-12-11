@@ -127,6 +127,8 @@ fn manifests_with_ambiguous_or_unbound_sources_are_refused_before_any_read() {
 #[test]
 fn unsaved_content_is_bounded_in_aggregate() {
     let half = "x".repeat(WORKFLOW_MAX_BUNDLE_BYTES / 2);
+    let path_bytes: usize = parsed(request()).files.iter().map(|f| f.path.len()).sum();
+    let remainder = &half[path_bytes..];
     let buffered = |content: &str| {
         json!({
             "identity": {
@@ -140,14 +142,14 @@ fn unsaved_content_is_bounded_in_aggregate() {
     assert_eq!(
         problem(|b| {
             b["files"][0]["buffer"] = buffered(&half);
-            b["files"][2]["buffer"] = buffered(&half);
+            b["files"][2]["buffer"] = buffered(remainder);
         }),
         None
     );
     assert!(
         problem(|b| {
             b["files"][0]["buffer"] = buffered(&half);
-            b["files"][2]["buffer"] = buffered(&format!("{half}x"));
+            b["files"][2]["buffer"] = buffered(&format!("{remainder}x"));
         })
         .unwrap()
         .contains("exceed")

@@ -6,10 +6,9 @@ use std::{
     rc::Rc,
 };
 
-use garcon_agents_common::{
-    acp::event_converter::as_object,
-    shared::transcript_timestamp::deterministic_transcript_timestamp,
-};
+use garcon_agents_common::shared::transcript_timestamp::deterministic_transcript_timestamp;
+
+use garcon_agents_acp::event_converter::as_object;
 use garcon_base::errors::{
     DiagnosticError, ErrorMetadata, SharedDiagnosticError, abort_error_with_message,
 };

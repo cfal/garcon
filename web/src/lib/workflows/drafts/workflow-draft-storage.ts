@@ -9,6 +9,10 @@ import {
 	workflowDraftStorageKey,
 } from '$lib/utils/local-persistence.js';
 import {
+	parseManifestSnapshot,
+	type WorkflowManifestSnapshot,
+} from '../manifest/workflow-manifest.svelte.js';
+import {
 	parseScenarioSnapshot,
 	type WorkflowScenarioSnapshot,
 } from '../simulation/workflow-scenario.svelte.js';
@@ -38,6 +42,7 @@ export interface PersistedWorkflowDraft {
 	readonly pane: WorkflowEditorPane;
 	readonly sourceRatio: number;
 	readonly published: WorkflowPublishedLink | null;
+	readonly manifest: WorkflowManifestSnapshot | null;
 }
 
 export interface WorkflowDraftStorage {
@@ -99,6 +104,7 @@ export function parsePersistedWorkflowDraft(
 			pane: value.pane === 'simulation' ? 'simulation' : 'source',
 			sourceRatio: clampRatio(value.sourceRatio),
 			published: parsePublished(value.published),
+			manifest: parseManifestSnapshot(value.manifest),
 		};
 	} catch {
 		return null;

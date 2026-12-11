@@ -3,9 +3,9 @@ use std::{error::Error, rc::Rc};
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::chat_command_contracts::{
     PartialChatRelationships, QueueEntrySteerCommandRequest, SteerDeliveryOutcome,
-    parse_queue_entry_steer_command_request, parse_steer_command_request,
+    parse_steer_command_request,
 };
-use garcon_contract::chat_id::ChatId;
+use garcon_contract::{chat_id::ChatId, error_codes::ErrorCode};
 use garcon_execution::{
     control_projection::ClientChatExecutionControlState,
     control_state::to_client_chat_execution_control_state,
@@ -20,7 +20,7 @@ use serde::Serialize;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body},
+    json_route::{json_response, read_json_body, read_json_request},
 };
 
 use super::{command_error, relationships, validation};
@@ -114,11 +114,8 @@ fn queue_entry_steer_route(
         let submit = submit.clone();
         let instance = instance.clone();
         async move {
-            let body = read_json_body(request).await?;
-            let input = match parse_queue_entry_steer_command_request(&body) {
-                Ok(input) => input,
-                Err(error) => return command_error(&validation(error)),
-            };
+            let input: QueueEntrySteerCommandRequest =
+                read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
             let chat_id = input.chat_id.clone();
             match submit(input).await {
                 Ok(response) => Ok(json_response(StatusCode::ACCEPTED, &response)?),
@@ -272,6 +269,54 @@ mod tests {
                 },
             })
         );
+    }
+
+    #[tokio::test]
+    async fn post_queue_entries_steer_refuses_invalid_bodies_before_submitting() {
+        use crate::{
+            http_route::invoke_raw_route,
+            http_route_types::{HttpRouteContext, RouteBody},
+            listener::RequestBody,
+        };
+
+        let route = queue_entry_steer_route(
+            async |_| panic!("an invalid body reached the queue"),
+            async |_| panic!("an invalid body needs no instance identity"),
+        );
+        let valid = json!({"chatId":"1000000000000001","entryId":"entry","transcriptViewId":"view",
+            "clientRequestId":"request","expectedRevision":1,"expectedReorderRevision":0});
+        for (field, value) in [
+            ("expectedRevision", json!(0)),
+            ("expectedReorderRevision", json!(-1)),
+            ("questionReply", json!({})),
+            ("entryId", json!(" ")),
+            ("transcriptViewId", Value::Null),
+        ] {
+            let mut body = valid.clone();
+            body[field] = value;
+            let url = url::Url::parse("http://local/api/v1/chats/queue/entries/steer").unwrap();
+            let request = http::Request::post(url.as_str())
+                .header(http::header::CONTENT_TYPE, "application/json")
+                .body(RequestBody::buffered(
+                    serde_json::to_vec(&body).unwrap().into(),
+                    Default::default(),
+                ))
+                .unwrap();
+            let response = invoke_raw_route(
+                &route,
+                request,
+                url,
+                HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.status(), 400, "{field}");
+            let RouteBody::Buffered(Some(body)) = response.body() else {
+                panic!("expected JSON");
+            };
+            let body: Value = garcon_js::json::from_slice(body).unwrap();
+            assert_eq!(body["errorCode"], "VALIDATION_FAILED", "{field}");
+        }
     }
 
     #[test]

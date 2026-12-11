@@ -165,18 +165,27 @@ pub struct CliTurn<P: CliTurnProtocol> {
     operation: AgentRuntimeOperation,
     started_at: i64,
     completed: CancellationToken,
-    aborted: Cell<bool>,
-    source_retired: Cell<bool>,
-    pub(super) process: RefCell<Option<Rc<CommandChild>>>,
-    pub(super) termination: RefCell<Option<Termination>>,
-    launch: RefCell<LaunchWindow>,
+    lifecycle: RefCell<TurnLifecycle>,
     start: Option<PendingStart>,
     state: P::Turn,
 }
 
+#[derive(Default)]
+struct TurnLifecycle {
+    process: Option<Rc<CommandChild>>,
+    source_retired: bool,
+    aborted: bool,
+    termination: Option<Termination>,
+    launch: LaunchWindow,
+}
+
+#[derive(Default)]
 enum LaunchWindow {
+    #[default]
     Closed,
-    Open { reader_failure: Option<String> },
+    Open {
+        reader_failure: Option<String>,
+    },
 }
 
 impl<P: CliTurnProtocol> CliTurn<P> {
@@ -201,27 +210,74 @@ impl<P: CliTurnProtocol> CliTurn<P> {
     }
 
     pub fn is_aborted(&self) -> bool {
-        self.aborted.get()
+        self.lifecycle.borrow().aborted
     }
 
     pub fn mark_aborted(&self) {
-        self.aborted.set(true);
+        self.lifecycle.borrow_mut().aborted = true;
     }
 
     pub fn is_source_retired(&self) -> bool {
-        self.source_retired.get()
+        self.lifecycle.borrow().source_retired
     }
 
     pub fn mark_source_retired(&self) {
-        self.source_retired.set(true);
+        self.lifecycle.borrow_mut().source_retired = true;
     }
 
     pub fn has_process(&self) -> bool {
-        self.process.borrow().is_some()
+        self.lifecycle.borrow().process.is_some()
     }
 
     pub fn is_terminating(&self) -> bool {
-        self.termination.borrow().is_some()
+        self.lifecycle.borrow().termination.is_some()
+    }
+
+    pub(super) fn process(&self) -> Option<Rc<CommandChild>> {
+        self.lifecycle.borrow().process.clone()
+    }
+
+    pub(super) fn attach_process(&self, process: Rc<CommandChild>) {
+        let displaced = self.lifecycle.borrow_mut().process.replace(process);
+        drop(displaced);
+    }
+
+    pub(super) fn termination(&self) -> Option<Termination> {
+        self.lifecycle.borrow().termination.clone()
+    }
+
+    pub(super) fn store_termination(&self, termination: Termination) {
+        let displaced = self.lifecycle.borrow_mut().termination.replace(termination);
+        drop(displaced);
+    }
+
+    fn retire_process(&self) -> Option<Rc<CommandChild>> {
+        let mut lifecycle = self.lifecycle.borrow_mut();
+        lifecycle.source_retired = true;
+        lifecycle.process.take()
+    }
+
+    fn open_launch_window(&self) {
+        self.lifecycle.borrow_mut().launch = LaunchWindow::Open {
+            reader_failure: None,
+        };
+    }
+
+    fn close_launch_window(&self) -> Option<String> {
+        match std::mem::take(&mut self.lifecycle.borrow_mut().launch) {
+            LaunchWindow::Open { reader_failure } => reader_failure,
+            LaunchWindow::Closed => None,
+        }
+    }
+
+    fn hold_reader_failure(&self, message: String) -> Option<String> {
+        match &mut self.lifecycle.borrow_mut().launch {
+            LaunchWindow::Open { reader_failure } => {
+                reader_failure.get_or_insert(message);
+                None
+            }
+            LaunchWindow::Closed => Some(message),
+        }
     }
 
     pub fn pending_start(&self) -> Option<&PendingStart> {
@@ -353,11 +409,7 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
             operation,
             started_at: self.now_ms(),
             completed: CancellationToken::new(),
-            aborted: Cell::new(false),
-            source_retired: Cell::new(false),
-            process: RefCell::default(),
-            termination: RefCell::default(),
-            launch: RefCell::new(LaunchWindow::Closed),
+            lifecycle: RefCell::default(),
             start,
             state,
         })
@@ -438,7 +490,7 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
         child: ProcessGroupChild,
     ) -> ExecutorResult<Rc<CommandChild>> {
         let (child, readers) = CommandReaders::supervise(child, P::MISSING_STDOUT)?;
-        turn.process.replace(Some(child.clone()));
+        turn.attach_process(child.clone());
         session.sources.borrow_mut().push(turn.clone());
         readers.start(
             P::DIAGNOSTICS,
@@ -490,7 +542,7 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
         match failed {
             None => Ok(()),
             Some(error) => Err(child
-                .prompt_failure(P::DIAGNOSTICS.provider, error, &turn.aborted, signal)
+                .prompt_failure(P::DIAGNOSTICS.provider, error, || turn.is_aborted(), signal)
                 .await),
         }
     }
@@ -501,9 +553,7 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
         turn: &CliTurn<P>,
         launching: impl Future<Output = ExecutorResult<T>>,
     ) -> ExecutorResult<T> {
-        turn.launch.replace(LaunchWindow::Open {
-            reader_failure: None,
-        });
+        turn.open_launch_window();
         let window = OpenLaunch {
             runtime: self,
             session,
@@ -511,7 +561,7 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
         };
         let launched = launching.await;
         if launched.is_err() {
-            turn.launch.replace(LaunchWindow::Closed);
+            turn.close_launch_window();
         }
         drop(window);
         launched
@@ -587,7 +637,7 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
         turn: &CliTurn<P>,
         outcome: ProviderRunOutcome,
     ) -> bool {
-        if turn.completed.is_cancelled() || turn.termination.borrow().is_some() {
+        if turn.completed.is_cancelled() || turn.is_terminating() {
             return false;
         }
         self.complete_turn(session, turn);
@@ -596,7 +646,7 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
     }
 
     pub fn fail_turn(&self, session: &CliSession<P>, turn: &CliTurn<P>, message: String) {
-        if turn.completed.is_cancelled() || turn.termination.borrow().is_some() {
+        if turn.completed.is_cancelled() || turn.is_terminating() {
             return;
         }
         self.complete_turn(session, turn);
@@ -618,13 +668,12 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
 
     pub fn terminate(&self, session: &Rc<CliSession<P>>, turn: &Rc<CliTurn<P>>) -> Termination {
         start_termination(
-            &turn.termination,
+            turn.termination(),
             P::DIAGNOSTICS,
             self.0.logger.clone(),
             || {
-                turn.aborted.set(true);
-                let process = turn.process.borrow().clone();
-                let Some(process) = process else {
+                turn.mark_aborted();
+                let Some(process) = turn.process() else {
                     self.retire_source(session, turn);
                     self.complete_turn(session, turn);
                     return None;
@@ -638,12 +687,12 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
                 });
                 Some((session.id(), settled))
             },
+            |termination| turn.store_termination(termination),
         )
     }
 
     pub fn retire_source(&self, session: &CliSession<P>, turn: &CliTurn<P>) {
-        turn.source_retired.set(true);
-        turn.process.take();
+        drop(turn.retire_process());
         session
             .sources
             .borrow_mut()
@@ -656,10 +705,10 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
             return Ok(false);
         };
         let turn = session.active.borrow().clone();
-        let Some(turn) = turn.filter(|turn| turn.process.borrow().is_some()) else {
+        let Some(turn) = turn.filter(|turn| turn.has_process()) else {
             return Ok(false);
         };
-        turn.aborted.set(true);
+        turn.mark_aborted();
         P::turn_ended(self, &turn, TurnEnd::Aborted);
         self.terminate(&session, &turn).await.map_err(Into::into)
     }
@@ -731,8 +780,8 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
 
     fn retire_session(&self, session: &Rc<CliSession<P>>) {
         for turn in session.take_sources() {
-            turn.aborted.set(true);
-            turn.source_retired.set(true);
+            turn.mark_aborted();
+            turn.mark_source_retired();
             if let Some(start) = &turn.start {
                 start.settle(Err(format!(
                     "{} session source retired",
@@ -780,7 +829,7 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
                         ));
                     }
                     Err(StdoutFrameReadError::Io(error)) => {
-                        if !turn.aborted.get() {
+                        if !turn.is_aborted() {
                             self.0.logger.error(
                                 &format!("{provider} stdout read failed."),
                                 Some(&fields([
@@ -848,7 +897,7 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
                 return;
             }
         };
-        if exit.is_err() && turn.termination.borrow().is_none() {
+        if exit.is_err() && !turn.is_terminating() {
             drop(self.0.exits.terminate(&session.exit_key(), child, || {}));
         }
         let code = exit.unwrap_or(1);
@@ -859,14 +908,14 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
                 ("exitCode", json!(code)),
             ])),
         );
-        if !turn.completed.is_cancelled() && turn.termination.borrow().is_none() {
+        if !turn.completed.is_cancelled() && !turn.is_terminating() {
             if let Some(start) = turn.start.as_ref().filter(|start| start.is_pending()) {
                 start.settle(Err(format!(
                     "{provider} process exited before session init (code {code})"
                 )
                 .into()));
                 self.complete_turn(&session, &turn);
-            } else if turn.aborted.get() {
+            } else if turn.is_aborted() {
                 self.complete_turn(&session, &turn);
             } else {
                 self.fail_after_launch(&session, &turn, P::exited_before_end(code));
@@ -877,11 +926,9 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
     }
 
     fn fail_after_launch(&self, session: &CliSession<P>, turn: &CliTurn<P>, message: String) {
-        if let LaunchWindow::Open { reader_failure } = &mut *turn.launch.borrow_mut() {
-            reader_failure.get_or_insert(message);
-            return;
+        if let Some(message) = turn.hold_reader_failure(message) {
+            self.fail_turn(session, turn, message);
         }
-        self.fail_turn(session, turn, message);
     }
 
     fn fail_abandoned_reader(
@@ -909,17 +956,17 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
         child: Rc<CommandChild>,
         error: Box<dyn Error>,
     ) {
-        if turn.termination.borrow().is_none() {
+        if !turn.is_terminating() {
             drop(self.0.exits.terminate(&session.exit_key(), child, || {}));
         }
         let message = error.to_string();
-        if !turn.completed.is_cancelled() && turn.termination.borrow().is_none() {
+        if !turn.completed.is_cancelled() && !turn.is_terminating() {
             match turn.start.as_ref().filter(|start| start.is_pending()) {
                 Some(start) => {
                     start.settle(Err(error));
                     self.complete_turn(session, turn);
                 }
-                None if turn.aborted.get() => self.complete_turn(session, turn),
+                None if turn.is_aborted() => self.complete_turn(session, turn),
                 None => self.fail_after_launch(session, turn, message.clone()),
             }
         }
@@ -936,10 +983,7 @@ struct OpenLaunch<'a, P: CliTurnProtocol> {
 
 impl<P: CliTurnProtocol> Drop for OpenLaunch<'_, P> {
     fn drop(&mut self) {
-        if let LaunchWindow::Open {
-            reader_failure: Some(message),
-        } = self.turn.launch.replace(LaunchWindow::Closed)
-        {
+        if let Some(message) = self.turn.close_launch_window() {
             self.runtime.fail_turn(self.session, self.turn, message);
         }
     }

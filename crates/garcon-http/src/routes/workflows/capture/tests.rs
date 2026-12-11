@@ -65,6 +65,9 @@ struct Disk {
     entries: RefCell<BTreeMap<String, Entry>>,
     calls: RefCell<Vec<String>>,
     after_read: RefCell<Option<Hook>>,
+    identity_delay: Cell<Duration>,
+    identity_signal: RefCell<Option<CancellationToken>>,
+    read_limits: RefCell<Vec<Option<usize>>>,
     inspections: Cell<usize>,
 }
 
@@ -169,8 +172,13 @@ impl ExecutionFilesService for Disk {
         request: ExecutionFileTarget,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<CanonicalFileIdentity> {
-        assert!(options.unwrap().timeout_ms.is_some());
+        let options = options.unwrap();
+        assert!(options.timeout_ms.is_some());
+        self.identity_signal.replace(options.signal);
         self.record("identity", &request);
+        if !self.identity_delay.get().is_zero() {
+            tokio::time::sleep(self.identity_delay.get()).await;
+        }
         let (path, ..) = self.resolve(&request)?;
         let relative = path
             .strip_prefix(&format!("{}/", request.project_path))
@@ -200,13 +208,24 @@ impl ExecutionFilesService for Disk {
         })
     }
 
-    async fn read(
+    async fn read_bounded(
         &self,
-        request: ExecutionFileTarget,
+        read: garcon_interface::files::ExecutionFileReadRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ExecutionFileRead> {
+        self.read_limits.borrow_mut().push(read.max_bytes);
+        let request = read.target;
         self.record("read", &request);
         let (path, bytes, revision) = self.resolve(&request)?;
+        if read.max_bytes.is_some_and(|limit| bytes.len() > limit) {
+            return Err(DomainError::new(
+                ErrorCode::FILE_TOO_LARGE,
+                "File exceeds read limit",
+                413,
+                false,
+            )
+            .into());
+        }
         if let Some(hook) = self.after_read.borrow_mut().take() {
             hook(self);
         }
@@ -527,6 +546,7 @@ async fn refuses_invalid_manifests_before_touching_the_executor() {
         for files in [
             json!([{"path": "../main.lua"}]),
             json!([{"path": "main.lua"}, {"path": "main.lua"}]),
+            json!([{"path": "main.lua"}, {"path": "MAIN.lua"}]),
             json!([{"path": "other.lua"}]),
             json!([{"path": "main.lua", "buffer": {
                 "identity": {"executorId": "local", "canonicalFileRootPath": ROOT, "normalizedRelativePath": "main.lua"},
@@ -645,6 +665,20 @@ async fn binds_unsaved_content_to_its_document_and_revision() {
             code(&f.post(&buffered("other.lua", "v1:main")).await),
             (409, "WORKFLOW_CAPTURE_BUFFER_MISMATCH")
         );
+        f.disk.file("hard.lua", b"return 1", "v1:main");
+        assert_eq!(
+            code(&f.post(&buffered("hard.lua", "v1:main")).await),
+            (409, "WORKFLOW_CAPTURE_BUFFER_MISMATCH")
+        );
+        let mut elsewhere = buffered("main.lua", "v1:main");
+        elsewhere["files"][0]["buffer"]["identity"]["canonicalFileRootPath"] = json!("/unrelated");
+        assert_eq!(
+            code(&f.post(&elsewhere).await),
+            (409, "WORKFLOW_CAPTURE_BUFFER_MISMATCH")
+        );
+        assert!(!f.disk.calls().iter().any(|c| c.contains("/unrelated")
+            || c.contains("hard.lua")
+            || c.contains("other.lua")));
         f.disk.link("old-name.lua", "main.lua");
         assert_eq!(
             code(&f.post(&buffered("old-name.lua", "v1:main")).await),
@@ -694,6 +728,36 @@ async fn refuses_stale_binary_and_oversized_sources() {
             ])))
             .await;
         assert_eq!(code(&large), (413, "WORKFLOW_CAPTURE_TOO_LARGE"));
+        let names = "main.lua".len() + "big-a.txt".len() + "big-b.txt".len();
+        assert_eq!(
+            f.disk.read_limits.borrow().last().copied(),
+            Some(Some(
+                WORKFLOW_MAX_BUNDLE_BYTES / 2 - names - b"return 1".len()
+            ))
+        );
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_whole_manifest_shares_one_deadline_and_cancels_outstanding_reads() {
+    run(async |f| {
+        f.disk.file("main.lua", b"return 1", "v1:main");
+        f.disk.file("other.lua", b"return 2", "v1:other");
+        f.disk.identity_delay.set(Duration::from_secs(20));
+        let reply = f
+            .post(&manifest(json!([{"path":"main.lua"},{"path":"other.lua"}])))
+            .await;
+        assert_eq!(code(&reply), (504, "REQUEST_TIMEOUT"));
+        assert!(
+            f.disk
+                .identity_signal
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .is_cancelled()
+        );
+        assert!(f.disk.read_limits.borrow().is_empty());
     })
     .await;
 }
