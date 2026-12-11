@@ -4,7 +4,6 @@
 mod acp_runtime_harness;
 #[path = "../support/fake_antigravity_agent.rs"]
 mod fake_antigravity_agent;
-#[path = "../support/mod.rs"]
 mod support;
 
 mod account;
