@@ -37,7 +37,7 @@
 		return host.register({
 			primary,
 			attach: async () => {
-				await sourceView.ensureEditor();
+				await untrack(() => sourceView.ensureEditor());
 				untrack(() => {
 					detach();
 					const controller = sourceView.editor;
