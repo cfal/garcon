@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use garcon_js::performance_now_ms;
+use crate::performance_clock::performance_now_ms;
 use tokio::{
     task::{JoinHandle, spawn_local},
     time::{Sleep, sleep},

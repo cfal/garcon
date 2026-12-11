@@ -1,3 +1,6 @@
+use std::collections::BTreeSet;
+
+use serde_json::Value;
 use syn::visit::Visit;
 
 use super::panic_sites::crate_panic_sites;
@@ -161,6 +164,57 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
         "ADR-022 violations:\n{}",
         violations.join("\n")
     );
+}
+
+fn normal_dependency_names<'a>(metadata: &'a Value, root: &str) -> BTreeSet<&'a str> {
+    let packages = metadata["packages"].as_array().expect("package list");
+    let nodes = metadata["resolve"]["nodes"]
+        .as_array()
+        .expect("resolved dependency graph");
+    let name_of = |id: &str| {
+        packages
+            .iter()
+            .find(|package| package["id"] == id)
+            .and_then(|package| package["name"].as_str())
+            .expect("dependency is a package")
+    };
+    let root_id = packages
+        .iter()
+        .find(|package| package["name"] == root)
+        .and_then(|package| package["id"].as_str())
+        .expect("root is a workspace package");
+    let mut visited = BTreeSet::from([root_id]);
+    let mut pending = vec![root_id];
+    while let Some(id) = pending.pop() {
+        let node = nodes
+            .iter()
+            .find(|node| node["id"] == id)
+            .expect("every package has a resolved node");
+        for dependency in node["deps"].as_array().into_iter().flatten() {
+            let normal = dependency["dep_kinds"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|kind| kind["kind"].is_null());
+            let package = dependency["pkg"].as_str().expect("dependency package id");
+            if normal && visited.insert(package) {
+                pending.push(package);
+            }
+        }
+    }
+    visited.remove(root_id);
+    visited.into_iter().map(name_of).collect()
+}
+
+#[test]
+fn garcon_js_and_garcon_contract_pull_in_no_async_runtime() {
+    let metadata = metadata();
+    for root in ["garcon-js", "garcon-contract"] {
+        assert!(
+            !normal_dependency_names(&metadata, root).contains("tokio"),
+            "{root} reaches tokio through its normal dependencies"
+        );
+    }
 }
 
 const THIN_MAINS: [&str; 3] = [

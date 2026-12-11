@@ -12,7 +12,6 @@ use garcon_contract::{
     chat_snapshot::ChatSnapshotTranscript,
     chat_tag_mutations::CommandTagMutationOutcome,
     chat_title_contracts::{UpdateChatTitleRequest, UpdateChatTitleResponse},
-    client_chat_id::create_client_chat_id,
     executors::effective_executor_id,
     start_selection::ExplicitModes,
     tags::normalize_tags,
@@ -25,6 +24,7 @@ use uuid::Uuid;
 
 use crate::{
     client::{GarconClient, GarconClientError},
+    client_chat_id::create_client_chat_id,
     commands::{
         catalog_selection::{
             RequestedModelSelection, RequestedStartSelection, ResolvedModelSelection,

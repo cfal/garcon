@@ -19,6 +19,7 @@ pub mod log;
 pub mod owned_worker;
 pub mod panic_containment;
 pub mod path_boundary;
+pub mod performance_clock;
 pub mod persistence;
 pub mod private_file;
 #[cfg(all(unix, feature = "test-support"))]

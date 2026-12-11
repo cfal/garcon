@@ -8,6 +8,7 @@ use crate::provider_configuration::ProviderConfiguration;
 use crate::search::startup::{SearchSurface, SearchSurfaceOptions};
 use crate::server::SHUTDOWN_TIMEOUT;
 use async_trait::async_trait;
+use garcon_base::performance_clock::performance_now_ms;
 use garcon_base::{
     KeyedLock,
     detached_failures::DetachedFailures,
@@ -52,7 +53,7 @@ use garcon_http::{
     ws::{BrowserChatServices, BrowserSockets, CHAT_TOPIC},
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{Clock, clock::performance_now_ms};
+use garcon_js::Clock;
 use garcon_ledger::{
     clear::TranscriptClearService,
     service::{GarconCommandSink, TranscriptLedgerService, TranscriptLedgerServiceOptions},

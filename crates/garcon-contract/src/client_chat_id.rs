@@ -1,6 +1,4 @@
-use std::cell::RefCell;
-
-use garcon_js::{Clock, SystemClock, performance_now_ms, performance_time_origin_ms};
+use garcon_js::Clock;
 
 use crate::chat_id::{ChatId, InvalidChatIdError};
 
@@ -30,21 +28,6 @@ impl ClientChatIdGenerator {
         self.last_issued = next;
         Ok(id)
     }
-}
-
-thread_local! {
-    static GENERATOR: RefCell<ClientChatIdGenerator> = const {
-        RefCell::new(ClientChatIdGenerator { last_issued: 0 })
-    };
-}
-
-pub fn create_client_chat_id() -> Result<ChatId, InvalidChatIdError> {
-    GENERATOR.with_borrow_mut(|generator| {
-        generator.create(
-            Some(performance_time_origin_ms() + performance_now_ms()),
-            &SystemClock,
-        )
-    })
 }
 
 #[cfg(test)]

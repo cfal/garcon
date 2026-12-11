@@ -1,6 +1,7 @@
 pub mod abortable_delay;
 pub mod args;
 pub mod client;
+mod client_chat_id;
 pub mod commands;
 pub mod errors;
 pub mod output;

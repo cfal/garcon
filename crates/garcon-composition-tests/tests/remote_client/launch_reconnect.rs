@@ -9,6 +9,7 @@ use futures::poll;
 use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, RuntimePermissionResponse,
 };
+use garcon_base::performance_clock::performance_now_ms;
 use garcon_base::{
     executor_disconnect::{EXECUTOR_DISCONNECTED_BEFORE_START, as_agent_call_error},
     subscription::Subscription,
@@ -26,7 +27,7 @@ use garcon_interface::{
     },
     resources::{ExecutorCallOptions, ExecutorResult},
 };
-use garcon_js::{json::parse, performance_now_ms};
+use garcon_js::json::parse;
 use garcon_ledger::contracts::{LedgerRowData, RunOrigin, RunOutcome};
 use garcon_link::rpc_protocol::RpcMethod;
 use remote_faults::{

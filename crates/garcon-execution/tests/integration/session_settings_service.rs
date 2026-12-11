@@ -974,7 +974,7 @@ async fn bounds_its_executor_calls_by_one_interactive_deadline() {
     use garcon_base::interactive_deadline::{SENT_READ_GRACE_MS, interactive_deadline_at};
     use tokio_util::sync::CancellationToken;
 
-    let before = garcon_js::performance_now_ms();
+    let before = garcon_base::performance_clock::performance_now_ms();
     let reads = Rc::new(Cell::new(0));
     let deadline = interactive_deadline_at(before);
     let fixture = Fixture::with_deadline({
@@ -1004,7 +1004,7 @@ async fn bounds_its_executor_calls_by_one_interactive_deadline() {
         *fixture.host.dispatch_deadlines.borrow(),
         [deadline, deadline]
     );
-    let after = garcon_js::performance_now_ms();
+    let after = garcon_base::performance_clock::performance_now_ms();
     let validations = fixture.host.validations.borrow();
     let read = validations[0].1.as_ref().unwrap();
     let range = (deadline + SENT_READ_GRACE_MS - after).ceil()

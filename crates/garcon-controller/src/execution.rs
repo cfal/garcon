@@ -7,6 +7,7 @@ pub(crate) use commands::{CommandSurface, HandoffSurface};
 use std::{collections::HashSet, rc::Rc};
 
 use async_trait::async_trait;
+use garcon_base::performance_clock::performance_now_ms;
 use garcon_base::{
     detached_failures::DetachedFailures,
     keyed_lock::KeyedLock,
@@ -57,7 +58,7 @@ use garcon_execution::{
 };
 #[cfg(any(test, feature = "test-support"))]
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
-use garcon_js::clock::{SystemClock, performance_now_ms};
+use garcon_js::clock::SystemClock;
 use garcon_ledger::{
     adoption::TranscriptAdoptionService, contracts::LedgerRowData,
     service::TranscriptLedgerService, store::TranscriptLedgerStore,

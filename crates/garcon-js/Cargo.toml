@@ -18,7 +18,6 @@ ryu-js.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 stacker.workspace = true
-tokio.workspace = true
 tz-rs = { version = "0.7.3", default-features = false }
 tzdb = { version = "0.7.3", default-features = false, features = ["local"] }
 

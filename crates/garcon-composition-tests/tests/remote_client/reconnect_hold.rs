@@ -10,6 +10,7 @@ use std::{
 use async_trait::async_trait;
 use futures::poll;
 use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
+use garcon_base::performance_clock::performance_now_ms;
 use garcon_base::{
     executor_disconnect::{EXECUTOR_DISCONNECTED_BEFORE_START, as_agent_call_error},
     interactive_deadline::read_before,
@@ -29,7 +30,6 @@ use garcon_interface::{
     resources::{ExecutorCallOptions, ExecutorResult},
     services::{AgentSingleQuery, AgentSingleQueryRequest},
 };
-use garcon_js::performance_now_ms;
 use garcon_link::rpc::RpcTimeout;
 use garcon_link::rpc_protocol::RpcMethod;
 use garcon_remote_client::executor_manager_ports::BindReverseRequests;

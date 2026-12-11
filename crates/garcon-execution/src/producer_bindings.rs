@@ -12,6 +12,7 @@ use std::{
 use garcon_base::subscription::Subscription;
 
 use futures::future::{LocalBoxFuture, pending};
+use garcon_base::performance_clock::performance_now_ms;
 use garcon_base::{
     executor_disconnect::{ExecutorSessionLostError, reconnect_timed_out},
     keyed_lock::LockAborted,
@@ -32,7 +33,6 @@ use garcon_interface::{
         ExecutorResult, create_agent_resource_ref,
     },
 };
-use garcon_js::performance_now_ms;
 use garcon_ledger::{
     producer_lease::{ProducerLease, ProducerWrite, WriterReadiness},
     store::LedgerPin,

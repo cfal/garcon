@@ -1,5 +1,6 @@
 use std::error::Error;
 
+use garcon_base::performance_clock::performance_now_ms;
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
     executor_disconnect::{as_agent_call_error, as_agent_integration_error},
@@ -18,7 +19,7 @@ use garcon_contract::{
 use garcon_interface::errors::{
     AgentDeliveryOutcome, AgentIntegrationErrorCode, is_unsupported_single_query_thinking_mode,
 };
-use garcon_js::{Number, math_round, performance_now_ms, trim};
+use garcon_js::{Number, math_round, trim};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
