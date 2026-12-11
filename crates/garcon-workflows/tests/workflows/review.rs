@@ -1,0 +1,369 @@
+use garcon_contract::workflows::{
+    WorkflowCause, WorkflowObservationKind, WorkflowOperationKind, WorkflowOperationStatus,
+    WorkflowSimulationStatus,
+};
+use serde_json::json;
+
+use crate::support::*;
+
+#[test]
+fn immediate_approval_runs_one_agent_and_returns_its_draft() {
+    let run = simulate(&request(
+        REVIEW_LOOP,
+        json!({ "topic": "the synthetic widget" }),
+        json!([
+            fixture(&[], "write", 1, agent("Draft A")),
+            fixture(&[], "review", 1, decision("approved", json!({}))),
+        ]),
+    ));
+    let response = &run.response;
+    assert_status(response, WorkflowSimulationStatus::Completed);
+    assert_eq!(ids(response), ["sim/1", "sim/2"]);
+    let write = operation(response, "sim/1");
+    assert_eq!(write.kind, WorkflowOperationKind::Agent);
+    assert_eq!(
+        write.data,
+        [("topic".to_owned(), json!("the synthetic widget"))].into()
+    );
+    assert_eq!(write.causes, [WorkflowCause::Entry]);
+    assert_eq!(
+        response.result,
+        Some(json!({ "text": "Draft A", "checkpoint": { "$checkpoint": "sim/1" } }))
+    );
+    assert!(response.pending.is_empty());
+    assert!(response.unused_fixtures.is_empty());
+}
+
+#[test]
+fn two_rejections_fork_each_new_draft_from_the_previous_one() {
+    let run = simulate(&request(
+        REVIEW_LOOP,
+        json!({ "topic": "the synthetic widget" }),
+        json!([
+            fixture(&[], "write", 1, agent("Draft A")),
+            fixture(
+                &[],
+                "review",
+                1,
+                decision("changes_requested", json!({ "feedback": "Shorter." }))
+            ),
+            fixture(&[], "fix", 1, agent("Draft B")),
+            fixture(
+                &[],
+                "review",
+                2,
+                decision("changes_requested", json!({ "feedback": "Add a date." }))
+            ),
+            fixture(&[], "fix", 2, agent("Draft C")),
+            fixture(&[], "review", 3, decision("approved", json!({}))),
+        ]),
+    ));
+    let response = &run.response;
+    assert_status(response, WorkflowSimulationStatus::Completed);
+    assert_eq!(
+        ids(response),
+        ["sim/1", "sim/2", "sim/3", "sim/4", "sim/5", "sim/6"]
+    );
+    let agents: Vec<_> = response
+        .trace
+        .iter()
+        .filter(|operation| operation.action_id != "review")
+        .map(|operation| {
+            (
+                operation.id.as_str(),
+                operation.kind,
+                operation.fork_from.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        agents,
+        [
+            ("sim/1", WorkflowOperationKind::Agent, None),
+            ("sim/3", WorkflowOperationKind::Fork, Some("sim/1")),
+            ("sim/5", WorkflowOperationKind::Fork, Some("sim/3")),
+        ]
+    );
+    let first_fix = operation(response, "sim/3");
+    assert_eq!(
+        first_fix.data,
+        [("feedback".to_owned(), json!("Shorter."))].into()
+    );
+    assert_eq!(
+        first_fix.causes,
+        [WorkflowCause::Choice {
+            operation_id: "sim/2".to_owned(),
+            choice_id: "changes_requested".to_owned(),
+        }]
+    );
+    assert_eq!(
+        operation(response, "sim/4").causes,
+        [WorkflowCause::Completion {
+            operation_id: "sim/3".to_owned()
+        }]
+    );
+    let reviews: Vec<u32> = response
+        .trace
+        .iter()
+        .filter(|operation| operation.action_id == "review")
+        .map(|operation| operation.occurrence)
+        .collect();
+    assert_eq!(reviews, [1, 2, 3]);
+    assert_eq!(
+        operation(response, "sim/6").result,
+        Some(json!({ "choice": "approved" }))
+    );
+    assert_eq!(
+        response.result,
+        Some(json!({ "text": "Draft C", "checkpoint": { "$checkpoint": "sim/5" } }))
+    );
+}
+
+#[test]
+fn a_missing_response_pauses_at_the_exact_operation() {
+    let run = simulate(&request(
+        REVIEW_LOOP,
+        json!({ "topic": "the synthetic widget" }),
+        json!([fixture(&[], "write", 1, agent("Draft A"))]),
+    ));
+    let response = &run.response;
+    assert_status(response, WorkflowSimulationStatus::AwaitingFixture);
+    assert_eq!(response.pending.len(), 1);
+    let pending = &response.pending[0];
+    assert_eq!(pending.operation_id, "sim/2");
+    assert_eq!(pending.action_id, "review");
+    assert_eq!(pending.occurrence, 1);
+    assert!(pending.branch_path.is_empty());
+    assert_eq!(pending.kind, WorkflowOperationKind::UserDecision);
+    assert_eq!(
+        pending
+            .choices
+            .iter()
+            .map(|choice| choice.id.as_str())
+            .collect::<Vec<_>>(),
+        ["approved", "changes_requested"]
+    );
+    assert_eq!(
+        pending.accepts,
+        [
+            WorkflowObservationKind::Decision,
+            WorkflowObservationKind::Failure,
+            WorkflowObservationKind::Unknown,
+            WorkflowObservationKind::Stopped,
+        ]
+    );
+    assert_eq!(
+        operation(response, "sim/2").status,
+        WorkflowOperationStatus::Pending
+    );
+    assert_eq!(response.result, None);
+}
+
+#[test]
+fn endless_rejections_stop_at_the_budget_and_keep_the_next_fix_and_its_feedback() {
+    let mut scenario = vec![fixture(&[], "write", 1, agent("Draft 0"))];
+    for pass in 1..=10u32 {
+        scenario.push(fixture(
+            &[],
+            "review",
+            pass,
+            decision(
+                "changes_requested",
+                json!({ "feedback": format!("Pass {pass}.") }),
+            ),
+        ));
+        scenario.push(fixture(&[], "fix", pass, agent(&format!("Draft {pass}"))));
+    }
+    let run = simulate(&request_with_limit(
+        REVIEW_LOOP,
+        json!({ "topic": "the synthetic widget" }),
+        json!(scenario),
+        4,
+    ));
+    let response = &run.response;
+    assert_status(response, WorkflowSimulationStatus::BudgetLimited);
+    assert_eq!(ids(response), ["sim/1", "sim/2", "sim/3", "sim/4", "sim/5"]);
+    let limited = operation(response, "sim/5");
+    assert_eq!(limited.status, WorkflowOperationStatus::BudgetLimited);
+    assert_eq!(limited.action_id, "fix");
+    assert_eq!(
+        limited.data,
+        [("feedback".to_owned(), json!("Pass 2."))].into()
+    );
+    assert_eq!(limited.fork_from.as_deref(), Some("sim/3"));
+    assert!(limited.attempts.is_empty());
+    assert!(response.pending.is_empty());
+    assert_eq!(codes(response), ["operation-budget"]);
+    assert_eq!(response.unused_fixtures.len(), 17);
+    assert_eq!(response.unused_fixtures[0].index, 4);
+}
+
+const TWO_CHAINS: &str = r#"
+local writer = agent { id = "write", prompt = "Draft the note." }
+local fixer = agent { id = "fix", fork_sources = { "write", "fix" }, prompt = "Revise." }
+local review = user_decision {
+  id = "review", prompt = "Review.",
+  choices = { { id = "approved" }, { id = "changes_requested", fields = { feedback = "text" } } }
+}
+
+local function chain(language)
+  local draft = writer:run { language = language }
+  while true do
+    local verdict = review:ask { text = draft.text }
+    if verdict.choice == "approved" then return draft end
+    draft = fixer:fork(draft.checkpoint, { feedback = verdict.feedback })
+  end
+end
+
+return workflow {
+  name = "Two review chains",
+  run = function(wf)
+    local drafts = wf:parallel {
+      english = function() return chain("en") end,
+      french = function() return chain("fr") end,
+    }
+    return { english = drafts.english.text, french = drafts.french.text }
+  end
+}
+"#;
+
+#[test]
+fn two_concurrent_chains_keep_separate_branches_and_lineage_in_any_completion_order() {
+    let en = ["1:english"];
+    let fr = ["1:french"];
+    let interleaved = json!([
+        fixture(&fr, "write", 1, agent("FR 1")),
+        fixture(&en, "write", 1, agent("EN 1")),
+        fixture(
+            &en,
+            "review",
+            1,
+            decision("changes_requested", json!({ "feedback": "en" }))
+        ),
+        fixture(&fr, "review", 1, decision("approved", json!({}))),
+        fixture(&en, "fix", 1, agent("EN 2")),
+        fixture(&en, "review", 2, decision("approved", json!({}))),
+    ]);
+    let run = simulate(&request(TWO_CHAINS, json!({}), interleaved));
+    let response = &run.response;
+    assert_status(response, WorkflowSimulationStatus::Completed);
+    let english_fix = response
+        .trace
+        .iter()
+        .find(|operation| operation.action_id == "fix")
+        .expect("one fix");
+    assert_eq!(english_fix.branch_path, ["1:english"]);
+    assert_eq!(english_fix.id, "sim/1:english/3");
+    assert_eq!(english_fix.fork_from.as_deref(), Some("sim/1:english/1"));
+    assert_eq!(
+        response
+            .trace
+            .iter()
+            .filter(|operation| operation.branch_path == ["1:french"])
+            .count(),
+        2
+    );
+    assert_eq!(
+        response.result,
+        Some(json!({ "english": "EN 2", "french": "FR 1" }))
+    );
+
+    let sequential = json!([
+        fixture(&en, "write", 1, agent("EN 1")),
+        fixture(
+            &en,
+            "review",
+            1,
+            decision("changes_requested", json!({ "feedback": "en" }))
+        ),
+        fixture(&en, "fix", 1, agent("EN 2")),
+        fixture(&en, "review", 2, decision("approved", json!({}))),
+        fixture(&fr, "write", 1, agent("FR 1")),
+        fixture(&fr, "review", 1, decision("approved", json!({}))),
+    ]);
+    let reordered = simulate(&request(TWO_CHAINS, json!({}), sequential));
+    assert_status(&reordered.response, WorkflowSimulationStatus::Completed);
+    let lineage = |response: &garcon_contract::workflows::WorkflowSimulateResponse| {
+        let mut edges: Vec<(String, Option<String>)> = response
+            .trace
+            .iter()
+            .map(|operation| (operation.id.clone(), operation.fork_from.clone()))
+            .collect();
+        edges.sort();
+        edges
+    };
+    assert_eq!(lineage(&run.response), lineage(&reordered.response));
+    let join = reordered
+        .response
+        .trace
+        .iter()
+        .find(|operation| operation.id == "sim/1:english/1")
+        .expect("english write");
+    assert_eq!(join.causes, [WorkflowCause::Entry]);
+}
+
+#[test]
+fn a_rejection_in_one_chain_does_not_advance_the_other() {
+    let run = simulate(&request(
+        TWO_CHAINS,
+        json!({}),
+        json!([
+            fixture(&["1:english"], "write", 1, agent("EN 1")),
+            fixture(&["1:french"], "write", 1, agent("FR 1")),
+            fixture(
+                &["1:english"],
+                "review",
+                1,
+                decision("changes_requested", json!({ "feedback": "en" }))
+            ),
+        ]),
+    ));
+    let response = &run.response;
+    assert_status(response, WorkflowSimulationStatus::AwaitingFixture);
+    let pending: Vec<(&str, &str)> = response
+        .pending
+        .iter()
+        .map(|pending| (pending.operation_id.as_str(), pending.action_id.as_str()))
+        .collect();
+    assert_eq!(
+        pending,
+        [("sim/1:french/2", "review"), ("sim/1:english/3", "fix")]
+    );
+}
+
+#[test]
+fn forking_the_same_checkpoint_twice_makes_siblings() {
+    let source = r#"
+local writer = agent { id = "write", prompt = "Draft." }
+local fixer = agent { id = "fix", fork_sources = { "write" }, prompt = "Revise." }
+return workflow {
+  name = "Siblings",
+  run = function(wf)
+    local draft = writer:run {}
+    local a = fixer:fork(draft.checkpoint, { tone = "formal" })
+    local b = fixer:fork(draft.checkpoint, { tone = "casual" })
+    return { a.text, b.text }
+  end
+}
+"#;
+    let run = simulate(&request(
+        source,
+        json!({}),
+        json!([
+            fixture(&[], "write", 1, agent("A")),
+            fixture(&[], "fix", 1, agent("B")),
+            fixture(&[], "fix", 2, agent("C")),
+        ]),
+    ));
+    let response = &run.response;
+    assert_status(response, WorkflowSimulationStatus::Completed);
+    assert_eq!(
+        operation(response, "sim/2").fork_from.as_deref(),
+        Some("sim/1")
+    );
+    assert_eq!(
+        operation(response, "sim/3").fork_from.as_deref(),
+        Some("sim/1")
+    );
+    assert_eq!(response.result, Some(json!(["B", "C"])));
+}

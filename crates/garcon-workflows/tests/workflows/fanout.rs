@@ -1,0 +1,396 @@
+use garcon_contract::workflows::{
+    WorkflowCause, WorkflowObservationKind, WorkflowOperationStatus, WorkflowSimulationStatus,
+};
+use serde_json::json;
+
+use crate::support::*;
+
+const VERIFY_7: [&str; 1] = ["1:verify:F-7"];
+const AUDIT_7: [&str; 1] = ["1:audit:F-7"];
+const VERIFY_9: [&str; 1] = ["1:verify:F-9"];
+const AUDIT_9: [&str; 1] = ["1:audit:F-9"];
+
+fn finding(claim: &str) -> serde_json::Value {
+    json!({ "claim": claim })
+}
+
+#[test]
+fn two_subscribers_and_two_items_make_four_child_operations_and_ignore_a_duplicate() {
+    let run = simulate(&request(
+        FAN_OUT,
+        json!({ "topic": "synthetic topic" }),
+        json!([
+            fixture(
+                &[],
+                "research",
+                1,
+                signal("finding", "F-7", finding("claim seven"))
+            ),
+            fixture(
+                &[],
+                "research",
+                1,
+                signal("finding", "F-7", finding("claim seven"))
+            ),
+            fixture(&VERIFY_7, "verify", 1, agent("V7")),
+            fixture(
+                &[],
+                "research",
+                1,
+                signal("finding", "F-9", finding("claim nine"))
+            ),
+            fixture(&AUDIT_7, "audit", 1, agent("A7")),
+            fixture(&[], "research", 1, agent("Research finished.")),
+            fixture(&VERIFY_9, "verify", 1, agent("V9")),
+            fixture(&AUDIT_9, "audit", 1, agent("A9")),
+            fixture(&[], "research", 1, close("finding")),
+            fixture(&[], "summary", 1, agent("Summary.")),
+        ]),
+    ));
+    let response = &run.response;
+    assert_status(response, WorkflowSimulationStatus::Completed);
+    assert_eq!(
+        ids(response),
+        [
+            "sim/1",
+            "sim/1:audit:F-7/1",
+            "sim/1:verify:F-7/1",
+            "sim/1:audit:F-9/1",
+            "sim/1:verify:F-9/1",
+            "sim/2",
+        ]
+    );
+    assert_eq!(codes(response), ["duplicate-signal"]);
+    assert_eq!(
+        operation(response, "sim/1:verify:F-9/1").causes,
+        [WorkflowCause::Signal {
+            operation_id: "sim/1".to_owned(),
+            occurrence_id: "sim/1/finding/F-9".to_owned(),
+            signal_id: "finding".to_owned(),
+            item_key: "F-9".to_owned(),
+        }]
+    );
+    assert_eq!(
+        operation(response, "sim/1:audit:F-7/1").data,
+        [("finding".to_owned(), finding("claim seven"))].into()
+    );
+    let summary = operation(response, "sim/2");
+    assert_eq!(
+        summary.data,
+        [
+            (
+                "audited".to_owned(),
+                json!([{ "key": "F-7", "value": "A7" }, { "key": "F-9", "value": "A9" }])
+            ),
+            (
+                "verified".to_owned(),
+                json!([{ "key": "F-7", "value": "V7" }, { "key": "F-9", "value": "V9" }])
+            ),
+        ]
+        .into()
+    );
+    assert_eq!(
+        summary.causes,
+        [WorkflowCause::Join {
+            group_id: "sim/1".to_owned(),
+            member_refs: vec![
+                "sim/1:audit:F-7/1".to_owned(),
+                "sim/1:verify:F-7/1".to_owned(),
+                "sim/1:audit:F-9/1".to_owned(),
+                "sim/1:verify:F-9/1".to_owned(),
+            ],
+        }]
+    );
+    let deliveries: Vec<(&str, &str, bool)> = run
+        .evaluation
+        .deliveries
+        .iter()
+        .map(|delivery| {
+            (
+                delivery.item_key.as_str(),
+                delivery.subscriber.as_str(),
+                delivery.settled,
+            )
+        })
+        .collect();
+    assert_eq!(
+        deliveries,
+        [
+            ("F-7", "audit", true),
+            ("F-7", "verify", true),
+            ("F-9", "audit", true),
+            ("F-9", "verify", true)
+        ]
+    );
+    let first_ops: Vec<(String, Option<usize>)> = run
+        .evaluation
+        .operations
+        .iter()
+        .map(|operation| (operation.trace.id.clone(), operation.delivery))
+        .collect();
+    assert_eq!(first_ops[1], ("sim/1:audit:F-7/1".to_owned(), Some(0)));
+    assert_eq!(first_ops[5], ("sim/2".to_owned(), None));
+    assert_eq!(
+        run.evaluation.operations[0]
+            .request
+            .subscription
+            .as_ref()
+            .map(|subscription| subscription.subscribers.clone()),
+        Some(vec!["audit".to_owned(), "verify".to_owned()])
+    );
+}
+
+#[test]
+fn the_same_key_with_different_data_is_a_conflict() {
+    let run = simulate(&request(
+        FAN_OUT,
+        json!({ "topic": "synthetic topic" }),
+        json!([
+            fixture(
+                &[],
+                "research",
+                1,
+                signal("finding", "F-7", finding("claim seven"))
+            ),
+            fixture(
+                &[],
+                "research",
+                1,
+                signal("finding", "F-7", finding("a different claim"))
+            ),
+        ]),
+    ));
+    assert_status(&run.response, WorkflowSimulationStatus::Invalid);
+    assert_eq!(codes(&run.response), ["signal-conflict"]);
+}
+
+#[test]
+fn the_join_waits_for_close_and_for_every_queued_item() {
+    let run = simulate(&request(
+        FAN_OUT,
+        json!({ "topic": "synthetic topic" }),
+        json!([
+            fixture(&[], "research", 1, agent("Research finished.")),
+            fixture(
+                &[],
+                "research",
+                1,
+                signal("finding", "F-7", finding("added by an operator"))
+            ),
+            fixture(&VERIFY_7, "verify", 1, agent("V7")),
+            fixture(&AUDIT_7, "audit", 1, agent("A7")),
+        ]),
+    ));
+    let response = &run.response;
+    assert_status(response, WorkflowSimulationStatus::AwaitingFixture);
+    assert!(
+        response
+            .trace
+            .iter()
+            .all(|operation| operation.action_id != "summary")
+    );
+    assert_eq!(response.pending.len(), 1);
+    assert_eq!(response.pending[0].operation_id, "sim/1");
+    assert_eq!(
+        response.pending[0].accepts,
+        [
+            WorkflowObservationKind::Signal,
+            WorkflowObservationKind::Close
+        ]
+    );
+
+    let queued = simulate(&request(
+        FAN_OUT,
+        json!({ "topic": "synthetic topic" }),
+        json!([
+            fixture(
+                &[],
+                "research",
+                1,
+                signal("finding", "F-7", finding("claim seven"))
+            ),
+            fixture(&[], "research", 1, agent("Research finished.")),
+            fixture(&[], "research", 1, close("finding")),
+            fixture(&AUDIT_7, "audit", 1, agent("A7")),
+        ]),
+    ));
+    assert_status(&queued.response, WorkflowSimulationStatus::AwaitingFixture);
+    let pending: Vec<&str> = queued
+        .response
+        .pending
+        .iter()
+        .map(|pending| pending.operation_id.as_str())
+        .collect();
+    assert_eq!(pending, ["sim/1:verify:F-7/1"]);
+}
+
+#[test]
+fn zero_items_after_a_confirmed_close_is_an_empty_collection() {
+    let run = simulate(&request(
+        FAN_OUT,
+        json!({ "topic": "synthetic topic" }),
+        json!([
+            fixture(&[], "research", 1, agent("Nothing found.")),
+            fixture(&[], "research", 1, close("finding")),
+            fixture(&[], "summary", 1, agent("Empty summary.")),
+        ]),
+    ));
+    let response = &run.response;
+    assert_status(response, WorkflowSimulationStatus::Completed);
+    assert_eq!(
+        operation(response, "sim/2").data,
+        [
+            ("audited".to_owned(), json!([])),
+            ("verified".to_owned(), json!([]))
+        ]
+        .into()
+    );
+    assert_eq!(
+        operation(response, "sim/2").causes,
+        [WorkflowCause::Join {
+            group_id: "sim/1".to_owned(),
+            member_refs: Vec::new(),
+        }]
+    );
+}
+
+#[test]
+fn a_failed_producer_is_not_an_empty_collection() {
+    let run = simulate(&request(
+        FAN_OUT,
+        json!({ "topic": "synthetic topic" }),
+        json!([
+            fixture(
+                &[],
+                "research",
+                1,
+                signal("finding", "F-7", finding("claim seven"))
+            ),
+            fixture(&VERIFY_7, "verify", 1, agent("V7")),
+            fixture(&AUDIT_7, "audit", 1, agent("A7")),
+            fixture(
+                &[],
+                "research",
+                1,
+                failure("The synthetic producer failed.")
+            ),
+        ]),
+    ));
+    let response = &run.response;
+    assert_status(response, WorkflowSimulationStatus::Failed);
+    assert_eq!(
+        operation(response, "sim/1").status,
+        WorkflowOperationStatus::Failed
+    );
+    assert!(
+        response
+            .trace
+            .iter()
+            .all(|operation| operation.action_id != "summary")
+    );
+    assert_eq!(response.result, None);
+}
+
+#[test]
+fn a_close_before_the_producer_completes_or_a_missing_capture_is_rejected() {
+    for (scenario, code) in [
+        (
+            json!([fixture(&[], "research", 1, close("finding"))]),
+            "observation-rejected",
+        ),
+        (
+            json!([fixture(
+                &[],
+                "research",
+                1,
+                signal("finding", "F-7", json!({}))
+            )]),
+            "observation-rejected",
+        ),
+        (
+            json!([fixture(
+                &[],
+                "research",
+                1,
+                signal("other", "F-7", finding("x"))
+            )]),
+            "observation-rejected",
+        ),
+    ] {
+        let run = simulate(&request(
+            FAN_OUT,
+            json!({ "topic": "synthetic topic" }),
+            scenario,
+        ));
+        assert_status(&run.response, WorkflowSimulationStatus::Invalid);
+        assert_eq!(codes(&run.response), [code]);
+        assert!(
+            run.response
+                .trace
+                .iter()
+                .all(|operation| operation.action_id == "research"),
+            "{:#?}",
+            run.response.trace
+        );
+    }
+}
+
+#[test]
+fn a_consumer_without_operations_still_settles_its_delivery() {
+    let source = r#"
+local research = agent { id = "research", prompt = "Find.", signals = { finding = { claim = "text" } } }
+return workflow {
+  name = "Count findings",
+  run = function(wf)
+    local seen = wf:each {
+      producer = research, signal = "finding",
+      consumers = { count = function(item) return #item.data.claim end }
+    }
+    return seen.count
+  end
+}
+"#;
+    let run = simulate(&request(
+        source,
+        json!({}),
+        json!([
+            fixture(&[], "research", 1, signal("finding", "F-1", finding("abc"))),
+            fixture(&[], "research", 1, agent("done")),
+            fixture(&[], "research", 1, close("finding")),
+        ]),
+    ));
+    assert_status(&run.response, WorkflowSimulationStatus::Completed);
+    assert_eq!(
+        run.response.result,
+        Some(json!([{ "key": "F-1", "value": 3 }]))
+    );
+    assert_eq!(run.evaluation.deliveries.len(), 1);
+    assert!(run.evaluation.deliveries[0].settled);
+    assert_eq!(run.evaluation.deliveries[0].branch_path, ["1:count:F-1"]);
+}
+
+#[test]
+fn successive_groups_with_the_same_names_do_not_collide() {
+    let source = r#"
+local step = agent { id = "step", prompt = "Step." }
+return workflow {
+  name = "Two rounds",
+  run = function(wf)
+    local first = wf:parallel { a = function() return step:run({ round = 1 }).text end }
+    local second = wf:parallel { a = function() return step:run({ round = 2 }).text end }
+    return { first.a, second.a }
+  end
+}
+"#;
+    let run = simulate(&request(
+        source,
+        json!({}),
+        json!([
+            fixture(&["1:a"], "step", 1, agent("one")),
+            fixture(&["2:a"], "step", 1, agent("two")),
+        ]),
+    ));
+    assert_status(&run.response, WorkflowSimulationStatus::Completed);
+    assert_eq!(ids(&run.response), ["sim/1:a/1", "sim/2:a/1"]);
+    assert_eq!(run.response.result, Some(json!(["one", "two"])));
+}
