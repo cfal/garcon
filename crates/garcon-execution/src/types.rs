@@ -830,7 +830,7 @@ mod diagnostic_tests {
     type Case = (Box<dyn Error>, &'static str, Option<&'static str>);
 
     fn missing_file() -> Box<dyn Error> {
-        Box::new(std::fs::read("/nonexistent-garcon-execution-diagnostic").unwrap_err())
+        std::io::Error::from(std::io::ErrorKind::NotFound).into()
     }
 
     fn validation() -> CommandValidationError {
