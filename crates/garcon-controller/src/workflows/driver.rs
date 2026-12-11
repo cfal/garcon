@@ -19,6 +19,7 @@ use std::{
     time::Duration,
 };
 
+use futures::future::join_all;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_chats::chat_id_allocator::AllocationError;
 use garcon_contract::{
@@ -199,7 +200,8 @@ impl WorkflowDriver {
     }
 
     pub(crate) async fn cancel_claimed(&self, claimed: Vec<AttemptRef>) {
-        for attempt in claimed {
+        let mut turns: Vec<ManagedTurnKey> = Vec::new();
+        for attempt in &claimed {
             let live = self
                 .attempts
                 .borrow()
@@ -212,10 +214,13 @@ impl WorkflowDriver {
                 }
                 _ => reserved_turn(&attempt.reservation),
             };
-            if let Some(turn) = turn {
-                self.stop_turn(&turn).await;
+            if let Some(turn) = turn
+                && !turns.contains(&turn)
+            {
+                turns.push(turn);
             }
         }
+        join_all(turns.iter().map(|turn| self.stop_turn(turn))).await;
     }
 
     pub(crate) fn seal(&self) {
