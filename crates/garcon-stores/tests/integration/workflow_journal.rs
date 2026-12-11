@@ -27,7 +27,7 @@ use garcon_stores::workflows::{
     records::{
         AbandonRequest, AddItemRequest, AddOperationRequest, ArchiveRequest, AttemptOutcome,
         AttemptReservation, AttemptStatus, BudgetExtended, BudgetProbe, CheckpointCapture,
-        ClaimOutcome, ClaimRequest, CloseIntakeRequest, CommitOutcome, DecideRequest,
+        ClaimOutcome, ClaimRequest, CloseIntakeRequest, CommitOutcome, DecideRequest, Decided,
         DeleteDefinitionRequest, ExtendBudgetRequest, JournalCommit, JournalEventKind, NewDelivery,
         NewOperation, NewSubscription, OpenedJournal, OperationOrigin, PinnedBundle,
         PublishRequest, Receipt, ReconcileRequest, RetryRequest, RunAttention, RunBudget,
@@ -195,7 +195,7 @@ fn snapshot(launches: u32) -> RunSnapshot {
         program: WorkflowProgram {
             name: "Example".into(),
             inputs: BTreeMap::new(),
-            actions: Vec::new(),
+            actions: vec![review_action()],
         },
         consent: RunConsent {
             preview_digest: "preview-digest-1".into(),
@@ -211,6 +211,41 @@ fn snapshot(launches: u32) -> RunSnapshot {
             launches,
             per_action: BTreeMap::new(),
         },
+    }
+}
+
+fn review_action() -> WorkflowAction {
+    let choice = |id: &str, fields: &[(&str, WorkflowFieldType)]| WorkflowChoice {
+        id: id.into(),
+        fields: fields
+            .iter()
+            .map(|(name, kind)| ((*name).into(), *kind))
+            .collect(),
+    };
+    WorkflowAction {
+        id: "review".into(),
+        kind: WorkflowActionKind::UserDecision,
+        prompt: Some("Synthetic instruction.".into()),
+        script: None,
+        settings: Default::default(),
+        choices: vec![
+            choice("approved", &[]),
+            choice(
+                "changes_requested",
+                &[("feedback", WorkflowFieldType::Json)],
+            ),
+            choice(
+                "rated",
+                &[
+                    ("note", WorkflowFieldType::Text),
+                    ("score", WorkflowFieldType::Number),
+                    ("urgent", WorkflowFieldType::Boolean),
+                    ("details", WorkflowFieldType::Json),
+                ],
+            ),
+        ],
+        fork_sources: Vec::new(),
+        signals: BTreeMap::new(),
     }
 }
 
@@ -2603,7 +2638,14 @@ fn pending_decisions_are_a_byte_bounded_prefix_that_advances_as_decisions_settle
             .map(|field| (format!("field-{field:05}"), WorkflowFieldType::Text))
             .collect(),
     };
-    let choice_bytes = serde_json::to_string(&vec![wide.clone()]).unwrap().len();
+    let choices = vec![
+        WorkflowChoice {
+            id: "approved".into(),
+            fields: BTreeMap::new(),
+        },
+        wide,
+    ];
+    let choice_bytes = serde_json::to_string(&choices).unwrap().len();
     let mut launch = snapshot(5);
     launch.program.actions = vec![WorkflowAction {
         id: "review".into(),
@@ -2611,7 +2653,7 @@ fn pending_decisions_are_a_byte_bounded_prefix_that_advances_as_decisions_settle
         prompt: Some("Synthetic instruction.".into()),
         script: None,
         settings: Default::default(),
-        choices: vec![wide],
+        choices,
         fork_sources: Vec::new(),
         signals: BTreeMap::new(),
     }];
@@ -2663,7 +2705,7 @@ fn pending_decisions_are_a_byte_bounded_prefix_that_advances_as_decisions_settle
                 receipt: receipt(&format!("decide-{}", decision.sequence)),
                 run_id: RUN.into(),
                 operation_id: decision.id.clone(),
-                choice_id: "changes_requested".into(),
+                choice_id: "approved".into(),
                 fields: BTreeMap::new(),
             }))
             .unwrap();
@@ -2986,5 +3028,112 @@ fn a_stopped_run_becomes_archivable_once_unknown_work_is_reconciled() {
             run_id: RUN.into(),
         }))
         .unwrap();
+    harness.close();
+}
+
+#[test]
+fn an_invalid_decision_leaves_the_pending_decision_for_a_correction() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(1);
+    let review = operation(&[], 0, "review", WorkflowOperationKind::UserDecision);
+    let ghost = operation(&[], 1, "ghost", WorkflowOperationKind::UserDecision);
+    harness.commit(vec![review.clone(), ghost.clone()]);
+    let decide =
+        |intent: &str, operation: &NewOperation, choice: &str, fields: serde_json::Value| {
+            harness.block(harness.journal.decide(DecideRequest {
+                receipt: receipt_for("decide", intent),
+                run_id: RUN.into(),
+                operation_id: operation.id.clone(),
+                choice_id: choice.into(),
+                fields: serde_json::from_value(fields).unwrap(),
+            }))
+        };
+    let events = |harness: &Harness| {
+        harness
+            .block(harness.journal.events(RUN.into(), None))
+            .unwrap()
+            .events
+            .len()
+    };
+    let (version, revision, recorded) = (
+        harness.version(),
+        harness.journal.revision(),
+        events(&harness),
+    );
+    let invalid = [
+        ("unknown-choice", "skipped", json!({})),
+        (
+            "wrong-type",
+            "rated",
+            json!({"note": 4, "score": 2, "urgent": true, "details": {}}),
+        ),
+        (
+            "extra-field",
+            "rated",
+            json!({"note": "n", "score": 2, "urgent": true, "details": {}, "extra": 1}),
+        ),
+        (
+            "missing-field",
+            "rated",
+            json!({"note": "n", "score": 2, "urgent": true}),
+        ),
+        (
+            "nested-null",
+            "rated",
+            json!({"note": "n", "score": 2, "urgent": true, "details": {"items": [1, null]}}),
+        ),
+        ("null-json", "changes_requested", json!({"feedback": null})),
+    ];
+    for (intent, choice, fields) in invalid {
+        assert_eq!(
+            kind(decide(intent, &review, choice, fields)),
+            WorkflowStoreErrorKind::Invalid,
+            "{intent}"
+        );
+        assert_eq!(harness.status(&review.id), WorkflowOperationStatus::Pending);
+        assert_eq!(harness.version(), version);
+        assert_eq!(harness.journal.revision(), revision);
+        assert_eq!(events(&harness), recorded);
+        assert_eq!(
+            harness
+                .block(
+                    harness
+                        .journal
+                        .recorded::<Decided>(receipt_for("decide", intent))
+                )
+                .unwrap(),
+            None
+        );
+    }
+    assert_eq!(
+        kind(decide("undeclared", &ghost, "approved", json!({}))),
+        WorkflowStoreErrorKind::Invalid
+    );
+    assert_eq!(harness.status(&ghost.id), WorkflowOperationStatus::Pending);
+
+    let corrected =
+        json!({"note": "n", "score": 2.5, "urgent": false, "details": {"items": [1, 2]}});
+    let decided = decide("corrected", &review, "rated", corrected.clone()).unwrap();
+    assert_eq!(
+        harness.status(&review.id),
+        WorkflowOperationStatus::Completed
+    );
+    assert_eq!(events(&harness), recorded + 1);
+    assert_eq!(harness.version(), version + 1);
+    assert_eq!(
+        decide("corrected", &review, "rated", corrected).unwrap(),
+        decided
+    );
+    assert_eq!(
+        kind(harness.block(harness.journal.decide(DecideRequest {
+            receipt: receipt_for("decide-again", "invalid"),
+            run_id: RUN.into(),
+            operation_id: review.id.clone(),
+            choice_id: "skipped".into(),
+            fields: BTreeMap::new(),
+        }))),
+        WorkflowStoreErrorKind::Conflict
+    );
     harness.close();
 }

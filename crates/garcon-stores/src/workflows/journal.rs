@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use garcon_contract::workflows::{
-    WorkflowAction, WorkflowCause, WorkflowDiagnostic, WorkflowOperationKind,
-    WorkflowOperationStatus, WorkflowSeverity, workflow_data_digest,
+    WorkflowAction, WorkflowActionKind, WorkflowCause, WorkflowDiagnostic, WorkflowOperationKind,
+    WorkflowOperationStatus, WorkflowSeverity, validate_workflow_decision, workflow_data_digest,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -1064,6 +1064,24 @@ pub(crate) fn retry(
     })
 }
 
+fn pinned_action(
+    db: &Connection,
+    run_id: &str,
+    action_id: &str,
+) -> FaultResult<Option<WorkflowAction>> {
+    let encoded: Option<String> = db
+        .prepare_cached(
+            "SELECT action.value FROM workflow_runs AS run,
+               json_each(run.snapshot_json, '$.program.actions') AS action
+             WHERE run.id = ? AND json_extract(action.value, '$.id') = ?",
+        )?
+        .query_row([run_id, action_id], |row| row.get(0))
+        .optional()?;
+    Ok(encoded
+        .map(|encoded| garcon_js::json::from_str(&encoded))
+        .transpose()?)
+}
+
 pub(crate) fn decide(db: &Connection, request: &DecideRequest, now: &str) -> FaultResult<Decided> {
     with_receipt(db, &request.receipt, || {
         run_state(db, &request.run_id)?.require_admitting()?;
@@ -1076,6 +1094,11 @@ pub(crate) fn decide(db: &Connection, request: &DecideRequest, now: &str) -> Fau
         if operation.status != WorkflowOperationStatus::Pending {
             return Err(conflict("This decision was already recorded."));
         }
+        let action = pinned_action(db, &request.run_id, &operation.action_id)?
+            .filter(|action| action.kind == WorkflowActionKind::UserDecision)
+            .ok_or_else(|| invalid("The pinned program does not declare this decision."))?;
+        validate_workflow_decision(&action, &request.choice_id, &request.fields)
+            .map_err(invalid)?;
         set_operation_status(
             db,
             &request.run_id,
