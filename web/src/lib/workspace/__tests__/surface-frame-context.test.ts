@@ -143,3 +143,31 @@ describe('SurfaceFrameBridge', () => {
 		expect(bridge.focusPrimary()).toBe(false);
 	});
 });
+
+describe('SurfaceFrameBridge overlapping activations', () => {
+	it('keeps an asynchronous renderer attached when a superseded activation settles late', async () => {
+		const bridge = new SurfaceFrameBridge();
+		const pending: Array<() => void> = [];
+		let attached = false;
+		bridge.provideRenderer({
+			attach: () =>
+				new Promise<void>((resolve) => {
+					attached = true;
+					pending.push(resolve);
+				}),
+			detach: () => {
+				attached = false;
+			},
+			focusPrimary: () => undefined,
+		});
+		const first = bridge.activate(false);
+		const second = bridge.activate(false);
+		await first.catch(() => undefined);
+		await second;
+		for (const resolve of pending) resolve();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(attached).toBe(true);
+		bridge.deactivate();
+		expect(attached).toBe(false);
+	});
+});

@@ -3654,5 +3654,8 @@
 	"workflow_persist_failed": "This draft could not be saved in this browser. Recent edits may be lost on reload.",
 	"workflow_capture_stale_simulation": "Files changed since the last capture. Capture again to check or simulate the current files.",
 	"workflow_capture_required": "Capture the workflow files to check or simulate them.",
-	"workflow_capture_again": "Capture again"
+	"workflow_capture_again": "Capture again",
+	"workflow_validation_not_captured": "Not captured",
+	"workflow_validation_capture_failed": "Capture failed",
+	"workflow_validation_not_checked": "Not checked"
 }

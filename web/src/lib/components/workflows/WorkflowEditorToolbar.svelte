@@ -27,9 +27,18 @@
 	const current = $derived(validation.isCurrent(session.bundle));
 	const errorCount = $derived(validation.errorCount);
 	const warningCount = $derived(validation.diagnostics.length - errorCount);
+	const manifest = $derived(session.manifest);
 	const statusText = $derived.by(() => {
+		if (manifest) {
+			if (manifest.capturing) return m.workflow_capture_running();
+			if (!manifest.bundle) {
+				return manifest.failure ? m.workflow_validation_capture_failed() : m.workflow_validation_not_captured();
+			}
+			if (manifest.stale) return m.workflow_capture_stale();
+		}
 		if (validation.status === 'failed') return m.workflow_validation_failed();
-		if (validation.status === 'pending' || !current) return m.workflow_validation_checking();
+		if (validation.status === 'pending') return m.workflow_validation_checking();
+		if (!current) return m.workflow_validation_not_checked();
 		if (errorCount > 0) return m.workflow_validation_errors({ count: errorCount });
 		if (warningCount > 0) return m.workflow_validation_warnings({ count: warningCount });
 		return m.workflow_validation_ok();
@@ -42,6 +51,7 @@
 	function startedRun(run: WorkflowRun): void {
 		dialog = null;
 		workflows.openRun(run.runId);
+		void workflows.refreshRunList();
 		const windowId = presentation === 'mobile' ? undefined : presentation;
 		void workspace
 			.openWorkflowSurface(workflowRunSurface(run.runId), windowId)
@@ -68,8 +78,8 @@
 	/>
 	<span
 		class="text-xs"
-		class:text-destructive={errorCount > 0 || validation.status === 'failed'}
-		class:text-muted-foreground={errorCount === 0 && validation.status !== 'failed'}
+		class:text-destructive={errorCount > 0 || validation.status === 'failed' || manifest?.failure}
+		class:text-muted-foreground={errorCount === 0 && validation.status !== 'failed' && !manifest?.failure}
 		role="status"
 		data-workflow-validation-status
 	>

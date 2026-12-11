@@ -150,10 +150,10 @@ export class WorkspacePresentationFrames {
 			this.deps.files.get(surface.fileSessionId)?.editor?.prepareRendererTransfer();
 		}
 		if (surface?.type === 'workflow-editor') {
-			this.deps.workflows.draft(surface.draftId)?.editor?.prepareRendererTransfer();
+			this.deps.workflows.draft(surface.draftId)?.view.prepareRendererTransfer();
 		}
 		if (surface?.type === 'workflow-run') {
-			this.deps.workflows.run(surface.runId)?.sourceView?.editor?.prepareRendererTransfer();
+			this.deps.workflows.run(surface.runId)?.sourceView?.prepareRendererTransfer();
 		}
 	}
 

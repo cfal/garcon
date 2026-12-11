@@ -161,3 +161,58 @@ describe('WorkflowRunSurface pinned source', () => {
 		session.dispose();
 	});
 });
+
+describe('WorkflowRunSurface occlusion', () => {
+	it('keeps a pinned source that resolves while occluded detached until the surface is shown', async () => {
+		const never = () => new Promise<never>(() => undefined);
+		const runtimeModule = await import('$lib/workflows/source/workflow-editor-runtime.js');
+		const bundle = Promise.withResolvers<{ bundleDigest: string; bundle: { entry: string; files: Record<string, string> } }>();
+		const session = new WorkflowRunSession(
+			'run-synthetic',
+			{
+				getRun: async () => detail({ run: { ...detail().run, status: 'running' } }),
+				getBundle: () => bundle.promise,
+				decide: never,
+				stop: never,
+				retry: never,
+				abandon: never,
+				archive: never,
+				previewBudget: never,
+				extendBudget: never,
+			},
+			{
+				read: () => ({ trace: { view: 'list', selectedId: null, camera: null }, pane: 'source', selectedFile: null }),
+				write: () => undefined,
+				remove: () => undefined,
+				removeAll: () => undefined,
+			},
+			{
+				loadEditorRuntime: async () => runtimeModule,
+				editorSettings: () => ({
+					editorThemeId: 'standard-light',
+					wordWrap: false,
+					showLineNumbers: true,
+					fontSize: 12,
+				}),
+			},
+		);
+		await session.refresh();
+		const props = {
+			workflows: { ownerReady: true, run: () => session },
+			workspace: { closeSurface: vi.fn(), showChatInWindow: vi.fn(), showChatInCurrentWindow: vi.fn() },
+			settings: createLocalSettingsStore(),
+			runId: 'run-synthetic',
+		};
+		const rendered = render(WorkflowRunSurfaceTestHost, { ...props, visible: false });
+		bundle.resolve({
+			bundleDigest: 'sha256:synthetic-review',
+			bundle: { entry: 'workflow.lua', files: { 'workflow.lua': 'return workflow { name = "Pinned" }' } },
+		});
+		await waitFor(() => expect(session.sourceView).not.toBeNull());
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(session.sourceView?.editor?.isAttached ?? false).toBe(false);
+		await rendered.rerender({ ...props, visible: true });
+		await waitFor(() => expect(rendered.container.querySelector('.cm-content')?.textContent).toContain('Pinned'));
+		session.dispose();
+	});
+});

@@ -46,8 +46,17 @@
 			primary: isPrimary,
 			attach: async () => {
 				const current = ++generation;
+				const transfer = sourceView.transferGeneration;
 				await untrack(() => sourceView.ensureEditor());
-				if (disposed || current !== generation || !host.attached || !element.isConnected) return;
+				if (
+					disposed ||
+					current !== generation ||
+					transfer !== sourceView.transferGeneration ||
+					!host.attached ||
+					!element.isConnected
+				) {
+					return;
+				}
 				untrack(() => {
 					release();
 					const controller = sourceView.editor;

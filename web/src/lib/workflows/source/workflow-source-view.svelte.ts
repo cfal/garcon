@@ -18,6 +18,7 @@ export interface WorkflowSourceViewDeps {
 export class WorkflowSourceView {
 	editor = $state.raw<CodeEditorController | null>(null);
 	loadError = $state<string | null>(null);
+	#transfers = 0;
 	#runtime: WorkflowEditorRuntimeModule | null = null;
 	#load: Promise<void> | null = null;
 	#disposed = false;
@@ -54,6 +55,15 @@ export class WorkflowSourceView {
 		const runtime = this.#runtime;
 		if (!editor || !runtime || this.#disposed) return;
 		runtime.setWorkflowEditorMarkers(editor, this.deps.markers?.() ?? []);
+	}
+
+	get transferGeneration(): number {
+		return this.#transfers;
+	}
+
+	prepareRendererTransfer(): void {
+		this.#transfers += 1;
+		this.editor?.prepareRendererTransfer();
 	}
 
 	revealLine(line: number, column = 1): void {

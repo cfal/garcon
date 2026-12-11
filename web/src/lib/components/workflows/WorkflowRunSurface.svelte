@@ -49,9 +49,10 @@
 
 	$effect(() => untrack(() => frame.provideRenderer(host)));
 	$effect(() => {
-		if (!visible) return;
+		const shown = visible;
 		untrack(() => {
-			if (!host.attached) void host.attach();
+			if (!shown) frame.deactivate();
+			else if (!frame.active) void frame.activate(false).catch(() => undefined);
 		});
 	});
 
