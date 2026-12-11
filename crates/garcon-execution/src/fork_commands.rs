@@ -31,12 +31,14 @@ use crate::{
         ForkPreparationPhase, ForkPreparationState, LedgerAcceptInput, LedgerAcceptResult,
         PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key,
     },
+    command_project_path::ManagedProjectInspector,
     command_support::{
         accepted_record, assert_content, require_message_id, require_request_id, validation,
     },
     fork_chat::{
         ForkChatInput, ForkChatService, ForkCleanupErrors, ForkCreationCleanupError, ForkFidelity,
-        ForkedChat, NativeForkMaterializationUnknown, UnresolvedNativeFork,
+        ForkedChat, ManagedForkProject, NativeForkMaterializationUnknown, UnresolvedNativeFork,
+        stale_managed_fork_project,
     },
     managed_operation::{
         ManagedAttemptFence, ManagedCheckpoint, ManagedPointFork, ManagedStartKind,
@@ -57,12 +59,14 @@ pub struct ForkCommands {
     pub session: Rc<SessionCommands>,
     pub fork: Rc<ForkChatService>,
     pub projector: Rc<CommandChatProjection>,
+    pub project_inspector: Rc<dyn ManagedProjectInspector>,
 }
 
 struct ManagedForkRun {
     checkpoint: ManagedCheckpoint,
     executor_id: ExecutorId,
     project_path: String,
+    requested_project_path: String,
     turn_id: String,
     fence: ManagedAttemptFence,
 }
@@ -125,7 +129,7 @@ impl ForkCommands {
                     let selection = this
                         .validate_fork(&input, false, None, Some(signal))
                         .await?;
-                    selection.create(&this.fork, signal).await
+                    selection.create(&this.fork, signal, None).await
                 }
                 .await;
                 if let Some(key) = key {
@@ -195,6 +199,7 @@ impl ForkCommands {
             checkpoint,
             executor_id,
             project_path,
+            requested_project_path,
             chat_id,
             client_request_id,
             client_message_id,
@@ -230,6 +235,7 @@ impl ForkCommands {
                         checkpoint,
                         executor_id,
                         project_path,
+                        requested_project_path,
                         turn_id,
                         fence,
                     }),
@@ -335,6 +341,13 @@ impl ForkCommands {
                 selection,
                 already_created,
                 fence: managed.as_ref().map(|managed| managed.fence.clone()),
+                project: managed.as_ref().map(|managed| ManagedForkProject {
+                    inspector: self.project_inspector.clone(),
+                    executor_id: managed.executor_id.clone(),
+                    requested: managed.requested_project_path.clone(),
+                    approved: managed.project_path.clone(),
+                    deadline,
+                }),
                 materialization_unknown: Cell::new(false),
                 result: RefCell::default(),
                 native_cleanup: RefCell::new(
@@ -565,6 +578,10 @@ fn fork_run_payload(
             payload.insert("turnId".into(), json!(managed.turn_id));
             payload.insert("executorId".into(), json!(managed.executor_id));
             payload.insert("projectPath".into(), json!(managed.project_path));
+            payload.insert(
+                "requestedProjectPath".into(),
+                json!(managed.requested_project_path),
+            );
         }
     }
     Ok(payload.into())
@@ -573,15 +590,8 @@ fn fork_run_payload(
 impl ForkSelection {
     fn require_native_point(&mut self, managed: &ManagedForkRun) -> ExecutionOperationResult<()> {
         let checkpoint = &managed.checkpoint;
-        if self.source.project_path != managed.project_path
-            || effective_executor_id(self.source.executor_id.as_deref()) != managed.executor_id
-        {
-            return Err(validation(
-                ErrorCode::STALE_CHAT_OWNERSHIP,
-                "The fork source no longer uses the approved executor and project path.",
-                409,
-            )
-            .into());
+        if effective_executor_id(self.source.executor_id.as_deref()) != managed.executor_id {
+            return Err(stale_managed_fork_project().into());
         }
         if self.source.agent_ownership_epoch != checkpoint.agent_ownership_epoch {
             return Err(
@@ -605,16 +615,22 @@ impl ForkSelection {
         &self,
         fork: &ForkChatService,
         signal: TranscriptReadSignal<'_>,
+        project: Option<&ManagedForkProject>,
     ) -> ExecutionOperationResult<ForkedChat> {
-        fork.create(ForkChatInput {
+        let input = ForkChatInput {
             source: &self.source,
             source_chat_id: &self.source_chat_id,
             target_chat_id: &self.target_chat_id,
             signal,
             up_to_ordinal: self.up_to_ordinal,
             fidelity: self.fidelity.clone(),
-        })
-        .await
+        };
+        if let Some(project) = project {
+            fork.create_with_project_approval(input, Some(project))
+                .await
+        } else {
+            fork.create(input).await
+        }
     }
 }
 
@@ -625,6 +641,7 @@ struct ForkRunPreparation {
     selection: ForkSelection,
     already_created: bool,
     fence: Option<ManagedAttemptFence>,
+    project: Option<ManagedForkProject>,
     materialization_unknown: Cell<bool>,
     result: RefCell<Option<ForkedChat>>,
     native_cleanup: RefCell<Option<NativeForkCleanup>>,
@@ -670,9 +687,16 @@ impl DirectInputPreparation for ForkRunPreparation {
         }
         self.record(ForkPreparationPhase::Creating, OptionalNullable::ABSENT)
             .await?;
+        if let Some(fence) = &self.fence {
+            fence.check()?;
+        }
         match self
             .selection
-            .create(&self.fork, TranscriptReadSignal::new(input.signal))
+            .create(
+                &self.fork,
+                TranscriptReadSignal::new(input.signal),
+                self.project.as_ref(),
+            )
             .await
         {
             Ok(result) => {

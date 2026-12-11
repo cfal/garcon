@@ -11,6 +11,7 @@ use garcon_base::{
     domain_error::{DomainError, as_domain_error},
     event_loop::EventLoopSteps,
     executor_disconnect::as_agent_integration_error,
+    interactive_deadline::read_before,
     log::{Logger, create_logger},
 };
 use garcon_chats::{
@@ -25,6 +26,7 @@ use garcon_contract::{
     chat_id::ChatId,
     chat_parentage::{ChatLineage, ChatLineageKind},
     error_codes::ErrorCode,
+    executors::{ExecutorId, effective_executor_id},
     preambles::ChatPreambleSelection,
     transcript_notice_details::is_preamble_application_notice_detail,
 };
@@ -46,6 +48,9 @@ use garcon_stores::settings::SettingsStore;
 use uuid::Uuid;
 
 use crate::{
+    command_project_path::{ManagedProjectInspector, resolves_to_approved_project},
+    command_support::validation,
+    command_validation_error::CommandValidationError,
     fork_native_history_reader::ForkNativeHistoryInput,
     session_types::{ForkedAgentSessionOutcome, NativeForkCleanup, StartedAgentSession},
     types::ExecutionOperationResult,
@@ -98,6 +103,71 @@ pub struct ForkChatInput<'a> {
     pub signal: TranscriptReadSignal<'a>,
     pub up_to_ordinal: Option<u64>,
     pub fidelity: ForkFidelity,
+}
+
+pub(crate) struct ManagedForkProject {
+    pub(crate) inspector: Rc<dyn ManagedProjectInspector>,
+    pub(crate) executor_id: ExecutorId,
+    pub(crate) requested: String,
+    pub(crate) approved: String,
+    pub(crate) deadline: f64,
+}
+
+struct LockedForkProject<'a> {
+    approval: &'a ManagedForkProject,
+    source_chat_id: &'a ChatId,
+    source_epoch: &'a str,
+}
+
+impl LockedForkProject<'_> {
+    async fn check(
+        &self,
+        registry: &ChatRegistry,
+        signal: TranscriptReadSignal<'_>,
+        deadline: Option<f64>,
+    ) -> ExecutionOperationResult<()> {
+        let approval = self.approval;
+        let current_path = || {
+            registry
+                .get_chat(self.source_chat_id)
+                .filter(|source| {
+                    source.agent_ownership_epoch == self.source_epoch
+                        && effective_executor_id(source.executor_id.as_deref())
+                            == approval.executor_id
+                })
+                .map(|source| source.project_path)
+        };
+        let path = current_path().ok_or_else(stale_managed_fork_project)?;
+        for candidate in std::iter::once(path.as_str())
+            .chain((approval.requested != path).then_some(approval.requested.as_str()))
+        {
+            signal.check()?;
+            if !resolves_to_approved_project(
+                approval.inspector.as_ref(),
+                &approval.executor_id,
+                candidate,
+                &approval.approved,
+                read_before(deadline, Some(signal.token().clone())),
+            )
+            .await?
+            {
+                return Err(stale_managed_fork_project().into());
+            }
+        }
+        signal.check()?;
+        if current_path().as_deref() != Some(path.as_str()) {
+            return Err(stale_managed_fork_project().into());
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn stale_managed_fork_project() -> CommandValidationError {
+    validation(
+        ErrorCode::STALE_CHAT_OWNERSHIP,
+        "The fork source no longer uses the approved executor and project path.",
+        409,
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,6 +260,14 @@ impl ForkCleanupErrors {
 
 impl ForkChatService {
     pub async fn create(&self, input: ForkChatInput<'_>) -> ExecutionOperationResult<ForkedChat> {
+        self.create_with_project_approval(input, None).await
+    }
+
+    pub(crate) async fn create_with_project_approval(
+        &self,
+        input: ForkChatInput<'_>,
+        approval: Option<&ManagedForkProject>,
+    ) -> ExecutionOperationResult<ForkedChat> {
         let ForkChatInput {
             source,
             source_chat_id,
@@ -284,6 +362,22 @@ impl ForkChatService {
                 return Err(stale_native_point().into());
             }
         }
+        let locked_project = approval.map(|approval| LockedForkProject {
+            approval,
+            source_chat_id,
+            source_epoch: &source.agent_ownership_epoch,
+        });
+        let approved_source = if let Some(project) = &locked_project {
+            project
+                .check(&self.registry, signal, Some(project.approval.deadline))
+                .await?;
+            let mut approved = source.clone();
+            approved.project_path.clone_from(&project.approval.approved);
+            Some(approved)
+        } else {
+            None
+        };
+        let source = approved_source.as_ref().unwrap_or(source);
         let mut native = None;
         let mut cleanup = None;
         if source
@@ -494,7 +588,13 @@ impl ForkChatService {
             entry,
         };
         let registered = self
-            .register_seeded_fork(target.key(), &seeded.view_id, entry, signal)
+            .register_seeded_fork(
+                target.key(),
+                &seeded.view_id,
+                entry,
+                signal,
+                locked_project.as_ref(),
+            )
             .await;
         if let Err(failure) = registered {
             return Err(self
@@ -564,6 +664,7 @@ impl ForkChatService {
         view: &TranscriptViewId,
         entry: NewChatRegistryEntry,
         signal: TranscriptReadSignal<'_>,
+        project: Option<&LockedForkProject<'_>>,
     ) -> ExecutionOperationResult<()> {
         let chat = entry.id.clone();
         let collision = || -> Box<dyn Error> { format!("Chat ID collision: {chat}").into() };
@@ -573,6 +674,9 @@ impl ForkChatService {
                 .probe_existing_pinned(key)
                 .await?
                 .ok_or("Seeded fork target is no longer available")?;
+            if let Some(project) = project {
+                project.check(&self.registry, signal, None).await?;
+            }
             signal.check()?;
             if self.registry.has_chat(&chat) {
                 return Err(collision());

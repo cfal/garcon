@@ -1,4 +1,16 @@
-use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
+use garcon_contract::{
+    chat_command_contracts::ChatStartOrigin,
+    chat_modes::{PermissionMode, ThinkingMode},
+    error_codes::ErrorCode,
+};
+use garcon_execution::{
+    command_ledger::command_ledger_key,
+    command_validation_error::CommandValidationError,
+    managed_operation::{
+        ManagedAttemptFence, ManagedChatStart, ManagedDispatchError, ManagedStartKind,
+        dispatch::classify_dispatch_failure,
+    },
+};
 use garcon_interface::resources::ExecutorResult;
 use garcon_stores::settings::SettingsStore;
 
@@ -29,16 +41,6 @@ async fn scheduled_start_of_an_unknown_agent_creates_no_chat() {
 
 #[tokio::test]
 async fn managed_agent_start_refuses_command_mode_without_registering_or_starting_a_chat() {
-    use garcon_contract::{chat_command_contracts::ChatStartOrigin, error_codes::ErrorCode};
-    use garcon_execution::{
-        command_ledger::command_ledger_key,
-        command_validation_error::CommandValidationError,
-        managed_operation::{
-            ManagedAttemptFence, ManagedChatStart, ManagedDispatchError, ManagedStartKind,
-            dispatch::classify_dispatch_failure,
-        },
-    };
-
     LocalSet::new()
         .run_until(async {
             let provider = Rc::new(Provider::default());
@@ -55,6 +57,7 @@ async fn managed_agent_start_refuses_command_mode_without_registering_or_startin
             let key = command_ledger_key("chat-start", &input.chat_id, &input.client_request_id);
             let error = start
                 .submit_managed_start(ManagedChatStart {
+                    approved_project_path: input.project_path.clone(),
                     input,
                     turn_id: "synthetic-managed-start".into(),
                     kind: ManagedStartKind::Agent,
@@ -78,6 +81,53 @@ async fn managed_agent_start_refuses_command_mode_without_registering_or_startin
             f.close().await;
         })
         .await;
+}
+
+#[tokio::test]
+async fn managed_start_rechecks_the_approved_alias_before_registering_a_chat() {
+    with_chat(async |f| {
+        let start = &f.controller.chats().execution.start_commands;
+        let mut input: garcon_execution::start_commands::ChatStartInput =
+            garcon_contract::chat_command_contracts::parse_start_chat_command_request(
+                &f.start_input(),
+            )
+            .unwrap()
+            .into();
+        input.origin = ChatStartOrigin::Scheduled;
+        input.project_path = "/alias".into();
+        let key = command_ledger_key("chat-start", &input.chat_id, &input.client_request_id);
+        f.provider
+            .project_resolutions
+            .borrow_mut()
+            .extend(["/approved".into(), "/retargeted".into()]);
+        let failure = start
+            .submit_managed_start(ManagedChatStart {
+                input,
+                approved_project_path: "/approved".into(),
+                turn_id: "synthetic-project-start".into(),
+                kind: ManagedStartKind::Agent,
+                fence: ManagedAttemptFence::new(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(
+            failure
+                .downcast_ref::<CommandValidationError>()
+                .unwrap()
+                .code,
+            ErrorCode::PROJECT_PATH_CHANGED
+        );
+        let record = start.ledger.get_record(&key).await;
+        assert!(record.is_some());
+        assert!(matches!(
+            classify_dispatch_failure(record.as_ref(), failure),
+            ManagedDispatchError::Refused(_)
+        ));
+        assert!(f.provider.project_resolutions.borrow().is_empty());
+        f.assert_child_not_created(CHILD);
+        assert_eq!(f.provider.start_count.get(), 0);
+    })
+    .await;
 }
 
 impl Fixture {

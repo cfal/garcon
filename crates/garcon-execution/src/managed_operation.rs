@@ -142,6 +142,7 @@ impl ManagedAttemptFence {
 pub struct ManagedChatStart {
     pub turn_id: String,
     pub input: ChatStartInput,
+    pub approved_project_path: String,
     pub kind: ManagedStartKind,
     pub fence: ManagedAttemptFence,
 }
@@ -186,6 +187,7 @@ pub struct ManagedPointFork {
     pub checkpoint: ManagedCheckpoint,
     pub executor_id: ExecutorId,
     pub project_path: String,
+    pub requested_project_path: String,
     pub chat_id: ChatId,
     pub client_request_id: String,
     pub client_message_id: String,

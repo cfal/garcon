@@ -1,4 +1,4 @@
-use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
+use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
@@ -19,12 +19,14 @@ use garcon_contract::{
     chat_types::parse_chat_message,
     error_codes::ErrorCode,
     executors::AgentExecutionTarget,
+    project_resolution::ProjectResolution,
     ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_execution::{
     catalog_service::AgentCatalogService,
     command_chat_projection::CommandChatProjection,
     command_ledger::{CommandLedger, command_ledger_key},
+    command_project_path::ManagedProjectInspector,
     command_support::CommandSupport,
     command_validation_error::CommandValidationError,
     fork_chat::{ForkChatService, ForkSessionRequest, ForkSessions},
@@ -43,7 +45,9 @@ use garcon_execution::{
     types::{ChatExecutionCommands, ExecutionOperationResult},
 };
 use garcon_interface::{
-    integration::AgentIntegration, resources::AgentResourceScope, services::AgentLiteralExecution,
+    integration::AgentIntegration,
+    resources::{AgentResourceScope, ExecutorCallOptions},
+    services::AgentLiteralExecution,
 };
 use garcon_js::{OptionalNullable, clock::ManualClock, json::Opaque};
 use garcon_ledger::{
@@ -131,6 +135,8 @@ impl TranscriptViewAdoption for GatedAdoption {
 #[derive(Default)]
 struct NativeForks {
     calls: RefCell<Vec<Value>>,
+    projects: RefCell<Vec<String>>,
+    copied: RefCell<Option<Box<dyn FnOnce()>>>,
     lose_reply: std::cell::Cell<bool>,
 }
 
@@ -140,6 +146,9 @@ impl ForkSessions for NativeForks {
         &self,
         request: ForkSessionRequest<'_>,
     ) -> ExecutionOperationResult<Option<ForkedAgentSessionOutcome>> {
+        self.projects
+            .borrow_mut()
+            .push(request.source.project_path.clone());
         self.calls.borrow_mut().push(json!({
             "fork": request.point.as_ref().map(|point| point.ordinal),
             "providerMeta": request.point.and_then(|point| point.provider_meta).map(Opaque::as_value),
@@ -149,6 +158,9 @@ impl ForkSessions for NativeForks {
                 garcon_interface::errors::AgentDeliveryOutcome::Unknown,
                 "Synthetic lost fork reply",
             )));
+        }
+        if let Some(copied) = self.copied.take() {
+            copied();
         }
         let session = StartedAgentSession {
             agent_session_id: "child-native-session".into(),
@@ -180,6 +192,25 @@ impl ForkSessions for NativeForks {
         _: ForkNativeHistoryInput<'_>,
     ) -> ExecutionOperationResult<Option<Vec<LedgerRowDraft>>> {
         Ok(None)
+    }
+}
+
+#[derive(Default)]
+struct Projects(RefCell<HashMap<String, String>>);
+
+#[async_trait(?Send)]
+impl ManagedProjectInspector for Projects {
+    async fn inspect(
+        &self,
+        executor_id: &str,
+        path: &str,
+        _: ExecutorCallOptions,
+    ) -> ExecutionOperationResult<ProjectResolution> {
+        assert_eq!(executor_id, "local");
+        let aliases = self.0.borrow();
+        Ok(ProjectResolution::Available {
+            effective_project_key: aliases.get(path).map_or(path, String::as_str).to_owned(),
+        })
     }
 }
 
@@ -224,6 +255,7 @@ struct Harness {
     queue: Rc<ChatExecutionCoordinator>,
     ports: Rc<Ports>,
     forks: Rc<NativeForks>,
+    projects: Rc<Projects>,
     gate: Rc<Gate>,
     chats: Rc<ChatRegistry>,
     commands: Rc<ForkCommands>,
@@ -253,6 +285,7 @@ fn request(fence: &ManagedAttemptFence) -> ManagedPointFork {
         checkpoint: checkpoint(),
         executor_id: "local".into(),
         project_path: "/project".into(),
+        requested_project_path: "/project".into(),
         chat_id: id(CHILD),
         client_request_id: "managed-request".into(),
         client_message_id: "managed-message".into(),
@@ -389,6 +422,7 @@ async fn harness(root: &Path, scenario: &str) -> Harness {
         deletion_guard: Rc::new(|_| Ok(())),
     });
     let forks = Rc::new(NativeForks::default());
+    let projects = Rc::new(Projects::default());
     let projector = Rc::new(CommandChatProjection {
         projector: Rc::new(ChatListProjector::new(ChatListProjectorDeps {
             registry: chats.clone(),
@@ -403,6 +437,7 @@ async fn harness(root: &Path, scenario: &str) -> Harness {
     let commands = Rc::new(ForkCommands {
         session,
         projector,
+        project_inspector: projects.clone(),
         fork: Rc::new(ForkChatService {
             registry: chats.clone(),
             settings,
@@ -423,6 +458,7 @@ async fn harness(root: &Path, scenario: &str) -> Harness {
         queue,
         ports,
         forks,
+        projects,
         gate,
         chats,
         commands,
@@ -452,9 +488,8 @@ impl Harness {
             .ledger
             .get_record(&command_ledger_key("fork-run", CHILD, "managed-request"))
             .await;
-        assert!(record.is_none());
         assert!(matches!(
-            classify_point_fork_failure(None, error),
+            classify_point_fork_failure(record.as_ref(), error),
             ManagedDispatchError::Refused(_)
         ));
         self.queue.wait_for_dispatches().await.unwrap();
@@ -462,6 +497,120 @@ impl Harness {
         assert_eq!(runs(&self.ports), 0);
         assert!(!self.chats.has_chat(CHILD));
     }
+}
+
+#[tokio::test]
+async fn managed_fork_uses_the_pinned_canonical_path_instead_of_a_source_or_launch_alias() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let harness = harness(root.path(), "terminal").await;
+            harness.projects.0.borrow_mut().extend([
+                ("/project".into(), "/canonical".into()),
+                ("/alias/".into(), "/canonical".into()),
+            ]);
+            let mut request = request(&ManagedAttemptFence::new());
+            request.project_path = "/canonical".into();
+            request.requested_project_path = "/alias/".into();
+            harness
+                .commands
+                .submit_managed_point_fork_run(request)
+                .await
+                .unwrap();
+            assert_eq!(harness.forks.projects.borrow().as_slice(), ["/canonical"]);
+            assert_eq!(
+                harness.chats.get_chat(CHILD).unwrap().project_path,
+                "/canonical"
+            );
+            assert_eq!(
+                harness.chats.get_chat(SOURCE).unwrap().project_path,
+                "/project"
+            );
+            tokio::time::timeout(Duration::from_secs(3), harness.queue.wait_for_dispatches())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(runs(&harness.ports), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn managed_fork_refuses_a_retargeted_launch_alias_even_when_the_source_is_unchanged() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let harness = harness(root.path(), "retargeted-fork-refused").await;
+            harness
+                .projects
+                .0
+                .borrow_mut()
+                .insert("/alias".into(), "/other".into());
+            let mut request = request(&ManagedAttemptFence::new());
+            request.requested_project_path = "/alias".into();
+            let error = harness
+                .commands
+                .submit_managed_point_fork_run(request)
+                .await
+                .unwrap_err();
+            harness
+                .assert_refused_before_fork(error, ErrorCode::STALE_CHAT_OWNERSHIP)
+                .await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retargeting_after_native_copy_discards_it_without_registering_a_child() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let harness = harness(root.path(), "retargeted-before-registration").await;
+            harness
+                .projects
+                .0
+                .borrow_mut()
+                .insert("/alias".into(), "/project".into());
+            let mut request = request(&ManagedAttemptFence::new());
+            request.requested_project_path = "/alias".into();
+            let projects = harness.projects.clone();
+            harness.forks.copied.replace(Some(Box::new(move || {
+                projects
+                    .0
+                    .borrow_mut()
+                    .insert("/alias".into(), "/other".into());
+            })));
+            let error = harness
+                .commands
+                .submit_managed_point_fork_run(request)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<CommandValidationError>().unwrap().code,
+                ErrorCode::STALE_CHAT_OWNERSHIP
+            );
+            let record = harness
+                .commands
+                .session
+                .ledger
+                .get_record(&command_ledger_key("fork-run", CHILD, "managed-request"))
+                .await;
+            assert!(matches!(
+                classify_point_fork_failure(record.as_ref(), error),
+                ManagedDispatchError::Refused(_)
+            ));
+            assert_eq!(
+                harness.forks.calls.borrow().as_slice(),
+                [
+                    json!({"fork": 2, "providerMeta": {"position": "source-reply"}}),
+                    json!({"discard": "child-native-session"}),
+                ]
+            );
+            assert!(!harness.chats.has_chat(CHILD));
+            harness.queue.wait_for_dispatches().await.unwrap();
+            assert_eq!(runs(&harness.ports), 0);
+        })
+        .await;
 }
 
 #[tokio::test]
