@@ -39,12 +39,12 @@
 	});
 
 	$effect(() => {
-		if (!initialized || !width || !height || viewportApplied) return;
+		if (!initialized || !width || !height || viewportApplied || model.nodes.length === 0) return;
 		const frame = requestAnimationFrame(() => {
 			viewportApplied = true;
 			const camera = untrack(() => viewState.camera);
 			if (camera) void flow.setViewport(camera);
-			else void flow.fitView({ padding: 0.2, maxZoom: 1 });
+			else void flow.fitView({ padding: 0.2, maxZoom: 1, minZoom: 0.5 });
 		});
 		return () => cancelAnimationFrame(frame);
 	});

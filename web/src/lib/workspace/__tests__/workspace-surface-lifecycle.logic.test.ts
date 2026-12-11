@@ -9,6 +9,7 @@ function deps(dirtyDraftIds: readonly string[], confirmed: boolean) {
 			surface.type === 'workflow-editor' && dirtyDraftIds.includes(surface.draftId),
 		disposeSurface: vi.fn(),
 		draft: () => null,
+		run: () => null,
 	};
 	return {
 		workflows,

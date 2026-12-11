@@ -105,3 +105,82 @@ describe('WorkflowSourceEditor', () => {
 		}
 	});
 });
+
+describe('WorkflowSourceEditor attach fencing', () => {
+	function deferredView() {
+		const runtimeLoad = Promise.withResolvers<typeof runtime>();
+		const buffer = new WorkflowSourceBuffer('workflow.lua', SOURCE);
+		const view = new WorkflowSourceView(buffer, {
+			loadEditorRuntime: () => runtimeLoad.promise,
+			editorSettings: () => ({
+				editorThemeId: 'standard-light',
+				wordWrap: false,
+				showLineNumbers: true,
+				fontSize: 13,
+			}),
+		});
+		return { view, runtimeLoad };
+	}
+
+	it('does not attach a late editor after the host was hidden', async () => {
+		const { view, runtimeLoad } = deferredView();
+		const host = new CompositeRendererProvider();
+		const rendered = render(WorkflowSourceEditorTestHost, {
+			view,
+			host,
+			settings: createLocalSettingsStore(),
+		});
+		try {
+			const attaching = host.attach();
+			host.detach();
+			runtimeLoad.resolve(runtime);
+			await attaching;
+			await waitFor(() => expect(view.editor).not.toBeNull());
+			expect(view.editor?.isAttached).toBe(false);
+			expect(rendered.container.querySelector('.cm-editor')).toBeNull();
+		} finally {
+			rendered.unmount();
+			view.dispose();
+		}
+	});
+
+	it('does not attach a late editor after the component unmounts', async () => {
+		const { view, runtimeLoad } = deferredView();
+		const host = new CompositeRendererProvider();
+		const rendered = render(WorkflowSourceEditorTestHost, {
+			view,
+			host,
+			settings: createLocalSettingsStore(),
+		});
+		const attaching = host.attach();
+		rendered.unmount();
+		runtimeLoad.resolve(runtime);
+		await attaching;
+		await waitFor(() => expect(view.editor).not.toBeNull());
+		expect(view.editor?.isAttached).toBe(false);
+		view.dispose();
+	});
+
+	it('releases the exact editor lease when hidden and reattaches when shown again', async () => {
+		const { view, runtimeLoad } = deferredView();
+		runtimeLoad.resolve(runtime);
+		const host = new CompositeRendererProvider();
+		const rendered = render(WorkflowSourceEditorTestHost, {
+			view,
+			host,
+			settings: createLocalSettingsStore(),
+		});
+		try {
+			await host.attach();
+			await waitFor(() => expect(view.editor?.isAttached).toBe(true));
+			host.detach();
+			expect(view.editor?.isAttached).toBe(false);
+			await host.attach();
+			await waitFor(() => expect(view.editor?.isAttached).toBe(true));
+			expect(rendered.container.querySelectorAll('.cm-editor')).toHaveLength(1);
+		} finally {
+			rendered.unmount();
+			view.dispose();
+		}
+	});
+});

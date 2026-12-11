@@ -8,8 +8,8 @@ import type {
 } from '$shared/workflow-types';
 
 export const WORKFLOW_GRAPH_NODE_BUDGET = 400;
-export const WORKFLOW_GRAPH_LAYER_SPACING = 260;
-export const WORKFLOW_GRAPH_LANE_SPACING = 132;
+export const WORKFLOW_GRAPH_LAYER_SPACING = 128;
+export const WORKFLOW_GRAPH_LANE_SPACING = 240;
 
 export type WorkflowTraceOrigin = 'simulation' | 'live';
 
@@ -198,7 +198,7 @@ export function nodePosition(node: Pick<WorkflowTraceNode, 'layer' | 'lane'>): {
 	x: number;
 	y: number;
 } {
-	return { x: node.layer * WORKFLOW_GRAPH_LAYER_SPACING, y: node.lane * WORKFLOW_GRAPH_LANE_SPACING };
+	return { x: node.lane * WORKFLOW_GRAPH_LANE_SPACING, y: node.layer * WORKFLOW_GRAPH_LAYER_SPACING };
 }
 
 export function adjacentNodeId(

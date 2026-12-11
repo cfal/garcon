@@ -22,7 +22,7 @@
 	data-workflow-node-status={node.status}
 	data-tone={tone}
 >
-	<Handle type="target" position={Position.Left} isConnectable={false} class="workflow-trace-handle" />
+	<Handle type="target" position={Position.Top} isConnectable={false} class="workflow-trace-handle" />
 	<div class="flex items-center justify-between gap-2">
 		<span class="truncate font-semibold text-foreground">{operationLabel(node)}</span>
 		<span class="shrink-0 text-[10px] uppercase tracking-wide text-muted-foreground">
@@ -38,5 +38,19 @@
 			{operationBranchLabel(node.branchPath)}
 		</div>
 	{/if}
-	<Handle type="source" position={Position.Right} isConnectable={false} class="workflow-trace-handle" />
+	<Handle type="source" position={Position.Bottom} isConnectable={false} class="workflow-trace-handle" />
+	<Handle
+		id="fork-out"
+		type="source"
+		position={Position.Left}
+		isConnectable={false}
+		class="workflow-trace-handle"
+	/>
+	<Handle
+		id="fork-in"
+		type="target"
+		position={Position.Left}
+		isConnectable={false}
+		class="workflow-trace-handle"
+	/>
 </div>

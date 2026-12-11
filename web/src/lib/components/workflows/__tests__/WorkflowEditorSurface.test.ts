@@ -60,3 +60,38 @@ describe('WorkflowEditorSurface', () => {
 		workflows.destroy();
 	});
 });
+
+describe('WorkflowEditorSurface restored presentation', () => {
+	it('attaches a visible restored editor even when the frame bridge is never activated', async () => {
+		const workflows = workspace();
+		const draft = workflows.createDraft();
+		const bridge = new SurfaceFrameBridge();
+		const rendered = render(WorkflowEditorSurfaceTestHost, {
+			workflows,
+			settings: createLocalSettingsStore(),
+			bridge,
+			draftId: draft.id,
+		});
+		await waitFor(() => expect(rendered.container.querySelector('.cm-content')).not.toBeNull(), {
+			timeout: 3000,
+		});
+		expect(draft.editor?.isAttached).toBe(true);
+		workflows.destroy();
+	});
+
+	it('keeps a hidden restored editor detached', async () => {
+		const workflows = workspace();
+		const draft = workflows.createDraft();
+		const rendered = render(WorkflowEditorSurfaceTestHost, {
+			workflows,
+			settings: createLocalSettingsStore(),
+			bridge: new SurfaceFrameBridge(),
+			draftId: draft.id,
+			visible: false,
+		});
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(rendered.container.querySelector('.cm-content')).toBeNull();
+		expect(draft.editor?.isAttached ?? false).toBe(false);
+		workflows.destroy();
+	});
+});
