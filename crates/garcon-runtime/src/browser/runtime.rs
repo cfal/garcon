@@ -1635,16 +1635,29 @@ impl BrowserRuntime {
         request: BrowserDialogRequest,
     ) -> ExecutorResult<BrowserTabResponse> {
         let tab = self.tab(&request.target)?;
-        if tab.snapshot().dialog.is_none() {
+        let Some(dialog) = tab.snapshot().dialog else {
             return Err(errors::action_failed("No JavaScript dialog is open in this tab.").into());
-        }
+        };
+        let prompt_text = match (dialog.kind, request.prompt_text) {
+            (BrowserDialogKind::Prompt, Some(text)) => Some(truncate_chars(&text, 64 * 1024)),
+            (BrowserDialogKind::Prompt, None) => dialog.default_prompt,
+            (_, Some(_)) => {
+                return Err(DomainError::new_validation(
+                    "Only a prompt dialog takes text; answer this dialog without --text.",
+                )
+                .into());
+            }
+            (_, None) => None,
+        };
         tab.can_claim(&request.actor)?;
         check_agent_access(&request.actor, &self.current_url(&tab).await?)?;
         self.claim(&tab, &request.actor)?;
         let connection = self.connection(&tab)?;
         let mut params = json!({"accept": request.accept});
-        if let Some(text) = request.prompt_text {
-            params["promptText"] = Value::String(truncate_chars(&text, 64 * 1024));
+        if request.accept
+            && let Some(text) = prompt_text
+        {
+            params["promptText"] = Value::String(text);
         }
         connection
             .call(Some(&tab.session_id), "Page.handleJavaScriptDialog", params)

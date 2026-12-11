@@ -196,6 +196,32 @@ centre of its first content quad. `type` replaces the field's value and
 inserts the text; `--submit` presses Enter afterwards. Waits poll every 250 ms
 for at most 30 seconds. [The CLI guide](../cli.md#browser) lists the commands.
 
+A wheel event returns from Chromium before the compositor applies the scroll,
+so an agent that scrolled and then read or acted on the page could see the old
+offsets. `scroll` therefore returns only once the scroll has settled: the
+executor samples the window's offsets and those of every ancestor of the
+element under the wheel point every 50 ms, and returns once they have moved
+and then held still for one sample. If nothing moves within 500 ms, for
+example at the end of the page or inside an out-of-process frame, it returns
+then, and it never waits more than 2 seconds. Polling from the executor,
+rather than awaiting `scrollend` in the page, keeps working when the page
+throttles its timers or animation frames.
+
+`press` parses its key before claiming the tab, so an unknown key fails with
+`VALIDATION_FAILED` and leaves the holder unchanged. A single-choice
+`select` refuses more than one value instead of keeping the last one. An
+`evaluate` result of `undefined` has a null `valueJson`, so it cannot be
+mistaken for the string `"undefined"`; values JSON cannot represent, such as
+functions, symbols and `NaN`, come back as a JSON string of their JavaScript
+description. Accepting a `prompt()` without text submits the dialog's
+default text, as the browser's OK button does; text is refused for every other
+dialog kind. An upload path that is relative, missing or not a regular file is
+reported as such.
+
+Popups count against the eight-tab limit. A popup that would exceed it is
+closed as soon as it attaches, while the page's `window.open` still returns a
+window object, so the page cannot tell that the popup was refused.
+
 ## Viewer
 
 The Browser surface lists each executor's tabs, including ones agents opened,

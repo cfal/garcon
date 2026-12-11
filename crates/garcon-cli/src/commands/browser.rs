@@ -25,7 +25,10 @@ use crate::{
     errors::{CliError, CliErrorPhase, CliExitCode, argument_error},
     output::{
         CliOutput,
-        atomic_document::{DocumentOutput, publish_atomic_bytes, refuse_existing_document_output},
+        atomic_document::{
+            DocumentOutput, publish_atomic_bytes, refuse_directory_output,
+            refuse_existing_document_output,
+        },
         terminal::{terminal_body, terminal_line},
         text_table::format_text_table,
     },
@@ -383,7 +386,9 @@ async fn screenshot(
         noun: "screenshot",
         no_overwrite_hint: None,
     };
-    if !force {
+    if force {
+        refuse_directory_output(document).await?;
+    } else {
         refuse_existing_document_output(document).await?;
     }
     let response = client
@@ -528,7 +533,12 @@ fn write_automation(
             value_json,
             truncated,
         } => (
-            format!("{tab}\nvalue: {}", terminal_line(value_json)),
+            format!(
+                "{tab}\nvalue: {}",
+                value_json
+                    .as_deref()
+                    .map_or_else(|| "undefined".to_owned(), terminal_line)
+            ),
             truncated.then_some("the evaluation result was truncated at 64 KiB"),
         ),
         BrowserAutomationResult::Screenshot { .. } => return Err(browser_response_error().into()),

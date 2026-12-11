@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 
 use garcon_cli::{
     args::{
-        browser::{BrowserCliCommand, BrowserOperation},
+        browser::{BrowserCliCommand, BrowserOperation, apply_browser_stdin, read_browser_stdin},
         connection_options::CliConnectionOptions,
     },
     client::{GarconClientError, GarconHttpError, GarconTransportError},
@@ -404,4 +404,140 @@ async fn screenshots_are_written_atomically_and_never_overwrite_without_force() 
     };
     assert!(run(&invalid, &client, "/work").await.result.is_err());
     assert!(!other.exists());
+}
+
+#[tokio::test]
+async fn screenshots_refuse_a_directory_and_report_why_a_write_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let reply = || {
+        automation(json!({"kind": "screenshot", "pngBase64": PNG_BASE64, "width": 1, "height": 1}))
+    };
+    let screenshot = |output_path: String, force| BrowserOperation::Screenshot {
+        tab_id: "t1".into(),
+        output_path,
+        force,
+    };
+    let directory = format!("{}/", dir.path().to_str().unwrap());
+    for force in [false, true] {
+        let client = FakeBrowser::replying(reply());
+        let error = run(
+            &command(None, screenshot(directory.clone(), force)),
+            &client,
+            "/work",
+        )
+        .await
+        .result
+        .unwrap_err();
+        let diagnostic = error.diagnostic();
+        assert_eq!(diagnostic.exit_code, CliExitCode::InvalidArguments);
+        assert_eq!(
+            diagnostic.message,
+            format!("output is a directory; give a file path for the screenshot: {directory}")
+        );
+        assert!(client.requests.take().is_empty());
+    }
+
+    let missing = dir.path().join("missing").join("page.png");
+    let client = FakeBrowser::replying(reply());
+    let error = run(
+        &command(
+            None,
+            screenshot(missing.to_str().unwrap().to_owned(), false),
+        ),
+        &client,
+        "/work",
+    )
+    .await
+    .result
+    .unwrap_err();
+    let diagnostic = error.diagnostic();
+    assert!(
+        diagnostic.message.starts_with(&format!(
+            "failed to write screenshot: {}: No such file or directory",
+            missing.display()
+        )),
+        "{}",
+        diagnostic.message
+    );
+}
+
+#[tokio::test]
+async fn evaluate_prints_undefined_apart_from_a_string() {
+    for (value_json, printed) in [
+        (Value::Null, "undefined"),
+        (json!("\"undefined\""), "\"undefined\""),
+    ] {
+        let client = FakeBrowser::replying(automation(
+            json!({"kind": "evaluated", "valueJson": value_json, "truncated": false}),
+        ));
+        let evaluate = BrowserOperation::Automate {
+            tab_id: "t1".into(),
+            action: BrowserAutomationAction::Evaluate {
+                expression: "value".into(),
+            },
+        };
+        let outcome = run(&command(None, evaluate), &client, "/work").await;
+        outcome.result.unwrap();
+        assert!(
+            outcome.stdout.ends_with(&format!("\nvalue: {printed}\n")),
+            "{}",
+            outcome.stdout
+        );
+    }
+}
+
+#[tokio::test]
+async fn empty_stdin_is_reported_as_empty_and_long_stdin_as_long() {
+    let automate = |action| {
+        let mut command = command(
+            None,
+            BrowserOperation::Automate {
+                tab_id: "t1".into(),
+                action,
+            },
+        );
+        command.reads_stdin = true;
+        command
+    };
+    let evaluate = || {
+        automate(BrowserAutomationAction::Evaluate {
+            expression: String::new(),
+        })
+    };
+    let typing = || {
+        automate(BrowserAutomationAction::Type {
+            reference: "e1".into(),
+            text: String::new(),
+            submit: false,
+        })
+    };
+    for input in ["", " \n"] {
+        let error = apply_browser_stdin(&mut evaluate(), input).unwrap_err();
+        assert_eq!(error.exit_code, CliExitCode::InvalidArguments);
+        assert_eq!(
+            error.message,
+            "Evaluate needs an expression; the given one is empty."
+        );
+    }
+    apply_browser_stdin(&mut typing(), "").unwrap();
+    let error = read_browser_stdin(&[b'x'; 64 * 1024 + 3][..], None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.message,
+        "browser stdin must be valid UTF-8 of at most 64 KiB"
+    );
+    let long = "x".repeat(64 * 1024 + 1);
+    assert_eq!(
+        apply_browser_stdin(&mut evaluate(), &long)
+            .unwrap_err()
+            .message,
+        "The expression is longer than 64 KiB."
+    );
+    assert_eq!(
+        apply_browser_stdin(&mut typing(), &long)
+            .unwrap_err()
+            .message,
+        "Type text is longer than 64 KiB."
+    );
 }

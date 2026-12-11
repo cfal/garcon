@@ -11,7 +11,7 @@ use garcon_contract::browser::{
     BrowserControlRequest, BrowserDialogRequest, BrowserDownloadState, BrowserEvent, BrowserFrame,
     BrowserHolder, BrowserInputEvent, BrowserInputRequest, BrowserMouseAction, BrowserMouseButton,
     BrowserNavigateRequest, BrowserNavigation, BrowserOpenRequest, BrowserPermission,
-    BrowserSiteRule, BrowserTab, BrowserTabTarget, BrowserWatchRequest,
+    BrowserSitePermissions, BrowserSiteRule, BrowserTab, BrowserTabTarget, BrowserWatchRequest,
 };
 use garcon_interface::browser::{BrowserEventSink, BrowserFrameSink, ExecutionBrowserService};
 use serde_json::{Value, json};
@@ -187,6 +187,10 @@ struct Fixture {
 
 async fn start_fixture() -> Option<Fixture> {
     let executable = std::env::var_os("GARCON_TEST_BROWSER_EXECUTABLE")?;
+    Some(fixture_launching(executable).await)
+}
+
+async fn fixture_launching(executable: OsString) -> Fixture {
     let temp = tempfile::tempdir().expect("temp dir");
     let mut environment: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     environment.push(("GARCON_BROWSER_EXECUTABLE".into(), executable));
@@ -201,12 +205,12 @@ async fn start_fixture() -> Option<Fixture> {
         .await
         .expect("subscribe");
     assert!(list.available, "{:?}", list.unavailable_reason);
-    Some(Fixture {
+    Fixture {
         runtime,
         sink,
         origin: serve_fixture().await,
         _temp: temp,
-    })
+    }
 }
 
 fn agent(policy: BrowserAgentPolicy) -> BrowserActor {
@@ -605,7 +609,7 @@ async fn agents_act_on_refs_within_the_site_policy() {
             assert_eq!(
                 evaluated,
                 Ok(BrowserAutomationResult::Evaluated {
-                    value_json: r#"["hello","l"]"#.into(),
+                    value_json: Some(r#"["hello","l"]"#.into()),
                     truncated: false
                 })
             );
@@ -823,7 +827,7 @@ async fn downloads_dialogs_and_popups_follow_the_tab() {
             assert_eq!(
                 answer,
                 Ok(BrowserAutomationResult::Evaluated {
-                    value_json: "true".into(),
+                    value_json: Some("true".into()),
                     truncated: false
                 })
             );
@@ -1208,7 +1212,7 @@ async fn agents_type_into_time_fields_and_profiles_stay_private() {
                 )
                 .await,
                 Ok(BrowserAutomationResult::Evaluated {
-                    value_json: "\"19:30\"".into(),
+                    value_json: Some("\"19:30\"".into()),
                     truncated: false
                 })
             );
@@ -1270,9 +1274,27 @@ async fn a_planted_symlink_base_directory_is_refused() {
 async fn shutting_down_during_a_launch_leaves_no_browser() {
     LocalSet::new()
         .run_until(async {
-            let Some(fixture) = start_fixture().await else {
+            let Some(chromium) = std::env::var_os("GARCON_TEST_BROWSER_EXECUTABLE") else {
                 return;
             };
+            let held = tempfile::tempdir().expect("temp dir");
+            let wrapper = held.path().join("held-chromium");
+            let release = held.path().join("release");
+            std::fs::write(
+                &wrapper,
+                format!(
+                    "#!/bin/sh\nwhile [ ! -e '{}' ]; do sleep 0.01; done\nexec '{}' \"$@\"\n",
+                    release.display(),
+                    std::path::Path::new(&chromium).display()
+                ),
+            )
+            .expect("wrapper");
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
+                    .expect("wrapper mode");
+            }
+            let fixture = fixture_launching(wrapper.into_os_string()).await;
             let runtime = fixture.runtime.clone();
             let opening = tokio::task::spawn_local(async move {
                 runtime
@@ -1290,6 +1312,7 @@ async fn shutting_down_during_a_launch_leaves_no_browser() {
             let profile = fixture.runtime.0.base_dir.join("profile-1");
             eventually(async || profile.exists().then_some(())).await;
             fixture.runtime.shutdown();
+            std::fs::write(&release, "").expect("release the launch");
             let outcome = opening.await.expect("joined");
             assert!(outcome.is_err(), "{outcome:?}");
             assert!(fixture.runtime.browser().is_none());
@@ -1339,6 +1362,323 @@ async fn popups_report_the_page_they_loaded_before_they_were_attached() {
                 (loaded == 3).then_some(())
             })
             .await;
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+const FORMS: &str = r#"<!doctype html><html><head><title>Forms</title></head><body style="height:5000px">
+<select aria-label="Fruit"><option value="apple">Apple</option><option value="cherry">Cherry</option></select>
+<select aria-label="Colors" multiple><option>Red</option><option>Blue</option></select>
+<input type="file" aria-label="Attachment">
+</body></html>"#;
+
+async fn open_forms(fixture: &Fixture) -> BrowserTab {
+    let origin = serve(Rc::new(|_: &str| html(FORMS))).await;
+    open_as(
+        fixture,
+        agent(BrowserAgentPolicy::default()),
+        &format!("{origin}/"),
+    )
+    .await
+}
+
+async fn evaluate(fixture: &Fixture, tab: &BrowserTab, expression: &str) -> Option<String> {
+    match automate(
+        fixture,
+        tab,
+        BrowserAgentPolicy::default(),
+        BrowserAutomationAction::Evaluate {
+            expression: expression.into(),
+        },
+    )
+    .await
+    {
+        Ok(BrowserAutomationResult::Evaluated { value_json, .. }) => value_json,
+        other => panic!("evaluate {expression}: {other:?}"),
+    }
+}
+
+async fn automate_message(
+    fixture: &Fixture,
+    tab: &BrowserTab,
+    policy: BrowserAgentPolicy,
+    action: BrowserAutomationAction,
+) -> (String, String) {
+    let error = fixture
+        .runtime
+        .automate(
+            BrowserAutomationRequest {
+                target: target(tab),
+                policy,
+                action,
+            },
+            None,
+        )
+        .await
+        .expect_err("the action fails");
+    let domain = as_domain_error(error.as_ref()).expect("a domain error");
+    (domain.code.as_str().to_owned(), domain.message.clone())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_scroll_returns_once_the_page_has_scrolled() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            let mut expected = 0.0;
+            for delta_y in [900.0, -400.0, 600.0, -1100.0] {
+                assert_eq!(
+                    automate(
+                        &fixture,
+                        &tab,
+                        BrowserAgentPolicy::default(),
+                        BrowserAutomationAction::Scroll {
+                            reference: None,
+                            delta_x: 0.0,
+                            delta_y,
+                        },
+                    )
+                    .await,
+                    Ok(BrowserAutomationResult::Done)
+                );
+                expected = f64::max(0.0, expected + delta_y);
+                assert_eq!(
+                    evaluate(&fixture, &tab, "window.scrollY").await,
+                    Some(format!("{expected}")),
+                    "after scrolling by {delta_y}"
+                );
+            }
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn evaluate_tells_undefined_apart_from_the_string_undefined() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            assert_eq!(evaluate(&fixture, &tab, "undefined").await, None);
+            assert_eq!(
+                evaluate(&fixture, &tab, "'undefined'").await,
+                Some("\"undefined\"".into())
+            );
+            assert_eq!(evaluate(&fixture, &tab, "null").await, Some("null".into()));
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_unknown_key_is_refused_without_claiming_a_released_tab() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            fixture
+                .runtime
+                .control(
+                    BrowserControlRequest {
+                        target: target(&tab),
+                        actor: agent(BrowserAgentPolicy::default()),
+                        action: BrowserControlAction::Release,
+                    },
+                    None,
+                )
+                .await
+                .expect("release");
+            let (code, message) = automate_message(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Press {
+                    key: "NotAKey".into(),
+                },
+            )
+            .await;
+            assert_eq!(code, "VALIDATION_FAILED");
+            assert!(message.starts_with("Unknown key NotAKey."), "{message}");
+            let after = current_tab(&fixture.runtime, &tab.tab_id)
+                .await
+                .expect("tab");
+            assert_eq!(after.holder, BrowserHolder::None);
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn accepting_a_prompt_without_text_submits_its_default() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            let answer = |accept: bool, prompt_text: Option<&str>| BrowserDialogRequest {
+                target: target(&tab),
+                actor: agent(BrowserAgentPolicy::default()),
+                accept,
+                prompt_text: prompt_text.map(str::to_owned),
+            };
+            let open_dialog = async |script: &str| {
+                evaluate(&fixture, &tab, script).await;
+                eventually(async || {
+                    current_tab(&fixture.runtime, &tab.tab_id)
+                        .await
+                        .and_then(|tab| tab.dialog)
+                })
+                .await
+            };
+            let dialog =
+                open_dialog("setTimeout(() => { window.answer = prompt('q', 'dflt'); }, 0); 1")
+                    .await;
+            assert_eq!(dialog.default_prompt.as_deref(), Some("dflt"));
+            fixture
+                .runtime
+                .dialog(answer(true, None), None)
+                .await
+                .expect("accept prompt");
+            assert_eq!(
+                evaluate(&fixture, &tab, "window.answer").await,
+                Some("\"dflt\"".into())
+            );
+
+            open_dialog("setTimeout(() => { window.answer = prompt('q', 'dflt'); }, 0); 1").await;
+            fixture
+                .runtime
+                .dialog(answer(true, Some("typed")), None)
+                .await
+                .expect("accept prompt with text");
+            assert_eq!(
+                evaluate(&fixture, &tab, "window.answer").await,
+                Some("\"typed\"".into())
+            );
+
+            open_dialog("setTimeout(() => { window.answer = confirm('ok?'); }, 0); 1").await;
+            let refused = fixture
+                .runtime
+                .dialog(answer(true, Some("text")), None)
+                .await
+                .expect_err("text on a confirm");
+            assert_eq!(code(refused), "VALIDATION_FAILED");
+            fixture
+                .runtime
+                .dialog(answer(true, None), None)
+                .await
+                .expect("accept confirm");
+            assert_eq!(
+                evaluate(&fixture, &tab, "window.answer").await,
+                Some("true".into())
+            );
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_single_select_refuses_several_values() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            let snapshot = snapshot_text(&fixture, &tab).await;
+            let fruit = reference_for(&snapshot, "\"Fruit\"");
+            let colors = reference_for(&snapshot, "\"Colors\"");
+            let select = |reference: &str, values: &[&str]| BrowserAutomationAction::Select {
+                reference: reference.to_owned(),
+                values: values.iter().map(|value| (*value).to_owned()).collect(),
+            };
+            let (code, message) = automate_message(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                select(&fruit, &["cherry", "apple"]),
+            )
+            .await;
+            assert_eq!(code, "VALIDATION_FAILED");
+            assert!(message.contains("allows one choice"), "{message}");
+            assert_eq!(
+                evaluate(&fixture, &tab, "document.querySelector('select').value").await,
+                Some("\"apple\"".into())
+            );
+            for action in [select(&fruit, &["cherry"]), select(&colors, &["Red", "Blue"])] {
+                assert_eq!(
+                    automate(&fixture, &tab, BrowserAgentPolicy::default(), action).await,
+                    Ok(BrowserAutomationResult::Done)
+                );
+            }
+            assert_eq!(
+                evaluate(
+                    &fixture,
+                    &tab,
+                    "[...document.querySelectorAll('select')].map(s => [...s.selectedOptions].map(o => o.value).join())"
+                )
+                .await,
+                Some(r#"["cherry","Red,Blue"]"#.into())
+            );
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn uploads_say_why_a_path_cannot_be_used() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            let snapshot = snapshot_text(&fixture, &tab).await;
+            let input = reference_for(&snapshot, "\"Attachment\"");
+            let directory = tempfile::tempdir().expect("temp dir");
+            let missing = directory.path().join("nope.txt");
+            let cases = [
+                (
+                    "relative.txt".to_owned(),
+                    "relative.txt is not an absolute path.",
+                ),
+                (
+                    missing.to_string_lossy().into_owned(),
+                    "does not exist on this executor.",
+                ),
+                (
+                    directory.path().to_string_lossy().into_owned(),
+                    "is not a regular file on this executor.",
+                ),
+            ];
+            for (path, expected) in cases {
+                let (code, message) = automate_message(
+                    &fixture,
+                    &tab,
+                    BrowserAgentPolicy {
+                        defaults: BrowserSitePermissions {
+                            uploads: BrowserPermission::Allow,
+                            ..BrowserAgentPolicy::default().defaults
+                        },
+                        sites: Vec::new(),
+                    },
+                    BrowserAutomationAction::Upload {
+                        reference: input.clone(),
+                        paths: vec![path.clone()],
+                    },
+                )
+                .await;
+                assert_eq!(code, "BROWSER_ACTION_FAILED");
+                assert!(message.contains(expected), "{path}: {message}");
+            }
             fixture.runtime.shutdown();
         })
         .await;
