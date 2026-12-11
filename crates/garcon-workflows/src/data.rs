@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::ffi::c_void;
 
 use garcon_contract::workflows::{WorkflowData, WorkflowFieldType, WorkflowSchema};
@@ -6,9 +5,12 @@ use mlua::{Lua, Table, Value as LuaValue};
 use serde_json::{Map, Number, Value};
 
 use crate::identity::Domain;
+use crate::keys::{EntriesError, sorted_entries};
 use crate::sandbox::{ActionHandle, CheckpointHandle, RunHandle, WorkflowHandle};
 
 pub(crate) const MAX_DATA_DEPTH: usize = 32;
+pub(crate) const OBJECT_SHAPES: &str = "garcon.workflows.object_shapes";
+const ENTRY_BYTES: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Purpose {
@@ -17,6 +19,7 @@ pub(crate) enum Purpose {
 }
 
 pub(crate) struct Converter<'a> {
+    lua: &'a Lua,
     purpose: Purpose,
     domain: &'a Domain,
     remaining: usize,
@@ -24,8 +27,14 @@ pub(crate) struct Converter<'a> {
 }
 
 impl<'a> Converter<'a> {
-    pub(crate) fn new(purpose: Purpose, domain: &'a Domain, max_bytes: usize) -> Self {
+    pub(crate) fn new(
+        lua: &'a Lua,
+        purpose: Purpose,
+        domain: &'a Domain,
+        max_bytes: usize,
+    ) -> Self {
         Converter {
+            lua,
             purpose,
             domain,
             remaining: max_bytes,
@@ -51,7 +60,7 @@ impl<'a> Converter<'a> {
     }
 
     pub(crate) fn value(&mut self, value: &LuaValue, depth: usize) -> Result<Value, String> {
-        self.charge(8)?;
+        self.charge(ENTRY_BYTES)?;
         match value {
             LuaValue::Boolean(flag) => Ok(Value::Bool(*flag)),
             LuaValue::Integer(number) => Ok(Value::from(*number)),
@@ -59,12 +68,11 @@ impl<'a> Converter<'a> {
                 .map(Value::Number)
                 .ok_or_else(|| "numbers must be finite".to_owned()),
             LuaValue::String(text) => {
-                let text = text
-                    .to_str()
-                    .map_err(|_| "text must be valid UTF-8".to_owned())?
-                    .to_owned();
-                self.charge(text.len())?;
-                Ok(Value::String(text))
+                let bytes = text.as_bytes();
+                self.charge(bytes.len())?;
+                let text = std::str::from_utf8(&bytes)
+                    .map_err(|_| "text must be valid UTF-8".to_owned())?;
+                Ok(Value::String(text.to_owned()))
             }
             LuaValue::Table(table) => self.table(table, depth),
             LuaValue::UserData(data) => {
@@ -102,19 +110,24 @@ impl<'a> Converter<'a> {
         if self.open.contains(&identity) {
             return Err("data must not contain cycles".to_owned());
         }
+        let entries = sorted_entries(table, self.remaining / ENTRY_BYTES + 1).map_err(
+            |failure| match failure {
+                EntriesError::TooMany => "data exceeds the size limit".to_owned(),
+                EntriesError::Lua(failure) => failure.to_string(),
+            },
+        )?;
+        self.charge(entries.len().saturating_mul(ENTRY_BYTES))?;
         let mut integers: Vec<(i64, LuaValue)> = Vec::new();
-        let mut names: BTreeMap<String, LuaValue> = BTreeMap::new();
-        for pair in table.pairs::<LuaValue, LuaValue>() {
-            let (key, item) = pair.map_err(|error| error.to_string())?;
+        let mut names: Vec<(String, LuaValue)> = Vec::new();
+        for (key, item) in entries {
             match key {
                 LuaValue::Integer(index) => integers.push((index, item)),
                 LuaValue::String(name) => {
-                    let name = name
-                        .to_str()
-                        .map_err(|_| "field names must be valid UTF-8".to_owned())?
-                        .to_owned();
-                    self.charge(name.len())?;
-                    names.insert(name, item);
+                    let bytes = name.as_bytes();
+                    self.charge(bytes.len())?;
+                    let name = std::str::from_utf8(&bytes)
+                        .map_err(|_| "field names must be valid UTF-8".to_owned())?;
+                    names.push((name.to_owned(), item));
                 }
                 other => {
                     return Err(format!(
@@ -127,28 +140,27 @@ impl<'a> Converter<'a> {
         if !integers.is_empty() && !names.is_empty() {
             return Err("a table cannot mix array items and named fields".to_owned());
         }
+        let contiguous = integers
+            .iter()
+            .enumerate()
+            .all(|(position, (index, _))| usize::try_from(*index).ok() == Some(position + 1));
+        if !contiguous {
+            return Err("arrays must use the keys 1..n without holes".to_owned());
+        }
         self.open.push(identity);
-        let converted = if names.is_empty() {
-            integers.sort_by_key(|(index, _)| *index);
-            let contiguous = integers
-                .iter()
-                .enumerate()
-                .all(|(position, (index, _))| usize::try_from(*index).ok() == Some(position + 1));
-            if !contiguous {
-                self.open.pop();
-                return Err("arrays must use the keys 1..n without holes".to_owned());
-            }
-            let mut items = Vec::with_capacity(integers.len());
-            for (_, item) in &integers {
-                items.push(self.value(item, depth + 1)?);
-            }
-            Value::Array(items)
-        } else {
+        let converted = if !names.is_empty() || (integers.is_empty() && is_object(self.lua, table))
+        {
             let mut map = Map::new();
             for (name, item) in &names {
                 map.insert(name.clone(), self.value(item, depth + 1)?);
             }
             Value::Object(map)
+        } else {
+            let mut items = Vec::with_capacity(integers.len());
+            for (_, item) in &integers {
+                items.push(self.value(item, depth + 1)?);
+            }
+            Value::Array(items)
         };
         self.open.pop();
         Ok(converted)
@@ -161,6 +173,19 @@ impl<'a> Converter<'a> {
             .ok_or_else(|| "data exceeds the size limit".to_owned())?;
         Ok(())
     }
+}
+
+fn is_object(lua: &Lua, table: &Table) -> bool {
+    lua.named_registry_value::<Table>(OBJECT_SHAPES)
+        .and_then(|shapes| shapes.raw_get::<bool>(table.clone()))
+        .unwrap_or(false)
+}
+
+pub(crate) fn object_table(lua: &Lua, capacity: usize) -> mlua::Result<Table> {
+    let table = lua.create_table_with_capacity(0, capacity)?;
+    let shapes: Table = lua.named_registry_value(OBJECT_SHAPES)?;
+    shapes.raw_set(table.clone(), true)?;
+    Ok(table)
 }
 
 pub(crate) fn to_lua(lua: &Lua, value: &Value) -> mlua::Result<LuaValue> {
@@ -184,7 +209,7 @@ pub(crate) fn to_lua(lua: &Lua, value: &Value) -> mlua::Result<LuaValue> {
             LuaValue::Table(table)
         }
         Value::Object(map) => {
-            let table = lua.create_table_with_capacity(0, map.len())?;
+            let table = object_table(lua, map.len())?;
             for (name, item) in map {
                 table.raw_set(name.as_str(), to_lua(lua, item)?)?;
             }
@@ -194,7 +219,7 @@ pub(crate) fn to_lua(lua: &Lua, value: &Value) -> mlua::Result<LuaValue> {
 }
 
 pub(crate) fn record_to_lua(lua: &Lua, record: &WorkflowData) -> mlua::Result<Table> {
-    let table = lua.create_table_with_capacity(0, record.len())?;
+    let table = object_table(lua, record.len())?;
     for (name, item) in record {
         table.raw_set(name.as_str(), to_lua(lua, item)?)?;
     }

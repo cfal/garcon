@@ -6,13 +6,14 @@ mod diagnostics;
 mod engine;
 mod identity;
 mod journal;
+mod keys;
 mod limits;
 mod sandbox;
 mod simulation;
 
 use garcon_contract::workflows::{
-    WorkflowSimulateRequest, WorkflowSimulateResponse, WorkflowValidateRequest,
-    WorkflowValidateResponse,
+    WorkflowData, WorkflowProgram, WorkflowSimulateRequest, WorkflowSimulateResponse,
+    WorkflowValidateRequest, WorkflowValidateResponse,
 };
 
 pub use bundle::{Bundle, BundleRejected, bundle_digest};
@@ -31,6 +32,23 @@ pub use simulation::{SimulationRun, run_simulation, scenario_digest, simulation_
 use engine::Engine;
 
 pub const SEMANTICS_VERSION: &str = "garcon-workflows/1 lua-5.4";
+
+pub fn check_signal(
+    program: &WorkflowProgram,
+    action_id: &str,
+    signal_id: &str,
+    item_key: &str,
+    data: &WorkflowData,
+) -> Result<(), String> {
+    engine::check_signal_item(
+        program,
+        action_id,
+        signal_id,
+        item_key,
+        data,
+        Limits::SERVER.max_value_bytes,
+    )
+}
 
 pub fn validate(
     request: &WorkflowValidateRequest,
