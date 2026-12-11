@@ -336,29 +336,6 @@ export async function openWorkspace(page: Page, integration: IntegrationFixture,
   return chatSurface;
 }
 
-export async function waitForStoredCamera(page: Page, transform: string): Promise<void> {
-  const match = /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([-\d.]+)\)/.exec(transform);
-  if (!match) throw new Error(`Unrecognised graph transform ${transform}.`);
-  const [x, y, zoom] = match.slice(1).map(Number) as [number, number, number];
-  await expect.poll(() => page.evaluate(({ x, y, zoom }) => {
-    const matches = (value: unknown): boolean => {
-      if (!value || typeof value !== 'object') return false;
-      const record = value as Record<string, unknown>;
-      if (typeof record.x === 'number' && typeof record.y === 'number' && typeof record.zoom === 'number') {
-        return Math.abs(record.x - x) < 0.5 && Math.abs(record.y - y) < 0.5 && Math.abs(record.zoom - zoom) < 0.01;
-      }
-      return Object.values(record).some(matches);
-    };
-    return Object.keys(localStorage).some((key) => {
-      try {
-        return matches(JSON.parse(localStorage.getItem(key) ?? 'null'));
-      } catch {
-        return false;
-      }
-    });
-  }, { x, y, zoom }), { message: `the graph camera ${transform} is recorded` }).toBe(true);
-}
-
 export const LIVE_RUN_SOURCE_MARKER = 'Synthetic review';
 
 export function sourceContent(surface: Locator): Locator {

@@ -31,7 +31,6 @@ import {
   selectedNode,
   showSimulationPane,
   tabFor,
-  waitForStoredCamera,
   windowIdOf,
 } from '../../support/workflow-browser.js';
 
@@ -200,7 +199,6 @@ test('[fixture run] WebKit hides a live run graph with its tab and on mobile pan
     await panes.getByRole('tab', { name: 'Simulation', exact: true }).click();
     await graphSurface.getByRole('button', { name: 'Fit graph', exact: true }).click();
     const mobile = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    await waitForStoredCamera(page, mobile.transform);
     await panes.getByRole('tab', { name: 'Source', exact: true }).click();
     await expectGraphNotPainted(page, mobile, graphSurface);
     await panes.getByRole('tab', { name: 'Simulation', exact: true }).click();

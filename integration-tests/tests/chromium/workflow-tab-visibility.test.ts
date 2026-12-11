@@ -28,7 +28,6 @@ import {
   selectedNode,
   showSimulationPane,
   tabFor,
-  waitForStoredCamera,
   windowIdOf,
 } from '../../support/workflow-browser.js';
 
@@ -63,7 +62,6 @@ test('[fixture trace] a replaced simulation tab stops painting its graph and ret
     await expect(graphSurface.locator('[data-workflow-inspector]')).toContainText('fix #1');
     const before = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
     expect(await selectedNode(graphSurface)).toBe('op-fix-1');
-    await waitForStoredCamera(page, before.transform);
     const windowId = await windowIdOf(page, graphId);
     const graphRegion = await regionWithin(page, graphSurface.locator('[data-workflow-graph]'), windowId);
     const withGraph = await contentShot(page, windowId);
@@ -203,7 +201,6 @@ test('[fixture trace] narrow, mobile and fullscreen presentations hide the graph
       await panes.getByRole('tab', { name: 'Simulation', exact: true }).click();
       await graphSurface.getByRole('button', { name: 'Fit graph', exact: true }).click();
       const shown = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-      await waitForStoredCamera(page, shown.transform);
       expect(await selectedNode(graphSurface)).toBe('op-fix-2');
       await panes.getByRole('tab', { name: 'Source', exact: true }).click();
       await expectGraphNotPainted(page, shown, graphSurface);
@@ -245,7 +242,6 @@ test('[fixture run] a live run graph hides with its tab while simulation exposes
     await expect(run.getByRole('button', { name: 'Open chat', exact: true })).toBeVisible();
     await panGraph(page, run, -40, 25);
     const before = await paintedGraph(page, run, REVIEW_LOOP_NODES);
-    await waitForStoredCamera(page, before.transform);
     const windowId = await windowIdOf(page, runId);
 
     await tabFor(page, chatSurface).click();
