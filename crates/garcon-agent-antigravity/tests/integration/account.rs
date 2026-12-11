@@ -9,7 +9,9 @@ use garcon_agent_antigravity::{
     config::{AntigravityConfig, child_environment},
 };
 use garcon_base::errors::error_metadata;
-use garcon_contract::{agent_auth::AgentAuthLoginStatus, agent_execution::AgentAuthSource};
+#[cfg(target_os = "linux")]
+use garcon_contract::agent_auth::AgentAuthLoginStatus;
+use garcon_contract::agent_execution::AgentAuthSource;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     host::AgentLogger,
@@ -17,9 +19,9 @@ use garcon_interface::{
 };
 use garcon_test_doubles::conformance_host;
 use serde_json::{Value, json};
+use tokio::{fs, time::sleep};
 #[cfg(target_os = "linux")]
-use tokio::io::AsyncReadExt;
-use tokio::{fs, process::Command, time::sleep};
+use tokio::{io::AsyncReadExt, process::Command};
 use tokio_util::sync::CancellationToken;
 
 use crate::support::{bounded, environment, executable};

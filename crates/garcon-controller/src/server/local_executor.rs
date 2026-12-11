@@ -169,7 +169,7 @@ impl LocalExecutorSupervisor {
         Ok(())
     }
 
-    #[cfg(all(test, unix))]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn secret(&self) -> &str {
         &self.launcher.secret
     }
