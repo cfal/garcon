@@ -1,12 +1,15 @@
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     future::Future,
     path::Path,
     rc::Rc,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
+    time::Duration,
 };
 
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
@@ -53,6 +56,7 @@ impl Harness {
         retain_executor_references: Option<RetainReferences>,
     ) -> WorkflowResult<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
             .build()
             .unwrap();
         let local = LocalSet::new();
@@ -1374,5 +1378,91 @@ fn a_refused_external_reference_does_not_start_the_run() {
         None
     );
     assert!(!harness.journal.references_executor("remote-a"));
+    harness.close();
+}
+
+#[test]
+fn a_dropped_caller_keeps_reference_holds_until_the_commit_is_published() {
+    let workspace = tempfile::tempdir().unwrap();
+    let armed = Arc::new(AtomicBool::new(false));
+    let entered = Arc::new(AtomicBool::new(false));
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = Mutex::new(gate);
+    let (retained, released) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let retain: RetainReferences = Rc::new({
+        let (retained, released) = (retained.clone(), released.clone());
+        move |next, _| {
+            if next.iter().any(|id| id == "remote-a") {
+                retained.set(retained.get() + 1);
+                let released = released.clone();
+                return Ok(ReferenceLease::new(move || {
+                    released.set(released.get() + 1)
+                }));
+            }
+            Ok(ReferenceLease::new(|| {}))
+        }
+    });
+    let harness = Harness::try_open(
+        workspace.path(),
+        WorkflowStoreOptions {
+            after_database_open: None,
+            before_commit: Some(Box::new({
+                let (armed, entered) = (armed.clone(), entered.clone());
+                move || {
+                    if armed.load(Ordering::SeqCst) {
+                        entered.store(true, Ordering::SeqCst);
+                        let _ = gate
+                            .lock()
+                            .map(|gate| gate.recv_timeout(Duration::from_secs(30)));
+                    }
+                    Ok(())
+                }
+            })),
+        },
+        Some(retain),
+    )
+    .unwrap();
+    armed.store(true, Ordering::SeqCst);
+    harness.block(async {
+        let start = harness.journal.start_run(StartRunRequest {
+            receipt: receipt("start"),
+            run_id: RUN.into(),
+            source: RunSource::Draft {
+                bundle: bundle("return 1"),
+            },
+            snapshot: snapshot(1),
+        });
+        tokio::pin!(start);
+        tokio::select! {
+            biased;
+            _ = &mut start => panic!("the commit is gated"),
+            () = async {
+                while !entered.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            } => {}
+        }
+    });
+    assert_eq!(retained.get(), 1);
+    assert_eq!(released.get(), 0);
+    assert!(harness.journal.references_executor("remote-a"));
+    assert!(harness.journal.references_api_provider("provider-a"));
+
+    armed.store(false, Ordering::SeqCst);
+    release.send(()).unwrap();
+    harness.block(async {
+        while released.get() == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    });
+    assert_eq!(released.get(), 1);
+    assert!(harness.journal.references_executor("remote-a"));
+    assert!(harness.journal.references_api_provider("provider-a"));
+    assert!(
+        harness
+            .block(harness.journal.run(RUN.into()))
+            .unwrap()
+            .is_some()
+    );
     harness.close();
 }
