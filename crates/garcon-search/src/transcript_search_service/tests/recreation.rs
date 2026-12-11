@@ -86,28 +86,28 @@ fn controlled_removal(path: &Path) -> std::io::Result<()> {
     remove_search_database(path)
 }
 
-fn gated_failing_second_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
+fn failing_second_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
     if epoch != 2 {
         return spawn_reader(epoch);
     }
     let gate = GATED_OPEN.take();
-    SearchWorker::spawn(
-        "gated-failing-second-reader",
-        epoch,
-        "SEARCH_TIMEOUT",
-        move |mut rx, _| {
-            while let Some(command) = rx.blocking_recv() {
-                if let Some(gate) = &gate {
-                    let _ = gate.opening.send(());
-                    let _ = gate.release.recv();
-                }
-                let _ = command.reply.send.blocking_send((
-                    command.identity,
-                    Err(WorkerFailure::new("READER_INTERNAL", true).into()),
-                ));
+    let name = if gate.is_some() {
+        "gated-failing-second-reader"
+    } else {
+        "failing-second-reader"
+    };
+    SearchWorker::spawn(name, epoch, "SEARCH_TIMEOUT", move |mut rx, _| {
+        while let Some(command) = rx.blocking_recv() {
+            if let Some(gate) = &gate {
+                let _ = gate.opening.send(());
+                let _ = gate.release.recv();
             }
-        },
-    )
+            let _ = command.reply.send.blocking_send((
+                command.identity,
+                Err(WorkerFailure::new("READER_INTERNAL", true).into()),
+            ));
+        }
+    })
 }
 
 fn held_close_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
@@ -146,25 +146,6 @@ fn held_close_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
                 if close {
                     break;
                 }
-            }
-        },
-    )
-}
-
-fn failing_second_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
-    if epoch != 2 {
-        return spawn_reader(epoch);
-    }
-    SearchWorker::spawn(
-        "failing-second-reader",
-        epoch,
-        "SEARCH_TIMEOUT",
-        |mut rx, _| {
-            while let Some(command) = rx.blocking_recv() {
-                let _ = command.reply.send.blocking_send((
-                    command.identity,
-                    Err(WorkerFailure::new("READER_INTERNAL", true).into()),
-                ));
             }
         },
     )
@@ -291,7 +272,7 @@ async fn corrupt_index_removing_with(
             }));
             opening = Some(receive);
             release_open = Some(release);
-            Some((1, reader_slot_with(gated_failing_second_reader)))
+            Some((1, reader_slot_with(failing_second_reader)))
         }
     };
     if let Some((index, slot)) = slot {
@@ -373,14 +354,7 @@ impl Recreation {
     }
 
     fn assert_nothing_runs(&self) {
-        assert!(self.service.indexer.current_worker().is_none());
-        assert!(
-            self.service
-                .readers
-                .slots
-                .iter()
-                .all(|slot| slot.worker.current_worker().is_none())
-        );
+        assert!(nothing_runs(&self.service));
     }
 
     async fn assert_recreated_once(&mut self, reader_epoch: u64) {
@@ -679,12 +653,7 @@ async fn disabling_and_enabling_during_a_recreation_backoff_still_recreates_the_
             eventually(|| {
                 index.resyncs.get() == 1
                     && !service.recreation_pending.get()
-                    && service.indexer.worker().is_some()
-                    && service
-                        .readers
-                        .slots
-                        .iter()
-                        .all(|slot| slot.worker.worker().is_some())
+                    && everything_runs(service)
             })
             .await;
             assert!(service.chat_states().await.unwrap().is_empty());
