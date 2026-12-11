@@ -13,8 +13,8 @@ use super::{
     records::{
         AbandonRequest, AbandonedRun, ArchiveRequest, ArchivedRun, AttemptRef, AttemptStatus,
         BudgetExtended, BudgetUsage, Cursor, ExtendBudgetRequest, JournalEventKind, Page,
-        RunAttention, RunBudget, RunDetail, RunFilter, RunMark, RunSnapshot, RunSource, RunStatus,
-        RunSummary, StartRunRequest, StartedRun, StopRequest, StoppedRun,
+        RunAttention, RunBudget, RunDetail, RunFilter, RunMark, RunOutstanding, RunSnapshot,
+        RunSource, RunStatus, RunSummary, StartRunRequest, StartedRun, StopRequest, StoppedRun,
     },
     store::{
         Changes, RESERVATION_COLUMNS, append_event, json_column, optional_json_column, reservation,
@@ -258,7 +258,7 @@ pub(crate) fn budget_usage(db: &Connection, run_id: &str) -> rusqlite::Result<Bu
 }
 
 pub(crate) fn run_detail(db: &Connection, run_id: &str) -> FaultResult<Option<RunDetail>> {
-    Ok(db
+    let found = db
         .prepare_cached(&format!(
             "SELECT {SUMMARY_COLUMNS}, snapshot_json, terminal_json, stopped_json, abandoned_json
              FROM workflow_runs WHERE id = ?"
@@ -272,9 +272,57 @@ pub(crate) fn run_detail(db: &Connection, run_id: &str) -> FaultResult<Option<Ru
                 stopped: optional_json_column(row, 13)?,
                 abandoned: optional_json_column(row, 14)?,
                 archived: optional_json_column(row, 10)?,
+                outstanding: RunOutstanding::default(),
             })
         })
-        .optional()?)
+        .optional()?;
+    let Some(mut detail) = found else {
+        return Ok(None);
+    };
+    detail.outstanding = outstanding(
+        db,
+        run_id,
+        detail.summary.status,
+        detail.summary.archived_at.is_some(),
+    )?;
+    Ok(Some(detail))
+}
+
+pub(crate) fn outstanding(
+    db: &Connection,
+    run_id: &str,
+    status: RunStatus,
+    archived: bool,
+) -> FaultResult<RunOutstanding> {
+    let count = |condition: &str| -> FaultResult<u32> {
+        Ok(db
+            .prepare_cached(&format!(
+                "SELECT count(*) FROM workflow_attempts WHERE run_id = ? AND {condition}"
+            ))?
+            .query_row([run_id], |row| row.get(0))?)
+    };
+    let claimed = count("status = 'claimed'")?;
+    let unknown = count(OUTSTANDING_UNKNOWN)?;
+    Ok(RunOutstanding {
+        claimed_attempts: claimed,
+        unknown_attempts: unknown,
+        can_archive: !archived
+            && matches!(
+                status,
+                RunStatus::Completed
+                    | RunStatus::Failed
+                    | RunStatus::Stopped
+                    | RunStatus::Abandoned
+            )
+            && claimed == 0
+            && (status == RunStatus::Abandoned || unknown == 0),
+        can_abandon: !archived
+            && matches!(
+                status,
+                RunStatus::Active | RunStatus::Blocked | RunStatus::Stopped
+            )
+            && unknown > 0,
+    })
 }
 
 pub(crate) fn runs(
@@ -470,27 +518,17 @@ pub(crate) fn archive(
 ) -> FaultResult<ArchivedRun> {
     with_receipt(db, &request.receipt, || {
         let state = run_state(db, &request.run_id)?;
-        if state.archived {
-            return Err(conflict("The run is already archived."));
-        }
-        if matches!(state.status, RunStatus::Active | RunStatus::Blocked) {
-            return Err(conflict("Stop the run before archiving it."));
-        }
-        if !claimed_attempts(db, &request.run_id)?.is_empty() {
-            return Err(conflict(
-                "A live workflow attempt must settle before the run can be archived.",
-            ));
-        }
-        if state.status != RunStatus::Abandoned
-            && db
-                .prepare_cached(
-                    "SELECT 1 FROM workflow_attempts WHERE run_id = ? AND status = 'unknown' LIMIT 1",
-                )?
-                .exists([&request.run_id])?
-        {
-            return Err(conflict(
-                "Reconcile or abandon attempts with unknown outcomes before archiving the run.",
-            ));
+        let outstanding = outstanding(db, &request.run_id, state.status, state.archived)?;
+        if !outstanding.can_archive {
+            return Err(conflict(if state.archived {
+                "The run is already archived."
+            } else if matches!(state.status, RunStatus::Active | RunStatus::Blocked) {
+                "Stop the run before archiving it."
+            } else if outstanding.claimed_attempts > 0 {
+                "A live workflow attempt must settle before the run can be archived."
+            } else {
+                "Reconcile or abandon attempts with unknown outcomes before archiving the run."
+            }));
         }
         let mark = RunMark {
             actor: request.receipt.actor.clone(),

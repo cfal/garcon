@@ -223,12 +223,19 @@ export interface WorkflowRunDetail extends WorkflowRunResponse {
   diagnostic?: WorkflowDiagnostic;
   inputs: JsonObject;
   budget: { launchesUsed: number; maxLaunches: number };
+  outstanding: WorkflowRunOutstanding;
   trace: WorkflowTraceOperation[];
   pending: WorkflowPendingFixture[];
   pendingTruncated?: true;
   additions?: WorkflowRunAdditions;
   nextCursor?: string;
   result?: JsonValue;
+}
+export interface WorkflowRunOutstanding {
+  claimedAttempts: number;
+  unknownAttempts: number;
+  canArchive: boolean;
+  canAbandon: boolean;
 }
 export interface WorkflowRunAdditions {
   actionIds: string[];

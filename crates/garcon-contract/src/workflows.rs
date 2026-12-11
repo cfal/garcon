@@ -630,6 +630,7 @@ pub struct WorkflowRunsResponse {
 pub struct WorkflowRunDetail {
     pub run: WorkflowRun,
     pub budget: WorkflowBudgetUsage,
+    pub outstanding: WorkflowRunOutstanding,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostic: Option<WorkflowDiagnostic>,
     #[serde(deserialize_with = "read_data")]
@@ -644,6 +645,15 @@ pub struct WorkflowRunDetail {
     pub next_cursor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowRunOutstanding {
+    pub claimed_attempts: u32,
+    pub unknown_attempts: u32,
+    pub can_archive: bool,
+    pub can_abandon: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -842,6 +852,7 @@ mod tests {
                 "bundleDigest": "sha256:synthetic", "journalVersion": 3, "isDraftTest": true,
                 "createdAt": "2026-12-11T00:00:00.000Z", "updatedAt": "2026-12-11T00:00:00.000Z"},
             "budget": {"launchesUsed": 1, "maxLaunches": 3},
+            "outstanding": {"claimedAttempts": 1, "unknownAttempts": 0, "canArchive": false, "canAbandon": false},
             "inputs": {}, "trace": [], "pending": [],
             "additions": {"actionIds": ["write", "check"], "openSignals": {"run/run/0": ["finding"]}}
         });
@@ -863,6 +874,9 @@ mod tests {
         unknown["additions"]["targets"] = json!([]);
         assert!(serde_json::from_value::<WorkflowRunDetail>(unknown).is_err());
         assert!(!typed.pending_truncated);
+        let mut missing = detail.clone();
+        missing.as_object_mut().unwrap().remove("outstanding");
+        assert!(serde_json::from_value::<WorkflowRunDetail>(missing).is_err());
         let mut truncated = detail;
         truncated["pendingTruncated"] = json!(true);
         let typed: WorkflowRunDetail = serde_json::from_value(truncated.clone()).unwrap();
