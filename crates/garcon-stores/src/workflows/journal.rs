@@ -23,10 +23,10 @@ use super::{
         AddItemRequest, AddOperationRequest, AttemptOutcome, AttemptRecord, AttemptRef,
         AttemptStatus, Checkpoint, CheckpointCapture, ClaimOutcome, ClaimRequest,
         CloseIntakeRequest, CommitOutcome, ConfirmLinkRequest, Cursor, DecideRequest, Decided,
-        IntakeClosed, JournalCommit, JournalEvent, JournalEventKind, JournalPage, NewOperation,
-        OperationAdded, OperationOrigin, OperationRecord, Page, ReconcileRequest, RetryAdmitted,
-        RetryRequest, RunStatus, RunTerminal, SettleOutcome, SettleRequest, Settlement,
-        SignalOutcome, SignalRequest, SignalSource,
+        IntakeClosed, JournalCommit, JournalEvent, JournalEventKind, JournalPage, NewDelivery,
+        NewOperation, OperationAdded, OperationOrigin, OperationRecord, Page, ReconcileRequest,
+        RetryAdmitted, RetryRequest, RunStatus, RunTerminal, SettleOutcome, SettleRequest,
+        Settlement, SignalOutcome, SignalRequest, SignalSource,
     },
     runs::{TOTAL_SCOPE, fence_pending, run_state},
     store::{
@@ -197,6 +197,16 @@ pub(crate) fn commit(
             Recorded::Absent => fresh.push((operation, encoded)),
         }
     }
+    let mut deliveries = Vec::with_capacity(commit.deliveries.len());
+    for delivery in &commit.deliveries {
+        match assigned_delivery(db, run_id, delivery)? {
+            Some(assigned) if assigned == delivery.operation_id => {
+                deliveries.push((delivery, true))
+            }
+            Some(_) => return block_on_mismatch(db, run_id, &delivery.operation_id, now),
+            None => deliveries.push((delivery, false)),
+        }
+    }
     let mut bytes: u64 = db.query_row(
         "SELECT journal_bytes FROM workflow_runs WHERE id = ?",
         [run_id],
@@ -269,27 +279,9 @@ pub(crate) fn commit(
             ])?;
         changed = true;
     }
-    for delivery in &commit.deliveries {
-        let assigned: Option<String> = db
-            .prepare_cached(
-                "SELECT operation_id FROM workflow_deliveries WHERE run_id = ? AND producer_operation_id = ?
-                 AND signal_id = ? AND item_key = ? AND subscription_id = ?",
-            )?
-            .query_row(
-                params![
-                    run_id,
-                    delivery.producer_operation_id,
-                    delivery.signal_id,
-                    delivery.item_key,
-                    delivery.subscription_id
-                ],
-                |row| row.get(0),
-            )
-            .optional()?;
-        match assigned {
-            Some(assigned) if assigned == delivery.operation_id => continue,
-            Some(_) => return block_on_mismatch(db, run_id, &delivery.operation_id, now),
-            None => {}
+    for (delivery, assigned) in deliveries {
+        if assigned {
+            continue;
         }
         let signal_known = db
             .prepare_cached(
@@ -362,6 +354,29 @@ pub(crate) fn commit(
     )?
     .execute(params![run_status(status), Int(version), Int(bytes), now, run_id])?;
     Ok(CommitOutcome::Committed { version, admitted })
+}
+
+fn assigned_delivery(
+    db: &Connection,
+    run_id: &str,
+    delivery: &NewDelivery,
+) -> FaultResult<Option<String>> {
+    Ok(db
+        .prepare_cached(
+            "SELECT operation_id FROM workflow_deliveries WHERE run_id = ? AND producer_operation_id = ?
+             AND signal_id = ? AND item_key = ? AND subscription_id = ?",
+        )?
+        .query_row(
+            params![
+                run_id,
+                delivery.producer_operation_id,
+                delivery.signal_id,
+                delivery.item_key,
+                delivery.subscription_id
+            ],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 fn run_only_unsettled(db: &Connection, run_id: &str) -> FaultResult<bool> {
@@ -729,6 +744,7 @@ fn mint_checkpoint(
     validation::id("chatId", &capture.chat_id)?;
     validation::id("viewId", &capture.view_id)?;
     validation::id("sourceTurnId", &capture.source_turn_id)?;
+    validation::id("agentOwnershipEpoch", &capture.agent_ownership_epoch)?;
     let id = checkpoint_id(operation_id, attempt);
     db.prepare_cached("INSERT INTO workflow_checkpoints VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")?
         .execute(params![
@@ -742,7 +758,7 @@ fn mint_checkpoint(
             Int(capture.ordinal),
             capture.source_turn_id,
             Int(capture.anchor_ordinal),
-            Int(capture.agent_ownership_epoch)
+            capture.agent_ownership_epoch
         ])?;
     changes.references(db, run_id)?;
     Ok(id)
@@ -1348,7 +1364,7 @@ pub(crate) fn checkpoint(
                     ordinal: uint(row, 5)?,
                     source_turn_id: row.get(6)?,
                     anchor_ordinal: uint(row, 7)?,
-                    agent_ownership_epoch: uint(row, 8)?,
+                    agent_ownership_epoch: row.get(8)?,
                 },
             })
         })

@@ -8,32 +8,25 @@ use super::{
         Cursor, DefinitionSummary, DeleteDefinitionRequest, DeletedDefinition, Page, PinnedBundle,
         PublishRequest, PublishedRevision, StoredBundle,
     },
-    store::{Int, json_column, rows, sha256_hex, uint},
+    store::{Int, json_column, rows, uint},
     validation,
 };
 
 pub(crate) fn put_bundle(db: &Connection, pinned: &PinnedBundle, now: &str) -> FaultResult<()> {
     let byte_size = validation::bundle(pinned)?;
     let canonical = serde_json::to_string(&pinned.bundle)?;
-    let content = sha256_hex(canonical.as_bytes());
     let existing: Option<String> = db
-        .prepare_cached("SELECT content_sha256 FROM workflow_bundles WHERE digest = ?")?
+        .prepare_cached("SELECT bundle_json FROM workflow_bundles WHERE digest = ?")?
         .query_row([&pinned.digest], |row| row.get(0))
         .optional()?;
     match existing {
-        Some(existing) if existing == content => Ok(()),
+        Some(existing) if existing == canonical => Ok(()),
         Some(_) => Err(conflict(
             "This bundle digest already pins different source content.",
         )),
         None => {
-            db.prepare_cached("INSERT INTO workflow_bundles VALUES (?, ?, ?, ?, ?)")?
-                .execute(params![
-                    pinned.digest,
-                    content,
-                    canonical,
-                    Int(byte_size),
-                    now
-                ])?;
+            db.prepare_cached("INSERT INTO workflow_bundles VALUES (?, ?, ?, ?)")?
+                .execute(params![pinned.digest, canonical, Int(byte_size), now])?;
             Ok(())
         }
     }

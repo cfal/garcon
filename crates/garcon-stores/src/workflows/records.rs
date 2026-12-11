@@ -398,7 +398,7 @@ pub struct CheckpointCapture {
     pub ordinal: u64,
     pub source_turn_id: String,
     pub anchor_ordinal: u64,
-    pub agent_ownership_epoch: u64,
+    pub agent_ownership_epoch: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

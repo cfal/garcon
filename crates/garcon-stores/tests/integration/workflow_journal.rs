@@ -156,12 +156,13 @@ fn receipt(operation: &str) -> Receipt {
 }
 
 fn bundle(source: &str) -> PinnedBundle {
+    let bundle = WorkflowBundle {
+        entry: "main.lua".into(),
+        files: BTreeMap::from([("main.lua".into(), source.into())]),
+    };
     PinnedBundle {
-        digest: "bundle-digest-1".into(),
-        bundle: WorkflowBundle {
-            entry: "main.lua".into(),
-            files: BTreeMap::from([("main.lua".into(), source.into())]),
-        },
+        digest: bundle.digest(),
+        bundle,
     }
 }
 
@@ -237,7 +238,7 @@ fn capture(chat: &str) -> CheckpointCapture {
         ordinal: 7,
         source_turn_id: "turn-source".into(),
         anchor_ordinal: 6,
-        agent_ownership_epoch: 3,
+        agent_ownership_epoch: "00000000-0000-4000-8000-000000000003".into(),
     }
 }
 
@@ -272,10 +273,7 @@ fn publishing_is_conditional_receipted_and_content_addressed() {
             definition_id: "review".into(),
             name: name.into(),
             expected_head,
-            bundle: PinnedBundle {
-                digest: format!("digest-{source}"),
-                ..bundle(source)
-            },
+            bundle: bundle(source),
         }))
     };
     let first = publish("publish-1", "Review", None, "one").unwrap();
@@ -301,11 +299,25 @@ fn publishing_is_conditional_receipted_and_content_addressed() {
         name: "Review".into(),
         expected_head: Some(2),
         bundle: PinnedBundle {
-            digest: "digest-one".into(),
+            digest: bundle("one").digest,
             ..bundle("changed")
         },
     }));
-    assert_eq!(kind(tampered), WorkflowStoreErrorKind::Conflict);
+    assert_eq!(kind(tampered), WorkflowStoreErrorKind::Invalid);
+    let mut escaping = bundle("one");
+    escaping
+        .bundle
+        .files
+        .insert("lib/../x.lua".into(), "return 2".into());
+    escaping.digest = escaping.bundle.digest();
+    let escaping = harness.block(harness.journal.publish(PublishRequest {
+        receipt: receipt("publish-5"),
+        definition_id: "review".into(),
+        name: "Review".into(),
+        expected_head: Some(2),
+        bundle: escaping,
+    }));
+    assert_eq!(kind(escaping), WorkflowStoreErrorKind::Invalid);
     let definitions = harness.block(harness.journal.definitions(None)).unwrap();
     assert_eq!(definitions.items.len(), 1);
     assert_eq!(definitions.items[0].head_revision, 2);
@@ -321,7 +333,7 @@ fn publishing_is_conditional_receipted_and_content_addressed() {
         [2, 1]
     );
     let stored = harness
-        .block(harness.journal.bundle("digest-one".into()))
+        .block(harness.journal.bundle(bundle("one").digest))
         .unwrap()
         .unwrap();
     assert_eq!(stored.bundle, bundle("one").bundle);
@@ -348,7 +360,7 @@ fn publishing_is_conditional_receipted_and_content_addressed() {
         .block(harness.journal.run(RUN.into()))
         .unwrap()
         .unwrap();
-    assert_eq!(run.summary.bundle_digest, "digest-one");
+    assert_eq!(run.summary.bundle_digest, bundle("one").digest);
     assert_eq!(run.summary.revision, Some(1));
     assert!(
         harness
@@ -916,6 +928,34 @@ fn signal_items_are_keyed_per_producer_and_close_once() {
                 producer_attempt: 1,
             },
         ]
+    );
+    let recorded = harness
+        .block(harness.journal.operations(RUN.into(), None))
+        .unwrap()
+        .items
+        .len();
+    let stray = agent(9, "stray");
+    let reassigned = harness.commit_with(JournalCommit {
+        expected_version: harness.version(),
+        operations: vec![stray.clone()],
+        subscriptions: Vec::new(),
+        deliveries: vec![NewDelivery {
+            producer_operation_id: research.id.clone(),
+            signal_id: "finding".into(),
+            item_key: "F-7".into(),
+            subscription_id: "verify".into(),
+            operation_id: stray.id.clone(),
+        }],
+        terminal: None,
+    });
+    assert!(matches!(reassigned, CommitOutcome::Mismatch { .. }));
+    assert_eq!(
+        harness
+            .block(harness.journal.operations(RUN.into(), None))
+            .unwrap()
+            .items
+            .len(),
+        recorded
     );
     harness.close();
 }
