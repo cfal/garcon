@@ -3648,6 +3648,7 @@
 	"workflow_validation_ok": "No problems",
 	"workflow_validation_warnings": "{count} warnings",
 	"workflow_run_receipts_full": "Too many workflow actions in this browser have unconfirmed outcomes. Nothing was sent. Retry those actions to confirm their outcome before starting another.",
+	"workflow_run_receipt_stale": "An earlier attempt of this action belongs to a different sign-in, so nothing was sent. Reopen the run before trying again.",
 	"workflow_run_receipt_unrecorded": "This browser could not record the action before sending it, so nothing was sent.",
 	"workflow_run_trace_stale": "The run kept changing while its pages loaded, so this is the last consistent view. Actions other than Stop are paused until it reloads.",
 	"workflow_run_unknown_outstanding": "Attempts with unknown outcomes: {count}. Archive becomes available once they are reconciled.",

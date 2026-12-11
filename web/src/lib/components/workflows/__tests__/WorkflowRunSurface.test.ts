@@ -323,6 +323,24 @@ describe('WorkflowRunSurface', () => {
 		session.dispose();
 	});
 
+	it('keeps Stop available while a submitted decision is still waiting for its reply', async () => {
+		const decide = vi.fn<WorkflowRunApi['decide']>(() => new Promise(() => undefined));
+		const stop = vi.fn<WorkflowRunApi['stop']>(() => new Promise(() => undefined));
+		const session = mount(parallelDecisions(), { decide, stop });
+		session.traceView.select('op-review-1');
+		await waitFor(() => decisionForm());
+		await fireEvent.click(within(decisionForm()).getByRole('button', { name: 'Record decision' }));
+		expect(decide).toHaveBeenCalledTimes(1);
+		const button = document.querySelector<HTMLButtonElement>('[data-workflow-stop]');
+		expect(button?.disabled).toBe(false);
+		await fireEvent.click(button as HTMLButtonElement);
+		const dialog = await screen.findByRole('dialog');
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Stop' }));
+		await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(document.querySelector<HTMLButtonElement>('[data-workflow-stop]')?.disabled).toBe(true));
+		session.dispose();
+	});
+
 	it('keeps Stop available when the browser receipt store is full', async () => {
 		const storage = memoryRunReceiptStorage();
 		for (let index = 0; index < WORKFLOW_RUN_RECEIPT_LIMIT; index += 1) {

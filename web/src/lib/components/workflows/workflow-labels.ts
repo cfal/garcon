@@ -16,6 +16,8 @@ export function runActionErrorText(error: WorkflowRunActionError): string {
 			return m.workflow_run_receipts_full();
 		case 'receipt-unrecorded':
 			return m.workflow_run_receipt_unrecorded();
+		case 'receipt-stale':
+			return m.workflow_run_receipt_stale();
 		case null:
 			return error.outcomeUnknown
 				? m.workflow_action_outcome_unknown({ detail: error.message })
