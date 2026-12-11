@@ -97,7 +97,7 @@ end}`);
     const complete = await simulate([...scenario, ...consumers.toReversed().map(op => ({
       branchPath: op.branchPath, occurrence: op.occurrence, actionId: op.actionId,
       observation: { agent: { text: op.id } },
-    })), fixtureFor('research', 1, { close: { signalId: 'finding' } }), fixtureFor('research', 1, { agent: { text: 'Done.' } })]);
+    })), fixtureFor('research', 1, { agent: { text: 'Done.' } }), fixtureFor('research', 1, { close: { signalId: 'finding' } })]);
     expect(complete.status).toBe('completed');
     expect(complete.trace).toHaveLength(5);
     const conflicting = await simulate([signal('F-7', 'first'), signal('F-7', 'different')]);
