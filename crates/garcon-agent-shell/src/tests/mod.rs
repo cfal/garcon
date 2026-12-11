@@ -127,6 +127,7 @@ impl Fixture {
                     timestamp: "2026-01-01T00:00:00.000Z".to_owned(),
                     presentation: None,
                     question_reply: None,
+                    workflow_input_json: None,
                 }),
             },
             prompt: "true".to_owned(),
