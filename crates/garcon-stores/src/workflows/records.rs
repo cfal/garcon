@@ -396,8 +396,18 @@ pub struct LinkedOperation {
 pub struct RunPageRecord {
     pub detail: RunDetail,
     pub operations: Vec<LinkedOperation>,
-    pub pending_decisions: Vec<OperationRecord>,
+    pub pending_decisions: Vec<PendingDecision>,
+    pub pending_truncated: bool,
     pub next_cursor: Option<Cursor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingDecision {
+    pub operation_id: String,
+    pub branch_path: Vec<String>,
+    pub action_id: String,
+    pub occurrence: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

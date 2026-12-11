@@ -14,7 +14,8 @@ use std::{
 
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use garcon_contract::workflows::{
-    WorkflowBundle, WorkflowCause, WorkflowOperationKind, WorkflowOperationStatus, WorkflowProgram,
+    WorkflowAction, WorkflowActionKind, WorkflowBundle, WorkflowCause, WorkflowChoice,
+    WorkflowFieldType, WorkflowOperationKind, WorkflowOperationStatus, WorkflowProgram,
     WorkflowSourceRef, WorkflowTarget, workflow_data_digest, workflow_json_digest,
 };
 use garcon_js::clock::ManualClock;
@@ -22,7 +23,7 @@ use garcon_stores::workflows::{
     WorkflowJournal, WorkflowJournalOptions,
     errors::{WorkflowResult, WorkflowStoreErrorKind},
     identity::{checkpoint_id, checkpoint_source, operation_id},
-    limits::MAX_PAYLOAD_BYTES,
+    limits::{MAX_PAYLOAD_BYTES, MAX_PENDING_BYTES},
     records::{
         AbandonRequest, AddItemRequest, AddOperationRequest, ArchiveRequest, AttemptOutcome,
         AttemptReservation, AttemptStatus, BudgetExtended, CheckpointCapture, ClaimOutcome,
@@ -2280,7 +2281,7 @@ fn a_run_page_links_each_operation_to_its_own_evidence() {
     assert_eq!(
         page.pending_decisions
             .iter()
-            .map(|record| record.id.clone())
+            .map(|pending| pending.operation_id.clone())
             .collect::<Vec<_>>(),
         std::slice::from_ref(&late.id)
     );
@@ -2583,6 +2584,93 @@ fn an_uncertain_late_settlement_leaves_room_for_the_exact_terminal() {
             .items
             .iter()
             .all(|attempt| attempt.operation_id != producer.id)
+    );
+    harness.close();
+}
+
+#[test]
+fn pending_decisions_are_a_byte_bounded_prefix_that_advances_as_decisions_settle() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    let wide = WorkflowChoice {
+        id: "changes_requested".into(),
+        fields: (0..15_000)
+            .map(|field| (format!("field-{field:05}"), WorkflowFieldType::Text))
+            .collect(),
+    };
+    let choice_bytes = serde_json::to_string(&vec![wide.clone()]).unwrap().len();
+    let mut launch = snapshot(5);
+    launch.program.actions = vec![WorkflowAction {
+        id: "review".into(),
+        kind: WorkflowActionKind::UserDecision,
+        prompt: Some("Synthetic instruction.".into()),
+        script: None,
+        settings: Default::default(),
+        choices: vec![wide],
+        fork_sources: Vec::new(),
+        signals: BTreeMap::new(),
+    }];
+    harness
+        .block(harness.journal.start_run(StartRunRequest {
+            receipt: receipt("start"),
+            run_id: RUN.into(),
+            source: RunSource::Draft {
+                bundle: bundle("return 1"),
+            },
+            snapshot: launch,
+        }))
+        .unwrap();
+    let decisions: Vec<_> = (0..30)
+        .map(|sequence| NewOperation {
+            data: BTreeMap::from([("text".into(), json!("d".repeat(100_000)))]),
+            ..operation(&[], sequence, "review", WorkflowOperationKind::UserDecision)
+        })
+        .collect();
+    harness.commit(decisions.clone());
+    let fitting = MAX_PENDING_BYTES / choice_bytes;
+    assert!((1..30).contains(&fitting));
+    let pending = |harness: &Harness| {
+        let page = harness
+            .block(harness.journal.run_page(RUN.into(), None))
+            .unwrap()
+            .unwrap();
+        (
+            page.pending_decisions
+                .iter()
+                .map(|pending| pending.operation_id.clone())
+                .collect::<Vec<_>>(),
+            page.pending_truncated,
+        )
+    };
+    let (first, truncated) = pending(&harness);
+    assert!(truncated);
+    assert_eq!(first.len(), fitting);
+    assert_eq!(
+        first,
+        decisions[..fitting]
+            .iter()
+            .map(|decision| decision.id.clone())
+            .collect::<Vec<_>>()
+    );
+    for decision in &decisions[..2] {
+        harness
+            .block(harness.journal.decide(DecideRequest {
+                receipt: receipt(&format!("decide-{}", decision.sequence)),
+                run_id: RUN.into(),
+                operation_id: decision.id.clone(),
+                choice_id: "changes_requested".into(),
+                fields: BTreeMap::new(),
+            }))
+            .unwrap();
+    }
+    let (next, truncated) = pending(&harness);
+    assert!(truncated);
+    assert_eq!(
+        next,
+        decisions[2..2 + fitting]
+            .iter()
+            .map(|decision| decision.id.clone())
+            .collect::<Vec<_>>()
     );
     harness.close();
 }
