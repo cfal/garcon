@@ -191,7 +191,30 @@ impl StartCommands {
         let owner = self.clone();
         self.support
             .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
-                owner.submit_start_locked(input, deadline).await
+                owner.submit_start_locked(input, deadline, None).await
+            })
+            .await
+    }
+
+    pub async fn submit_managed_start(
+        self: &Rc<Self>,
+        input: ChatStartInput,
+        turn_id: String,
+    ) -> ExecutionOperationResult<StartChatResponse> {
+        if input.origin == ChatStartOrigin::AgentCommand || turn_id.is_empty() {
+            return Err(validation(
+                ErrorCode::VALIDATION_FAILED,
+                "Managed starts require a reserved turn and a browser or scheduled origin",
+                400,
+            )
+            .into());
+        }
+        let owner = self.clone();
+        self.support
+            .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
+                owner
+                    .submit_start_locked(input, deadline, Some(turn_id))
+                    .await
             })
             .await
     }
@@ -200,13 +223,20 @@ impl StartCommands {
         self: &Rc<Self>,
         input: ChatStartInput,
         deadline: f64,
+        turn_id: Option<String>,
     ) -> ExecutionOperationResult<StartChatResponse> {
         let id = input.chat_id.clone();
         if let Some(record) = self.replay_start(&input, None).await? {
+            if turn_id
+                .as_ref()
+                .is_some_and(|turn_id| record.turn_id.as_ref() != Some(turn_id))
+            {
+                return Err(idempotency_conflict().into());
+            }
             return self.response(id, record, CommandStatus::Duplicate).await;
         }
         let input = self.normalize_start(input, deadline, None).await?;
-        let record = self.admit_start(input, deadline, None).await?;
+        let record = self.admit_start(input, deadline, None, turn_id).await?;
         self.response(id, record, CommandStatus::Accepted).await
     }
 
@@ -407,6 +437,7 @@ impl StartCommands {
         start: NormalizedChatStart,
         deadline: f64,
         delegated: Option<delegated::DelegatedLaunch>,
+        turn_id: Option<String>,
     ) -> ExecutionOperationResult<CommandLedgerRecord> {
         let input = &start.input;
         let chat_id = &input.chat_id;
@@ -430,7 +461,7 @@ impl StartCommands {
         } else {
             assert_plain_target_absent(&self.transcript_store, target.key()).await?;
         }
-        let turn_id = (self.new_id)();
+        let turn_id = turn_id.unwrap_or_else(|| (self.new_id)());
         let (record, duplicate) = accepted_record(
             self.ledger
                 .accept(&LedgerAcceptInput {

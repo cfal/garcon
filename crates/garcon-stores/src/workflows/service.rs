@@ -8,24 +8,26 @@ use std::{
 use garcon_base::reference_retention::{ReferenceLease, ReferenceWrites, RetainReferences};
 use garcon_js::{Clock, clock::to_iso_string};
 use rusqlite::Connection;
-use tokio_util::sync::CancellationToken;
+use tokio::sync::oneshot;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::private_sqlite::worker::{Class, Worker};
 
 use super::{
     definitions,
     errors::{FaultResult, WorkflowResult, WorkflowStoreError, WorkflowStoreErrorKind},
-    journal,
+    journal, receipts,
     records::{
         AbandonRequest, AbandonedRun, AddItemRequest, AddOperationRequest, ArchiveRequest,
-        ArchivedRun, AttemptOutcome, AttemptRecord, BudgetExtended, Checkpoint, ClaimOutcome,
-        ClaimRequest, CloseIntakeRequest, CommitOutcome, ConfirmLinkRequest, Cursor, DecideRequest,
-        Decided, DefinitionSummary, DeleteDefinitionRequest, DeletedDefinition,
-        ExtendBudgetRequest, IntakeClosed, JournalCommit, JournalPage, OpenedJournal,
-        OperationAdded, OperationRecord, Page, PublishRequest, PublishedRevision, ReconcileRequest,
-        RetryAdmitted, RetryRequest, RunDetail, RunFilter, RunReferences, RunSummary,
-        SettleOutcome, SettleRequest, Settlement, SignalOutcome, SignalRequest, StartRunRequest,
-        StartedRun, StopRequest, StoppedRun, StoredBundle,
+        ArchivedRun, AttemptOutcome, AttemptRecord, AttemptRef, BudgetExtended, Checkpoint,
+        ClaimOutcome, ClaimRequest, CloseIntakeRequest, CommitOutcome, ConfirmLinkRequest, Cursor,
+        DecideRequest, Decided, DefinitionSummary, DeleteDefinitionRequest, DeletedDefinition,
+        ExtendBudgetRequest, IntakeClosed, JournalCommit, JournalPage, LinkedOperation,
+        OpenedJournal, OperationAdded, OperationRecord, Page, PublishRequest, PublishedRevision,
+        Receipt, Receipted, ReconcileRequest, RetryAdmitted, RetryRequest, RunDetail, RunFilter,
+        RunPageRecord, RunReferences, RunSummary, SettleOutcome, SettleRequest, Settlement,
+        SignalOutcome, SignalRequest, StartRunRequest, StartedRun, StopRequest, StoppedRun,
+        StoredBundle,
     },
     runs,
     store::{Changes, WorkflowCommit, WorkflowStore, WorkflowStoreOptions},
@@ -99,6 +101,7 @@ pub struct WorkflowJournal {
     retain_executor_references: Option<RetainReferences>,
     retain_provider_references: Option<RetainReferences>,
     store_id: String,
+    completions: TaskTracker,
 }
 
 impl WorkflowJournal {
@@ -151,6 +154,7 @@ impl WorkflowJournal {
                 retain_executor_references,
                 retain_provider_references,
                 store_id,
+                completions: TaskTracker::new(),
             },
             opened.journal,
         ))
@@ -174,10 +178,13 @@ impl WorkflowJournal {
 
     pub async fn close(&self) {
         self.worker.close().await;
+        self.completions.close();
+        self.completions.wait().await;
     }
 
     pub fn close_blocking(&self) {
         self.worker.close_blocking();
+        self.completions.close();
     }
 
     pub fn references_executor(&self, id: &str) -> bool {
@@ -196,6 +203,13 @@ impl WorkflowJournal {
         self.worker.is_sealed()
             || self.pending.chats.contains(id)
             || self.publication.holds(|run| run.chats.contains(id))
+    }
+
+    pub async fn recorded<T: Receipted + Send + 'static>(
+        &self,
+        receipt: Receipt,
+    ) -> WorkflowResult<Option<T>> {
+        self.read(move |db| receipts::recorded(db, &receipt)).await
     }
 
     pub async fn bundle(&self, digest: String) -> WorkflowResult<Option<StoredBundle>> {
@@ -238,12 +252,12 @@ impl WorkflowJournal {
 
     pub async fn start_run(&self, request: StartRunRequest) -> WorkflowResult<StartedRun> {
         let targets = &request.snapshot.targets;
-        let _leases = self.retain(Retained {
+        let leases = self.retain(Retained {
             executors: targets.executors.iter().cloned().collect(),
             api_providers: targets.api_providers.iter().cloned().collect(),
             chats: Vec::new(),
         })?;
-        self.write(Class::Normal, move |db, changes, now| {
+        self.write_retaining(Class::Normal, leases, move |db, changes, now| {
             runs::start_run(db, changes, &request, now)
         })
         .await
@@ -288,6 +302,32 @@ impl WorkflowJournal {
             .await
     }
 
+    pub async fn run_page(
+        &self,
+        run_id: String,
+        after: Option<Cursor>,
+    ) -> WorkflowResult<Option<RunPageRecord>> {
+        self.read(move |db| journal::run_page(db, &run_id, after))
+            .await
+    }
+
+    pub async fn operation(
+        &self,
+        run_id: String,
+        operation_id: String,
+    ) -> WorkflowResult<Option<LinkedOperation>> {
+        self.read(move |db| journal::operation(db, &run_id, &operation_id))
+            .await
+    }
+
+    pub async fn outstanding_unknown_attempts(
+        &self,
+        after: Option<Cursor>,
+    ) -> WorkflowResult<Page<AttemptRef>> {
+        self.read(move |db| journal::outstanding_unknown_attempts(db, after))
+            .await
+    }
+
     pub async fn checkpoint(
         &self,
         run_id: String,
@@ -309,23 +349,23 @@ impl WorkflowJournal {
     }
 
     pub async fn claim(&self, request: ClaimRequest) -> WorkflowResult<ClaimOutcome> {
-        let _leases = self.retain(Retained {
+        let leases = self.retain(Retained {
             executors: vec![request.reservation.executor_id.clone()],
             api_providers: Vec::new(),
             chats: request.reservation.chat_id.iter().cloned().collect(),
         })?;
-        self.write(Class::Lifecycle, move |db, changes, now| {
+        self.write_retaining(Class::Lifecycle, leases, move |db, changes, now| {
             journal::claim(db, changes, &request, now)
         })
         .await
     }
 
     pub async fn confirm_link(&self, request: ConfirmLinkRequest) -> WorkflowResult<()> {
-        let _leases = self.retain(Retained {
+        let leases = self.retain(Retained {
             chats: vec![request.chat_id.clone()],
             ..Retained::default()
         })?;
-        self.write(Class::Lifecycle, move |db, changes, _| {
+        self.write_retaining(Class::Lifecycle, leases, move |db, changes, _| {
             journal::confirm_link(db, changes, &request)
         })
         .await
@@ -336,16 +376,16 @@ impl WorkflowJournal {
             AttemptOutcome::Settled { settlement } => Some(settlement),
             AttemptOutcome::Unknown { .. } => None,
         };
-        let _leases = self.retain(checkpoint_chats(settlement))?;
-        self.write(Class::Lifecycle, move |db, changes, now| {
+        let leases = self.retain(checkpoint_chats(settlement))?;
+        self.write_retaining(Class::Lifecycle, leases, move |db, changes, now| {
             journal::settle(db, changes, &request, now)
         })
         .await
     }
 
     pub async fn reconcile(&self, request: ReconcileRequest) -> WorkflowResult<SettleOutcome> {
-        let _leases = self.retain(checkpoint_chats(Some(&request.settlement)))?;
-        self.write(Class::Lifecycle, move |db, changes, now| {
+        let leases = self.retain(checkpoint_chats(Some(&request.settlement)))?;
+        self.write_retaining(Class::Lifecycle, leases, move |db, changes, now| {
             journal::reconcile(db, changes, &request, now)
         })
         .await
@@ -451,8 +491,10 @@ impl WorkflowJournal {
         &self,
         read: impl FnOnce(&Connection) -> FaultResult<T> + Send + 'static,
     ) -> WorkflowResult<T> {
-        self.call(Class::Normal, move |store, _| (store.read(read), None))
-            .await
+        self.call(Class::Normal, Vec::new(), move |store, _| {
+            (store.read(read), None)
+        })
+        .await
     }
 
     async fn write<T: Send + 'static>(
@@ -460,7 +502,16 @@ impl WorkflowJournal {
         class: Class,
         write: impl FnOnce(&Connection, &mut Changes, &str) -> FaultResult<T> + Send + 'static,
     ) -> WorkflowResult<T> {
-        self.call(class, move |store, now| {
+        self.write_retaining(class, Vec::new(), write).await
+    }
+
+    async fn write_retaining<T: Send + 'static>(
+        &self,
+        class: Class,
+        leases: Vec<ReferenceLease>,
+        write: impl FnOnce(&Connection, &mut Changes, &str) -> FaultResult<T> + Send + 'static,
+    ) -> WorkflowResult<T> {
+        self.call(class, leases, move |store, now| {
             store.write(|db, changes| write(db, changes, now))
         })
         .await
@@ -469,6 +520,7 @@ impl WorkflowJournal {
     async fn call<T: Send + 'static>(
         &self,
         class: Class,
+        leases: Vec<ReferenceLease>,
         job: impl FnOnce(&WorkflowStore, &str) -> (WorkflowResult<T>, Option<WorkflowCommit>)
         + Send
         + 'static,
@@ -479,9 +531,18 @@ impl WorkflowJournal {
             .reserve(class, &CancellationToken::new())
             .await
             .map_err(|_| WorkflowStoreError::unavailable())?;
-        permit
-            .call(move |store| job(store, &now))
+        let reply = permit
+            .submit(move |store| job(store, &now), None::<()>)
+            .map_err(|_| WorkflowStoreError::unavailable())?;
+        let (deliver, delivered) = oneshot::channel();
+        self.completions.spawn_local(async move {
+            let outcome = reply.await;
+            drop(leases);
+            let _ = deliver.send(outcome);
+        });
+        delivered
             .await
+            .map_err(|_| WorkflowStoreError::unavailable())?
             .map_err(|_| WorkflowStoreError::unavailable())?
     }
 }

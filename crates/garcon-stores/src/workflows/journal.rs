@@ -1,8 +1,8 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use garcon_contract::workflows::{
     WorkflowCause, WorkflowDiagnostic, WorkflowOperationKind, WorkflowOperationStatus,
-    WorkflowSeverity,
+    WorkflowSeverity, workflow_data_digest,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -11,9 +11,9 @@ use super::{
         attempt_status, operation_kind, operation_origin, operation_status, read_attempt_status,
         read_operation_kind, read_operation_origin, read_operation_status, run_status,
     },
-    definitions::page,
+    definitions::{lower, page},
     errors::{FaultResult, conflict, invalid, limit_reached, not_found, stale_version},
-    identity::{branch_key, occurrence_id, operation_id},
+    identity::{branch_key, checkpoint_id, occurrence_id, operation_id},
     limits::{
         JOURNAL_PAGE_BYTES, JOURNAL_PAGE_ROWS, MAX_ATTEMPTS_PER_OPERATION, MAX_BRANCH_DEPTH,
         MAX_COMMIT_ENTRIES, MAX_RUN_OPERATIONS, MAX_RUN_SIGNALS, PAGE_SIZE,
@@ -23,12 +23,12 @@ use super::{
         AddItemRequest, AddOperationRequest, AttemptOutcome, AttemptRecord, AttemptRef,
         AttemptStatus, Checkpoint, CheckpointCapture, ClaimOutcome, ClaimRequest,
         CloseIntakeRequest, CommitOutcome, ConfirmLinkRequest, Cursor, DecideRequest, Decided,
-        IntakeClosed, JournalCommit, JournalEvent, JournalEventKind, JournalPage, NewDelivery,
-        NewOperation, OperationAdded, OperationOrigin, OperationRecord, Page, ReconcileRequest,
-        RetryAdmitted, RetryRequest, RunStatus, RunTerminal, SettleOutcome, SettleRequest,
-        Settlement, SignalOutcome, SignalRequest, SignalSource,
+        IntakeClosed, JournalCommit, JournalEvent, JournalEventKind, JournalPage, LinkedOperation,
+        NewDelivery, NewOperation, OperationAdded, OperationOrigin, OperationRecord, Page,
+        ReconcileRequest, RetryAdmitted, RetryRequest, RunPageRecord, RunStatus, RunTerminal,
+        SettleOutcome, SettleRequest, Settlement, SignalOutcome, SignalRequest, SignalSource,
     },
-    runs::{TOTAL_SCOPE, fence_pending, run_state},
+    runs::{OUTSTANDING_UNKNOWN, TOTAL_SCOPE, fence_pending, run_state},
     store::{
         Changes, Int, RESERVATION_COLUMNS, append_event, json_column, optional_json_column,
         optional_uint, reservation, rows, uint,
@@ -138,7 +138,7 @@ fn recorded_operation(
     })
 }
 
-fn validate_operation(run_id: &str, operation: &NewOperation) -> FaultResult<(String, String)> {
+fn validate_operation(run_id: &str, operation: &NewOperation) -> FaultResult<EncodedOperation> {
     if operation.branch_path.len() > MAX_BRANCH_DEPTH {
         return Err(limit_reached(format!(
             "A branch path is limited to {MAX_BRANCH_DEPTH} segments."
@@ -157,10 +157,27 @@ fn validate_operation(run_id: &str, operation: &NewOperation) -> FaultResult<(St
     if (operation.kind == WorkflowOperationKind::Fork) != operation.fork_source.is_some() {
         return Err(invalid("Only a fork operation names a checkpoint source."));
     }
-    Ok((
-        validation::data("data", &operation.data)?,
-        validation::payload("causes", &operation.causes)?,
-    ))
+    Ok(EncodedOperation {
+        data: validation::data("data", &operation.data)?,
+        causes: validation::payload("causes", &operation.causes)?,
+        source: operation
+            .source
+            .as_ref()
+            .map(|source| validation::payload("source", source))
+            .transpose()?,
+    })
+}
+
+struct EncodedOperation {
+    data: String,
+    causes: String,
+    source: Option<String>,
+}
+
+impl EncodedOperation {
+    fn bytes(&self) -> u64 {
+        (self.data.len() + self.causes.len() + self.source.as_ref().map_or(0, String::len)) as u64
+    }
 }
 
 pub(crate) fn commit(
@@ -198,7 +215,21 @@ pub(crate) fn commit(
         }
     }
     let mut deliveries = Vec::with_capacity(commit.deliveries.len());
+    let mut named = HashMap::new();
     for delivery in &commit.deliveries {
+        let key = (
+            &delivery.producer_operation_id,
+            &delivery.signal_id,
+            &delivery.item_key,
+            &delivery.subscription_id,
+        );
+        match named.insert(key, &delivery.operation_id) {
+            Some(previous) if previous == &delivery.operation_id => continue,
+            Some(_) => {
+                return Err(invalid("A commit assigns one delivery to two operations."));
+            }
+            None => {}
+        }
         match assigned_delivery(db, run_id, delivery)? {
             Some(assigned) if assigned == delivery.operation_id => {
                 deliveries.push((delivery, true))
@@ -226,7 +257,7 @@ pub(crate) fn commit(
     let mut admitted = Vec::new();
     for (operation, encoded) in fresh {
         ordinal += 1;
-        bytes += (encoded.0.len() + encoded.1.len()) as u64;
+        bytes += encoded.bytes();
         insert_operation(
             db,
             run_id,
@@ -322,6 +353,9 @@ pub(crate) fn commit(
             ])?;
         changed = true;
     }
+    if !admitted.is_empty() {
+        validation::journal_bytes(bytes)?;
+    }
     let mut status = RunStatus::Active;
     if let Some(terminal) = &commit.terminal {
         if !matches!(terminal, RunTerminal::Blocked { .. }) && run_only_unsettled(db, run_id)? {
@@ -347,7 +381,6 @@ pub(crate) fn commit(
             admitted,
         });
     }
-    validation::journal_bytes(bytes)?;
     db.prepare_cached(
         "UPDATE workflow_runs SET status = ?, journal_version = ?, journal_bytes = ?, updated_at = ?
          WHERE id = ?",
@@ -392,7 +425,7 @@ fn insert_operation(
     db: &Connection,
     run_id: &str,
     operation: &NewOperation,
-    (data, causes): (String, String),
+    encoded: EncodedOperation,
     ordinal: u64,
     version: u64,
     origin: OperationOrigin,
@@ -405,8 +438,8 @@ fn insert_operation(
     db.prepare_cached(
         "INSERT INTO workflow_operations (run_id, id, ordinal, branch_key, sequence, action_id,
            occurrence, kind, origin, status, intent_digest, data_json, fork_source, causes_json,
-           attempts, created_version)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, 0, ?)",
+           source_json, attempts, created_version)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, 0, ?)",
     )?
     .execute(params![
         run_id,
@@ -419,9 +452,10 @@ fn insert_operation(
         operation_kind(operation.kind),
         operation_origin(origin),
         operation.intent_digest,
-        data,
+        encoded.data,
         operation.fork_source,
-        causes,
+        encoded.causes,
+        encoded.source,
         Int(version)
     ])?;
     Ok(())
@@ -432,7 +466,7 @@ pub(crate) fn add_operation(
     request: &AddOperationRequest,
     now: &str,
 ) -> FaultResult<OperationAdded> {
-    with_receipt(db, &request.receipt, "add-operation", request, || {
+    with_receipt(db, &request.receipt, || {
         let state = run_state(db, &request.run_id)?;
         state.require_admitting()?;
         let cause = operation_state(db, &request.run_id, &request.cause_operation_id)?;
@@ -467,6 +501,7 @@ pub(crate) fn add_operation(
                 "A run is limited to {MAX_RUN_OPERATIONS} operations."
             )));
         }
+        let charged = encoded.bytes();
         insert_operation(
             db,
             &request.run_id,
@@ -476,6 +511,10 @@ pub(crate) fn add_operation(
             state.journal_version + 1,
             OperationOrigin::RunOnly,
         )?;
+        db.prepare_cached(
+            "UPDATE workflow_runs SET journal_bytes = journal_bytes + ? WHERE id = ?",
+        )?
+        .execute(params![Int(charged), request.run_id])?;
         let (sequence, version) = append_event(
             db,
             &request.run_id,
@@ -510,6 +549,7 @@ fn block_on_mismatch(
             source: None,
         },
     };
+    fence_pending(db, run_id)?;
     db.prepare_cached(
         "UPDATE workflow_runs SET status = 'blocked', terminal_json = ?,
            journal_version = journal_version + 1, updated_at = ? WHERE id = ?",
@@ -721,10 +761,6 @@ fn record_settlement(
     })
 }
 
-fn checkpoint_id(operation_id: &str, attempt: u32) -> String {
-    format!("{operation_id}/checkpoint/{attempt}")
-}
-
 fn mint_checkpoint(
     db: &Connection,
     changes: &mut Changes,
@@ -740,11 +776,7 @@ fn mint_checkpoint(
     ) {
         return Err(invalid("Only an agent turn can supply a checkpoint."));
     }
-    validation::id("executorId", &capture.executor_id)?;
-    validation::id("chatId", &capture.chat_id)?;
-    validation::id("viewId", &capture.view_id)?;
-    validation::id("sourceTurnId", &capture.source_turn_id)?;
-    validation::id("agentOwnershipEpoch", &capture.agent_ownership_epoch)?;
+    validate_capture(capture)?;
     let id = checkpoint_id(operation_id, attempt);
     db.prepare_cached("INSERT INTO workflow_checkpoints VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")?
         .execute(params![
@@ -792,7 +824,7 @@ pub(crate) fn settle(
     request: &SettleRequest,
     now: &str,
 ) -> FaultResult<SettleOutcome> {
-    run_state(db, &request.run_id)?;
+    let state = run_state(db, &request.run_id)?;
     let key = (
         request.run_id.as_str(),
         request.operation_id.as_str(),
@@ -801,6 +833,9 @@ pub(crate) fn settle(
     let status = attempt_state(db, key.0, key.1, key.2)?;
     if status != AttemptStatus::Claimed {
         return Ok(SettleOutcome::AlreadySettled { status });
+    }
+    if state.archived || state.status == RunStatus::Abandoned {
+        return record_fenced_settlement(db, key, &request.outcome, now);
     }
     match &request.outcome {
         AttemptOutcome::Settled { settlement } => {
@@ -830,6 +865,58 @@ pub(crate) fn settle(
     }
 }
 
+fn late_outcome(outcome: &AttemptOutcome) -> FaultResult<String> {
+    match outcome {
+        AttemptOutcome::Settled {
+            settlement: Settlement::Succeeded { result, checkpoint },
+        } => {
+            validation::payload("result", result)?;
+            if let Some(capture) = checkpoint {
+                validate_capture(capture)?;
+            }
+        }
+        AttemptOutcome::Settled {
+            settlement: Settlement::Failed { reason },
+        }
+        | AttemptOutcome::Unknown { reason } => validation::reason(reason)?,
+    }
+    Ok(serde_json::to_string(outcome)?)
+}
+
+fn validate_capture(capture: &CheckpointCapture) -> FaultResult<()> {
+    validation::id("executorId", &capture.executor_id)?;
+    validation::id("chatId", &capture.chat_id)?;
+    validation::id("viewId", &capture.view_id)?;
+    validation::id("sourceTurnId", &capture.source_turn_id)?;
+    validation::id("agentOwnershipEpoch", &capture.agent_ownership_epoch)
+}
+
+fn record_fenced_settlement(
+    db: &Connection,
+    key: (&str, &str, u32),
+    outcome: &AttemptOutcome,
+    now: &str,
+) -> FaultResult<SettleOutcome> {
+    let late = late_outcome(outcome)?;
+    let (status, reason) = match outcome {
+        AttemptOutcome::Settled {
+            settlement: Settlement::Succeeded { .. },
+        } => (AttemptStatus::Succeeded, None),
+        AttemptOutcome::Settled {
+            settlement: Settlement::Failed { reason },
+        } => (AttemptStatus::Failed, Some(reason.as_str())),
+        AttemptOutcome::Unknown { reason } => (AttemptStatus::Unknown, Some(reason.as_str())),
+    };
+    finish_attempt(db, key, status, reason, now)?;
+    db.prepare_cached(
+        "UPDATE workflow_attempts SET late_outcome_json = ?
+         WHERE run_id = ? AND operation_id = ? AND number = ?",
+    )?
+    .execute(params![late, key.0, key.1, key.2])?;
+    set_operation_status(db, key.0, key.1, WorkflowOperationStatus::Stopped)?;
+    Ok(SettleOutcome::RecordedLate)
+}
+
 pub(crate) fn reconcile(
     db: &Connection,
     changes: &mut Changes,
@@ -855,7 +942,7 @@ pub(crate) fn reconcile(
         let late = AttemptOutcome::Settled {
             settlement: request.settlement.clone(),
         };
-        let text = validation::payload("lateOutcome", &late)?;
+        let text = late_outcome(&late)?;
         let updated = db
             .prepare_cached(
                 "UPDATE workflow_attempts SET late_outcome_json = ?
@@ -885,7 +972,7 @@ pub(crate) fn retry(
     request: &RetryRequest,
     now: &str,
 ) -> FaultResult<RetryAdmitted> {
-    with_receipt(db, &request.receipt, "retry", request, || {
+    with_receipt(db, &request.receipt, || {
         run_state(db, &request.run_id)?.require_admitting()?;
         let operation = operation_state(db, &request.run_id, &request.operation_id)?;
         if operation.status != WorkflowOperationStatus::Failed
@@ -926,7 +1013,7 @@ pub(crate) fn retry(
 }
 
 pub(crate) fn decide(db: &Connection, request: &DecideRequest, now: &str) -> FaultResult<Decided> {
-    with_receipt(db, &request.receipt, "decide", request, || {
+    with_receipt(db, &request.receipt, || {
         run_state(db, &request.run_id)?.require_admitting()?;
         validation::id("choiceId", &request.choice_id)?;
         validation::data("fields", &request.fields)?;
@@ -982,6 +1069,9 @@ fn accept_occurrence(
     validation::id("signalId", occurrence.signal_id)?;
     validation::id("itemKey", occurrence.item_key)?;
     validation::id("digest", occurrence.digest)?;
+    if workflow_data_digest(occurrence.data) != occurrence.digest {
+        return Err(invalid("The signal digest does not match its data."));
+    }
     let identity = occurrence_id(
         occurrence.producer_operation_id,
         occurrence.signal_id,
@@ -1116,7 +1206,7 @@ pub(crate) fn add_item(
     request: &AddItemRequest,
     now: &str,
 ) -> FaultResult<SignalOutcome> {
-    with_receipt(db, &request.receipt, "add-item", request, || {
+    with_receipt(db, &request.receipt, || {
         run_state(db, &request.run_id)?.require_admitting()?;
         let producer = operation_state(db, &request.run_id, &request.producer_operation_id)?;
         if producer.attempts == 0
@@ -1183,17 +1273,18 @@ pub(crate) fn close_intake(
         });
     }
     state.require_admitting()?;
-    attempt_state(
+    let settled = attempt_state(
         db,
         &request.run_id,
         &request.producer_operation_id,
         request.attempt,
     )?;
-    if operation_state(db, &request.run_id, &request.producer_operation_id)?.attempts
-        != request.attempt
+    if settled != AttemptStatus::Succeeded
+        || operation_state(db, &request.run_id, &request.producer_operation_id)?.attempts
+            != request.attempt
     {
         return Err(conflict(
-            "Only the producer's latest attempt can close its intake.",
+            "Only the producer's latest successful attempt can close its intake.",
         ));
     }
     let (sequence, version) = append_event(
@@ -1237,11 +1328,8 @@ pub(crate) fn events(
         "SELECT sequence, version, at, payload_json FROM workflow_events
          WHERE run_id = ? AND sequence > ? ORDER BY sequence LIMIT ?",
     )?;
-    let mut selected = statement.query(params![
-        run_id,
-        Int(after.unwrap_or(0)),
-        JOURNAL_PAGE_ROWS as i64 + 1
-    ])?;
+    let mut selected =
+        statement.query(params![run_id, lower(after), JOURNAL_PAGE_ROWS as i64 + 1])?;
     let (mut events, mut bytes, mut more) = (Vec::new(), 0usize, false);
     while let Some(row) = selected.next()? {
         let payload: String = row.get(3)?;
@@ -1268,42 +1356,74 @@ pub(crate) fn events(
     })
 }
 
+const OPERATION_COLUMNS: &str = "ordinal, id, branch_key, sequence, action_id, occurrence, kind,
+    status, intent_digest, data_json, fork_source, causes_json, attempts, result_sequence,
+    created_version, origin, source_json,
+    length(data_json) + length(causes_json) + coalesce(length(source_json), 0)";
+const OPERATION_BYTES: usize = 17;
+
+fn operation_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<(u64, OperationRecord)> {
+    Ok((
+        uint(row, 0)?,
+        OperationRecord {
+            id: row.get(1)?,
+            origin: read_operation_origin(row, 15)?,
+            branch_path: json_column(row, 2)?,
+            sequence: row.get(3)?,
+            action_id: row.get(4)?,
+            occurrence: row.get(5)?,
+            kind: read_operation_kind(row, 6)?,
+            status: read_operation_status(row, 7)?,
+            intent_digest: row.get(8)?,
+            data: json_column(row, 9)?,
+            fork_source: row.get(10)?,
+            causes: json_column(row, 11)?,
+            source: optional_json_column(row, 16)?,
+            attempts: row.get(12)?,
+            result_sequence: optional_uint(row, 13)?,
+            created_version: uint(row, 14)?,
+        },
+    ))
+}
+
+const ATTEMPT_COLUMNS: &str = "sequence, operation_id, number, status, chat_confirmed, claimed_at,
+    settled_at, reason, late_outcome_json, executor_id, chat_id, request_id, turn_id,
+    client_message_id, coalesce(length(reason), 0) + coalesce(length(late_outcome_json), 0)";
+const ATTEMPT_BYTES: usize = 14;
+
+fn attempt_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<(u64, AttemptRecord)> {
+    Ok((
+        uint(row, 0)?,
+        AttemptRecord {
+            operation_id: row.get(1)?,
+            number: row.get(2)?,
+            status: read_attempt_status(row, 3)?,
+            chat_confirmed: row.get(4)?,
+            claimed_at: row.get(5)?,
+            settled_at: row.get(6)?,
+            reason: row.get(7)?,
+            late_outcome: optional_json_column(row, 8)?,
+            reservation: reservation(row, 9)?,
+        },
+    ))
+}
+
 pub(crate) fn operations(
     db: &Connection,
     run_id: &str,
     after: Option<Cursor>,
 ) -> FaultResult<Page<OperationRecord>> {
     run_state(db, run_id)?;
-    let items = rows(
+    bounded_page(
         db,
-        "SELECT ordinal, id, branch_key, sequence, action_id, occurrence, kind, status, intent_digest,
-                data_json, fork_source, causes_json, attempts, result_sequence, created_version, origin
-         FROM workflow_operations WHERE run_id = ? AND ordinal > ? ORDER BY ordinal LIMIT ?",
-        params![run_id, Int(after.unwrap_or(0)), PAGE_SIZE as i64 + 1],
-        |row| {
-            Ok((
-                uint(row, 0)?,
-                OperationRecord {
-                    id: row.get(1)?,
-                    origin: read_operation_origin(row, 15)?,
-                    branch_path: json_column(row, 2)?,
-                    sequence: row.get(3)?,
-                    action_id: row.get(4)?,
-                    occurrence: row.get(5)?,
-                    kind: read_operation_kind(row, 6)?,
-                    status: read_operation_status(row, 7)?,
-                    intent_digest: row.get(8)?,
-                    data: json_column(row, 9)?,
-                    fork_source: row.get(10)?,
-                    causes: json_column(row, 11)?,
-                    attempts: row.get(12)?,
-                    result_sequence: optional_uint(row, 13)?,
-                    created_version: uint(row, 14)?,
-                },
-            ))
-        },
-    )?;
-    Ok(page(items))
+        &format!(
+            "SELECT {OPERATION_COLUMNS} FROM workflow_operations
+             WHERE run_id = ? AND ordinal > ? ORDER BY ordinal LIMIT ?"
+        ),
+        params![run_id, lower(after), PAGE_SIZE as i64 + 1],
+        OPERATION_BYTES,
+        operation_record,
+    )
 }
 
 pub(crate) fn attempts(
@@ -1312,32 +1432,186 @@ pub(crate) fn attempts(
     after: Option<Cursor>,
 ) -> FaultResult<Page<AttemptRecord>> {
     run_state(db, run_id)?;
-    let items = rows(
+    bounded_page(
         db,
         &format!(
-            "SELECT sequence, operation_id, number, status, chat_confirmed, claimed_at, settled_at,
-                    reason, late_outcome_json, {RESERVATION_COLUMNS}
-             FROM workflow_attempts WHERE run_id = ? AND sequence > ? ORDER BY sequence LIMIT ?"
+            "SELECT {ATTEMPT_COLUMNS} FROM workflow_attempts
+             WHERE run_id = ? AND sequence > ? ORDER BY sequence LIMIT ?"
         ),
-        params![run_id, Int(after.unwrap_or(0)), PAGE_SIZE as i64 + 1],
-        |row| {
-            Ok((
-                uint(row, 0)?,
-                AttemptRecord {
-                    operation_id: row.get(1)?,
-                    number: row.get(2)?,
-                    status: read_attempt_status(row, 3)?,
-                    chat_confirmed: row.get(4)?,
-                    claimed_at: row.get(5)?,
-                    settled_at: row.get(6)?,
-                    reason: row.get(7)?,
-                    late_outcome: optional_json_column(row, 8)?,
-                    reservation: reservation(row, 9)?,
+        params![run_id, lower(after), PAGE_SIZE as i64 + 1],
+        ATTEMPT_BYTES,
+        attempt_record,
+    )
+}
+
+fn link(
+    db: &Connection,
+    run_id: &str,
+    record: OperationRecord,
+    record_bytes: u64,
+) -> FaultResult<(LinkedOperation, u64)> {
+    let mut bytes = record_bytes;
+    let mut attempts = Vec::new();
+    for (attempt, size) in rows(
+        db,
+        &format!(
+            "SELECT {ATTEMPT_COLUMNS} FROM workflow_attempts
+             WHERE run_id = ? AND operation_id = ? ORDER BY number"
+        ),
+        [run_id, record.id.as_str()],
+        |row| Ok((attempt_record(row)?.1, uint(row, ATTEMPT_BYTES)?)),
+    )? {
+        bytes = bytes.saturating_add(size);
+        attempts.push(attempt);
+    }
+    let result = match record.result_sequence {
+        Some(sequence) => db
+            .prepare_cached(
+                "SELECT sequence, version, at, payload_json FROM workflow_events
+                 WHERE run_id = ? AND sequence = ?",
+            )?
+            .query_row(params![run_id, Int(sequence)], |row| {
+                Ok((
+                    uint(row, 0)?,
+                    uint(row, 1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .optional()?
+            .map(
+                |(sequence, version, at, payload)| -> FaultResult<JournalEvent> {
+                    bytes = bytes.saturating_add(payload.len() as u64);
+                    Ok(JournalEvent {
+                        sequence,
+                        version,
+                        at,
+                        event: garcon_js::json::from_str(&payload)?,
+                    })
                 },
-            ))
+            )
+            .transpose()?,
+        None => None,
+    };
+    let open_signals = if record.status == WorkflowOperationStatus::Running {
+        rows(
+            db,
+            "SELECT signal_id FROM workflow_intakes
+             WHERE run_id = ? AND producer_operation_id = ? AND closed_sequence IS NULL
+             ORDER BY signal_id",
+            [run_id, record.id.as_str()],
+            |row| row.get(0),
+        )?
+    } else {
+        Vec::new()
+    };
+    Ok((
+        LinkedOperation {
+            record,
+            attempts,
+            result,
+            open_signals,
+        },
+        bytes,
+    ))
+}
+
+pub(crate) fn operation(
+    db: &Connection,
+    run_id: &str,
+    operation_id: &str,
+) -> FaultResult<Option<LinkedOperation>> {
+    let found = db
+        .prepare_cached(&format!(
+            "SELECT {OPERATION_COLUMNS} FROM workflow_operations WHERE run_id = ? AND id = ?"
+        ))?
+        .query_row([run_id, operation_id], |row| {
+            Ok((operation_record(row)?.1, uint(row, OPERATION_BYTES)?))
+        })
+        .optional()?;
+    match found {
+        Some((record, bytes)) => Ok(Some(link(db, run_id, record, bytes)?.0)),
+        None => Ok(None),
+    }
+}
+
+pub(crate) fn run_page(
+    db: &Connection,
+    run_id: &str,
+    after: Option<Cursor>,
+) -> FaultResult<Option<RunPageRecord>> {
+    let Some(detail) = super::runs::run_detail(db, run_id)? else {
+        return Ok(None);
+    };
+    let records = rows(
+        db,
+        &format!(
+            "SELECT {OPERATION_COLUMNS} FROM workflow_operations
+             WHERE run_id = ? AND ordinal > ? ORDER BY ordinal LIMIT ?"
+        ),
+        params![run_id, lower(after), PAGE_SIZE as i64 + 1],
+        |row| {
+            let (ordinal, record) = operation_record(row)?;
+            Ok((ordinal, record, uint(row, OPERATION_BYTES)?))
         },
     )?;
-    Ok(page(items))
+    let (mut operations, mut bytes, mut last, mut next_cursor) = (Vec::new(), 0u64, None, None);
+    for (ordinal, record, record_bytes) in records {
+        if operations.len() == PAGE_SIZE {
+            next_cursor = last;
+            break;
+        }
+        let (linked, size) = link(db, run_id, record, record_bytes)?;
+        if !operations.is_empty() && bytes.saturating_add(size) > JOURNAL_PAGE_BYTES as u64 {
+            next_cursor = last;
+            break;
+        }
+        bytes = bytes.saturating_add(size);
+        last = Some(ordinal);
+        operations.push(linked);
+    }
+    let pending_decisions = rows(
+        db,
+        &format!(
+            "SELECT {OPERATION_COLUMNS} FROM workflow_operations
+             WHERE run_id = ? AND status = 'pending' AND kind = 'user_decision'
+             ORDER BY ordinal LIMIT ?"
+        ),
+        params![run_id, PAGE_SIZE as i64],
+        |row| Ok(operation_record(row)?.1),
+    )?;
+    Ok(Some(RunPageRecord {
+        detail,
+        operations,
+        pending_decisions,
+        next_cursor,
+    }))
+}
+
+fn bounded_page<T>(
+    db: &Connection,
+    sql: &str,
+    parameters: impl rusqlite::Params,
+    bytes_column: usize,
+    convert: impl Fn(&rusqlite::Row<'_>) -> rusqlite::Result<(u64, T)>,
+) -> FaultResult<Page<T>> {
+    let mut statement = db.prepare_cached(sql)?;
+    let mut selected = statement.query(parameters)?;
+    let (mut items, mut bytes, mut last, mut next_cursor) = (Vec::new(), 0u64, None, None);
+    while let Some(row) = selected.next()? {
+        let size = uint(row, bytes_column)?;
+        if items.len() == PAGE_SIZE
+            || (!items.is_empty() && bytes.saturating_add(size) > JOURNAL_PAGE_BYTES as u64)
+        {
+            next_cursor = last;
+            break;
+        }
+        let (cursor, item) = convert(row)?;
+        bytes = bytes.saturating_add(size);
+        last = Some(cursor);
+        items.push(item);
+    }
+    Ok(Page { items, next_cursor })
 }
 
 pub(crate) fn checkpoint(
@@ -1369,4 +1643,31 @@ pub(crate) fn checkpoint(
             })
         })
         .optional()?)
+}
+
+pub(crate) fn outstanding_unknown_attempts(
+    db: &Connection,
+    after: Option<Cursor>,
+) -> FaultResult<Page<AttemptRef>> {
+    let items = rows(
+        db,
+        &format!(
+            "SELECT sequence, run_id, operation_id, number, {RESERVATION_COLUMNS}
+             FROM workflow_attempts INDEXED BY workflow_attempts_unknown
+             WHERE {OUTSTANDING_UNKNOWN} AND sequence > ? ORDER BY sequence LIMIT ?"
+        ),
+        params![lower(after), PAGE_SIZE as i64 + 1],
+        |row| {
+            Ok((
+                uint(row, 0)?,
+                AttemptRef {
+                    run_id: row.get(1)?,
+                    operation_id: row.get(2)?,
+                    number: row.get(3)?,
+                    reservation: reservation(row, 4)?,
+                },
+            ))
+        },
+    )?;
+    Ok(page(items))
 }

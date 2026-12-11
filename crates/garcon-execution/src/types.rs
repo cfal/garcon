@@ -34,6 +34,7 @@ use crate::control_state::{
     MAX_QUEUED_ATTACHMENT_BYTES, StoredChatExecutionControlState, StoredControlInput,
     clone_stored_chat_execution_control,
 };
+use crate::managed_operation::ManagedStopOutcome;
 use crate::{
     execution_attempt::QueueExecutionAttempt,
     execution_ownership::{AdmissionAbortReason, ExecutionAdmission},
@@ -696,6 +697,11 @@ pub trait ChatExecutionCommands {
         &self,
         chat_id: &str,
     ) -> ExecutionOperationResult<ChatStopOutcome>;
+    async fn stop_exact_turn(
+        &self,
+        chat_id: &str,
+        turn: &TurnIdentity,
+    ) -> ExecutionOperationResult<ManagedStopOutcome>;
     async fn abort_for_chat_deletion(&self, chat_id: &str) -> ExecutionOperationResult<bool>;
     fn rollback_chat_deletion(&self, chat_id: &str) -> ExecutionOperationResult<()>;
     fn reserve_transcript_snapshot(

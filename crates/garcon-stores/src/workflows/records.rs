@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use garcon_contract::workflows::{
     WorkflowBundle, WorkflowCause, WorkflowData, WorkflowDiagnostic, WorkflowOperationKind,
-    WorkflowOperationStatus, WorkflowProgram,
+    WorkflowOperationStatus, WorkflowProgram, WorkflowSourceRef, WorkflowTarget,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 pub type Cursor = u64;
@@ -14,6 +14,66 @@ pub type Cursor = u64;
 pub struct Receipt {
     pub actor: String,
     pub operation_id: String,
+    pub intent_digest: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReceiptKind {
+    Publish,
+    DeleteDefinition,
+    StartRun,
+    ExtendBudget,
+    Decide,
+    AddItem,
+    AddOperation,
+    Retry,
+    Stop,
+    Abandon,
+    Archive,
+}
+
+impl ReceiptKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Publish => "publish",
+            Self::DeleteDefinition => "delete-definition",
+            Self::StartRun => "start-run",
+            Self::ExtendBudget => "extend-budget",
+            Self::Decide => "decide",
+            Self::AddItem => "add-item",
+            Self::AddOperation => "add-operation",
+            Self::Retry => "retry",
+            Self::Stop => "stop",
+            Self::Abandon => "abandon",
+            Self::Archive => "archive",
+        }
+    }
+}
+
+pub trait Receipted: Serialize + DeserializeOwned {
+    const KIND: ReceiptKind;
+}
+
+macro_rules! receipted {
+    ($($result:ty => $kind:ident),* $(,)?) => {
+        $(impl Receipted for $result {
+            const KIND: ReceiptKind = ReceiptKind::$kind;
+        })*
+    };
+}
+
+receipted! {
+    PublishedRevision => Publish,
+    DeletedDefinition => DeleteDefinition,
+    StartedRun => StartRun,
+    BudgetExtended => ExtendBudget,
+    Decided => Decide,
+    SignalOutcome => AddItem,
+    OperationAdded => AddOperation,
+    RetryAdmitted => Retry,
+    StoppedRun => Stop,
+    AbandonedRun => Abandon,
+    ArchivedRun => Archive,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -128,6 +188,8 @@ pub struct RunConsent {
 pub struct RunSnapshot {
     pub snapshot_version: u32,
     pub evaluator_version: String,
+    pub bundle_digest: String,
+    pub target: WorkflowTarget,
     pub name: String,
     pub inputs: WorkflowData,
     pub inputs_digest: String,
@@ -251,6 +313,7 @@ pub struct NewOperation {
     pub data: WorkflowData,
     pub fork_source: Option<String>,
     pub causes: Vec<WorkflowCause>,
+    pub source: Option<WorkflowSourceRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -314,9 +377,27 @@ pub struct OperationRecord {
     pub data: WorkflowData,
     pub fork_source: Option<String>,
     pub causes: Vec<WorkflowCause>,
+    pub source: Option<WorkflowSourceRef>,
     pub attempts: u32,
     pub result_sequence: Option<u64>,
     pub created_version: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedOperation {
+    pub record: OperationRecord,
+    pub attempts: Vec<AttemptRecord>,
+    pub result: Option<JournalEvent>,
+    pub open_signals: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunPageRecord {
+    pub detail: RunDetail,
+    pub operations: Vec<LinkedOperation>,
+    pub pending_decisions: Vec<OperationRecord>,
+    pub next_cursor: Option<Cursor>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -595,6 +676,8 @@ pub struct StopRequest {
 pub struct StoppedRun {
     pub version: u64,
     pub claimed: Vec<AttemptRef>,
+    #[serde(default)]
+    pub unknown: Vec<AttemptRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

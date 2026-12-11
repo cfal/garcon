@@ -14,6 +14,15 @@ pub const WORKFLOW_MAX_BUNDLE_FILES: usize = 64;
 pub const WORKFLOW_MAX_BUNDLE_PATH_BYTES: usize = 512;
 pub const WORKFLOW_MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 
+pub fn workflow_json_digest(mut value: Value) -> String {
+    value.sort_all_objects();
+    format!("sha256:{:x}", Sha256::digest(value.to_string().as_bytes()))
+}
+
+pub fn workflow_data_digest(data: &WorkflowData) -> String {
+    workflow_json_digest(Value::Object(data.clone().into_iter().collect()))
+}
+
 fn read_data<'de, D: Deserializer<'de>>(d: D) -> Result<WorkflowData, D::Error> {
     let record = BTreeMap::<String, RequestJson>::deserialize(d)?;
     if !record.values().all(|v| bounded_depth(v.as_value(), 32)) {
@@ -618,9 +627,18 @@ pub struct WorkflowRunDetail {
     pub trace: Vec<WorkflowTraceOperation>,
     pub pending: Vec<WorkflowPendingFixture>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub additions: Option<WorkflowRunAdditions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowRunAdditions {
+    pub action_ids: Vec<String>,
+    pub open_signals: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -724,6 +742,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn signal_identity_ignores_nested_object_order_but_not_array_order() {
+        let payload = |item| WorkflowData::from([("item".to_owned(), item)]);
+        let original = workflow_data_digest(&payload(json!({"b":2,"a":[{"y":1,"x":0},3]})));
+        assert_eq!(
+            original,
+            workflow_data_digest(&payload(json!({"a":[{"x":0,"y":1},3],"b":2})))
+        );
+        assert_ne!(
+            original,
+            workflow_data_digest(&payload(json!({"a":[3,{"x":0,"y":1}],"b":2})))
+        );
+    }
+
+    #[test]
     fn bundle_identity_pins_entry_path_and_original_source_bytes() {
         let mut bundle = WorkflowBundle {
             entry: "draft.lua".into(),
@@ -789,6 +821,35 @@ mod tests {
             "budget": {"maxLaunches": 3}
         });
         assert!(serde_json::from_value::<WorkflowPreviewRequest>(body).is_err());
+    }
+
+    #[test]
+    fn run_additions_are_optional_on_run_detail() {
+        let detail = json!({
+            "run": {"runId": "run", "name": "Synthetic", "status": "running", "archived": false,
+                "bundleDigest": "sha256:synthetic", "journalVersion": 3, "isDraftTest": true,
+                "createdAt": "2026-12-11T00:00:00.000Z", "updatedAt": "2026-12-11T00:00:00.000Z"},
+            "budget": {"launchesUsed": 1, "maxLaunches": 3},
+            "inputs": {}, "trace": [], "pending": [],
+            "additions": {"actionIds": ["write", "check"], "openSignals": {"run/run/0": ["finding"]}}
+        });
+        let typed: WorkflowRunDetail = serde_json::from_value(detail.clone()).unwrap();
+        assert_eq!(
+            typed
+                .additions
+                .as_ref()
+                .map(|additions| additions.action_ids.clone()),
+            Some(vec!["write".to_owned(), "check".to_owned()])
+        );
+        assert_eq!(serde_json::to_value(&typed).unwrap(), detail);
+        let mut without = detail.clone();
+        without.as_object_mut().unwrap().remove("additions");
+        let typed: WorkflowRunDetail = serde_json::from_value(without.clone()).unwrap();
+        assert_eq!(typed.additions, None);
+        assert_eq!(serde_json::to_value(&typed).unwrap(), without);
+        let mut unknown = detail;
+        unknown["additions"]["targets"] = json!([]);
+        assert!(serde_json::from_value::<WorkflowRunDetail>(unknown).is_err());
     }
 
     #[test]
