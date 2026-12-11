@@ -42,6 +42,33 @@ use crate::{
 pub(super) const AT: &str = "2026-12-01T00:00:00.000Z";
 pub(super) const WAIT: Duration = Duration::from_secs(20);
 
+#[derive(Default)]
+pub(crate) struct CutoverGate {
+    reached: Rc<tokio::sync::Notify>,
+    pub release: Rc<tokio::sync::Notify>,
+}
+
+impl CutoverGate {
+    pub(crate) fn hook(&self) -> CustodyGate {
+        let (reached, release) = (self.reached.clone(), self.release.clone());
+        Rc::new(move |_, phase| {
+            let (reached, release) = (reached.clone(), release.clone());
+            Box::pin(async move {
+                if phase == CustodyPhase::Cutover {
+                    reached.notify_one();
+                    release.notified().await;
+                }
+            })
+        })
+    }
+
+    pub(crate) async fn wait_reached(&self) {
+        tokio::time::timeout(WAIT, self.reached.notified())
+            .await
+            .expect("the migration never reached its cutover");
+    }
+}
+
 pub(super) fn notice(detail: Value) -> LedgerRowDraft {
     LedgerRowDraft {
         at: AT.into(),
@@ -1259,20 +1286,7 @@ async fn reads_wait_for_the_cutover_and_are_served_from_the_promoted_ledger() {
         let store = new_store(root.path());
         registered(&store, &["racing"]);
         let key = store.capture_chat_key("racing").unwrap();
-        let reached = Rc::new(tokio::sync::Notify::new());
-        let release = Rc::new(tokio::sync::Notify::new());
-        let gate: CustodyGate = {
-            let (reached, release) = (reached.clone(), release.clone());
-            Rc::new(move |_, phase| {
-                let (reached, release) = (reached.clone(), release.clone());
-                Box::pin(async move {
-                    if phase == CustodyPhase::Cutover {
-                        reached.notify_one();
-                        release.notified().await;
-                    }
-                })
-            })
-        };
+        let gate = CutoverGate::default();
         let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
         let view = store.current_view("racing").unwrap().unwrap();
         drop(pin);
@@ -1280,13 +1294,11 @@ async fn reads_wait_for_the_cutover_and_are_served_from_the_promoted_ledger() {
             &store,
             Default::default(),
             LedgerMigrationOptions {
-                before_custody: Some(gate),
+                before_custody: Some(gate.hook()),
                 ..quick_options()
             },
         );
-        tokio::time::timeout(WAIT, reached.notified())
-            .await
-            .unwrap();
+        gate.wait_reached().await;
         let reader = {
             let (store, key) = (store.clone(), key.clone());
             let view_id = view.view_id.clone();
@@ -1313,7 +1325,7 @@ async fn reads_wait_for_the_cutover_and_are_served_from_the_promoted_ledger() {
         assert!(!reader.is_finished());
         assert!(!writer.is_finished());
         assert!(path.exists());
-        release.notify_one();
+        gate.release.notify_one();
         let (format, read) = tokio::time::timeout(WAIT, reader).await.unwrap().unwrap();
         assert_eq!(format, LedgerFormat::V4);
         assert!(read == rows.len() || read == rows.len() + 1);
@@ -1342,31 +1354,16 @@ async fn a_delete_during_cutover_waits_and_never_recreates_the_directory() {
         );
         let store = new_store(root.path());
         registered(&store, &["gone"]);
-        let reached = Rc::new(tokio::sync::Notify::new());
-        let release = Rc::new(tokio::sync::Notify::new());
-        let gate: CustodyGate = {
-            let (reached, release) = (reached.clone(), release.clone());
-            Rc::new(move |_, phase| {
-                let (reached, release) = (reached.clone(), release.clone());
-                Box::pin(async move {
-                    if phase == CustodyPhase::Cutover {
-                        reached.notify_one();
-                        release.notified().await;
-                    }
-                })
-            })
-        };
+        let gate = CutoverGate::default();
         let migration = LedgerMigration::start(
             &store,
             Default::default(),
             LedgerMigrationOptions {
-                before_custody: Some(gate),
+                before_custody: Some(gate.hook()),
                 ..quick_options()
             },
         );
-        tokio::time::timeout(WAIT, reached.notified())
-            .await
-            .unwrap();
+        gate.wait_reached().await;
         let delete = {
             let store = store.clone();
             tokio::task::spawn_local(async move { store.delete_chat_for_test("gone").await })
@@ -1376,7 +1373,7 @@ async fn a_delete_during_cutover_waits_and_never_recreates_the_directory() {
         }
         assert!(!delete.is_finished());
         assert!(root.path().join("gone").exists());
-        release.notify_one();
+        gate.release.notify_one();
         tokio::time::timeout(WAIT, delete)
             .await
             .unwrap()

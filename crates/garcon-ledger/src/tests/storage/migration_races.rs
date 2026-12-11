@@ -3,7 +3,7 @@ use std::{path::Path, rc::Rc, time::Duration};
 use garcon_js::Number;
 use rusqlite::{Connection, params};
 use serde_json::json;
-use tokio::{sync::Notify, task::LocalSet, time::timeout};
+use tokio::{task::LocalSet, time::timeout};
 
 use crate::{
     codec::StoredLedgerRow,
@@ -11,7 +11,7 @@ use crate::{
     contracts::{TranscriptView, transcript_view_id},
     directories::{LEGACY_LEDGER_FILENAME, LedgerFormat, V4_LEDGER_FILENAME},
     ledger_v4::ViewRows,
-    migration::{CustodyGate, CustodyPhase, LedgerMigration, LedgerMigrationOptions},
+    migration::{LedgerMigration, LedgerMigrationOptions, tests::CutoverGate},
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
     sqlite_operations::bind_ordinal,
     store::{InitializeViewInput, TranscriptLedgerStore},
@@ -22,43 +22,15 @@ use super::clear::{AdoptExisting, store};
 
 const WAIT: Duration = Duration::from_secs(20);
 
-pub(super) struct Gate {
-    pub reached: Rc<Notify>,
-    pub release: Rc<Notify>,
-}
-
-impl Gate {
-    pub(super) async fn wait_reached(&self) {
-        timeout(WAIT, self.reached.notified())
-            .await
-            .expect("the migration never reached its cutover");
-    }
-}
-
-pub(super) fn gated_migration(store: &Rc<TranscriptLedgerStore>) -> (Rc<LedgerMigration>, Gate) {
-    let gate = Gate {
-        reached: Rc::new(Notify::new()),
-        release: Rc::new(Notify::new()),
-    };
-    let hook: CustodyGate = {
-        let (reached, release) = (gate.reached.clone(), gate.release.clone());
-        Rc::new(move |_, phase| {
-            let (reached, release) = (reached.clone(), release.clone());
-            Box::pin(async move {
-                if phase == CustodyPhase::Cutover {
-                    reached.notify_one();
-                    release.notified().await;
-                }
-            })
-        })
-    };
+pub(super) fn gated_migration(store: &Rc<TranscriptLedgerStore>) -> (Rc<LedgerMigration>, CutoverGate) {
+    let gate = CutoverGate::default();
     let migration = LedgerMigration::start(
         store,
         Default::default(),
         LedgerMigrationOptions {
             startup_delay: Duration::from_secs(3600),
             duty_cycle_percent: 100,
-            before_custody: Some(hook),
+            before_custody: Some(gate.hook()),
             ..Default::default()
         },
     );

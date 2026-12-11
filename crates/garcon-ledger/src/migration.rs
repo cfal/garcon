@@ -102,4 +102,4 @@ impl Default for LedgerMigrationPorts {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
