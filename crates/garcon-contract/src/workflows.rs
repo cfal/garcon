@@ -13,14 +13,24 @@ pub const WORKFLOW_DEFAULT_MAX_OPERATIONS: u32 = 200;
 pub const WORKFLOW_MAX_BUNDLE_FILES: usize = 64;
 pub const WORKFLOW_MAX_BUNDLE_PATH_BYTES: usize = 512;
 pub const WORKFLOW_MAX_BUNDLE_BYTES: usize = 1024 * 1024;
+pub const WORKFLOW_INPUT_JSON_MAX_BYTES: usize = 16 * 1024;
 
 pub fn workflow_json_digest(mut value: Value) -> String {
     value.sort_all_objects();
     format!("sha256:{:x}", Sha256::digest(value.to_string().as_bytes()))
 }
 
+pub fn workflow_data_json(data: &WorkflowData) -> String {
+    let mut value = Value::Object(data.clone().into_iter().collect());
+    value.sort_all_objects();
+    value.to_string()
+}
+
 pub fn workflow_data_digest(data: &WorkflowData) -> String {
-    workflow_json_digest(Value::Object(data.clone().into_iter().collect()))
+    format!(
+        "sha256:{:x}",
+        Sha256::digest(workflow_data_json(data).as_bytes())
+    )
 }
 
 fn read_data<'de, D: Deserializer<'de>>(d: D) -> Result<WorkflowData, D::Error> {

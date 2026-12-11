@@ -48,6 +48,29 @@ fn small_budget() -> Limits {
     }
 }
 
+#[test]
+fn literal_shell_arguments_must_fit_in_the_transport_before_an_intent_is_emitted() {
+    let limit = garcon_contract::workflows::WORKFLOW_INPUT_JSON_MAX_BYTES;
+    let evaluate_input = |size| {
+        let value = "a".repeat(size);
+        let source = format!(
+            r#"local cmd = shell {{id="s",script="true"}}
+return workflow {{name="Check arguments", run=function() return cmd:run {{v="{value}"}} end}}"#
+        );
+        evaluate_with(&source, Limits::SERVER, &Interrupt::new())
+    };
+    let fits = limit - r#"{"v":""}"#.len();
+    assert_eq!(evaluate_input(fits).operations.len(), 1);
+    let refused = evaluate_input(fits + 1);
+    assert!(refused.operations.is_empty());
+    assert!(
+        refused
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("Shell input exceeds"))
+    );
+}
+
 fn result_of(body: &str) -> Value {
     let evaluation = evaluate_with(&run_body(body), Limits::SERVER, &Interrupt::new());
     assert_eq!(

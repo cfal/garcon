@@ -1,5 +1,9 @@
 mod attempt;
 mod command;
+#[cfg_attr(
+    test,
+    expect(dead_code, reason = "the live run service composes the adapter next")
+)]
 pub(crate) mod dispatch;
 mod evaluation;
 pub(crate) mod ports;
@@ -147,9 +151,7 @@ impl WorkflowDriver {
             loop {
                 dirty.set(false);
                 let end = driver.pass(&run_id).await;
-                if driver.cancel.is_cancelled()
-                    || (matches!(end, PassEnd::Done) && !dirty.get())
-                {
+                if driver.cancel.is_cancelled() || (matches!(end, PassEnd::Done) && !dirty.get()) {
                     break;
                 }
             }
@@ -232,12 +234,7 @@ impl WorkflowDriver {
         }
         let mut cursor = None;
         loop {
-            match self
-                .deps
-                .journal
-                .runs(RunFilter::Unarchived, cursor)
-                .await
-            {
+            match self.deps.journal.runs(RunFilter::Unarchived, cursor).await {
                 Ok(page) => {
                     for run in page.items {
                         if run.status == RunStatus::Active {
@@ -336,6 +333,7 @@ impl WorkflowDriver {
             evaluator_version: detail.snapshot.evaluator_version.clone(),
             version,
             bundle_digest: detail.summary.bundle_digest.clone(),
+            pinned_digest: detail.snapshot.bundle_digest.clone(),
             bundle,
             inputs: detail.snapshot.inputs.clone(),
             operations,
@@ -388,10 +386,7 @@ impl WorkflowDriver {
                 Err(error) => return self.store_failure(run_id, &error),
             }
         }
-        if self
-            .close_intakes(run_id, &frontier, &attempt_counts)
-            .await
-        {
+        if self.close_intakes(run_id, &frontier, &attempt_counts).await {
             return PassEnd::Again;
         }
         if self.sealed.get() {
@@ -522,6 +517,7 @@ impl WorkflowDriver {
                 action: &action,
                 fork_source: source.as_ref().map(|checkpoint| &checkpoint.capture),
             })
+            .await
             .map_err(|error| refused(&error.message))?;
         if let Some(source) = &source
             && source.capture.executor_id != launch.executor_id

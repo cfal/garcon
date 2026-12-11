@@ -1,7 +1,7 @@
 use garcon_contract::{
     chat_command_contracts::{ChatStartOrigin, CommandRoutingOverrides},
     chat_id::ChatId,
-    workflows::{WorkflowAction, WorkflowData, WorkflowOperationKind},
+    workflows::{WorkflowAction, WorkflowData, WorkflowOperationKind, workflow_data_json},
 };
 use garcon_execution::{
     managed_operation::{
@@ -9,8 +9,8 @@ use garcon_execution::{
     },
     start_commands::ChatStartInput,
 };
+use garcon_interface::execution_v5::WorkflowInputJson;
 use garcon_stores::workflows::records::CheckpointCapture;
-use serde_json::Value;
 
 use super::ports::ApprovedLaunch;
 
@@ -50,11 +50,17 @@ pub(super) fn managed_request(dispatch: &Dispatch<'_>) -> Result<ManagedRequest,
     match (dispatch.kind, dispatch.source) {
         (WorkflowOperationKind::Agent, None) => {
             let prompt = required(dispatch.action.prompt.as_deref(), "prompt")?;
-            Ok(fresh_start(dispatch, agent_command(prompt, dispatch.data)))
+            Ok(fresh_start(
+                dispatch,
+                agent_command(prompt, dispatch.data),
+                None,
+            ))
         }
         (WorkflowOperationKind::Shell, None) => {
             let script = required(dispatch.action.script.as_deref(), "script")?;
-            Ok(fresh_start(dispatch, script.to_owned()))
+            let input = WorkflowInputJson::parse(&workflow_data_json(dispatch.data))
+                .map_err(|error| error.to_string())?;
+            Ok(fresh_start(dispatch, script.to_owned(), Some(input)))
         }
         (WorkflowOperationKind::Fork, Some(source)) => {
             let prompt = required(dispatch.action.prompt.as_deref(), "prompt")?;
@@ -68,17 +74,14 @@ fn required<'a>(value: Option<&'a str>, field: &str) -> Result<&'a str, String> 
     value.ok_or_else(|| format!("The declaration has no {field}."))
 }
 
-pub(super) fn agent_command(prompt: &str, data: &WorkflowData) -> String {
+fn agent_command(prompt: &str, data: &WorkflowData) -> String {
     if data.is_empty() {
         return prompt.to_owned();
     }
-    format!("{prompt}\n\nWorkflow input (JSON):\n{}", canonical_json(data))
-}
-
-pub(super) fn canonical_json(data: &WorkflowData) -> String {
-    let mut value = Value::Object(data.clone().into_iter().collect());
-    value.sort_all_objects();
-    value.to_string()
+    format!(
+        "{prompt}\n\nWorkflow input (JSON):\n{}",
+        workflow_data_json(data)
+    )
 }
 
 fn routing(launch: &ApprovedLaunch) -> CommandRoutingOverrides {
@@ -90,7 +93,11 @@ fn routing(launch: &ApprovedLaunch) -> CommandRoutingOverrides {
     }
 }
 
-fn fresh_start(dispatch: &Dispatch<'_>, command: String) -> ManagedRequest {
+fn fresh_start(
+    dispatch: &Dispatch<'_>,
+    command: String,
+    workflow_input: Option<WorkflowInputJson>,
+) -> ManagedRequest {
     let launch = dispatch.launch;
     let reservation = dispatch.reservation;
     ManagedRequest::Start(Box::new(ManagedChatStart {
@@ -116,6 +123,7 @@ fn fresh_start(dispatch: &Dispatch<'_>, command: String) -> ManagedRequest {
             user_message_presentation: None,
             ordered_preamble_ids: None,
         },
+        workflow_input,
     }))
 }
 

@@ -28,6 +28,9 @@ use super::{
     ports::{ApprovedLaunch, LaunchCheck, TurnEvents},
 };
 
+const RECHECK_ROUNDS: usize = 4;
+const SHUT_DOWN: &str = "The controller shut down before this attempt was dispatched.";
+
 #[derive(Default)]
 pub(super) struct LiveAttempt {
     number: Cell<Option<u32>>,
@@ -207,67 +210,90 @@ impl WorkflowDriver {
         claimed: &Claimed<'_>,
         reservation: &Reservation,
     ) -> Option<(Box<dyn TurnEvents>, ManagedRequest)> {
-        let unfenced = self.wait_unfenced(&claimed.run.run_id).await;
-        if !unfenced || self.sealed.get() {
-            self.settle(
-                claimed,
-                failed("The controller shut down before this attempt was dispatched."),
-            )
-            .await;
-            return None;
-        }
-        if claimed.live.cancelled.get() {
-            self.settle(
-                claimed,
-                failed("The run stopped before this attempt was dispatched."),
-            )
-            .await;
-            return None;
-        }
         let prepared = claimed.prepared;
-        let launch = self.deps.admission.recheck(&LaunchCheck {
+        let check = LaunchCheck {
             run_id: &claimed.run.run_id,
             snapshot: &claimed.run.snapshot,
             action: &prepared.action,
             fork_source: prepared.source.as_ref(),
-        });
-        match launch {
-            Ok(launch) if launch == prepared.launch => {}
-            Ok(_) => {
-                self.settle(
-                    claimed,
-                    failed("The approved launch settings changed before dispatch."),
-                )
-                .await;
-                return None;
-            }
-            Err(error) => {
-                self.settle(claimed, failed(&error.message)).await;
-                return None;
-            }
-        }
-        let request = match managed_request(&Dispatch {
-            run_name: &claimed.run.snapshot.name,
-            action: &prepared.action,
-            kind: prepared.kind,
-            data: &prepared.data,
-            launch: &prepared.launch,
-            reservation,
-            source: prepared.source.as_ref(),
-        }) {
-            Ok(request) => request,
-            Err(message) => {
-                self.settle(claimed, failed(&message)).await;
-                return None;
-            }
         };
-        match self.deps.managed.watch(claimed.turn.clone()) {
-            Ok(events) => Some((events, request)),
-            Err(error) => {
-                self.settle(claimed, failed(&error.to_string())).await;
-                None
+        for _ in 0..RECHECK_ROUNDS {
+            if !self.wait_unfenced(&claimed.run.run_id).await {
+                return self.refuse_dispatch(claimed, SHUT_DOWN).await;
             }
+            if let Some(reason) = self.dispatch_barrier(claimed) {
+                return self.refuse_dispatch(claimed, reason).await;
+            }
+            let launch = self.deps.admission.recheck(&check).await;
+            if self.fences.borrow().contains_key(&claimed.run.run_id) {
+                continue;
+            }
+            if let Some(reason) = self.dispatch_barrier(claimed) {
+                return self.refuse_dispatch(claimed, reason).await;
+            }
+            let launch = match launch {
+                Ok(launch) if launch.same_launch(&prepared.launch) => launch,
+                Ok(_) => {
+                    return self
+                        .refuse_dispatch(
+                            claimed,
+                            "The approved launch settings changed before dispatch.",
+                        )
+                        .await;
+                }
+                Err(error) => return self.refuse_dispatch(claimed, &error.message).await,
+            };
+            if let Err(error) = self.deps.admission.confirm(&check, &launch) {
+                return self.refuse_dispatch(claimed, &error.message).await;
+            }
+            let request = match managed_request(&Dispatch {
+                run_name: &claimed.run.snapshot.name,
+                action: &prepared.action,
+                kind: prepared.kind,
+                data: &prepared.data,
+                launch: &launch,
+                reservation,
+                source: prepared.source.as_ref(),
+            }) {
+                Ok(request) => request,
+                Err(message) => return self.refuse_dispatch(claimed, &message).await,
+            };
+            return match self.deps.managed.watch(claimed.turn.clone()) {
+                Ok(events) => Some((events, request)),
+                Err(error) => self.refuse_dispatch(claimed, &error.to_string()).await,
+            };
         }
+        self.refuse_dispatch(
+            claimed,
+            "The run stayed fenced while this attempt waited to dispatch.",
+        )
+        .await
+    }
+
+    fn dispatch_barrier(&self, claimed: &Claimed<'_>) -> Option<&'static str> {
+        let current = self
+            .attempts
+            .borrow()
+            .get(&(
+                claimed.run.run_id.clone(),
+                claimed.attempt.operation_id.clone(),
+            ))
+            .is_some_and(|live| std::ptr::eq(Rc::as_ptr(live), claimed.live))
+            && claimed.live.number.get() == Some(claimed.attempt.number);
+        if self.sealed.get() {
+            Some(SHUT_DOWN)
+        } else if claimed.live.cancelled.get() {
+            Some("The run stopped before this attempt was dispatched.")
+        } else if !current {
+            Some("A newer attempt superseded this one before dispatch.")
+        } else {
+            None
+        }
+    }
+
+    async fn refuse_dispatch<T>(&self, claimed: &Claimed<'_>, reason: &str) -> Option<T> {
+        self.settle(claimed, failed(reason)).await;
+        None
     }
 
     async fn dispatch(

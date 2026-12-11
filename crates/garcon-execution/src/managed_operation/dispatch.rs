@@ -28,13 +28,21 @@ impl ManagedOperations {
         &self,
         request: ManagedChatStart,
     ) -> Result<ManagedDispatch, ManagedDispatchError> {
-        let ManagedChatStart { turn_id, input } = request;
+        let ManagedChatStart {
+            turn_id,
+            input,
+            workflow_input,
+        } = request;
         let turn = ManagedTurnKey {
             chat_id: input.chat_id.clone(),
             turn_id: turn_id.clone(),
         };
         let key = command_ledger_key("chat-start", &input.chat_id, &input.client_request_id);
-        match self.start.submit_managed_start(input, turn_id).await {
+        match self
+            .start
+            .submit_managed_start(input, turn_id, workflow_input)
+            .await
+        {
             Ok(response) => Ok(ManagedDispatch {
                 turn,
                 accepted_at: response.accepted_at,

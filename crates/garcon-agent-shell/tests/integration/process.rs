@@ -10,7 +10,10 @@ use std::{
 use futures::FutureExt;
 use garcon_agent_shell::{
     catalog::{SHELL_FAMILIES, ShellFamily},
-    process::{ShellProcessOptions, ShellProcessResult, ShellWorkingDirectory, execute_shell},
+    process::{
+        ShellProcessOptions, ShellProcessResult, ShellWorkingDirectory, WORKFLOW_INPUT_VARIABLE,
+        execute_shell,
+    },
     source::parse_submission,
 };
 use garcon_agents_common::which::which;
@@ -19,7 +22,7 @@ use garcon_contract::{
     chat_types::{CommandOutputChannel, CommandOutputFormat},
     command_output::CommandWorkingDirectory,
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{execution_v5::WorkflowInputJson, resources::ExecutorResult};
 use indexmap::IndexMap;
 use tokio::{fs, time::timeout};
 use tokio_util::sync::CancellationToken;
@@ -82,6 +85,7 @@ async fn capture(
         temporary_root: root_text,
         signal,
         environment: Some(&variables),
+        workflow_input: None,
         output,
     })
     .await
@@ -223,6 +227,90 @@ async fn separates_streams_and_observes_cwd_after_same_scope_execution() {
             reported(&root.join("space and\nnewline"))
         );
         assert!(captured.result.complete, "{family:?}");
+    });
+}
+
+async fn run_with_workflow_input(
+    family: ShellFamily,
+    executable: &Path,
+    root: &Path,
+    source: &str,
+    workflow_input: Option<&WorkflowInputJson>,
+) -> Captured {
+    let root_text = root.to_str().unwrap();
+    let mut variables = environment(root);
+    variables.insert(WORKFLOW_INPUT_VARIABLE.into(), r#"{"stale":true}"#.into());
+    variables.insert("GARCON_TEST_INHERITED".into(), "kept".into());
+    let mut stdout = String::new();
+    let mut stderr = String::new();
+    let result = execute_shell(ShellProcessOptions {
+        family,
+        executable,
+        source,
+        cwd: root_text,
+        temporary_root: root_text,
+        signal: &CancellationToken::new(),
+        environment: Some(&variables),
+        workflow_input,
+        output: &mut |channel, text| {
+            match channel {
+                CommandOutputChannel::Stdout => stdout.push_str(&text),
+                CommandOutputChannel::Stderr => stderr.push_str(&text),
+            }
+            Ok(())
+        },
+    })
+    .await
+    .unwrap();
+    Captured {
+        result,
+        stdout,
+        stderr,
+    }
+}
+
+#[tokio::test]
+async fn passes_workflow_input_as_one_inert_environment_value() {
+    each_family!(&SHELL_FAMILIES, |family, executable, root| async {
+        let record = r#"{"a":"$(touch substituted)","b":"`touch backquoted`","c":"'; touch quoted; '","d":"\" ; touch escaped \\","e":"*","f":"\u0000 \n"}"#;
+        let input = WorkflowInputJson::parse(record).unwrap();
+        let captured = run_with_workflow_input(
+            family,
+            &executable,
+            &root,
+            "printf '%s|%s' \"$GARCON_WORKFLOW_INPUT_JSON\" \"$GARCON_TEST_INHERITED\"",
+            Some(&input),
+        )
+        .await;
+        assert_eq!(
+            captured.stdout,
+            format!("{record}|kept"),
+            "{family:?}: {}",
+            captured.stderr
+        );
+        assert_eq!(captured.result.exit_code, Some(0), "{family:?}");
+        for marker in ["substituted", "backquoted", "quoted", "escaped"] {
+            assert!(!root.join(marker).exists(), "{family:?} ran {marker}");
+        }
+    });
+}
+
+#[tokio::test]
+async fn removes_an_inherited_workflow_input_from_an_ordinary_command() {
+    each_family!(&SHELL_FAMILIES, |family, executable, root| async {
+        let captured = run_with_workflow_input(
+            family,
+            &executable,
+            &root,
+            "printenv GARCON_WORKFLOW_INPUT_JSON || printf unset; printf '|'; printenv GARCON_TEST_INHERITED",
+            None,
+        )
+        .await;
+        assert_eq!(
+            captured.stdout, "unset|kept\n",
+            "{family:?}: {}",
+            captured.stderr
+        );
     });
 }
 
@@ -590,6 +678,7 @@ async fn loads_the_bash_profile_once_for_a_worker_started_over_ssh() {
             temporary_root: root_text,
             signal: &CancellationToken::new(),
             environment: Some(&variables),
+            workflow_input: None,
             output: &mut |channel, text| {
                 if let CommandOutputChannel::Stderr = channel {
                     stderr.push_str(&text);
@@ -759,6 +848,7 @@ async fn run_shell(
         temporary_root: root,
         signal,
         environment: Some(&environment),
+        workflow_input: None,
         output: &mut |channel, chunk| {
             match channel {
                 CommandOutputChannel::Stdout => stdout.push_str(&chunk),

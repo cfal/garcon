@@ -1,1 +1,1010 @@
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    future::Future,
+    path::Path,
+    rc::Rc,
+    time::Duration,
+};
 
+use async_trait::async_trait;
+use garcon_base::{domain_error::DomainError, operation_result::ExecutionOperationResult};
+use garcon_chats::chat_id_allocator::AllocationError;
+use garcon_contract::{
+    agent_settings::create_empty_agent_settings,
+    chat_id::{ChatId, chat_id_from_epoch_microseconds},
+    chat_modes::{PermissionMode, ThinkingMode},
+    command_output::CommandCapture,
+    error_codes::ErrorCode,
+    start_selection::{ResolvedModelSelection, ResolvedStartSelection},
+    workflows::{
+        WorkflowBundle, WorkflowData, WorkflowOperationKind, WorkflowOperationStatus,
+        WorkflowTarget, WorkflowValidateRequest,
+    },
+};
+use garcon_execution::managed_operation::{
+    ManagedChatStart, ManagedCheckpoint, ManagedCommandOutcome, ManagedDispatch,
+    ManagedDispatchError, ManagedPointFork, ManagedSignalOccurrence, ManagedStopOutcome,
+    ManagedTurnEvent, ManagedTurnEvidence, ManagedTurnKey, ManagedUnknownReason,
+    observer::ManagedTurnAlreadyWatched,
+};
+use garcon_js::clock::ManualClock;
+use garcon_stores::workflows::{
+    WorkflowJournal, WorkflowJournalOptions,
+    identity::operation_id,
+    records::{
+        AttemptRecord, AttemptStatus, CommitOutcome, DecideRequest, JournalCommit,
+        JournalEventKind, NewOperation, OpenedJournal, OperationRecord, PinnedBundle, Receipt,
+        RetryRequest, RunBudget, RunConsent, RunDetail, RunSnapshot, RunSource, RunStatus,
+        RunTargets, RunTerminal, StartRunRequest, StopRequest,
+    },
+    store::WorkflowStoreOptions,
+};
+use garcon_workflows::{Interrupt, SEMANTICS_VERSION, bundle_digest};
+use serde_json::json;
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::LocalSet,
+};
+
+use super::{
+    DriverDeps, WorkflowDriver,
+    ports::{
+        AdmissionGeneration, ApprovedLaunch, LaunchAdmission, LaunchCheck, ManagedExecution,
+        TurnEvents,
+    },
+};
+
+mod races;
+mod recovery;
+mod signals;
+
+const RUN: &str = "run-1";
+const EXECUTOR: &str = "local";
+const WAIT_STEP: Duration = Duration::from_millis(5);
+const WAIT_STEPS: usize = 2_000;
+
+const ONE_AGENT: &str = r#"
+local write = agent { id = "write", prompt = "Draft." }
+return workflow { name = "One", inputs = {}, run = function()
+  return write:run({}).text
+end }"#;
+
+const REVIEW: &str = r#"
+local write = agent { id = "write", prompt = "Draft." }
+local fix = agent { id = "fix", fork_sources = { "write", "fix" }, prompt = "Revise." }
+local review = user_decision { id = "review", prompt = "Ready?", choices = {
+  { id = "revise", fields = { feedback = "text" } }, { id = "approve" }
+} }
+return workflow { name = "Review", inputs = {}, run = function()
+  local draft = write:run({})
+  while true do
+    local answer = review:ask({ text = draft.text })
+    if answer.choice == "approve" then return draft.text end
+    draft = fix:fork(draft.checkpoint, { feedback = answer.feedback })
+  end
+end }"#;
+
+const FAN_OUT: &str = r#"
+local research = agent { id = "research", prompt = "Find.", signals = { finding = { claim = "text" } } }
+local check = user_decision { id = "check", prompt = "Check.", choices = { { id = "ok" } } }
+return workflow { name = "Fan out", run = function(wf)
+  local function verify(item) return check:ask({ claim = item.data.claim }).choice end
+  return wf:each { producer = research, signal = "finding", consumers = { verify = verify, audit = verify } }
+end }"#;
+
+const SHELL: &str = r#"
+local print = shell { id = "print", script = [[printf '%s' "$GARCON_WORKFLOW_INPUT_JSON" > out.json]] }
+return workflow { name = "Shell", inputs = {}, run = function()
+  return print:run({ zeta = "last", label = 'a $name; "q"', alpha = { b = "two", a = "one" } }).exit_code
+end }"#;
+
+const DECISION_ONLY: &str = r#"
+local choose = user_decision { id = "choose", prompt = "Continue?", choices = { { id = "yes" }, { id = "no" } } }
+return workflow { name = "Choice", inputs = {}, run = function() return choose:ask({}).choice end }"#;
+
+fn on_local<F: Future>(future: F) -> F::Output {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    LocalSet::new().block_on(&runtime, future)
+}
+
+async fn until(label: &str, mut done: impl FnMut() -> bool) {
+    for _ in 0..WAIT_STEPS {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(WAIT_STEP).await;
+    }
+    panic!("timed out waiting for {label}");
+}
+
+async fn settle_quietly() {
+    for _ in 0..20 {
+        tokio::time::sleep(WAIT_STEP).await;
+    }
+}
+
+fn launch(executor_id: &str, model: &str) -> ApprovedLaunch {
+    agent_launch(executor_id, "claude", model)
+}
+
+fn agent_launch(executor_id: &str, agent_id: &str, model: &str) -> ApprovedLaunch {
+    ApprovedLaunch {
+        executor_id: executor_id.into(),
+        project_path: "/synthetic/project".into(),
+        agent_id: agent_id.into(),
+        selection: ResolvedStartSelection {
+            model_selection: ResolvedModelSelection {
+                model: model.into(),
+                api_provider_id: None,
+                model_endpoint_id: None,
+                model_protocol: None,
+            },
+            permission_mode: PermissionMode::Default,
+            thinking_mode: ThinkingMode::None,
+            agent_settings: create_empty_agent_settings("claude"),
+        },
+        generation: AdmissionGeneration::default(),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Checked {
+    run_id: String,
+    action_id: String,
+    preview_digest: String,
+    fork_chat: Option<String>,
+}
+
+#[derive(Default)]
+pub(super) struct FakeAdmission {
+    calls: Cell<usize>,
+    confirmed: Cell<usize>,
+    checks: RefCell<Vec<Checked>>,
+    refuse: Cell<bool>,
+    refuse_confirmation: Cell<bool>,
+    gate: RefCell<Option<(usize, oneshot::Receiver<()>)>>,
+    scripted: RefCell<VecDeque<ApprovedLaunch>>,
+    by_action: RefCell<HashMap<String, ApprovedLaunch>>,
+}
+
+impl FakeAdmission {
+    fn refuse(&self) {
+        self.refuse.set(true);
+    }
+
+    fn then(&self, launch: ApprovedLaunch) {
+        self.scripted.borrow_mut().push_back(launch);
+    }
+
+    fn for_action(&self, action: &str, launch: ApprovedLaunch) {
+        self.by_action.borrow_mut().insert(action.into(), launch);
+    }
+
+    fn hold_call(&self, call: usize) -> oneshot::Sender<()> {
+        let (release, held) = oneshot::channel();
+        self.gate.replace(Some((call, held)));
+        release
+    }
+}
+
+fn revoked() -> DomainError {
+    DomainError::new(
+        ErrorCode::VALIDATION_FAILED,
+        "The executor grant was revoked.",
+        403,
+        false,
+    )
+}
+
+#[async_trait(?Send)]
+impl LaunchAdmission for FakeAdmission {
+    async fn recheck(&self, check: &LaunchCheck<'_>) -> Result<ApprovedLaunch, DomainError> {
+        self.calls.set(self.calls.get() + 1);
+        let gated = self
+            .gate
+            .borrow()
+            .as_ref()
+            .is_some_and(|(call, _)| *call == self.calls.get());
+        if gated && let Some((_, held)) = self.gate.borrow_mut().take() {
+            let _ = held.await;
+        }
+        self.checks.borrow_mut().push(Checked {
+            run_id: check.run_id.into(),
+            action_id: check.action.id.clone(),
+            preview_digest: check.snapshot.consent.preview_digest.clone(),
+            fork_chat: check.fork_source.map(|source| source.chat_id.clone()),
+        });
+        if self.refuse.get() {
+            return Err(revoked());
+        }
+        if let Some(scripted) = self.scripted.borrow_mut().pop_front() {
+            return Ok(scripted);
+        }
+        Ok(self
+            .by_action
+            .borrow()
+            .get(&check.action.id)
+            .cloned()
+            .unwrap_or_else(|| launch(EXECUTOR, "synthetic-model")))
+    }
+
+    fn confirm(&self, _: &LaunchCheck<'_>, _: &ApprovedLaunch) -> Result<(), DomainError> {
+        self.confirmed.set(self.confirmed.get() + 1);
+        if self.refuse_confirmation.get() {
+            return Err(revoked());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Reply {
+    Accept,
+    Refuse,
+    Uncertain,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Dispatched {
+    turn: ManagedTurnKey,
+    command: String,
+    agent_id: Option<String>,
+    workflow_input: Option<String>,
+    executor_id: Option<String>,
+    checkpoint: Option<ManagedCheckpoint>,
+    watched: bool,
+    claimed: bool,
+}
+
+pub(super) struct FakeManaged {
+    journal: Rc<WorkflowJournal>,
+    replies: RefCell<VecDeque<Reply>>,
+    hold: RefCell<Option<oneshot::Receiver<()>>>,
+    dispatched: RefCell<Vec<Dispatched>>,
+    stops: RefCell<Vec<ManagedTurnKey>>,
+    watches: RefCell<HashMap<String, mpsc::UnboundedSender<ManagedTurnEvent>>>,
+}
+
+impl FakeManaged {
+    fn reply(&self, reply: Reply) {
+        self.replies.borrow_mut().push_back(reply);
+    }
+
+    fn hold_next(&self) -> oneshot::Sender<()> {
+        let (release, held) = oneshot::channel();
+        self.hold.replace(Some(held));
+        release
+    }
+
+    fn count(&self) -> usize {
+        self.dispatched.borrow().len()
+    }
+
+    fn dispatched(&self, index: usize) -> Dispatched {
+        self.dispatched.borrow()[index].clone()
+    }
+
+    fn stops(&self) -> Vec<ManagedTurnKey> {
+        self.stops.borrow().clone()
+    }
+
+    fn emit(&self, turn: &ManagedTurnKey, event: ManagedTurnEvent) {
+        self.watches
+            .borrow()
+            .get(turn.chat_id.as_str())
+            .expect("the turn is watched")
+            .send(event)
+            .expect("the driver is observing the turn");
+    }
+
+    fn succeed(&self, turn: &ManagedTurnKey, text: &str) {
+        self.emit(
+            turn,
+            ManagedTurnEvent::Settled {
+                evidence: ManagedTurnEvidence::AgentSucceeded {
+                    text: text.into(),
+                    checkpoint: checkpoint(turn),
+                },
+            },
+        );
+    }
+
+    fn signal(&self, turn: &ManagedTurnKey, key: &str, payload: &str) {
+        self.emit(
+            turn,
+            ManagedTurnEvent::Signal {
+                occurrence: ManagedSignalOccurrence {
+                    turn: turn.clone(),
+                    transcript_view_id: "view-a".into(),
+                    request_ordinal: 3,
+                    signal: "finding".into(),
+                    key: key.into(),
+                    payload_json: payload.into(),
+                },
+            },
+        );
+    }
+
+    async fn record(
+        &self,
+        turn: &ManagedTurnKey,
+        dispatched: Dispatched,
+    ) -> Result<ManagedDispatch, ManagedDispatchError> {
+        let attempts = self
+            .journal
+            .attempts(RUN.into(), None)
+            .await
+            .map(|page| page.items)
+            .unwrap_or_default();
+        let claimed = attempts.iter().any(|attempt| {
+            attempt.status == AttemptStatus::Claimed && attempt.reservation.turn_id == turn.turn_id
+        });
+        self.dispatched.borrow_mut().push(Dispatched {
+            watched: self.watches.borrow().contains_key(turn.chat_id.as_str()),
+            claimed,
+            ..dispatched
+        });
+        let held = self.hold.borrow_mut().take();
+        if let Some(held) = held {
+            let _ = held.await;
+        }
+        match self
+            .replies
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or(Reply::Accept)
+        {
+            Reply::Accept => Ok(ManagedDispatch {
+                turn: turn.clone(),
+                accepted_at: "2025-01-02T00:00:00.000Z".into(),
+            }),
+            Reply::Refuse => Err(ManagedDispatchError::Refused(
+                "The executor is offline.".into(),
+            )),
+            Reply::Uncertain => Err(ManagedDispatchError::Uncertain(
+                "The executor link closed after scheduling.".into(),
+            )),
+        }
+    }
+}
+
+struct FakeEvents(mpsc::UnboundedReceiver<ManagedTurnEvent>);
+
+#[async_trait(?Send)]
+impl TurnEvents for FakeEvents {
+    async fn next(&mut self) -> Option<ManagedTurnEvent> {
+        self.0.recv().await
+    }
+}
+
+#[async_trait(?Send)]
+impl ManagedExecution for FakeManaged {
+    fn watch(
+        &self,
+        turn: ManagedTurnKey,
+    ) -> Result<Box<dyn TurnEvents>, ManagedTurnAlreadyWatched> {
+        let mut watches = self.watches.borrow_mut();
+        if watches.contains_key(turn.chat_id.as_str()) {
+            return Err(ManagedTurnAlreadyWatched {
+                chat_id: turn.chat_id.to_string(),
+            });
+        }
+        let (sender, receiver) = mpsc::unbounded_channel();
+        watches.insert(turn.chat_id.to_string(), sender);
+        Ok(Box::new(FakeEvents(receiver)))
+    }
+
+    async fn start(
+        &self,
+        request: ManagedChatStart,
+    ) -> Result<ManagedDispatch, ManagedDispatchError> {
+        let turn = ManagedTurnKey {
+            chat_id: request.input.chat_id.clone(),
+            turn_id: request.turn_id.clone(),
+        };
+        let dispatched = Dispatched {
+            turn: turn.clone(),
+            command: request.input.command,
+            agent_id: Some(request.input.agent_id),
+            workflow_input: request
+                .workflow_input
+                .map(|input| input.as_str().to_owned()),
+            executor_id: request.input.executor_id,
+            checkpoint: None,
+            watched: false,
+            claimed: false,
+        };
+        self.record(&turn, dispatched).await
+    }
+
+    async fn fork(
+        &self,
+        request: ManagedPointFork,
+    ) -> Result<ManagedDispatch, ManagedDispatchError> {
+        let turn = ManagedTurnKey {
+            chat_id: request.chat_id.clone(),
+            turn_id: request.turn_id.clone(),
+        };
+        let dispatched = Dispatched {
+            turn: turn.clone(),
+            command: request.command,
+            agent_id: None,
+            workflow_input: None,
+            executor_id: None,
+            checkpoint: Some(request.checkpoint),
+            watched: false,
+            claimed: false,
+        };
+        self.record(&turn, dispatched).await
+    }
+
+    async fn stop(&self, turn: &ManagedTurnKey) -> ExecutionOperationResult<ManagedStopOutcome> {
+        self.stops.borrow_mut().push(turn.clone());
+        Ok(ManagedStopOutcome::InterruptRequested)
+    }
+}
+
+fn checkpoint(turn: &ManagedTurnKey) -> ManagedCheckpoint {
+    ManagedCheckpoint {
+        source: turn.clone(),
+        transcript_view_id: "view-a".into(),
+        ordinal: 7,
+        anchor_ordinal: 6,
+        agent_ownership_epoch: "epoch-a".into(),
+    }
+}
+
+pub(super) struct Harness {
+    dir: tempfile::TempDir,
+    journal: Rc<WorkflowJournal>,
+    managed: Rc<FakeManaged>,
+    admission: Rc<FakeAdmission>,
+    allocation_fails: Rc<Cell<bool>>,
+    driver: Rc<WorkflowDriver>,
+}
+
+struct Composed {
+    driver: Rc<WorkflowDriver>,
+    managed: Rc<FakeManaged>,
+    admission: Rc<FakeAdmission>,
+    allocation_fails: Rc<Cell<bool>>,
+}
+
+async fn open_journal(dir: &Path) -> (Rc<WorkflowJournal>, OpenedJournal) {
+    let (journal, opened) = WorkflowJournal::open(
+        dir,
+        WorkflowJournalOptions {
+            clock: Rc::new(ManualClock::new(1_735_776_000_000)),
+            retain_executor_references: None,
+            retain_provider_references: None,
+            store: WorkflowStoreOptions::default(),
+        },
+    )
+    .await
+    .expect("the workflow journal opens");
+    (Rc::new(journal), opened)
+}
+
+fn compose(journal: &Rc<WorkflowJournal>) -> Composed {
+    let managed = Rc::new(FakeManaged {
+        journal: journal.clone(),
+        replies: RefCell::default(),
+        hold: RefCell::default(),
+        dispatched: RefCell::default(),
+        stops: RefCell::default(),
+        watches: RefCell::default(),
+    });
+    let admission = Rc::new(FakeAdmission::default());
+    let allocation_fails = Rc::new(Cell::new(false));
+    let next_chat = Rc::new(Cell::new(1_700_000_000_000_001u64));
+    let next_id = Rc::new(Cell::new(0u64));
+    let driver = WorkflowDriver::new(DriverDeps {
+        journal: journal.clone(),
+        managed: managed.clone(),
+        admission: admission.clone(),
+        allocate_chat_id: Rc::new({
+            let allocation_fails = allocation_fails.clone();
+            move || -> Result<ChatId, AllocationError> {
+                if allocation_fails.get() {
+                    return Err(AllocationError::Exhausted);
+                }
+                let id = next_chat.get();
+                next_chat.set(id + 1);
+                Ok(chat_id_from_epoch_microseconds(id)?)
+            }
+        }),
+        new_id: Rc::new(move || {
+            next_id.set(next_id.get() + 1);
+            format!("id-{}", next_id.get())
+        }),
+    });
+    Composed {
+        driver,
+        managed,
+        admission,
+        allocation_fails,
+    }
+}
+
+impl Harness {
+    async fn open() -> Self {
+        let dir = tempfile::tempdir().expect("temporary workspace");
+        let (journal, _) = open_journal(dir.path()).await;
+        Self::composed(dir, journal)
+    }
+
+    fn composed(dir: tempfile::TempDir, journal: Rc<WorkflowJournal>) -> Self {
+        let Composed {
+            driver,
+            managed,
+            admission,
+            allocation_fails,
+        } = compose(&journal);
+        Self {
+            dir,
+            journal,
+            managed,
+            admission,
+            allocation_fails,
+            driver,
+        }
+    }
+
+    async fn restart(self) -> (Self, OpenedJournal) {
+        self.driver.drain().await;
+        self.journal.close().await;
+        let (journal, opened) = open_journal(self.dir.path()).await;
+        (Self::composed(self.dir, journal), opened)
+    }
+
+    async fn close(self) {
+        self.driver.drain().await;
+        self.journal.close().await;
+    }
+
+    async fn start(&self, source: &str, launches: u32) {
+        let bundle = WorkflowBundle {
+            entry: "main.lua".into(),
+            files: BTreeMap::from([("main.lua".into(), source.into())]),
+        };
+        let digest = bundle_digest(&bundle);
+        let program = garcon_workflows::validate(
+            &WorkflowValidateRequest {
+                draft_revision: 1,
+                bundle: bundle.clone(),
+            },
+            &Interrupt::new(),
+        )
+        .program
+        .expect("the synthetic workflow loads");
+        self.journal
+            .start_run(StartRunRequest {
+                receipt: receipt("start"),
+                run_id: RUN.into(),
+                source: RunSource::Draft {
+                    bundle: PinnedBundle {
+                        digest: digest.clone(),
+                        bundle,
+                    },
+                },
+                snapshot: RunSnapshot {
+                    snapshot_version: 1,
+                    evaluator_version: SEMANTICS_VERSION.into(),
+                    bundle_digest: digest,
+                    target: WorkflowTarget {
+                        executor_id: EXECUTOR.into(),
+                        project_path: "/synthetic/project".into(),
+                        agent_id: "claude".into(),
+                    },
+                    name: program.name.clone(),
+                    inputs: WorkflowData::new(),
+                    inputs_digest: "inputs-1".into(),
+                    program,
+                    consent: RunConsent {
+                        preview_digest: "preview-1".into(),
+                        bypass_confirmed: false,
+                        confirmed_by: "user-a".into(),
+                        confirmed_at: "2025-01-02T00:00:00.000Z".into(),
+                    },
+                    targets: RunTargets {
+                        executors: BTreeSet::from([EXECUTOR.into()]),
+                        api_providers: BTreeSet::new(),
+                    },
+                    budget: RunBudget {
+                        launches,
+                        per_action: BTreeMap::new(),
+                    },
+                },
+            })
+            .await
+            .expect("the run starts");
+    }
+
+    async fn run(&self) -> RunDetail {
+        self.journal
+            .run(RUN.into())
+            .await
+            .expect("the run reads")
+            .expect("the run exists")
+    }
+
+    async fn operations(&self) -> Vec<OperationRecord> {
+        self.journal
+            .operations(RUN.into(), None)
+            .await
+            .expect("operations read")
+            .items
+    }
+
+    async fn attempts(&self) -> Vec<AttemptRecord> {
+        self.journal
+            .attempts(RUN.into(), None)
+            .await
+            .expect("attempts read")
+            .items
+    }
+
+    async fn until_run(&self, label: &str, done: impl Fn(&RunDetail) -> bool) -> RunDetail {
+        for _ in 0..WAIT_STEPS {
+            let run = self.run().await;
+            if done(&run) {
+                return run;
+            }
+            tokio::time::sleep(WAIT_STEP).await;
+        }
+        panic!("timed out waiting for {label}");
+    }
+
+    async fn until_attempts(
+        &self,
+        label: &str,
+        done: impl Fn(&[AttemptRecord]) -> bool,
+    ) -> Vec<AttemptRecord> {
+        for _ in 0..WAIT_STEPS {
+            let attempts = self.attempts().await;
+            if done(&attempts) {
+                return attempts;
+            }
+            tokio::time::sleep(WAIT_STEP).await;
+        }
+        panic!("timed out waiting for {label}");
+    }
+
+    async fn until_operations(
+        &self,
+        label: &str,
+        done: impl Fn(&[OperationRecord]) -> bool,
+    ) -> Vec<OperationRecord> {
+        for _ in 0..WAIT_STEPS {
+            let operations = self.operations().await;
+            if done(&operations) {
+                return operations;
+            }
+            tokio::time::sleep(WAIT_STEP).await;
+        }
+        panic!("timed out waiting for {label}");
+    }
+
+    async fn until_dispatched(&self, count: usize) {
+        until(&format!("{count} dispatches"), || {
+            self.managed.count() >= count
+        })
+        .await;
+    }
+
+    async fn decide(&self, operation_id: &str, choice: &str, fields: WorkflowData) {
+        self.journal
+            .decide(DecideRequest {
+                receipt: receipt(&format!("decide-{operation_id}")),
+                run_id: RUN.into(),
+                operation_id: operation_id.into(),
+                choice_id: choice.into(),
+                fields,
+            })
+            .await
+            .expect("the decision is recorded");
+        self.driver.wake(RUN);
+    }
+
+    async fn stop(&self) -> Vec<garcon_stores::workflows::records::AttemptRef> {
+        self.journal
+            .stop(StopRequest {
+                receipt: receipt("stop"),
+                run_id: RUN.into(),
+            })
+            .await
+            .expect("the run stops")
+            .claimed
+    }
+}
+
+fn receipt(operation: &str) -> Receipt {
+    Receipt {
+        actor: "user-a".into(),
+        operation_id: operation.into(),
+    }
+}
+
+fn pending_decisions(operations: &[OperationRecord]) -> Vec<&OperationRecord> {
+    operations
+        .iter()
+        .filter(|operation| {
+            operation.kind == WorkflowOperationKind::UserDecision
+                && operation.status == WorkflowOperationStatus::Pending
+        })
+        .collect()
+}
+
+#[test]
+fn a_fresh_agent_turn_is_claimed_watched_and_dispatched_once_before_completing() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(ONE_AGENT, 2).await;
+        for _ in 0..5 {
+            harness.driver.wake(RUN);
+        }
+        harness.until_dispatched(1).await;
+        let first = harness.managed.dispatched(0);
+        assert!(first.watched && first.claimed);
+        assert_eq!(first.command, "Draft.");
+        assert_eq!(first.agent_id.as_deref(), Some("claude"));
+        assert_eq!(first.workflow_input, None);
+        assert_eq!(first.executor_id.as_deref(), Some(EXECUTOR));
+        harness
+            .until_attempts("a confirmed chat link", |attempts| {
+                attempts
+                    .first()
+                    .is_some_and(|attempt| attempt.chat_confirmed)
+            })
+            .await;
+        for _ in 0..5 {
+            harness.driver.wake(RUN);
+        }
+        harness.managed.succeed(&first.turn, "Synthetic draft");
+        let run = harness
+            .until_run("completion", |run| {
+                run.summary.status == RunStatus::Completed
+            })
+            .await;
+        assert_eq!(
+            run.terminal,
+            Some(RunTerminal::Completed {
+                result: json!("Synthetic draft")
+            })
+        );
+        assert_eq!(harness.managed.count(), 1);
+        assert_eq!(run.summary.budget.launches_used, 1);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn each_review_pass_forks_the_exact_recorded_checkpoint() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(REVIEW, 4).await;
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let write = harness.managed.dispatched(0);
+        harness.managed.succeed(&write.turn, "First draft");
+        let operations = harness
+            .until_operations("the first review", |ops| pending_decisions(ops).len() == 1)
+            .await;
+        let review = pending_decisions(&operations)[0].id.clone();
+        harness
+            .decide(
+                &review,
+                "revise",
+                WorkflowData::from([("feedback".into(), json!("Add an example."))]),
+            )
+            .await;
+        harness.until_dispatched(2).await;
+        let fix = harness.managed.dispatched(1);
+        assert_eq!(fix.checkpoint, Some(checkpoint(&write.turn)));
+        let fork_checks: Vec<Checked> = harness
+            .admission
+            .checks
+            .borrow()
+            .iter()
+            .filter(|check| check.action_id == "fix")
+            .cloned()
+            .collect();
+        assert_eq!(fork_checks.len(), 2);
+        assert!(fork_checks.iter().all(|check| check.run_id == RUN
+            && check.preview_digest == "preview-1"
+            && check.fork_chat.as_deref() == Some(write.turn.chat_id.as_str())));
+        assert!(fix.watched && fix.claimed);
+        assert!(fix.command.starts_with("Revise.\n\n"));
+        assert!(fix.command.contains(r#"{"feedback":"Add an example."}"#));
+        harness.managed.succeed(&fix.turn, "Second draft");
+        let operations = harness
+            .until_operations("the second review", |ops| {
+                pending_decisions(ops).len() == 1 && ops.len() == 4
+            })
+            .await;
+        let review = pending_decisions(&operations)[0].id.clone();
+        harness
+            .decide(&review, "approve", WorkflowData::new())
+            .await;
+        let run = harness
+            .until_run("completion", |run| {
+                run.summary.status == RunStatus::Completed
+            })
+            .await;
+        assert_eq!(
+            run.terminal,
+            Some(RunTerminal::Completed {
+                result: json!("Second draft")
+            })
+        );
+        assert_eq!(harness.managed.count(), 2);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn a_fork_target_on_another_executor_blocks_without_dispatch() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(REVIEW, 4).await;
+        harness
+            .admission
+            .for_action("fix", launch("remote-b", "synthetic-model"));
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let write = harness.managed.dispatched(0);
+        harness.managed.succeed(&write.turn, "First draft");
+        let operations = harness
+            .until_operations("the review", |ops| pending_decisions(ops).len() == 1)
+            .await;
+        let review = pending_decisions(&operations)[0].id.clone();
+        harness
+            .decide(
+                &review,
+                "revise",
+                WorkflowData::from([("feedback".into(), json!("More."))]),
+            )
+            .await;
+        let run = harness
+            .until_run("the block", |run| run.summary.status == RunStatus::Blocked)
+            .await;
+        assert!(matches!(run.terminal, Some(RunTerminal::Blocked { .. })));
+        settle_quietly().await;
+        assert_eq!(harness.managed.count(), 1);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn a_changed_recorded_call_blocks_the_run_without_dispatch() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(ONE_AGENT, 2).await;
+        let committed = harness
+            .journal
+            .commit(
+                RUN.into(),
+                JournalCommit {
+                    expected_version: 0,
+                    operations: vec![NewOperation {
+                        id: operation_id(RUN, &[], 1),
+                        branch_path: Vec::new(),
+                        sequence: 1,
+                        action_id: "write".into(),
+                        occurrence: 1,
+                        kind: WorkflowOperationKind::Agent,
+                        intent_digest: "sha256:different".into(),
+                        data: WorkflowData::new(),
+                        fork_source: None,
+                        causes: Vec::new(),
+                    }],
+                    subscriptions: Vec::new(),
+                    deliveries: Vec::new(),
+                    terminal: None,
+                },
+            )
+            .await
+            .expect("the synthetic history commits");
+        assert!(matches!(committed, CommitOutcome::Committed { .. }));
+        harness.driver.wake(RUN);
+        harness
+            .until_run("the block", |run| run.summary.status == RunStatus::Blocked)
+            .await;
+        settle_quietly().await;
+        assert_eq!(harness.managed.count(), 0);
+        assert!(harness.attempts().await.is_empty());
+        harness.close().await;
+    });
+}
+
+#[test]
+fn a_refused_admission_blocks_before_any_claim_or_budget_charge() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(ONE_AGENT, 2).await;
+        harness.admission.refuse();
+        harness.driver.wake(RUN);
+        let run = harness
+            .until_run("the block", |run| run.summary.status == RunStatus::Blocked)
+            .await;
+        assert_eq!(run.summary.budget.launches_used, 0);
+        assert!(harness.attempts().await.is_empty());
+        assert_eq!(harness.managed.count(), 0);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn a_launch_changed_after_the_claim_is_a_definite_failure_without_dispatch() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(ONE_AGENT, 2).await;
+        harness.admission.then(launch(EXECUTOR, "synthetic-model"));
+        harness.admission.then(launch(EXECUTOR, "another-model"));
+        harness.driver.wake(RUN);
+        let attempts = harness
+            .until_attempts("the failed attempt", |attempts| {
+                attempts
+                    .first()
+                    .is_some_and(|attempt| attempt.status == AttemptStatus::Failed)
+            })
+            .await;
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(harness.admission.calls.get(), 2);
+        settle_quietly().await;
+        assert_eq!(harness.managed.count(), 0);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn a_literal_shell_command_receives_its_data_only_as_canonical_input_json() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(SHELL, 1).await;
+        harness
+            .admission
+            .for_action("print", agent_launch(EXECUTOR, "shell", "shell"));
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let command = harness.managed.dispatched(0);
+        assert!(command.watched && command.claimed);
+        assert_eq!(command.agent_id.as_deref(), Some("shell"));
+        assert_eq!(
+            command.command,
+            r#"printf '%s' "$GARCON_WORKFLOW_INPUT_JSON" > out.json"#
+        );
+        assert_eq!(
+            command.workflow_input.as_deref(),
+            Some(r#"{"alpha":{"a":"one","b":"two"},"label":"a $name; \"q\"","zeta":"last"}"#)
+        );
+        harness.managed.emit(
+            &command.turn,
+            ManagedTurnEvent::Settled {
+                evidence: ManagedTurnEvidence::CommandSettled {
+                    outcome: ManagedCommandOutcome {
+                        exit_code: Some(0),
+                        signal: None,
+                        capture: CommandCapture::Complete,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                    },
+                },
+            },
+        );
+        let run = harness
+            .until_run("completion", |run| {
+                run.summary.status == RunStatus::Completed
+            })
+            .await;
+        assert_eq!(
+            run.terminal,
+            Some(RunTerminal::Completed { result: json!(0) })
+        );
+        harness.close().await;
+    });
+}
