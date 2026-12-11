@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import type { ChatMessage } from '../../../contract/chat-types.js';
-import { LedgerFixture, type LedgerRow } from '../../support/ledger-fixture.js';
+import { LedgerFixture, readLedgerSnapshot, type LedgerRow } from '../../support/ledger-fixture.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { sacsScriptedDriverFactories } from './drivers.js';
@@ -321,9 +321,22 @@ for (const driverFactory of sacsScriptedDriverFactories) {
           expect(recoveryInputRow).toBeDefined();
           expect(recoveryReplyRow).toBeDefined();
           expect(recoveryReplyRow!.ordinal).toBeGreaterThan(recoveryInputRow!.ordinal);
+          const recoveredRows = readRows(fixture, chatId, recovered.transcriptViewId);
+          const terminals = recoveredRows.filter((row) => row.kind === 'run-ended');
+          expect(terminals).toEqual([
+            expect.objectContaining({ kind: 'run-ended', outcome: 'interrupted', origin: 'core' }),
+            expect.objectContaining({ kind: 'run-ended', outcome: 'finished', origin: 'provider' }),
+          ]);
           if (lateInterruptedRows[0]) {
-            expect(lateInterruptedRows[0].ordinal).toBeGreaterThan(recoveryInputRow!.ordinal);
+            expect(lateInterruptedRows[0].ordinal).toBeGreaterThan(terminals[0]!.ordinal);
+            const stored = readLedgerSnapshot(fixture.dirs.workspace, chatId).rows
+              .find((row) => row.ordinal === lateInterruptedRows[0]!.ordinal);
+            expect(stored?.kind).toBe('provider-row');
+            const payload = JSON.parse(stored!.payload_json) as Record<string, unknown>;
+            expect(payload).not.toHaveProperty('runId');
+            expect(payload.value).not.toHaveProperty('runId');
           }
+          expect((await fixture.client.getChatSnapshot(chatId, 0)).processingPhase).toBeNull();
           activeDriver.assertSettled(fixture);
           expect(active.turnId).not.toBe(recovery.turnId);
         } finally {
