@@ -247,6 +247,12 @@ pub struct BudgetUsage {
     pub launch_limit: u32,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Acknowledged<T> {
+    pub result: T,
+    pub run: RunSummary,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunSummary {

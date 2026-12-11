@@ -9,7 +9,14 @@ use garcon_contract::{
 };
 use garcon_http::routes::workflows::BoundedPayload;
 use garcon_js::ManualClock;
-use garcon_stores::workflows::WorkflowJournalOptions;
+use garcon_stores::workflows::{
+    WorkflowJournalOptions,
+    records::{
+        AttemptOutcome, AttemptReservation, ClaimRequest, JournalCommit, NewOperation,
+        SettleRequest, Settlement,
+    },
+    store::WorkflowStoreOptions,
+};
 use serde_json::json;
 use tempfile::TempDir;
 use tokio::task::LocalSet;
@@ -26,12 +33,19 @@ use crate::workflows::{
 struct Harness {
     service: WorkflowRunService,
     launch: Rc<FakeLaunchContext>,
-    _dir: TempDir,
+    dir: TempDir,
 }
 
 impl Harness {
     async fn open() -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        Self::open_with(
+            tempfile::tempdir().unwrap(),
+            WorkflowStoreOptions::default(),
+        )
+        .await
+    }
+
+    async fn open_with(dir: TempDir, store: WorkflowStoreOptions) -> Self {
         let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(1_790_000_000_000));
         let (journal, _) = WorkflowJournal::open(
             dir.path(),
@@ -39,7 +53,7 @@ impl Harness {
                 clock: clock.clone(),
                 retain_executor_references: None,
                 retain_provider_references: None,
-                store: Default::default(),
+                store,
             },
         )
         .await
@@ -66,14 +80,23 @@ impl Harness {
                 clock,
             },
             launch,
-            _dir: dir,
+            dir,
         }
     }
 
-    async fn close(self) {
+    async fn shut(self) -> TempDir {
         self.service.programs.close().await;
         self.service.driver.drain().await;
         self.service.journal.close().await;
+        self.dir
+    }
+
+    async fn close(self) {
+        self.shut().await;
+    }
+
+    async fn reopen(self) -> Self {
+        Self::open_with(self.shut().await, WorkflowStoreOptions::default()).await
     }
 }
 
@@ -333,6 +356,212 @@ async fn extends_a_budget_only_with_consent_for_that_run_version_and_total() {
                 .await
                 .unwrap_err();
             assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_CONFLICT);
+            harness.close().await;
+        })
+        .await;
+}
+
+#[derive(Clone, Default)]
+struct PostCommitReadFault {
+    armed: Arc<std::sync::atomic::AtomicBool>,
+    failing: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl PostCommitReadFault {
+    fn options(&self) -> WorkflowStoreOptions {
+        let (armed, failing) = (self.armed.clone(), self.failing.clone());
+        let failing_read = self.failing.clone();
+        WorkflowStoreOptions {
+            after_database_open: None,
+            before_commit: Some(Box::new(move || {
+                if armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    failing.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                Ok(())
+            })),
+            before_read: Some(Box::new(move || {
+                if failing_read.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    Err("synthetic read failure after a commit".into())
+                } else {
+                    Ok(())
+                }
+            })),
+        }
+    }
+
+    fn arm(&self) {
+        self.armed.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn pending(&self) -> bool {
+        self.failing.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+async fn completed_operation(service: &WorkflowRunService, run_id: &str) -> String {
+    let version = service
+        .run_detail_record(run_id)
+        .await
+        .unwrap()
+        .summary
+        .journal_version;
+    let id = operation_id(run_id, &[], 1);
+    service
+        .journal
+        .commit(
+            run_id.to_owned(),
+            JournalCommit {
+                expected_version: version,
+                operations: vec![NewOperation {
+                    id: id.clone(),
+                    branch_path: Vec::new(),
+                    sequence: 1,
+                    action_id: "write".into(),
+                    occurrence: 1,
+                    kind: WorkflowOperationKind::Agent,
+                    intent_digest: "sha256:synthetic".into(),
+                    data: WorkflowData::new(),
+                    fork_source: None,
+                    causes: vec![WorkflowCause::Entry],
+                    source: None,
+                }],
+                subscriptions: Vec::new(),
+                deliveries: Vec::new(),
+                terminal: None,
+            },
+        )
+        .await
+        .unwrap();
+    service
+        .journal
+        .claim(ClaimRequest {
+            run_id: run_id.to_owned(),
+            operation_id: id.clone(),
+            reservation: AttemptReservation {
+                executor_id: "local".into(),
+                chat_id: None,
+                request_id: "request-synthetic".into(),
+                turn_id: "turn-synthetic".into(),
+                client_message_id: "message-synthetic".into(),
+            },
+        })
+        .await
+        .unwrap();
+    service
+        .journal
+        .settle(SettleRequest {
+            run_id: run_id.to_owned(),
+            operation_id: id.clone(),
+            attempt: 1,
+            outcome: AttemptOutcome::Settled {
+                settlement: Settlement::Succeeded {
+                    result: json!({ "text": "synthetic draft" }),
+                    checkpoint: None,
+                },
+            },
+        })
+        .await
+        .unwrap();
+    id
+}
+
+fn add_operation_request(run_id: &str, cause: &str) -> WorkflowAddOperationRequest {
+    WorkflowAddOperationRequest {
+        request_id: "add-1".into(),
+        run_id: run_id.into(),
+        cause_operation_id: cause.into(),
+        action_id: "write".into(),
+        data: serde_json::from_value(json!({ "note": "synthetic" })).unwrap(),
+    }
+}
+
+#[tokio::test]
+async fn a_read_failure_after_commit_still_acknowledges_and_replays_without_a_second_effect() {
+    LocalSet::new()
+        .run_until(async {
+            let fault = PostCommitReadFault::default();
+            let harness = Harness::open_with(tempfile::tempdir().unwrap(), fault.options()).await;
+            let service = &harness.service;
+            let preview = service
+                .preview(&browser(), intent(preview_request(2)))
+                .await
+                .unwrap();
+            fault.arm();
+            let started = service
+                .start(
+                    &browser(),
+                    intent(start_request("start-1", 2, &preview.preview_digest)),
+                )
+                .await
+                .expect("a committed start is acknowledged without reading again");
+            assert!(fault.pending(), "the start must not read after its commit");
+            let error = service
+                .start(
+                    &browser(),
+                    intent(start_request("start-1", 2, &preview.preview_digest)),
+                )
+                .await
+                .expect_err("the store fences on the pending read failure");
+            assert_eq!(
+                code(error.as_ref()),
+                ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE
+            );
+
+            let harness = harness.reopen().await;
+            let service = &harness.service;
+            let replayed = service
+                .start(
+                    &browser(),
+                    intent(start_request("start-1", 2, &preview.preview_digest)),
+                )
+                .await
+                .unwrap();
+            assert_eq!(replayed.run_id, started.run_id);
+            assert_eq!(replayed.journal_version, started.journal_version);
+            assert_eq!(run_count(service).await, 1);
+            let dir = harness.shut().await;
+
+            let fault = PostCommitReadFault::default();
+            let harness = Harness::open_with(dir, fault.options()).await;
+            let service = &harness.service;
+            let cause = completed_operation(service, &started.run_id).await;
+            let before = service
+                .run_detail_record(&started.run_id)
+                .await
+                .unwrap()
+                .summary
+                .journal_version;
+            fault.arm();
+            let added = service
+                .add_operation(
+                    &browser(),
+                    intent(add_operation_request(&started.run_id, &cause)),
+                )
+                .await
+                .expect("a committed run-only operation is acknowledged without reading again");
+            assert!(
+                fault.pending(),
+                "add-operation must not read after its commit"
+            );
+            assert!(added.journal_version.get() > before);
+
+            let harness = harness.reopen().await;
+            let service = &harness.service;
+            let replayed = service
+                .add_operation(
+                    &browser(),
+                    intent(add_operation_request(&started.run_id, &cause)),
+                )
+                .await
+                .unwrap();
+            assert_eq!(replayed.journal_version, added.journal_version);
+            let operations = service
+                .journal
+                .operations(started.run_id.clone(), None)
+                .await
+                .unwrap()
+                .items;
+            assert_eq!(operations.len(), 2);
             harness.close().await;
         })
         .await;

@@ -535,7 +535,8 @@ fn each_claimed_attempt_is_charged_once_and_exhaustion_parks_the_intent() {
                 operation_id: fix.id.clone(),
                 attempt,
             }))
-            .unwrap();
+            .unwrap()
+            .result;
         assert_eq!(retry.next_attempt, attempt + 1);
         assert_eq!(budget(), attempt);
     }
@@ -576,7 +577,7 @@ fn each_claimed_attempt_is_charged_once_and_exhaustion_parks_the_intent() {
         kind(extend("extend-stale", summary.journal_version - 1)),
         WorkflowStoreErrorKind::StaleVersion
     );
-    let extended = extend("extend", summary.journal_version).unwrap();
+    let extended = extend("extend", summary.journal_version).unwrap().result;
     assert_eq!(extended.released, std::slice::from_ref(&fix.id));
     assert_eq!(extended.budget.launch_limit, 3);
     assert!(matches!(
@@ -890,7 +891,7 @@ fn signal_items_are_keyed_per_producer_and_close_once() {
     assert_eq!(kind(forged), WorkflowStoreErrorKind::Invalid);
     assert!(harness.journal.is_available());
     assert!(matches!(
-        manual("manual", "F-9").unwrap(),
+        manual("manual", "F-9").unwrap().result,
         SignalOutcome::Recorded { .. }
     ));
     let late_subscription = harness.block(harness.journal.commit(
@@ -1081,10 +1082,10 @@ fn stop_fences_admission_and_archive_waits_for_settlement() {
             run_id: RUN.into(),
         }))
     };
-    let stopped = stop("stop").unwrap();
+    let stopped = stop("stop").unwrap().result;
     assert_eq!(stopped.claimed.len(), 1);
     assert_eq!(stopped.claimed[0].reservation, reservation("a"));
-    assert_eq!(stop("stop").unwrap(), stopped);
+    assert_eq!(stop("stop").unwrap().result, stopped);
     assert_eq!(harness.status(&review.id), WorkflowOperationStatus::Stopped);
     assert_eq!(
         kind(harness.block(harness.journal.commit(
@@ -1160,7 +1161,8 @@ fn run_only_operations_are_marked_and_hold_completion_open() {
             cause_operation_id: write.id.clone(),
             operation: extra.clone(),
         }))
-        .unwrap();
+        .unwrap()
+        .result;
     assert_eq!(added.operation_id, extra.id);
     let origin = harness
         .block(harness.journal.operations(RUN.into(), None))
@@ -1326,6 +1328,7 @@ fn a_failed_commit_fences_the_store_holds_references_and_keeps_evidence() {
         workspace.path(),
         WorkflowStoreOptions {
             after_database_open: None,
+            before_read: None,
             before_commit: Some(Box::new({
                 let fail = fail.clone();
                 move || {
@@ -1464,6 +1467,7 @@ fn a_dropped_caller_keeps_reference_holds_until_the_commit_is_published() {
         workspace.path(),
         WorkflowStoreOptions {
             after_database_open: None,
+            before_read: None,
             before_commit: Some(Box::new({
                 let (armed, entered) = (armed.clone(), entered.clone());
                 move || {
@@ -1837,7 +1841,7 @@ fn a_budget_extension_must_raise_a_limit() {
     };
     assert_eq!(kind(extend("same", 2)), WorkflowStoreErrorKind::Invalid);
     assert_eq!(kind(extend("lower", 1)), WorkflowStoreErrorKind::Invalid);
-    assert_eq!(extend("raise", 3).unwrap().budget.launch_limit, 3);
+    assert_eq!(extend("raise", 3).unwrap().result.budget.launch_limit, 3);
     let run = harness
         .block(harness.journal.run(RUN.into()))
         .unwrap()
@@ -2038,11 +2042,11 @@ fn a_retry_returns_the_recorded_outcome_after_server_state_moves_on() {
             .unwrap(),
         None
     );
-    let started = start(snapshot(2)).unwrap();
+    let started = start(snapshot(2)).unwrap().result;
     let mut later = snapshot(2);
     later.consent.confirmed_at = "2025-01-02T00:05:00.000Z".into();
     later.inputs_digest = "inputs-digest-derived-again".into();
-    assert_eq!(start(later).unwrap(), started);
+    assert_eq!(start(later).unwrap().result, started);
     assert_eq!(
         harness
             .block(harness.journal.recorded::<StartedRun>(receipt("start")))
@@ -2081,9 +2085,9 @@ fn a_retry_returns_the_recorded_outcome_after_server_state_moves_on() {
             },
         }))
     };
-    let extended = extend(harness.version()).unwrap();
+    let extended = extend(harness.version()).unwrap().result;
     harness.commit(vec![agent(0, "write")]);
-    assert_eq!(extend(harness.version()).unwrap(), extended);
+    assert_eq!(extend(harness.version()).unwrap().result, extended);
     assert_eq!(
         harness
             .block(
@@ -2119,7 +2123,8 @@ fn stop_and_recovery_enumerate_outstanding_unknown_reservations() {
             receipt: receipt("stop"),
             run_id: RUN.into(),
         }))
-        .unwrap();
+        .unwrap()
+        .result;
     assert_eq!(
         stopped
             .claimed
@@ -2672,5 +2677,43 @@ fn pending_decisions_are_a_byte_bounded_prefix_that_advances_as_decisions_settle
             .map(|decision| decision.id.clone())
             .collect::<Vec<_>>()
     );
+    harness.close();
+}
+
+#[test]
+fn a_duplicate_start_acknowledges_the_durable_run_not_its_own_generated_id() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    let start = |run_id: &str| {
+        harness.block(harness.journal.start_run(StartRunRequest {
+            receipt: receipt("start"),
+            run_id: run_id.into(),
+            source: RunSource::Draft {
+                bundle: bundle("return 1"),
+            },
+            snapshot: snapshot(2),
+        }))
+    };
+    let first = start(RUN).unwrap();
+    assert_eq!(first.result.run_id, RUN);
+    assert_eq!(first.run.id, RUN);
+    let duplicate = start("run-generated-by-a-racing-request").unwrap();
+    assert_eq!(duplicate.result, first.result);
+    assert_eq!(duplicate.run.id, RUN);
+    assert_eq!(duplicate.run.journal_version, first.run.journal_version);
+    assert_eq!(
+        harness
+            .block(
+                harness
+                    .journal
+                    .run("run-generated-by-a-racing-request".into())
+            )
+            .unwrap(),
+        None
+    );
+    let runs = harness
+        .block(harness.journal.runs(RunFilter::Unarchived, None))
+        .unwrap();
+    assert_eq!(runs.items.len(), 1);
     harness.close();
 }

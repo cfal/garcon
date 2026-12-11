@@ -27,11 +27,13 @@ pub(super) const RESTART_REASON: &str =
     "The controller restarted before this attempt settled; its outcome is unknown.";
 
 type BeforeCommit = Box<dyn Fn() -> StoreResult<()> + Send>;
+type BeforeRead = Box<dyn Fn() -> StoreResult<()> + Send>;
 
 #[derive(Default)]
 pub struct WorkflowStoreOptions {
     pub after_database_open: Option<Box<dyn FnOnce() -> StoreResult<()> + Send>>,
     pub before_commit: Option<BeforeCommit>,
+    pub before_read: Option<BeforeRead>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +60,7 @@ pub struct WorkflowStore {
     database: RefCell<Option<Connection>>,
     store_id: String,
     before_commit: Option<BeforeCommit>,
+    before_read: Option<BeforeRead>,
 }
 
 pub(crate) struct Opened {
@@ -70,6 +73,7 @@ impl WorkflowStore {
         let WorkflowStoreOptions {
             after_database_open,
             before_commit,
+            before_read,
         } = options;
         let path = workspace_dir.join(WORKFLOW_DATABASE_FILE);
         match open(&path, after_database_open) {
@@ -77,6 +81,7 @@ impl WorkflowStore {
                 database: RefCell::new(Some(database)),
                 store_id,
                 before_commit,
+                before_read,
             }),
             Err(error) => {
                 log_fault("open failed", error);
@@ -106,7 +111,14 @@ impl WorkflowStore {
             let Some(database) = database.as_ref() else {
                 return Err(WorkflowStoreError::unavailable());
             };
-            operation(database)
+            match self
+                .before_read
+                .as_ref()
+                .map_or(Ok(()), |before_read| before_read())
+            {
+                Ok(()) => operation(database),
+                Err(error) => Err(error.into()),
+            }
         };
         self.settle(outcome)
     }

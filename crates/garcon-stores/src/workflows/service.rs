@@ -18,16 +18,16 @@ use super::{
     errors::{FaultResult, WorkflowResult, WorkflowStoreError, WorkflowStoreErrorKind},
     journal, receipts,
     records::{
-        AbandonRequest, AbandonedRun, AddItemRequest, AddOperationRequest, ArchiveRequest,
-        ArchivedRun, AttemptOutcome, AttemptRecord, AttemptRef, BudgetExtended, Checkpoint,
-        ClaimOutcome, ClaimRequest, CloseIntakeRequest, CommitOutcome, ConfirmLinkRequest, Cursor,
-        DecideRequest, Decided, DefinitionSummary, DeleteDefinitionRequest, DeletedDefinition,
-        ExtendBudgetRequest, IntakeClosed, JournalCommit, JournalPage, LinkedOperation,
-        OpenedJournal, OperationAdded, OperationRecord, Page, PublishRequest, PublishedRevision,
-        Receipt, Receipted, ReconcileRequest, RetryAdmitted, RetryRequest, RunDetail, RunFilter,
-        RunPageRecord, RunReferences, RunSummary, SettleOutcome, SettleRequest, Settlement,
-        SignalOutcome, SignalRequest, StartRunRequest, StartedRun, StopRequest, StoppedRun,
-        StoredBundle,
+        AbandonRequest, AbandonedRun, Acknowledged, AddItemRequest, AddOperationRequest,
+        ArchiveRequest, ArchivedRun, AttemptOutcome, AttemptRecord, AttemptRef, BudgetExtended,
+        Checkpoint, ClaimOutcome, ClaimRequest, CloseIntakeRequest, CommitOutcome,
+        ConfirmLinkRequest, Cursor, DecideRequest, Decided, DefinitionSummary,
+        DeleteDefinitionRequest, DeletedDefinition, ExtendBudgetRequest, IntakeClosed,
+        JournalCommit, JournalPage, LinkedOperation, OpenedJournal, OperationAdded,
+        OperationRecord, Page, PublishRequest, PublishedRevision, Receipt, Receipted,
+        ReconcileRequest, RetryAdmitted, RetryRequest, RunDetail, RunFilter, RunPageRecord,
+        RunReferences, RunSummary, SettleOutcome, SettleRequest, Settlement, SignalOutcome,
+        SignalRequest, StartRunRequest, StartedRun, StopRequest, StoppedRun, StoredBundle,
     },
     runs,
     store::{Changes, WorkflowCommit, WorkflowStore, WorkflowStoreOptions},
@@ -250,16 +250,24 @@ impl WorkflowJournal {
         .await
     }
 
-    pub async fn start_run(&self, request: StartRunRequest) -> WorkflowResult<StartedRun> {
+    pub async fn start_run(
+        &self,
+        request: StartRunRequest,
+    ) -> WorkflowResult<Acknowledged<StartedRun>> {
         let targets = &request.snapshot.targets;
         let leases = self.retain(Retained {
             executors: targets.executors.iter().cloned().collect(),
             api_providers: targets.api_providers.iter().cloned().collect(),
             chats: Vec::new(),
         })?;
-        self.write_retaining(Class::Normal, leases, move |db, changes, now| {
-            runs::start_run(db, changes, &request, now)
-        })
+        self.write_retaining(
+            Class::Normal,
+            leases,
+            acknowledged(
+                |started: &StartedRun| started.run_id.clone(),
+                move |db, changes, now| runs::start_run(db, changes, &request, now),
+            ),
+        )
         .await
     }
 
@@ -405,65 +413,117 @@ impl WorkflowJournal {
         .await
     }
 
-    pub async fn decide(&self, request: DecideRequest) -> WorkflowResult<Decided> {
-        self.write(Class::Normal, move |db, _, now| {
-            journal::decide(db, &request, now)
-        })
+    pub async fn decide(&self, request: DecideRequest) -> WorkflowResult<Acknowledged<Decided>> {
+        let run_id = request.run_id.clone();
+        self.write(
+            Class::Normal,
+            acknowledged(
+                move |_| run_id,
+                move |db, _, now| journal::decide(db, &request, now),
+            ),
+        )
         .await
     }
 
-    pub async fn add_item(&self, request: AddItemRequest) -> WorkflowResult<SignalOutcome> {
-        self.write(Class::Normal, move |db, _, now| {
-            journal::add_item(db, &request, now)
-        })
+    pub async fn add_item(
+        &self,
+        request: AddItemRequest,
+    ) -> WorkflowResult<Acknowledged<SignalOutcome>> {
+        let run_id = request.run_id.clone();
+        self.write(
+            Class::Normal,
+            acknowledged(
+                move |_| run_id,
+                move |db, _, now| journal::add_item(db, &request, now),
+            ),
+        )
         .await
     }
 
     pub async fn add_operation(
         &self,
         request: AddOperationRequest,
-    ) -> WorkflowResult<OperationAdded> {
-        self.write(Class::Normal, move |db, _, now| {
-            journal::add_operation(db, &request, now)
-        })
+    ) -> WorkflowResult<Acknowledged<OperationAdded>> {
+        let run_id = request.run_id.clone();
+        self.write(
+            Class::Normal,
+            acknowledged(
+                move |_| run_id,
+                move |db, _, now| journal::add_operation(db, &request, now),
+            ),
+        )
         .await
     }
 
-    pub async fn retry(&self, request: RetryRequest) -> WorkflowResult<RetryAdmitted> {
-        self.write(Class::Normal, move |db, _, now| {
-            journal::retry(db, &request, now)
-        })
+    pub async fn retry(
+        &self,
+        request: RetryRequest,
+    ) -> WorkflowResult<Acknowledged<RetryAdmitted>> {
+        let run_id = request.run_id.clone();
+        self.write(
+            Class::Normal,
+            acknowledged(
+                move |_| run_id,
+                move |db, _, now| journal::retry(db, &request, now),
+            ),
+        )
         .await
     }
 
-    pub async fn stop(&self, request: StopRequest) -> WorkflowResult<StoppedRun> {
-        self.write(Class::Normal, move |db, _, now| {
-            runs::stop(db, &request, now)
-        })
+    pub async fn stop(&self, request: StopRequest) -> WorkflowResult<Acknowledged<StoppedRun>> {
+        let run_id = request.run_id.clone();
+        self.write(
+            Class::Normal,
+            acknowledged(
+                move |_| run_id,
+                move |db, _, now| runs::stop(db, &request, now),
+            ),
+        )
         .await
     }
 
-    pub async fn abandon(&self, request: AbandonRequest) -> WorkflowResult<AbandonedRun> {
-        self.write(Class::Normal, move |db, _, now| {
-            runs::abandon(db, &request, now)
-        })
+    pub async fn abandon(
+        &self,
+        request: AbandonRequest,
+    ) -> WorkflowResult<Acknowledged<AbandonedRun>> {
+        let run_id = request.run_id.clone();
+        self.write(
+            Class::Normal,
+            acknowledged(
+                move |_| run_id,
+                move |db, _, now| runs::abandon(db, &request, now),
+            ),
+        )
         .await
     }
 
-    pub async fn archive(&self, request: ArchiveRequest) -> WorkflowResult<ArchivedRun> {
-        self.write(Class::Normal, move |db, changes, now| {
-            runs::archive(db, changes, &request, now)
-        })
+    pub async fn archive(
+        &self,
+        request: ArchiveRequest,
+    ) -> WorkflowResult<Acknowledged<ArchivedRun>> {
+        let run_id = request.run_id.clone();
+        self.write(
+            Class::Normal,
+            acknowledged(
+                move |_| run_id,
+                move |db, changes, now| runs::archive(db, changes, &request, now),
+            ),
+        )
         .await
     }
 
     pub async fn extend_budget(
         &self,
         request: ExtendBudgetRequest,
-    ) -> WorkflowResult<BudgetExtended> {
-        self.write(Class::Normal, move |db, _, now| {
-            runs::extend_budget(db, &request, now)
-        })
+    ) -> WorkflowResult<Acknowledged<BudgetExtended>> {
+        let run_id = request.run_id.clone();
+        self.write(
+            Class::Normal,
+            acknowledged(
+                move |_| run_id,
+                move |db, _, now| runs::extend_budget(db, &request, now),
+            ),
+        )
         .await
     }
 
@@ -568,4 +628,15 @@ fn timestamp(clock: &dyn Clock) -> WorkflowResult<String> {
             "The controller clock is out of range.",
         )
     })
+}
+
+fn acknowledged<T>(
+    run_of: impl FnOnce(&T) -> String + Send + 'static,
+    write: impl FnOnce(&Connection, &mut Changes, &str) -> FaultResult<T> + Send + 'static,
+) -> impl FnOnce(&Connection, &mut Changes, &str) -> FaultResult<Acknowledged<T>> + Send + 'static {
+    move |db, changes, now| {
+        let result = write(db, changes, now)?;
+        let run = runs::run_summary(db, &run_of(&result))?;
+        Ok(Acknowledged { result, run })
+    }
 }

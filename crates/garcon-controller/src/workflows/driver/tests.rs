@@ -821,6 +821,7 @@ impl Harness {
             })
             .await
             .expect("the run stops")
+            .result
             .claimed
     }
 }
