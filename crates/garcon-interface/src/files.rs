@@ -19,8 +19,26 @@ pub struct ExecutionFileTarget {
 pub struct ExecutionFileReadRequest {
     #[serde(flatten)]
     pub target: ExecutionFileTarget,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_byte_limit"
+    )]
     pub max_bytes: Option<usize>,
+}
+
+pub fn file_read_byte_limit(value: f64) -> Option<usize> {
+    (value.fract() == 0.0
+        && (0.0..=garcon_contract::file_contracts::MAX_FILE_VIEW_BYTES as f64).contains(&value))
+    .then_some(value as usize)
+}
+
+fn read_byte_limit<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<usize>, D::Error> {
+    file_read_byte_limit(f64::deserialize(deserializer)?)
+        .map(Some)
+        .ok_or_else(|| serde::de::Error::custom("invalid file read byte limit"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
