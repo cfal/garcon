@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, extname, join } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import ts from 'typescript';
 
 export type CommentKind = 'line' | 'block' | 'html' | 'css';
@@ -147,8 +147,15 @@ export async function sourceComments(root: string, file: string, source: string)
 
 function typeCheckedAsJavaScript(root: string, file: string): boolean {
   for (let directory = dirname(file); ; directory = dirname(directory)) {
-    const config = join(root, directory, 'tsconfig.json');
-    if (existsSync(config)) return /"checkJs"\s*:\s*true/.test(readFileSync(config, 'utf8'));
+    const config = resolve(root, directory, 'tsconfig.json');
+    if (existsSync(config)) {
+      const parsed = ts.getParsedCommandLineOfConfigFile(config, {}, {
+        ...ts.sys,
+        onUnRecoverableConfigFileDiagnostic: () => undefined,
+      });
+      const source = ts.sys.resolvePath(resolve(root, file));
+      return parsed?.options.checkJs === true && parsed.errors.length === 0 && parsed.fileNames.includes(source);
+    }
     if (directory === '.') return false;
   }
 }
