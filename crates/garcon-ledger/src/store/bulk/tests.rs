@@ -165,9 +165,9 @@ async fn cancelled_replacement_batch_joins_delete_before_same_id_reuse() {
 
     let wait = Duration::from_secs(10);
     tokio::task::LocalSet::new().run_until(async {
-        let recorder = Recorder::shared();
-        let _loop_marker = recorder.mark_controller_loop();
         let root = tempfile::tempdir().unwrap();
+        let recorder = Recorder::install(root.path());
+        let _loop_marker = recorder.mark_controller_loop();
         let directory = crate::directories::ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
         let store = Rc::new(TranscriptLedgerStore::new_managed(&directory, Default::default()).unwrap());
         let key = store.register_chat_key("ledger").unwrap();
@@ -253,10 +253,10 @@ async fn delete_fences_during_idle_eviction_and_never_inherits_a_failed_close_as
 
     let wait = Duration::from_secs(10);
     tokio::task::LocalSet::new().run_until(async {
-        let recorder = Recorder::shared();
-        let _loop_marker = recorder.mark_controller_loop();
         for close_refused in [false, true] {
             let root = tempfile::tempdir().unwrap();
+            let recorder = Recorder::install(root.path());
+            let _loop_marker = recorder.mark_controller_loop();
             let store = Rc::new(TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default()).unwrap());
             let key = store.register_chat_key("ledger").unwrap();
             seed_empty(&store, &key, "before-delete").await;

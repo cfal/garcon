@@ -232,7 +232,7 @@ fn checkpoint(path: &Path) -> rusqlite::Result<Frames> {
         db.busy_timeout(Duration::ZERO)?;
         db.query_row("PRAGMA schema_version", [], |_| Ok(()))?;
         #[cfg(feature = "test-support")]
-        crate::storage_gate::sqlite_entry("backgroundPassiveCheckpoint");
+        crate::storage_gate::sqlite_entry("backgroundPassiveCheckpoint", path);
         db.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
             Ok(Frames {
                 busy: row.get(0)?,

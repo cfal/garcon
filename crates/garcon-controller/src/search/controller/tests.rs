@@ -723,6 +723,8 @@ async fn sequential_appends_remain_linear_in_appended_rows() {
             tokio::time::timeout(Duration::from_secs(120), async {
                 for prefix_rows in PREFIXES {
                     let f = Fixture::new(&["linear"]);
+                    let recorder =
+                        garcon_ledger::storage_gate::Recorder::install(f._workspace.path());
                     let view = seed(
                         &f.store,
                         "linear",
@@ -749,7 +751,11 @@ async fn sequential_appends_remain_linear_in_appended_rows() {
                     };
                     let resync = f.controller.resync_tail.borrow().clone().unwrap();
                     resync.wait().await;
-                    assert_eq!(f.store.replayed_rows(), prefix_rows, "prefix {prefix_rows}");
+                    assert_eq!(
+                        recorder.replayed_rows(),
+                        prefix_rows,
+                        "prefix {prefix_rows}"
+                    );
                     assert_eq!(
                         count("search_chunks"),
                         prefix_rows as i64,
@@ -764,7 +770,7 @@ async fn sequential_appends_remain_linear_in_appended_rows() {
                     let mut series = Vec::new();
                     for round in 0..ROUNDS {
                         let (read, chunks, fts) = (
-                            f.store.replayed_rows(),
+                            recorder.replayed_rows(),
                             count("search_chunks"),
                             count("search_chunks_fts"),
                         );
@@ -787,7 +793,7 @@ async fn sequential_appends_remain_linear_in_appended_rows() {
                         let append = f.controller.chat_tails.borrow()["linear"].clone();
                         append.wait().await;
                         series.push(AppendWork {
-                            rows_read: f.store.replayed_rows() - read,
+                            rows_read: recorder.replayed_rows() - read,
                             chunks: count("search_chunks") - chunks,
                             fts: count("search_chunks_fts") - fts,
                             indexed_through: f.controller.admissions.borrow().indexed["linear"]

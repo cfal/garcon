@@ -107,10 +107,6 @@ pub struct TranscriptLedgerStore {
     shutdown: Cell<bool>,
     create_view_id: Rc<dyn Fn() -> LedgerResult<TranscriptViewId>>,
     now: Rc<dyn Fn() -> LedgerResult<String>>,
-    #[cfg(feature = "test-support")]
-    replayed_rows: Cell<u64>,
-    #[cfg(feature = "test-support")]
-    tail_scan_observer: RefCell<Option<crate::storage_gate::TailScanObserver>>,
 }
 
 struct StoreState {
@@ -168,10 +164,6 @@ impl TranscriptLedgerStore {
             now: options
                 .now
                 .unwrap_or_else(|| Rc::new(|| Ok(to_iso_string(SystemClock.now_ms())?))),
-            #[cfg(feature = "test-support")]
-            replayed_rows: Cell::new(0),
-            #[cfg(feature = "test-support")]
-            tail_scan_observer: RefCell::default(),
         })
     }
 

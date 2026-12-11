@@ -128,7 +128,10 @@ fn insert_rows<'a>(
             .map_err(as_error)?;
         #[cfg(feature = "test-support")]
         if index == 0 && has_second_row {
-            timing = crate::storage_gate::enter_io(crate::storage_gate::IoKind::BulkStage, db);
+            timing = Some(crate::storage_gate::enter_db_io(
+                crate::storage_gate::IoKind::BulkStage,
+                db,
+            ));
         }
     }
     #[cfg(feature = "test-support")]

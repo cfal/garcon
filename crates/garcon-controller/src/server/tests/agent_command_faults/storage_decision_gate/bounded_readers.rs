@@ -116,7 +116,7 @@ async fn arm_activity<'a>(gate: &'a Gate<'_>, spec: TrialSpec) -> CellTrial<'a> 
         )
     } else {
         observe_sqlite(
-            gate.recorder,
+            &gate.recorder,
             gate.database(&chat),
             IoKind::ActivityBetweenPages,
         )
@@ -280,8 +280,8 @@ async fn arm_tail<'a>(gate: &'a Gate<'_>, spec: TrialSpec) -> (CellTrial<'a>, St
         release,
         continued,
     } = gate
-        .store
-        .observe_next_tail_scan_for_test(&chat, spec.held)
+        .recorder
+        .observe_next_tail_scan(&chat, spec.held)
         .unwrap();
     let operation_id = tail.intent.operation_id.clone();
     let cell = CellTrial {
@@ -393,10 +393,7 @@ async fn rejected_tail(gate: &Gate<'_>, chat: &str, stale: bool) -> ScanRejectio
     let pin = gate.store.pin_installed(&tail.key).unwrap();
     let TailScanObservation {
         entered, release, ..
-    } = gate
-        .store
-        .observe_next_tail_scan_for_test(chat, true)
-        .unwrap();
+    } = gate.recorder.observe_next_tail_scan(chat, true).unwrap();
     let mut scan = std::pin::pin!(apply_boundary(gate, chat));
     let entry = tokio::select! {
         entry = timeout(WAIT, entered) => entry.unwrap().unwrap(),
@@ -469,6 +466,7 @@ async fn activity_leaf_retires_before_the_driver_releases_the_reader() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let controller = start_managed_controller(root.path(), 10).await;
+            let _recorder = Recorder::install(root.path());
             let gate = serving_gate(&controller, root.path()).await;
             let _loop_marker = gate.recorder.mark_controller_loop();
             let CellTrial {
@@ -516,6 +514,7 @@ async fn unlocked_tail_requires_the_real_page_bound_and_yield() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let controller = start_managed_controller(root.path(), 10).await;
+            let _recorder = Recorder::install(root.path());
             let gate = serving_gate(&controller, root.path()).await;
             let _loop_marker = gate.recorder.mark_controller_loop();
             let tail = seed_tail(&gate, CHAT).await;
@@ -524,10 +523,7 @@ async fn unlocked_tail_requires_the_real_page_bound_and_yield() {
                 mut entered,
                 release,
                 mut continued,
-            } = gate
-                .store
-                .observe_next_tail_scan_for_test(CHAT, false)
-                .unwrap();
+            } = gate.recorder.observe_next_tail_scan(CHAT, false).unwrap();
             assert!(release.is_none());
             let mut scan = Box::pin(apply_boundary(&gate, CHAT));
             let first_poll = futures::poll!(scan.as_mut());
@@ -563,6 +559,7 @@ async fn tail_rejections_keep_the_actual_durable_boundary() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let controller = start_managed_controller(root.path(), 10).await;
+            let _recorder = Recorder::install(root.path());
             let gate = serving_gate(&controller, root.path()).await;
             let _loop_marker = gate.recorder.mark_controller_loop();
             let stale = rejected_tail(&gate, CHAT, true).await;

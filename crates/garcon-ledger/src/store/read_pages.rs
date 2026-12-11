@@ -20,7 +20,7 @@ use super::{
 };
 
 #[cfg(feature = "test-support")]
-use crate::storage_gate::{TailScanObservation, TailScanObserver, TailScanPage};
+use crate::storage_gate::TailScanPage;
 
 pub(super) const STORED_COLUMNS: &str =
     "view_id, ordinal, kind, at, client_message_id, payload_json";
@@ -35,21 +35,6 @@ pub(super) fn validate_page_limit(limit: u64) -> LedgerResult<()> {
 }
 
 impl TranscriptLedgerStore {
-    #[cfg(feature = "test-support")]
-    pub fn observe_next_tail_scan_for_test(
-        &self,
-        chat_id: &str,
-        held: bool,
-    ) -> LedgerResult<TailScanObservation> {
-        let mut armed = self.tail_scan_observer.borrow_mut();
-        if armed.as_ref().is_some_and(TailScanObserver::is_armed) {
-            return Err("A tail scan is already armed".into());
-        }
-        let (observer, observation) = TailScanObserver::new(chat_id, held);
-        *armed = Some(observer);
-        Ok(observation)
-    }
-
     #[cfg(feature = "test-support")]
     pub fn rows_after(
         &self,
@@ -110,10 +95,10 @@ impl TranscriptLedgerStore {
             Ok(entry.next_ordinal - 1)
         })?;
         #[cfg(feature = "test-support")]
-        let mut observer = self
-            .tail_scan_observer
-            .borrow_mut()
-            .take_if(|probe| probe.chat_id == chat_id);
+        let mut observer = crate::storage_gate::tail_scan(
+            chat_id,
+            std::path::Path::new(&self.state.borrow().connections.root_directory),
+        );
         while after < through {
             #[cfg(feature = "test-support")]
             let mut first_page = None;
@@ -230,14 +215,11 @@ impl TranscriptLedgerStore {
             )
         })?;
         #[cfg(feature = "test-support")]
-        self.replayed_rows
-            .set(self.replayed_rows.get() + rows.len() as u64);
+        crate::storage_gate::replayed(
+            rows.len(),
+            std::path::Path::new(&self.state.borrow().connections.root_directory),
+        );
         Ok(rows)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn replayed_rows(&self) -> u64 {
-        self.replayed_rows.get()
     }
 
     pub(crate) fn notice_rows_in_range(

@@ -1,19 +1,8 @@
-use std::time::Instant;
+use std::{sync::Weak, time::Instant};
 
 use tokio::sync::oneshot;
 
-use super::CONTROLLER_LOOP;
-
-#[derive(Clone, Copy)]
-pub struct TailScanPage {
-    pub started: Instant,
-    pub completed: Instant,
-    pub entered_on_loop: bool,
-    pub rows: usize,
-    pub after_ordinal: u64,
-    pub last_ordinal: u64,
-    pub through_ordinal: u64,
-}
+use super::{State, TailScanPage};
 
 pub struct TailScanEntry {
     pub at: Instant,
@@ -34,8 +23,9 @@ pub struct TailScanObservation {
     pub continued: oneshot::Receiver<TailScanContinuation>,
 }
 
-pub(crate) struct TailScanObserver {
-    pub chat_id: String,
+pub struct TailScanObserver {
+    pub(super) chat_id: String,
+    state: Weak<State>,
     entered: Option<oneshot::Sender<TailScanEntry>>,
     release: Option<oneshot::Receiver<()>>,
     continued: Option<oneshot::Sender<TailScanContinuation>>,
@@ -44,7 +34,11 @@ pub(crate) struct TailScanObserver {
 }
 
 impl TailScanObserver {
-    pub(crate) fn new(chat_id: &str, held: bool) -> (Self, TailScanObservation) {
+    pub(super) fn new(
+        chat_id: &str,
+        held: bool,
+        state: Weak<State>,
+    ) -> (Self, TailScanObservation) {
         let (send_entered, entered) = oneshot::channel();
         let (send_continued, continued) = oneshot::channel();
         let (release, wait) = if held {
@@ -56,6 +50,7 @@ impl TailScanObserver {
         (
             Self {
                 chat_id: chat_id.into(),
+                state,
                 entered: Some(send_entered),
                 release: wait,
                 continued: Some(send_continued),
@@ -70,12 +65,14 @@ impl TailScanObserver {
         )
     }
 
-    pub(crate) fn is_armed(&self) -> bool {
+    pub(super) fn is_armed(&self) -> bool {
         self.entered
             .as_ref()
             .is_some_and(|entry| !entry.is_closed())
     }
+}
 
+impl TailScanObserver {
     pub(crate) fn start_page(&mut self, after: u64) -> Option<(Instant, bool)> {
         let now = Instant::now();
         if let Some(resumed) = self.resumed.take()
@@ -89,7 +86,12 @@ impl TailScanObserver {
                 next_page_after_ordinal: after,
             });
         }
-        self.entered.is_some().then(|| (now, CONTROLLER_LOOP.get()))
+        self.entered.is_some().then(|| {
+            (
+                now,
+                self.state.upgrade().is_some_and(|state| state.on_loop()),
+            )
+        })
     }
 
     pub(crate) async fn between_pages(&mut self, page: TailScanPage) {

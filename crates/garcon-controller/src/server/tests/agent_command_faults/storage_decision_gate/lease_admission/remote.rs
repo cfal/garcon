@@ -291,7 +291,7 @@ async fn arm_remote_trial<'a>(
     } else if spec.held {
         wait_for_sqlite_hold(gate.store.hold_next_cold_open_for_test(COLD).unwrap())
     } else {
-        observe_sqlite(gate.recorder, gate.database(COLD), IoKind::ColdOpen)
+        observe_sqlite(&gate.recorder, gate.database(COLD), IoKind::ColdOpen)
     };
     let (latched, latch) = oneshot::channel();
     let released = Arc::new(AtomicBool::new(false));
@@ -573,7 +573,7 @@ async fn held_remote_callbacks_keep_the_two_bound_terminals_in_both_directions()
     let root = tempfile::tempdir().unwrap();
     LocalSet::new()
         .run_until(async {
-            let recorder = Recorder::install();
+            let recorder = Recorder::install(root.path());
             let _marker = recorder.mark_controller_loop();
             let logs = Logs::default();
             let resources = ControllerResources::default();
@@ -593,7 +593,7 @@ async fn held_remote_callbacks_keep_the_two_bound_terminals_in_both_directions()
                 root: root.path(),
                 store: commands.transcript_store.clone(),
                 ledger: commands.transcript_service.clone(),
-                recorder,
+                recorder: Recorder::clone(&recorder),
                 client: Client::register(controller.address).await,
                 logs,
             };

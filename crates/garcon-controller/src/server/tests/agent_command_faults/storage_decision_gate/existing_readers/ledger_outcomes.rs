@@ -11,6 +11,7 @@ async fn managed_metadata_restores_a_terminal_after_restart_but_not_on_its_succe
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let controller = start_managed_controller(root.path(), 10).await;
+            let _recorder = Recorder::install(root.path());
             let gate = serving_gate(&controller, root.path()).await;
             let (key, view) = seed_writer(&gate, TARGET).await;
             let pin = gate.store.pin_installed(&key).unwrap();

@@ -60,7 +60,7 @@ struct Gate<'a> {
     root: &'a Path,
     store: Rc<TranscriptLedgerStore>,
     ledger: Rc<TranscriptLedgerService>,
-    recorder: &'static Recorder,
+    recorder: Recorder,
     client: Client,
     logs: Logs,
 }
@@ -254,8 +254,6 @@ async fn collects_physical_lifecycle_cells() {
 
     LocalSet::new()
         .run_until(async {
-            let recorder = Recorder::shared();
-            let loop_marker = recorder.mark_controller_loop();
             let control = std::env::var("GARCON_GATE_LIFECYCLE_INLINE_CONTROL").ok();
             let selected = |cell| control.as_deref().is_none_or(|target| target == cell);
             let mut cells = std::collections::BTreeMap::<String, [usize; 2]>::new();
@@ -295,6 +293,8 @@ async fn collects_physical_lifecycle_cells() {
             };
             for limit in [1, 10] {
                 let root = tempfile::tempdir().unwrap();
+                let recorder = Recorder::install(root.path());
+                let _loop_marker = recorder.mark_controller_loop();
                 let logs = Logs::default();
                 let controller = start_managed_with_logs(root.path(), limit, logs.clone()).await;
                 let mut gate = serving_gate(&controller, root.path()).await;
@@ -318,7 +318,6 @@ async fn collects_physical_lifecycle_cells() {
             }
             assert_eq!(cells.len(), if control.is_some() { 1 } else { 4 });
             assert!(cells.values().all(|&counts| counts == [3, 10]));
-            drop(loop_marker);
             if control.is_some() {
                 return;
             }

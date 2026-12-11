@@ -130,6 +130,7 @@ async fn continuation_refuses_an_unsettled_startup_delete_before_command_accepta
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let controller = start_managed_controller(root.path(), 10).await;
+            let _recorder = Recorder::install(root.path());
             let gate = serving_gate(&controller, root.path()).await;
             seed_writer(&gate, HEALTHY_CHAT).await;
             seed_writer(&gate, CHAT).await;
@@ -218,7 +219,7 @@ async fn prove_handoff_full(disconnect: bool) {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let recorder = Recorder::shared();
+            let recorder = Recorder::install(root.path());
             let _loop_marker = recorder.mark_controller_loop();
             let before = recorder.loop_io();
             let controller = start_managed_controller(root.path(), 10).await;
@@ -313,7 +314,7 @@ async fn prove_handoff_full(disconnect: bool) {
             assert!(matches!(rows[head.ordinal as usize].data, LedgerRowData::AgentSwitch { .. }));
             assert_eq!(gate.store.high_watermark(CHAT).unwrap().view_id, head.view_id);
             drop(pin);
-            assert_completed_hold(recorder, before, IoKind::FullCheckpoint, witness.await.unwrap());
+            assert_completed_hold(&recorder, before, IoKind::FullCheckpoint, witness.await.unwrap());
             controller.shutdown().await.unwrap();
         })
         .await;
@@ -326,6 +327,7 @@ async fn handoff_full_leaves_the_journal_unchanged_when_a_disk_reader_blocks_che
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let controller = start_managed_controller(root.path(), 10).await;
+            let _recorder = Recorder::install(root.path());
             let gate = serving_gate(&controller, root.path()).await;
             let (key, view) = seed_writer(&gate, CHAT).await;
             let pin = gate.store.pin_installed(&key).unwrap();

@@ -73,7 +73,7 @@ pub(super) async fn capture_gate() {
     let root = tempfile::tempdir().unwrap();
     LocalSet::new()
         .run_until(async {
-            let recorder = Recorder::install();
+            let recorder = Recorder::install(root.path());
             let marker = recorder.mark_controller_loop();
             let logs = Logs::default();
             let provider = Rc::new(Provider::default());

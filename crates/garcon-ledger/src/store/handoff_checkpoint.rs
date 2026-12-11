@@ -1,6 +1,9 @@
 use std::rc::Rc;
 
-use garcon_base::panic_containment::contain_sync;
+use garcon_base::panic_containment::{
+    contain_sync,
+    test_fault::{self, Reached},
+};
 use rusqlite::OptionalExtension;
 
 use crate::{
@@ -10,6 +13,7 @@ use crate::{
     contracts::LedgerCheckpoint,
     errors::LedgerError,
     failure_fences::{ReadFence, StagedWriteError},
+    fault_points,
     sqlite_operations::{LedgerResult, non_negative_integer, run_query},
 };
 
@@ -45,15 +49,14 @@ impl TranscriptLedgerStore {
                 if let Err(error) = require_current(&entry) {
                     return store.finish_return(ticket, entry, Err(error));
                 }
-                #[cfg(feature = "test-support")]
-                let inline = entry.db.path().is_some_and(|path| {
-                    use crate::storage_gate::{InlineIoKind, is_inline_io_armed};
-                    is_inline_io_armed(InlineIoKind::FullCheckpoint, std::path::Path::new(path))
-                });
+                let inline = test_fault::reach_blocking(
+                    fault_points::FULL_CHECKPOINT_INLINE,
+                    entry.db.path().unwrap_or_default(),
+                ) == Reached::Fail;
                 let checkpoint = move || {
                     let read = match contain_sync("ledger.handoff.full", || {
-                        run_query(|| {
-                            entry.db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT)?;
+                        run_query(&entry.db, |db| {
+                            db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT)?;
                             read_head(&entry)
                         })
                         .map_err(OpenFailure::capture)
@@ -72,14 +75,11 @@ impl TranscriptLedgerStore {
                     let restored = restore_checked_out_writer(&entry.db);
                     (entry, restored.and(read))
                 };
-                #[cfg(feature = "test-support")]
                 let returned = if inline {
                     Ok(checkpoint())
                 } else {
                     tokio::task::spawn_blocking(checkpoint).await
                 };
-                #[cfg(not(feature = "test-support"))]
-                let returned = tokio::task::spawn_blocking(checkpoint).await;
                 let (entry, read) = match returned {
                     Ok(owned) => owned,
                     Err(join) => {
@@ -115,8 +115,8 @@ type CheckpointRead = (Option<CheckpointFrames>, Option<CheckpointHead>);
 
 fn checkpoint_frames(entry: &ConnectionEntry) -> rusqlite::Result<Option<CheckpointFrames>> {
     #[cfg(feature = "test-support")]
-    let receipt =
-        crate::storage_gate::enter_io(crate::storage_gate::IoKind::FullCheckpoint, &entry.db);
+    let operation =
+        crate::storage_gate::enter_db_io(crate::storage_gate::IoKind::FullCheckpoint, &entry.db);
     let frames = entry
         .db
         .query_row("PRAGMA wal_checkpoint(FULL)", [], |row| {
@@ -124,9 +124,7 @@ fn checkpoint_frames(entry: &ConnectionEntry) -> rusqlite::Result<Option<Checkpo
         })
         .optional();
     #[cfg(feature = "test-support")]
-    if let Some(receipt) = receipt {
-        receipt.finish(matches!(frames, Ok(Some((0, log, done))) if log == done));
-    }
+    operation.finish(matches!(frames, Ok(Some((0, log, done))) if log == done));
     frames
 }
 

@@ -210,12 +210,12 @@ async fn pinned_close_or_full_arbitrates_delete_and_drains_without_duplicate_phy
 
     LocalSet::new()
         .run_until(async {
-            let recorder = Recorder::shared();
-            let _loop_marker = recorder.mark_controller_loop();
             for mode in [DrainMode::Reset, DrainMode::Shutdown] {
                 for full in [false, true] {
                     for delete_first in [false, true] {
                         let root = tempfile::tempdir().unwrap();
+                        let recorder = Recorder::install(root.path());
+                        let _loop_marker = recorder.mark_controller_loop();
                         let store = Rc::new(
                             TranscriptLedgerStore::new_managed(
                                 root.path().to_str().unwrap(),
@@ -343,10 +343,10 @@ async fn delete_first_remains_a_transfer_during_rename_even_if_drain_begins() {
 
     LocalSet::new()
         .run_until(async {
-            let recorder = Recorder::shared();
-            let _loop_marker = recorder.mark_controller_loop();
             for mode in [DrainMode::Reset, DrainMode::Shutdown] {
                 let root = tempfile::tempdir().unwrap();
+                let recorder = Recorder::install(root.path());
+                let _loop_marker = recorder.mark_controller_loop();
                 let store = Rc::new(
                     TranscriptLedgerStore::new_managed(
                         root.path().to_str().unwrap(),
@@ -405,9 +405,9 @@ async fn full_sql_failure_returns_the_writer_into_the_terminal_delete_fence() {
 
     LocalSet::new()
         .run_until(async {
-            let recorder = Recorder::shared();
-            let _loop_marker = recorder.mark_controller_loop();
             let root = tempfile::tempdir().unwrap();
+            let recorder = Recorder::install(root.path());
+            let _loop_marker = recorder.mark_controller_loop();
             let directory =
                 crate::directories::ensure_ledger_root_directory(root.path().to_str().unwrap())
                     .unwrap();
@@ -479,9 +479,9 @@ async fn prospect_close_does_not_prune_the_pending_delete_before_rename() {
 
     LocalSet::new()
         .run_until(async {
-            let recorder = Recorder::shared();
-            let _loop_marker = recorder.mark_controller_loop();
             let root = tempfile::tempdir().unwrap();
+            let recorder = Recorder::install(root.path());
+            let _loop_marker = recorder.mark_controller_loop();
             let store = Rc::new(
                 TranscriptLedgerStore::new_managed(
                     root.path().to_str().unwrap(),

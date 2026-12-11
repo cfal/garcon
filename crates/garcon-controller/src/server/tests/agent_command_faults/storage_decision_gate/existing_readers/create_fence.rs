@@ -135,8 +135,9 @@ async fn assert_unaccepted(controller: &Controller, create: Create) {
 }
 
 async fn exercise_create_gate(create: Create) {
-    let _marker = Recorder::shared().mark_controller_loop();
     let root = tempfile::tempdir().unwrap();
+    let recorder = Recorder::install(root.path());
+    let _marker = recorder.mark_controller_loop();
     let controller = start_managed_controller(root.path(), 10).await;
     let gate = serving_gate(&controller, root.path()).await;
     let (_, source_view) = seed_writer(&gate, HEALTHY_CHAT).await;
