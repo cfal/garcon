@@ -68,10 +68,11 @@ impl Queue {
         if let Some(existing) = self.take(&item.chat_id) {
             item.urgent |= existing.urgent;
         }
-        let urgent_end = self.items.iter().take_while(|queued| queued.urgent).count();
         let at = match (item.urgent, placement) {
             (true, Placement::Front) => 0,
-            (true, Placement::Back) | (false, Placement::Front) => urgent_end,
+            (true, Placement::Back) | (false, Placement::Front) => {
+                self.items.iter().take_while(|queued| queued.urgent).count()
+            }
             (false, Placement::Back) => self.items.len(),
         };
         if item.kind == ItemKind::Migrate {
