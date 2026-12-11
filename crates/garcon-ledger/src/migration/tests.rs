@@ -42,6 +42,33 @@ use crate::{
 pub(super) const AT: &str = "2026-12-01T00:00:00.000Z";
 pub(super) const WAIT: Duration = Duration::from_secs(20);
 
+#[test]
+fn migration_digests_keep_lowercase_hex_with_leading_zeroes() {
+    let row = StoredLedgerRow {
+        view_id: "digest-view".into(),
+        ordinal: garcon_js::Number(1.0),
+        kind: "notice".into(),
+        at: AT.into(),
+        client_message_id: None,
+        payload_json: r#"{"providerMeta":null,"value":{"message":"synthetic 29","detail":{}}}"#
+            .into(),
+    };
+    let mut digest = super::digest::RowDigest::new();
+    digest.add(&row, None).unwrap();
+    assert_eq!(
+        digest.finish(),
+        "007d07641e6a0703b88df9cf2436d9e82bc26fa24cd02d79d80f1b41e8c73127"
+    );
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("synthetic");
+    std::fs::write(&path, b"synthetic 84").unwrap();
+    assert_eq!(
+        super::files::sha256_file_unpaced(&path, &BuildControl::new(100)).unwrap(),
+        "0026775cc4145ea9fd5d052b37f5cc3cd2bd6c5877a7163a6eeed79c65e67ca0"
+    );
+}
+
 #[derive(Default)]
 pub(crate) struct CutoverGate {
     reached: Rc<tokio::sync::Notify>,
