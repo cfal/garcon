@@ -111,7 +111,6 @@ pub fn read_anchor_batch(
         backward,
         progress,
         rows: Vec::new(),
-        visited: 0,
         stop: None,
         should_yield,
     };
@@ -171,9 +170,6 @@ pub fn read_anchor_batch(
     if let Some(stop) = batch.stop {
         return Ok(batch.finish(stop));
     }
-    if batch.rows.len() == ANCHOR_SCAN_BATCH_ROWS {
-        return Ok(batch.finish(AnchorBatchStop::Yield));
-    }
     Err(std::io::Error::other("Transcript anchor scan ended before its fixed history edge").into())
 }
 
@@ -182,7 +178,6 @@ struct AnchorBatch<'a, Yield> {
     backward: bool,
     progress: AnchorScanProgress,
     rows: Vec<LedgerRow>,
-    visited: usize,
     stop: Option<AnchorBatchStop>,
     should_yield: Yield,
 }
@@ -206,10 +201,6 @@ impl<Yield: FnMut() -> bool> AnchorBatch<'_, Yield> {
     }
 
     fn accept(&mut self, stored: StoredLedgerRow) -> LedgerResult<ControlFlow<()>> {
-        if self.visited == ANCHOR_SCAN_BATCH_ROWS {
-            return Ok(ControlFlow::Break(()));
-        }
-        self.visited += 1;
         let delta = if self.backward { -1.0 } else { 1.0 };
         if stored.ordinal.0 != self.progress.cursor_ordinal as f64 + delta {
             return Err(std::io::Error::other(
@@ -234,7 +225,7 @@ impl<Yield: FnMut() -> bool> AnchorBatch<'_, Yield> {
         if self.at_edge() {
             return Ok(self.stop(AnchorBatchStop::Exhausted));
         }
-        if (self.should_yield)() || self.visited == ANCHOR_SCAN_BATCH_ROWS {
+        if (self.should_yield)() || self.rows.len() == ANCHOR_SCAN_BATCH_ROWS {
             return Ok(self.stop(AnchorBatchStop::Yield));
         }
         Ok(ControlFlow::Continue(()))
