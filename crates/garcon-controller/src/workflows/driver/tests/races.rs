@@ -450,3 +450,83 @@ fn stop_fences_every_claimed_attempt_before_waiting_on_any_interrupt() {
         harness.close().await;
     });
 }
+
+const COPIES: &str = r#"
+local write = agent { id = "write", prompt = "Draft." }
+local fix = agent { id = "fix", fork_sources = { "write" }, prompt = "Revise." }
+local other = agent { id = "other", prompt = "Other." }
+local gate = user_decision { id = "gate", prompt = "Go?", choices = { { id = "go" } } }
+return workflow { name = "Copies", inputs = {}, run = function(wf)
+  local draft = write:run({})
+  return wf:parallel {
+    a = function() return fix:fork(draft.checkpoint, { n = "a" }).text end,
+    b = function() return fix:fork(draft.checkpoint, { n = "b" }).text end,
+    c = function() gate:ask({}); return other:run({}).text end,
+  }
+end }"#;
+
+#[test]
+fn copy_only_fork_uncertainty_releases_its_watch_and_stays_unknown() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(COPIES, 6).await;
+        harness.managed.watch_limit.set(Some(2));
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let write = harness.managed.dispatched(0).turn;
+        harness.managed.reply(Reply::ForkCopyUncertain);
+        harness.managed.reply(Reply::ForkCopyUncertain);
+        harness.managed.succeed(&write, "First draft");
+        harness.until_dispatched(3).await;
+        let attempts = harness
+            .until_attempts("two copy-only unknowns", |attempts| {
+                attempts.len() == 3
+                    && attempts
+                        .iter()
+                        .filter(|attempt| attempt.status == AttemptStatus::Unknown)
+                        .count()
+                        == 2
+            })
+            .await;
+        assert!(
+            attempts
+                .iter()
+                .filter(|attempt| attempt.status == AttemptStatus::Unknown)
+                .all(|attempt| !attempt.chat_confirmed)
+        );
+        until("released copy watches", || {
+            harness.managed.watches.borrow().is_empty()
+        })
+        .await;
+        until("no live copy attempts", || {
+            harness.driver.attempts.borrow().is_empty()
+        })
+        .await;
+        for _ in 0..3 {
+            harness.driver.wake(RUN);
+        }
+        settle_quietly().await;
+        assert_eq!(harness.managed.count(), 3);
+        let operations = harness.operations().await;
+        let gate = pending_decisions(&operations)[0].id.clone();
+        harness.decide(&gate, "go", WorkflowData::new()).await;
+        harness.until_dispatched(4).await;
+        let other = harness.managed.dispatched(3);
+        assert!(other.watched && other.claimed);
+        assert_eq!(other.command, "Other.");
+        harness.managed.succeed(&other.turn, "Other done");
+        harness
+            .until_operations("the unrelated completion", |ops| {
+                ops.iter().any(|op| {
+                    op.action_id == "other" && op.status == WorkflowOperationStatus::Completed
+                })
+            })
+            .await;
+        settle_quietly().await;
+        assert_eq!(harness.managed.count(), 4);
+        let run = harness.run().await;
+        assert_eq!(run.summary.status, RunStatus::Active);
+        assert_eq!(run.summary.attention.unknown, 2);
+        harness.close().await;
+    });
+}

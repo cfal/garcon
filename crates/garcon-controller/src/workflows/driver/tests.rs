@@ -254,6 +254,7 @@ pub(super) enum Reply {
     Accept,
     Refuse,
     Uncertain,
+    ForkCopyUncertain,
 }
 
 #[derive(Debug, Clone)]
@@ -284,7 +285,8 @@ pub(super) struct FakeManaged {
     accepted: Cell<usize>,
     stops: RefCell<Vec<ManagedTurnKey>>,
     fenced_stops: RefCell<Vec<bool>>,
-    watches: RefCell<HashMap<String, mpsc::UnboundedSender<ManagedTurnEvent>>>,
+    watches: Rc<RefCell<HashMap<String, mpsc::UnboundedSender<ManagedTurnEvent>>>>,
+    watch_limit: Cell<Option<usize>>,
 }
 
 impl FakeManaged {
@@ -420,16 +422,29 @@ impl FakeManaged {
             Reply::Uncertain => Err(ManagedDispatchError::Uncertain(
                 "The executor link closed after scheduling.".into(),
             )),
+            Reply::ForkCopyUncertain => Err(ManagedDispatchError::ForkCopyUncertain(
+                "The executor link closed while copying the native session.".into(),
+            )),
         }
     }
 }
 
-struct FakeEvents(mpsc::UnboundedReceiver<ManagedTurnEvent>);
+struct FakeEvents {
+    events: mpsc::UnboundedReceiver<ManagedTurnEvent>,
+    chat_id: String,
+    watches: Rc<RefCell<HashMap<String, mpsc::UnboundedSender<ManagedTurnEvent>>>>,
+}
+
+impl Drop for FakeEvents {
+    fn drop(&mut self) {
+        self.watches.borrow_mut().remove(&self.chat_id);
+    }
+}
 
 #[async_trait(?Send)]
 impl TurnEvents for FakeEvents {
     async fn next(&mut self) -> Option<ManagedTurnEvent> {
-        self.0.recv().await
+        self.events.recv().await
     }
 }
 
@@ -442,9 +457,20 @@ impl ManagedExecution for FakeManaged {
                 chat_id: turn.chat_id.to_string(),
             });
         }
+        if self
+            .watch_limit
+            .get()
+            .is_some_and(|limit| watches.len() >= limit)
+        {
+            return Err(ManagedWatchError::TooManyWatches);
+        }
         let (sender, receiver) = mpsc::unbounded_channel();
         watches.insert(turn.chat_id.to_string(), sender);
-        Ok(Box::new(FakeEvents(receiver)))
+        Ok(Box::new(FakeEvents {
+            events: receiver,
+            chat_id: turn.chat_id.to_string(),
+            watches: self.watches.clone(),
+        }))
     }
 
     async fn start(
@@ -560,7 +586,8 @@ fn compose(journal: &Rc<WorkflowJournal>, budget: Option<EvaluationBudget>) -> C
         accepted: Cell::new(0),
         stops: RefCell::default(),
         fenced_stops: RefCell::default(),
-        watches: RefCell::default(),
+        watches: Rc::default(),
+        watch_limit: Cell::new(None),
     });
     let admission = Rc::new(FakeAdmission::default());
     let allocation_fails = Rc::new(Cell::new(false));
