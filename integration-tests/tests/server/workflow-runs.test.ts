@@ -1,0 +1,223 @@
+import { expect, test } from 'bun:test';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type {
+  WorkflowBundle, WorkflowDefinition, WorkflowFixture, WorkflowPreviewRequest, WorkflowPreviewResponse,
+  WorkflowRunDetail, WorkflowRunResponse, WorkflowRunsResponse, WorkflowSimulateRequest,
+  WorkflowSimulateResponse, WorkflowStartRequest, WorkflowValidateResponse,
+} from '../../../contract/workflow-types.js';
+import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
+import { claudeText } from '../../support/fake-claude-model.js';
+import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
+
+const base = '/api/v1/workflows';
+const bundle = (source: string): WorkflowBundle => ({ entry: 'main.lua', files: { 'main.lua': source } });
+const review = bundle(`
+local write = agent {id="write", prompt="Draft."}
+local fix = agent {id="fix", prompt="Revise.", fork_sources={"write","fix"}}
+local check = user_decision {id="review", prompt="Review.", choices={
+  {id="accept"}, {id="revise", fields={feedback="text"}}
+}}
+return workflow {name="Synthetic review", inputs={}, run=function(wf, inputs)
+  local draft = write:run {}
+  while true do
+    local verdict = check:ask {draft=draft.text}
+    if verdict.choice == "accept" then return draft.text end
+    draft = fix:fork(draft.checkpoint, {feedback=verdict.feedback})
+  end
+end}`);
+
+const fixtureFor = (actionId: string, occurrence: number, observation: WorkflowFixture['observation']): WorkflowFixture =>
+  ({ actionId, occurrence, branchPath: [], observation });
+
+test('scenario forks use exact prior completions and never create chats or live runs', async () => {
+  await withIntegrationFixture('workflow-simulation-isolation', async fixture => {
+    const sessions = (await fixture.client.listChats()).sessions;
+    const liveBefore = await fixture.client.get<WorkflowRunsResponse>(`${base}/runs`);
+    const source = { draftRevision: 9, bundle: review };
+    const valid = await fixture.client.post<WorkflowValidateResponse>(`${base}/validate`, source);
+    expect(valid.program?.actions.map(a => a.id).sort()).toEqual(['fix', 'review', 'write']);
+    const scenario = [
+      fixtureFor('write', 1, { agent: { text: 'First' } }),
+      fixtureFor('review', 1, { decision: { choice: 'revise', fields: { feedback: 'Second' } } }),
+      fixtureFor('fix', 1, { agent: { text: 'Second' } }),
+      fixtureFor('review', 2, { decision: { choice: 'revise', fields: { feedback: 'Third' } } }),
+      fixtureFor('fix', 2, { agent: { text: 'Third' } }),
+    ];
+    const request: WorkflowSimulateRequest = { ...source, inputs: {}, limits: { maxOperations: 16 }, scenario };
+    const simulate = (r: WorkflowSimulateRequest) => fixture.client.post<WorkflowSimulateResponse>(`${base}/simulate`, r);
+    const partial = await simulate(request);
+    expect(partial).toMatchObject({ kind: 'simulation', bundleDigest: valid.bundleDigest, status: 'awaiting-fixture',
+      pending: [{ actionId: 'review', occurrence: 3, branchPath: [] }] });
+    const complete = { ...request, scenario: [...scenario, fixtureFor('review', 3, { decision: { choice: 'accept', fields: {} } })] };
+    const trace = await simulate(complete);
+    expect(trace).toMatchObject({ result: 'Third', pending: [], status: 'completed', unusedFixtures: [], truncated: false });
+    const [draft, , second, , third] = trace.trace;
+    expect(second.forkFrom).toBe(draft.id);
+    expect(third.forkFrom).toBe(second.id);
+    expect(third.id).not.toBe(second.id);
+    expect(trace.trace.flatMap(op => op.attempts).every(attempt => attempt.chatId === undefined)).toBe(true);
+    expect(await simulate(complete)).toEqual(trace);
+    expect((await simulate({ ...request, limits: { maxOperations: 2 } })).status).toBe('budget-limited');
+    const liveAfter = await fixture.client.get<WorkflowRunsResponse>(`${base}/runs`);
+    expect(liveAfter.runs).toEqual(liveBefore.runs);
+    expect((await fixture.client.listChats()).sessions.map(s => s.id)).toEqual(sessions.map(s => s.id));
+  });
+}, 60_000);
+
+async function runDetail(fixture: IntegrationFixture, runId: string,
+  accept: (detail: WorkflowRunDetail) => boolean): Promise<WorkflowRunDetail> {
+  const until = performance.now() + 12_000;
+  for (;;) {
+    const detail = await fixture.client.get<WorkflowRunDetail>(`${base}/runs/detail?runId=${encodeURIComponent(runId)}`);
+    if (accept(detail) || performance.now() >= until) return detail;
+    await Bun.sleep(50);
+  }
+}
+
+test('two subscribers see the same keyed occurrences once, before producer completion', async () => {
+  await withIntegrationFixture('workflow-keyed-subscriptions', async fixture => {
+    const source = bundle(`local research=agent{id="research",prompt="Gather.",signals={finding={text="text"}}}
+local verify=agent{id="verify",prompt="Verify."}
+local audit=agent{id="audit",prompt="Audit."}
+return workflow{name="Findings",inputs={},run=function(wf)
+  return wf:each{producer=research,data={},signal="finding",consumers={
+    verify=function(item) return verify:run({item=item.data}).text end,
+    audit=function(item) return audit:run({item=item.data}).text end
+  }}
+end}`);
+    const signal = (key: string, text: string) => fixtureFor('research', 1,
+      { signal: { signalId: 'finding', key, data: { text } } });
+    const scenario = [signal('F-7', 'first'), signal('F-7', 'first'), signal('F-9', 'second')];
+    const simulate = (fixtures: WorkflowFixture[]) => fixture.client.post<WorkflowSimulateResponse>(base + '/simulate', {
+      bundle: source, draftRevision: 1, inputs: {}, scenario: fixtures, limits: { maxOperations: 12 },
+    } satisfies WorkflowSimulateRequest);
+    const intake = await simulate(scenario);
+    const consumers = intake.trace.filter(op => op.actionId !== 'research');
+    expect(consumers).toHaveLength(4);
+    const origins = consumers.map(op => {
+      const signal = op.causes.find(c => c.kind === 'signal');
+      expect(signal?.operationId).toBe(intake.trace.find(p => p.actionId === 'research')?.id);
+      return [op.actionId, signal?.itemKey].join(':');
+    }).sort();
+    expect(origins).toEqual(['audit:F-7', 'audit:F-9', 'verify:F-7', 'verify:F-9']);
+    expect(new Set(consumers.map(op => op.id)).size).toBe(4);
+    const complete = await simulate([...scenario, ...consumers.toReversed().map(op => ({
+      branchPath: op.branchPath, occurrence: op.occurrence, actionId: op.actionId,
+      observation: { agent: { text: op.id } },
+    })), fixtureFor('research', 1, { close: { signalId: 'finding' } }), fixtureFor('research', 1, { agent: { text: 'Done.' } })]);
+    expect(complete.status).toBe('completed');
+    expect(complete.trace).toHaveLength(5);
+    const conflicting = await simulate([signal('F-7', 'first'), signal('F-7', 'different')]);
+    expect(conflicting.diagnostics.length).toBeGreaterThan(0);
+    expect(conflicting.status).not.toBe('completed');
+  });
+}, 60_000);
+
+test('a published run keeps its pending decision across restart, republish and duplicate submissions', async () => {
+  await withIntegrationFixture('workflow-pending-restart', async fixture => {
+    const source = bundle(`local check=user_decision{id="choose",prompt="Continue?",choices={{id="yes"},{id="no"}}}
+return workflow{name="Synthetic choice",inputs={},run=function() return check:ask({}).choice end}`);
+    const post = <T>(path: string, body: unknown) => fixture.client.post<T>(base + path, body);
+    const definitionId = crypto.randomUUID();
+    const publish = { requestId: crypto.randomUUID(), definitionId, name: 'Synthetic choice', bundle: source };
+    const published = await post<WorkflowDefinition>('/definitions/publish', publish);
+    const intent: WorkflowPreviewRequest = {
+      source: { published: { definitionId, revision: published.revision } }, inputs: {}, budget: { maxLaunches: 4 },
+      target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'shell' },
+    };
+    const preview = await post<WorkflowPreviewResponse>('/preview', intent);
+    const start: WorkflowStartRequest = { ...intent, previewDigest: preview.previewDigest, confirmBypass: false, requestId: crypto.randomUUID() };
+    const { run } = await post<WorkflowRunResponse>('/runs', start);
+    expect((await post<WorkflowRunResponse>('/runs', start)).run.runId).toBe(run.runId);
+    const pending = await runDetail(fixture, run.runId, d => d.pending.length === 1);
+    expect(pending.run.status).toBe('awaiting-decision');
+    const [choice] = pending.pending;
+    const scenario = await post<WorkflowSimulateResponse>('/simulate', {
+      draftRevision: 1, bundle: source, inputs: {}, scenario: [], limits: { maxOperations: 4 },
+    } satisfies WorkflowSimulateRequest);
+    const simulated = scenario.pending[0];
+    expect(simulated.operationId).not.toBe(choice.operationId);
+    await rejectionOf(post('/runs/decide', { runId: run.runId, operationId: simulated.operationId,
+      choice: 'yes', fields: {}, requestId: crypto.randomUUID() }));
+    expect((await runDetail(fixture, run.runId, () => true)).pending).toEqual([choice]);
+    const updated = await post<WorkflowDefinition>('/definitions/publish', { ...publish, requestId: crypto.randomUUID(),
+      expectedRevision: published.revision, bundle: bundle('return workflow{name="Changed",inputs={},run=function() return "different" end}') });
+    expect(updated.bundleDigest).not.toBe(published.bundleDigest);
+    await fixture.crashAndRestartGarcon();
+    expect((await runDetail(fixture, run.runId, d => d.pending.length === 1)).pending).toEqual([choice]);
+    const answer = { requestId: crypto.randomUUID(), runId: run.runId, operationId: choice.operationId, choice: 'yes', fields: {} };
+    await post<WorkflowRunResponse>('/runs/decide', answer);
+    await post<WorkflowRunResponse>('/runs/decide', answer);
+    expect(await rejectionOf(post('/runs/decide', { ...answer, choice: 'no' }))).toMatchObject({ status: 409 });
+    const settled = await runDetail(fixture, run.runId, d => d.run.status === 'completed');
+    expect(settled).toMatchObject({ result: 'yes', run: { status: 'completed', bundleDigest: published.bundleDigest } });
+    expect(settled.trace).toHaveLength(1);
+    expect((await fixture.client.get<WorkflowRunsResponse>(`${base}/runs`)).runs).toHaveLength(1);
+  }, { projectRoots: 'separate' });
+}, 90_000);
+
+test('an inherited bypass needs one confirmation bound to the displayed source and budget', async () => {
+  const environment = await startScriptedClaudeTestEnvironment();
+  environment.model.scriptTurn([claudeText('Approved synthetic reply')]);
+  try {
+    await withIntegrationFixture('workflow-consent', async fixture => {
+      const source = bundle(`local writer=agent{id="write",prompt="Return a synthetic label."}
+return workflow{name="Synthetic request",inputs={},run=function() return writer:run({}).text end}`);
+      const intent: WorkflowPreviewRequest = {
+        source: { draft: { bundle: source } }, inputs: {}, budget: { maxLaunches: 2 },
+        target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
+      };
+      const preview = await fixture.client.post<WorkflowPreviewResponse>(base + '/preview', intent);
+      expect(preview.requiresBypassConfirmation).toBe(true);
+      expect(preview.actions).toMatchObject([{ actionId: 'write', executorId: intent.target.executorId,
+        permissionMode: 'bypassPermissions', inherited: expect.arrayContaining(['permissionMode']) }]);
+      const launch: WorkflowStartRequest = { ...intent, requestId: crypto.randomUUID(), previewDigest: preview.previewDigest, confirmBypass: true };
+      const post = (body: WorkflowStartRequest) => fixture.client.post<WorkflowRunResponse>(base + '/runs', body);
+      const previous = (await fixture.client.listChats()).sessions;
+      expect(await rejectionOf(post({ ...launch, confirmBypass: false }))).toBeDefined();
+      expect(await rejectionOf(post({ ...launch, budget: { maxLaunches: 3 } }))).toMatchObject({ status: 409 });
+      expect((await fixture.client.listChats()).sessions).toHaveLength(previous.length);
+      const { run } = await post(launch);
+      const settled = await runDetail(fixture, run.runId, d => d.run.status === 'completed');
+      expect(settled.result).toBe('Approved synthetic reply');
+      expect(settled.trace[0].attempts).toMatchObject([{ number: 1, status: 'completed', chatId: expect.any(String) }]);
+      expect((await post(launch)).run.runId).toBe(run.runId);
+      expect((await fixture.client.listChats()).sessions).toHaveLength(previous.length + 1);
+    }, {
+      projectRoots: 'separate', serverEnvironment: environment.serverEnvironment,
+      prepareControllerWorkspace: async dirs => {
+        await writeFile(join(dirs.workspace, 'project-settings.json'), JSON.stringify({
+          executionDefaults: { global: { permissionMode: 'bypassPermissions', thinkingMode: 'none', agentSettingsById: {} }, byAgent: {} },
+        }));
+      },
+    });
+  } finally {
+    environment.dispose();
+  }
+}, 90_000);
+
+test('a literal Shell workflow runs on its selected executor with arguments as data', async () => {
+  await withIntegrationFixture('workflow-shell', async fixture => {
+    const source = bundle(`local command=shell{id="print",script=[[printf '%s' "$GARCON_WORKFLOW_INPUT_JSON" > workflow-output.json]]}
+return workflow{name="Inspect data",inputs={label="text"},run=function(_, input) return command:run({label=input.label}).exit_code end}`);
+    const label = 'a $name; b "quoted"';
+    const intent: WorkflowPreviewRequest = {
+      source: { draft: { bundle: source } }, inputs: { label }, budget: { maxLaunches: 1 },
+      target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'shell' },
+    };
+    const preview = await fixture.client.post<WorkflowPreviewResponse>(base + '/preview', intent);
+    expect(preview.actions[0].script).toContain('$GARCON_WORKFLOW_INPUT_JSON');
+    const { run } = await fixture.client.post<WorkflowRunResponse>(base + '/runs', {
+      ...intent, requestId: crypto.randomUUID(), previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation,
+    });
+    const settled = await runDetail(fixture, run.runId, d => d.run.status === 'completed');
+    expect(settled.run.status).toBe('completed');
+    expect(settled.result).toBe(0);
+    expect(JSON.parse(await readFile(join(fixture.executionDirs.project, 'workflow-output.json'), 'utf8'))).toEqual({ label });
+    if (fixture.executionDirs.project !== fixture.dirs.project) {
+      expect(await Bun.file(join(fixture.dirs.project, 'workflow-output.json')).exists()).toBe(false);
+    }
+  }, { projectRoots: 'separate' });
+}, 60_000);
