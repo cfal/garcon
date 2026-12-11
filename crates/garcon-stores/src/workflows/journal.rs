@@ -531,6 +531,7 @@ fn block_on_mismatch(
             source: None,
         },
     };
+    fence_pending(db, run_id)?;
     db.prepare_cached(
         "UPDATE workflow_runs SET status = 'blocked', terminal_json = ?,
            journal_version = journal_version + 1, updated_at = ? WHERE id = ?",
@@ -809,7 +810,7 @@ pub(crate) fn settle(
     request: &SettleRequest,
     now: &str,
 ) -> FaultResult<SettleOutcome> {
-    run_state(db, &request.run_id)?;
+    let state = run_state(db, &request.run_id)?;
     let key = (
         request.run_id.as_str(),
         request.operation_id.as_str(),
@@ -818,6 +819,9 @@ pub(crate) fn settle(
     let status = attempt_state(db, key.0, key.1, key.2)?;
     if status != AttemptStatus::Claimed {
         return Ok(SettleOutcome::AlreadySettled { status });
+    }
+    if state.archived || state.status == RunStatus::Abandoned {
+        return record_fenced_settlement(db, key, &request.outcome, now);
     }
     match &request.outcome {
         AttemptOutcome::Settled { settlement } => {
@@ -845,6 +849,35 @@ pub(crate) fn settle(
             })
         }
     }
+}
+
+fn record_fenced_settlement(
+    db: &Connection,
+    key: (&str, &str, u32),
+    outcome: &AttemptOutcome,
+    now: &str,
+) -> FaultResult<SettleOutcome> {
+    let late = validation::payload("lateOutcome", outcome)?;
+    let (status, reason) = match outcome {
+        AttemptOutcome::Settled {
+            settlement: Settlement::Succeeded { .. },
+        } => (AttemptStatus::Succeeded, None),
+        AttemptOutcome::Settled {
+            settlement: Settlement::Failed { reason },
+        } => (AttemptStatus::Failed, Some(reason.as_str())),
+        AttemptOutcome::Unknown { reason } => (AttemptStatus::Unknown, Some(reason.as_str())),
+    };
+    if let Some(reason) = reason {
+        validation::reason(reason)?;
+    }
+    finish_attempt(db, key, status, reason, now)?;
+    db.prepare_cached(
+        "UPDATE workflow_attempts SET late_outcome_json = ?
+         WHERE run_id = ? AND operation_id = ? AND number = ?",
+    )?
+    .execute(params![late, key.0, key.1, key.2])?;
+    set_operation_status(db, key.0, key.1, WorkflowOperationStatus::Stopped)?;
+    Ok(SettleOutcome::RecordedLate)
 }
 
 pub(crate) fn reconcile(

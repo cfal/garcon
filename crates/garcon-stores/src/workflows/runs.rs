@@ -470,6 +470,17 @@ pub(crate) fn archive(
                 "A live workflow attempt must settle before the run can be archived.",
             ));
         }
+        if state.status != RunStatus::Abandoned
+            && db
+                .prepare_cached(
+                    "SELECT 1 FROM workflow_attempts WHERE run_id = ? AND status = 'unknown' LIMIT 1",
+                )?
+                .exists([&request.run_id])?
+        {
+            return Err(conflict(
+                "Reconcile or abandon attempts with unknown outcomes before archiving the run.",
+            ));
+        }
         let mark = RunMark {
             actor: request.receipt.actor.clone(),
             at: now.to_owned(),
