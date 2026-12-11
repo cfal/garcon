@@ -799,6 +799,46 @@
                 {
                   "acceptsApiProviderEndpoints": false,
                   "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
                   "defaultModel": "bash",
                   "defaultSettings": {
                     "ownerId": "shell",
@@ -859,7 +899,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:-aYGiZLDitcfkJv_OsnbcMpmLxT-njQNK8FIEx3N2Es\"",
+          "etag": "W/\"model-catalog:mItdQS0gT7XbM4QrJFOP0ji-Yuyng33LpI51J5Fyy6o\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{uuid1}}"
         },
@@ -1670,6 +1710,46 @@
                 {
                   "acceptsApiProviderEndpoints": false,
                   "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
                   "defaultModel": "bash",
                   "defaultSettings": {
                     "ownerId": "shell",
@@ -1730,7 +1810,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:-aYGiZLDitcfkJv_OsnbcMpmLxT-njQNK8FIEx3N2Es\"",
+          "etag": "W/\"model-catalog:mItdQS0gT7XbM4QrJFOP0ji-Yuyng33LpI51J5Fyy6o\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{uuid1}}"
         },
@@ -2494,7 +2574,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: nobody. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: nobody. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -3310,6 +3390,46 @@
                 {
                   "acceptsApiProviderEndpoints": false,
                   "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
                   "defaultModel": "bash",
                   "defaultSettings": {
                     "ownerId": "shell",
@@ -3370,7 +3490,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:-aYGiZLDitcfkJv_OsnbcMpmLxT-njQNK8FIEx3N2Es\"",
+          "etag": "W/\"model-catalog:mItdQS0gT7XbM4QrJFOP0ji-Yuyng33LpI51J5Fyy6o\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{uuid1}}"
         },
@@ -3522,7 +3642,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "etag": "W/\"model-catalog:-aYGiZLDitcfkJv_OsnbcMpmLxT-njQNK8FIEx3N2Es\"",
+          "etag": "W/\"model-catalog:mItdQS0gT7XbM4QrJFOP0ji-Yuyng33LpI51J5Fyy6o\"",
           "x-garcon-executor-instance": "{{uuid1}}"
         },
         "request": {
@@ -4332,6 +4452,46 @@
                 {
                   "acceptsApiProviderEndpoints": false,
                   "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
                   "defaultModel": "bash",
                   "defaultSettings": {
                     "ownerId": "shell",
@@ -4392,7 +4552,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:-aYGiZLDitcfkJv_OsnbcMpmLxT-njQNK8FIEx3N2Es\"",
+          "etag": "W/\"model-catalog:mItdQS0gT7XbM4QrJFOP0ji-Yuyng33LpI51J5Fyy6o\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{uuid1}}"
         },
@@ -5452,6 +5612,46 @@
                 {
                   "acceptsApiProviderEndpoints": false,
                   "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
                   "defaultModel": "bash",
                   "defaultSettings": {
                     "ownerId": "shell",
@@ -6319,6 +6519,46 @@
                   "supportsImages": false,
                   "supportsSteering": true,
                   "supportsUpdateProjectPath": true
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
                 },
                 {
                   "acceptsApiProviderEndpoints": false,
@@ -7218,6 +7458,46 @@
                   "supportsImages": false,
                   "supportsSteering": true,
                   "supportsUpdateProjectPath": true
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
                 },
                 {
                   "acceptsApiProviderEndpoints": false,
@@ -8187,6 +8467,46 @@
                 {
                   "acceptsApiProviderEndpoints": false,
                   "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
                   "defaultModel": "bash",
                   "defaultSettings": {
                     "ownerId": "shell",
@@ -8278,7 +8598,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:1XtzO6wg6ZvtSKzrkz7KvN4M9vKp3ORT1EQp-Kob-No\"",
+          "etag": "W/\"model-catalog:okGR3spGrf7egTJVWdRKot02mIV2za3JzKfcXuqAKvo\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
         },
@@ -9244,6 +9564,46 @@
               {
                 "acceptsApiProviderEndpoints": false,
                 "authLoginSupported": false,
+                "defaultModel": "default",
+                "defaultSettings": {
+                  "ownerId": "fx",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "executionPolicy": "conversation",
+                "fileAttachmentMimeTypes": [],
+                "generation": null,
+                "id": "fx",
+                "inputFormatByModel": {},
+                "kind": "agent",
+                "label": "Vercel fx",
+                "models": [],
+                "requiresStrictModelDiscovery": true,
+                "selectionLabel": "Model",
+                "settings": [],
+                "supportedPermissionModes": [
+                  "default"
+                ],
+                "supportedProtocols": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "supportsCompact": false,
+                "supportsFork": true,
+                "supportsForkAtMessage": true,
+                "supportsForkWhileRunning": true,
+                "supportsImages": false,
+                "supportsSteering": true,
+                "supportsUpdateProjectPath": false
+              },
+              {
+                "acceptsApiProviderEndpoints": false,
+                "authLoginSupported": false,
                 "defaultModel": "bash",
                 "defaultSettings": {
                   "ownerId": "shell",
@@ -9403,6 +9763,12 @@
               "nativeReady": false,
               "ready": false,
               "reason": "No native authentication or compatible API provider endpoint is configured."
+            },
+            "fx": {
+              "endpointReady": false,
+              "nativeReady": false,
+              "ready": false,
+              "reason": "Vercel fx CLI not found on this executor. Install fx or set GARCON_FX_BINARY."
             },
             "opencode": {
               "endpointReady": false,
@@ -10296,6 +10662,46 @@
                 {
                   "acceptsApiProviderEndpoints": false,
                   "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
                   "defaultModel": "bash",
                   "defaultSettings": {
                     "ownerId": "shell",
@@ -11166,6 +11572,46 @@
               {
                 "acceptsApiProviderEndpoints": false,
                 "authLoginSupported": false,
+                "defaultModel": "default",
+                "defaultSettings": {
+                  "ownerId": "fx",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "executionPolicy": "conversation",
+                "fileAttachmentMimeTypes": [],
+                "generation": null,
+                "id": "fx",
+                "inputFormatByModel": {},
+                "kind": "agent",
+                "label": "Vercel fx",
+                "models": [],
+                "requiresStrictModelDiscovery": true,
+                "selectionLabel": "Model",
+                "settings": [],
+                "supportedPermissionModes": [
+                  "default"
+                ],
+                "supportedProtocols": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "supportsCompact": false,
+                "supportsFork": true,
+                "supportsForkAtMessage": true,
+                "supportsForkWhileRunning": true,
+                "supportsImages": false,
+                "supportsSteering": true,
+                "supportsUpdateProjectPath": false
+              },
+              {
+                "acceptsApiProviderEndpoints": false,
+                "authLoginSupported": false,
                 "defaultModel": "bash",
                 "defaultSettings": {
                   "ownerId": "shell",
@@ -11315,7 +11761,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13807",
+          "content-length": "14517",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -12143,6 +12589,46 @@
                   "supportsImages": false,
                   "supportsSteering": true,
                   "supportsUpdateProjectPath": true
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
                 },
                 {
                   "acceptsApiProviderEndpoints": false,
@@ -13058,6 +13544,46 @@
                 {
                   "acceptsApiProviderEndpoints": false,
                   "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
                   "defaultModel": "bash",
                   "defaultSettings": {
                     "ownerId": "shell",
@@ -13191,7 +13717,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13807",
+          "content-length": "14517",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -14103,6 +14629,46 @@
                   "supportsImages": false,
                   "supportsSteering": true,
                   "supportsUpdateProjectPath": true
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
                 },
                 {
                   "acceptsApiProviderEndpoints": false,
@@ -15062,7 +15628,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: claude/. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: claude/. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -15086,7 +15652,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: claude/../models?agent=claude. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: claude/../models?agent=claude. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -15110,7 +15676,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: claude/../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: claude/../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -15134,7 +15700,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: claude/ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: claude/ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -15361,7 +15927,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: codex/. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: codex/. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -15385,7 +15951,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: codex/../models?agent=codex. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: codex/../models?agent=codex. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -15409,7 +15975,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: codex/../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: codex/../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -15433,7 +15999,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: codex/ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: codex/ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -15703,7 +16269,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: shell/. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: shell/. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -15727,7 +16293,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: shell/../models?agent=shell. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: shell/../models?agent=shell. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -15751,7 +16317,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: shell/../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: shell/../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -15775,7 +16341,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: shell/ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: shell/ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -15953,7 +16519,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: opencode/. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: opencode/. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -15977,7 +16543,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: opencode/../models?agent=opencode. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: opencode/../models?agent=opencode. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16001,7 +16567,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: opencode/../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: opencode/../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16025,7 +16591,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: opencode/ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: opencode/ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16203,7 +16769,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: amp/. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: amp/. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16227,7 +16793,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: amp/../models?agent=amp. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: amp/../models?agent=amp. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16251,7 +16817,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: amp/../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: amp/../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16275,7 +16841,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: amp/ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: amp/ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16461,7 +17027,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: direct-openai-compatible/. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: direct-openai-compatible/. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16485,7 +17051,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: direct-openai-compatible/../models?agent=direct-openai-compatible. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: direct-openai-compatible/../models?agent=direct-openai-compatible. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16509,7 +17075,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: direct-openai-compatible/../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: direct-openai-compatible/../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16533,7 +17099,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: direct-openai-compatible/ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: direct-openai-compatible/ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16692,7 +17258,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "213",
+          "content-length": "217",
           "content-type": "application/json;charset=utf-8",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
         },
@@ -16711,7 +17277,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: nobody/. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: nobody/. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16735,7 +17301,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: nobody/../models?agent=nobody. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: nobody/../models?agent=nobody. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16759,7 +17325,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: nobody/../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: nobody/../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16783,7 +17349,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: nobody/ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: nobody/ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16807,7 +17373,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: nobody. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: nobody. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16885,7 +17451,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13807",
+          "content-length": "14517",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -16905,7 +17471,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: /. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: /. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16929,7 +17495,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: /../models?agent=. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: /../models?agent=. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16953,7 +17519,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: /../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: /../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -16977,7 +17543,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: /ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: /ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -17789,6 +18355,46 @@
                   "supportsImages": false,
                   "supportsSteering": true,
                   "supportsUpdateProjectPath": true
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
                 },
                 {
                   "acceptsApiProviderEndpoints": false,
@@ -18825,7 +19431,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13807",
+          "content-length": "14517",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -19653,6 +20259,46 @@
                   "supportsImages": false,
                   "supportsSteering": true,
                   "supportsUpdateProjectPath": true
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
                 },
                 {
                   "acceptsApiProviderEndpoints": false,
@@ -20568,6 +21214,46 @@
                 {
                   "acceptsApiProviderEndpoints": false,
                   "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
                   "defaultModel": "bash",
                   "defaultSettings": {
                     "ownerId": "shell",
@@ -20891,7 +21577,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: claude/. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: claude/. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -20915,7 +21601,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: claude/../models?agent=claude. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: claude/../models?agent=claude. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -20939,7 +21625,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: claude/../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: claude/../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -20963,7 +21649,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: claude/ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: claude/ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -21798,7 +22484,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13807",
+          "content-length": "14517",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -22714,6 +23400,46 @@
                 {
                   "acceptsApiProviderEndpoints": false,
                   "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
                   "defaultModel": "bash",
                   "defaultSettings": {
                     "ownerId": "shell",
@@ -22847,7 +23573,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13807",
+          "content-length": "14517",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -23655,6 +24381,46 @@
                   "supportsImages": false,
                   "supportsSteering": true,
                   "supportsUpdateProjectPath": true
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
                 },
                 {
                   "acceptsApiProviderEndpoints": false,
@@ -24530,6 +25296,46 @@
                 {
                   "acceptsApiProviderEndpoints": false,
                   "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
                   "defaultModel": "bash",
                   "defaultSettings": {
                     "ownerId": "shell",
@@ -25397,6 +26203,46 @@
                   "supportsImages": false,
                   "supportsSteering": true,
                   "supportsUpdateProjectPath": true
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
                 },
                 {
                   "acceptsApiProviderEndpoints": false,
@@ -26272,6 +27118,46 @@
                 {
                   "acceptsApiProviderEndpoints": false,
                   "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
                   "defaultModel": "bash",
                   "defaultSettings": {
                     "ownerId": "shell",
@@ -27143,6 +28029,46 @@
                 {
                   "acceptsApiProviderEndpoints": false,
                   "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
                   "defaultModel": "bash",
                   "defaultSettings": {
                     "ownerId": "shell",
@@ -27479,7 +28405,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13807",
+          "content-length": "14517",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -28307,6 +29233,46 @@
                   "supportsImages": false,
                   "supportsSteering": true,
                   "supportsUpdateProjectPath": true
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
                 },
                 {
                   "acceptsApiProviderEndpoints": false,
@@ -29222,6 +30188,46 @@
                 {
                   "acceptsApiProviderEndpoints": false,
                   "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
                   "defaultModel": "bash",
                   "defaultSettings": {
                     "ownerId": "shell",
@@ -29407,7 +30413,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13807",
+          "content-length": "14517",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -30235,6 +31241,46 @@
                   "supportsImages": false,
                   "supportsSteering": true,
                   "supportsUpdateProjectPath": true
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
                 },
                 {
                   "acceptsApiProviderEndpoints": false,
@@ -31150,6 +32196,46 @@
                 {
                   "acceptsApiProviderEndpoints": false,
                   "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
                   "defaultModel": "bash",
                   "defaultSettings": {
                     "ownerId": "shell",
@@ -31301,7 +32387,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: direct-openai-compatible/. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: direct-openai-compatible/. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -31325,7 +32411,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: direct-openai-compatible/../models?agent=direct-openai-compatible. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: direct-openai-compatible/../models?agent=direct-openai-compatible. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -31349,7 +32435,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: direct-openai-compatible/../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: direct-openai-compatible/../auth.json. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -31373,7 +32459,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Unknown agent: direct-openai-compatible/ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, shell"
+            "error": "Unknown agent: direct-openai-compatible/ü-雪-😀. Available agents: claude, codex, direct-openai-responses-compatible, direct-openai-compatible, direct-anthropic-compatible, opencode, amp, cursor, antigravity, factory, pi, fx, shell"
           }
         },
         "headers": {
@@ -31532,7 +32618,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "13795",
+          "content-length": "14505",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -32357,6 +33443,46 @@
                 "supportsImages": false,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
+              },
+              {
+                "acceptsApiProviderEndpoints": false,
+                "authLoginSupported": false,
+                "defaultModel": "default",
+                "defaultSettings": {
+                  "ownerId": "fx",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "executionPolicy": "conversation",
+                "fileAttachmentMimeTypes": [],
+                "generation": null,
+                "id": "fx",
+                "inputFormatByModel": {},
+                "kind": "agent",
+                "label": "Vercel fx",
+                "models": [],
+                "requiresStrictModelDiscovery": true,
+                "selectionLabel": "Model",
+                "settings": [],
+                "supportedPermissionModes": [
+                  "default"
+                ],
+                "supportedProtocols": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "supportsCompact": false,
+                "supportsFork": true,
+                "supportsForkAtMessage": true,
+                "supportsForkWhileRunning": true,
+                "supportsImages": false,
+                "supportsSteering": true,
+                "supportsUpdateProjectPath": false
               },
               {
                 "acceptsApiProviderEndpoints": false,
@@ -33267,6 +34393,46 @@
               {
                 "acceptsApiProviderEndpoints": false,
                 "authLoginSupported": false,
+                "defaultModel": "default",
+                "defaultSettings": {
+                  "ownerId": "fx",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "executionPolicy": "conversation",
+                "fileAttachmentMimeTypes": [],
+                "generation": null,
+                "id": "fx",
+                "inputFormatByModel": {},
+                "kind": "agent",
+                "label": "Vercel fx",
+                "models": [],
+                "requiresStrictModelDiscovery": true,
+                "selectionLabel": "Model",
+                "settings": [],
+                "supportedPermissionModes": [
+                  "default"
+                ],
+                "supportedProtocols": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "supportsCompact": false,
+                "supportsFork": true,
+                "supportsForkAtMessage": true,
+                "supportsForkWhileRunning": true,
+                "supportsImages": false,
+                "supportsSteering": true,
+                "supportsUpdateProjectPath": false
+              },
+              {
+                "acceptsApiProviderEndpoints": false,
+                "authLoginSupported": false,
                 "defaultModel": "bash",
                 "defaultSettings": {
                   "ownerId": "shell",
@@ -33395,7 +34561,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1966",
+          "content-length": "2118",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -33486,6 +34652,12 @@
               "nativeReady": false,
               "ready": false,
               "reason": "No native authentication or compatible API provider endpoint is configured."
+            },
+            "fx": {
+              "endpointReady": false,
+              "nativeReady": false,
+              "ready": false,
+              "reason": "Vercel fx CLI not found on this executor. Install fx or set GARCON_FX_BINARY."
             },
             "opencode": {
               "endpointReady": false,
@@ -33620,6 +34792,12 @@
               "nativeReady": false,
               "ready": false,
               "reason": "No native authentication or compatible API provider endpoint is configured."
+            },
+            "fx": {
+              "endpointReady": false,
+              "nativeReady": false,
+              "ready": false,
+              "reason": "Vercel fx CLI not found on this executor. Install fx or set GARCON_FX_BINARY."
             },
             "opencode": {
               "endpointReady": false,
@@ -33767,7 +34945,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13807",
+          "content-length": "14517",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -34595,6 +35773,46 @@
                   "supportsImages": false,
                   "supportsSteering": true,
                   "supportsUpdateProjectPath": true
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
                 },
                 {
                   "acceptsApiProviderEndpoints": false,
@@ -35510,6 +36728,46 @@
                 {
                   "acceptsApiProviderEndpoints": false,
                   "authLoginSupported": false,
+                  "defaultModel": "default",
+                  "defaultSettings": {
+                    "ownerId": "fx",
+                    "schemaVersion": 1,
+                    "values": {}
+                  },
+                  "executionPolicy": "conversation",
+                  "fileAttachmentMimeTypes": [],
+                  "generation": null,
+                  "id": "fx",
+                  "inputFormatByModel": {},
+                  "kind": "agent",
+                  "label": "Vercel fx",
+                  "models": [],
+                  "requiresStrictModelDiscovery": true,
+                  "selectionLabel": "Model",
+                  "settings": [],
+                  "supportedPermissionModes": [
+                    "default"
+                  ],
+                  "supportedProtocols": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "supportsCompact": false,
+                  "supportsFork": true,
+                  "supportsForkAtMessage": true,
+                  "supportsForkWhileRunning": true,
+                  "supportsImages": false,
+                  "supportsSteering": true,
+                  "supportsUpdateProjectPath": false
+                },
+                {
+                  "acceptsApiProviderEndpoints": false,
+                  "authLoginSupported": false,
                   "defaultModel": "bash",
                   "defaultSettings": {
                     "ownerId": "shell",
@@ -35642,7 +36900,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "13795",
+          "content-length": "14505",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -36467,6 +37725,46 @@
                 "supportsImages": false,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
+              },
+              {
+                "acceptsApiProviderEndpoints": false,
+                "authLoginSupported": false,
+                "defaultModel": "default",
+                "defaultSettings": {
+                  "ownerId": "fx",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "executionPolicy": "conversation",
+                "fileAttachmentMimeTypes": [],
+                "generation": null,
+                "id": "fx",
+                "inputFormatByModel": {},
+                "kind": "agent",
+                "label": "Vercel fx",
+                "models": [],
+                "requiresStrictModelDiscovery": true,
+                "selectionLabel": "Model",
+                "settings": [],
+                "supportedPermissionModes": [
+                  "default"
+                ],
+                "supportedProtocols": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "supportsCompact": false,
+                "supportsFork": true,
+                "supportsForkAtMessage": true,
+                "supportsForkWhileRunning": true,
+                "supportsImages": false,
+                "supportsSteering": true,
+                "supportsUpdateProjectPath": false
               },
               {
                 "acceptsApiProviderEndpoints": false,
@@ -37373,6 +38671,46 @@
                 "supportsImages": false,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
+              },
+              {
+                "acceptsApiProviderEndpoints": false,
+                "authLoginSupported": false,
+                "defaultModel": "default",
+                "defaultSettings": {
+                  "ownerId": "fx",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "executionPolicy": "conversation",
+                "fileAttachmentMimeTypes": [],
+                "generation": null,
+                "id": "fx",
+                "inputFormatByModel": {},
+                "kind": "agent",
+                "label": "Vercel fx",
+                "models": [],
+                "requiresStrictModelDiscovery": true,
+                "selectionLabel": "Model",
+                "settings": [],
+                "supportedPermissionModes": [
+                  "default"
+                ],
+                "supportedProtocols": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "supportsCompact": false,
+                "supportsFork": true,
+                "supportsForkAtMessage": true,
+                "supportsForkWhileRunning": true,
+                "supportsImages": false,
+                "supportsSteering": true,
+                "supportsUpdateProjectPath": false
               },
               {
                 "acceptsApiProviderEndpoints": false,
