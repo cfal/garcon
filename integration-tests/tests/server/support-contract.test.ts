@@ -28,7 +28,9 @@ import { GarconApiError, GarconTestClient, isDefiniteStartRefusal } from '../../
 import { DEFAULT_REMOTE_FEATURE_SETTINGS, type RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import { StartupPreferencesObserver, StartupPreferencesRevisions } from '../../support/startup-preferences-observer.js';
 import { ExecutionBackendFixture, reusableListenPort } from '../../support/execution-backend.js';
-import { redactSensitiveEnvironmentText } from '../../support/garcon-process.js';
+import {
+  formatProcessLogs, pumpLines, redactSensitiveEnvironmentText, type ProcessLogLine,
+} from '../../support/garcon-process.js';
 import { fakeAnthropicRequestHeaders } from '../../support/anthropic-test-contract.js';
 import {
   createCodexRolloutFileName,
@@ -493,7 +495,7 @@ describe('integration support contracts', () => {
     expect(await rejectionOf(access(root))).toMatchObject({ code: 'ENOENT' });
   });
 
-  test('includes diagnostic extensions in failure artifacts', async () => {
+  test('includes diagnostic extensions and process log receive times in failure artifacts', async () => {
     let failure: unknown;
     try {
       await withIntegrationFixture('support-contract-extensions', async () => {
@@ -507,11 +509,23 @@ describe('integration support contracts', () => {
     expect((failure as Error).message).toContain('deliberate diagnostics failure');
     const artifactMatch = /Integration diagnostics: (\S+)/.exec((failure as Error).message);
     expect(artifactMatch).not.toBeNull();
-    const artifact = JSON.parse(await readFile(artifactMatch![1], 'utf8')) as {
-      extensions?: { marker?: string };
-    };
-    expect(artifact.extensions?.marker).toBe('extension-value');
-    await rm(artifactMatch![1], { force: true });
+    try {
+      const artifact = JSON.parse(await readFile(artifactMatch![1], 'utf8')) as {
+        extensions?: { marker?: string };
+        executionBackend: string;
+        processRuns: Array<{ serverLogs: string[] }>;
+        workerLogs: string[];
+      };
+      expect(artifact.extensions?.marker).toBe('extension-value');
+      const serverLogs = artifact.processRuns.flatMap(run => run.serverLogs);
+      expect(serverLogs.length).toBeGreaterThan(0);
+      if (artifact.executionBackend !== 'local') expect(artifact.workerLogs.length).toBeGreaterThan(0);
+      for (const line of [...serverLogs, ...artifact.workerLogs]) {
+        expect(line).toMatch(/^\[recv \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\] /);
+      }
+    } finally {
+      await rm(artifactMatch![1], { force: true });
+    }
   }, 120_000);
 
   test('retains a typed HTTP failure in credential-safe logs and artifacts without the body', async () => {
@@ -1066,6 +1080,29 @@ describe('integration support contracts', () => {
     log.push(2);
     log.push(3);
     expect(log.values()).toEqual([2, 3]);
+  });
+
+  test('labels log timestamps with when their final chunk is received', async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('first\nsec'));
+        controller.enqueue(encoder.encode('ond\nunterminated'));
+        controller.close();
+      },
+    });
+    const now = spyOn(Date, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(2000);
+    const lines: ProcessLogLine[] = [];
+    try {
+      await pumpLines(stream, 'stderr', () => {}, (text, receivedAt) => lines.push({ text, receivedAt }));
+    } finally {
+      now.mockRestore();
+    }
+    expect(formatProcessLogs(lines)).toEqual([
+      '[recv 1970-01-01T00:00:01.000Z] [stderr] first',
+      '[recv 1970-01-01T00:00:02.000Z] [stderr] second',
+      '[recv 1970-01-01T00:00:02.000Z] [stderr] unterminated',
+    ]);
   });
 
   test('keeps reusable listen ports out of the kernel ephemeral range', async () => {

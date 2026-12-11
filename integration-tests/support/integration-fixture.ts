@@ -608,7 +608,7 @@ export class IntegrationFixture {
     return {
       directories: this.dirs,
       executionBackend: this.#backend.backend,
-      workerLogs: this.#backend.logs,
+      workerLogs: this.#backend.diagnosticLogs,
       processRuns: [...this.#completedRuns, this.#currentRunDiagnostics()],
       providers: {
         openAi: {
@@ -804,7 +804,7 @@ export class IntegrationFixture {
 
   #currentRunDiagnostics(): IntegrationProcessRunDiagnostics {
     return {
-      serverLogs: this.garcon.logs,
+      serverLogs: this.garcon.diagnosticLogs,
       clients: [...this.#clients].map(([name, client]) => ({
         name,
         httpExchanges: client.exchanges(),

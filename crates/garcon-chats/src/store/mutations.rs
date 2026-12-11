@@ -1,4 +1,4 @@
-use std::{future::Future, rc::Rc};
+use std::{cell::Cell, future::Future, rc::Rc};
 
 use garcon_base::domain_error::DomainError;
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
@@ -25,6 +25,7 @@ use super::{
     RegistryError, RegistryEvent, State, provider_ids,
 };
 use crate::{
+    ShutdownFlushPhase,
     debounced_save::DebouncedSave,
     registry_contracts::{
         CarryOverMigrationQuarantine, CarryOverSegmentRef, ChatRegistryEntry, EntryField,
@@ -572,6 +573,7 @@ impl ChatRegistry {
 
     pub fn flush_on_shutdown(
         self: &Rc<Self>,
+        phase: Rc<Cell<ShutdownFlushPhase>>,
     ) -> impl Future<Output = Result<(), RegistryError>> + use<> {
         self.stop_save_scheduling();
         if self.writes.is_empty() {
@@ -579,9 +581,12 @@ impl ChatRegistry {
         }
         let registry = self.clone();
         async move {
+            phase.set(ShutdownFlushPhase::DrainingWrites);
             registry.writes.wait().await;
             registry.cancel_save_waits();
+            phase.set(ShutdownFlushPhase::TakingWriteLock);
             let _lock = registry.write_lock.lock().await;
+            phase.set(ShutdownFlushPhase::WritingFinalSnapshot);
             registry.flush_current().await
         }
     }

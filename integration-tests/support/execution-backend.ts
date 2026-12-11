@@ -1,7 +1,10 @@
 import { mkdir, readFile, utimes } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import { GarconProcess, forceWindowsIpcTeardown, isolatedEnvironment, pumpLines, type FixtureStop, type GarconProcessOptions } from './garcon-process.js';
+import {
+  GarconProcess, forceWindowsIpcTeardown, formatProcessLogs, isolatedEnvironment, pumpLines,
+  type FixtureStop, type GarconProcessOptions, type ProcessLogLine,
+} from './garcon-process.js';
 import { withTimeout } from './deferred.js';
 import { BoundedLog } from './bounded-log.js';
 import type { IntegrationDirectories } from './integration-fixture.js';
@@ -70,7 +73,7 @@ export async function reusableListenPort(reservedPorts: readonly number[] = []):
 }
 
 export class ExecutorProcess {
-  readonly #logs = new BoundedLog<string>(2000);
+  readonly #logs = new BoundedLog<ProcessLogLine>(2000);
   readonly #connected = Promise.withResolvers<void>();
   readonly #listening = Promise.withResolvers<string>();
   readonly #pumps: Promise<void>[];
@@ -81,24 +84,24 @@ export class ExecutorProcess {
     private readonly launch: ReturnType<typeof executorLaunch> & { repoRoot: string; configDir: string }) {
     void this.#connected.promise.catch(() => undefined);
     void this.#listening.promise.catch(() => undefined);
-    const capture = (line: string) => {
+    const capture = (line: string, receivedAt: number) => {
       const raw = line.replace(/^\[(stdout|stderr)\] /, '');
-      if (!raw.startsWith('{')) { this.#logs.push(line); return; }
+      if (!raw.startsWith('{')) { this.#logs.push({ text: line, receivedAt }); return; }
       try {
         const frame = JSON.parse(raw);
         if (frame.type === 'executor-listening') {
           this.#listening.resolve(frame.url);
-          this.#logs.push(JSON.stringify({ type: frame.type, url: frame.url }));
+          this.#logs.push({ text: JSON.stringify({ type: frame.type, url: frame.url }), receivedAt });
           return;
         }
         if (frame.type === 'executor-connected') this.#connected.resolve();
       } catch { }
-      this.#logs.push(line);
+      this.#logs.push({ text: line, receivedAt });
     };
     this.#pumps = [pumpLines(child.stdout, 'stdout', () => {}, capture), pumpLines(child.stderr, 'stderr', () => {}, capture)];
     void child.exited.then((code) => {
       if (this.#stopping) return;
-      const error = new Error(`Execution worker exited (${code})\n${this.logs.join('\n')}`);
+      const error = new Error(`Execution worker exited (${code})\n${this.#describeLogs()}`);
       this.#unexpectedExit = error;
       this.#connected.reject(error); this.#listening.reject(error);
     });
@@ -132,8 +135,10 @@ export class ExecutorProcess {
     }
   }
 
-  get logs(): readonly string[] { return this.#logs.values(); }
-  listening(): Promise<string> { return withTimeout(this.#listening.promise, 20_000, () => `Worker did not listen\n${this.logs.join('\n')}`); }
+  get logs(): readonly string[] { return this.logEntries.map(({ text }) => text); }
+  get logEntries(): readonly ProcessLogLine[] { return this.#logs.values(); }
+  #describeLogs(): string { return formatProcessLogs(this.logEntries).join('\n'); }
+  listening(): Promise<string> { return withTimeout(this.#listening.promise, 20_000, () => `Worker did not listen\n${this.#describeLogs()}`); }
   async connectionUrl(): Promise<string> {
     const address = new URL(await this.listening());
     if (address.hostname === '0.0.0.0' || address.hostname === '[::]') address.hostname = '127.0.0.1';
@@ -144,7 +149,7 @@ export class ExecutorProcess {
     if (await reveal.exited !== 0) throw new Error('Worker credential reveal failed');
     return result;
   }
-  connected(): Promise<void> { return withTimeout(this.#connected.promise, 20_000, () => `Worker did not connect\n${this.logs.join('\n')}`); }
+  connected(): Promise<void> { return withTimeout(this.#connected.promise, 20_000, () => `Worker did not connect\n${this.#describeLogs()}`); }
 
   async stop(mode?: FixtureStop): Promise<void> {
     if (mode === 'windows-ipc-forced') {
@@ -158,7 +163,7 @@ export class ExecutorProcess {
       this.child.kill('SIGTERM');
     }
     try {
-      await withTimeout(this.child.exited, 15_000, () => `Worker did not stop\n${this.logs.join('\n')}`);
+      await withTimeout(this.child.exited, 15_000, () => `Worker did not stop\n${this.#describeLogs()}`);
     } catch (error) {
       this.child.kill('SIGKILL');
       await this.child.exited;
@@ -184,7 +189,7 @@ export class ExecutorProcess {
 
 export class ExecutionBackendFixture {
   #worker: ExecutorProcess | null = null;
-  readonly #completedLogs: string[] = [];
+  readonly #completedLogs: ProcessLogLine[] = [];
   #workerLaunch: Parameters<typeof ExecutorProcess.start>[0] | null = null;
   #executorId: string | null = null;
   #controllerUrl: string | null = null;
@@ -198,7 +203,9 @@ export class ExecutionBackendFixture {
     private readonly interceptConnection?: (url: URL) => Promise<string>,
   ) {}
 
-  get logs(): readonly string[] { return [...this.#completedLogs, ...(this.#worker?.logs ?? [])]; }
+  get #logEntries(): readonly ProcessLogLine[] { return [...this.#completedLogs, ...(this.#worker?.logEntries ?? [])]; }
+  get logs(): readonly string[] { return this.#logEntries.map(({ text }) => text); }
+  get diagnosticLogs(): readonly string[] { return formatProcessLogs(this.#logEntries); }
   get executorId(): string { return this.#executorId ?? 'local'; }
 
   async start(options: GarconProcessOptions, readiness: ExecutorReadiness = 'primary'): Promise<GarconProcess> {
@@ -283,7 +290,7 @@ export class ExecutionBackendFixture {
       const controllerLogs = controller
         ? `\nController logs (${controller.baseUrl}):\n${controller.describeLogs()}`
         : '';
-      throw new Error(`${error instanceof Error ? error.message : String(error)}${controllerLogs}\nWorker logs:\n${this.logs.join('\n')}`);
+      throw new Error(`${error instanceof Error ? error.message : String(error)}${controllerLogs}\nWorker logs:\n${this.diagnosticLogs.join('\n')}`);
     }
   }
 
@@ -292,7 +299,7 @@ export class ExecutionBackendFixture {
     await this.#worker.crash();
     const expiredAt = new Date(Date.now() - 60_000);
     await utimes(join(this.directories.workspace, '.garcon-workspace.lock'), expiredAt, expiredAt);
-    this.#completedLogs.push(...this.#worker.logs);
+    this.#completedLogs.push(...this.#worker.logEntries);
     if (projectBasePath !== undefined) {
       this.#workerLaunch = { ...this.#workerLaunch, directories: { ...this.#workerLaunch.directories, project: projectBasePath } };
     }
@@ -323,7 +330,7 @@ export class ExecutionBackendFixture {
         && (readiness === 'primary' || executor.bulk?.availability === 'ready'))) return;
       await Bun.sleep(50);
     }
-    throw new Error(`Controller did not initialize execution worker (${readiness})\n${this.logs.join('\n')}`);
+    throw new Error(`Controller did not initialize execution worker (${readiness})\n${this.diagnosticLogs.join('\n')}`);
   }
 
   async stop(mode?: FixtureStop): Promise<void> {
@@ -331,7 +338,7 @@ export class ExecutionBackendFixture {
     this.#worker = null;
     if (worker) {
       try { await worker.stop(mode); }
-      finally { this.#completedLogs.push(...worker.logs); }
+      finally { this.#completedLogs.push(...worker.logEntries); }
     }
   }
 }

@@ -1,4 +1,11 @@
-use std::{cell::RefCell, collections::HashSet, future::Future, path::Path, pin::Pin, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    future::Future,
+    path::Path,
+    pin::Pin,
+    rc::Rc,
+};
 
 use crate::execution::{
     CommandSurface, ExecutionAdoption, ExecutionFoundation, ExecutionHandles, ExecutionStartup,
@@ -20,6 +27,7 @@ use garcon_base::{
     subscription::Subscription,
 };
 use garcon_chats::{
+    ShutdownFlushPhase,
     agent_ownership_journal::{
         AgentOwnershipJournal, OwnershipAgent, OwnershipAgentDirectory, OwnershipJournalOptions,
         OwnershipLedger,
@@ -170,6 +178,7 @@ pub(crate) struct StartedChatSurface {
 pub(crate) struct QuiescedChatSurface {
     reserved: Vec<String>,
     metadata_closed: tokio::task::JoinHandle<()>,
+    metadata_flush_phase: Rc<Cell<ShutdownFlushPhase>>,
 }
 
 pub(crate) async fn start_chat_surface(
@@ -583,7 +592,11 @@ impl StartedChatSurface {
         self.http_workspace_writes.close();
         self.startup_tasks.close();
         let metadata = self.metadata.clone();
-        let metadata_closed = spawn_started(async move { metadata.close().await });
+        let metadata_flush_phase = Rc::new(Cell::new(ShutdownFlushPhase::JoiningMetadataClose));
+        let metadata_closed = spawn_started({
+            let phase = metadata_flush_phase.clone();
+            async move { metadata.close_for_shutdown(&phase).await }
+        });
         let reserved = self.execution.runtime.coordinator.begin_shutdown();
         self.execution.runtime.manager.quiesce();
         self.execution.handoffs.shutdown();
@@ -591,6 +604,7 @@ impl StartedChatSurface {
         QuiescedChatSurface {
             reserved,
             metadata_closed,
+            metadata_flush_phase,
         }
     }
 

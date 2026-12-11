@@ -33,6 +33,15 @@ export interface GarconProcessOptions {
 
 type GarconChild = Bun.Subprocess<'ignore', 'pipe', 'pipe'>;
 export type FixtureStop = 'windows-ipc-forced';
+export interface ProcessLogLine {
+  text: string;
+  receivedAt: number;
+}
+
+export function formatProcessLogs(lines: readonly ProcessLogLine[]): string[] {
+  return lines.map(({ text, receivedAt }) => `[recv ${new Date(receivedAt).toISOString()}] ${text}`);
+}
+
 const SENSITIVE_ENVIRONMENT_NAME =
   /(?:api[_-]?key|auth[_-]?token|credential|password|secret|token)/i;
 
@@ -72,28 +81,30 @@ export async function pumpLines(
   stream: ReadableStream<Uint8Array>,
   channel: 'stdout' | 'stderr',
   onText: (text: string) => void,
-  onLine: (line: string) => void,
+  onLine: (line: string, receivedAt: number) => void,
 ): Promise<void> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let pending = '';
+  let receivedAt = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      receivedAt = Date.now();
       const text = decoder.decode(value, { stream: true });
       onText(text);
       pending += text;
       let newline = pending.indexOf('\n');
       while (newline >= 0) {
         const line = pending.slice(0, newline).replace(/\r$/, '');
-        onLine(`[${channel}] ${line}`);
+        onLine(`[${channel}] ${line}`, receivedAt);
         pending = pending.slice(newline + 1);
         newline = pending.indexOf('\n');
       }
     }
     pending += decoder.decode();
-    if (pending) onLine(`[${channel}] ${pending.replace(/\r$/, '')}`);
+    if (pending) onLine(`[${channel}] ${pending.replace(/\r$/, '')}`, receivedAt);
   } finally {
     reader.releaseLock();
   }
@@ -168,7 +179,7 @@ export function controllerLaunch(repoRoot: string) {
 
 export class GarconProcess {
   readonly #child: GarconChild;
-  readonly #logs = new BoundedLog<string>(LOG_CAPACITY);
+  readonly #logs = new BoundedLog<ProcessLogLine>(LOG_CAPACITY);
   readonly #stdoutPump: Promise<void>;
   readonly #stderrPump: Promise<void>;
   #baseUrl = '';
@@ -201,9 +212,9 @@ export class GarconProcess {
         ready.resolve({ baseUrl: clientUrl.href.replace(/\/$/, ''), startedAt: performance.now() });
       }
     };
-    const captureLine = (line: string) => {
+    const captureLine = (line: string, receivedAt: number) => {
       const safeLine = redactSensitiveEnvironmentText(line, redactedEnvironment);
-      this.#logs.push(safeLine);
+      this.#logs.push({ text: safeLine, receivedAt });
       onLogLine?.(safeLine);
     };
     this.#stdoutPump = pumpLines(child.stdout, 'stdout', inspectText, captureLine);
@@ -324,7 +335,11 @@ export class GarconProcess {
   }
 
   get logs(): readonly string[] {
-    return this.#logs.values();
+    return this.#logs.values().map(({ text }) => text);
+  }
+
+  get diagnosticLogs(): readonly string[] {
+    return formatProcessLogs(this.#logs.values());
   }
 
   get crashedAtTicks(): number | null {
@@ -389,7 +404,7 @@ export class GarconProcess {
   }
 
   describeLogs(): string {
-    const logs = this.logs;
+    const logs = this.diagnosticLogs;
     return logs.length > 0 ? logs.join('\n') : '(no Garcon logs captured)';
   }
 

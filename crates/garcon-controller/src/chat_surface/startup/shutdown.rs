@@ -43,6 +43,7 @@ impl StartedChatSurface {
         timeout: std::time::Duration,
     ) -> ExecutorResult<()> {
         let metadata_closed = quiesced.metadata_closed;
+        let metadata_phase = quiesced.metadata_flush_phase;
         let mut error = None;
         let drained = BackgroundDrain {
             commands: Box::pin(self.drain_command_producers()),
@@ -107,19 +108,29 @@ impl StartedChatSurface {
                     let deadline = tokio::time::Instant::now() + timeout;
                     let closed = tokio::time::timeout_at(deadline, metadata_closed).await;
                     let metadata = self.metadata.clone();
+                    let timeout_message =
+                        |phase| format!("server: metadata drain timed out ({phase})");
+                    metadata_phase.set(ShutdownFlushPhase::DrainingSaves);
+                    let metadata_phase_for_flush = metadata_phase.clone();
                     let mut flush = tokio::task::spawn_local(async move {
-                        metadata.drain_saves().await;
-                        metadata.flush_on_shutdown().await
+                        metadata.flush_on_shutdown(&metadata_phase_for_flush).await
                     });
                     match tokio::time::timeout_at(deadline, &mut flush).await {
                         Ok(result) => {
-                            closed.map_err(|_| "server: metadata drain timed out")??;
+                            closed.map_err(|_| {
+                                timeout_message(ShutdownFlushPhase::JoiningMetadataClose)
+                            })??;
                             result?
                         }
                         Err(_) => {
+                            let phase = if closed.is_err() {
+                                ShutdownFlushPhase::JoiningMetadataClose
+                            } else {
+                                metadata_phase.get()
+                            };
                             self.metadata.cancel_save_waits();
                             flushes.push(flush);
-                            Err("server: metadata drain timed out".into())
+                            Err(timeout_message(phase).into())
                         }
                     }
                 }),
@@ -131,15 +142,17 @@ impl StartedChatSurface {
         record_error(
             &mut error,
             {
-                let flush = self.chats.flush_on_shutdown();
+                let phase = Rc::new(Cell::new(ShutdownFlushPhase::DrainingWrites));
+                let flush = self.chats.flush_on_shutdown(phase.clone());
                 let mut flush =
                     tokio::task::spawn_local(async move { flush.await.map_err(Into::into) });
                 match tokio::time::timeout(timeout, &mut flush).await {
                     Ok(result) => result.map_err(Into::into).and_then(|result| result),
                     Err(_) => {
+                        let phase = phase.get();
                         self.chats.cancel_save_waits();
                         flushes.push(flush);
-                        Err("server: chat registry drain timed out".into())
+                        Err(format!("server: chat registry drain timed out ({phase})").into())
                     }
                 }
             },
