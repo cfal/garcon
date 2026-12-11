@@ -445,3 +445,40 @@ return workflow {
         Some("The settled turn has no required answer text.")
     );
 }
+
+#[test]
+fn many_pending_asks_of_one_wide_decision_stay_within_the_pending_budget() {
+    let source = r#"
+local choices = {}
+for c = 1, 120 do
+  local fields = {}
+  for f = 1, 200 do fields["field_" .. f] = "text" end
+  choices[c] = { id = "choice_" .. c, fields = fields }
+end
+local review = user_decision { id = "review", prompt = "Review.", choices = choices }
+return workflow {
+  name = "Wide asks",
+  run = function(wf)
+    local members = {}
+    for i = 1, 600 do members["m" .. i] = function() return review:ask {} end end
+    wf:parallel(members)
+  end
+}
+"#;
+    let run = simulate(&request_with_limit(source, json!({}), json!([]), 1_000));
+    let response = &run.response;
+    assert_status(response, WorkflowSimulationStatus::AwaitingFixture);
+    assert_eq!(run.evaluation.frontier().count(), 600);
+    let shared = serde_json::to_string(&response.pending[0].choices)
+        .map(|encoded| encoded.len())
+        .unwrap_or(0);
+    assert!(shared > 300_000, "{shared}");
+    assert!(response.truncated);
+    assert!(!response.pending.is_empty());
+    assert!(response.pending.len() * shared <= garcon_workflows::MAX_PENDING_BYTES);
+    assert!(codes(response).contains(&"pending-truncated".to_owned()));
+    let encoded = serde_json::to_string(response)
+        .map(|text| text.len())
+        .unwrap_or(usize::MAX);
+    assert!(encoded < 4 << 20, "{encoded}");
+}

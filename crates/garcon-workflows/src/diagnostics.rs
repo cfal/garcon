@@ -31,6 +31,7 @@ pub enum DiagnosticCode {
     SignalConflict,
     DuplicateSignal,
     DiagnosticsTruncated,
+    PendingTruncated,
 }
 
 impl DiagnosticCode {
@@ -65,6 +66,7 @@ impl DiagnosticCode {
             DiagnosticCode::SignalConflict => "signal-conflict",
             DiagnosticCode::DuplicateSignal => "duplicate-signal",
             DiagnosticCode::DiagnosticsTruncated => "diagnostics-truncated",
+            DiagnosticCode::PendingTruncated => "pending-truncated",
         }
     }
 }
