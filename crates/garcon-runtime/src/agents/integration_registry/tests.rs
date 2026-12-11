@@ -650,3 +650,47 @@ async fn a_panic_after_the_lifecycle_settles_still_frees_its_slot() {
         })
         .await;
 }
+
+fn lifecycle_errors() -> IntegrationLifecycleErrors {
+    IntegrationLifecycleErrors {
+        message: "Agent integration shutdown failed",
+        errors: Vec::new(),
+    }
+}
+
+#[test]
+fn runtime_diagnostic_keeps_each_runtime_error_name_and_code_once_erased() {
+    let cases: Vec<(Box<dyn Error>, &str, Option<&str>)> =
+        vec![(Box::new(lifecycle_errors()), "AggregateError", None)];
+    for (error, name, code) in &cases {
+        let metadata = runtime_diagnostic(error.as_ref())
+            .unwrap_or_else(|| panic!("{name} is not resolved"))
+            .diagnostic_metadata();
+        assert_eq!((metadata.name, metadata.code), (*name, *code));
+    }
+    let unrelated: Box<dyn Error> = "unrelated".into();
+    assert!(runtime_diagnostic(unrelated.as_ref()).is_none());
+}
+
+#[test]
+fn shared_lifecycle_failures_keep_the_lifecycle_or_base_metadata() {
+    let cases: Vec<(Rc<dyn Error>, &str, Option<&str>)> = vec![
+        (Rc::new(lifecycle_errors()), "AggregateError", None),
+        (
+            Rc::new(AgentIntegrationError::new(
+                AgentIntegrationErrorCode::PROVIDER_FAILURE,
+                "boom",
+                false,
+                None,
+            )),
+            "AgentIntegrationError",
+            Some(AgentIntegrationErrorCode::PROVIDER_FAILURE.as_str()),
+        ),
+        (Rc::from(Box::<dyn Error>::from("unknown")), "Error", None),
+    ];
+    for (error, name, code) in cases {
+        let shared = share_lifecycle_error(error);
+        let metadata = error_metadata(shared.as_ref());
+        assert_eq!((metadata.name, metadata.code), (name, code));
+    }
+}

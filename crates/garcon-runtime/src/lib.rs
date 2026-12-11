@@ -4,6 +4,7 @@ use std::rc::Rc;
 pub mod agents;
 mod cancellation;
 mod command_spawn;
+mod diagnostics;
 pub mod files;
 pub mod gh;
 pub mod git;

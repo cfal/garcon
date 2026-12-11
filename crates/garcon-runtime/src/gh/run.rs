@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use futures::TryStreamExt;
 use garcon_base::bounded_text_stream::{read_text_stream_prefix, read_text_stream_with_limit};
-use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode as Code};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{json, trim};
@@ -37,15 +36,6 @@ const GH_DEFAULT_MAX_STDERR_BYTES: usize = 2 * 1024 * 1024;
 pub struct GhOutputLimitError {
     pub stream: &'static str,
     pub max_bytes: usize,
-}
-
-impl DiagnosticError for GhOutputLimitError {
-    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
-        ErrorMetadata {
-            name: "GhOutputLimitError",
-            code: None,
-        }
-    }
 }
 
 #[derive(Debug, thiserror::Error)]

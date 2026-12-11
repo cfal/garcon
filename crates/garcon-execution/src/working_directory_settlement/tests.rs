@@ -231,3 +231,31 @@ async fn pins_the_writer_for_a_failure_notice_only_while_the_binding_is_owned() 
         assert_eq!(notices, usize::from(noticed), "{change}");
     }
 }
+
+#[test]
+fn settlement_failure_text_names_only_the_errors_it_named_before() {
+    let chat_id = garcon_contract::chat_id::ChatId::parse_str("1000000000000001").unwrap();
+    let cases: Vec<(Box<dyn Error>, &str)> = vec![
+        (
+            Box::new(garcon_chats::store::RegistryError::DurabilityUnknown(
+                chat_id,
+            )),
+            "ChatRegistryDurabilityUnknownError: The chat registry has an unconfirmed save for 1000000000000001; reload before further changes.",
+        ),
+        (
+            Box::new(garcon_ledger::errors::LedgerError::PermissionNotActionable),
+            "PermissionNotActionableError: This permission request is no longer actionable",
+        ),
+        (
+            Box::new(garcon_chats::chat_transient_feed::TransientControlActionError::Stale),
+            "Error: This permission control is no longer actionable",
+        ),
+        (
+            "Synchronization failed".into(),
+            "Error: Synchronization failed",
+        ),
+    ];
+    for (error, text) in cases {
+        assert_eq!(js_error_string(error.as_ref()), text);
+    }
+}

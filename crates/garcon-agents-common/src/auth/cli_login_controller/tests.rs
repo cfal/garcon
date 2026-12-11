@@ -203,12 +203,12 @@ fn recorded_login_parsers_match() {
                 "parseBrowserAuth" => parse_browser_auth(raw),
                 "parseDeviceAuth" => parse_device_auth(raw),
                 "new CliLoginSessionError" => {
-                    use garcon_base::errors::DiagnosticError;
                     let error = CliLoginSessionError::new(raw);
-                    let metadata = error.diagnostic_metadata();
                     return Ok(serde_json::json!({
-                        "$": "error", "name": metadata.name, "message": error.0.message,
-                        "properties": { "code": metadata.code, "retryable": error.0.retryable },
+                        "$": "error", "name": "CliLoginSessionError", "message": error.0.message,
+                        "properties": {
+                            "code": error.0.code.as_str(), "retryable": error.0.retryable,
+                        },
                     }));
                 }
                 _ => return Err(CaseError::unhandled(function)),

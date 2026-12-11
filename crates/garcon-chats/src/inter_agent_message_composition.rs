@@ -1,11 +1,12 @@
 use std::{cell::OnceCell, rc::Rc};
 
 use garcon_base::{
-    errors::{ErrorInput, diagnostic_error_code},
+    errors::diagnostic_error_code,
     log::{Logger, create_logger},
 };
 use garcon_ledger::sqlite_operations::LedgerResult;
 
+use crate::diagnostics::chat_error_input;
 use crate::inter_agent_message_controller::{
     InterAgentMessageController, InterAgentMessageControllerOptions, InterAgentMessageRequest,
 };
@@ -50,7 +51,7 @@ impl InterAgentMessageComposition {
                 .map(|chat_id| format!(" targetChatId={chat_id}"))
                 .unwrap_or_default();
             let phase = context.phase;
-            let code = diagnostic_error_code(ErrorInput::Error(error));
+            let code = diagnostic_error_code(chat_error_input(error));
             create_logger("inter-agent-messages").warn(&format!("Inter-agent message routing failed: sourceChatId={source}{target} phase={phase} errorCode={code}"));
         }));
         self.controller
