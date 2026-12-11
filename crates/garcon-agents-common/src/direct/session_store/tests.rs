@@ -835,8 +835,8 @@ async fn fails_closed_on_invalid_complete_records_and_keeps_genuine_replacement_
         let extras = user_line.replacen("\"attachments\":[]", "\"attachments\":[{\"kind\":\"image\",\"data\":\"data\",\"name\":\"\\udc00\",\"mimeType\":\"image/png\"}]", 1);
         for (bytes, message) in [
             (format!("{original}{{malformed}}\n"), "Direct session record 3 is malformed"),
-            (format!("{header}\n{}", user_line.replace("first", "\\ud800")), "Direct session content is invalid"),
-            (format!("{header}\n{extras}"), "Direct user attachment name contains malformed Unicode"),
+            (format!("{header}\n{}", user_line.replace("first", "\\ud800")), "Direct session record 2 is malformed"),
+            (format!("{header}\n{extras}"), "Direct session record 2 is malformed"),
             (format!("{header}\n{}", user_line.replace(NOW, "yesterday")), "Direct session at is invalid"),
             (format!("{original}{user_line}"), "Direct session contains a duplicate user run"),
         ] {

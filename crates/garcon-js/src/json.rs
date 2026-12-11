@@ -26,16 +26,6 @@ pub fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, serde_json::Error>
     from_slice(text.as_bytes())
 }
 
-fn from_str_with_surrogate_replacement<T: DeserializeOwned>(
-    text: &str,
-    replacement: SurrogateReplacement,
-) -> Result<T, serde_json::Error> {
-    deserialize(
-        &replace_lone_surrogates(text.as_bytes(), replacement),
-        MAX_JSON_DEPTH,
-    )
-}
-
 pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, serde_json::Error> {
     deserialize_replacing_lone_surrogates(bytes, MAX_JSON_DEPTH)
 }
@@ -56,14 +46,7 @@ fn deserialize_replacing_lone_surrogates<T: DeserializeOwned>(
     bytes: &[u8],
     limit: usize,
 ) -> Result<T, serde_json::Error> {
-    deserialize(
-        &replace_lone_surrogates(bytes, SurrogateReplacement::Escape(b"\\uFFFD")),
-        limit,
-    )
-}
-
-pub fn from_raw_str<'de, T: Deserialize<'de>>(text: &'de str) -> Result<T, serde_json::Error> {
-    deserialize(text.as_bytes(), MAX_JSON_DEPTH)
+    deserialize(&replace_lone_surrogates(bytes), limit)
 }
 
 pub fn from_raw_str_in_transcript_envelope<'de, T: Deserialize<'de>>(
@@ -76,7 +59,7 @@ pub fn with_raw_transcript_envelope<T>(
     text: &str,
     parse: impl FnOnce(&str) -> Result<T, serde_json::Error>,
 ) -> Result<T, serde_json::Error> {
-    let bytes = replace_lone_surrogates(text.as_bytes(), SurrogateReplacement::Escape(b"\\uFFFD"));
+    let bytes = replace_lone_surrogates(text.as_bytes());
     let normalized =
         std::str::from_utf8(&bytes).map_err(<serde_json::Error as serde::de::Error>::custom)?;
     parse(normalized)
@@ -266,144 +249,48 @@ pub fn to_value<T: Serialize + ?Sized>(value: &T) -> Result<Value, serde_json::E
     from_slice(&to_vec(value)?)
 }
 
-#[derive(Clone, Copy)]
-enum SurrogateReplacement {
-    Escape(&'static [u8; 6]),
-    StringValue(bool),
-    StringRange,
-}
-
-fn replace_lone_surrogates(input: &[u8], replacement: SurrogateReplacement) -> Cow<'_, [u8]> {
-    let mut events = unpaired_surrogate_events(input);
-    let Some(first) = events.next() else {
+fn replace_lone_surrogates(input: &[u8]) -> Cow<'_, [u8]> {
+    let mut escapes = unpaired_surrogate_escapes(input);
+    let Some(first) = escapes.next() else {
         return Cow::Borrowed(input);
     };
     let mut output = Vec::with_capacity(input.len());
     let mut copied = 0;
-    let mut opening_quote = None;
-    for event in std::iter::once(first).chain(events) {
-        match event {
-            SurrogateEvent::Escape {
-                start,
-                string_start,
-            } => {
-                if !matches!(replacement, SurrogateReplacement::Escape(_))
-                    && opening_quote.is_none()
-                {
-                    opening_quote = Some((output.len() + (string_start - copied), string_start));
-                }
-                output.extend_from_slice(&input[copied..start]);
-                let escaped = match replacement {
-                    SurrogateReplacement::Escape(bytes) => bytes,
-                    SurrogateReplacement::StringValue(_) | SurrogateReplacement::StringRange => {
-                        b"\\uFFFD"
-                    }
-                };
-                output.extend_from_slice(escaped);
-                copied = start + 6;
-            }
-            SurrogateEvent::StringEnd { end, valid } => {
-                if let Some((quote, start)) = opening_quote.take()
-                    && valid
-                    && !is_object_key(&input[end..])
-                    && input[start + 1..end - 1].iter().all(|&byte| byte >= 0x20)
-                {
-                    output.truncate(quote);
-                    match replacement {
-                        SurrogateReplacement::StringValue(marker) => {
-                            output.extend_from_slice(if marker { b"true" } else { b"false" });
-                        }
-                        SurrogateReplacement::StringRange => {
-                            write!(output, "\"{start}:{end}\"").expect("writing into memory");
-                        }
-                        SurrogateReplacement::Escape(_) => {
-                            unreachable!()
-                        }
-                    }
-                    copied = end;
-                }
-            }
-        }
+    for start in std::iter::once(first).chain(escapes) {
+        output.extend_from_slice(&input[copied..start]);
+        output.extend_from_slice(b"\\uFFFD");
+        copied = start + 6;
     }
     output.extend_from_slice(&input[copied..]);
     Cow::Owned(output)
 }
 
-pub fn contains_unpaired_surrogate_escape(raw: &[u8]) -> bool {
-    unpaired_surrogate_events(raw).next().is_some()
-}
-
-pub fn map_json_string_chunks(
-    token: &str,
-    mut map: impl FnMut(&str, std::ops::Range<usize>) -> Result<String, Box<dyn std::error::Error>>,
-) -> Result<String, Box<dyn std::error::Error>> {
-    if !token.starts_with('"') || !token.ends_with('"') || token.len() < 2 {
-        return Err("Expected a JSON string token".into());
-    }
-    let end = token.len() - 1;
-    let mut output = String::from("\"");
-    let mut copied = 1;
-    let escapes = unpaired_surrogate_events(token.as_bytes()).filter_map(|event| match event {
-        SurrogateEvent::Escape { start, .. } => Some(start),
-        SurrogateEvent::StringEnd { .. } => None,
-    });
-    for at in escapes.chain(std::iter::once(end)) {
-        let range = copied..at;
-        let chunk: String = from_str(&format!("\"{}\"", &token[range.clone()]))?;
-        let rendered = serde_json::to_string(&map(&chunk, range)?)?;
-        output.push_str(&rendered[1..rendered.len() - 1]);
-        if at != end {
-            output.push_str(&token[at..at + 6].to_ascii_lowercase());
-            copied = at + 6;
-        }
-    }
-    output.push('"');
-    Ok(output)
-}
-
-enum SurrogateEvent {
-    Escape { start: usize, string_start: usize },
-    StringEnd { end: usize, valid: bool },
-}
-
-fn unpaired_surrogate_events(input: &[u8]) -> impl Iterator<Item = SurrogateEvent> + '_ {
+fn unpaired_surrogate_escapes(input: &[u8]) -> impl Iterator<Item = usize> + '_ {
     let mut index = if memmem::find(input, b"\\u").is_some() {
         0
     } else {
         input.len()
     };
-    let mut string_start = None;
-    let mut has_unpaired = false;
-    let mut valid = true;
+    let mut in_string = false;
     std::iter::from_fn(move || {
         while let Some(tail) = input.get(index..) {
-            let Some(opening) = string_start else {
-                index += memchr(b'"', tail)?;
-                string_start = Some(index);
-                valid = true;
-                index += 1;
+            if !in_string {
+                index += memchr(b'"', tail)? + 1;
+                in_string = true;
                 continue;
-            };
+            }
             index += memchr2(b'"', b'\\', tail)?;
             if input[index] == b'"' {
-                string_start = None;
+                in_string = false;
                 index += 1;
-                if std::mem::take(&mut has_unpaired) {
-                    return Some(SurrogateEvent::StringEnd { end: index, valid });
-                }
                 continue;
             }
             let start = index;
             index += 2;
             if input.get(start + 1) != Some(&b'u') {
-                valid &= matches!(
-                    input.get(start + 1),
-                    Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't')
-                );
                 continue;
             }
             let Some(unit) = hex_escape(input, index) else {
-                valid = false;
                 continue;
             };
             index += 4;
@@ -416,22 +303,11 @@ fn unpaired_surrogate_events(input: &[u8]) -> impl Iterator<Item = SurrogateEven
             if paired {
                 index += 6;
             } else {
-                has_unpaired = true;
-                return Some(SurrogateEvent::Escape {
-                    start,
-                    string_start: opening,
-                });
+                return Some(start);
             }
         }
         None
     })
-}
-
-fn is_object_key(after_string: &[u8]) -> bool {
-    after_string
-        .iter()
-        .find(|&&byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
-        == Some(&b':')
 }
 
 fn hex_escape(input: &[u8], start: usize) -> Option<u16> {
@@ -604,116 +480,13 @@ impl std::error::Error for WellFormedJsonError {
 }
 
 pub fn parse_well_formed(text: &str) -> Result<Value, WellFormedJsonError> {
-    let bytes = replace_lone_surrogates(text.as_bytes(), SurrogateReplacement::Escape(b"\\uFFFD"));
+    let bytes = replace_lone_surrogates(text.as_bytes());
     let value =
         deserialize::<Opaque>(&bytes, MAX_JSON_DEPTH).map_err(WellFormedJsonError::Syntax)?;
     if matches!(bytes, Cow::Owned(_)) {
         return Err(WellFormedJsonError::LoneSurrogate);
     }
     Ok(value.into_value())
-}
-
-pub fn parse_replacing_unpaired_surrogate_values(
-    text: &str,
-    replacement: bool,
-) -> Result<Value, serde_json::Error> {
-    from_str_with_surrogate_replacement::<Opaque>(
-        text,
-        SurrogateReplacement::StringValue(replacement),
-    )
-    .map(Opaque::into_value)
-}
-
-pub fn parse_transcript_envelope_replacing_unpaired_surrogate_values(
-    text: &str,
-    replacement: bool,
-) -> Result<Opaque, serde_json::Error> {
-    deserialize::<Opaque>(
-        &replace_lone_surrogates(
-            text.as_bytes(),
-            SurrogateReplacement::StringValue(replacement),
-        ),
-        MAX_TRANSCRIPT_ENVELOPE_DEPTH,
-    )
-}
-
-pub fn parse_with_unpaired_surrogate_fields<const N: usize>(
-    text: &str,
-    fields: [&str; N],
-) -> Result<(Value, [bool; N]), serde_json::Error> {
-    let value = parse(text)?;
-    let strings = fields.map(|name| {
-        value
-            .get(name)
-            .and_then(Value::as_str)
-            .filter(|text| text.contains('\u{fffd}'))
-    });
-    if strings.iter().all(Option::is_none) {
-        return Ok((value, [false; N]));
-    }
-    let Cow::Owned(alternate) =
-        replace_lone_surrogates(text.as_bytes(), SurrogateReplacement::Escape(b"\\u0000"))
-    else {
-        return Ok((value, [false; N]));
-    };
-    let alternate: Value = from_slice(&alternate)?;
-    let unpaired = std::array::from_fn(|index| {
-        strings[index].is_some()
-            && strings[index] != alternate.get(fields[index]).and_then(Value::as_str)
-    });
-    Ok((value, unpaired))
-}
-
-pub struct UnpairedSurrogateSources<'a> {
-    text: &'a str,
-    marked: Option<Value>,
-}
-
-impl<'a> UnpairedSurrogateSources<'a> {
-    pub fn new(text: &'a str) -> Result<Self, serde_json::Error> {
-        let marked =
-            match replace_lone_surrogates(text.as_bytes(), SurrogateReplacement::StringRange) {
-                Cow::Borrowed(_) => None,
-                Cow::Owned(marked) => Some(from_slice(&marked)?),
-            };
-        Ok(Self { text, marked })
-    }
-
-    pub fn get(
-        &self,
-        normalized: &Value,
-        select: impl Fn(&Value) -> Option<&Value>,
-    ) -> Option<&'a str> {
-        let candidate = select(normalized)?.as_str()?;
-        if !candidate.contains('\u{fffd}') {
-            return None;
-        }
-        let (start, end) = select(self.marked.as_ref()?)?.as_str()?.split_once(':')?;
-        self.text
-            .get(start.parse::<usize>().ok()?..end.parse::<usize>().ok()?)
-    }
-}
-
-pub fn parse_with_unpaired_surrogate_sources<'a, const N: usize>(
-    text: &'a str,
-    paths: [&[&str]; N],
-) -> Result<(Value, [Option<&'a str>; N]), serde_json::Error> {
-    fn field<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
-        path.iter().try_fold(value, |value, &name| value.get(name))
-    }
-
-    let value = parse(text)?;
-    let candidates = paths.map(|path| {
-        field(&value, path)
-            .and_then(Value::as_str)
-            .is_some_and(|value| value.contains('\u{fffd}'))
-    });
-    if candidates.iter().all(|candidate| !candidate) {
-        return Ok((value, [None; N]));
-    }
-    let tokens = UnpairedSurrogateSources::new(text)?;
-    let sources = paths.map(|path| tokens.get(&value, |tree| field(tree, path)));
-    Ok((value, sources))
 }
 
 pub fn stringify(value: &Value) -> String {
@@ -909,18 +682,11 @@ mod tests {
                         let child = deep_document(depth - 1, opening, closing);
                         let duplicate = format!(r#"{{"nested":{child},"nested":true}}"#);
                         assert_eq!(from_str::<Value>(&duplicate).unwrap()["nested"], true);
-                        assert_eq!(
-                            from_raw_str::<&serde_json::value::RawValue>(&input)
-                                .unwrap()
-                                .get(),
-                            input
-                        );
                         drop((value, copy, opaque));
                     }
                     let outside = deep_document(MAX_JSON_DEPTH + 1, opening, closing);
                     let error = from_str::<Value>(&outside).unwrap_err();
                     assert!(error.to_string().contains("recursion limit exceeded"));
-                    assert!(from_raw_str::<&serde_json::value::RawValue>(&outside).is_err());
                 }
             })
             .unwrap()
@@ -1029,19 +795,27 @@ mod tests {
         let input = format!(
             r#"{{"image":"{span}","escaped":"\\ud800\"[","paired":"\ud83d\ude80","bad":"\ud800"}}"#
         );
-        let (value, flags) =
-            parse_with_unpaired_surrogate_fields(&input, ["escaped", "paired", "bad"]).unwrap();
+        let value = parse(&input).unwrap();
         assert_eq!(value["image"], span);
         assert_eq!(value["escaped"], "\\ud800\"[");
         assert_eq!(value["paired"], "\u{1f680}");
         assert_eq!(value["bad"], "\u{fffd}");
-        assert_eq!(flags, [false, false, true]);
+        assert!(matches!(
+            parse_well_formed(&input),
+            Err(WellFormedJsonError::LoneSurrogate)
+        ));
+        let well_formed = input.replace(r#","bad":"\ud800""#, "");
+        assert_eq!(
+            parse_well_formed(&well_formed).unwrap()["paired"],
+            "\u{1f680}"
+        );
 
         let malformed = format!("{{\"bad\":\"{span}\n\\ud800\"}}");
         let normal_error = parse(&malformed).unwrap_err();
-        let marker_error =
-            parse_replacing_unpaired_surrogate_values(&malformed, false).unwrap_err();
-        assert_eq!(normal_error.to_string(), marker_error.to_string());
+        assert!(matches!(
+            parse_well_formed(&malformed),
+            Err(WellFormedJsonError::Syntax(error)) if error.to_string() == normal_error.to_string()
+        ));
     }
 
     #[test]
@@ -1189,10 +963,7 @@ mod tests {
             json!({ "\u{FFFD}": 1.0 })
         );
         assert!(parse(r#"[\ud800]"#).is_err());
-        let untouched = replace_lone_surrogates(
-            br#"{"a":"b","c":"\\"}"#,
-            SurrogateReplacement::Escape(b"\\uFFFD"),
-        );
+        let untouched = replace_lone_surrogates(br#"{"a":"b","c":"\\"}"#);
         assert!(matches!(untouched, Cow::Borrowed(_)));
     }
 
@@ -1219,49 +990,6 @@ mod tests {
                 "{text}"
             );
         }
-    }
-
-    #[test]
-    fn locates_unpaired_escapes_only_in_the_named_top_level_strings() {
-        for (input, expected) in [
-            (
-                r#"{"title":"bad \ud800","content":"genuine \ufffd","ignored":"\ud800"}"#,
-                [true, false],
-            ),
-            (
-                r#"{"title":"genuine \ufffd","content":"bad \udc00","\ud800":null}"#,
-                [false, true],
-            ),
-            (
-                r#"{"title":"\ud800\u0000","content":"\u0000\udc00"}"#,
-                [true, true],
-            ),
-            (
-                r#"{"title":"genuine \ufffd","content":"pair \ud83d\ude80","ignored":{"title":"\ud800"}}"#,
-                [false, false],
-            ),
-            (
-                r#"{"title":"\\ud800","content":{"text":"\ud800"}}"#,
-                [false, false],
-            ),
-            (r#"["\ud800"]"#, [false, false]),
-        ] {
-            let (value, fields) =
-                parse_with_unpaired_surrogate_fields(input, ["title", "content"]).unwrap();
-            assert_eq!(value, parse(input).unwrap());
-            assert_eq!(fields, expected, "{input}");
-        }
-    }
-
-    #[test]
-    fn locates_unpaired_escapes_in_the_last_occurrence_of_a_duplicate_key() {
-        let input =
-            r#"{"title":"\ud800","\u0074itle":"\ufffd","content":"\ufffd","content":"\udc00"}"#;
-        let (value, fields) =
-            parse_with_unpaired_surrogate_fields(input, ["title", "content"]).unwrap();
-        assert_eq!(value, json!({ "title": "\u{fffd}", "content": "\u{fffd}" }));
-        assert_eq!(fields, [false, true]);
-        assert!(parse_with_unpaired_surrogate_fields(r#"{"title":"\ud800",}"#, ["title"]).is_err());
     }
 
     #[test]
