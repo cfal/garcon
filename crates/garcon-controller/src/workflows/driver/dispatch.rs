@@ -17,7 +17,10 @@ pub(crate) struct ManagedExecutionAdapter {
 }
 
 impl ManagedExecutionAdapter {
-    pub(crate) fn new(operations: Rc<ManagedOperations>, observer: Rc<ManagedTurnObserver>) -> Self {
+    pub(crate) fn new(
+        operations: Rc<ManagedOperations>,
+        observer: Rc<ManagedTurnObserver>,
+    ) -> Self {
         Self {
             operations,
             observer,

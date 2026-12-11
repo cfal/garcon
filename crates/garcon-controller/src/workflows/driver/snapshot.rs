@@ -13,12 +13,6 @@ pub(super) struct LoadedRun {
     pub(super) attempts: Vec<AttemptRecord>,
 }
 
-impl LoadedRun {
-    pub(super) fn version(&self) -> u64 {
-        self.detail.summary.journal_version
-    }
-}
-
 pub(super) enum Loaded {
     Ready(Box<LoadedRun>),
     Inactive,
@@ -77,10 +71,7 @@ pub(super) async fn load(journal: &WorkflowJournal, run_id: &str) -> WorkflowRes
         }
     }
     let tail = journal
-        .events(
-            run_id.to_owned(),
-            events.last().map(|event| event.sequence),
-        )
+        .events(run_id.to_owned(), events.last().map(|event| event.sequence))
         .await?;
     if tail.version != version
         || !tail.events.is_empty()
