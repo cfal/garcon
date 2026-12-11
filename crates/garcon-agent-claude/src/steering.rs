@@ -365,11 +365,11 @@ impl ClaudeSteeringController {
             return None;
         }
         let session = (self.options.session)(agent_session_id)?;
-        let turn = session.active_turn.borrow().clone()?;
+        let turn = session.active_turn()?;
         if !can_steer(&turn) {
             return None;
         }
-        let process = session.process.borrow().clone()?;
+        let process = session.process()?;
         Some(Rc::new(SteeringTarget {
             owner: Rc::downgrade(&self.identity),
             captured: RefCell::new(Some(CapturedTarget {
@@ -475,7 +475,7 @@ impl ClaudeSteeringController {
         let Some(current) = (self.options.session)(&request.agent_session_id) else {
             return Some(no_active_turn());
         };
-        if current.active_turn.borrow().is_none() || (self.options.is_shutting_down)() {
+        if !current.has_active_turn() || (self.options.is_shutting_down)() {
             return Some(no_active_turn());
         }
         if !Rc::ptr_eq(&current, &captured.session)

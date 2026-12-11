@@ -38,11 +38,9 @@ pub fn flush_deferred_claude_provider_idle(
     session: &Rc<ClaudeRunningSession>,
     handlers: &ClaudeProviderStateHandlers,
 ) {
-    if session.provider_state.get() == ClaudeProviderSessionState::Idle
+    if session.provider_state() == ClaudeProviderSessionState::Idle
         && session
-            .active_turn
-            .borrow()
-            .as_ref()
+            .active_turn()
             .is_some_and(|turn| turn.steering.has_deferred_idle())
     {
         settle_claude_provider_idle(session, handlers);
@@ -53,7 +51,7 @@ fn settle_claude_provider_idle(
     session: &Rc<ClaudeRunningSession>,
     handlers: &ClaudeProviderStateHandlers,
 ) {
-    let Some(turn) = session.active_turn.borrow().clone() else {
+    let Some(turn) = session.active_turn() else {
         return;
     };
     let protocol = turn.protocol.borrow();
@@ -72,7 +70,7 @@ fn settle_claude_provider_idle(
         ("resultSeen", json!(protocol.has_accepted_result())),
         (
             "backgroundTaskCount",
-            json!(session.background_task_count.get()),
+            json!(session.background_task_count()),
         ),
         (
             "backgroundContinuationPending",
@@ -99,7 +97,7 @@ fn settle_claude_provider_idle(
                     return;
                 };
                 if !session.is_current_turn(&turn)
-                    || session.provider_state.get() != ClaudeProviderSessionState::Idle
+                    || session.provider_state() != ClaudeProviderSessionState::Idle
                     || !turn.steering.blocks_idle_settlement()
                 {
                     return;
@@ -135,7 +133,7 @@ fn settle_claude_provider_idle(
     }
     if protocol.background_continuation_pending()
         && !protocol.abort_requested()
-        && session.background_task_count.get() > 0
+        && session.background_task_count() > 0
     {
         drop(protocol);
         handlers.logger.info(
@@ -147,7 +145,7 @@ fn settle_claude_provider_idle(
     let retire_after_settlement =
         protocol.background_continuation_pending() && protocol.abort_requested();
     if retire_after_settlement {
-        session.background_task_count.set(0);
+        session.replace_background_task_count(0);
     }
     let failure = protocol
         .settlement_failure_message()
@@ -180,10 +178,10 @@ pub fn handle_claude_provider_lifecycle_message(
     session: &Rc<ClaudeRunningSession>,
     handlers: &ClaudeProviderStateHandlers,
 ) -> bool {
-    let turn = session.active_turn.borrow().clone();
+    let turn = session.active_turn();
     let run_id = turn.as_ref().map(|turn| turn.operation.run_id.as_str());
     if let Some(count) = claude_background_task_count(message) {
-        let previous = session.background_task_count.replace(count);
+        let previous = session.replace_background_task_count(count);
         if let Some(turn) = &turn {
             let mut protocol = turn.protocol.borrow_mut();
             if protocol.input_started() {
@@ -211,8 +209,8 @@ pub fn handle_claude_provider_lifecycle_message(
         Some(ClaudeReportedSessionState::Idle) => ClaudeProviderSessionState::Idle,
         None => return false,
     };
-    let previous = session.provider_state.replace(next);
-    session.last_activity_at.set(Instant::now());
+    let previous = session.replace_provider_state(next);
+    session.touch(Instant::now());
     let (started, result_seen) = turn
         .as_ref()
         .map(|turn| {
@@ -233,7 +231,7 @@ pub fn handle_claude_provider_lifecycle_message(
             ("resultSeen", json!(result_seen)),
             (
                 "backgroundTaskCount",
-                json!(session.background_task_count.get()),
+                json!(session.background_task_count()),
             ),
         ])),
     );
@@ -241,7 +239,7 @@ pub fn handle_claude_provider_lifecycle_message(
         if matches!(
             next,
             ClaudeProviderSessionState::Running | ClaudeProviderSessionState::RequiresAction
-        ) && !session.unowned_provider_activity.replace(true)
+        ) && !session.replace_unowned_provider_activity(true)
         {
             handlers.logger.warn(
                 "Claude CLI emitted provider activity without an active Garcon turn",
@@ -253,12 +251,12 @@ pub fn handle_claude_provider_lifecycle_message(
                     ("next", json!(next)),
                     (
                         "backgroundTaskCount",
-                        json!(session.background_task_count.get()),
+                        json!(session.background_task_count()),
                     ),
                 ])),
             );
         } else if next == ClaudeProviderSessionState::Idle
-            && session.unowned_provider_activity.replace(false)
+            && session.replace_unowned_provider_activity(false)
         {
             (handlers.retire)(session);
         }
@@ -306,7 +304,7 @@ mod tests {
             0,
             runtime_operation("run-1".into(), Rc::new(|_| {})),
         ));
-        session.active_turn.replace(Some(turn.clone()));
+        session.activate_turn(turn.clone());
         let input = turn.protocol.borrow().input_uuid.clone();
         let ended = Rc::new(RefCell::new(Vec::new()));
         let handlers = ClaudeProviderStateHandlers {
@@ -351,7 +349,7 @@ mod tests {
         flush_deferred_claude_provider_idle(&session, &handlers);
         assert_eq!(&*ended.borrow(), &["finish"]);
 
-        session.active_turn.take();
+        session.take_active_turn();
         assert!(deliver(
             json!({"type":"system","subtype":"session_state_changed","state":"running"})
         ));
