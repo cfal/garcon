@@ -28,7 +28,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     queue_state::AutomaticQueuePauseKind,
 };
-use garcon_interface::execution::AgentExecutionAdmission;
+use garcon_interface::{execution::AgentExecutionAdmission, producer::AgentRunFailureDetail};
 use garcon_js::clock::Clock;
 use indexmap::IndexMap;
 use tokio::sync::{oneshot, watch};
@@ -62,7 +62,7 @@ use crate::{
         chat_not_found_error, control_input_blocked_error, server_shutting_down_error,
     },
     execution_ownership::{AdmissionAbortReason, ExecutionOwnership},
-    managed_operation::ManagedStopOutcome,
+    managed_operation::{DirectDispatchCertainty, ManagedStopOutcome},
     queue_drainer::{
         QueueDispatchCallbacks, QueueDispatchDeps, QueueDrainLedger, QueueDrainOptionsResolver,
         QueueDrainer,
@@ -193,6 +193,12 @@ enum CoordinatorEvent<'a> {
     ChatIdle(&'a str),
     ProjectUnavailable(&'a str, &'a DomainError),
     TurnFailed(&'a str, &'a str, &'a RunAgentTurnOptions),
+    DirectDispatchFailed(
+        &'a str,
+        &'a TurnIdentity,
+        DirectDispatchCertainty,
+        &'a AgentRunFailureDetail,
+    ),
     TurnSettled(&'a str, &'a TurnIdentity),
     ProcessingInvalidated(&'a str, ProcessingInvalidation),
     InputAccepted(&'a str, Option<&'a str>),
@@ -553,6 +559,25 @@ impl ChatExecutionCoordinator {
         self.listen(move |event| {
             if let CoordinatorEvent::TurnFailed(chat, message, options) = event {
                 callback(chat, message, options)
+            } else {
+                Ok(())
+            }
+        })
+    }
+
+    pub fn on_direct_dispatch_failed(
+        &self,
+        callback: impl Fn(
+            &str,
+            &TurnIdentity,
+            DirectDispatchCertainty,
+            &AgentRunFailureDetail,
+        ) -> ExecutionOperationResult<()>
+        + 'static,
+    ) -> Subscription {
+        self.listen(move |event| {
+            if let CoordinatorEvent::DirectDispatchFailed(chat, turn, certainty, failure) = event {
+                callback(chat, turn, certainty, failure)
             } else {
                 Ok(())
             }

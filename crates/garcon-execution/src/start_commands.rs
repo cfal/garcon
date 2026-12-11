@@ -42,6 +42,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::managed_operation::ManagedAttemptFence;
 use crate::{
     attachment_admission::{
         AttachmentSupportInput, CatalogCapabilities, assert_attachments_supported,
@@ -200,6 +201,7 @@ impl StartCommands {
         self: &Rc<Self>,
         input: ChatStartInput,
         turn_id: String,
+        fence: ManagedAttemptFence,
     ) -> ExecutionOperationResult<StartChatResponse> {
         if input.origin == ChatStartOrigin::AgentCommand || turn_id.is_empty() {
             return Err(validation(
@@ -213,7 +215,11 @@ impl StartCommands {
         self.support
             .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
                 owner
-                    .submit_start_locked(input, deadline, Some(turn_id))
+                    .submit_start_locked(
+                        input,
+                        deadline,
+                        Some(ManagedStartAttempt { turn_id, fence }),
+                    )
                     .await
             })
             .await
@@ -223,20 +229,23 @@ impl StartCommands {
         self: &Rc<Self>,
         input: ChatStartInput,
         deadline: f64,
-        turn_id: Option<String>,
+        managed: Option<ManagedStartAttempt>,
     ) -> ExecutionOperationResult<StartChatResponse> {
         let id = input.chat_id.clone();
         if let Some(record) = self.replay_start(&input, None).await? {
-            if turn_id
+            if managed
                 .as_ref()
-                .is_some_and(|turn_id| record.turn_id.as_ref() != Some(turn_id))
+                .is_some_and(|managed| record.turn_id.as_ref() != Some(&managed.turn_id))
             {
                 return Err(idempotency_conflict().into());
             }
             return self.response(id, record, CommandStatus::Duplicate).await;
         }
+        if let Some(managed) = &managed {
+            managed.fence.check()?;
+        }
         let input = self.normalize_start(input, deadline, None).await?;
-        let record = self.admit_start(input, deadline, None, turn_id).await?;
+        let record = self.admit_start(input, deadline, None, managed).await?;
         self.response(id, record, CommandStatus::Accepted).await
     }
 
@@ -437,7 +446,7 @@ impl StartCommands {
         start: NormalizedChatStart,
         deadline: f64,
         delegated: Option<delegated::DelegatedLaunch>,
-        turn_id: Option<String>,
+        managed: Option<ManagedStartAttempt>,
     ) -> ExecutionOperationResult<CommandLedgerRecord> {
         let input = &start.input;
         let chat_id = &input.chat_id;
@@ -461,7 +470,10 @@ impl StartCommands {
         } else {
             assert_plain_target_absent(&self.transcript_store, target.key()).await?;
         }
-        let turn_id = turn_id.unwrap_or_else(|| (self.new_id)());
+        let (turn_id, fence) = match managed {
+            Some(managed) => (managed.turn_id, Some(managed.fence)),
+            None => ((self.new_id)(), None),
+        };
         let (record, duplicate) = accepted_record(
             self.ledger
                 .accept(&LedgerAcceptInput {
@@ -545,6 +557,7 @@ impl StartCommands {
             snapshot: start.snapshot,
             target,
             signal,
+            fence,
             registered: Cell::new(false),
             ledger_custody: Cell::new(StartLedgerCustody::Unowned),
             title_owned: Cell::new(false),
@@ -695,6 +708,11 @@ impl StartCommands {
     }
 }
 
+struct ManagedStartAttempt {
+    turn_id: String,
+    fence: ManagedAttemptFence,
+}
+
 struct StartPreparation {
     chats: Rc<ChatRegistry>,
     remove_failed_start: Rc<RemoveFailedStart>,
@@ -711,6 +729,7 @@ struct StartPreparation {
     snapshot: Option<delegated::StartSnapshot>,
     target: ProspectiveLedger,
     signal: Option<CancellationToken>,
+    fence: Option<ManagedAttemptFence>,
     registered: Cell<bool>,
     ledger_custody: Cell<StartLedgerCustody>,
     title_owned: Cell<bool>,
@@ -809,6 +828,9 @@ impl DirectInputPreparation for StartPreparation {
         context: DirectInputPreparationContext<'_>,
     ) -> ExecutionOperationResult<()> {
         let id = &self.entry.id;
+        if let Some(fence) = &self.fence {
+            fence.check()?;
+        }
         delegated::check_signal(self.signal.as_ref())?;
         if let Some(snapshot) = &self.snapshot {
             if self.chats.has_chat(id) {

@@ -77,6 +77,7 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
                 snapshot: None,
                 target,
                 signal: None,
+                fence: None,
                 registered: Cell::new(false),
                 ledger_custody: Cell::new(StartLedgerCustody::Unowned),
                 title_owned: Cell::new(false),
@@ -169,6 +170,7 @@ async fn snapshot_start_promotes_the_seed_and_compensates_cancelled_registration
                 snapshot: None,
                 target,
                 signal: None,
+                fence: None,
                 registered: Cell::new(false),
                 ledger_custody: Cell::new(StartLedgerCustody::Unowned),
                 title_owned: Cell::new(false),
@@ -256,4 +258,66 @@ fn start_acceptance_fingerprints_raw_intent_like_bun() {
             Ok(json!({ "payload": payload.as_value(), "hash": command_payload_hash(&payload) }))
         },
     );
+}
+
+#[tokio::test]
+async fn a_fenced_managed_start_stops_before_registering_the_chat() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let workspace = root.path().to_str().unwrap();
+            let chats = ChatRegistry::open(root.path()).await.unwrap();
+            let settings = SettingsStore::open(workspace, Default::default()).await.unwrap();
+            let transcripts = Rc::new(TranscriptLedgerStore::new_managed(workspace, Default::default()).unwrap());
+            let metadata = MetadataIndex::open(
+                chats.clone(),
+                Rc::new(garcon_chats::metadata_store::ledger_transcript_source::LedgerMetadataSource::new(transcripts.clone())),
+                Default::default(),
+            ).await;
+            let id = garcon_contract::chat_id::parse_chat_id(&json!("1783725900000001")).unwrap();
+            let target = transcripts.reserve_prospective_chat(&id).await.unwrap();
+            let fence = ManagedAttemptFence::new();
+            let preparation = StartPreparation {
+                chats: chats.clone(),
+                remove_failed_start: Rc::new(|_| Box::pin(std::future::ready(Ok(())))),
+                settings: settings.clone(),
+                metadata,
+                transcript_service: Rc::new(TranscriptLedgerService::new(transcripts.clone(), Default::default())),
+                transcript_store: transcripts,
+                logger: Rc::new(garcon_base::log::create_logger("test")),
+                new_id: Rc::new(|| "synthetic-owner".into()),
+                entry: NewChatRegistryEntry::new(
+                    id.clone(),
+                    "synthetic".into(),
+                    "synthetic-model".into(),
+                    "/real/project".into(),
+                    ChatPreambleSelection { revision: 0, ordered_preamble_ids: vec![] },
+                ),
+                title: Some("Synthetic title".into()),
+                origin: ChatStartOrigin::Scheduled,
+                command: "synthetic prompt".into(),
+                snapshot: None,
+                target,
+                signal: None,
+                fence: Some(fence.clone()),
+                registered: Cell::new(false),
+                ledger_custody: Cell::new(StartLedgerCustody::Unowned),
+                title_owned: Cell::new(false),
+                compensated: Cell::new(false),
+            };
+            fence.close();
+            let error = preparation
+                .prepare(DirectInputPreparationContext {
+                    signal: &CancellationToken::new(),
+                    assert_admission_active: &|| Ok(()),
+                })
+                .await
+                .unwrap_err();
+            assert!(error.is::<crate::managed_operation::ManagedAttemptFenced>());
+            assert!(!chats.has_chat(&id));
+            assert!(settings.chat_name(&id).is_none());
+            preparation.compensate().await.unwrap();
+            preparation.transcript_service.drain_managed_for_shutdown().await.unwrap();
+        })
+        .await;
 }

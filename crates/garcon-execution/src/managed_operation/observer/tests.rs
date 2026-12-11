@@ -1,6 +1,5 @@
-use std::{path::Path, rc::Rc};
+use std::{cell::RefCell, path::Path, rc::Rc};
 
-use garcon_base::event_loop::yield_to_event_loop;
 use garcon_chats::store::{ChatRegistry, NewChatRegistryEntry};
 use garcon_contract::{
     chat_id::{ChatId, parse_chat_id},
@@ -22,6 +21,8 @@ use garcon_ledger::{
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
+use crate::turn_identity::TurnIdentity;
+
 use super::*;
 
 const CHAT: &str = "1795810498302000";
@@ -31,7 +32,39 @@ const AT: &str = "2026-12-01T09:00:00.000Z";
 const VIEW: &str = "managed-view";
 const SIGNAL: &str = r#"<garcon-workflow-signal signal="finding" key="F-7">{"claim":"Synthetic"}</garcon-workflow-signal>"#;
 
+#[derive(Default)]
+struct FakeDispatch(RefCell<Option<Rc<DirectDispatchFailureListener>>>);
+
+impl DirectDispatchFailures for FakeDispatch {
+    fn subscribe_direct_dispatch_failures(
+        &self,
+        listener: Rc<DirectDispatchFailureListener>,
+    ) -> Subscription {
+        self.0.replace(Some(listener));
+        Subscription::new(|| {})
+    }
+}
+
+impl FakeDispatch {
+    fn fail(&self, certainty: DirectDispatchCertainty) {
+        let listener = self.0.borrow().clone().unwrap();
+        listener(
+            CHAT,
+            &TurnIdentity {
+                turn_id: Some(RUN.into()),
+                client_request_id: None,
+            },
+            certainty,
+            &AgentRunFailureDetail {
+                code: "EXECUTOR_UNAVAILABLE".into(),
+                message: Some("Synthetic dispatch failure".into()),
+            },
+        );
+    }
+}
+
 struct Fixture {
+    dispatch: Rc<FakeDispatch>,
     store: Rc<TranscriptLedgerStore>,
     ledger: Rc<TranscriptLedgerService>,
     observer: Rc<ManagedTurnObserver>,
@@ -155,9 +188,11 @@ async fn fixture(root: tempfile::TempDir) -> Fixture {
         store.clone(),
         Default::default(),
     ));
-    let observer = ManagedTurnObserver::new(registry, ledger.clone());
+    let dispatch = Rc::new(FakeDispatch::default());
+    let observer = ManagedTurnObserver::new(registry, ledger.clone(), dispatch.as_ref());
     let lease = ledger.open_producer(CHAT, "test").unwrap();
     Fixture {
+        dispatch,
         store,
         ledger,
         observer,
@@ -185,12 +220,18 @@ async fn registry(root: &Path) -> Rc<ChatRegistry> {
 
 async fn settle(
     watch: &mut ManagedTurnWatch,
-) -> (Vec<ManagedSignalOccurrence>, ManagedTurnEvidence) {
+) -> (
+    Vec<ManagedSignalOccurrence>,
+    ManagedTurnEvidence,
+    Vec<ManagedUnknownReason>,
+) {
     let mut signals = Vec::new();
+    let mut uncertain = Vec::new();
     loop {
         match watch.next().await {
             Some(ManagedTurnEvent::Signal { occurrence }) => signals.push(occurrence),
-            Some(ManagedTurnEvent::Settled { evidence }) => return (signals, evidence),
+            Some(ManagedTurnEvent::Uncertain { reason }) => uncertain.push(reason),
+            Some(ManagedTurnEvent::Settled { evidence }) => return (signals, evidence, uncertain),
             None => panic!("watch finished without settlement"),
         }
     }
@@ -219,7 +260,7 @@ async fn reports_the_exact_turn_text_signal_and_checkpoint() {
                 }),
             },
         );
-        let (signals, evidence) = settle(&mut watch).await;
+        let (signals, evidence, _) = settle(&mut watch).await;
         assert_eq!(signals.len(), 1);
         assert_eq!(signals[0].turn, key());
         assert_eq!(
@@ -267,7 +308,7 @@ async fn ignores_signals_and_terminals_outside_the_exact_live_turn() {
         ))]);
         fixture.end(RUN, AgentRunOutcome::Interrupted);
         fixture.rows(vec![assistant(SIGNAL)]);
-        let (signals, evidence) = settle(&mut watch).await;
+        let (signals, evidence, _) = settle(&mut watch).await;
         assert!(signals.is_empty());
         assert_eq!(evidence, ManagedTurnEvidence::Interrupted);
     })
@@ -398,7 +439,7 @@ async fn a_publication_gap_makes_the_turn_unknown() {
                 },
             )
             .unwrap();
-        yield_to_event_loop().await;
+        fixture.rows(vec![assistant(&format!("After the gap.\n{SIGNAL}"))]);
         fixture.end(
             RUN,
             AgentRunOutcome::Finished {
@@ -407,8 +448,10 @@ async fn a_publication_gap_makes_the_turn_unknown() {
                 }),
             },
         );
+        let (signals, evidence, _) = settle(&mut watch).await;
+        assert!(signals.is_empty());
         assert_eq!(
-            settle(&mut watch).await.1,
+            evidence,
             ManagedTurnEvidence::Unknown {
                 reason: ManagedUnknownReason::PublicationGap,
             }
@@ -455,7 +498,7 @@ async fn only_the_registered_managed_run_consumes_signal_text() {
                 }),
             },
         );
-        let (signals, evidence) = settle(&mut watch).await;
+        let (signals, evidence, _) = settle(&mut watch).await;
         assert_eq!(signals.len(), 1);
         assert!(matches!(
             evidence,
@@ -493,7 +536,7 @@ async fn a_malformed_signal_in_the_managed_run_stays_visible_and_fails_the_turn(
                 }),
             },
         );
-        let (signals, evidence) = settle(&mut watch).await;
+        let (signals, evidence, _) = settle(&mut watch).await;
         assert!(signals.is_empty());
         assert_eq!(
             evidence,
@@ -592,7 +635,7 @@ async fn signals_beyond_the_per_turn_byte_limit_make_the_turn_unknown() {
                 final_response: Some(AgentFinalResponse::Text { text: "Batch 1".into() }),
             },
         );
-        let (signals, evidence) = settle(&mut watch).await;
+        let (signals, evidence, _) = settle(&mut watch).await;
         let per_signal = "finding".len() + "F-0-00".len() + payload.len();
         assert!(signals.len() < 2 * per_message);
         assert!(signals.len() >= MAX_SIGNAL_BYTES_PER_TURN / (per_signal + 1));
@@ -625,6 +668,120 @@ async fn an_agent_result_beyond_the_retention_limit_is_not_success() {
             ManagedTurnEvidence::Unknown {
                 reason: ManagedUnknownReason::ResultTooLarge,
             }
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn core_terminals_without_provider_proof_stay_unknown() {
+    for interrupt in [false, true] {
+        run(async |fixture| {
+            let mut watch = fixture.observer.watch(key()).unwrap();
+            fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+            fixture.rows(vec![assistant("Partial before the core terminal")]);
+            if interrupt {
+                fixture.ledger.interrupt_run(CHAT).unwrap();
+            } else {
+                fixture
+                    .ledger
+                    .fail_run(
+                        CHAT,
+                        RUN,
+                        Some(AgentRunFailureDetail {
+                            code: "OUTCOME_UNKNOWN".into(),
+                            message: Some("Synthetic executor disconnect".into()),
+                        }),
+                    )
+                    .unwrap();
+            }
+            fixture.end(
+                RUN,
+                AgentRunOutcome::Finished {
+                    final_response: Some(AgentFinalResponse::Text {
+                        text: "Late".into(),
+                    }),
+                },
+            );
+            assert_eq!(
+                settle(&mut watch).await.1,
+                ManagedTurnEvidence::Unknown {
+                    reason: ManagedUnknownReason::CoreTerminal,
+                }
+            );
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_definite_pre_begin_dispatch_failure_settles_the_reserved_turn() {
+    run(async |fixture| {
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.dispatch.fail(DirectDispatchCertainty::Definite);
+        assert_eq!(
+            settle(&mut watch).await.1,
+            ManagedTurnEvidence::Failed {
+                code: "EXECUTOR_UNAVAILABLE".into(),
+                message: Some("Synthetic dispatch failure".into()),
+            }
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_uncertain_dispatch_is_reported_and_reconciled_by_the_exact_terminal() {
+    run(async |fixture| {
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        fixture.dispatch.fail(DirectDispatchCertainty::Unknown);
+        fixture.dispatch.fail(DirectDispatchCertainty::Unknown);
+        fixture.rows(vec![assistant("Recovered reply")]);
+        fixture.end(
+            RUN,
+            AgentRunOutcome::Finished {
+                final_response: Some(AgentFinalResponse::Text {
+                    text: "Recovered reply".into(),
+                }),
+            },
+        );
+        let (_, evidence, uncertain) = settle(&mut watch).await;
+        assert_eq!(uncertain, [ManagedUnknownReason::DispatchUncertain]);
+        assert!(matches!(
+            evidence,
+            ManagedTurnEvidence::AgentSucceeded { .. }
+        ));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_late_watch_never_claims_complete_intake_or_consumes_signal_text() {
+    run(async |fixture| {
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        let message = format!("Draft.\n{SIGNAL}");
+        fixture.rows(vec![assistant(&message)]);
+        fixture.end(
+            RUN,
+            AgentRunOutcome::Finished {
+                final_response: Some(AgentFinalResponse::Text {
+                    text: "Draft.".into(),
+                }),
+            },
+        );
+        let (signals, evidence, _) = settle(&mut watch).await;
+        assert!(signals.is_empty());
+        assert_eq!(
+            evidence,
+            ManagedTurnEvidence::Unknown {
+                reason: ManagedUnknownReason::LateAttach,
+            }
+        );
+        assert_eq!(
+            fixture.stored().await,
+            [json!({"assistant": message}), json!({"row": "run-ended"})]
         );
     })
     .await;

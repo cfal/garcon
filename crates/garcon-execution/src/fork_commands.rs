@@ -1,4 +1,7 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use async_trait::async_trait;
 use garcon_base::domain_error::DomainError;
@@ -32,9 +35,9 @@ use crate::{
     },
     fork_chat::{
         ForkChatInput, ForkChatService, ForkCleanupErrors, ForkCreationCleanupError, ForkFidelity,
-        ForkedChat,
+        ForkedChat, NativeForkMaterializationUnknown, UnresolvedNativeFork,
     },
-    managed_operation::{ManagedCheckpoint, ManagedPointFork},
+    managed_operation::{ManagedAttemptFence, ManagedCheckpoint, ManagedPointFork},
     session_commands::{ScheduleAcceptedHttpRun, SessionCommands},
     session_types::{NativeForkCleanup, RunAgentTurnOptions},
     turn_identity::TurnCommandType,
@@ -56,6 +59,7 @@ pub struct ForkCommands {
 struct ManagedForkRun {
     checkpoint: ManagedCheckpoint,
     turn_id: String,
+    fence: ManagedAttemptFence,
 }
 
 struct ForkSelection {
@@ -190,6 +194,7 @@ impl ForkCommands {
             turn_id,
             command,
             settings,
+            fence,
         } = input;
         let request = ForkRunCommandRequest {
             client_request_id,
@@ -217,6 +222,7 @@ impl ForkCommands {
                     Some(ManagedForkRun {
                         checkpoint,
                         turn_id,
+                        fence,
                     }),
                 )
                 .await
@@ -230,6 +236,9 @@ impl ForkCommands {
         deadline: f64,
         managed: Option<ManagedForkRun>,
     ) -> ExecutionOperationResult<ForkRunCommandResponse> {
+        if let Some(managed) = &managed {
+            managed.fence.check()?;
+        }
         let session = &self.session;
         let request = require_request_id(&input.client_request_id)?;
         let message = require_message_id(&input.client_message_id)?;
@@ -308,6 +317,8 @@ impl ForkCommands {
                 command_key: key,
                 selection,
                 already_created,
+                fence: managed.as_ref().map(|managed| managed.fence.clone()),
+                materialization_unknown: Cell::new(false),
                 result: RefCell::default(),
                 native_cleanup: RefCell::new(
                     prepared.and_then(|state| state.native_cleanup.as_option().cloned()),
@@ -586,6 +597,8 @@ struct ForkRunPreparation {
     command_key: String,
     selection: ForkSelection,
     already_created: bool,
+    fence: Option<ManagedAttemptFence>,
+    materialization_unknown: Cell<bool>,
     result: RefCell<Option<ForkedChat>>,
     native_cleanup: RefCell<Option<NativeForkCleanup>>,
 }
@@ -625,6 +638,9 @@ impl DirectInputPreparation for ForkRunPreparation {
         if self.already_created {
             return Ok(());
         }
+        if let Some(fence) = &self.fence {
+            fence.check()?;
+        }
         self.record(ForkPreparationPhase::Creating, OptionalNullable::ABSENT)
             .await?;
         match self
@@ -639,6 +655,9 @@ impl DirectInputPreparation for ForkRunPreparation {
                 Ok(())
             }
             Err(error) => {
+                if error.is::<NativeForkMaterializationUnknown>() {
+                    self.materialization_unknown.set(true);
+                }
                 if let Some(error) = error.downcast_ref::<ForkCreationCleanupError>() {
                     let cleanup = error.native_cleanup.clone();
                     self.native_cleanup.replace(Some(cleanup.clone()));
@@ -675,6 +694,9 @@ impl DirectInputPreparation for ForkRunPreparation {
                 format!("Failed to roll back fork {}", self.selection.target_chat_id),
                 local.err().into_iter().chain(native.err()),
             )?;
+            if self.materialization_unknown.get() {
+                return Err(Box::new(UnresolvedNativeFork));
+            }
         }
         self.native_cleanup.replace(None);
         Ok(())
