@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { JsonObject } from '../../../contract/json.js';
+import type { ModelCatalogResponse } from '../../../contract/model-catalog.js';
 import type {
   WorkflowAddOperationRequest, WorkflowDecideRequest, WorkflowDefinition, WorkflowPreviewRequest,
   WorkflowPreviewResponse, WorkflowRetryRequest, WorkflowRun, WorkflowRunCommand, WorkflowRunDetail,
@@ -30,12 +31,16 @@ class Operator {
     });
   }
 
-  async launch(definition: WorkflowDefinition, inputs: JsonObject, maxLaunches: number): Promise<WorkflowRun> {
-    const intent: WorkflowPreviewRequest = {
+  intent(definition: WorkflowDefinition, inputs: JsonObject, maxLaunches: number, agentId = 'shell'): WorkflowPreviewRequest {
+    return {
       source: { published: { definitionId: definition.definitionId, revision: definition.revision } },
       inputs, budget: { maxLaunches },
-      target: { executorId: this.fixture.client.executorId, projectPath: this.fixture.executionDirs.project, agentId: 'shell' },
+      target: { executorId: this.fixture.client.executorId, projectPath: this.fixture.executionDirs.project, agentId },
     };
+  }
+
+  async launch(definition: WorkflowDefinition, inputs: JsonObject, maxLaunches: number): Promise<WorkflowRun> {
+    const intent = this.intent(definition, inputs, maxLaunches);
     const preview = await this.post<WorkflowPreviewResponse>('/preview', intent);
     expect(preview.bundleDigest).toBe(definition.bundleDigest);
     for (const action of preview.actions.filter(action => action.kind === 'shell')) {
@@ -99,6 +104,57 @@ async function refused(promise: Promise<unknown>, status?: number): Promise<Garc
 }
 
 const command = (requestId: string, runId: string): WorkflowRunCommand => ({ requestId, runId });
+
+test('Agent actions cannot select a Shell command mode; declared Shell actions still execute', async () => {
+  await withIntegrationFixture('workflow-run-shell-action-kind', async fixture => {
+    const operator = new Operator(fixture);
+    const executorId = encodeURIComponent(fixture.client.executorId);
+    const { catalog } = await fixture.client.get<ModelCatalogResponse>(`/api/v1/models?agent=shell&executorId=${executorId}`);
+    expect(catalog.agents.find(agent => agent.id === 'shell')).toMatchObject({ defaultModel: 'sh' });
+
+    const selections = [
+      { name: 'Inherited Shell', settings: '', target: 'shell' },
+      { name: 'Explicit Shell', settings: ', agent_id = "shell", model = "sh"', target: fixture.directAgents.openAi.agentId },
+    ];
+    for (const { name, settings, target } of selections) {
+      const definition = await operator.publish(name, `
+local prompt = agent { id = "prompt", prompt = "Summarize the test case."${settings} }
+return workflow { name = "${name}", inputs = {}, run = function()
+  return prompt:run({}).text
+end }`);
+      const intent = operator.intent(definition, {}, 1, target);
+      const preview = await operator.post<WorkflowPreviewResponse>('/preview', intent);
+      expect(preview.bundleDigest).toBe(definition.bundleDigest);
+      expect(preview.diagnostics).toContainEqual(expect.objectContaining({
+        severity: 'error', code: 'workflow-agent-literal',
+      }));
+
+      const start: WorkflowStartRequest = { ...intent, requestId: crypto.randomUUID(),
+        previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation };
+      const refusal = await refused(operator.post('/runs', start), 409);
+      expect(refusal.body).toMatchObject({ errorCode: 'WORKFLOW_PREVIEW_CHANGED' });
+      expect((await fixture.client.listChats()).sessions).toEqual([]);
+      expect(await operator.runs(false)).toEqual([]);
+      expect(await operator.runs(true)).toEqual([]);
+      expect(await readdir(fixture.executionDirs.project)).toEqual([]);
+      expect(await readdir(fixture.dirs.project)).toEqual([]);
+    }
+
+    const declared = await operator.publish('Declared Shell', `
+local record = shell { id = "record", script = [[printf '%s\\n' "$GARCON_WORKFLOW_INPUT_JSON" >> effects.log; printf recorded]] }
+return workflow { name = "Declared Shell", inputs = {}, run = function()
+  return record:run({ step = "declared" }).output
+end }`);
+    const run = await operator.launch(declared, {}, 1);
+    const settled = await operator.detail(run.runId, detail => detail.run.status === 'completed');
+    expect(settled.result).toBe('recorded');
+    expect(settled.trace).toMatchObject([{ actionId: 'record', kind: 'shell', status: 'completed' }]);
+    expect(settled.budget).toEqual({ maxLaunches: 1, launchesUsed: 1 });
+    expect(await operator.effects('effects.log')).toEqual([{ step: 'declared' }]);
+    expect((await fixture.client.listChats()).sessions).toHaveLength(1);
+    expect((await operator.runs(false)).map(({ runId }) => runId)).toEqual([run.runId]);
+  }, fixtureOptions);
+}, 90_000);
 
 test('an explicit retry repeats only a definitely failed Shell command and charges each attempt', async () => {
   await withIntegrationFixture('workflow-run-retry', async fixture => {
