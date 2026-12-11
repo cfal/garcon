@@ -1,4 +1,6 @@
 mod compaction;
+#[cfg(test)]
+mod tests;
 
 use std::{
     error::Error,

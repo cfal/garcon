@@ -5,6 +5,7 @@ use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     command_output::CommandCapture,
 };
+use garcon_interface::execution_v5::WorkflowInputJson;
 use serde::{Deserialize, Serialize};
 
 use crate::start_commands::ChatStartInput;
@@ -99,6 +100,7 @@ pub enum ManagedTurnEvent {
 pub struct ManagedChatStart {
     pub turn_id: String,
     pub input: ChatStartInput,
+    pub workflow_input: Option<WorkflowInputJson>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

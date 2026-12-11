@@ -34,7 +34,7 @@ use garcon_interface::{
     execution::AgentPrepareProjectPathUpdateRequest,
     execution_v5::{
         AgentExecutionContextV5, AgentExecutionSubmission, AgentResumeRequestV5,
-        AgentStartRequestV5,
+        AgentStartRequestV5, WorkflowInputJson,
     },
     integration::{AgentIntegration, AgentIntegrationClass},
     native_history::{AgentHistoryImportRequest, AgentImportedTranscriptRow},
@@ -1374,6 +1374,82 @@ shell_test!(
                     && result.result.capture == CommandCapture::Truncated
         ));
         assert_eq!(rows[1..], f.live()[..]);
+    }
+);
+
+fn with_workflow_input(request: &AgentStartRequestV5, record: &str) -> AgentStartRequestV5 {
+    let mut request = request.clone();
+    request
+        .context
+        .submission
+        .as_mut()
+        .unwrap()
+        .workflow_input_json = Some(WorkflowInputJson::parse(record).unwrap());
+    request
+}
+
+shell_test!(
+    supplies_workflow_input_to_a_literal_command_only_as_environment_data,
+    |f| {
+        let record = r#"{"topic":"$(touch substituted); `touch backquoted`"}"#;
+        let prompt = r#"printf '%s' "$GARCON_WORKFLOW_INPUT_JSON""#;
+        let mut request = with_workflow_input(&f.request, record);
+        request.prompt = prompt.to_owned();
+        f.integration.execution.start(request, None).await.unwrap();
+        assert_eq!(f.terminal("run-1").await.0, finished(record));
+        let rows = f.history().await.unwrap();
+        let inputs = user_messages(&rows);
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0].content, prompt);
+        assert_eq!(stream(&rows, CommandOutputChannel::Stdout), record);
+        for marker in ["substituted", "backquoted"] {
+            assert!(!f.root.join(marker).exists(), "ran {marker}");
+        }
+    }
+);
+
+shell_test!(an_ordinary_command_has_no_workflow_input_variable, |f| {
+    f.integration
+        .execution
+        .start(
+            AgentStartRequestV5 {
+                prompt: "printenv GARCON_WORKFLOW_INPUT_JSON || printf unset".to_owned(),
+                ..f.request.clone()
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(f.terminal("run-1").await.0, finished("unset"));
+});
+
+shell_test!(
+    refuses_workflow_input_for_notes_before_recording_or_running_anything,
+    |f| {
+        for model in ["notes", "notes-markdown"] {
+            let mut request = with_workflow_input(&f.request, r#"{"topic":"synthetic"}"#);
+            request.context.model = model.to_owned();
+            request.prompt = "touch noted".to_owned();
+            let error = f
+                .integration
+                .execution
+                .start(request, None)
+                .await
+                .err()
+                .unwrap_or_else(|| panic!("{model} refuses workflow input"));
+            let error = integration_error(error.as_ref());
+            assert_eq!(error.code, AgentIntegrationErrorCode::INVALID_SETTINGS);
+            assert_eq!(
+                error.message,
+                "Notes do not accept workflow input data; select a shell mode."
+            );
+        }
+        assert!(f.events.borrow().is_empty());
+        assert!(!f.root.join("noted").exists());
+        let mut note = f.request.clone();
+        note.context.model = "notes".to_owned();
+        f.integration.execution.start(note, None).await.unwrap();
+        assert_eq!(f.terminal("run-1").await.0, finished(""));
     }
 );
 

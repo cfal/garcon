@@ -94,3 +94,92 @@ fn service_dtos_round_trip_bun_json() {
     round_trip::<AgentEndpointSelection>(&lines[28]);
     round_trip::<AgentSingleQueryRequest>(&lines[29]);
 }
+
+fn start_with_workflow_input(workflow_input: serde_json::Value) -> String {
+    let mut start: serde_json::Value = from_str(&fixtures()[0]).unwrap();
+    start["submission"]["workflowInputJson"] = workflow_input;
+    serde_json::to_string(&start).unwrap()
+}
+
+#[test]
+fn workflow_input_json_rides_the_fresh_start_submission_and_is_omitted_when_absent() {
+    let record = r#"{"note":"$(touch pwned) `id`; ' \" \\","count":2,"nested":{"ok":true}}"#;
+    let wire = start_with_workflow_input(record.into());
+    round_trip::<AgentStartRequestV5>(&wire);
+    let start = from_str::<AgentStartRequestV5>(&wire).unwrap();
+    let submission = start.context.submission.unwrap();
+    assert_eq!(submission.workflow_input_json.unwrap().as_str(), record);
+
+    let ordinary = from_str::<AgentStartRequestV5>(&fixtures()[0]).unwrap();
+    assert_eq!(
+        ordinary.context.submission.unwrap().workflow_input_json,
+        None
+    );
+}
+
+#[test]
+fn workflow_input_json_accepts_only_a_well_formed_object_within_the_byte_limit() {
+    for record in ["{}", r#"{"text":"�"}"#, " {\"a\":[1,null]}\n"] {
+        assert_eq!(WorkflowInputJson::parse(record).unwrap().as_str(), record);
+    }
+    for (record, expected) in [
+        ("[]", WorkflowInputJsonError::NotObject),
+        ("\"text\"", WorkflowInputJsonError::NotObject),
+        ("null", WorkflowInputJsonError::NotObject),
+        ("7", WorkflowInputJsonError::NotObject),
+    ] {
+        assert_eq!(WorkflowInputJson::parse(record).unwrap_err(), expected);
+    }
+    for record in ["", "{", "{\"a\":1} {}", "{'a':1}", r#"{"a":"\ud800"}"#] {
+        assert!(matches!(
+            WorkflowInputJson::parse(record).unwrap_err(),
+            WorkflowInputJsonError::Malformed(_)
+        ));
+    }
+
+    let text_bytes = WORKFLOW_INPUT_JSON_MAX_BYTES - r#"{"text":""}"#.len();
+    let two_byte = "\u{e9}".repeat(text_bytes / 2);
+    let at_limit = format!(r#"{{"text":"{two_byte}{}"}}"#, "x".repeat(text_bytes % 2));
+    assert_eq!(at_limit.len(), WORKFLOW_INPUT_JSON_MAX_BYTES);
+    assert_eq!(
+        WorkflowInputJson::parse(&at_limit).unwrap().as_str(),
+        at_limit
+    );
+    let over = format!(
+        r#"{{"text":"{two_byte}{}"}}"#,
+        "x".repeat(text_bytes % 2 + 1)
+    );
+    let error = WorkflowInputJson::parse(&over).unwrap_err();
+    assert_eq!(
+        error,
+        WorkflowInputJsonError::TooLarge {
+            bytes: WORKFLOW_INPUT_JSON_MAX_BYTES + 1
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        "Workflow input JSON is 16385 bytes; the limit is 16384 bytes of UTF-8."
+    );
+}
+
+#[test]
+fn decoding_refuses_an_invalid_or_oversized_workflow_input_with_its_diagnosis() {
+    let oversized = format!(
+        r#"{{"text":"{}"}}"#,
+        "x".repeat(WORKFLOW_INPUT_JSON_MAX_BYTES)
+    );
+    for (workflow_input, diagnosis) in [
+        (
+            serde_json::Value::from(oversized),
+            "the limit is 16384 bytes of UTF-8",
+        ),
+        ("[1]".into(), "Workflow input JSON must be a JSON object."),
+        ("{".into(), "Workflow input JSON is not well-formed"),
+        (serde_json::json!({ "text": "x" }), "invalid type"),
+    ] {
+        let error = from_str::<AgentStartRequestV5>(&start_with_workflow_input(workflow_input))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(diagnosis), "{error}");
+    }
+}

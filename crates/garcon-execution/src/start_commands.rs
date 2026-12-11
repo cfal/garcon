@@ -31,7 +31,10 @@ use garcon_contract::{
     user_message_presentation::UserMessagePresentation,
     ws_requests::AgentCommandImage,
 };
-use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_interface::{
+    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+    execution_v5::WorkflowInputJson,
+};
 use garcon_js::{OptionalNullable, json::Opaque, trim};
 use garcon_ledger::{
     service::TranscriptLedgerService,
@@ -173,6 +176,7 @@ struct NormalizedChatStart {
     command: String,
     preamble_selection: ChatPreambleSelection,
     snapshot: Option<delegated::StartSnapshot>,
+    workflow_input: Option<WorkflowInputJson>,
 }
 
 impl StartCommands {
@@ -191,7 +195,7 @@ impl StartCommands {
         let owner = self.clone();
         self.support
             .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
-                owner.submit_start_locked(input, deadline, None).await
+                owner.submit_start_locked(input, deadline, None, None).await
             })
             .await
     }
@@ -200,6 +204,7 @@ impl StartCommands {
         self: &Rc<Self>,
         input: ChatStartInput,
         turn_id: String,
+        workflow_input: Option<WorkflowInputJson>,
     ) -> ExecutionOperationResult<StartChatResponse> {
         if input.origin == ChatStartOrigin::AgentCommand || turn_id.is_empty() {
             return Err(validation(
@@ -213,7 +218,7 @@ impl StartCommands {
         self.support
             .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
                 owner
-                    .submit_start_locked(input, deadline, Some(turn_id))
+                    .submit_start_locked(input, deadline, Some(turn_id), workflow_input)
                     .await
             })
             .await
@@ -224,6 +229,7 @@ impl StartCommands {
         input: ChatStartInput,
         deadline: f64,
         turn_id: Option<String>,
+        workflow_input: Option<WorkflowInputJson>,
     ) -> ExecutionOperationResult<StartChatResponse> {
         let id = input.chat_id.clone();
         if let Some(record) = self.replay_start(&input, None).await? {
@@ -235,7 +241,9 @@ impl StartCommands {
             }
             return self.response(id, record, CommandStatus::Duplicate).await;
         }
-        let input = self.normalize_start(input, deadline, None).await?;
+        let input = self
+            .normalize_start(input, deadline, None, workflow_input)
+            .await?;
         let record = self.admit_start(input, deadline, None, turn_id).await?;
         self.response(id, record, CommandStatus::Accepted).await
     }
@@ -286,6 +294,7 @@ impl StartCommands {
         input: ChatStartInput,
         deadline: f64,
         snapshot: Option<delegated::StartSnapshot>,
+        workflow_input: Option<WorkflowInputJson>,
     ) -> ExecutionOperationResult<NormalizedChatStart> {
         let executor_id = effective_executor_id(input.executor_id.as_deref());
         let executor_id = parse_executor_id(&Value::String(executor_id))
@@ -303,6 +312,17 @@ impl StartCommands {
                 )
             })?;
         let literal = integration.literal_execution.is_some();
+        if workflow_input.is_some() && !literal {
+            return Err(validation(
+                ErrorCode::VALIDATION_FAILED,
+                format!(
+                    "Workflow input data is accepted only by a literal command agent, not {}",
+                    input.agent_id
+                ),
+                400,
+            )
+            .into());
+        }
         if !is_thinking_mode_supported(
             input.thinking_mode,
             &integration.descriptor.supported_thinking_modes,
@@ -429,6 +449,7 @@ impl StartCommands {
             command,
             preamble_selection,
             snapshot,
+            workflow_input,
         })
     }
 
@@ -527,7 +548,7 @@ impl StartCommands {
             api_provider_id: OptionalNullable::ABSENT,
             model_endpoint_id: OptionalNullable::ABSENT,
             dispatch_deadline: (!delegated_start).then_some(deadline),
-            workflow_input: None,
+            workflow_input: start.workflow_input.clone(),
         };
         let signal = delegated.as_ref().map(|launch| launch.signal.clone());
         let preparation = Rc::new(StartPreparation {

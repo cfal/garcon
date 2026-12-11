@@ -1,13 +1,14 @@
 use std::path::Path;
 
 use garcon_contract::{chat_types::CommandOutputChannel, command_output::CommandWorkingDirectory};
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{execution_v5::WorkflowInputJson, resources::ExecutorResult};
 use indexmap::IndexMap;
 use tokio_util::sync::CancellationToken;
 
 use crate::catalog::ShellFamily;
 
 pub const OUTPUT_BATCH_BYTES: usize = 32 * 1024;
+pub const WORKFLOW_INPUT_VARIABLE: &str = "GARCON_WORKFLOW_INPUT_JSON";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ShellWorkingDirectory {
@@ -31,6 +32,7 @@ pub struct ShellProcessOptions<'a> {
     pub temporary_root: &'a str,
     pub signal: &'a CancellationToken,
     pub environment: Option<&'a IndexMap<String, String>>,
+    pub workflow_input: Option<&'a WorkflowInputJson>,
     pub output: &'a mut dyn FnMut(CommandOutputChannel, String) -> ExecutorResult<()>,
 }
 
@@ -107,6 +109,10 @@ mod unix {
         if let Some(environment) = options.environment {
             command.env_clear().envs(environment);
         }
+        match options.workflow_input {
+            Some(input) => command.env(WORKFLOW_INPUT_VARIABLE, input.as_str()),
+            None => command.env_remove(WORKFLOW_INPUT_VARIABLE),
+        };
         let mut child = match spawn_in_own_session(&mut command) {
             Ok(child) => child,
             Err(error) => return Err(spawn_failure_async(options.executable, error).await.into()),
