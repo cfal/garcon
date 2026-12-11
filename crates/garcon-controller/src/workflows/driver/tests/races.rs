@@ -376,3 +376,77 @@ fn nonfinal_uncertainty_records_unknown_and_an_exact_terminal_reconciles_it() {
         harness.close().await;
     });
 }
+
+#[test]
+fn stop_fences_every_claimed_attempt_before_waiting_on_any_interrupt() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(&super::bounds::parallel_writers(2), 2).await;
+        let admission = harness.managed.hold(false, 1);
+        harness.driver.wake(RUN);
+        harness.until_dispatched(2).await;
+        until("the first acceptance", || {
+            harness.managed.accepted.get() == 1
+        })
+        .await;
+        harness
+            .until_attempts("two claims", |attempts| {
+                attempts.len() == 2
+                    && attempts
+                        .iter()
+                        .all(|attempt| attempt.status == AttemptStatus::Claimed)
+            })
+            .await;
+        let interrupt = harness.managed.hold_first_stop();
+        let fence = harness.driver.fence(RUN);
+        let claimed = harness.stop().await;
+        assert_eq!(claimed.len(), 2);
+        let driver = harness.driver.clone();
+        let cancelling = tokio::task::spawn_local(async move {
+            driver.cancel_claimed(claimed).await;
+        });
+        until("both exact interrupts", || {
+            harness.managed.stops().len() == 2
+        })
+        .await;
+        assert_eq!(*harness.managed.fenced_stops.borrow(), vec![true, true]);
+        assert!(
+            harness
+                .managed
+                .dispatched
+                .borrow()
+                .iter()
+                .all(|dispatched| dispatched.fence.is_closed())
+        );
+        drop(fence);
+        admission.send(()).expect("the second admission is held");
+        harness
+            .until_attempts("the fenced admission", |attempts| {
+                attempts
+                    .iter()
+                    .any(|attempt| attempt.status == AttemptStatus::Failed)
+            })
+            .await;
+        assert_eq!(harness.managed.accepted.get(), 1);
+        interrupt.send(()).expect("the first interrupt is held");
+        cancelling.await.expect("cancellation finishes");
+        let first = harness.managed.dispatched(0).turn;
+        harness.managed.emit(
+            &first,
+            ManagedTurnEvent::Settled {
+                evidence: ManagedTurnEvidence::Interrupted,
+            },
+        );
+        harness
+            .until_attempts("both settled", |attempts| {
+                attempts
+                    .iter()
+                    .all(|attempt| attempt.status == AttemptStatus::Failed)
+            })
+            .await;
+        settle_quietly().await;
+        assert_eq!(harness.managed.accepted.get(), 1);
+        assert_eq!(harness.managed.count(), 2);
+        harness.close().await;
+    });
+}

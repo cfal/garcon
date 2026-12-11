@@ -1,6 +1,6 @@
 use super::*;
 
-fn parallel_writers(count: usize) -> String {
+pub(super) fn parallel_writers(count: usize) -> String {
     format!(
         r#"
 local write = agent {{ id = "write", prompt = "Draft." }}
