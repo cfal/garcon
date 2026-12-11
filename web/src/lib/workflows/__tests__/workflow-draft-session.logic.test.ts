@@ -400,3 +400,19 @@ describe('capture-gated actions and persistence', () => {
 		expect(draft.manifest?.helpers).toEqual(['lib.lua']);
 	});
 });
+
+describe('page lifecycle', () => {
+	it('aborts in-flight validation when the page hides and retries it when the page returns', async () => {
+		const { deps, validations } = harness();
+		const session = create(deps);
+		await vi.waitFor(() => expect(validations).toHaveLength(1));
+		session.validation.suspend();
+		expect(validations[0].signal.aborted).toBe(true);
+		expect(session.validation.status).toBe('pending');
+		validations[0].reply.resolve(validateResponse({ draftRevision: validations[0].request.draftRevision }));
+		await Promise.resolve();
+		expect(session.validation.result).toBeNull();
+		session.validation.resume();
+		await vi.waitFor(() => expect(validations).toHaveLength(2));
+	});
+});
