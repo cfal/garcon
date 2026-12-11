@@ -190,11 +190,11 @@ impl SearchSurface {
         }))
     }
 
-    pub(crate) async fn close(self, timeout: std::time::Duration) -> ExecutorResult<()> {
+    pub(crate) async fn drain(self, timeout: std::time::Duration) -> ExecutorResult<()> {
         drop(self.off_availability);
         drop(self.status_subscription);
         drop(self.registry_subscription);
-        self.index.close(timeout).await
+        self.index.drain(timeout).await
     }
 }
 

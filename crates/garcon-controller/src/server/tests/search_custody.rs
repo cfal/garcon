@@ -200,7 +200,7 @@ async fn a_controller_dropped_during_an_index_removal_keeps_the_lease_until_the_
 }
 
 #[tokio::test]
-async fn shutdown_succeeds_when_search_retirement_finishes_a_teardown_disposal_could_not() {
+async fn shutdown_succeeds_when_search_retirement_retries_a_failed_teardown() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -217,6 +217,36 @@ async fn shutdown_succeeds_when_search_retirement_finishes_a_teardown_disposal_c
                 .release()
                 .await
                 .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn shutdown_releases_the_search_index_only_after_the_ledger_retires() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let controller = Controller::start_without_local(config(root.path()))
+                .await
+                .unwrap();
+            enable_search(&controller).await;
+            let chats = controller.chats();
+            let store = chats.execution.start_commands.transcript_store.clone();
+            let key = store.register_chat_key("held-ledger").unwrap();
+            let pin = store.ensure_open_pinned(&key).await.unwrap();
+            let index = chats.search_index_for_test();
+            let shutdown = tokio::task::spawn_local(controller.shutdown());
+            timeout(WAIT, async {
+                while store.capture_chat_key(key.chat_id()).is_ok() {
+                    sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(!index.index_released());
+            drop(pin);
+            timeout(WAIT, shutdown).await.unwrap().unwrap().unwrap();
+            assert!(index.index_released());
         })
         .await;
 }

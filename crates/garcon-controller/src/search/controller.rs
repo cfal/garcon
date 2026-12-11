@@ -284,18 +284,6 @@ impl TranscriptSearchController {
         Ok(())
     }
 
-    pub(crate) async fn close(&self, timeout: std::time::Duration) -> ExecutorResult<()> {
-        let drained = self.drain(timeout).await;
-        if let Err(error) = self.release_index().await {
-            self.warn(
-                "Transcript search teardown is left to search retirement.",
-                &error.to_string(),
-                [],
-            );
-        }
-        drained
-    }
-
     pub(crate) async fn release_index(&self) -> Result<(), SearchTeardownIncomplete> {
         if self.index_released.get() {
             return Ok(());

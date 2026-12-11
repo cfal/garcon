@@ -107,7 +107,20 @@ type BindBrowser =
 
 mod handles;
 mod shutdown;
-mod stages;
+
+#[cfg(test)]
+mod search_custody_tests {
+    use std::rc::Rc;
+
+    use super::StartedChatSurface;
+    use crate::search::controller::TranscriptSearchController;
+
+    impl StartedChatSurface {
+        pub(crate) fn search_index_for_test(&self) -> Rc<TranscriptSearchController> {
+            self.search.index.clone()
+        }
+    }
+}
 mod store_bootstrap;
 
 use shutdown::record_error;

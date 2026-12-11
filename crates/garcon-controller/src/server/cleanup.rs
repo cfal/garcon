@@ -220,7 +220,10 @@ impl SearchRetirement {
 impl SearchCustody {
     async fn release(&mut self) -> Result<(), SearchIndexNotReleased> {
         let drained = self.index.drain(self.drain_deadline).await;
-        let released = self.index.release_index().await;
+        let released = match self.index.release_index().await {
+            Ok(()) => Ok(()),
+            Err(_) => self.index.release_index().await,
+        };
         drained.map_err(|_| SearchIndexNotReleased::JobsRunning)?;
         released.map_err(|_| SearchIndexNotReleased::IndexOpen)?;
         self.released = true;

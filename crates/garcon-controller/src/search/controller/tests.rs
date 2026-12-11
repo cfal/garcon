@@ -22,6 +22,18 @@ use crate::test_support::{WatchdogPhases, with_watchdog};
 const AT: &str = "2030-01-01T12:00:00.000Z";
 const CLOSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+impl TranscriptSearchController {
+    pub(crate) async fn close(&self, timeout: std::time::Duration) -> ExecutorResult<()> {
+        let drained = self.drain(timeout).await;
+        let _ = self.release_index().await;
+        drained
+    }
+
+    pub(crate) fn index_released(&self) -> bool {
+        self.index_released.get()
+    }
+}
+
 pub(crate) struct Adoption {
     store: Rc<TranscriptLedgerStore>,
     pub(crate) gate: Notify,
