@@ -1,23 +1,27 @@
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     future::Future,
     path::Path,
     rc::Rc,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
+    time::Duration,
 };
 
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use garcon_contract::workflows::{
     WorkflowBundle, WorkflowCause, WorkflowOperationKind, WorkflowOperationStatus, WorkflowProgram,
+    WorkflowTarget,
 };
 use garcon_js::clock::ManualClock;
 use garcon_stores::workflows::{
     WorkflowJournal, WorkflowJournalOptions,
     errors::{WorkflowResult, WorkflowStoreErrorKind},
-    identity::operation_id,
+    identity::{checkpoint_id, checkpoint_source, operation_id},
     records::{
         AbandonRequest, AddItemRequest, AddOperationRequest, ArchiveRequest, AttemptOutcome,
         AttemptReservation, AttemptStatus, CheckpointCapture, ClaimOutcome, ClaimRequest,
@@ -53,6 +57,7 @@ impl Harness {
         retain_executor_references: Option<RetainReferences>,
     ) -> WorkflowResult<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
             .build()
             .unwrap();
         let local = LocalSet::new();
@@ -170,6 +175,12 @@ fn snapshot(launches: u32) -> RunSnapshot {
     RunSnapshot {
         snapshot_version: 1,
         evaluator_version: "lua-host-1".into(),
+        bundle_digest: bundle("return 1").digest,
+        target: WorkflowTarget {
+            executor_id: "remote-a".into(),
+            project_path: "/synthetic/project".into(),
+            agent_id: "agent-a".into(),
+        },
         name: "Example".into(),
         inputs: BTreeMap::from([("topic".into(), json!("synthetic"))]),
         inputs_digest: "inputs-digest-1".into(),
@@ -346,7 +357,10 @@ fn publishing_is_conditional_receipted_and_content_addressed() {
                 definition_id: "review".into(),
                 revision: 1,
             },
-            snapshot: snapshot(1),
+            snapshot: RunSnapshot {
+                bundle_digest: bundle("one").digest,
+                ..snapshot(1)
+            },
         }))
         .unwrap();
     harness
@@ -901,6 +915,8 @@ fn signal_items_are_keyed_per_producer_and_close_once() {
         }))
     };
     assert_eq!(kind(close(2)), WorkflowStoreErrorKind::NotFound);
+    assert_eq!(kind(close(1)), WorkflowStoreErrorKind::Conflict);
+    harness.settle(&research.id, 1, succeeded(None));
     let closed = close(1).unwrap();
     assert_eq!(closed.items, 2);
     assert_eq!(close(1).unwrap(), closed);
@@ -911,6 +927,22 @@ fn signal_items_are_keyed_per_producer_and_close_once() {
     let events = harness
         .block(harness.journal.events(RUN.into(), None))
         .unwrap();
+    let history: Vec<_> = events
+        .events
+        .iter()
+        .map(|event| match &event.event {
+            JournalEventKind::Signal { item_key, .. } => format!("signal {item_key}"),
+            JournalEventKind::Succeeded { attempt, .. } => format!("succeeded {attempt}"),
+            JournalEventKind::IntakeClosed { attempt, items, .. } => {
+                format!("closed {attempt} with {items}")
+            }
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        history,
+        ["signal F-7", "signal F-9", "succeeded 1", "closed 1 with 2"]
+    );
     let sources: Vec<_> = events
         .events
         .iter()
@@ -1203,7 +1235,57 @@ fn reads_are_paged_and_payloads_are_bounded() {
     assert_eq!(rest.events.len(), 44);
     assert_eq!(rest.next_cursor, None);
     assert_eq!(rest.version, page.version);
+    let beyond = Some(u64::MAX);
+    assert!(
+        harness
+            .block(harness.journal.events(RUN.into(), beyond))
+            .unwrap()
+            .events
+            .is_empty()
+    );
+    assert!(
+        harness
+            .block(harness.journal.operations(RUN.into(), beyond))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert!(
+        harness
+            .block(harness.journal.attempts(RUN.into(), beyond))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert_eq!(
+        harness
+            .block(harness.journal.runs(RunFilter::Unarchived, beyond))
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    assert!(harness.journal.is_available());
     harness.close();
+}
+
+#[test]
+fn checkpoint_keys_resolve_to_their_exact_source_operation() {
+    let source = operation_id(RUN, &["0:checkpoint".into(), "checkpoint".into()], 4);
+    let key = checkpoint_id(&source, 12);
+    assert_eq!(checkpoint_source(&key), Some((source.as_str(), 12)));
+    for junk in [
+        "",
+        "/checkpoint/1",
+        "run/run-1/0/checkpoint/",
+        "run/run-1/0/checkpoint/01",
+        "run/run-1/0/checkpoint/+1",
+        "run/run-1/0/checkpoint/1a",
+        "run/run-1/0/checkpoint/99999999999",
+        "run/run-1/0",
+    ] {
+        assert_eq!(checkpoint_source(junk), None, "{junk}");
+    }
 }
 
 #[test]
@@ -1324,5 +1406,157 @@ fn a_refused_external_reference_does_not_start_the_run() {
         None
     );
     assert!(!harness.journal.references_executor("remote-a"));
+    harness.close();
+}
+
+#[test]
+fn a_dropped_caller_keeps_reference_holds_until_the_commit_is_published() {
+    let workspace = tempfile::tempdir().unwrap();
+    let armed = Arc::new(AtomicBool::new(false));
+    let entered = Arc::new(AtomicBool::new(false));
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = Mutex::new(gate);
+    let (retained, released) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let retain: RetainReferences = Rc::new({
+        let (retained, released) = (retained.clone(), released.clone());
+        move |next, _| {
+            if next.iter().any(|id| id == "remote-a") {
+                retained.set(retained.get() + 1);
+                let released = released.clone();
+                return Ok(ReferenceLease::new(move || {
+                    released.set(released.get() + 1)
+                }));
+            }
+            Ok(ReferenceLease::new(|| {}))
+        }
+    });
+    let harness = Harness::try_open(
+        workspace.path(),
+        WorkflowStoreOptions {
+            after_database_open: None,
+            before_commit: Some(Box::new({
+                let (armed, entered) = (armed.clone(), entered.clone());
+                move || {
+                    if armed.load(Ordering::SeqCst) {
+                        entered.store(true, Ordering::SeqCst);
+                        let _ = gate
+                            .lock()
+                            .map(|gate| gate.recv_timeout(Duration::from_secs(30)));
+                    }
+                    Ok(())
+                }
+            })),
+        },
+        Some(retain),
+    )
+    .unwrap();
+    armed.store(true, Ordering::SeqCst);
+    harness.block(async {
+        let start = harness.journal.start_run(StartRunRequest {
+            receipt: receipt("start"),
+            run_id: RUN.into(),
+            source: RunSource::Draft {
+                bundle: bundle("return 1"),
+            },
+            snapshot: snapshot(1),
+        });
+        tokio::pin!(start);
+        tokio::select! {
+            biased;
+            _ = &mut start => panic!("the commit is gated"),
+            () = async {
+                while !entered.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            } => {}
+        }
+    });
+    assert_eq!(retained.get(), 1);
+    assert_eq!(released.get(), 0);
+    assert!(harness.journal.references_executor("remote-a"));
+    assert!(harness.journal.references_api_provider("provider-a"));
+
+    armed.store(false, Ordering::SeqCst);
+    release.send(()).unwrap();
+    harness.block(async {
+        while released.get() == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    });
+    assert_eq!(released.get(), 1);
+    assert!(harness.journal.references_executor("remote-a"));
+    assert!(harness.journal.references_api_provider("provider-a"));
+    assert!(
+        harness
+            .block(harness.journal.run(RUN.into()))
+            .unwrap()
+            .is_some()
+    );
+    harness.close();
+}
+
+#[test]
+fn receipts_ignore_nested_key_order_but_not_array_order() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(1);
+    let review = operation(&[], 0, "review", WorkflowOperationKind::UserDecision);
+    harness.commit(vec![review.clone()]);
+    let decide = |fields: serde_json::Value| {
+        harness.block(harness.journal.decide(DecideRequest {
+            receipt: receipt("decide"),
+            run_id: RUN.into(),
+            operation_id: review.id.clone(),
+            choice_id: "changes_requested".into(),
+            fields: serde_json::from_value(fields).unwrap(),
+        }))
+    };
+    let first =
+        decide(json!({"feedback": {"tone": "short", "items": [1, 2], "notes": {"a": 1, "b": 2}}}))
+            .unwrap();
+    let reordered: serde_json::Value = garcon_js::json::from_str(
+        r#"{"feedback": {"notes": {"b": 2, "a": 1}, "items": [1, 2], "tone": "short"}}"#,
+    )
+    .unwrap();
+    assert_eq!(decide(reordered).unwrap(), first);
+    assert_eq!(
+        kind(decide(
+            json!({"feedback": {"tone": "short", "items": [2, 1], "notes": {"a": 1, "b": 2}}})
+        )),
+        WorkflowStoreErrorKind::IdempotencyConflict
+    );
+    assert_eq!(
+        kind(decide(
+            json!({"feedback": {"tone": "short", "items": [1, 2], "notes": {"a": 1, "b": 3}}})
+        )),
+        WorkflowStoreErrorKind::IdempotencyConflict
+    );
+    harness.close();
+}
+
+#[test]
+fn a_snapshot_must_pin_the_bundle_its_source_resolves_to() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    let started = harness.block(harness.journal.start_run(StartRunRequest {
+        receipt: receipt("start"),
+        run_id: RUN.into(),
+        source: RunSource::Draft {
+            bundle: bundle("return 2"),
+        },
+        snapshot: snapshot(1),
+    }));
+    assert_eq!(kind(started), WorkflowStoreErrorKind::Invalid);
+    assert_eq!(
+        harness.block(harness.journal.run(RUN.into())).unwrap(),
+        None
+    );
+    harness.start(1);
+    let run = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.snapshot.bundle_digest, run.summary.bundle_digest);
+    assert_eq!(run.snapshot.target.agent_id, "agent-a");
     harness.close();
 }

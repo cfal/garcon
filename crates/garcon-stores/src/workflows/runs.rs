@@ -55,6 +55,9 @@ pub(crate) fn run_state(db: &Connection, run_id: &str) -> FaultResult<RunState> 
 
 fn validate_snapshot(snapshot: &RunSnapshot) -> FaultResult<String> {
     validation::id("evaluatorVersion", &snapshot.evaluator_version)?;
+    validation::id("bundleDigest", &snapshot.bundle_digest)?;
+    validation::id("targetExecutorId", &snapshot.target.executor_id)?;
+    validation::id("targetAgentId", &snapshot.target.agent_id)?;
     validation::name("name", &snapshot.name)?;
     validation::id("inputsDigest", &snapshot.inputs_digest)?;
     validation::id("previewDigest", &snapshot.consent.preview_digest)?;
@@ -136,6 +139,11 @@ pub(crate) fn start_run(
                 (None, None, bundle.digest.clone())
             }
         };
+        if request.snapshot.bundle_digest != bundle_digest {
+            return Err(invalid(
+                "The launch snapshot pins a different bundle than its source.",
+            ));
+        }
         db.prepare_cached(
             "INSERT INTO workflow_runs (id, name, status, definition_id, revision, bundle_digest,
                snapshot_version, evaluator_version, snapshot_json, journal_version, journal_bytes,
@@ -155,9 +163,14 @@ pub(crate) fn start_run(
             now
         ])?;
         let targets = &request.snapshot.targets;
+        let executors = targets
+            .executors
+            .iter()
+            .chain([&request.snapshot.target.executor_id])
+            .collect::<std::collections::BTreeSet<_>>();
         for (kind, ids) in [
-            ("executor", &targets.executors),
-            ("api-provider", &targets.api_providers),
+            ("executor", executors),
+            ("api-provider", targets.api_providers.iter().collect()),
         ] {
             for id in ids {
                 db.prepare_cached("INSERT INTO workflow_run_targets VALUES (?, ?, ?)")?
