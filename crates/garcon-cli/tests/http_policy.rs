@@ -16,6 +16,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+#[path = "support/http_policy_ipc.rs"]
 mod http_policy_ipc;
 
 #[tokio::main(flavor = "current_thread")]
