@@ -1,16 +1,4 @@
-use std::path::{Path, PathBuf};
-
 use rusqlite::Connection;
-
-use crate::directories::{LedgerFormat, ledger_file_path, resolve_ledger_file};
-
-pub fn ledger_path(chat_directory: &Path) -> PathBuf {
-    let directory = chat_directory.to_string_lossy();
-    resolve_ledger_file(&directory)
-        .map(|file| file.path)
-        .unwrap_or_else(|_| ledger_file_path(&directory, LedgerFormat::V4))
-        .into()
-}
 
 pub fn attach_tail_rows(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(
@@ -34,14 +22,6 @@ pub fn row_count(db: &Connection, view_id: &str) -> rusqlite::Result<i64> {
               FROM transcript_blocks AS blocks WHERE (blocks.id >> 32) = views.view_seq)
          FROM transcript_views AS views WHERE views.view_id = ?",
         [view_id],
-        |row| row.get(0),
-    )
-}
-
-pub fn tail_row_id(db: &Connection, view_id: &str, ordinal: u64) -> rusqlite::Result<i64> {
-    db.query_row(
-        "SELECT (view_seq << 32) | ? FROM transcript_views WHERE view_id = ?",
-        rusqlite::params![ordinal as i64, view_id],
         |row| row.get(0),
     )
 }

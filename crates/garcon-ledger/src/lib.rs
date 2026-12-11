@@ -18,7 +18,7 @@ mod garcon_command_request;
 pub mod imported_drafts;
 mod input_composition;
 pub mod input_submission;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod ledger_inspection;
 pub mod ledger_v4;
 pub mod legacy_reader;
