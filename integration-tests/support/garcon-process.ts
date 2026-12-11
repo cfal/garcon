@@ -39,7 +39,7 @@ export interface ProcessLogLine {
 }
 
 export function formatProcessLogs(lines: readonly ProcessLogLine[]): string[] {
-  return lines.map(({ text, receivedAt }) => `[${new Date(receivedAt).toISOString()}] ${text}`);
+  return lines.map(({ text, receivedAt }) => `[recv ${new Date(receivedAt).toISOString()}] ${text}`);
 }
 
 const SENSITIVE_ENVIRONMENT_NAME =

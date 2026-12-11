@@ -28,7 +28,9 @@ import { GarconApiError, GarconTestClient, isDefiniteStartRefusal } from '../../
 import { DEFAULT_REMOTE_FEATURE_SETTINGS, type RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import { StartupPreferencesObserver, StartupPreferencesRevisions } from '../../support/startup-preferences-observer.js';
 import { ExecutionBackendFixture, reusableListenPort } from '../../support/execution-backend.js';
-import { pumpLines, redactSensitiveEnvironmentText } from '../../support/garcon-process.js';
+import {
+  formatProcessLogs, pumpLines, redactSensitiveEnvironmentText, type ProcessLogLine,
+} from '../../support/garcon-process.js';
 import { fakeAnthropicRequestHeaders } from '../../support/anthropic-test-contract.js';
 import {
   createCodexRolloutFileName,
@@ -493,7 +495,7 @@ describe('integration support contracts', () => {
     expect(await rejectionOf(access(root))).toMatchObject({ code: 'ENOENT' });
   });
 
-  test('includes diagnostic extensions and timestamped process logs in failure artifacts', async () => {
+  test('includes diagnostic extensions and process log receive times in failure artifacts', async () => {
     let failure: unknown;
     try {
       await withIntegrationFixture('support-contract-extensions', async () => {
@@ -519,7 +521,7 @@ describe('integration support contracts', () => {
       expect(serverLogs.length).toBeGreaterThan(0);
       if (artifact.executionBackend !== 'local') expect(artifact.workerLogs.length).toBeGreaterThan(0);
       for (const line of [...serverLogs, ...artifact.workerLogs]) {
-        expect(line).toMatch(/^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\] /);
+        expect(line).toMatch(/^\[recv \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\] /);
       }
     } finally {
       await rm(artifactMatch![1], { force: true });
@@ -1080,7 +1082,7 @@ describe('integration support contracts', () => {
     expect(log.values()).toEqual([2, 3]);
   });
 
-  test('timestamps log lines when their final chunk is received', async () => {
+  test('labels log timestamps with when their final chunk is received', async () => {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -1090,16 +1092,16 @@ describe('integration support contracts', () => {
       },
     });
     const now = spyOn(Date, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(2000);
-    const lines: Array<[string, number]> = [];
+    const lines: ProcessLogLine[] = [];
     try {
-      await pumpLines(stream, 'stderr', () => {}, (line, receivedAt) => lines.push([line, receivedAt]));
+      await pumpLines(stream, 'stderr', () => {}, (text, receivedAt) => lines.push({ text, receivedAt }));
     } finally {
       now.mockRestore();
     }
-    expect(lines).toEqual([
-      ['[stderr] first', 1000],
-      ['[stderr] second', 2000],
-      ['[stderr] unterminated', 2000],
+    expect(formatProcessLogs(lines)).toEqual([
+      '[recv 1970-01-01T00:00:01.000Z] [stderr] first',
+      '[recv 1970-01-01T00:00:02.000Z] [stderr] second',
+      '[recv 1970-01-01T00:00:02.000Z] [stderr] unterminated',
     ]);
   });
 
