@@ -322,6 +322,7 @@ test('an idle delegated chat read in another tab leaves the sidebar', async () =
     const reader = await context.newPage();
     await reader.goto(`${integration.garcon.baseUrl}/chat/${a1}`);
     await browserExpect(child).toHaveCount(0, { timeout: 15_000 });
+    await browserExpect(sibling).toBeVisible();
     await browserExpect(sibling.locator('[data-slot="sidebar-chat-unread-status"]')).toHaveCount(1);
     assertNoBrowserErrors();
   });
