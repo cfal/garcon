@@ -94,6 +94,27 @@ impl<'de> Deserialize<'de> for CommandChatId {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
+pub(crate) struct NonBlankString(String);
+
+impl NonBlankString {
+    pub(crate) fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for NonBlankString {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        if trim(&text).is_empty() {
+            Err(D::Error::custom("expected a string that is not blank"))
+        } else {
+            Ok(Self(text))
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
 pub(crate) struct QueueEntryId(String);
 
 impl QueueEntryId {
@@ -285,6 +306,22 @@ mod tests {
             text
         );
         assert!(serde_json::from_value::<TrimmedString>(json!(7)).is_err());
+    }
+
+    #[test]
+    fn non_blank_strings_keep_their_whitespace_and_round_trip() {
+        let text: NonBlankString = serde_json::from_value(json!(" /work ")).unwrap();
+        assert_eq!(serde_json::to_value(&text).unwrap(), json!(" /work "));
+        assert_eq!(
+            serde_json::from_value::<NonBlankString>(serde_json::to_value(&text).unwrap()).unwrap(),
+            text
+        );
+        for value in [json!(""), json!(" \u{feff} "), json!(null), json!(1)] {
+            assert!(
+                serde_json::from_value::<NonBlankString>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
     }
 
     #[test]

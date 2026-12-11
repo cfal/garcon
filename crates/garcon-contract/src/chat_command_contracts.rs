@@ -1,4 +1,5 @@
 mod control_requests;
+mod project_path_request;
 mod queue_entry_requests;
 mod responses;
 pub use responses::*;
@@ -442,8 +443,11 @@ pub struct CompactCommandRequest {
     pub instructions: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    rename_all = "camelCase",
+    try_from = "project_path_request::ProjectPathPatchBody"
+)]
 pub struct ProjectPathPatchRequest {
     pub chat_id: ChatId,
     pub project_path: String,
@@ -719,24 +723,6 @@ pub fn parse_steer_command_request(value: &Value) -> Result<SteerCommandRequest,
         .map(str::to_owned),
         user_message_presentation,
         when_turn_unavailable,
-    })
-}
-
-pub fn parse_project_path_patch_request(
-    value: &Value,
-) -> Result<ProjectPathPatchRequest, ValidationError> {
-    let body = request_record(value)?;
-    let expected_executor_id = required_string(body, "expectedExecutorId")?.to_owned();
-    if !is_executor_id(&Value::String(expected_executor_id.clone())) {
-        return Err(ValidationError::new("expectedExecutorId is invalid"));
-    }
-    Ok(ProjectPathPatchRequest {
-        chat_id: required_chat_id(body, "chatId")?,
-        project_path: required_content(body, "projectPath")?.to_owned(),
-        expected_executor_id,
-        expected_agent_ownership_epoch: required_string(body, "expectedAgentOwnershipEpoch")?
-            .to_owned(),
-        expected_project_path: required_content(body, "expectedProjectPath")?.to_owned(),
     })
 }
 
