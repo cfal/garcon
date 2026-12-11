@@ -13,12 +13,6 @@ pub(super) struct LoadedRun {
     pub(super) attempts: Vec<AttemptRecord>,
 }
 
-impl LoadedRun {
-    pub(super) fn version(&self) -> u64 {
-        self.detail.summary.journal_version
-    }
-}
-
 pub(super) enum Loaded {
     Ready(Box<LoadedRun>),
     Inactive,

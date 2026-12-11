@@ -1,5 +1,9 @@
 mod attempt;
 mod command;
+#[cfg_attr(
+    test,
+    expect(dead_code, reason = "the live run service composes the adapter next")
+)]
 pub(crate) mod dispatch;
 mod evaluation;
 pub(crate) mod ports;
@@ -336,6 +340,7 @@ impl WorkflowDriver {
             evaluator_version: detail.snapshot.evaluator_version.clone(),
             version,
             bundle_digest: detail.summary.bundle_digest.clone(),
+            pinned_digest: detail.snapshot.bundle_digest.clone(),
             bundle,
             inputs: detail.snapshot.inputs.clone(),
             operations,

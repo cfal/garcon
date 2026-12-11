@@ -17,6 +17,7 @@ pub(super) struct LiveJob {
     pub(super) evaluator_version: String,
     pub(super) version: u64,
     pub(super) bundle_digest: String,
+    pub(super) pinned_digest: String,
     pub(super) bundle: WorkflowBundle,
     pub(super) inputs: WorkflowData,
     pub(super) operations: Vec<OperationRecord>,
@@ -44,7 +45,9 @@ pub(super) fn evaluate_live(job: LiveJob, interrupt: &Interrupt) -> LiveReply {
         ));
     }
     let bundle = match Bundle::capture(&job.bundle, &Limits::SERVER) {
-        Ok(bundle) if bundle.digest() == job.bundle_digest => bundle,
+        Ok(bundle) if bundle.digest() == job.bundle_digest && job.bundle_digest == job.pinned_digest => {
+            bundle
+        }
         Ok(_) => {
             return LiveReply::Blocked(blocked(
                 "The stored workflow source does not match the run's pinned digest.",
