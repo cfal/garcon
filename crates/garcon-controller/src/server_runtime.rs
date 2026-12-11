@@ -1,6 +1,6 @@
-use crate::log::Logger;
+use garcon_base::log::Logger;
 
-pub fn advertised_server_url(bind_address: &str, port: u16) -> String {
+pub(crate) fn advertised_server_url(bind_address: &str, port: u16) -> String {
     let hostname = match bind_address {
         "0.0.0.0" | "::" | "[::]" => "127.0.0.1",
         address => address,
@@ -8,7 +8,7 @@ pub fn advertised_server_url(bind_address: &str, port: u16) -> String {
     listening_server_url(hostname, port)
 }
 
-pub fn listening_server_url(bind_address: &str, port: u16) -> String {
+fn listening_server_url(bind_address: &str, port: u16) -> String {
     if bind_address.contains(':') && !bind_address.starts_with('[') {
         format!("http://[{bind_address}]:{port}")
     } else {
@@ -16,14 +16,14 @@ pub fn listening_server_url(bind_address: &str, port: u16) -> String {
     }
 }
 
-pub struct ServerListener<'a> {
+pub(crate) struct ServerListener<'a> {
     pub bind_address: &'a str,
     pub port: u16,
     pub auth_disabled: bool,
     pub base_path: Option<&'a str>,
 }
 
-pub fn log_server_ready(logger: &impl Logger, listener: ServerListener<'_>) {
+pub(crate) fn log_server_ready(logger: &impl Logger, listener: ServerListener<'_>) {
     let base_path = listener.base_path.unwrap_or_default();
     logger.info(&format!(
         "Started at {}{base_path}",
@@ -42,7 +42,38 @@ pub fn log_server_ready(logger: &impl Logger, listener: ServerListener<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use garcon_cases::{CaseError, replay, text};
+    use serde_json::{Value, json};
     use std::cell::RefCell;
+
+    #[test]
+    fn server_runtime_cases_match() {
+        let port = |function: &str, value: Option<&Value>| {
+            value
+                .and_then(Value::as_u64)
+                .and_then(|port| u16::try_from(port).ok())
+                .ok_or_else(|| CaseError::unhandled(function))
+        };
+        let stats = replay(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/server-runtime"),
+            |function, args| match function {
+                "listeningServerUrl" | "advertisedServerUrl" => {
+                    let address = text(function, args.first())?
+                        .ok_or_else(|| CaseError::unhandled(function))?;
+                    let port = port(function, args.get(1))?;
+                    Ok(json!(if function == "listeningServerUrl" {
+                        listening_server_url(address, port)
+                    } else {
+                        advertised_server_url(address, port)
+                    }))
+                }
+                _ => Err(CaseError::unhandled(function)),
+            },
+        );
+        assert_eq!(stats.total, 7);
+        assert_eq!(stats.passed, stats.total);
+        assert_eq!(stats.with_wildcards, 0);
+    }
 
     #[test]
     fn advertises_wildcard_listeners_through_loopback() {

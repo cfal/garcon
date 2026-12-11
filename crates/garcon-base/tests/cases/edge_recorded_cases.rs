@@ -3,7 +3,7 @@ use std::error::Error;
 use bytes::Bytes;
 use garcon_base::domain_error::DomainError;
 use garcon_base::errors::{ErrorInput, NamedError};
-use garcon_base::{errors, http_body, http_error, portable_path, server_runtime, terminal_framing};
+use garcon_base::{errors, http_body, http_error, portable_path, terminal_framing};
 use garcon_cases::{CaseError, markers, replay, round_tripped, text, unknown};
 use garcon_contract::{
     error_codes::is_error_code,
@@ -21,13 +21,6 @@ fn required_text<'a>(function: &str, value: Option<&'a Value>) -> Result<&'a str
     text(function, value)?.ok_or_else(|| CaseError::unhandled(function))
 }
 
-fn port(function: &str, value: Option<&Value>) -> Result<u16, CaseError> {
-    value
-        .and_then(Value::as_u64)
-        .and_then(|port| u16::try_from(port).ok())
-        .ok_or_else(|| CaseError::unhandled(function))
-}
-
 fn status(function: &str, value: Option<&Value>) -> Result<StatusCode, CaseError> {
     value
         .and_then(Value::as_u64)
@@ -42,31 +35,6 @@ fn duplicate_header_values(
 ) -> Result<Vec<String>, CaseError> {
     let raw = unknown(function, argument)?;
     serde_json::from_value(raw.into_owned()).map_err(|_| CaseError::unhandled(function))
-}
-
-#[test]
-fn server_runtime_cases_match() {
-    let stats = replay(
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/cases/server-common/server-runtime"
-        ),
-        |function, args| match function {
-            "listeningServerUrl" | "advertisedServerUrl" => {
-                let address = required_text(function, args.first())?;
-                let port = port(function, args.get(1))?;
-                Ok(json!(if function == "listeningServerUrl" {
-                    server_runtime::listening_server_url(address, port)
-                } else {
-                    server_runtime::advertised_server_url(address, port)
-                }))
-            }
-            _ => Err(CaseError::unhandled(function)),
-        },
-    );
-    assert_eq!(stats.total, 7);
-    assert_eq!(stats.passed, stats.total);
-    assert_eq!(stats.with_wildcards, 0);
 }
 
 #[test]
