@@ -126,7 +126,7 @@ end }`);
       const preview = await operator.post<WorkflowPreviewResponse>('/preview', intent);
       expect(preview.bundleDigest).toBe(definition.bundleDigest);
       expect(preview.diagnostics).toContainEqual(expect.objectContaining({
-        severity: 'error', code: 'workflow-agent-literal',
+        severity: 'error', code: 'workflow-agent-command-mode',
       }));
 
       const start: WorkflowStartRequest = { ...intent, requestId: crypto.randomUUID(),
