@@ -133,3 +133,114 @@ export interface WorkflowSimulateResponse {
   truncated: boolean;
   result?: JsonValue;
 }
+
+export interface WorkflowDefinition {
+  definitionId: string;
+  name: string;
+  revision: number;
+  bundleDigest: string;
+}
+
+export interface WorkflowDefinitionsResponse {
+  definitions: WorkflowDefinition[];
+  nextCursor?: string;
+}
+export interface WorkflowDefinitionResponse {
+  definition: WorkflowDefinition;
+  revisions: WorkflowDefinition[];
+  nextCursor?: string;
+}
+export interface WorkflowPublishRequest {
+  requestId: string;
+  definitionId: string;
+  expectedRevision?: number;
+  name: string;
+  bundle: WorkflowBundle;
+}
+export interface WorkflowBundleResponse { bundleDigest: string; bundle: WorkflowBundle }
+export type WorkflowLaunchSource =
+  | { published: { definitionId: string; revision: number } }
+  | { draft: { bundle: WorkflowBundle } };
+
+export interface WorkflowTarget {
+  executorId: string;
+  projectPath: string;
+  agentId: string;
+}
+export interface WorkflowBudget { maxLaunches: number }
+export interface WorkflowPreviewRequest {
+  source: WorkflowLaunchSource;
+  target: WorkflowTarget;
+  inputs: JsonObject;
+  budget: WorkflowBudget;
+}
+export interface WorkflowPreviewAction extends WorkflowSettings {
+  actionId: string;
+  kind: WorkflowActionKind;
+  inherited: string[];
+  script?: string;
+  maxActivations: number;
+}
+export interface WorkflowPreviewResponse {
+  previewDigest: string;
+  bundleDigest: string;
+  inputsDigest: string;
+  semanticsVersion: string;
+  actions: WorkflowPreviewAction[];
+  forkPairs: { sourceActionId: string; targetActionId: string; status: 'supported' | 'unverified' | 'refused'; reason?: string }[];
+  requiresBypassConfirmation: boolean;
+  budget: WorkflowBudget;
+  diagnostics: WorkflowDiagnostic[];
+}
+export interface WorkflowStartRequest extends WorkflowPreviewRequest {
+  requestId: string;
+  previewDigest: string;
+  confirmBypass: boolean;
+}
+export type WorkflowRunStatus =
+  | 'running' | 'awaiting-decision' | 'needs-attention' | 'completed' | 'failed' | 'stopped' | 'abandoned';
+export interface WorkflowRun {
+  runId: string;
+  name: string;
+  status: WorkflowRunStatus;
+  archived: boolean;
+  bundleDigest: string;
+  journalVersion: number;
+  isDraftTest: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface WorkflowRunResponse { run: WorkflowRun }
+export interface WorkflowRunsResponse { runs: WorkflowRun[]; nextCursor?: string }
+export interface WorkflowRunDetail extends WorkflowRunResponse {
+  inputs: JsonObject;
+  trace: WorkflowTraceOperation[];
+  pending: WorkflowPendingFixture[];
+  nextCursor?: string;
+  result?: JsonValue;
+}
+export interface WorkflowRunCommand { requestId: string; runId: string }
+export interface WorkflowDecideRequest extends WorkflowRunCommand {
+  operationId: string;
+  choice: string;
+  fields: JsonObject;
+}
+export interface WorkflowItemRequest extends WorkflowRunCommand {
+  producerOperationId: string;
+  signalId: string;
+  key: string;
+  data: JsonObject;
+}
+export interface WorkflowAddOperationRequest extends WorkflowRunCommand {
+  causeOperationId: string;
+  actionId: string;
+  data: JsonObject;
+}
+export interface WorkflowRetryRequest extends WorkflowRunCommand {
+  operationId: string;
+  attempt: number;
+}
+export interface WorkflowAbandonRequest extends WorkflowRetryRequest {
+  journalVersion: number;
+  confirm: true;
+}
