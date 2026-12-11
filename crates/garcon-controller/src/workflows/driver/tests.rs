@@ -212,7 +212,12 @@ impl LaunchAdmission for FakeAdmission {
             .borrow()
             .as_ref()
             .is_some_and(|(call, _)| *call == self.calls.get());
-        if gated && let Some((_, held)) = self.gate.borrow_mut().take() {
+        let held = if gated {
+            self.gate.borrow_mut().take()
+        } else {
+            None
+        };
+        if let Some((_, held)) = held {
             let _ = held.await;
         }
         self.checks.borrow_mut().push(Checked {
