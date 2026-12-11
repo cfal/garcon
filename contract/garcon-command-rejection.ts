@@ -1,6 +1,6 @@
 import { escapeGarconXmlText, parseGarconCommandEnvelope, GARCON_ENVELOPE_COMMANDS } from './garcon-command-envelope.js';
 import type { GarconCommandIssue } from './garcon-commands.js';
-import { isRecord } from './json.js';
+import { isRecord, parseWellFormedJson } from './json.js';
 
 export interface GarconCommandRejection {
   readonly sourceViewId: string;
@@ -59,7 +59,7 @@ export function parseGarconCommandRejection(content: string): GarconCommandRejec
   const envelope = parseGarconCommandEnvelope(content.trim(), 'garcon-command-rejected', []);
   if (!envelope || envelope.selfClosing) return null;
   try {
-    const raw: unknown = JSON.parse(envelope.body);
+    const raw = parseWellFormedJson(envelope.body);
     if (!isRecord(raw) || Object.keys(raw).some((key) => !['sourceViewId', 'sourceOrdinal', 'issues', 'message'].includes(key))) return null;
     const { sourceViewId, sourceOrdinal, message, issues: rawIssues } = raw;
     if (typeof sourceViewId !== 'string' || !UUID.test(sourceViewId)) return null;

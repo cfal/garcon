@@ -7,6 +7,7 @@ import { escapeGarconXmlText, parseGarconCommandEnvelope } from './garcon-comman
 import { parseTicketDetail, parseTicketHistoryPage, parseTicketPage } from './ticket-responses.js';
 import { ticketBytes, storedTicketId, ticketInteger, ticketInvalid, ticketLinkKind, ticketRecord, ticketRef, ticketStatus, ticketUuid } from './ticket-validation.js';
 import { isErrorCode } from './error-codes.js';
+import { parseWellFormedJson } from './json.js';
 import { TICKET_LIMITS, type TicketActivity, type TicketDetail, type TicketErrorCode, type TicketPage,
   type TicketSequencePage, type TicketStatus, type TicketWriteResult, type TicketListQuery, type TicketLinkKind } from './tickets.js';
 
@@ -179,7 +180,7 @@ export function parseGarconTicketResult(content: string): GarconTicketResult | n
       }
       if (typeof raw.requestOrdinal !== 'string' || !/^[1-9][0-9]*$/u.test(raw.requestOrdinal)) return null;
       raw.requestOrdinal = Number(raw.requestOrdinal);
-      Object.assign(raw, ticketRecord(JSON.parse(envelope.body), raw.status === 'error'
+      Object.assign(raw, ticketRecord(parseWellFormedJson(envelope.body), raw.status === 'error'
         ? ['errorCode', 'message', 'context'] : ['data', 'context']));
       return parseTicketCommandResult(normalizeStoredTicketResult(raw));
     } catch { return null; }

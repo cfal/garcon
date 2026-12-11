@@ -340,6 +340,20 @@ async fn warns_once_naming_each_prompt_it_disables() {
             Rc::new(ManualClock::new(CLAIM_TIME)),
         );
         store.init().await.unwrap();
+        let enabled = |id| store.get(id).unwrap().enabled;
+        assert!(!enabled("altered"));
+        assert!(!enabled("invalid-bytes"));
+        assert!(enabled("healthy"));
+        assert_eq!(store.get("invalid-bytes").unwrap().prompt, "B \u{fffd}");
+        assert_eq!(store.get("healthy").unwrap().prompt, "C \u{fffd}");
+        assert!(
+            store
+                .claim_occurrence("invalid-bytes", FIRST)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(store.get("invalid-bytes").is_some());
         return;
     }
 
@@ -350,10 +364,19 @@ async fn warns_once_naming_each_prompt_it_disables() {
         &workspace,
         &[
             raw_entry("altered", r#""prompt":"A \ud800""#),
-            raw_entry("healthy", r#""prompt":"B""#),
+            raw_entry("invalid-bytes", r#""prompt":"B ~""#),
+            raw_entry("healthy", r#""unknown~key":true,"prompt":"C \ufffd""#),
         ],
     )
     .await;
+    let file_path = workspace.path().join(FILE_NAME);
+    let mut source = fs::read(&file_path).await.unwrap();
+    for byte in &mut source {
+        if *byte == b'~' {
+            *byte = 0xff;
+        }
+    }
+    fs::write(&file_path, &source).await.unwrap();
     let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
     child
         .args(["--exact", &case, "--nocapture"])
@@ -373,9 +396,11 @@ async fn warns_once_naming_each_prompt_it_disables() {
     assert_eq!(
         warnings,
         [
-            "[scheduled-prompts] Disabled scheduled prompt altered: its stored prompt holds an unpaired UTF-16 surrogate that would run as U+FFFD. Edit the prompt and enable it again."
+            "[scheduled-prompts] Disabled scheduled prompt altered: malformed Unicode in its stored prompt would be replaced with U+FFFD. Edit the prompt and enable it again.",
+            "[scheduled-prompts] Disabled scheduled prompt invalid-bytes: malformed Unicode in its stored prompt would be replaced with U+FFFD. Edit the prompt and enable it again.",
         ]
     );
+    assert_eq!(fs::read(&file_path).await.unwrap(), source);
 }
 
 #[tokio::test]

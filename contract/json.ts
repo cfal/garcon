@@ -6,6 +6,16 @@ export interface JsonObject {
   readonly [key: string]: JsonValue;
 }
 
+const JSON_ESCAPE = /\\ud[89ab][\da-f]{2}\\ud[c-f][\da-f]{2}|(\\ud[89a-f][\da-f]{2})|\\./gisu;
+
+export function parseWellFormedJson(text: string): unknown {
+  if (!text.isWellFormed()) throw new SyntaxError('JSON contains an unpaired surrogate.');
+  for (const [, loneSurrogate] of text.matchAll(JSON_ESCAPE)) {
+    if (loneSurrogate !== undefined) throw new SyntaxError('JSON contains an unpaired surrogate.');
+  }
+  return JSON.parse(text) as unknown;
+}
+
 export function stableJsonStringify(value: unknown): string {
   const serialized = JSON.stringify(value);
   if (serialized === undefined) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { isRecord, stableJsonStringify } from '../json.ts';
+import { isRecord, parseWellFormedJson, stableJsonStringify } from '../json.ts';
 
 describe('isRecord', () => {
   it('accepts keyed objects', () => {
@@ -11,6 +11,23 @@ describe('isRecord', () => {
     expect(isRecord(null)).toBe(false);
     expect(isRecord([])).toBe(false);
     expect(isRecord('value')).toBe(false);
+  });
+});
+
+describe('parseWellFormedJson', () => {
+  it('accepts paired surrogate escapes, escaped backslashes and a genuine replacement character', () => {
+    const text = String.raw`["\ud83D\uDe00","\\ud800","\ufffd"]`;
+    expect(parseWellFormedJson(text)).toEqual(['\u{1f600}', String.raw`\ud800`, '\ufffd']);
+  });
+
+  it.each([
+    String.raw`{"value":"\ud800","value":"valid"}`,
+    String.raw`{"\uDc00":null}`,
+    String.raw`["\ud800 \udc00"]`,
+    String.raw`["\\\ud800"]`,
+    '"\ud800"',
+  ])('refuses unpaired surrogates in %j', (text) => {
+    expect(() => parseWellFormedJson(text)).toThrow(SyntaxError);
   });
 });
 
