@@ -52,6 +52,23 @@ struct BlockMeta {
     max_row_bytes: u64,
 }
 
+pub(super) fn sealed_through(db: &Connection, seq: ViewSeq) -> LedgerResult<u64> {
+    let end = db
+        .prepare_cached(
+            "SELECT end_ordinal FROM transcript_blocks
+             WHERE id BETWEEN ? AND ? ORDER BY id DESC LIMIT 1",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_row(params![seq.first_id(), seq.last_id()], |row| {
+                    non_negative_integer(row.get(0)?, 0)
+                })
+                .optional()
+        })
+        .map_err(as_error)?;
+    Ok(end.unwrap_or(0))
+}
+
 pub(crate) struct ViewRows<'a> {
     db: &'a Connection,
     view_id: &'a str,
@@ -68,14 +85,7 @@ impl<'a> ViewRows<'a> {
     }
 
     pub(crate) fn last_ordinal(&self) -> LedgerResult<u64> {
-        let sealed = self.sealed_through()?;
-        let Some(first) = self.tail_edge(TAIL_FIRST_SQL)? else {
-            return Ok(sealed);
-        };
-        if ordinal_of_id(first) != sealed + 1 {
-            return Err(corrupt_storage(NONCONTIGUOUS_ROWS));
-        }
-        Ok(self.tail_edge(TAIL_LAST_SQL)?.map_or(sealed, ordinal_of_id))
+        self.last_ordinal_after(self.sealed_through()?)
     }
 
     pub(crate) fn validated_last_ordinal(&self) -> LedgerResult<u64> {
@@ -102,6 +112,10 @@ impl<'a> ViewRows<'a> {
         if let Some(block) = last_block {
             self.open_block_kind(block)?;
         }
+        self.last_ordinal_after(sealed)
+    }
+
+    fn last_ordinal_after(&self, sealed: u64) -> LedgerResult<u64> {
         let Some(first) = self.tail_edge(TAIL_FIRST_SQL)? else {
             return Ok(sealed);
         };
@@ -125,21 +139,7 @@ impl<'a> ViewRows<'a> {
     }
 
     pub(crate) fn sealed_through(&self) -> LedgerResult<u64> {
-        let end = self
-            .db
-            .prepare_cached(
-                "SELECT end_ordinal FROM transcript_blocks
-                 WHERE id BETWEEN ? AND ? ORDER BY id DESC LIMIT 1",
-            )
-            .and_then(|mut statement| {
-                statement
-                    .query_row(params![self.seq.first_id(), self.seq.last_id()], |row| {
-                        non_negative_integer(row.get(0)?, 0)
-                    })
-                    .optional()
-            })
-            .map_err(as_error)?;
-        Ok(end.unwrap_or(0))
+        sealed_through(self.db, self.seq)
     }
 
     pub(crate) fn row(&self, ordinal: u64) -> LedgerResult<Option<StoredLedgerRow>> {

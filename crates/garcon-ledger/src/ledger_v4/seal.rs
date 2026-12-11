@@ -1,6 +1,6 @@
 use std::{path::Path, time::Duration};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 
 use crate::{
     blocks::{BLOCK_MAX_ROWS, BlockEncoder, BlockRow, BlockRowRef, encoded_row_bytes, plan_blocks},
@@ -8,7 +8,7 @@ use crate::{
     sqlite_operations::{LedgerResult, as_error, non_negative_integer},
 };
 
-use super::{ViewSeq, WAL_TRUNCATE_BYTES, corrupt_storage, ordinal_of_id};
+use super::{ViewSeq, WAL_TRUNCATE_BYTES, corrupt_storage, ordinal_of_id, rows::sealed_through};
 
 const DELETE_TAIL_ROWS: i64 = 2000;
 const DELETE_BLOCKS: i64 = 32;
@@ -82,20 +82,7 @@ pub(crate) fn seal_complete_blocks(
     if tail.is_empty() {
         return Ok(SealSummary::default());
     }
-    let sealed_through = db
-        .prepare_cached(
-            "SELECT end_ordinal FROM transcript_blocks
-             WHERE id BETWEEN ? AND ? ORDER BY id DESC LIMIT 1",
-        )
-        .and_then(|mut statement| {
-            statement
-                .query_row(params![seq.first_id(), seq.last_id()], |row| {
-                    non_negative_integer(row.get(0)?, 0)
-                })
-                .optional()
-        })
-        .map_err(as_error)?
-        .unwrap_or(0);
+    let sealed_through = sealed_through(db, seq)?;
     for (index, row) in tail.iter().enumerate() {
         if ordinal_of_id(row.id) != sealed_through + 1 + index as u64 {
             return Err(corrupt_storage(
