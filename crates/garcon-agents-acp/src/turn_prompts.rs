@@ -455,9 +455,15 @@ impl AcpTurnPrompts {
     }
 
     fn on_delivery_reply(&self, reply: AcpReply<'_>, steer: Rc<DeliverySteer>) {
-        let outcome = self
-            .settle_delivery(reply, &steer)
-            .unwrap_or_else(|error| unconfirmed(humanize_error(error.as_ref())));
+        let outcome = self.settle_delivery(reply, &steer).unwrap_or_else(|error| {
+            let message = humanize_error(error.as_ref());
+            self.0
+                .state
+                .borrow_mut()
+                .failure
+                .get_or_insert_with(|| message.clone());
+            unconfirmed(message)
+        });
         let awaited = steer.awaiting_late_reply.replace(false);
         steer.decision.resolve(outcome);
         self.close_if_drained();
@@ -474,28 +480,20 @@ impl AcpTurnPrompts {
             .any(|open| !state.steers.contains_key(open))
     }
 
-    fn record_terminal_failure(
-        &self,
-        result: &AcpSessionPromptResult,
-    ) -> ExecutorResult<Option<String>> {
-        let failure = self
-            .0
+    fn record_failure(&self, failure: String) -> ExecutorResult<()> {
+        if self.0.state.borrow().failure.is_some() {
+            return Ok(());
+        }
+        self.0.state.borrow_mut().failure = Some(failure.clone());
+        (self.0.events.on_boundary)(Some(&failure))
+    }
+
+    fn terminal_failure(&self, result: &AcpSessionPromptResult) -> Option<String> {
+        self.0
             .events
             .terminal_status
             .as_deref()
-            .and_then(|terminal| terminal.failure_reason(result));
-        let Some(failure) = failure else {
-            return Ok(None);
-        };
-        if self.0.state.borrow().failure.is_none() {
-            (self.0.events.on_boundary)(Some(&failure))?;
-            self.0
-                .state
-                .borrow_mut()
-                .failure
-                .get_or_insert_with(|| failure.clone());
-        }
-        Ok(Some(failure))
+            .and_then(|terminal| terminal.failure_reason(result))
     }
 
     fn settle_delivery(
@@ -508,32 +506,64 @@ impl AcpTurnPrompts {
             .predecessor
             .is_some_and(|predecessor| self.0.state.borrow().open.contains(&predecessor));
         let echoed = steer.echoed.get();
-        let outcome = match reply {
-            AcpReply::Error(error) => delivery_error(delivery, steer, error),
+        match reply {
+            AcpReply::Error(error) => {
+                let message = humanize_error(error);
+                if echoed {
+                    return Ok(unconfirmed(CONTRADICTORY));
+                }
+                let refusal = as_rpc_error(error)
+                    .and_then(|rpc| delivery.and_then(|delivery| delivery.refusal(rpc)));
+                if let Some(refusal) = refusal {
+                    return Ok(refused(refusal, message));
+                }
+                if !steer.written.get() {
+                    return Ok(not_delivered(message));
+                }
+                if running {
+                    return Ok(unconfirmed(message));
+                }
+                self.record_failure(message.clone())?;
+                Ok(unconfirmed(message))
+            }
             AcpReply::Result(result) => {
                 steer.written.set(true);
-                let terminal_failure = self.record_terminal_failure(result)?;
-                let stopped = result.get("stopReason").is_some_and(is_truthy);
-                let cancelled =
-                    result.get("stopReason").and_then(Value::as_str) == Some("cancelled");
-                match delivery.and_then(|delivery| delivery.delivered(result)) {
-                    _ if echoed => AgentSteerResult::Accepted,
-                    Some(AcpSteerDelivery::Absorbed) => AgentSteerResult::Accepted,
-                    Some(AcpSteerDelivery::Dropped) => not_delivered(DROPPED),
-                    _ if !stopped => unconfirmed(UNCONFIRMED),
-                    _ if running => unconfirmed(CONTRADICTORY),
-                    _ if cancelled => not_delivered(DROPPED),
-                    _ if terminal_failure.is_some() => {
-                        unconfirmed(terminal_failure.unwrap_or_else(|| UNCONFIRMED.to_owned()))
-                    }
-                    _ => {
-                        (self.0.events.on_boundary)(None)?;
-                        AgentSteerResult::Accepted
-                    }
+                let delivered = delivery.and_then(|delivery| delivery.delivered(result));
+                if echoed && delivered == Some(AcpSteerDelivery::Dropped) {
+                    return Ok(unconfirmed(CONTRADICTORY));
                 }
+                if echoed || delivered == Some(AcpSteerDelivery::Absorbed) {
+                    return Ok(AgentSteerResult::Accepted);
+                }
+                if delivered == Some(AcpSteerDelivery::Dropped) {
+                    return Ok(not_delivered(DROPPED));
+                }
+                if running {
+                    return Ok(unconfirmed(CONTRADICTORY));
+                }
+                if result.get("stopReason").and_then(Value::as_str) == Some("cancelled") {
+                    return Ok(not_delivered(DROPPED));
+                }
+                if let Some(failure) = self.terminal_failure(result) {
+                    self.record_failure(failure.clone())?;
+                    return Ok(unconfirmed(failure));
+                }
+                if !result.get("stopReason").is_some_and(is_truthy) {
+                    self.record_failure(UNCONFIRMED.to_owned())?;
+                    return Ok(unconfirmed(UNCONFIRMED));
+                }
+                if let Err(error) = (self.0.events.on_boundary)(None) {
+                    let message = humanize_error(error.as_ref());
+                    self.0
+                        .state
+                        .borrow_mut()
+                        .failure
+                        .get_or_insert_with(|| message.clone());
+                    return Err(error);
+                }
+                Ok(AgentSteerResult::Accepted)
             }
-        };
-        Ok(outcome)
+        }
     }
 
     fn on_reply(
@@ -714,26 +744,6 @@ fn not_delivered(message: impl Into<String>) -> AgentSteerResult {
 fn refused(refusal: AcpSteerRefusal, message: String) -> AgentSteerResult {
     match refusal.reason {
         Some(reason) => AgentSteerResult::Rejected { reason, message },
-        None => not_delivered(message),
-    }
-}
-
-fn delivery_error(
-    delivery: Option<&dyn AcpTurnSteering>,
-    steer: &DeliverySteer,
-    error: &(dyn Error + 'static),
-) -> AgentSteerResult {
-    let message = humanize_error(error);
-    let Some(rpc) = as_rpc_error(error) else {
-        return if steer.written.get() {
-            unconfirmed(message)
-        } else {
-            not_delivered(message)
-        };
-    };
-    match delivery.and_then(|delivery| delivery.refusal(rpc)) {
-        Some(refusal) => refused(refusal, message),
-        None if steer.written.get() => unconfirmed(message),
         None => not_delivered(message),
     }
 }

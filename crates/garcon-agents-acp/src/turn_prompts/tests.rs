@@ -52,6 +52,18 @@ impl AcpTurnSteering for Delivery {
     }
 }
 
+struct Terminal;
+
+impl AcpTerminalStatus for Terminal {
+    fn failure_reason(&self, result: &AcpSessionPromptResult) -> Option<String> {
+        match result.get("stopReason").and_then(Value::as_str) {
+            Some("end_turn" | "cancelled") => None,
+            Some(reason) => Some(format!("Terminal {reason}")),
+            None => Some("Terminal missing".to_owned()),
+        }
+    }
+}
+
 struct Sender {
     sent: Option<SentCallback>,
     request_id: Option<RequestIdCallback>,
@@ -64,6 +76,7 @@ struct Script {
     failure: RefCell<Option<String>>,
     events: RefCell<Vec<Value>>,
     senders: RefCell<Vec<Sender>>,
+    boundary_error: RefCell<Option<String>>,
     delivery: bool,
 }
 
@@ -82,7 +95,9 @@ impl Script {
             delivery: self
                 .delivery
                 .then(|| Rc::new(Delivery) as Rc<dyn AcpTurnSteering>),
-            terminal_status: None,
+            terminal_status: self
+                .delivery
+                .then(|| Rc::new(Terminal) as Rc<dyn AcpTerminalStatus>),
             take_failure: Rc::new({
                 let script = Rc::clone(self);
                 move || Ok(script.failure.borrow_mut().take())
@@ -94,7 +109,10 @@ impl Script {
                         .events
                         .borrow_mut()
                         .push(json!({"event": "boundary", "failure": failure}));
-                    Ok(())
+                    match script.boundary_error.borrow_mut().take() {
+                        Some(error) => Err(plain_error(error)),
+                        None => Ok(()),
+                    }
                 }
             }),
             on_steerable: Rc::new({
@@ -273,6 +291,11 @@ async fn script_steps(script: Rc<Script>, steps: &[Value]) -> Value {
             }
             "failure" => {
                 script.failure.replace(Some(step[1].as_str().unwrap().to_owned()));
+            }
+            "boundary-error" => {
+                script
+                    .boundary_error
+                    .replace(Some(step[1].as_str().unwrap().to_owned()));
             }
             "tick" => advance(Duration::from_millis(step[1].as_u64().unwrap())).await,
             "snapshot" => script.events.borrow_mut().push(json!({
@@ -556,6 +579,127 @@ async fn an_unmarked_cancelled_late_steer_is_not_delivered() {
                     {"event": "boundary", "failure": null},
                     {"event": "decision", "result": {"kind": "failed", "outcome": "not-sent", "message": "The turn ended before the agent took the steering input"}},
                     {"event": "drained"},
+                ])
+            );
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn marked_delivery_outcomes_do_not_fail_the_original_turn() {
+    LocalSet::new()
+        .run_until(async {
+            let absorbed = delivery_events(json!([
+                ["run"],
+                ["steer", 1000],
+                ["id", 1, 9],
+                ["sent", 1],
+                ["reply", 0, "end_turn"],
+                ["reply", 1, "refusal", "absorbed"],
+            ]))
+            .await;
+            assert_eq!(
+                absorbed,
+                json!([
+                    {"event": "boundary", "failure": null},
+                    {"event": "decision", "result": {"kind": "accepted"}},
+                    {"event": "drained"},
+                ])
+            );
+            let dropped = delivery_events(json!([
+                ["run"],
+                ["steer", 1000],
+                ["id", 1, 9],
+                ["sent", 1],
+                ["reply", 0, "end_turn"],
+                ["reply", 1, "refusal", "dropped"],
+            ]))
+            .await;
+            assert_eq!(
+                dropped,
+                json!([
+                    {"event": "boundary", "failure": null},
+                    {"event": "decision", "result": {"kind": "failed", "outcome": "not-sent", "message": "The turn ended before the agent took the steering input"}},
+                    {"event": "drained"},
+                ])
+            );
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_unmarked_error_fails_the_run_once() {
+    LocalSet::new()
+        .run_until(async {
+            let events = delivery_events(json!([
+                ["run"],
+                ["steer", 1000],
+                ["id", 1, 9],
+                ["sent", 1],
+                ["reply", 0, "end_turn"],
+                ["plain-error", 1, "Late native failure"],
+            ]))
+            .await;
+            assert_eq!(
+                events,
+                json!([
+                    {"event": "boundary", "failure": null},
+                    {"event": "boundary", "failure": "Late native failure"},
+                    {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "Late native failure"}},
+                    {"event": "drained", "error": "Late native failure"},
+                ])
+            );
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_unmarked_terminal_refusal_fails_the_run_once() {
+    LocalSet::new()
+        .run_until(async {
+            let events = delivery_events(json!([
+                ["run"],
+                ["steer", 1000],
+                ["id", 1, 9],
+                ["sent", 1],
+                ["reply", 0, "end_turn"],
+                ["reply", 1, "refusal"],
+            ]))
+            .await;
+            assert_eq!(
+                events,
+                json!([
+                    {"event": "boundary", "failure": null},
+                    {"event": "boundary", "failure": "Terminal refusal"},
+                    {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "Terminal refusal"}},
+                    {"event": "drained", "error": "Terminal refusal"},
+                ])
+            );
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_boundary_exception_fails_the_run_without_a_second_boundary() {
+    LocalSet::new()
+        .run_until(async {
+            let events = delivery_events(json!([
+                ["run"],
+                ["steer", 1000],
+                ["id", 1, 9],
+                ["sent", 1],
+                ["reply", 0, "end_turn"],
+                ["boundary-error", "Synthetic sink failure"],
+                ["reply", 1, "end_turn"],
+            ]))
+            .await;
+            assert_eq!(
+                events,
+                json!([
+                    {"event": "boundary", "failure": null},
+                    {"event": "boundary", "failure": null},
+                    {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "Synthetic sink failure"}},
+                    {"event": "drained", "error": "Synthetic sink failure"},
                 ])
             );
         })

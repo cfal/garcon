@@ -184,8 +184,21 @@ async fn set_option(
 ) -> ExecutorResult<Value> {
     let result = client
         .set_session_config_option(session_id, id, value)
-        .await?;
-    session_options(result.get("configOptions")).cloned()
+        .await;
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => {
+            client.close();
+            return Err(error);
+        }
+    };
+    match session_options(result.get("configOptions")) {
+        Ok(options) => Ok(options.clone()),
+        Err(error) => {
+            client.close();
+            Err(error)
+        }
+    }
 }
 
 fn verify_fx_initialize(initialized: Option<&Value>) -> ExecutorResult<()> {
@@ -266,9 +279,15 @@ async fn configure_session(context: AcpSessionConfigurationContext<'_>) -> Execu
     require_default_permission_mode(context.request.permission_mode)?;
     let mut options = session_options(context.config_options.as_ref())?.clone();
     verify_ask_mode(&options)?;
-    let model = model_selection(&options, explicit_acp_model(Some(&context.request.model)))?;
+    let requested_model = explicit_acp_model(Some(&context.request.model))
+        .or(context.agent_default_model_id.as_deref());
+    let model = model_selection(&options, requested_model)?;
     if let Some(model) = model {
         let updated = set_option(&context.client, &context.session_id, MODEL_OPTION, model).await?;
+        (context.apply_state)(AcpSessionStatePatch {
+            config_options: Some(updated.clone()),
+            ..Default::default()
+        });
         confirm_model(&updated, model)?;
         options = updated;
     }
@@ -278,6 +297,10 @@ async fn configure_session(context: AcpSessionConfigurationContext<'_>) -> Execu
     if let Some(effort) = effort {
         let updated =
             set_option(&context.client, &context.session_id, EFFORT_OPTION, effort).await?;
+        (context.apply_state)(AcpSessionStatePatch {
+            config_options: Some(updated.clone()),
+            ..Default::default()
+        });
         confirm_effort(&updated, effort)?;
         verify_ask_mode(&updated)?;
         if session_model(&updated) != expected_model.as_str() {
@@ -340,10 +363,16 @@ pub fn create_fx_acp_policy(probes: Rc<FxProbes>) -> AcpAgentPolicy {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::{cell::RefCell, collections::BTreeMap};
 
-    use garcon_agents_acp::policy::{
-        AcpAbortStrategy, child_environment_for, native_path_for, prompt_for,
+    use garcon_agents_acp::{
+        client::AcpClientOptions,
+        policy::{
+            AcpAbortStrategy, ApplySessionState, child_environment_for, native_path_for, prompt_for,
+        },
+        protocol::garcon_initialize_params,
+        testing::{FakeAcpControl, FakeAcpProcess},
+        transport::{AcpSpawnSpec, AcpTransport, AcpTransportOptions},
     };
     use garcon_agents_common::execution::runtime_events::runtime_operation;
     use garcon_contract::agent_execution::AgentAttachmentKind;
@@ -405,6 +434,92 @@ mod tests {
                 {"value": "auto"}, {"value": "low"}, {"value": "high"}
             ]}
         ])
+    }
+
+    fn options_for(model: &str, effort: &str) -> Value {
+        let mut options = options("ask");
+        options[1]["currentValue"] = json!(model);
+        options[3]["currentValue"] = json!(effort);
+        options
+    }
+
+    fn fake_client() -> (Rc<AcpClient>, FakeAcpControl) {
+        let (process, control) = FakeAcpProcess::create();
+        let process = Rc::new(RefCell::new(Some(process)));
+        let transport = AcpTransport::new(AcpTransportOptions {
+            spawn: Some(Rc::new(move |_| {
+                process
+                    .borrow_mut()
+                    .take()
+                    .ok_or_else(|| "unexpected second spawn".into())
+            })),
+            request_timeout_ms: Some(1000.0),
+        });
+        (
+            Rc::new(AcpClient::new(
+                transport,
+                AcpClientOptions {
+                    initialize: garcon_initialize_params(None).unwrap(),
+                    authenticate_method_id: None,
+                },
+            )),
+            control,
+        )
+    }
+
+    async fn next_request(peer: &FakeAcpControl, index: usize) -> Value {
+        loop {
+            if let Some(line) = peer.written().get(index) {
+                return garcon_js::json::from_str(line).unwrap();
+            }
+            tokio::task::yield_now().await;
+        }
+    }
+
+    fn respond(peer: &FakeAcpControl, request: &Value, result: Value) {
+        peer.write_stdout_line(&json!({"jsonrpc": "2.0", "id": request["id"], "result": result}));
+    }
+
+    async fn connect(client: &AcpClient, peer: &FakeAcpControl) {
+        let spec = AcpSpawnSpec::default();
+        let (connected, ()) = tokio::join!(client.connect(&spec), async {
+            let initialize = next_request(peer, 0).await;
+            respond(
+                peer,
+                &initialize,
+                json!({
+                    "protocolVersion": 1,
+                    "agentCapabilities": {"_meta": {"fx": {"steering": true}}},
+                    "agentInfo": {"name": "fx", "version": "0.0.20"},
+                    "authMethods": []
+                }),
+            );
+            assert_eq!(
+                next_request(peer, 1).await["method"],
+                "notifications/initialized"
+            );
+        });
+        connected.unwrap();
+    }
+
+    fn state_slot() -> (Rc<RefCell<Option<Value>>>, ApplySessionState) {
+        let slot = Rc::new(RefCell::new(None));
+        let apply = Rc::new({
+            let slot = slot.clone();
+            move |patch: AcpSessionStatePatch| {
+                if let Some(options) = patch.config_options {
+                    *slot.borrow_mut() = Some(options);
+                }
+            }
+        });
+        (slot, apply)
+    }
+
+    fn configuration_request(model: &str, thinking_mode: ThinkingMode) -> AcpExecutionRequest {
+        let mut request = request("Synthetic input", vec![]);
+        request.model = model.to_owned();
+        request.thinking_mode = thinking_mode;
+        request
     }
 
     fn code(error: &(dyn Error + 'static)) -> Option<Code> {
@@ -604,6 +719,142 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_partial_model_update_is_cached_and_an_uncertain_effort_update_retires() {
+        tokio::task::LocalSet::new()
+            .run_until(tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                async {
+                    let (client, peer) = fake_client();
+                    connect(&client, &peer).await;
+                    let (slot, apply_state) = state_slot();
+                    let request = configuration_request("synthetic/other", ThinkingMode::High);
+                    let (result, ()) = tokio::join!(
+                        configure_session(AcpSessionConfigurationContext {
+                            client: client.clone(),
+                            session_id: "native-1".into(),
+                            request: &request,
+                            config_options: Some(options_for("synthetic/model", "auto")),
+                            models: None,
+                            agent_default_model_id: Some("synthetic/model".into()),
+                            apply_state,
+                        }),
+                        async {
+                            let model = next_request(&peer, 2).await;
+                            assert_eq!(model["params"]["configId"], "model");
+                            assert_eq!(model["params"]["value"], "synthetic/other");
+                            respond(
+                                &peer,
+                                &model,
+                                json!({"configOptions": options_for("synthetic/other", "auto")}),
+                            );
+                            let effort = next_request(&peer, 3).await;
+                            assert_eq!(effort["params"]["configId"], "effort");
+                            peer.write_stdout_line(&json!({
+                                "jsonrpc": "2.0", "id": effort["id"],
+                                "error": {"code": -32603, "message": "Synthetic setter failure"}
+                            }));
+                        }
+                    );
+                    assert!(result.is_err());
+                    assert_eq!(
+                        session_model(slot.borrow().as_ref().unwrap()),
+                        "synthetic/other"
+                    );
+                    assert!(!client.is_connected());
+
+                    let (resumed, peer) = fake_client();
+                    connect(&resumed, &peer).await;
+                    let (_, apply_state) = state_slot();
+                    let request = configuration_request("synthetic/model", ThinkingMode::None);
+                    let cached = slot.borrow().clone();
+                    let (result, ()) = tokio::join!(
+                        configure_session(AcpSessionConfigurationContext {
+                            client: resumed,
+                            session_id: "native-1".into(),
+                            request: &request,
+                            config_options: cached,
+                            models: None,
+                            agent_default_model_id: Some("synthetic/model".into()),
+                            apply_state,
+                        }),
+                        async {
+                            let model = next_request(&peer, 2).await;
+                            assert_eq!(model["params"]["configId"], "model");
+                            assert_eq!(model["params"]["value"], "synthetic/model");
+                            respond(
+                                &peer,
+                                &model,
+                                json!({"configOptions": options_for("synthetic/model", "auto")}),
+                            );
+                        }
+                    );
+                    result.unwrap();
+                },
+            ))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn default_restores_only_the_known_native_default_model() {
+        tokio::task::LocalSet::new()
+            .run_until(tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                async {
+                    let (client, peer) = fake_client();
+                    connect(&client, &peer).await;
+                    let (slot, apply_state) = state_slot();
+                    let request = configuration_request("default", ThinkingMode::None);
+                    let (result, ()) = tokio::join!(
+                        configure_session(AcpSessionConfigurationContext {
+                            client: client.clone(),
+                            session_id: "native-1".into(),
+                            request: &request,
+                            config_options: Some(options_for("synthetic/other", "auto")),
+                            models: None,
+                            agent_default_model_id: Some("synthetic/model".into()),
+                            apply_state,
+                        }),
+                        async {
+                            let model = next_request(&peer, 2).await;
+                            assert_eq!(model["params"]["configId"], "model");
+                            assert_eq!(model["params"]["value"], "synthetic/model");
+                            respond(
+                                &peer,
+                                &model,
+                                json!({"configOptions": options_for("synthetic/model", "auto")}),
+                            );
+                        }
+                    );
+                    result.unwrap();
+                    assert_eq!(
+                        session_model(slot.borrow().as_ref().unwrap()),
+                        "synthetic/model"
+                    );
+
+                    let (slot, apply_state) = state_slot();
+                    configure_session(AcpSessionConfigurationContext {
+                        client,
+                        session_id: "native-1".into(),
+                        request: &request,
+                        config_options: Some(options_for("synthetic/other", "auto")),
+                        models: None,
+                        agent_default_model_id: None,
+                        apply_state,
+                    })
+                    .await
+                    .unwrap();
+                    assert_eq!(
+                        session_model(slot.borrow().as_ref().unwrap()),
+                        "synthetic/other"
+                    );
+                },
+            ))
+            .await
+            .unwrap();
     }
 
     #[test]
