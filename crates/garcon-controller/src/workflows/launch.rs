@@ -14,7 +14,7 @@ use garcon_contract::{
     workflows::{
         WorkflowActionKind, WorkflowBudget, WorkflowData, WorkflowDiagnostic, WorkflowFieldType,
         WorkflowForkPair, WorkflowPreviewResponse, WorkflowProgram, WorkflowSeverity,
-        WorkflowTarget, workflow_data_digest, workflow_json_digest,
+        WorkflowTarget, workflow_json_digest,
     },
 };
 use garcon_execution::agent_start_selection_service::AgentStartSelectionService;
@@ -171,6 +171,7 @@ impl LaunchContext for WorkspaceLaunchContext {
 pub(crate) struct LaunchRequest<'a> {
     pub(crate) program: &'a WorkflowProgram,
     pub(crate) bundle_digest: &'a str,
+    pub(crate) inputs_digest: &'a str,
     pub(crate) target: &'a WorkflowTarget,
     pub(crate) inputs: &'a WorkflowData,
     pub(crate) budget: &'a WorkflowBudget,
@@ -258,7 +259,7 @@ impl LaunchPlan {
 pub(crate) async fn plan_launch(
     context: &dyn LaunchContext,
     request: &LaunchRequest<'_>,
-) -> LaunchPlan {
+) -> Result<LaunchPlan, DomainError> {
     let literals = shell_executors(request.program, request.target)
         .into_iter()
         .map(|executor_id| {
@@ -291,19 +292,27 @@ pub(crate) async fn plan_launch(
     preview
         .diagnostics
         .extend(check_inputs(request.program, request.inputs));
-    let inputs_digest = workflow_data_digest(request.inputs);
+    let inputs_digest = request.inputs_digest.to_owned();
     let launch_identity = launch_identity_digest(
         request.bundle_digest,
         &inputs_digest,
         request.target,
         &preview.resolved,
         &preview.fork_pairs,
-    );
-    LaunchPlan {
+    )
+    .map_err(|error| {
+        DomainError::new(
+            ErrorCode::INTERNAL_ERROR,
+            format!("The launch identity could not be encoded: {error}"),
+            500,
+            false,
+        )
+    })?;
+    Ok(LaunchPlan {
         preview,
         inputs_digest,
         launch_identity,
-    }
+    })
 }
 
 fn executor_unavailable() -> DomainError {
@@ -332,12 +341,13 @@ pub(crate) async fn verified_snapshot_plan(
         &LaunchRequest {
             program: &snapshot.program,
             bundle_digest: &snapshot.bundle_digest,
+            inputs_digest: &snapshot.inputs_digest,
             target: &snapshot.target,
             inputs: &snapshot.inputs,
             budget: &initial,
         },
     )
-    .await;
+    .await?;
     if !plan.is_launchable() || plan.preview_digest(&initial) != snapshot.consent.preview_digest {
         return Err(preview_changed());
     }
@@ -488,7 +498,7 @@ fn launch_identity_digest(
     target: &WorkflowTarget,
     resolved: &[ResolvedAction],
     fork_pairs: &[WorkflowForkPair],
-) -> String {
+) -> Result<String, serde_json::Error> {
     let identity = LaunchIdentity {
         semantics_version: SEMANTICS_VERSION,
         bundle_digest,
@@ -511,7 +521,7 @@ fn launch_identity_digest(
             .collect(),
         fork_pairs,
     };
-    workflow_json_digest(serde_json::to_value(&identity).unwrap_or(Value::Null))
+    Ok(workflow_json_digest(serde_json::to_value(&identity)?))
 }
 
 fn check_inputs(program: &WorkflowProgram, inputs: &WorkflowData) -> Vec<WorkflowDiagnostic> {

@@ -8,16 +8,17 @@ use garcon_contract::{
     error_codes::ErrorCode,
     workflows::{
         WORKFLOW_MAX_BUNDLE_BYTES, WorkflowAbandonRequest, WorkflowAddOperationRequest,
-        WorkflowBudgetPreviewRequest, WorkflowBundleResponse, WorkflowDecideRequest,
+        WorkflowBudgetPreviewRequest, WorkflowBundleResponse, WorkflowData, WorkflowDecideRequest,
         WorkflowDefinition, WorkflowDefinitionResponse, WorkflowDefinitionsResponse,
         WorkflowExtendBudgetRequest, WorkflowItemRequest, WorkflowPreviewRequest,
         WorkflowPreviewResponse, WorkflowPublishRequest, WorkflowRetryRequest, WorkflowRun,
         WorkflowRunCommand, WorkflowRunDetail, WorkflowRunResponse, WorkflowRunsResponse,
-        WorkflowStartRequest,
+        WorkflowStartRequest, workflow_data_digest, workflow_json_digest,
     },
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::utf16;
+use garcon_stores::workflows::limits::MAX_PAYLOAD_BYTES;
 use http::{Method, StatusCode};
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::Semaphore;
@@ -28,7 +29,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal},
     json_codec::{
-        BodyBudget, ByteLimit, EncodedJson, JsonBody, JsonCodec, json_bytes_response,
+        BodyBudget, ByteLimit, EncodedJson, JsonBody, JsonCodec, SendError, json_bytes_response,
         read_bounded_body,
     },
     json_route::{InvalidRequestBody, unknown_error_response},
@@ -144,6 +145,62 @@ pub struct WorkflowRunsQuery {
     pub archived: bool,
 }
 
+pub struct WorkflowIntent<T> {
+    pub body: T,
+    pub digest: String,
+    pub data_digest: Option<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct PayloadTooLarge(String);
+
+pub trait BoundedPayload {
+    fn payloads(&self) -> Vec<(&'static str, &WorkflowData)> {
+        Vec::new()
+    }
+
+    fn digested(&self) -> Option<&WorkflowData> {
+        self.payloads().first().map(|(_, data)| *data)
+    }
+}
+
+macro_rules! bounded_payloads {
+    ($($request:ty => |$body:ident| [$($name:literal => $field:expr),*]),* $(,)?) => {
+        $(impl BoundedPayload for $request {
+            fn payloads(&self) -> Vec<(&'static str, &WorkflowData)> {
+                let $body = self;
+                vec![$(($name, &$field)),*]
+            }
+        })*
+    };
+}
+
+bounded_payloads! {
+    WorkflowPreviewRequest => |body| ["inputs" => body.inputs],
+    WorkflowStartRequest => |body| ["inputs" => body.inputs],
+    WorkflowDecideRequest => |body| ["fields" => body.fields],
+    WorkflowItemRequest => |body| ["data" => body.data],
+    WorkflowAddOperationRequest => |body| ["data" => body.data],
+    WorkflowPublishRequest => |_body| [],
+    WorkflowRunCommand => |_body| [],
+    WorkflowRetryRequest => |_body| [],
+    WorkflowAbandonRequest => |_body| [],
+    WorkflowExtendBudgetRequest => |_body| [],
+    WorkflowBudgetPreviewRequest => |_body| [],
+}
+
+fn check_payloads(body: &impl BoundedPayload) -> Result<(), SendError> {
+    for (name, data) in body.payloads() {
+        if serde_json::to_vec(data)?.len() > MAX_PAYLOAD_BYTES {
+            return Err(Box::new(PayloadTooLarge(format!(
+                "Workflow {name} can be at most {MAX_PAYLOAD_BYTES} bytes."
+            ))));
+        }
+    }
+    Ok(())
+}
+
 #[async_trait(?Send)]
 pub trait WorkflowRuns {
     async fn definitions(
@@ -160,7 +217,7 @@ pub trait WorkflowRuns {
     async fn publish(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowPublishRequest,
+        intent: WorkflowIntent<WorkflowPublishRequest>,
     ) -> ExecutorResult<WorkflowDefinition>;
     async fn bundle(
         &self,
@@ -170,12 +227,12 @@ pub trait WorkflowRuns {
     async fn preview(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowPreviewRequest,
+        intent: WorkflowIntent<WorkflowPreviewRequest>,
     ) -> ExecutorResult<WorkflowPreviewResponse>;
     async fn start(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowStartRequest,
+        intent: WorkflowIntent<WorkflowStartRequest>,
     ) -> ExecutorResult<WorkflowRun>;
     async fn runs(
         &self,
@@ -191,37 +248,37 @@ pub trait WorkflowRuns {
     async fn decide(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowDecideRequest,
+        intent: WorkflowIntent<WorkflowDecideRequest>,
     ) -> ExecutorResult<WorkflowRun>;
     async fn add_item(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowItemRequest,
+        intent: WorkflowIntent<WorkflowItemRequest>,
     ) -> ExecutorResult<WorkflowRun>;
     async fn add_operation(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowAddOperationRequest,
+        intent: WorkflowIntent<WorkflowAddOperationRequest>,
     ) -> ExecutorResult<WorkflowRun>;
     async fn stop(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowRunCommand,
+        intent: WorkflowIntent<WorkflowRunCommand>,
     ) -> ExecutorResult<WorkflowRun>;
     async fn retry(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowRetryRequest,
+        intent: WorkflowIntent<WorkflowRetryRequest>,
     ) -> ExecutorResult<WorkflowRun>;
     async fn abandon(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowAbandonRequest,
+        intent: WorkflowIntent<WorkflowAbandonRequest>,
     ) -> ExecutorResult<WorkflowRun>;
     async fn archive(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowRunCommand,
+        intent: WorkflowIntent<WorkflowRunCommand>,
     ) -> ExecutorResult<WorkflowRun>;
     async fn budget_preview(
         &self,
@@ -231,7 +288,7 @@ pub trait WorkflowRuns {
     async fn extend_budget(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowExtendBudgetRequest,
+        intent: WorkflowIntent<WorkflowExtendBudgetRequest>,
     ) -> ExecutorResult<WorkflowRun>;
 }
 
@@ -379,18 +436,59 @@ struct Transport<'a> {
 }
 
 impl Transport<'_> {
-    async fn body<T: DeserializeOwned + Send + 'static>(
+    async fn body<T: DeserializeOwned + BoundedPayload + Send + 'static>(
         &self,
         request: HttpRequest,
     ) -> ExecutorResult<T> {
+        self.decode(request, |body: T| {
+            check_payloads(&body)?;
+            Ok(body)
+        })
+        .await
+    }
+
+    async fn intent<T: DeserializeOwned + Serialize + BoundedPayload + Send + 'static>(
+        &self,
+        request: HttpRequest,
+    ) -> ExecutorResult<WorkflowIntent<T>> {
+        self.decode(request, |body: T| {
+            check_payloads(&body)?;
+            let digest = workflow_json_digest(serde_json::to_value(&body)?);
+            let data_digest = body.digested().map(workflow_data_digest);
+            Ok(WorkflowIntent {
+                body,
+                digest,
+                data_digest,
+            })
+        })
+        .await
+    }
+
+    async fn decode<T, U, F>(&self, request: HttpRequest, finish: F) -> ExecutorResult<U>
+    where
+        T: DeserializeOwned,
+        U: Send + 'static,
+        F: FnOnce(T) -> Result<U, SendError> + Send + 'static,
+    {
         let body = read_bounded_body(request, self.limit, WORKFLOW_BODIES).await?;
         self.codec
-            .decode(
+            .decode_then(
                 body,
                 ErrorCode::WORKFLOW_VALIDATION_FAILED.as_str(),
                 self.access.signal(),
+                finish,
             )
             .await
+            .map_err(|error| match error.downcast::<PayloadTooLarge>() {
+                Ok(too_large) => DomainError::new(
+                    ErrorCode::WORKFLOW_REQUEST_TOO_LARGE,
+                    too_large.0,
+                    413,
+                    false,
+                )
+                .into(),
+                Err(error) => error,
+            })
     }
 
     async fn reply<T: Serialize + Send + 'static>(&self, result: ExecutorResult<T>) -> RouteResult {
@@ -430,9 +528,9 @@ async fn handle_run_action(
     let access = transport.access;
     macro_rules! mutation {
         ($method:ident, $reply:ident) => {{
-            let body = transport.body(request).await?;
+            let intent = transport.intent(request).await?;
             let result = transport
-                .mutate(move |access| async move { runs.$method(&access, body).await })
+                .mutate(move |access| async move { runs.$method(&access, intent).await })
                 .await;
             transport.$reply(result).await
         }};
@@ -458,8 +556,8 @@ async fn handle_run_action(
                 .await
         }
         Preview => {
-            let body = transport.body(request).await?;
-            transport.reply(runs.preview(access, body).await).await
+            let intent = transport.intent(request).await?;
+            transport.reply(runs.preview(access, intent).await).await
         }
         Start => mutation!(start, run_reply),
         Runs => {

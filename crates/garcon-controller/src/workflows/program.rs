@@ -11,7 +11,7 @@ use super::{
 };
 
 pub(crate) struct ProgramValidator {
-    worker: EvaluationWorker<WorkflowValidateRequest, WorkflowValidateResponse>,
+    worker: EvaluationWorker<WorkflowValidateRequest, (WorkflowValidateResponse, WorkflowBundle)>,
 }
 
 impl ProgramValidator {
@@ -21,7 +21,10 @@ impl ProgramValidator {
                 "workflow-launch-program",
                 "Workflow launch validation",
                 AUTHORING_BUDGET,
-                move |request, interrupt| evaluator.validate(&request, interrupt),
+                move |request, interrupt| {
+                    let response = evaluator.validate(&request, interrupt);
+                    (response, request.bundle)
+                },
             ),
         }
     }
@@ -30,7 +33,7 @@ impl ProgramValidator {
         &self,
         bundle: WorkflowBundle,
         signal: &CancellationToken,
-    ) -> ExecutorResult<WorkflowValidateResponse> {
+    ) -> ExecutorResult<(WorkflowValidateResponse, WorkflowBundle)> {
         self.worker
             .run(
                 WorkflowValidateRequest {

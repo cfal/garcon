@@ -12,11 +12,11 @@ use garcon_contract::{
         WorkflowItemRequest, WorkflowLaunchSource, WorkflowOperationKind, WorkflowPreviewRequest,
         WorkflowPreviewResponse, WorkflowProgram, WorkflowPublishRequest, WorkflowRetryRequest,
         WorkflowRun, WorkflowRunCommand, WorkflowRunDetail, WorkflowRunsResponse, WorkflowSeverity,
-        WorkflowStartRequest, WorkflowTarget, workflow_data_digest, workflow_json_digest,
+        WorkflowStartRequest, WorkflowTarget, workflow_json_digest,
     },
 };
 use garcon_http::routes::workflows::{
-    WorkflowPrincipal, WorkflowRequest, WorkflowRuns, WorkflowRunsQuery,
+    WorkflowIntent, WorkflowPrincipal, WorkflowRequest, WorkflowRuns, WorkflowRunsQuery,
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, clock::to_iso_string};
@@ -32,7 +32,6 @@ use garcon_stores::workflows::{
     },
 };
 use garcon_workflows::{SEMANTICS_VERSION, check_signal};
-use serde::Serialize;
 use serde_json::Value;
 
 use super::{
@@ -54,6 +53,34 @@ pub(crate) struct WorkflowRunService {
     pub(crate) clock: Rc<dyn Clock>,
 }
 
+enum SourceKind {
+    Published {
+        definition_id: String,
+        revision: u32,
+    },
+    Draft,
+}
+
+impl SourceKind {
+    fn pin(self, bundle: WorkflowBundle, digest: &str) -> RunSource {
+        match self {
+            SourceKind::Published {
+                definition_id,
+                revision,
+            } => RunSource::Published {
+                definition_id,
+                revision,
+            },
+            SourceKind::Draft => RunSource::Draft {
+                bundle: PinnedBundle {
+                    digest: digest.to_owned(),
+                    bundle,
+                },
+            },
+        }
+    }
+}
+
 struct Program {
     program: Option<WorkflowProgram>,
     bundle_digest: String,
@@ -67,11 +94,11 @@ fn actor(principal: &WorkflowPrincipal) -> String {
     }
 }
 
-fn receipt(request: &WorkflowRequest, request_id: &str, intent: &impl Serialize) -> Receipt {
+fn receipt(request: &WorkflowRequest, request_id: &str, intent_digest: String) -> Receipt {
     Receipt {
         actor: actor(request.principal()),
         operation_id: request_id.to_owned(),
-        intent_digest: workflow_json_digest(serde_json::to_value(intent).unwrap_or(Value::Null)),
+        intent_digest,
     }
 }
 
@@ -109,6 +136,15 @@ fn first_error(diagnostics: &[WorkflowDiagnostic]) -> Option<&WorkflowDiagnostic
         .find(|diagnostic| diagnostic.severity == WorkflowSeverity::Error)
 }
 
+fn missing_inputs_digest() -> DomainError {
+    DomainError::new(
+        ErrorCode::INTERNAL_ERROR,
+        "The workflow request was decoded without its data digest.",
+        500,
+        false,
+    )
+}
+
 fn decode(cursor: Option<String>) -> Result<Option<Cursor>, DomainError> {
     cursor.as_deref().map(decode_cursor).transpose()
 }
@@ -121,18 +157,18 @@ impl WorkflowRunService {
     async fn program(
         &self,
         request: &WorkflowRequest,
-        bundle: &WorkflowBundle,
-    ) -> ExecutorResult<Program> {
-        let validated = self
-            .programs
-            .validate(bundle.clone(), request.signal())
-            .await?;
+        bundle: WorkflowBundle,
+    ) -> ExecutorResult<(Program, WorkflowBundle)> {
+        let (validated, bundle) = self.programs.validate(bundle, request.signal()).await?;
         let valid = first_error(&validated.diagnostics).is_none();
-        Ok(Program {
-            program: validated.program.filter(|_| valid),
-            bundle_digest: validated.bundle_digest,
-            diagnostics: validated.diagnostics,
-        })
+        Ok((
+            Program {
+                program: validated.program.filter(|_| valid),
+                bundle_digest: validated.bundle_digest,
+                diagnostics: validated.diagnostics,
+            },
+            bundle,
+        ))
     }
 
     async fn published_revision(
@@ -163,14 +199,14 @@ impl WorkflowRunService {
 
     async fn source(
         &self,
-        source: &WorkflowLaunchSource,
-    ) -> ExecutorResult<(RunSource, WorkflowBundle)> {
+        source: WorkflowLaunchSource,
+    ) -> ExecutorResult<(SourceKind, WorkflowBundle)> {
         match source {
             WorkflowLaunchSource::Published {
                 definition_id,
                 revision,
             } => {
-                let published = self.published_revision(definition_id, *revision).await?;
+                let published = self.published_revision(&definition_id, revision).await?;
                 let stored = self
                     .journal
                     .bundle(published.bundle_digest)
@@ -178,22 +214,14 @@ impl WorkflowRunService {
                     .map_err(store_error)?
                     .ok_or_else(|| not_found("The published bundle is missing."))?;
                 Ok((
-                    RunSource::Published {
-                        definition_id: definition_id.clone(),
-                        revision: *revision,
+                    SourceKind::Published {
+                        definition_id,
+                        revision,
                     },
                     stored.bundle,
                 ))
             }
-            WorkflowLaunchSource::Draft { bundle } => Ok((
-                RunSource::Draft {
-                    bundle: PinnedBundle {
-                        digest: bundle.digest(),
-                        bundle: bundle.clone(),
-                    },
-                },
-                bundle.clone(),
-            )),
+            WorkflowLaunchSource::Draft { bundle } => Ok((SourceKind::Draft, bundle)),
         }
     }
 
@@ -201,15 +229,17 @@ impl WorkflowRunService {
         &self,
         program: &WorkflowProgram,
         bundle_digest: &str,
+        inputs_digest: &str,
         target: &WorkflowTarget,
         inputs: &garcon_contract::workflows::WorkflowData,
         budget: &WorkflowBudget,
-    ) -> LaunchPlan {
+    ) -> Result<LaunchPlan, DomainError> {
         plan_launch(
             self.launch.as_ref(),
             &LaunchRequest {
                 program,
                 bundle_digest,
+                inputs_digest,
                 target,
                 inputs,
                 budget,
@@ -300,9 +330,10 @@ impl WorkflowRuns for WorkflowRunService {
     async fn publish(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowPublishRequest,
+        intent: WorkflowIntent<WorkflowPublishRequest>,
     ) -> ExecutorResult<WorkflowDefinition> {
-        let receipt = receipt(request, &body.request_id, &body);
+        let WorkflowIntent { body, digest, .. } = intent;
+        let receipt = receipt(request, &body.request_id, digest);
         if let Some(recorded) = self
             .journal
             .recorded::<PublishedRevision>(receipt.clone())
@@ -311,7 +342,7 @@ impl WorkflowRuns for WorkflowRunService {
         {
             return Ok(definition_view(&recorded));
         }
-        let program = self.program(request, &body.bundle).await?;
+        let (program, bundle) = self.program(request, body.bundle).await?;
         if program.program.is_none() {
             let message = first_error(&program.diagnostics)
                 .map_or("The workflow source is invalid.", |diagnostic| {
@@ -328,7 +359,7 @@ impl WorkflowRuns for WorkflowRunService {
                 expected_head: body.expected_revision,
                 bundle: PinnedBundle {
                     digest: program.bundle_digest,
-                    bundle: body.bundle,
+                    bundle,
                 },
             })
             .await
@@ -356,16 +387,20 @@ impl WorkflowRuns for WorkflowRunService {
     async fn preview(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowPreviewRequest,
+        intent: WorkflowIntent<WorkflowPreviewRequest>,
     ) -> ExecutorResult<WorkflowPreviewResponse> {
+        let WorkflowIntent {
+            body, data_digest, ..
+        } = intent;
+        let inputs_digest = data_digest.ok_or_else(missing_inputs_digest)?;
         check_budget(&body.budget)?;
-        let (_, bundle) = self.source(&body.source).await?;
-        let program = self.program(request, &bundle).await?;
+        let (_, bundle) = self.source(body.source).await?;
+        let (program, _) = self.program(request, bundle).await?;
         let Some(source_program) = &program.program else {
             return Ok(WorkflowPreviewResponse {
                 preview_digest: String::new(),
                 bundle_digest: program.bundle_digest,
-                inputs_digest: workflow_data_digest(&body.inputs),
+                inputs_digest,
                 semantics_version: SEMANTICS_VERSION.to_owned(),
                 actions: Vec::new(),
                 fork_pairs: Vec::new(),
@@ -378,11 +413,12 @@ impl WorkflowRuns for WorkflowRunService {
             .plan(
                 source_program,
                 &program.bundle_digest,
+                &inputs_digest,
                 &body.target,
                 &body.inputs,
                 &body.budget,
             )
-            .await;
+            .await?;
         Ok(plan.response(
             plan.preview_digest(&body.budget),
             &program.bundle_digest,
@@ -393,9 +429,14 @@ impl WorkflowRuns for WorkflowRunService {
     async fn start(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowStartRequest,
+        intent: WorkflowIntent<WorkflowStartRequest>,
     ) -> ExecutorResult<WorkflowRun> {
-        let receipt = receipt(request, &body.request_id, &body);
+        let WorkflowIntent {
+            body,
+            digest,
+            data_digest,
+        } = intent;
+        let receipt = receipt(request, &body.request_id, digest);
         if let Some(started) = self
             .journal
             .recorded::<StartedRun>(receipt.clone())
@@ -404,9 +445,10 @@ impl WorkflowRuns for WorkflowRunService {
         {
             return self.run_view(&started.run_id).await;
         }
+        let inputs_digest = data_digest.ok_or_else(missing_inputs_digest)?;
         check_budget(&body.budget)?;
-        let (source, bundle) = self.source(&body.source).await?;
-        let program = self.program(request, &bundle).await?;
+        let (source, bundle) = self.source(body.source).await?;
+        let (program, bundle) = self.program(request, bundle).await?;
         let Some(source_program) = program.program else {
             return Err(preview_changed().into());
         };
@@ -414,11 +456,12 @@ impl WorkflowRuns for WorkflowRunService {
             .plan(
                 &source_program,
                 &program.bundle_digest,
+                &inputs_digest,
                 &body.target,
                 &body.inputs,
                 &body.budget,
             )
-            .await;
+            .await?;
         if !plan.is_launchable() || plan.preview_digest(&body.budget) != body.preview_digest {
             return Err(preview_changed().into());
         }
@@ -436,7 +479,7 @@ impl WorkflowRuns for WorkflowRunService {
             .start_run(StartRunRequest {
                 receipt,
                 run_id,
-                source,
+                source: source.pin(bundle, &program.bundle_digest),
                 snapshot: RunSnapshot {
                     snapshot_version: 1,
                     evaluator_version: SEMANTICS_VERSION.to_owned(),
@@ -499,9 +542,10 @@ impl WorkflowRuns for WorkflowRunService {
     async fn decide(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowDecideRequest,
+        intent: WorkflowIntent<WorkflowDecideRequest>,
     ) -> ExecutorResult<WorkflowRun> {
-        let receipt = receipt(request, &body.request_id, &body);
+        let WorkflowIntent { body, digest, .. } = intent;
+        let receipt = receipt(request, &body.request_id, digest);
         self.journal
             .decide(DecideRequest {
                 receipt,
@@ -519,9 +563,14 @@ impl WorkflowRuns for WorkflowRunService {
     async fn add_item(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowItemRequest,
+        intent: WorkflowIntent<WorkflowItemRequest>,
     ) -> ExecutorResult<WorkflowRun> {
-        let receipt = receipt(request, &body.request_id, &body);
+        let WorkflowIntent {
+            body,
+            digest: intent_digest,
+            data_digest,
+        } = intent;
+        let receipt = receipt(request, &body.request_id, intent_digest);
         if self
             .journal
             .recorded::<SignalOutcome>(receipt.clone())
@@ -546,7 +595,7 @@ impl WorkflowRuns for WorkflowRunService {
             &body.data,
         )
         .map_err(invalid)?;
-        let digest = workflow_data_digest(&body.data);
+        let digest = data_digest.ok_or_else(missing_inputs_digest)?;
         self.journal
             .add_item(AddItemRequest {
                 receipt,
@@ -566,9 +615,10 @@ impl WorkflowRuns for WorkflowRunService {
     async fn add_operation(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowAddOperationRequest,
+        intent: WorkflowIntent<WorkflowAddOperationRequest>,
     ) -> ExecutorResult<WorkflowRun> {
-        let receipt = receipt(request, &body.request_id, &body);
+        let WorkflowIntent { body, digest, .. } = intent;
+        let receipt = receipt(request, &body.request_id, digest);
         if self
             .journal
             .recorded::<OperationAdded>(receipt.clone())
@@ -634,9 +684,10 @@ impl WorkflowRuns for WorkflowRunService {
     async fn stop(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowRunCommand,
+        intent: WorkflowIntent<WorkflowRunCommand>,
     ) -> ExecutorResult<WorkflowRun> {
-        let receipt = receipt(request, &body.request_id, &body);
+        let WorkflowIntent { body, digest, .. } = intent;
+        let receipt = receipt(request, &body.request_id, digest);
         let fence = self.driver.fence(&body.run_id);
         let stopped = self
             .journal
@@ -656,9 +707,10 @@ impl WorkflowRuns for WorkflowRunService {
     async fn retry(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowRetryRequest,
+        intent: WorkflowIntent<WorkflowRetryRequest>,
     ) -> ExecutorResult<WorkflowRun> {
-        let receipt = receipt(request, &body.request_id, &body);
+        let WorkflowIntent { body, digest, .. } = intent;
+        let receipt = receipt(request, &body.request_id, digest);
         self.journal
             .retry(RetryRequest {
                 receipt,
@@ -675,9 +727,10 @@ impl WorkflowRuns for WorkflowRunService {
     async fn abandon(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowAbandonRequest,
+        intent: WorkflowIntent<WorkflowAbandonRequest>,
     ) -> ExecutorResult<WorkflowRun> {
-        let receipt = receipt(request, &body.request_id, &body);
+        let WorkflowIntent { body, digest, .. } = intent;
+        let receipt = receipt(request, &body.request_id, digest);
         let fence = self.driver.fence(&body.run_id);
         let abandoned = self
             .journal
@@ -698,9 +751,10 @@ impl WorkflowRuns for WorkflowRunService {
     async fn archive(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowRunCommand,
+        intent: WorkflowIntent<WorkflowRunCommand>,
     ) -> ExecutorResult<WorkflowRun> {
-        let receipt = receipt(request, &body.request_id, &body);
+        let WorkflowIntent { body, digest, .. } = intent;
+        let receipt = receipt(request, &body.request_id, digest);
         self.journal
             .archive(ArchiveRequest {
                 receipt,
@@ -735,9 +789,10 @@ impl WorkflowRuns for WorkflowRunService {
     async fn extend_budget(
         &self,
         request: &WorkflowRequest,
-        body: WorkflowExtendBudgetRequest,
+        intent: WorkflowIntent<WorkflowExtendBudgetRequest>,
     ) -> ExecutorResult<WorkflowRun> {
-        let receipt = receipt(request, &body.request_id, &body);
+        let WorkflowIntent { body, digest, .. } = intent;
+        let receipt = receipt(request, &body.request_id, digest);
         if self
             .journal
             .recorded::<garcon_stores::workflows::records::BudgetExtended>(receipt.clone())
@@ -810,7 +865,7 @@ impl WorkflowRuns for UnavailableRuns {
     async fn publish(
         &self,
         _: &WorkflowRequest,
-        _: WorkflowPublishRequest,
+        _: WorkflowIntent<WorkflowPublishRequest>,
     ) -> ExecutorResult<WorkflowDefinition> {
         storage_unavailable()
     }
@@ -826,7 +881,7 @@ impl WorkflowRuns for UnavailableRuns {
     async fn preview(
         &self,
         _: &WorkflowRequest,
-        _: WorkflowPreviewRequest,
+        _: WorkflowIntent<WorkflowPreviewRequest>,
     ) -> ExecutorResult<WorkflowPreviewResponse> {
         storage_unavailable()
     }
@@ -834,7 +889,7 @@ impl WorkflowRuns for UnavailableRuns {
     async fn start(
         &self,
         _: &WorkflowRequest,
-        _: WorkflowStartRequest,
+        _: WorkflowIntent<WorkflowStartRequest>,
     ) -> ExecutorResult<WorkflowRun> {
         storage_unavailable()
     }
@@ -859,7 +914,7 @@ impl WorkflowRuns for UnavailableRuns {
     async fn decide(
         &self,
         _: &WorkflowRequest,
-        _: WorkflowDecideRequest,
+        _: WorkflowIntent<WorkflowDecideRequest>,
     ) -> ExecutorResult<WorkflowRun> {
         storage_unavailable()
     }
@@ -867,7 +922,7 @@ impl WorkflowRuns for UnavailableRuns {
     async fn add_item(
         &self,
         _: &WorkflowRequest,
-        _: WorkflowItemRequest,
+        _: WorkflowIntent<WorkflowItemRequest>,
     ) -> ExecutorResult<WorkflowRun> {
         storage_unavailable()
     }
@@ -875,7 +930,7 @@ impl WorkflowRuns for UnavailableRuns {
     async fn add_operation(
         &self,
         _: &WorkflowRequest,
-        _: WorkflowAddOperationRequest,
+        _: WorkflowIntent<WorkflowAddOperationRequest>,
     ) -> ExecutorResult<WorkflowRun> {
         storage_unavailable()
     }
@@ -883,7 +938,7 @@ impl WorkflowRuns for UnavailableRuns {
     async fn stop(
         &self,
         _: &WorkflowRequest,
-        _: WorkflowRunCommand,
+        _: WorkflowIntent<WorkflowRunCommand>,
     ) -> ExecutorResult<WorkflowRun> {
         storage_unavailable()
     }
@@ -891,7 +946,7 @@ impl WorkflowRuns for UnavailableRuns {
     async fn retry(
         &self,
         _: &WorkflowRequest,
-        _: WorkflowRetryRequest,
+        _: WorkflowIntent<WorkflowRetryRequest>,
     ) -> ExecutorResult<WorkflowRun> {
         storage_unavailable()
     }
@@ -899,7 +954,7 @@ impl WorkflowRuns for UnavailableRuns {
     async fn abandon(
         &self,
         _: &WorkflowRequest,
-        _: WorkflowAbandonRequest,
+        _: WorkflowIntent<WorkflowAbandonRequest>,
     ) -> ExecutorResult<WorkflowRun> {
         storage_unavailable()
     }
@@ -907,7 +962,7 @@ impl WorkflowRuns for UnavailableRuns {
     async fn archive(
         &self,
         _: &WorkflowRequest,
-        _: WorkflowRunCommand,
+        _: WorkflowIntent<WorkflowRunCommand>,
     ) -> ExecutorResult<WorkflowRun> {
         storage_unavailable()
     }
@@ -923,7 +978,7 @@ impl WorkflowRuns for UnavailableRuns {
     async fn extend_budget(
         &self,
         _: &WorkflowRequest,
-        _: WorkflowExtendBudgetRequest,
+        _: WorkflowIntent<WorkflowExtendBudgetRequest>,
     ) -> ExecutorResult<WorkflowRun> {
         storage_unavailable()
     }
