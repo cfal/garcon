@@ -129,6 +129,13 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
             if !members.contains(&dependency_id) {
                 continue;
             }
+            if name == "garcon-workflows"
+                && !matches!(dependency, "garcon-contract" | "garcon-cases")
+            {
+                violations.push(format!(
+                    "the pure workflow evaluator depends on {dependency}"
+                ));
+            }
             if name == "garcon-remote-client"
                 && dependency != name
                 && dependency != "garcon-stores"
