@@ -7,7 +7,7 @@ use garcon_agents_common::{
 };
 use garcon_cases::{CaseError, replay, round_tripped, text};
 use garcon_contract::{
-    chat_modes::PERMISSION_MODE_VALUES,
+    chat_modes::PermissionMode::{AcceptEdits, BypassPermissions, Default, ManualBypass, Plan},
     chat_types::{AssistantMessage, ChatMessage},
 };
 use garcon_interface::native_message_source::{
@@ -56,30 +56,35 @@ fn source_input(raw: &Value) -> Result<Option<NativeMessageSourceInput<'_>>, Cas
 }
 
 #[test]
-fn recorded_permission_modes_match() {
-    let stats = replay(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/permission-modes"),
-        |function, args| {
-            let mode = round_tripped(function, args.first())?
-                .as_deref()
-                .map(|mode| {
-                    PERMISSION_MODE_VALUES
-                        .iter()
-                        .copied()
-                        .find(|value| mode.as_str() == Some(value.as_str()))
-                        .ok_or_else(|| {
-                            CaseError::undeliverable("expected an original permission mode")
-                        })
-                })
-                .transpose()?;
-            match function {
-                "isManualBypassMode" => Ok(json!(is_manual_bypass_mode(mode))),
-                "providerStartupPermissionMode" => wire(provider_startup_permission_mode(mode)),
-                _ => Err(CaseError::unhandled(function)),
-            }
-        },
-    );
-    assert_eq!(stats.with_wildcards, 0);
+fn identifies_manual_bypass() {
+    for (mode, expected) in [
+        (None, false),
+        (Some(Default), false),
+        (Some(ManualBypass), true),
+        (Some(AcceptEdits), false),
+        (Some(BypassPermissions), false),
+        (Some(Plan), false),
+    ] {
+        assert_eq!(is_manual_bypass_mode(mode), expected, "{mode:?}");
+    }
+}
+
+#[test]
+fn selects_provider_startup_permission_mode() {
+    for (mode, expected) in [
+        (None, "default"),
+        (Some(Default), "default"),
+        (Some(ManualBypass), "default"),
+        (Some(AcceptEdits), "acceptEdits"),
+        (Some(BypassPermissions), "bypassPermissions"),
+        (Some(Plan), "plan"),
+    ] {
+        assert_eq!(
+            json!(provider_startup_permission_mode(mode)),
+            expected,
+            "{mode:?}"
+        );
+    }
 }
 
 #[test]
