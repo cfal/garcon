@@ -1286,7 +1286,6 @@ dependencies = [
  "garcon-js",
  "garcon-test-doubles",
  "indexmap",
- "serde",
  "serde_json",
  "tempfile",
  "tokio",
