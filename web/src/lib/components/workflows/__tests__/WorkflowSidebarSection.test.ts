@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkflowRun, WorkflowRunsResponse } from '$shared/workflow-types';
+import { MemoryIntentReceiptStorage } from '$lib/workflows/__tests__/workflow-receipt-storage.js';
 import { memoryRunReceiptStorage } from '$lib/workflows/runs/workflow-run-receipts.js';
 import { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 import WorkflowSidebarSectionTestHost from './WorkflowSidebarSectionTestHost.svelte';
@@ -35,7 +36,7 @@ function mount(runs: WorkflowRun[]) {
 		simulate: never,
 		loadEditorRuntime: never,
 		draftStorage: { read: () => null, write: () => true, remove: () => undefined, removeAll: () => undefined },
-		startReceiptStorage: { read: () => null, write: () => undefined, removeAll: () => undefined },
+		receiptStorage: new MemoryIntentReceiptStorage(),
 		runReceiptStorage: memoryRunReceiptStorage(),
 		runViewStorage: { read: () => null, write: () => undefined, remove: () => undefined, removeAll: () => undefined },
 		runApi: {
