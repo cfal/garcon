@@ -165,21 +165,21 @@ pub fn native_path_for(policy: &AcpAgentPolicy, session_id: &str) -> Option<Stri
 
 #[cfg(test)]
 mod tests {
-    use garcon_cases::{CaseError, markers, replay, text};
-
-    use super::*;
+    use super::explicit_acp_model;
 
     #[test]
-    fn recorded_acp_model_selection_matches() {
-        replay(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/acp-policy"),
-            |function, args| {
-                if function != "explicitAcpModel" {
-                    return Err(CaseError::unhandled(function));
-                }
-                Ok(explicit_acp_model(text(function, args.first())?)
-                    .map_or_else(markers::undefined, Value::from))
-            },
-        );
+    fn selects_explicit_acp_models() {
+        for (case, model, expected) in [
+            ("missing argument", None, None),
+            ("null argument", None, None),
+            ("empty", Some(""), None),
+            ("default", Some("default"), None),
+            ("explicit", Some("model-a"), Some("model-a")),
+            ("mixed case", Some("Default"), Some("Default")),
+            ("surrounding spaces", Some(" default "), Some(" default ")),
+            ("qualified", Some("custom/model"), Some("custom/model")),
+        ] {
+            assert_eq!(explicit_acp_model(model), expected, "{case}");
+        }
     }
 }
