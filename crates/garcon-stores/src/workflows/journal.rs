@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use garcon_contract::workflows::{
-    WorkflowCause, WorkflowDiagnostic, WorkflowOperationKind, WorkflowOperationStatus,
-    WorkflowSeverity, workflow_data_digest,
+    WorkflowAction, WorkflowCause, WorkflowDiagnostic, WorkflowOperationKind,
+    WorkflowOperationStatus, WorkflowSeverity, workflow_data_digest,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -16,7 +16,8 @@ use super::{
     identity::{branch_key, checkpoint_id, occurrence_id, operation_id},
     limits::{
         JOURNAL_PAGE_BYTES, JOURNAL_PAGE_ROWS, MAX_ATTEMPTS_PER_OPERATION, MAX_BRANCH_DEPTH,
-        MAX_COMMIT_ENTRIES, MAX_RUN_OPERATIONS, MAX_RUN_SIGNALS, PAGE_SIZE,
+        MAX_COMMIT_ENTRIES, MAX_PENDING_BYTES, MAX_RUN_OPERATIONS, MAX_RUN_SIGNALS, PAGE_SIZE,
+        PENDING_ENTRY_BYTES,
     },
     receipts::with_receipt,
     records::{
@@ -25,8 +26,9 @@ use super::{
         CloseIntakeRequest, CommitOutcome, ConfirmLinkRequest, Cursor, DecideRequest, Decided,
         IntakeClosed, JournalCommit, JournalEvent, JournalEventKind, JournalPage, LinkedOperation,
         NewDelivery, NewOperation, OperationAdded, OperationOrigin, OperationRecord, Page,
-        ReconcileRequest, RetryAdmitted, RetryRequest, RunPageRecord, RunStatus, RunTerminal,
-        SettleOutcome, SettleRequest, Settlement, SignalOutcome, SignalRequest, SignalSource,
+        PendingDecision, ReconcileRequest, RetryAdmitted, RetryRequest, RunPageRecord, RunStatus,
+        RunTerminal, SettleOutcome, SettleRequest, Settlement, SignalOutcome, SignalRequest,
+        SignalSource,
     },
     runs::{OUTSTANDING_UNKNOWN, TOTAL_SCOPE, fence_pending, run_state},
     store::{
@@ -908,11 +910,13 @@ fn record_fenced_settlement(
         AttemptOutcome::Unknown { reason } => (AttemptStatus::Unknown, Some(reason.as_str())),
     };
     finish_attempt(db, key, status, reason, now)?;
-    db.prepare_cached(
-        "UPDATE workflow_attempts SET late_outcome_json = ?
-         WHERE run_id = ? AND operation_id = ? AND number = ?",
-    )?
-    .execute(params![late, key.0, key.1, key.2])?;
+    if status != AttemptStatus::Unknown {
+        db.prepare_cached(
+            "UPDATE workflow_attempts SET late_outcome_json = ?
+             WHERE run_id = ? AND operation_id = ? AND number = ?",
+        )?
+        .execute(params![late, key.0, key.1, key.2])?;
+    }
     set_operation_status(db, key.0, key.1, WorkflowOperationStatus::Stopped)?;
     Ok(SettleOutcome::RecordedLate)
 }
@@ -1535,6 +1539,69 @@ pub(crate) fn operation(
     }
 }
 
+fn encoded_len(value: &impl serde::Serialize) -> serde_json::Result<usize> {
+    struct Counter(usize);
+    impl std::io::Write for Counter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(bytes.len());
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = Counter(0);
+    serde_json::to_writer(&mut counter, value)?;
+    Ok(counter.0)
+}
+
+fn pending_decisions(
+    db: &Connection,
+    run_id: &str,
+    actions: &[WorkflowAction],
+) -> FaultResult<(Vec<PendingDecision>, bool)> {
+    let mut statement = db.prepare_cached(
+        "SELECT id, branch_key, action_id, occurrence FROM workflow_operations
+         WHERE run_id = ? AND status = 'pending' AND kind = 'user_decision'
+         ORDER BY ordinal LIMIT ?",
+    )?;
+    let mut selected = statement.query(params![run_id, PAGE_SIZE as i64 + 1])?;
+    let mut choice_bytes: HashMap<String, usize> = HashMap::new();
+    let (mut pending, mut remaining) = (Vec::new(), MAX_PENDING_BYTES);
+    while let Some(row) = selected.next()? {
+        let (operation_id, branch_key, action_id): (String, String, String) =
+            (row.get(0)?, row.get(1)?, row.get(2)?);
+        let shared = match choice_bytes.get(&action_id) {
+            Some(bytes) => *bytes,
+            None => {
+                let bytes = actions
+                    .iter()
+                    .find(|action| action.id == action_id)
+                    .map_or(Ok(0), |action| encoded_len(&action.choices))?;
+                choice_bytes.insert(action_id.clone(), bytes);
+                bytes
+            }
+        };
+        let cost = PENDING_ENTRY_BYTES
+            .saturating_add(operation_id.len())
+            .saturating_add(branch_key.len())
+            .saturating_add(action_id.len())
+            .saturating_add(shared);
+        if pending.len() == PAGE_SIZE || cost > remaining {
+            return Ok((pending, true));
+        }
+        remaining -= cost;
+        pending.push(PendingDecision {
+            operation_id,
+            branch_path: garcon_js::json::from_str(&branch_key)?,
+            action_id,
+            occurrence: row.get(3)?,
+        });
+    }
+    Ok((pending, false))
+}
+
 pub(crate) fn run_page(
     db: &Connection,
     run_id: &str,
@@ -1570,19 +1637,12 @@ pub(crate) fn run_page(
         last = Some(ordinal);
         operations.push(linked);
     }
-    let pending_decisions = rows(
-        db,
-        &format!(
-            "SELECT {OPERATION_COLUMNS} FROM workflow_operations
-             WHERE run_id = ? AND status = 'pending' AND kind = 'user_decision'
-             ORDER BY ordinal LIMIT ?"
-        ),
-        params![run_id, PAGE_SIZE as i64],
-        |row| Ok(operation_record(row)?.1),
-    )?;
+    let (pending_decisions, pending_truncated) =
+        pending_decisions(db, run_id, &detail.snapshot.program.actions)?;
     Ok(Some(RunPageRecord {
         detail,
         operations,
+        pending_truncated,
         pending_decisions,
         next_cursor,
     }))

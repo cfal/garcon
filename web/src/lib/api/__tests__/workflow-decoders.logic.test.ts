@@ -151,6 +151,11 @@ describe('workflow boundary decoders', () => {
 		expect(decodeRunDetail(detail)).toEqual(detail);
 		const { additions: _omitted, ...without } = detail;
 		expect(decodeRunDetail(without)).toEqual(without);
+		const truncated = { ...detail, pendingTruncated: true as const };
+		expect(decodeRunDetail(truncated)).toEqual(truncated);
+		for (const pendingTruncated of [false, 'true', 1]) {
+			expect(() => decodeRunDetail({ ...detail, pendingTruncated })).toThrow(WorkflowDecodeError);
+		}
 		for (const additions of [
 			{ actionIds: ['write', 3], openSignals: {} },
 			{ actionIds: [], openSignals: { 'run/run-synthetic/0': 'finding' } },
