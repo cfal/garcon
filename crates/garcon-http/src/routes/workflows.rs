@@ -28,6 +28,8 @@ use crate::{
     listener::HttpRequest,
 };
 
+pub mod capture;
+
 const WORKFLOWS_PATH: &str = "/api/v1/workflows";
 const MAX_ID_UNITS: usize = 128;
 const MAX_CURSOR_UNITS: usize = 512;

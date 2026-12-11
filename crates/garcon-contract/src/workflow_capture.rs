@@ -72,7 +72,10 @@ fn bounded_files<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<WorkflowCaptureF
         type Value = Vec<WorkflowCaptureFile>;
 
         fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            write!(f, "at most {WORKFLOW_MAX_BUNDLE_FILES} workflow source files")
+            write!(
+                f,
+                "at most {WORKFLOW_MAX_BUNDLE_FILES} workflow source files"
+            )
         }
 
         fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {

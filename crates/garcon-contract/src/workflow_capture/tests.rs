@@ -143,7 +143,10 @@ fn manifests_with_ambiguous_or_unbound_sources_are_refused_before_any_read() {
     assert!(problem(|b| b["files"][2]["expectedRevision"] = json!("not-a-revision")).is_some());
     assert!(
         problem(|b| {
-            b["files"][0].as_object_mut().unwrap().remove("expectedRevision");
+            b["files"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("expectedRevision");
         })
         .unwrap()
         .contains("revision")
