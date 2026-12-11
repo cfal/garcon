@@ -78,16 +78,15 @@ fn replace_current_view(path: &Path) {
     db.close().unwrap();
 }
 
+fn write_dual_source(root: &Path) -> PathBuf {
+    write_legacy(root, "dual", "dual-view", &transcript("dual-view", 6))
+}
+
 #[tokio::test]
 async fn a_transient_failure_on_a_published_ledger_never_removes_it_or_its_newer_rows() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
-        let path = write_legacy(
-            root.path(),
-            "dual",
-            "dual-view",
-            &transcript("dual-view", 6),
-        );
+        let path = write_dual_source(root.path());
         let rows = legacy_rows(&path);
         let files = publish_dual_file(&root.path().join("dual"));
         let store = new_store(root.path());
@@ -128,12 +127,7 @@ async fn a_transient_failure_on_a_published_ledger_never_removes_it_or_its_newer
 async fn recovery_after_post_cutover_writes_retires_only_the_legacy_ledger() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
-        let path = write_legacy(
-            root.path(),
-            "dual",
-            "dual-view",
-            &transcript("dual-view", 6),
-        );
+        let path = write_dual_source(root.path());
         let rows = legacy_rows(&path);
         let files = publish_dual_file(&root.path().join("dual"));
         let store = new_store(root.path());
@@ -158,12 +152,7 @@ async fn recovery_after_post_cutover_writes_retires_only_the_legacy_ledger() {
 async fn recovery_after_the_view_was_replaced_retires_the_legacy_ledger() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
-        write_legacy(
-            root.path(),
-            "dual",
-            "dual-view",
-            &transcript("dual-view", 6),
-        );
+        write_dual_source(root.path());
         let files = publish_dual_file(&root.path().join("dual"));
         replace_current_view(&files.v4());
         let (store, migration) = restart_and_migrate(root.path(), "dual").await;
@@ -185,12 +174,7 @@ async fn recovery_keeps_both_files_without_proof_of_redundancy() {
             "missing interior row",
         ] {
             let root = tempfile::tempdir().unwrap();
-            let path = write_legacy(
-                root.path(),
-                "dual",
-                "dual-view",
-                &transcript("dual-view", 6),
-            );
+            let path = write_dual_source(root.path());
             let files = publish_dual_file(&root.path().join("dual"));
             match case {
                 "no receipt" => {
@@ -263,12 +247,7 @@ async fn recovery_keeps_both_files_without_proof_of_redundancy() {
 async fn recovery_never_removes_the_last_ledger_when_the_published_one_disappears() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
-        let path = write_legacy(
-            root.path(),
-            "dual",
-            "dual-view",
-            &transcript("dual-view", 6),
-        );
+        let path = write_dual_source(root.path());
         let rows = legacy_rows(&path);
         let files = publish_dual_file(&root.path().join("dual"));
         let aside = root.path().join("withdrawn-v4.sqlite");
@@ -1014,12 +993,7 @@ fn sealed_blocks(path: &Path) -> i64 {
 async fn recovery_proves_the_prefix_after_maintenance_sealed_post_cutover_rows() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
-        let path = write_legacy(
-            root.path(),
-            "dual",
-            "dual-view",
-            &transcript("dual-view", 6),
-        );
+        let path = write_dual_source(root.path());
         let rows = legacy_rows(&path);
         let files = publish_dual_file(&root.path().join("dual"));
         let store = new_store(root.path());
