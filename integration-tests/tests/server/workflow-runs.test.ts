@@ -182,6 +182,12 @@ return workflow{name="Synthetic choice",inputs={},run=function() return check:as
     expect(updated.bundleDigest).not.toBe(published.bundleDigest);
     await fixture.crashAndRestartGarcon();
     expect((await waitForRunDetail(fixture, run.runId, d => d.pending.length === 1)).pending).toEqual([choice]);
+    if (fixture.client.executorId !== 'local') {
+      expect((await fixture.client.listChats()).sessions).toHaveLength(0);
+      expect(await rejectionOf(fixture.client.delete(`/api/v1/executors/${fixture.client.executorId}`))).toMatchObject({
+        status: 409, body: { errorCode: 'EXECUTOR_IN_USE' },
+      });
+    }
     const answer = { requestId: crypto.randomUUID(), runId: run.runId, operationId: choice.operationId, choice: 'yes', fields: {} };
     await post<WorkflowRunResponse>('/runs/decide', answer);
     await post<WorkflowRunResponse>('/runs/decide', answer);
