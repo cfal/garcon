@@ -4,7 +4,7 @@
 	import FileUp from '@lucide/svelte/icons/file-up';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import Plus from '@lucide/svelte/icons/plus';
-	import type { WorkflowBundle, WorkflowDefinition } from '$shared/workflow-types';
+	import type { WorkflowRun } from '$shared/workflow-types';
 	import { getNotifications, getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
 	import { startVisibilityPolling } from '$lib/components/shared/visibility-polling';
 	import {
@@ -22,7 +22,9 @@
 	} from '$lib/workflows/source/workflow-source-file.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowFromFilesDialog from './WorkflowFromFilesDialog.svelte';
-	import WorkflowOpenDialog from './WorkflowOpenDialog.svelte';
+	import WorkflowDefinitionsDialog from './WorkflowDefinitionsDialog.svelte';
+	import WorkflowLaunchDialog from './WorkflowLaunchDialog.svelte';
+	import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 	import { runStatusLabel, statusTone } from './workflow-labels.js';
 	import './workflows.css';
 
@@ -33,6 +35,7 @@
 	const notifications = getNotifications();
 	let expanded = $state(false);
 	let opening = $state(false);
+	let launching = $state.raw<WorkflowPreparedRevision | null>(null);
 	let fromFiles = $state(false);
 	let importInput = $state<HTMLInputElement | null>(null);
 
@@ -54,10 +57,22 @@
 		void workspace.openWorkflowSurface(workflowEditorSurface(session.id)).catch(reportFailure);
 	}
 
-	function openDefinition(definition: WorkflowDefinition, bundle: WorkflowBundle): void {
+	function openDefinitionAsDraft(prepared: WorkflowPreparedRevision): void {
 		opening = false;
-		const session = workflows.createDraftFromDefinition(definition, bundle);
+		const session = workflows.createDraftFromDefinition(prepared.revision, prepared.bundle);
 		void workspace.openWorkflowSurface(workflowEditorSurface(session.id)).catch(reportFailure);
+	}
+
+	function startPublished(prepared: WorkflowPreparedRevision): void {
+		opening = false;
+		launching = prepared;
+	}
+
+	function startedPublished(run: WorkflowRun): void {
+		launching = null;
+		workflows.openRun(run.runId);
+		void workflows.refreshRunList();
+		void workspace.openWorkflowSurface(workflowRunSurface(run.runId)).catch(reportFailure);
 	}
 
 	function createFromFiles(manifest: {
@@ -212,7 +227,22 @@
 </section>
 
 {#if opening}
-	<WorkflowOpenDialog onopen={openDefinition} onclose={() => (opening = false)} />
+	<WorkflowDefinitionsDialog
+		onopendraft={openDefinitionAsDraft}
+		onstart={startPublished}
+		onclose={() => (opening = false)}
+	/>
 {:else if fromFiles}
 	<WorkflowFromFilesDialog oncreate={createFromFiles} onclose={() => (fromFiles = false)} />
+{:else if launching}
+	{@const launch = launching}
+	{@const published = { definitionId: launch.revision.definitionId, revision: launch.revision.revision }}
+	<WorkflowLaunchDialog
+		title={m.workflow_start_published_title({ name: launch.revision.name, revision: launch.revision.revision })}
+		source={() => ({ published })}
+		inputSchema={launch.program?.inputs ?? {}}
+		receipt={workflows.publishedStartReceipt(published.definitionId, published.revision)}
+		onstarted={startedPublished}
+		onclose={() => (launching = null)}
+	/>
 {/if}

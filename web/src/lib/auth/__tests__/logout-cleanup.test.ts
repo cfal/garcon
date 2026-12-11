@@ -24,6 +24,7 @@ it('clears Garcon credentials, drafts, snapshots and paths without clearing unre
 		'chat_draft_test',
 		'workflow_draft_v1_test',
 		'workflow_run_view_v1_test',
+		'workflow_start_receipt_v1_test',
 		'chat_snapshot_test',
 		'chat_snapshot_index_v3',
 		'workspace_layout_v2',

@@ -5,6 +5,7 @@ import {
 	type WorkflowDraftStorage,
 } from '../drafts/workflow-draft-storage.js';
 import type { WorkflowRunViewSnapshot } from '../runs/workflow-run-session.svelte.js';
+import type { WorkflowIntentReceiptSnapshot } from '../launch/workflow-intent-receipt.svelte.js';
 import { WorkflowWorkspace } from '../workflow-workspace.svelte.js';
 import { outstanding } from './workflow-fixtures.js';
 import { workflowEditorSurface, workflowRunSurface } from '$lib/workspace/surface-types.js';
@@ -12,6 +13,7 @@ import { workflowEditorSurface, workflowRunSurface } from '$lib/workspace/surfac
 function harness() {
 	const drafts = new Map<string, string>();
 	const views = new Map<string, WorkflowRunViewSnapshot>();
+	const receipts = new Map<string, WorkflowIntentReceiptSnapshot>();
 	const draftStorage: WorkflowDraftStorage = {
 		read: (draftId) => parsePersistedWorkflowDraft(draftId, drafts.get(draftId) ?? null),
 		write: (draft) => {
@@ -27,6 +29,14 @@ function harness() {
 		simulate: never,
 		loadEditorRuntime: never,
 		draftStorage,
+		startReceiptStorage: {
+			read: (scope) => receipts.get(scope) ?? null,
+			write: (scope, snapshot) => {
+				if (snapshot) receipts.set(scope, snapshot);
+				else receipts.delete(scope);
+			},
+			removeAll: () => receipts.clear(),
+		},
 		runViewStorage: {
 			read: (runId) => views.get(runId) ?? null,
 			write: (runId, snapshot) => views.set(runId, snapshot),
@@ -49,7 +59,7 @@ function harness() {
 		listRuns: never,
 		editorSettings: () => ({ wordWrap: false, showLineNumbers: true, fontSize: 12 }),
 	};
-	return { workspace: new WorkflowWorkspace(deps), deps, drafts, views };
+	return { workspace: new WorkflowWorkspace(deps), deps, drafts, views, receipts };
 }
 
 describe('workflow workspace ownership', () => {
@@ -201,5 +211,26 @@ describe('workflow source import', () => {
 		expect(restored.bundle.files['main.lua']).toBe(edited);
 		expect(restored.dirty).toBe(false);
 		reload.destroy();
+	});
+});
+
+describe('published revision start receipts', () => {
+	it('keeps one persisted receipt per owner, definition and revision', () => {
+		const first = harness();
+		first.workspace.setOwner('owner-a');
+		const revisionOne = first.workspace.publishedStartReceipt('definition-a', 1);
+		const revisionTwo = first.workspace.publishedStartReceipt('definition-a', 2);
+		expect(first.workspace.publishedStartReceipt('definition-a', 1)).toBe(revisionOne);
+		const claimed = revisionOne.claim('["sha256:preview",false]');
+		revisionOne.settle(claimed, new TypeError('Failed to fetch'));
+		expect(revisionTwo.current).toBeNull();
+		const reloaded = new WorkflowWorkspace(first.deps);
+		reloaded.setOwner('owner-a');
+		const restored = reloaded.publishedStartReceipt('definition-a', 1);
+		expect(restored.uncertain).toBe(true);
+		expect(restored.claim('["sha256:preview",false]').requestId).toBe(claimed.requestId);
+		reloaded.setOwner('owner-b');
+		expect(first.receipts.size).toBe(0);
+		expect(reloaded.publishedStartReceipt('definition-a', 1).current).toBeNull();
 	});
 });
