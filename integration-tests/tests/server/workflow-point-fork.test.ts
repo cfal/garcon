@@ -91,3 +91,49 @@ test('each review forks the chosen completion, not a later turn or the original 
     env.dispose();
   }
 }, 150_000);
+
+test('a reloaded source view refuses the point fork without a child, a first prompt or a fallback', async () => {
+  const env = await startScriptedClaudeTestEnvironment();
+  try {
+    await withIntegrationFixture('workflow-point-fork-stale', async fixture => {
+      const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
+      const previewRequest: WorkflowPreviewRequest = {
+        source: { draft: { bundle: { entry, files: { [entry]: source } } } },
+        inputs: {}, budget: { maxLaunches: 3 },
+        target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
+      };
+      const preview = await post<WorkflowPreviewResponse>('/preview', previewRequest);
+      env.model.scriptTurn([claudeText('DRAFT_STALE_0')]);
+      const { run } = await post<WorkflowRunResponse>('/runs', {
+        ...previewRequest, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation,
+        requestId: crypto.randomUUID(),
+      });
+      const pending = await waitForRunDetail(fixture, run.runId, d =>
+        d.pending.some(p => p.actionId === 'review' && p.occurrence === 1));
+      const sourceChatId = pending.trace.find(op => op.kind === 'agent')?.attempts.at(-1)?.chatId;
+      if (!sourceChatId) throw new Error('Missing confirmed draft attempt');
+      const before = await fixture.client.getMessages(sourceChatId);
+      await fixture.client.reloadChat(sourceChatId);
+      const after = await fixture.client.getMessages(sourceChatId);
+      expect(after.transcriptViewId).not.toBe(before.transcriptViewId);
+      const mark = env.model.requests().length;
+      await post('/runs/decide', { runId: run.runId, operationId: pending.pending[0].operationId,
+        choice: 'revise', fields: { feedback: 'STALE_EDITS' }, requestId: crypto.randomUUID() });
+      const refused = await waitForRunDetail(fixture, run.runId, d =>
+        d.trace.some(op => op.kind === 'fork' && op.attempts.some(attempt => attempt.status === 'failed')));
+      const fork = refused.trace.find(op => op.kind === 'fork');
+      expect(fork?.attempts).toHaveLength(1);
+      expect(fork?.attempts[0].status).toBe('failed');
+      expect(fork?.attempts[0].reason).toContain('The dispatch was refused');
+      expect(fork?.attempts[0].reason).toContain('view changed');
+      expect(fork?.attempts[0].chatId).toBeUndefined();
+      expect(env.model.requestsSince(mark)).toHaveLength(0);
+      expect(refused.run.status).toBe('needs-attention');
+      expect(refused.pending).toEqual([]);
+      expect(refused.budget.launchesUsed).toBe(2);
+      env.model.assertSettled();
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
+  } finally {
+    env.dispose();
+  }
+}, 150_000);
