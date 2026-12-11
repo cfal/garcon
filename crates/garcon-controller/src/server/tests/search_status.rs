@@ -289,7 +289,13 @@ async fn start_with_held_database_open(
     tokio::select! {
         biased;
         _ = &mut watchdog => panic!("the database open was not held within {bound:?}"),
-        () = held.entered() => drop(holding),
+        () = held.entered() => {
+            drop(holding);
+            assert!(
+                !(&mut watchdog).await.unwrap(),
+                "the database open was not held within {bound:?}"
+            );
+        }
         started = &mut startup => panic!(
             "controller startup ended before its database open was held (started: {})",
             matches!(started, Ok(Ok(_)))
