@@ -100,9 +100,7 @@ async fn resolve_endpoint(
     }))
 }
 
-pub(crate) fn call_error<'a>(
-    error: &'a (dyn std::error::Error + 'static),
-) -> Option<&'a AgentCallError> {
+pub fn call_error<'a>(error: &'a (dyn std::error::Error + 'static)) -> Option<&'a AgentCallError> {
     error.downcast_ref::<AgentCallError>().or_else(|| {
         error
             .downcast_ref::<ExecutorSessionLostError>()

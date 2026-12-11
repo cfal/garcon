@@ -3,7 +3,6 @@ pub mod catalog;
 pub mod chats;
 pub mod cli_turn;
 pub mod cli_update;
-pub mod direct;
 pub mod environment;
 pub mod errors;
 pub mod execution;

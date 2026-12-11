@@ -1070,42 +1070,33 @@ dependencies = [
 ]
 
 [[package]]
-name = "garcon-agent-direct-anthropic-compatible"
+name = "garcon-agent-direct"
 version = "0.4.2"
 dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "futures",
  "garcon-agents-common",
+ "garcon-base",
+ "garcon-cases",
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-outbound",
  "garcon-test-doubles",
+ "indexmap",
+ "libc",
+ "rcgen",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
-]
-
-[[package]]
-name = "garcon-agent-direct-openai-compatible"
-version = "0.4.2"
-dependencies = [
- "garcon-agents-common",
- "garcon-contract",
- "garcon-interface",
- "garcon-js",
- "garcon-test-doubles",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "garcon-agent-direct-openai-responses-compatible"
-version = "0.4.2"
-dependencies = [
- "garcon-agents-common",
- "garcon-contract",
- "garcon-interface",
- "garcon-js",
- "garcon-test-doubles",
- "tempfile",
- "tokio",
+ "tokio-util",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1248,7 +1239,6 @@ dependencies = [
  "memchr",
  "murmur3",
  "nix",
- "rcgen",
  "regex",
  "serde",
  "serde_json",
@@ -1515,9 +1505,7 @@ dependencies = [
  "garcon-agent-claude",
  "garcon-agent-codex",
  "garcon-agent-cursor",
- "garcon-agent-direct-anthropic-compatible",
- "garcon-agent-direct-openai-compatible",
- "garcon-agent-direct-openai-responses-compatible",
+ "garcon-agent-direct",
  "garcon-agent-factory",
  "garcon-agent-opencode",
  "garcon-agent-pi",

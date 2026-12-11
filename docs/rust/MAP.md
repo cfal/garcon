@@ -20,7 +20,7 @@ they own, not by the binary that happens to link them.
 | `garcon-search` | Derived transcript index and query implementation; the ledger remains authoritative. |
 | `garcon-pull-request-reviews` | Automatic pull request reviews: repository scanning, review selection and queueing, review runs, permission delivery and comment posting, over the reviews store in `garcon-stores`. Does not import the controller. |
 | `garcon-runtime` | Executor-side Git/GH, files, projects, terminals, host services and integration hosting. Does not import the controller. |
-| `garcon-agent-*` | One provider per crate: its launch protocol, native history, model conversion and lifecycle. The worker registers these in its [integration roster](../../crates/garcon-executor/src/default_agent_integrations.rs). |
+| `garcon-agent-*` | One provider per crate: its launch protocol, native history, model conversion and lifecycle. `garcon-agent-direct` holds the three direct API integrations and their shared runtime. The worker registers these in its [integration roster](../../crates/garcon-executor/src/default_agent_integrations.rs). |
 | `garcon-agents-common` | Shared provider-side facilities, including provider HTTP, subprocess support and common history utilities. |
 | `garcon-agents-acp` | The provider-neutral ACP client and runtime used by the Antigravity and Cursor integrations. |
 | `garcon-link` | Secure, paired primary/bulk transport, RPC protocol, connection lifecycle and continuity primitives. Does not select execution targets. |
