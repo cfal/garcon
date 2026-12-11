@@ -27,6 +27,7 @@ import {
   selectedNode,
   showSimulationPane,
   tabFor,
+  waitForStoredCamera,
   windowIdOf,
 } from '../../support/workflow-browser.js';
 
@@ -61,6 +62,7 @@ test('[fixture trace] a replaced simulation tab stops painting its graph and ret
     await expect(graphSurface.locator('[data-workflow-inspector]')).toContainText('fix #1');
     const before = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
     expect(await selectedNode(graphSurface)).toBe('op-fix-1');
+    await waitForStoredCamera(page, before.transform);
     const windowId = await windowIdOf(page, graphId);
     const graphRegion = await regionWithin(page, graphSurface.locator('[data-workflow-graph]'), windowId);
     const withGraph = await contentShot(page, windowId);
@@ -120,7 +122,11 @@ test('[fixture trace] graph visibility follows each split pane, not global focus
     const graphWindow = await windowIdOf(page, graphId);
     await expect(tabFor(page, chatSurface)).toHaveAttribute('aria-selected', 'true');
     await showSimulationPane(graphSurface);
-    await graphSurface.locator('[data-workflow-node="op-review-2"]').click();
+    await graphSurface.getByRole('button', { name: 'Fit graph', exact: true }).click();
+    const fitted = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+    const [firstId, firstPoint] = Object.entries(fitted.nodes)[0]!;
+    await page.mouse.click(firstPoint.x, firstPoint.y);
+    await expect.poll(() => selectedNode(graphSurface)).toBe(firstId);
     const split = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
 
     const composer = chatComposer(page);
@@ -129,9 +135,20 @@ test('[fixture trace] graph visibility follows each split pane, not global focus
     await expect(composer).toHaveValue('Focus in the other pane');
     const unfocused = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
     expect(unfocused.transform).toBe(split.transform);
-    await page.mouse.click(unfocused.nodes['op-write']!.x, unfocused.nodes['op-write']!.y);
-    await expect.poll(() => selectedNode(graphSurface)).toBe('op-write');
+    const [nodeId, point] = Object.entries(unfocused.nodes).find(([id]) => id !== firstId)!;
+    await page.mouse.click(point.x, point.y);
+    await expect.poll(() => selectedNode(graphSurface)).toBe(nodeId);
 
+    await page.locator(`[data-workspace-window-fullscreen="${chatWindow}"]`).click();
+    await expect(page.locator(`[data-workspace-window-fullscreen="${chatWindow}"]`)).toHaveAttribute('aria-label', 'Exit fullscreen');
+    await expectGraphNotPainted(page, unfocused, graphSurface);
+    expect(await hitsOutsideGraph(page, Object.values(unfocused.nodes), graphId)).toBe(true);
+    await page.locator(`[data-workspace-window-fullscreen="${chatWindow}"]`).click();
+    const restored = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+    expect(restored.transform).toBe(unfocused.transform);
+    expect(await selectedNode(graphSurface)).toBe(nodeId);
+
+    await graphSurface.locator('[data-workflow-simulation-status]').click();
     const coverId = await openNewWorkflow(page);
     expect(await windowIdOf(page, coverId)).toBe(graphWindow);
     await expectGraphNotPainted(page, unfocused, graphSurface);
@@ -147,7 +164,7 @@ test('[fixture trace] graph visibility follows each split pane, not global focus
     await showSimulationPane(graphSurface);
     await graphSurface.getByRole('button', { name: 'Fit graph', exact: true }).click();
     const moved = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    expect(await selectedNode(graphSurface)).toBe('op-write');
+    expect(await selectedNode(graphSurface)).toBe(nodeId);
     await expect(page.locator('[data-workflow-graph] .svelte-flow')).toHaveCount(1);
 
     await closeDraft(page, graphId);
@@ -225,6 +242,7 @@ test('[fixture run] a live run graph hides with its tab while simulation exposes
     await expect(run.getByRole('button', { name: 'Open chat', exact: true })).toBeVisible();
     await panGraph(page, run, -40, 25);
     const before = await paintedGraph(page, run, REVIEW_LOOP_NODES);
+    await waitForStoredCamera(page, before.transform);
     const windowId = await windowIdOf(page, runId);
 
     await tabFor(page, chatSurface).click();

@@ -210,13 +210,12 @@ export async function expectGraphNotPainted(page: Page, previous: PaintedGraph, 
     const hit = document.elementFromPoint(x, y);
     return hit ? Boolean(hit.closest('[data-workflow-graph], .svelte-flow, [data-workflow-node]')) : false;
   }), { points: Object.values(previous.nodes) })).toEqual(Object.values(previous.nodes).map(() => false));
-  await expect(owner.locator('[data-workflow-graph]')).toHaveCount(0);
-  await expect(owner.locator('[data-workflow-node]')).toHaveCount(0);
-  const paintedNodes = await page.locator('[data-workflow-node]').evaluateAll((nodes) => nodes.filter((node) => {
+  await expect.poll(() => page.locator('[data-workflow-node]').evaluateAll((nodes) => nodes.filter((node) => {
     const rect = node.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0 && node.checkVisibility({ visibilityProperty: true, opacityProperty: true });
-  }).map((node) => node.getAttribute('data-workflow-node')));
-  expect(paintedNodes).toEqual([]);
+  }).map((node) => node.getAttribute('data-workflow-node'))), { message: 'no workflow node is painted' }).toEqual([]);
+  await expect(owner.locator('[data-workflow-graph]')).toHaveCount(0);
+  await expect(owner.locator('[data-workflow-node]')).toHaveCount(0);
 }
 
 export async function expectTabStopsOutside(page: Page, ownerSelector: string, start: Locator, presses = 12): Promise<void> {
@@ -334,4 +333,27 @@ export async function openWorkspace(page: Page, integration: IntegrationFixture,
   const chatSurface = await page.locator('[data-workspace-window-current="true"]').getAttribute('data-workspace-window-active-surface');
   if (!chatSurface) throw new Error('The replacement chat has no workspace surface.');
   return chatSurface;
+}
+
+export async function waitForStoredCamera(page: Page, transform: string): Promise<void> {
+  const match = /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([-\d.]+)\)/.exec(transform);
+  if (!match) throw new Error(`Unrecognised graph transform ${transform}.`);
+  const [x, y, zoom] = match.slice(1).map(Number) as [number, number, number];
+  await expect.poll(() => page.evaluate(({ x, y, zoom }) => {
+    const matches = (value: unknown): boolean => {
+      if (!value || typeof value !== 'object') return false;
+      const record = value as Record<string, unknown>;
+      if (typeof record.x === 'number' && typeof record.y === 'number' && typeof record.zoom === 'number') {
+        return Math.abs(record.x - x) < 0.5 && Math.abs(record.y - y) < 0.5 && Math.abs(record.zoom - zoom) < 0.01;
+      }
+      return Object.values(record).some(matches);
+    };
+    return Object.keys(localStorage).some((key) => {
+      try {
+        return matches(JSON.parse(localStorage.getItem(key) ?? 'null'));
+      } catch {
+        return false;
+      }
+    });
+  }, { x, y, zoom }), { message: `the graph camera ${transform} is recorded` }).toBe(true);
 }

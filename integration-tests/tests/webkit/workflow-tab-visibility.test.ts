@@ -5,6 +5,7 @@ import { webkit, type Page } from 'playwright';
 import { expect } from 'playwright/test';
 import { authenticateChromiumContext } from '../../support/chromium-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
+import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { type IntegrationFixture, withIntegrationFixture } from '../../support/integration-fixture.js';
 import { requireCurrentWebBuild } from '../../support/web-build-gate.js';
 import {
@@ -41,6 +42,7 @@ async function withWebKitPage(name: string, run: (page: Page, integration: Integ
     try {
       const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, serviceWorkers: 'block' });
       await authenticateChromiumContext(context, integration);
+      await context.addInitScript(seedLocalSettings, { allowDirectChats: true, composerInputMode: 'source' });
       const errors: string[] = [];
       context.on('weberror', (event) => errors.push(`pageerror: ${event.error().message}`));
       const page = await context.newPage();
@@ -125,7 +127,11 @@ test('[fixture trace] WebKit keeps split panes independent and hides the graph o
     const graphWindow = await windowIdOf(page, graphId);
     await expect(tabFor(page, chatSurface)).toHaveAttribute('aria-selected', 'true');
     await showSimulationPane(graphSurface);
-    await graphSurface.locator('[data-workflow-node="op-review-2"]').click();
+    await graphSurface.getByRole('button', { name: 'Fit graph', exact: true }).click();
+    const fitted = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+    const [firstId, firstPoint] = Object.entries(fitted.nodes)[0]!;
+    await page.mouse.click(firstPoint.x, firstPoint.y);
+    await expect.poll(() => selectedNode(graphSurface)).toBe(firstId);
     const split = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
 
     const composer = chatComposer(page);
@@ -133,10 +139,20 @@ test('[fixture trace] WebKit keeps split panes independent and hides the graph o
     await page.keyboard.type('WebKit other pane');
     const unfocused = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
     bunExpect(unfocused.transform).toBe(split.transform);
-    const [nodeId, point] = Object.entries(unfocused.nodes).find(([id]) => id !== 'op-review-2')!;
+    const [nodeId, point] = Object.entries(unfocused.nodes).find(([id]) => id !== firstId)!;
     await page.mouse.click(point.x, point.y);
     await expect.poll(() => selectedNode(graphSurface)).toBe(nodeId);
 
+    await page.locator(`[data-workspace-window-fullscreen="${chatWindow}"]`).click();
+    await expect(page.locator(`[data-workspace-window-fullscreen="${chatWindow}"]`)).toHaveAttribute('aria-label', 'Exit fullscreen');
+    await expectGraphNotPainted(page, unfocused, graphSurface);
+    bunExpect(await hitsOutsideGraph(page, Object.values(unfocused.nodes), graphId)).toBe(true);
+    await page.locator(`[data-workspace-window-fullscreen="${chatWindow}"]`).click();
+    const restored = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
+    bunExpect(restored.transform).toBe(unfocused.transform);
+    bunExpect(await selectedNode(graphSurface)).toBe(nodeId);
+
+    await graphSurface.locator('[data-workflow-simulation-status]').click();
     const coverId = await openNewWorkflow(page);
     bunExpect(await windowIdOf(page, coverId)).toBe(graphWindow);
     await expectGraphNotPainted(page, unfocused, graphSurface);
