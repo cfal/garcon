@@ -119,10 +119,10 @@ impl TranscriptLedgerStore {
                     .map_err(PhysicalRetirementFailure::Close)?;
                 store.staging.abandon(&chat);
                 let result = async {
-                    let inline = test_fault::reach_blocking(
-                        fault_points::TRASH_RENAME_INLINE,
-                        &root.join(&chat),
-                    ) == Reached::Fail;
+                    let inline =
+                        test_fault::reach_blocking_with(fault_points::TRASH_RENAME_INLINE, || {
+                            root.join(&chat)
+                        }) == Reached::Fail;
                     let rename = move || rename_chat_to_trash(&root, &chat);
                     let renamed = if inline {
                         rename()

@@ -365,14 +365,14 @@ impl LedgerOpener {
             permit.is_some() && !self.sealed.get() && installer.wants(flight.ticket, &flight.key);
         let outcome = if wanted {
             test_fault::reach_blocking(fault_points::OPEN_SUBMITTED, &request.root_directory);
-            let database = garcon_js::path::native::join(&[
-                &request.root_directory,
-                &request.chat_id,
-                "ledger.sqlite",
-            ]);
-            if test_fault::reach_blocking(fault_points::COLD_OPEN_INLINE, &database)
-                == Reached::Fail
-            {
+            let inline = test_fault::reach_blocking_with(fault_points::COLD_OPEN_INLINE, || {
+                garcon_js::path::native::join(&[
+                    &request.root_directory,
+                    &request.chat_id,
+                    "ledger.sqlite",
+                ])
+            }) == Reached::Fail;
+            if inline {
                 request.run()
             } else {
                 tokio::task::spawn_blocking(move || request.run())

@@ -432,3 +432,52 @@ async fn a_failing_listener_does_not_block_commit_delivery_or_pending_work() {
         })
         .await;
 }
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn a_measured_row_is_stamped_at_sql_commit_before_an_after_commit_hold_releases() {
+    use crate::{fault_points, storage_gate};
+    use garcon_base::panic_containment::test_fault;
+    use std::time::Instant;
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let recorder = storage_gate::Recorder::install(root.path());
+            let _loop = recorder.mark_controller_loop();
+            let chat = "measured";
+            let view = transcript_view_id(ROW_VIEW).unwrap();
+            let _pin = initialize(&store, chat, ROW_VIEW, &[]).await;
+            let database = store.ledger_directory_for_test(chat).join("ledger.sqlite");
+            let service = TranscriptLedgerService::new(store, Default::default());
+            let mut hold = test_fault::hold(fault_points::AFTER_COMMIT, &database);
+            let releaser = std::thread::spawn(move || {
+                hold.entered_blocking();
+                std::thread::sleep(Duration::from_millis(20));
+                let released = Instant::now();
+                hold.release();
+                released
+            });
+            let presentation = cli_presentation();
+            let id = format!("{}commit", storage_gate::ROW_PREFIX);
+            service
+                .append_chat_row(
+                    chat,
+                    AppendChatRowInput {
+                        client_message_id: &id,
+                        ..append_input(&view, &presentation)
+                    },
+                )
+                .unwrap();
+            let released = releaser.join().unwrap();
+            let committed = recorder.take_rows()[&id]
+                .commit
+                .expect("the measured row was stamped at commit");
+            assert!(
+                committed < released,
+                "the commit stamp must precede the after-commit hold's release"
+            );
+        })
+        .await;
+}
