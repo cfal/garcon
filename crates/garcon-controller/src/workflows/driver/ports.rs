@@ -26,6 +26,7 @@ pub(crate) struct AdmissionGeneration {
 pub(crate) struct ApprovedLaunch {
     pub(crate) executor_id: String,
     pub(crate) project_path: String,
+    pub(crate) requested_project_path: String,
     pub(crate) agent_id: String,
     pub(crate) selection: ResolvedStartSelection,
     pub(crate) generation: AdmissionGeneration,
@@ -35,6 +36,7 @@ impl ApprovedLaunch {
     pub(crate) fn same_launch(&self, other: &ApprovedLaunch) -> bool {
         self.executor_id == other.executor_id
             && self.project_path == other.project_path
+            && self.requested_project_path == other.requested_project_path
             && self.agent_id == other.agent_id
             && self.selection == other.selection
     }

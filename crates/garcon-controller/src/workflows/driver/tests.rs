@@ -138,6 +138,7 @@ fn agent_launch(executor_id: &str, agent_id: &str, model: &str) -> ApprovedLaunc
     ApprovedLaunch {
         executor_id: executor_id.into(),
         project_path: "/synthetic/project".into(),
+        requested_project_path: "/synthetic/project".into(),
         agent_id: agent_id.into(),
         selection: ResolvedStartSelection {
             model_selection: ResolvedModelSelection {
