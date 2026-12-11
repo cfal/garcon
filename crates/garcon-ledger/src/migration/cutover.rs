@@ -17,7 +17,7 @@ use super::{
     failure::{FailureKind, MigrationFailure},
     files::{
         ChatFiles, FileIdentity, Publication, SourceGeneration, directory_barrier, fingerprint,
-        non_empty_size, publish, remove_database, remove_if_exists, sha256_file_unpaced,
+        is_published, non_empty_size, publish, remove_database, remove_if_exists, sha256_file_unpaced,
         sqlite_sidecars,
     },
     prepare::{FinalName, claim_final_name},
@@ -207,10 +207,6 @@ fn retire_legacy(
     Ok(CutoverOutcome::Migrated {
         legacy_retired: true,
     })
-}
-
-fn is_published(target: &Path, published: FileIdentity) -> io::Result<bool> {
-    Ok(fingerprint(target)?.is_some_and(|found| found.identity == published && found.size > 0))
 }
 
 #[derive(PartialEq, Eq)]

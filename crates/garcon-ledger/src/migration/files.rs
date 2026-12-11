@@ -245,6 +245,10 @@ pub fn fingerprint(path: &Path) -> io::Result<Option<FileFingerprint>> {
     }
 }
 
+pub(super) fn is_published(path: &Path, published: FileIdentity) -> io::Result<bool> {
+    Ok(fingerprint(path)?.is_some_and(|found| found.identity == published && found.size > 0))
+}
+
 fn read_header(path: &Path) -> io::Result<Vec<u8>> {
     let mut header = Vec::with_capacity(HEADER_BYTES);
     fs::File::open(path)?

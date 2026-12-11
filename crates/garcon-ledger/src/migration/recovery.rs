@@ -20,7 +20,7 @@ use super::{
     control::BuildControl,
     digest::RowDigest,
     failure::{FailureKind, MigrationFailure},
-    files::{ChatFiles, directory_barrier, fingerprint, non_empty_size, remove_database},
+    files::{ChatFiles, directory_barrier, fingerprint, is_published, non_empty_size, remove_database},
     prepare::{FinalName, claim_final_name},
     verifier::read_receipt,
 };
@@ -112,9 +112,7 @@ pub fn recover_under_custody(
         None => {}
     }
     directory_barrier(sync_directory, &files.directory)?;
-    let unchanged = fingerprint(&files.v4())?
-        .is_some_and(|found| found.identity == published.identity && found.size > 0);
-    if !unchanged {
+    if !is_published(&files.v4(), published.identity)? {
         return Ok(RecoveryOutcome::Kept(
             "ledger-v4.sqlite changed during recovery".into(),
         ));
