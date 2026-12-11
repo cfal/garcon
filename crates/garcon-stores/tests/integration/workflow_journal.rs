@@ -2416,3 +2416,36 @@ fn a_limit_sized_late_settlement_still_clears_its_claim_after_abandonment() {
         .unwrap();
     harness.close();
 }
+
+#[test]
+fn linked_operations_list_open_intakes_only_while_the_producer_runs() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let research = agent(0, "research");
+    let subscribe = |signal: &str| NewSubscription {
+        producer_operation_id: research.id.clone(),
+        signal_id: signal.into(),
+        subscription_id: "verify".into(),
+    };
+    harness.commit_with(JournalCommit {
+        expected_version: 0,
+        operations: vec![research.clone()],
+        subscriptions: vec![subscribe("question"), subscribe("finding")],
+        deliveries: Vec::new(),
+        terminal: None,
+    });
+    let open = |harness: &Harness| {
+        harness
+            .block(harness.journal.operation(RUN.into(), research.id.clone()))
+            .unwrap()
+            .unwrap()
+            .open_signals
+    };
+    assert!(open(&harness).is_empty());
+    harness.claim(&research.id, "a");
+    assert_eq!(open(&harness), ["finding", "question"]);
+    harness.settle(&research.id, 1, succeeded(None));
+    assert!(open(&harness).is_empty());
+    harness.close();
+}

@@ -1493,11 +1493,24 @@ fn link(
             .transpose()?,
         None => None,
     };
+    let open_signals = if record.status == WorkflowOperationStatus::Running {
+        rows(
+            db,
+            "SELECT signal_id FROM workflow_intakes
+             WHERE run_id = ? AND producer_operation_id = ? AND closed_sequence IS NULL
+             ORDER BY signal_id",
+            [run_id, record.id.as_str()],
+            |row| row.get(0),
+        )?
+    } else {
+        Vec::new()
+    };
     Ok((
         LinkedOperation {
             record,
             attempts,
             result,
+            open_signals,
         },
         bytes,
     ))
