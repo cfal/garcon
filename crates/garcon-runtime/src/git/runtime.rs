@@ -2,10 +2,12 @@ use std::cell::{Cell, RefCell};
 use std::io::{self, ErrorKind};
 use std::rc::Rc;
 
+use crate::fault_points::PREFETCH_SETTLED;
 use async_trait::async_trait;
 use garcon_base::detached_failures::DetachedFailures;
 use garcon_base::errors::ErrorInput;
 use garcon_base::log::{Logger, create_logger};
+use garcon_base::panic_containment::test_fault;
 use garcon_base::path_boundary::{
     ProjectPathError, assert_real_within_base, resolve_real_within_base,
 };
@@ -288,9 +290,14 @@ impl GitRuntime {
         let input = wire_value(&request)?;
         validate_git_request(method, &input)?;
         let requested_path = input["projectPath"].as_str().unwrap_or_default().to_owned();
-        #[cfg(all(feature = "test-support", not(test)))]
-        let prefetch =
-            method == GitMethod::GetReviewDocumentFileBodies && input["purpose"] == "prefetch";
+        let settled_prefetch = (method == GitMethod::GetReviewDocumentFileBodies
+            && input["purpose"] == "prefetch")
+            .then(|| {
+                input["document"]["documentId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            });
         let mutation = is_git_mutation(method);
         let state = self.state.clone();
         let signal = state.abort.child_token();
@@ -309,10 +316,8 @@ impl GitRuntime {
                 state.finish(result, &requested_path, fallback)
             })
             .await;
-        #[cfg(all(feature = "test-support", not(test)))]
-        if prefetch {
-            use super::review_document_service::testing::{PrefetchPhase, phase};
-            phase(PrefetchPhase::Settled).await;
+        if let Some(document) = settled_prefetch {
+            test_fault::reach(PREFETCH_SETTLED, &document).await;
         }
         result
     }

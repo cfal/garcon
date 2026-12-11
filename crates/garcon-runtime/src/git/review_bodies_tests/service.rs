@@ -1,4 +1,4 @@
-use std::{cell::Cell, time::Duration};
+use std::time::Duration;
 
 use garcon_base::errors::{NamedError, SharedDiagnosticError};
 use garcon_contract::git::{
@@ -10,15 +10,15 @@ use garcon_contract::git::{
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::OptionalNullable;
-use tokio::{fs, sync::oneshot, time::timeout};
+use tokio::{fs, time::timeout};
 
 use super::*;
+use crate::fault_points::PREFETCH_LOADING;
 use crate::git::{
-    comparison::ComparisonOperations,
-    diff_engine::DiffEngine,
+    comparison::ComparisonOperations, diff_engine::DiffEngine,
     operation_context::with_git_operation,
-    review_document_service::testing::{Hook, PrefetchPhase},
 };
+use garcon_base::panic_containment::test_fault;
 
 struct Fixture {
     repo: GitFixture,
@@ -30,10 +30,6 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
-        Self::observed(None).await
-    }
-
-    async fn observed(hook: Option<Hook>) -> Self {
         let repo = GitFixture::with_commit().await;
         fs::write(repo.path().join("b.txt"), "initial b.txt\n")
             .await
@@ -45,7 +41,7 @@ impl Fixture {
             repo,
             engine: DiffEngine::new(registry.clone()),
             compare: ComparisonOperations::new(registry.clone(), None),
-            operations: GitReviewDocumentOperations::new_observed(registry, hook),
+            operations: GitReviewDocumentOperations::new(registry),
             temporary_index: TemporaryGitIndexEnvironment::default(),
         }
     }
@@ -192,44 +188,6 @@ fn one_body(response: Response, path: &str) -> GitReviewFilePatchBody {
     files.shift_remove(path).unwrap()
 }
 
-struct FirstPrefetch {
-    entered: oneshot::Receiver<()>,
-    release: oneshot::Sender<()>,
-    loads: Rc<Cell<usize>>,
-}
-
-fn hold_first_prefetch() -> (Hook, FirstPrefetch) {
-    let (entered, started) = oneshot::channel();
-    let (release, resume) = oneshot::channel();
-    let barrier = Rc::new(RefCell::new(Some((entered, resume))));
-    let loads = Rc::new(Cell::new(0));
-    let hook: Hook = Rc::new({
-        let loads = loads.clone();
-        move |phase| {
-            let next = if phase == PrefetchPhase::Loading {
-                loads.set(loads.get() + 1);
-                barrier.borrow_mut().take()
-            } else {
-                None
-            };
-            Box::pin(async move {
-                if let Some((entered, resume)) = next {
-                    entered.send(()).unwrap();
-                    resume.await.unwrap();
-                }
-            })
-        }
-    });
-    (
-        hook,
-        FirstPrefetch {
-            entered: started,
-            release,
-            loads,
-        },
-    )
-}
-
 fn abort_reason(index: usize) -> SharedDiagnosticError {
     SharedDiagnosticError::from_diagnostic(NamedError {
         name: "Error".into(),
@@ -242,19 +200,20 @@ fn abort_reason(index: usize) -> SharedDiagnosticError {
 async fn settles_cancelled_queued_prefetches_before_the_active_body_load_completes() {
     LocalSet::new()
         .run_until(async {
-            let (hook, hold) = hold_first_prefetch();
-            let fixture = Fixture::observed(Some(hook)).await;
+            let fixture = Fixture::new().await;
             fixture.put("a.txt", "changed a\n").await;
             let snapshot = fixture.workbench(GitReviewMode::Working).await;
             let document = &snapshot.review_summary.document_id;
+            let mut hold = test_fault::hold(PREFETCH_LOADING, document.as_str());
             let first = fixture.tracked_prefetch(document, "a.txt", None);
             tokio::pin!(first);
             timeout(Duration::from_secs(5), async {
             tokio::select! {
-                entered = hold.entered => entered.unwrap(),
+                () = hold.entered() => {}
                 response = &mut first => panic!("prefetch ended before body load: {response:?}"),
             }
         }).await.unwrap();
+            let later_loads = test_fault::count(PREFETCH_LOADING, document.as_str());
             let callers: Vec<_> = (0..7)
                 .map(|i| (AbortSignal::new(), abort_reason(i)))
                 .collect();
@@ -278,8 +237,8 @@ async fn settles_cancelled_queued_prefetches_before_the_active_body_load_complet
                     std::error::Error::source(reason).unwrap()
                 ));
             }
-            assert_eq!(hold.loads.get(), 1);
-            hold.release.send(()).unwrap();
+            assert_eq!(later_loads.count(), 0);
+            hold.release();
             assert_eq!(
                 one_body(first.await.unwrap(), "a.txt").body_state,
                 GitReviewBodyState::Loaded
@@ -292,25 +251,26 @@ async fn settles_cancelled_queued_prefetches_before_the_active_body_load_complet
 async fn retains_each_queued_prefetch_operation_context_after_the_preceding_request_settles() {
     LocalSet::new()
         .run_until(async {
-            let (hook, hold) = hold_first_prefetch();
-            let fixture = Fixture::observed(Some(hook)).await;
+            let fixture = Fixture::new().await;
             fixture.put("a.txt", "changed a\n").await;
             fixture.put("b.txt", "changed b\n").await;
             let snapshot = fixture.workbench(GitReviewMode::Working).await;
             let document = &snapshot.review_summary.document_id;
+            let mut hold = test_fault::hold(PREFETCH_LOADING, document.as_str());
             let first = fixture.tracked_prefetch(document, "a.txt", None);
             tokio::pin!(first);
             timeout(Duration::from_secs(5), async {
             tokio::select! {
-                entered = hold.entered => entered.unwrap(),
+                () = hold.entered() => {}
                 response = &mut first => panic!("prefetch ended before body load: {response:?}"),
             }
         }).await.unwrap();
+            let later_loads = test_fault::count(PREFETCH_LOADING, document.as_str());
             let second = fixture.tracked_prefetch(document, "b.txt", None);
             tokio::pin!(second);
             assert!(futures::poll!(&mut second).is_pending());
-            assert_eq!(hold.loads.get(), 1);
-            hold.release.send(()).unwrap();
+            assert_eq!(later_loads.count(), 0);
+            hold.release();
             let (first, second) = timeout(Duration::from_secs(5), async {
                 tokio::join!(first, second)
             })
@@ -326,7 +286,7 @@ async fn retains_each_queued_prefetch_operation_context_after_the_preceding_requ
                     .unwrap()
                     .contains("+changed b")
             );
-            assert_eq!(hold.loads.get(), 2);
+            assert_eq!(later_loads.count(), 1);
         })
         .await;
 }
