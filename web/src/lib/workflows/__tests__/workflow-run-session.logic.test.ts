@@ -446,6 +446,61 @@ describe('workflow run session', () => {
 		expect(session.canShowSource({ ...ref, relativeFile: 'missing.lua' })).toBe(false);
 	});
 
+	it.each([
+		['a transport failure', () => new TypeError('network')],
+		['a coded 5xx', () => new ApiError(503, 'Workflow storage is unavailable.', 'WORKFLOW_STORAGE_UNAVAILABLE')],
+		['an uncoded 5xx', () => new ApiError(502, 'Bad gateway')],
+	])('retries an added operation under the same receipt after %s on the acknowledgement', async (_label, ackFailure) => {
+		const receipts = new Map<string, WorkflowRunResponse>();
+		const operations: string[] = [];
+		let failNextAck = true;
+		const addOperation = vi.fn<WorkflowRunApi['addOperation']>(async (request) => {
+			let response = receipts.get(request.requestId);
+			if (!response) {
+				operations.push(`${request.causeOperationId}->${request.actionId}`);
+				response = { run: run({ journalVersion: 4, status: 'running' }) };
+				receipts.set(request.requestId, response);
+			}
+			if (failNextAck) {
+				failNextAck = false;
+				throw ackFailure();
+			}
+			return response;
+		});
+		const stop = vi.fn<WorkflowRunApi['stop']>().mockRejectedValueOnce(ackFailure()).mockResolvedValue({
+			run: run({ status: 'stopped', journalVersion: 5 }),
+		});
+		const { session } = harness({ addOperation, stop });
+		sessions.push(session);
+		await session.refresh();
+		expect(await session.addOperation('op-write', 'fix', { note: 'Synthetic' })).toBe(false);
+		expect(session.actionError).toMatchObject({ action: 'add-operation', outcomeUnknown: true });
+		expect(await session.addOperation('op-write', 'fix', { note: 'Synthetic' })).toBe(true);
+		expect(operations).toEqual(['op-write->fix']);
+		const [first, second] = addOperation.mock.calls.map(([request]) => request.requestId);
+		expect(second).toBe(first);
+
+		expect(await session.stop()).toBe(false);
+		expect(session.actionError).toMatchObject({ action: 'stop', outcomeUnknown: true });
+		expect(await session.stop()).toBe(true);
+		expect(stop.mock.calls[1][0].requestId).toBe(stop.mock.calls[0][0].requestId);
+	});
+
+	it('drops the receipt only after a coded client error', async () => {
+		const addOperation = vi
+			.fn<WorkflowRunApi['addOperation']>()
+			.mockRejectedValueOnce(new ApiError(409, 'This replay position is already recorded.', 'WORKFLOW_CONFLICT'))
+			.mockResolvedValue({ run: run({ journalVersion: 4, status: 'running' }) });
+		const { session } = harness({ addOperation });
+		sessions.push(session);
+		await session.refresh();
+		expect(await session.addOperation('op-write', 'fix', {})).toBe(false);
+		expect(session.actionError).toMatchObject({ action: 'add-operation', outcomeUnknown: false });
+		expect(await session.addOperation('op-write', 'fix', {})).toBe(true);
+		const [first, second] = addOperation.mock.calls.map(([request]) => request.requestId);
+		expect(second).not.toBe(first);
+	});
+
 	it('adds run-bound items and operations with a stable receipt and one pending action at a time', async () => {
 		const addItem = vi
 			.fn<WorkflowRunApi['addItem']>()

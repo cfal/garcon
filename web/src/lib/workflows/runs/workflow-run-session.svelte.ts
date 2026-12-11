@@ -407,7 +407,7 @@ export class WorkflowRunSession {
 			void this.refresh();
 			return true;
 		} catch (error) {
-			const definite = isDefiniteMutationFailure(error);
+			const definite = isDefiniteMutationFailure(error, { clientErrorOnly: 'coded' });
 			if (definite) this.#intentIds.delete(key);
 			if (!this.#disposed) {
 				this.actionError = {
