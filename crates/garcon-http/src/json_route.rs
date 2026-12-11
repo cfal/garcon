@@ -933,6 +933,25 @@ mod tests {
             raw: RequestJson,
         }
 
+        #[derive(Debug, Deserialize)]
+        #[expect(dead_code, reason = "only the refusal is read")]
+        struct Optional<T> {
+            field: Option<T>,
+        }
+
+        #[derive(Debug, Deserialize)]
+        #[expect(dead_code, reason = "only the refusal is read")]
+        struct FlatOptional {
+            #[serde(flatten)]
+            inner: OptionalScalars,
+        }
+
+        #[derive(Debug, Deserialize)]
+        #[expect(dead_code, reason = "only the refusal is read")]
+        struct OptionalScalars {
+            value: Option<u8>,
+        }
+
         fn refused<T: DeserializeOwned + std::fmt::Debug>(text: &str, path: Option<&str>) {
             let parsed = garcon_js::json::parse(text).unwrap();
             let error = deserialize_request::<T>(&parsed, "PROBE_INVALID").unwrap_err();
@@ -946,6 +965,23 @@ mod tests {
             assert_eq!(read.path(), path, "{text}");
         }
 
+        fn accepted<T: DeserializeOwned + std::fmt::Debug>(text: &str) {
+            let parsed = garcon_js::json::parse(text).unwrap();
+            assert!(
+                deserialize_request::<T>(&parsed, "PROBE_INVALID").is_ok(),
+                "{text}"
+            );
+        }
+
+        fn refused_only_when_populated<T: DeserializeOwned + std::fmt::Debug>(
+            populated: &str,
+            path: &str,
+        ) {
+            accepted::<Optional<T>>("{}");
+            accepted::<Optional<T>>(r#"{"field":null}"#);
+            refused::<Optional<T>>(&format!(r#"{{"field":{populated}}}"#), Some(path));
+        }
+
         refused::<Tagged>(r#"{"kind":"A","value":1}"#, None);
         refused::<Adjacent>(r#"{"c":[1],"t":"A"}"#, Some("c"));
         refused::<Untagged>("[1]", None);
@@ -956,6 +992,14 @@ mod tests {
         refused::<RawValue>(r#"{"raw":1}"#, Some("raw"));
         refused::<Scalar>("1", None);
         refused::<FlatScalars>(r#"{"value":1}"#, None);
+        refused_only_when_populated::<Value>(r#"{"a":1}"#, "field");
+        refused_only_when_populated::<Tagged>(r#"{"kind":"A","value":1}"#, "field");
+        refused_only_when_populated::<Adjacent>(r#"{"c":[1],"t":"A"}"#, "field.c");
+        refused_only_when_populated::<Untagged>("[1]", "field");
+        refused_only_when_populated::<Scalar>("1", "field");
+        accepted::<FlatOptional>("{}");
+        refused::<FlatOptional>(r#"{"value":null}"#, None);
+        refused::<FlatOptional>(r#"{"value":1}"#, None);
 
         let raw = r#"{"raw":{"a":[1,{"b":null}],"c":"d"}}"#;
         let read: Raw =
