@@ -18,9 +18,10 @@ use garcon_stores::workflows::{
         AbandonRequest, AttemptOutcome, AttemptRecord, AttemptReservation, AttemptStatus,
         BudgetUsage, CheckpointCapture, ClaimOutcome, ClaimRequest, ConfirmLinkRequest,
         DecideRequest, DefinitionSummary, JournalCommit, LinkedOperation, NewOperation,
-        OperationRecord, PinnedBundle, PublishedRevision, Receipt, RetryRequest, RunAttention,
-        RunBudget, RunConsent, RunDetail, RunFilter, RunSnapshot, RunSource, RunStatus, RunSummary,
-        RunTargets, RunTerminal, SettleOutcome, SettleRequest, Settlement, StartRunRequest,
+        OperationRecord, PendingDecision, PinnedBundle, PublishedRevision, Receipt, RetryRequest,
+        RunAttention, RunBudget, RunConsent, RunDetail, RunFilter, RunSnapshot, RunSource,
+        RunStatus, RunSummary, RunTargets, RunTerminal, SettleOutcome, SettleRequest, Settlement,
+        StartRunRequest,
     },
     store::WorkflowStoreOptions,
 };
@@ -170,7 +171,7 @@ fn record(sequence: u32, action: &str, kind: WorkflowOperationKind) -> Operation
     }
 }
 
-fn empty_page(detail: &RunDetail, pending: &[OperationRecord]) -> super::WorkflowRunDetail {
+fn empty_page(detail: &RunDetail, pending: &[PendingDecision]) -> super::WorkflowRunDetail {
     run_detail_view(RunPage {
         detail,
         operations: &[],
@@ -335,11 +336,14 @@ fn definitions_and_budgets_map_field_for_field() {
 
 #[test]
 fn pending_decisions_are_offered_only_while_the_run_admits_them() {
-    let decision = record(0, "review", WorkflowOperationKind::UserDecision);
-    let undeclared = record(1, "write", WorkflowOperationKind::UserDecision);
-    let mut decided = record(2, "review", WorkflowOperationKind::UserDecision);
-    decided.status = WorkflowOperationStatus::Completed;
-    let operations = [decision.clone(), undeclared, decided];
+    let pending = |sequence: u32, action: &str| PendingDecision {
+        operation_id: operation_id(RUN, &[], sequence),
+        branch_path: Vec::new(),
+        action_id: action.into(),
+        occurrence: 1,
+    };
+    let decision = pending(0, "review");
+    let operations = [decision.clone(), pending(1, "write")];
     let attention = RunAttention {
         awaiting_decision: 1,
         ..RunAttention::default()
@@ -347,7 +351,7 @@ fn pending_decisions_are_offered_only_while_the_run_admits_them() {
     let active = empty_page(&detail(summary(RunStatus::Active, attention)), &operations);
     assert_eq!(active.run.status, WorkflowRunStatus::AwaitingDecision);
     assert_eq!(active.pending.len(), 1);
-    assert_eq!(active.pending[0].operation_id, decision.id);
+    assert_eq!(active.pending[0].operation_id, decision.operation_id);
     assert_eq!(active.pending[0].choices, review_choices());
     assert_eq!(
         active.pending[0].accepts,
@@ -870,5 +874,69 @@ fn a_live_journal_projects_exact_fork_lineage_attempts_and_unknown_outcomes() {
         .block(live.journal.runs(RunFilter::Unarchived, None))
         .unwrap();
     assert_eq!(run_view(&listed.items[0]), abandoned.run);
+    live.block(live.journal.close());
+}
+
+#[test]
+fn repeated_wide_decisions_are_projected_within_the_pending_budget() {
+    let workspace = tempfile::tempdir().unwrap();
+    let live = Live::open(workspace.path());
+    let wide = WorkflowChoice {
+        id: "changes_requested".into(),
+        fields: (0..15_000)
+            .map(|field| (format!("field-{field:05}"), WorkflowFieldType::Text))
+            .collect(),
+    };
+    let mut launch = snapshot();
+    launch.program.actions = vec![WorkflowAction {
+        id: "review".into(),
+        kind: WorkflowActionKind::UserDecision,
+        prompt: Some("Synthetic instruction.".into()),
+        script: None,
+        settings: WorkflowSettings::default(),
+        choices: vec![wide.clone()],
+        fork_sources: Vec::new(),
+        signals: BTreeMap::new(),
+    }];
+    let bundle = draft_bundle();
+    live.block(live.journal.start_run(StartRunRequest {
+        receipt: Receipt {
+            actor: "user-a".into(),
+            operation_id: "start".into(),
+            intent_digest: "intent-start".into(),
+        },
+        run_id: RUN.into(),
+        source: RunSource::Draft {
+            bundle: PinnedBundle {
+                digest: bundle.digest(),
+                bundle,
+            },
+        },
+        snapshot: launch,
+    }))
+    .unwrap();
+    live.commit(
+        (0..30)
+            .map(|sequence| {
+                new_operation(
+                    sequence,
+                    "review",
+                    WorkflowOperationKind::UserDecision,
+                    None,
+                )
+            })
+            .collect(),
+    );
+    let view = live.project();
+    assert!(!view.pending.is_empty());
+    assert!(view.pending.len() < 30);
+    assert!(
+        view.pending
+            .iter()
+            .all(|pending| pending.choices == [wide.clone()])
+    );
+    assert_eq!(view.pending[0].operation_id, operation_id(RUN, &[], 0));
+    let encoded = serde_json::to_string(&view.pending).unwrap().len();
+    assert!(encoded <= garcon_stores::workflows::limits::MAX_PENDING_BYTES);
     live.block(live.journal.close());
 }
