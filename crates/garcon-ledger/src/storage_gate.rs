@@ -108,6 +108,7 @@ struct State {
     origin: Instant,
     loop_thread: Mutex<Option<ThreadId>>,
     callback_depth: AtomicUsize,
+    appending: Mutex<Option<String>>,
     rows: Mutex<HashMap<String, RowStamps>>,
     observed_io: Mutex<Option<ObservedIo>>,
     held_io: Mutex<Vec<HeldIo>>,
@@ -204,6 +205,7 @@ impl Recorder {
             origin: Instant::now(),
             loop_thread: Mutex::default(),
             callback_depth: AtomicUsize::new(0),
+            appending: Mutex::default(),
             rows: Mutex::default(),
             observed_io: Mutex::default(),
             held_io: Mutex::default(),
@@ -545,14 +547,31 @@ pub(crate) fn around_append(
     row: &LedgerRow,
     work: impl FnOnce() -> LedgerResult<()>,
 ) -> LedgerResult<()> {
+    struct Appended(Arc<State>);
+    impl Drop for Appended {
+        fn drop(&mut self) {
+            lock(&self.0.appending).take();
+        }
+    }
     let Some((state, id)) = on_this_loop().zip(measured_id(row)) else {
         return work();
     };
-    let result = work();
-    if result.is_ok() {
-        state.stamp(id, |row| &mut row.commit, Instant::now());
+    *lock(&state.appending) = Some(id.to_owned());
+    let _appended = Appended(state);
+    work()
+}
+
+pub(crate) fn committed(db: &rusqlite::Connection) {
+    if let Some(state) = on_this_loop() {
+        let appending = lock(&state.appending).clone();
+        if let Some(id) = appending {
+            state.stamp(&id, |row| &mut row.commit, Instant::now());
+        }
     }
-    result
+    let path = Path::new(db.path().unwrap_or_default());
+    test_fault::reach_blocking(fault_points::AFTER_COMMIT, path);
+    #[cfg(unix)]
+    garcon_base::process_test_gate::hold_at(path, "after-commit");
 }
 
 pub(crate) fn registered(rows: &[LedgerRow]) {

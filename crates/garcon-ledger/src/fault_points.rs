@@ -18,3 +18,4 @@ pub const TRASH_RENAME_IO: &str = "ledger.io.trash_rename";
 pub const ACTIVITY_PAGE_IO: &str = "ledger.io.activity_page";
 pub const WARM_WRITER_IO: &str = "ledger.io.warm_writer";
 pub const BULK_STAGE_IO: &str = "ledger.io.bulk_stage";
+pub const AFTER_COMMIT: &str = "ledger.after_commit";
