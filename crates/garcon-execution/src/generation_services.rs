@@ -1,13 +1,13 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
+use garcon_chats::generation_limits::{GENERATION_PROVIDER_TIMEOUT_MS, GenerationRequestSignal};
 use garcon_js::json::Opaque;
 use garcon_stores::settings::SettingsStore;
 
 use crate::{
     generation_config_source::GenerationDiscoveryAgents,
     generation_effective::EffectiveGenerationConfig,
-    generation_limits::{GENERATION_PROVIDER_TIMEOUT_MS, GenerationRequestSignal},
     runtime_router::{SingleQueryOptions, SingleQueryService},
     types::ExecutionOperationResult,
 };

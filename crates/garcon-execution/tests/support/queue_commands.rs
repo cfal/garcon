@@ -8,11 +8,7 @@ use garcon_chats::{
     store::{ChatRegistry, ChatRegistryPatch, NewChatRegistryEntry},
 };
 use garcon_contract::{
-    chat_command_contracts::{
-        parse_queue_entry_create_command_request, parse_queue_entry_delete_command_request,
-        parse_queue_entry_move_command_request, parse_queue_entry_replace_command_request,
-        parse_queue_entry_steer_command_request, parse_steer_command_request,
-    },
+    chat_command_contracts::parse_steer_command_request,
     chat_id::{ChatId, parse_chat_id},
     executors::AgentExecutionTarget,
 };
@@ -311,30 +307,14 @@ async fn run_step(
     Ok(match op {
         "steer-entry" => serde_json::to_value(
             steer
-                .submit_queue_entry(parse_queue_entry_steer_command_request(&input)?)
+                .submit_queue_entry(serde_json::from_value(input)?)
                 .await?,
         )?,
         "steer" => serde_json::to_value(steer.submit(parse_steer_command_request(&input)?).await?)?,
-        "create" => serde_json::to_value(
-            commands
-                .create(parse_queue_entry_create_command_request(&input)?)
-                .await?,
-        )?,
-        "replace" => serde_json::to_value(
-            commands
-                .replace(parse_queue_entry_replace_command_request(&input)?)
-                .await?,
-        )?,
-        "delete" => serde_json::to_value(
-            commands
-                .delete(parse_queue_entry_delete_command_request(&input)?)
-                .await?,
-        )?,
-        "move" => serde_json::to_value(
-            commands
-                .move_entry(parse_queue_entry_move_command_request(&input)?)
-                .await?,
-        )?,
+        "create" => serde_json::to_value(commands.create(serde_json::from_value(input)?).await?)?,
+        "replace" => serde_json::to_value(commands.replace(serde_json::from_value(input)?).await?)?,
+        "delete" => serde_json::to_value(commands.delete(serde_json::from_value(input)?).await?)?,
+        "move" => serde_json::to_value(commands.move_entry(serde_json::from_value(input)?).await?)?,
         "clear" | "pause" | "resume" => {
             let action = match op {
                 "clear" => QueueAction::Clear,

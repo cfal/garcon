@@ -6,11 +6,12 @@ use std::{
 };
 
 use crate::{
+    fault_points,
     link_handshake::LinkRole,
     message_session::SessionError,
     websocket_link::{WebSocketLink, WebSocketLinkOptions},
 };
-use garcon_base::executor_connection_url::create_executor_secret;
+use garcon_base::{executor_connection_url::create_executor_secret, panic_containment::test_fault};
 use tokio::{sync::mpsc, task::LocalSet, time::timeout};
 
 async fn reconnect_survives_one_setup_failure(
@@ -19,6 +20,7 @@ async fn reconnect_survives_one_setup_failure(
     attachment_fails: bool,
 ) {
     let secret = create_executor_secret().unwrap();
+    let attachment_gates = Rc::new(RefCell::new(Vec::new()));
     let mut options = WebSocketLinkOptions::new(LinkRole::Controller, secret.clone());
     options.executor_id = Some("22222222-2222-4222-8222-222222222222".into());
     options.no_tls = true;
@@ -69,7 +71,10 @@ async fn reconnect_survives_one_setup_failure(
                     if !attachment_fails {
                         return Err(failure.clone());
                     }
-                    session.channel.fail_test_attachment(failure.clone());
+                    attachment_gates.borrow_mut().push(test_fault::fail(
+                        fault_points::SESSION_ATTACHMENT,
+                        &session.id,
+                    ));
                 } else {
                     let deliver = deliver.clone();
                     subscriptions
@@ -95,7 +100,11 @@ async fn reconnect_survives_one_setup_failure(
         .await
         .expect("failed session did not retire")
         .unwrap();
-    assert!(Rc::ptr_eq(&failure, &error));
+    if attachment_fails {
+        assert_eq!(error.to_string(), "Injected session attachment failure");
+    } else {
+        assert!(Rc::ptr_eq(&failure, &error));
+    }
     assert!(!old.connected());
     let session = timeout(Duration::from_secs(10), recovered.recv())
         .await

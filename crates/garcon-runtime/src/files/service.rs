@@ -6,12 +6,12 @@ use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop::spawn_started;
-use garcon_base::executor_path::{to_executor_path, to_native_path};
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::path_boundary::{
     ProjectPathError, assert_real_within_base, resolve_real_within_base,
 };
 use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::executor_path::{to_executor_path, to_native_path};
 use garcon_contract::file_contracts::{
     CanonicalFileIdentity, DirectoryEntry, DirectoryNameProblem, FileRevisionResponse,
     FileSaveConflictResolution, FileTreeDirectory, FileTreeEntry, FileTreeEntryType,

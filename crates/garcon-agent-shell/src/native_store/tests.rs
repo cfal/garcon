@@ -19,6 +19,8 @@ const CHAT_ID: &str = "synthetic-owner";
 
 #[tokio::test]
 async fn reads_header_columns_by_name_and_reports_invalid_header_types() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
     let root = tempfile::tempdir().unwrap();
     let host = conformance_host("shell", root.path()).unwrap();
     let store = ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
@@ -63,43 +65,50 @@ async fn reads_header_columns_by_name_and_reports_invalid_header_types() {
         .expect("missing table must fail");
     assert!(error.is::<rusqlite::Error>());
     assert!(error.to_string().contains("no such table: session"));
+        })
+        .await;
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn sweeps_abandoned_command_workspaces_at_startup_without_removing_sessions_or_symlink_targets()
  {
-    use std::{os::unix::fs::symlink, path::Path};
-    use tokio::fs;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use std::{os::unix::fs::symlink, path::Path};
+            use tokio::fs;
 
-    let root = tempfile::tempdir().unwrap();
-    let host = conformance_host("shell", root.path()).unwrap();
-    let store = ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
-    drop(store.create(SESSION_ID, CHAT_ID).await.unwrap());
-    let directory = Path::new(store.directory().await.unwrap());
-    let abandoned = directory.join("command-stale");
-    fs::create_dir(&abandoned).await.unwrap();
-    fs::write(abandoned.join("source"), "Synthetic private command")
-        .await
-        .unwrap();
-    let retained = root.path().join("retained");
-    fs::write(&retained, "Synthetic unrelated data")
-        .await
-        .unwrap();
-    symlink(root.path(), directory.join("command-linked")).unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let host = conformance_host("shell", root.path()).unwrap();
+            let store =
+                ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
+            drop(store.create(SESSION_ID, CHAT_ID).await.unwrap());
+            let directory = Path::new(store.directory().await.unwrap());
+            let abandoned = directory.join("command-stale");
+            fs::create_dir(&abandoned).await.unwrap();
+            fs::write(abandoned.join("source"), "Synthetic private command")
+                .await
+                .unwrap();
+            let retained = root.path().join("retained");
+            fs::write(&retained, "Synthetic unrelated data")
+                .await
+                .unwrap();
+            symlink(root.path(), directory.join("command-linked")).unwrap();
 
-    store.initialize().await.unwrap();
+            store.initialize().await.unwrap();
 
-    let mut entries = fs::read_dir(directory).await.unwrap();
-    assert_eq!(
-        entries.next_entry().await.unwrap().unwrap().file_name(),
-        format!("{SESSION_ID}.sqlite").as_str()
-    );
-    assert!(entries.next_entry().await.unwrap().is_none());
-    assert_eq!(
-        fs::read_to_string(retained).await.unwrap(),
-        "Synthetic unrelated data"
-    );
+            let mut entries = fs::read_dir(directory).await.unwrap();
+            assert_eq!(
+                entries.next_entry().await.unwrap().unwrap().file_name(),
+                format!("{SESSION_ID}.sqlite").as_str()
+            );
+            assert!(entries.next_entry().await.unwrap().is_none());
+            assert_eq!(
+                fs::read_to_string(retained).await.unwrap(),
+                "Synthetic unrelated data"
+            );
+        })
+        .await;
 }
 
 fn literal_input(timestamp: &str, content: &str, format: InputFormat) -> ChatMessage {
@@ -117,254 +126,442 @@ fn literal_input(timestamp: &str, content: &str, format: InputFormat) -> ChatMes
 
 #[tokio::test]
 async fn dropped_history_waits_for_worker_close_before_removal() {
-    use std::{
-        sync::{Arc, Mutex},
-        thread,
-        time::Duration,
-    };
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use std::{
+                sync::{Arc, Mutex},
+                thread,
+                time::Duration,
+            };
 
-    use futures::poll;
-    use tokio::sync::oneshot;
+            use futures::poll;
+            use tokio::sync::oneshot;
 
-    use crate::native_store::database::testing::{CloseBoundary, observe_close};
+            use crate::native_store::database::testing::{CloseBoundary, observe_close};
 
-    let root = tempfile::tempdir().unwrap();
-    let host = conformance_host("shell", root.path()).unwrap();
-    let store = ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
-    let log = store.create(SESSION_ID, CHAT_ID).await.unwrap();
-    let loop_thread = thread::current().id();
-    let writer_thread = log.db.query(|_| Ok(thread::current().id())).await.unwrap();
-    assert_ne!(writer_thread, loop_thread);
-    log.append(
-        "synthetic-command",
-        &literal_input("1970-01-01T00:00:00.000Z", "true", InputFormat::Plain),
-        None,
-    )
-    .await
-    .unwrap();
-    log.reconcile().await.unwrap();
-    log.close().await.unwrap();
-
-    let (entered, closing) = oneshot::channel();
-    let (release, held) = std::sync::mpsc::channel();
-    let hold = Mutex::new(Some((entered, held)));
-    let (closed, mut settled) = oneshot::channel();
-    let closed = Mutex::new(Some(closed));
-    let _observe = observe_close(Arc::new(move |boundary| match boundary {
-        CloseBoundary::Before => {
-            let (entered, held) = hold.lock().unwrap().take().unwrap();
-            entered.send(thread::current().id()).unwrap();
-            held.recv().unwrap();
-        }
-        CloseBoundary::After => closed.lock().unwrap().take().unwrap().send(()).unwrap(),
-    }));
-    let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
-    let reader_thread = log.db.query(|_| Ok(thread::current().id())).await.unwrap();
-    assert_ne!(reader_thread, loop_thread);
-    let mut history = log.messages(CancellationToken::new());
-    assert_eq!(history.try_next().await.unwrap().unwrap().len(), 2);
-    drop(history);
-    assert_eq!(closing.await.unwrap(), reader_thread);
-
-    let path = store.path(SESSION_ID).await.unwrap();
-    let removal = store.remove(SESSION_ID);
-    tokio::pin!(removal);
-    assert!(poll!(&mut removal).is_pending());
-    assert!(
-        tokio::time::timeout(Duration::from_millis(20), &mut removal)
+            let root = tempfile::tempdir().unwrap();
+            let host = conformance_host("shell", root.path()).unwrap();
+            let store =
+                ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
+            let log = store.create(SESSION_ID, CHAT_ID).await.unwrap();
+            let loop_thread = thread::current().id();
+            let writer_thread = log.db.query(|_| Ok(thread::current().id())).await.unwrap();
+            assert_ne!(writer_thread, loop_thread);
+            log.append(
+                "synthetic-command",
+                &literal_input("1970-01-01T00:00:00.000Z", "true", InputFormat::Plain),
+                None,
+            )
             .await
-            .is_err()
-    );
-    assert!(std::path::Path::new(&path).exists());
-    release.send(()).unwrap();
-    removal.await.unwrap();
-    assert_eq!(settled.try_recv(), Ok(()));
-    assert!(!std::path::Path::new(&path).exists());
+            .unwrap();
+            log.reconcile().await.unwrap();
+            log.close().await.unwrap();
+
+            let (entered, closing) = oneshot::channel();
+            let (release, held) = std::sync::mpsc::channel();
+            let hold = Mutex::new(Some((entered, held)));
+            let (closed, mut settled) = oneshot::channel();
+            let closed = Mutex::new(Some(closed));
+            let _observe = observe_close(Arc::new(move |boundary| match boundary {
+                CloseBoundary::Before => {
+                    let (entered, held) = hold.lock().unwrap().take().unwrap();
+                    entered.send(thread::current().id()).unwrap();
+                    held.recv().unwrap();
+                }
+                CloseBoundary::After => closed.lock().unwrap().take().unwrap().send(()).unwrap(),
+            }));
+            let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
+            let reader_thread = log.db.query(|_| Ok(thread::current().id())).await.unwrap();
+            assert_ne!(reader_thread, loop_thread);
+            let mut history = log.messages(CancellationToken::new());
+            assert_eq!(history.try_next().await.unwrap().unwrap().len(), 2);
+            drop(history);
+            assert_eq!(closing.await.unwrap(), reader_thread);
+
+            let path = store.path(SESSION_ID).await.unwrap();
+            let removal = store.remove(SESSION_ID);
+            tokio::pin!(removal);
+            assert!(poll!(&mut removal).is_pending());
+            assert!(
+                tokio::time::timeout(Duration::from_millis(20), &mut removal)
+                    .await
+                    .is_err()
+            );
+            assert!(std::path::Path::new(&path).exists());
+            release.send(()).unwrap();
+            removal.await.unwrap();
+            assert_eq!(settled.try_recv(), Ok(()));
+            assert!(!std::path::Path::new(&path).exists());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_panicking_query_fences_the_log_and_still_closes_it_on_the_worker_thread() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use std::{
+                sync::{Arc, Mutex},
+                thread,
+            };
+
+            use tokio::sync::oneshot;
+
+            use crate::native_store::database::testing::{CloseBoundary, observe_close};
+
+            let root = tempfile::tempdir().unwrap();
+            let host = conformance_host("shell", root.path()).unwrap();
+            let store =
+                ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
+            let (closed, closing) = oneshot::channel();
+            let closed = Mutex::new(Some(closed));
+            let _observe = observe_close(Arc::new(move |boundary| {
+                if matches!(boundary, CloseBoundary::After) {
+                    let closed = closed.lock().unwrap().take().unwrap();
+                    closed.send(thread::current().id()).unwrap();
+                }
+            }));
+            let log = store.create(SESSION_ID, CHAT_ID).await.unwrap();
+
+            let panicked = log
+                .db
+                .query::<()>(|_| panic!("synthetic shell query panic"))
+                .await;
+            assert!(panicked.is_err());
+            let closed_on = tokio::time::timeout(std::time::Duration::from_secs(10), closing)
+                .await
+                .expect("the worker closes the connection after a panicking query")
+                .unwrap();
+            assert_ne!(closed_on, thread::current().id());
+            assert!(log.db.query(|_| Ok(())).await.is_err());
+            log.close().await.unwrap();
+
+            let path = store.path(SESSION_ID).await.unwrap();
+            store.remove(SESSION_ID).await.unwrap();
+            assert!(!std::path::Path::new(&path).exists());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn cancelling_close_inside_sqlite_returns_at_once_and_keeps_the_session_until_closed() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use std::{
+                sync::{
+                    Arc, Mutex,
+                    atomic::{AtomicBool, Ordering},
+                },
+                time::Duration,
+            };
+
+            use futures::poll;
+            use tokio::sync::oneshot;
+
+            use crate::native_store::database::testing::{CloseBoundary, observe_close};
+
+            let root = tempfile::tempdir().unwrap();
+            let host = conformance_host("shell", root.path()).unwrap();
+            let store =
+                ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
+            let (entered, entering) = oneshot::channel();
+            let entered = Mutex::new(Some(entered));
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let released = Mutex::new(released);
+            let released_by_test = Arc::new(AtomicBool::new(false));
+            let _observe = observe_close(Arc::new({
+                let released_by_test = released_by_test.clone();
+                move |boundary| {
+                    if matches!(boundary, CloseBoundary::Before) {
+                        if let Some(entered) = entered.lock().unwrap().take() {
+                            entered.send(()).unwrap();
+                        }
+                        let release = released
+                            .lock()
+                            .unwrap()
+                            .recv_timeout(Duration::from_secs(10));
+                        released_by_test.store(release.is_ok(), Ordering::Release);
+                    }
+                }
+            }));
+            let log = store.create(SESSION_ID, CHAT_ID).await.unwrap();
+            let path = store.path(SESSION_ID).await.unwrap();
+
+            let mut closing = Box::pin(log.close());
+            tokio::select! {
+                _ = &mut closing => panic!("the close settled while SQLite was held"),
+                reached = entering => reached.unwrap(),
+            }
+            drop(closing);
+            let removal = store.remove(SESSION_ID);
+            tokio::pin!(removal);
+            assert!(poll!(&mut removal).is_pending());
+            release.send(()).unwrap();
+            removal.await.unwrap();
+            assert!(!std::path::Path::new(&path).exists());
+            assert!(
+                released_by_test.load(Ordering::Acquire),
+                "dropping the close blocked the loop until SQLite gave up waiting"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn cancelling_open_inside_sqlite_returns_at_once_and_keeps_the_session_until_closed() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use std::{
+                sync::{
+                    Arc,
+                    atomic::{AtomicBool, Ordering},
+                },
+                time::Duration,
+            };
+
+            use futures::poll;
+            use tokio::sync::oneshot;
+
+            use super::database::Database;
+
+            let root = tempfile::tempdir().unwrap();
+            let host = conformance_host("shell", root.path()).unwrap();
+            let store =
+                ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
+            let path = store.path(SESSION_ID).await.unwrap();
+            std::fs::File::create(&path).unwrap();
+            let guard = store.acquire(SESSION_ID).await.unwrap();
+            let (entered, entering) = oneshot::channel();
+            let (release, released) = std::sync::mpsc::channel::<()>();
+
+            let released_by_test = Arc::new(AtomicBool::new(false));
+            let mut opening = Box::pin(Database::open(path.clone(), guard, {
+                let released_by_test = released_by_test.clone();
+                move |_| {
+                    entered.send(()).unwrap();
+                    let release = released.recv_timeout(Duration::from_secs(10));
+                    released_by_test.store(release.is_ok(), Ordering::Release);
+                    Ok(true)
+                }
+            }));
+            tokio::select! {
+                _ = &mut opening => panic!("the open settled while SQLite was held"),
+                reached = entering => reached.unwrap(),
+            }
+            drop(opening);
+            let removal = store.remove(SESSION_ID);
+            tokio::pin!(removal);
+            assert!(poll!(&mut removal).is_pending());
+            release.send(()).unwrap();
+            removal.await.unwrap();
+            assert!(!std::path::Path::new(&path).exists());
+            assert!(
+                released_by_test.load(Ordering::Acquire),
+                "dropping the open blocked the loop until SQLite gave up waiting"
+            );
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn closes_before_failed_create_cleanup_and_failed_load_return() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use std::sync::{
+                Arc,
+                atomic::{AtomicBool, Ordering},
+            };
 
-    use crate::native_store::{
-        database::testing::{CloseBoundary, observe_close},
-        testing::set_hooks,
-    };
+            use crate::native_store::{
+                database::testing::{CloseBoundary, observe_close},
+                testing::set_hooks,
+            };
 
-    let root = tempfile::tempdir().unwrap();
-    let host = conformance_host("shell", root.path()).unwrap();
-    let store = ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
-    let path = store.path(SESSION_ID).await.unwrap();
-    let closed = Arc::new(AtomicBool::new(false));
-    let _observe = observe_close(Arc::new({
-        let closed = closed.clone();
-        let loop_thread = std::thread::current().id();
-        move |boundary| {
-            assert_ne!(std::thread::current().id(), loop_thread);
-            if matches!(boundary, CloseBoundary::After) {
-                closed.store(true, Ordering::Release);
-            }
-        }
-    }));
-    let sync = set_hooks(
-        None,
-        Some(Rc::new({
-            let closed = closed.clone();
-            let file = path.clone();
-            move |_| {
-                if std::path::Path::new(&file).exists() {
-                    assert!(!closed.load(Ordering::Acquire));
-                    Err("synthetic sync failure".into())
-                } else {
-                    assert!(closed.load(Ordering::Acquire));
-                    Ok(())
+            let root = tempfile::tempdir().unwrap();
+            let host = conformance_host("shell", root.path()).unwrap();
+            let store =
+                ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
+            let path = store.path(SESSION_ID).await.unwrap();
+            let closed = Arc::new(AtomicBool::new(false));
+            let _observe = observe_close(Arc::new({
+                let closed = closed.clone();
+                let loop_thread = std::thread::current().id();
+                move |boundary| {
+                    assert_ne!(std::thread::current().id(), loop_thread);
+                    if matches!(boundary, CloseBoundary::After) {
+                        closed.store(true, Ordering::Release);
+                    }
                 }
-            }
-        })),
-    );
-    assert_eq!(
-        store
-            .create(SESSION_ID, CHAT_ID)
-            .await
-            .err()
-            .unwrap()
-            .to_string(),
-        "synthetic sync failure"
-    );
-    assert!(!std::path::Path::new(&path).exists());
-    drop(sync);
+            }));
+            let sync = set_hooks(
+                None,
+                Some(Rc::new({
+                    let closed = closed.clone();
+                    let file = path.clone();
+                    move |_| {
+                        if std::path::Path::new(&file).exists() {
+                            assert!(!closed.load(Ordering::Acquire));
+                            Err("synthetic sync failure".into())
+                        } else {
+                            assert!(closed.load(Ordering::Acquire));
+                            Ok(())
+                        }
+                    }
+                })),
+            );
+            assert_eq!(
+                store
+                    .create(SESSION_ID, CHAT_ID)
+                    .await
+                    .err()
+                    .unwrap()
+                    .to_string(),
+                "synthetic sync failure"
+            );
+            assert!(!std::path::Path::new(&path).exists());
+            drop(sync);
 
-    store
-        .create(SESSION_ID, CHAT_ID)
-        .await
-        .unwrap()
-        .close()
-        .await
-        .unwrap();
-    closed.store(false, Ordering::Release);
-    assert!(store.load(SESSION_ID, CHAT_ID).await.is_err());
-    assert!(closed.load(Ordering::Acquire));
+            store
+                .create(SESSION_ID, CHAT_ID)
+                .await
+                .unwrap()
+                .close()
+                .await
+                .unwrap();
+            closed.store(false, Ordering::Release);
+            assert!(store.load(SESSION_ID, CHAT_ID).await.is_err());
+            assert!(closed.load(Ordering::Acquire));
 
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute("DROP TABLE records", []).unwrap();
-    db.close().unwrap();
-    closed.store(false, Ordering::Release);
-    let error = store.load(SESSION_ID, CHAT_ID).await.err().unwrap();
-    assert!(error.is::<rusqlite::Error>());
-    assert!(closed.load(Ordering::Acquire));
-    store.remove(SESSION_ID).await.unwrap();
+            let db = rusqlite::Connection::open(&path).unwrap();
+            db.execute("DROP TABLE records", []).unwrap();
+            db.close().unwrap();
+            closed.store(false, Ordering::Release);
+            let error = store.load(SESSION_ID, CHAT_ID).await.err().unwrap();
+            assert!(error.is::<rusqlite::Error>());
+            assert!(closed.load(Ordering::Acquire));
+            store.remove(SESSION_ID).await.unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn history_closes_before_eof_decode_error_and_cancellation() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use std::sync::{
+                Arc,
+                atomic::{AtomicBool, Ordering},
+            };
 
-    use crate::native_store::database::testing::{CloseBoundary, observe_close};
+            use crate::native_store::database::testing::{CloseBoundary, observe_close};
 
-    let root = tempfile::tempdir().unwrap();
-    let host = conformance_host("shell", root.path()).unwrap();
-    let store = ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
-    let log = store.create(SESSION_ID, CHAT_ID).await.unwrap();
-    log.append(
-        "synthetic-command",
-        &literal_input("1970-01-01T00:00:00.000Z", "true", InputFormat::Plain),
-        None,
-    )
-    .await
-    .unwrap();
-    log.close().await.unwrap();
-
-    let closed = Arc::new(AtomicBool::new(false));
-    let _observe = observe_close(Arc::new({
-        let closed = closed.clone();
-        move |boundary| {
-            if matches!(boundary, CloseBoundary::After) {
-                closed.store(true, Ordering::Release);
-            }
-        }
-    }));
-    let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
-    let mut history = log.messages(CancellationToken::new());
-    assert_eq!(history.try_next().await.unwrap().unwrap().len(), 1);
-    assert!(!closed.load(Ordering::Acquire));
-    assert!(history.try_next().await.unwrap().is_none());
-    assert!(closed.swap(false, Ordering::AcqRel));
-
-    let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
-    let signal = CancellationToken::new();
-    let mut history = log.messages(signal.clone());
-    signal.cancel();
-    assert!(history.try_next().await.is_err());
-    assert!(closed.swap(false, Ordering::AcqRel));
-
-    let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
-    log.execute_batch("UPDATE records SET message = '{invalid'")
-        .unwrap();
-    assert!(
-        log.messages(CancellationToken::new())
-            .try_next()
+            let root = tempfile::tempdir().unwrap();
+            let host = conformance_host("shell", root.path()).unwrap();
+            let store =
+                ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
+            let log = store.create(SESSION_ID, CHAT_ID).await.unwrap();
+            log.append(
+                "synthetic-command",
+                &literal_input("1970-01-01T00:00:00.000Z", "true", InputFormat::Plain),
+                None,
+            )
             .await
-            .is_err()
-    );
-    assert!(closed.load(Ordering::Acquire));
+            .unwrap();
+            log.close().await.unwrap();
+
+            let closed = Arc::new(AtomicBool::new(false));
+            let _observe = observe_close(Arc::new({
+                let closed = closed.clone();
+                move |boundary| {
+                    if matches!(boundary, CloseBoundary::After) {
+                        closed.store(true, Ordering::Release);
+                    }
+                }
+            }));
+            let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
+            let mut history = log.messages(CancellationToken::new());
+            assert_eq!(history.try_next().await.unwrap().unwrap().len(), 1);
+            assert!(!closed.load(Ordering::Acquire));
+            assert!(history.try_next().await.unwrap().is_none());
+            assert!(closed.swap(false, Ordering::AcqRel));
+
+            let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
+            let signal = CancellationToken::new();
+            let mut history = log.messages(signal.clone());
+            signal.cancel();
+            assert!(history.try_next().await.is_err());
+            assert!(closed.swap(false, Ordering::AcqRel));
+
+            let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
+            log.execute_batch("UPDATE records SET message = '{invalid'")
+                .await
+                .unwrap();
+            assert!(
+                log.messages(CancellationToken::new())
+                    .try_next()
+                    .await
+                    .is_err()
+            );
+            assert!(closed.load(Ordering::Acquire));
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn original_reads_the_same_reconciled_database() {
-    let directory = tempfile::tempdir().unwrap();
-    let host = conformance_host("shell", directory.path()).unwrap();
-    let store = ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
-    let log = store.create(SESSION_ID, CHAT_ID).await.unwrap();
-    log.append(
-        "synthetic-command",
-        &literal_input(
-            "1970-01-01T00:00:00.000Z",
-            "printf not-replayed",
-            InputFormat::Plain,
-        ),
-        None,
-    )
-    .await
-    .unwrap();
-    log.close().await.unwrap();
-    let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
-    log.reconcile().await.unwrap();
-    log.reconcile().await.unwrap();
-    let outcomes: Vec<_> = log
-        .messages(CancellationToken::new())
-        .try_concat()
-        .await
-        .unwrap();
-    assert_eq!(outcomes.len(), 2);
-    assert_eq!(
-        outcomes[0].message,
-        literal_input(
-            "1970-01-01T00:00:00.000Z",
-            "printf not-replayed",
-            InputFormat::Plain
-        )
-    );
-    assert!(
-        matches!(&outcomes[1].message, ChatMessage::CommandResult(result)
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let directory = tempfile::tempdir().unwrap();
+            let host = conformance_host("shell", directory.path()).unwrap();
+            let store =
+                ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
+            let log = store.create(SESSION_ID, CHAT_ID).await.unwrap();
+            log.append(
+                "synthetic-command",
+                &literal_input(
+                    "1970-01-01T00:00:00.000Z",
+                    "printf not-replayed",
+                    InputFormat::Plain,
+                ),
+                None,
+            )
+            .await
+            .unwrap();
+            log.close().await.unwrap();
+            let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
+            log.reconcile().await.unwrap();
+            log.reconcile().await.unwrap();
+            let outcomes: Vec<_> = log
+                .messages(CancellationToken::new())
+                .try_concat()
+                .await
+                .unwrap();
+            assert_eq!(outcomes.len(), 2);
+            assert_eq!(
+                outcomes[0].message,
+                literal_input(
+                    "1970-01-01T00:00:00.000Z",
+                    "printf not-replayed",
+                    InputFormat::Plain
+                )
+            );
+            assert!(
+                matches!(&outcomes[1].message, ChatMessage::CommandResult(result)
         if result.result.outcome == CommandOutcomeKind::Unknown)
-    );
+            );
 
-    assert_eq!(
-        serde_json::to_string(&outcomes).unwrap(),
-        include_str!("../../tests/fixtures/reconciled-native-store.json").trim_end()
-    );
+            assert_eq!(
+                serde_json::to_string(&outcomes).unwrap(),
+                include_str!("../../tests/fixtures/reconciled-native-store.json").trim_end()
+            );
+        })
+        .await;
 }
 
 mod store_tests {
     use std::{cell::RefCell, rc::Rc};
 
-    use crate::native_store::{NativeLog, testing as store_testing};
+    use crate::native_store::testing as store_testing;
     use garcon_contract::chat_types::ChatMessage;
     use garcon_interface::errors::AgentIntegrationErrorCode;
     #[cfg(unix)]
@@ -386,191 +583,228 @@ mod store_tests {
 
     #[tokio::test]
     async fn rejects_an_empty_native_session_instead_of_importing_an_empty_transcript() {
-        let directory = tempfile::tempdir().unwrap();
-        let (host, _) = support::host(directory.path());
-        let store = support::store(&host);
-        drop(store.create(SESSION_ID, CHAT_ID).await.unwrap());
-        let error = store
-            .load(SESSION_ID, CHAT_ID)
-            .await
-            .err()
-            .unwrap_or_else(|| panic!("an empty session is unavailable"));
-        assert_eq!(
-            integration_error(error.as_ref()).code,
-            AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE
-        );
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let (host, _) = support::host(directory.path());
+                let store = support::store(&host);
+                drop(store.create(SESSION_ID, CHAT_ID).await.unwrap());
+                let error = store
+                    .load(SESSION_ID, CHAT_ID)
+                    .await
+                    .err()
+                    .unwrap_or_else(|| panic!("an empty session is unavailable"));
+                assert_eq!(
+                    integration_error(error.as_ref()).code,
+                    AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE
+                );
+            })
+            .await;
     }
 
     #[tokio::test]
     async fn persists_new_storage_ancestors_before_returning_the_native_log() {
-        let directory = tempfile::tempdir().unwrap();
-        let (host, test_host) = support::host(directory.path());
-        let storage_root = directory.path().join("workspace/agent-data/shell");
-        *test_host.storage_root.borrow_mut() = Some(storage_root.clone());
-        let synced = Rc::new(RefCell::new(Vec::new()));
-        let record = synced.clone();
-        let _reset = store_testing::set_hooks(
-            None,
-            Some(Rc::new(move |directory: &str| {
-                record.borrow_mut().push(directory.to_owned());
-                Ok(())
-            })),
-        );
-        let text = |path: &std::path::Path| path.to_str().unwrap().to_owned();
-        drop(
-            support::store(&host)
-                .create(SESSION_ID, CHAT_ID)
-                .await
-                .unwrap(),
-        );
-        let synced = synced.borrow();
-        for ancestor in [
-            storage_root.join("sessions-v1"),
-            storage_root.clone(),
-            directory.path().join("workspace/agent-data"),
-            directory.path().join("workspace"),
-            directory.path().to_path_buf(),
-        ] {
-            assert!(
-                synced.contains(&text(&ancestor)),
-                "{synced:?} lacks {}",
-                ancestor.display()
-            );
-        }
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let (host, test_host) = support::host(directory.path());
+                let storage_root = directory.path().join("workspace/agent-data/shell");
+                *test_host.storage_root.borrow_mut() = Some(storage_root.clone());
+                let synced = Rc::new(RefCell::new(Vec::new()));
+                let record = synced.clone();
+                let _reset = store_testing::set_hooks(
+                    None,
+                    Some(Rc::new(move |directory: &str| {
+                        record.borrow_mut().push(directory.to_owned());
+                        Ok(())
+                    })),
+                );
+                let text = |path: &std::path::Path| path.to_str().unwrap().to_owned();
+                drop(
+                    support::store(&host)
+                        .create(SESSION_ID, CHAT_ID)
+                        .await
+                        .unwrap(),
+                );
+                let synced = synced.borrow();
+                for ancestor in [
+                    storage_root.join("sessions-v1"),
+                    storage_root.clone(),
+                    directory.path().join("workspace/agent-data"),
+                    directory.path().join("workspace"),
+                    directory.path().to_path_buf(),
+                ] {
+                    assert!(
+                        synced.contains(&text(&ancestor)),
+                        "{synced:?} lacks {}",
+                        ancestor.display()
+                    );
+                }
+            })
+            .await;
     }
 
     #[tokio::test]
     async fn removes_crash_hot_sqlite_sidecars_with_the_released_session() {
-        let directory = tempfile::tempdir().unwrap();
-        let (host, _) = support::host(directory.path());
-        let store = support::store(&host);
-        drop(store.create(SESSION_ID, CHAT_ID).await.unwrap());
-        let path = store.path(SESSION_ID).await.unwrap();
-        for suffix in ["-journal", "-wal", "-shm"] {
-            fs::write(format!("{path}{suffix}"), "Synthetic private history")
-                .await
-                .unwrap();
-        }
-        store.remove(SESSION_ID).await.unwrap();
-        assert!(support::entries(directory.path().join("sessions-v1")).is_empty());
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let (host, _) = support::host(directory.path());
+                let store = support::store(&host);
+                drop(store.create(SESSION_ID, CHAT_ID).await.unwrap());
+                let path = store.path(SESSION_ID).await.unwrap();
+                for suffix in ["-journal", "-wal", "-shm"] {
+                    fs::write(format!("{path}{suffix}"), "Synthetic private history")
+                        .await
+                        .unwrap();
+                }
+                store.remove(SESSION_ID).await.unwrap();
+                assert!(support::entries(directory.path().join("sessions-v1")).is_empty());
+            })
+            .await;
     }
 
     #[tokio::test]
     async fn uses_extra_synchronization_for_new_and_reopened_native_logs() {
-        let configured = Rc::new(RefCell::new(Vec::new()));
-        let seen = configured.clone();
-        let _reset = store_testing::set_hooks(
-            Some(Rc::new(move |log: &NativeLog| {
-                seen.borrow_mut().push(log.synchronous().unwrap())
-            })),
-            None,
-        );
-        let directory = tempfile::tempdir().unwrap();
-        let (host, _) = support::host(directory.path());
-        let store = support::store(&host);
-        let log = store.create(SESSION_ID, CHAT_ID).await.unwrap();
-        log.append(
-            "command-1",
-            &literal_input("2026-01-01T00:00:00.000Z", "true", InputFormat::Plain),
-            None,
-        )
-        .await
-        .unwrap();
-        log.close().await.unwrap();
-        drop(store.load(SESSION_ID, CHAT_ID).await.unwrap());
-        assert_eq!(*configured.borrow(), [3, 3]);
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let configured = Rc::new(RefCell::new(Vec::new()));
+                let seen = configured.clone();
+                let _reset = store_testing::set_hooks(
+                    Some(store_testing::on_open_async(move |log| {
+                        let seen = seen.clone();
+                        Box::pin(async move {
+                            let synchronous = log.synchronous().await.unwrap();
+                            seen.borrow_mut().push(synchronous);
+                        })
+                    })),
+                    None,
+                );
+                let directory = tempfile::tempdir().unwrap();
+                let (host, _) = support::host(directory.path());
+                let store = support::store(&host);
+                let log = store.create(SESSION_ID, CHAT_ID).await.unwrap();
+                log.append(
+                    "command-1",
+                    &literal_input("2026-01-01T00:00:00.000Z", "true", InputFormat::Plain),
+                    None,
+                )
+                .await
+                .unwrap();
+                log.close().await.unwrap();
+                drop(store.load(SESSION_ID, CHAT_ID).await.unwrap());
+                assert_eq!(*configured.borrow(), [3, 3]);
+            })
+            .await;
     }
 
     #[tokio::test]
     async fn recovers_an_incomplete_native_command_as_unknown_without_replaying_it() {
-        let directory = tempfile::tempdir().unwrap();
-        let (host, _) = support::host(directory.path());
-        let store = support::store(&host);
-        let log = store.create(SESSION_ID, CHAT_ID).await.unwrap();
-        log.append(
-            "command-1",
-            &literal_input(
-                "2026-01-01T00:00:00.000Z",
-                "touch never-replayed",
-                InputFormat::Plain,
-            ),
-            None,
-        )
-        .await
-        .unwrap();
-        log.close().await.unwrap();
-        let recovered = store.load(SESSION_ID, CHAT_ID).await.unwrap();
-        recovered.reconcile().await.unwrap();
-        let messages: Vec<_> = recovered
-            .messages(CancellationToken::new())
-            .try_concat()
-            .await
-            .unwrap();
-        assert!(matches!(
-            messages.last(),
-            Some(row) if matches!(&row.message,
-                ChatMessage::CommandResult(result)
-                    if result.result.outcome == CommandOutcomeKind::Unknown)
-        ));
-        assert!(!directory.path().join("never-replayed").exists());
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let (host, _) = support::host(directory.path());
+                let store = support::store(&host);
+                let log = store.create(SESSION_ID, CHAT_ID).await.unwrap();
+                log.append(
+                    "command-1",
+                    &literal_input(
+                        "2026-01-01T00:00:00.000Z",
+                        "touch never-replayed",
+                        InputFormat::Plain,
+                    ),
+                    None,
+                )
+                .await
+                .unwrap();
+                log.close().await.unwrap();
+                let recovered = store.load(SESSION_ID, CHAT_ID).await.unwrap();
+                recovered.reconcile().await.unwrap();
+                let messages: Vec<_> = recovered
+                    .messages(CancellationToken::new())
+                    .try_concat()
+                    .await
+                    .unwrap();
+                assert!(matches!(
+                    messages.last(),
+                    Some(row) if matches!(&row.message,
+                        ChatMessage::CommandResult(result)
+                            if result.result.outcome == CommandOutcomeKind::Unknown)
+                ));
+                assert!(!directory.path().join("never-replayed").exists());
+            })
+            .await;
     }
 
     #[cfg(unix)]
     #[tokio::test]
     async fn rejects_cross_chat_ownership_unsafe_references_missing_logs_and_symlinks() {
-        use std::os::unix::fs::symlink;
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                use std::os::unix::fs::symlink;
 
-        let directory = tempfile::tempdir().unwrap();
-        let (host, _) = support::host(directory.path());
-        let store = support::store(&host);
-        drop(store.create(SESSION_ID, CHAT_ID).await.unwrap());
-        assert!(store.load(SESSION_ID, "1783725900000001").await.is_err());
-        assert!(
-            store
-                .session_id(
-                    Some(&AgentNativeSessionRef {
-                        owner_id: "shell".to_owned(),
-                        schema_version: 1,
-                        value: json!({ "sessionId": "../escape" }).into(),
-                    }),
-                    None,
-                )
-                .is_err()
-        );
-        assert!(store.load(OTHER_ID, CHAT_ID).await.is_err());
-        let (path, linked) = tokio::join!(store.path(SESSION_ID), store.path(LINKED_ID));
-        symlink(path.unwrap(), linked.unwrap()).unwrap();
-        assert!(store.load(LINKED_ID, CHAT_ID).await.is_err());
+                let directory = tempfile::tempdir().unwrap();
+                let (host, _) = support::host(directory.path());
+                let store = support::store(&host);
+                drop(store.create(SESSION_ID, CHAT_ID).await.unwrap());
+                assert!(store.load(SESSION_ID, "1783725900000001").await.is_err());
+                assert!(
+                    store
+                        .session_id(
+                            Some(&AgentNativeSessionRef {
+                                owner_id: "shell".to_owned(),
+                                schema_version: 1,
+                                value: json!({ "sessionId": "../escape" }).into(),
+                            }),
+                            None,
+                        )
+                        .is_err()
+                );
+                assert!(store.load(OTHER_ID, CHAT_ID).await.is_err());
+                let (path, linked) = tokio::join!(store.path(SESSION_ID), store.path(LINKED_ID));
+                symlink(path.unwrap(), linked.unwrap()).unwrap();
+                assert!(store.load(LINKED_ID, CHAT_ID).await.is_err());
+            })
+            .await;
     }
 
     #[tokio::test]
     async fn rejects_corrupt_complete_records_without_replacing_native_evidence() {
-        let directory = tempfile::tempdir().unwrap();
-        let (host, _) = support::host(directory.path());
-        let store = support::store(&host);
-        drop(store.create(SESSION_ID, CHAT_ID).await.unwrap());
-        rusqlite::Connection::open(store.path(SESSION_ID).await.unwrap())
-            .unwrap()
-            .execute(
-                "INSERT INTO records (command_id, message) VALUES (?, ?)",
-                ["command-1", "{invalid"],
-            )
-            .unwrap();
-        let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
-        assert!(log.reconcile().await.is_err());
-        log.close().await.unwrap();
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let (host, _) = support::host(directory.path());
+                let store = support::store(&host);
+                drop(store.create(SESSION_ID, CHAT_ID).await.unwrap());
+                rusqlite::Connection::open(store.path(SESSION_ID).await.unwrap())
+                    .unwrap()
+                    .execute(
+                        "INSERT INTO records (command_id, message) VALUES (?, ?)",
+                        ["command-1", "{invalid"],
+                    )
+                    .unwrap();
+                let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
+                assert!(log.reconcile().await.is_err());
+                log.close().await.unwrap();
+            })
+            .await;
     }
 }
 
 #[tokio::test]
 async fn refuses_an_invalid_session_id_with_a_native_error() {
-    let root = tempfile::tempdir().unwrap();
-    let host = conformance_host("shell", root.path()).unwrap();
-    let store = ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
-    let error = store.reference("not a session").unwrap_err();
-    assert_eq!(error.to_string(), "Invalid shell session ID");
-    assert_eq!(
-        garcon_base::errors::error_metadata(error.as_ref()).name,
-        "Error"
-    );
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let host = conformance_host("shell", root.path()).unwrap();
+            let store =
+                ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
+            let error = store.reference("not a session").unwrap_err();
+            assert_eq!(error.to_string(), "Invalid shell session ID");
+            assert_eq!(
+                garcon_base::errors::error_metadata(error.as_ref()).name,
+                "Error"
+            );
+        })
+        .await;
 }

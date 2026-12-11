@@ -358,5 +358,9 @@ fn the_private_content_hook_reaches_the_refusing_deserialize_any() {
         Flag(bool),
     }
 
-    assert!(Buffered::deserialize(RequestValue::root(&Value::Bool(true))).is_err());
+    assert!(
+        Buffered::deserialize(RequestValue::root(&Value::Bool(true)))
+            .unwrap_err()
+            .is_unsupported_shape()
+    );
 }

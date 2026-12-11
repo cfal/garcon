@@ -253,7 +253,7 @@ async fn uses_the_injected_runtime_base_and_shell_without_controller_configurati
             .unwrap();
         assert_eq!(
             terminal.initial_working_directory,
-            garcon_base::executor_path::to_executor_path(root.to_str().unwrap(), None)
+            garcon_contract::executor_path::to_executor_path(root.to_str().unwrap(), None)
         );
         let spawns = spawns.borrow();
         let command = &spawns[0].command;

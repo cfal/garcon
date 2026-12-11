@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
+garcon-agents-acp.workspace = true
 garcon-agents-common.workspace = true
 garcon-base.workspace = true
 garcon-contract.workspace = true
@@ -29,6 +30,7 @@ uuid.workspace = true
 [dev-dependencies]
 garcon-interface = { workspace = true, features = ["test-support"] }
 futures.workspace = true
+garcon-agents-acp = { workspace = true, features = ["test-support"] }
 garcon-agents-common = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
 garcon-test-doubles.workspace = true

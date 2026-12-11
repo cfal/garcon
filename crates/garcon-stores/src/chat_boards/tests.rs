@@ -8,8 +8,8 @@ use garcon_base::{
     json_file_store::{AtomicBytesWriter, AtomicWriteFailure, JsonFileStore},
 };
 use garcon_contract::chat_boards::{
-    ChatBoardCatalog, ChatBoardInvalidationReason, CreateChatBoardRequest, DeleteChatBoardRequest,
-    ReorderChatBoardsRequest, UpdateChatBoardRequest, normalize_chat_board,
+    ChatBoardCatalog, ChatBoardId, ChatBoardInvalidationReason, CreateChatBoardRequest,
+    DeleteChatBoardRequest, ReorderChatBoardsRequest, UpdateChatBoardRequest, normalize_chat_board,
 };
 use serde_json::{Value, json};
 use tokio::{fs, task::LocalSet};
@@ -59,7 +59,10 @@ async fn starts_empty_and_persists_private_ordered_catalog_mutations() {
                 .unwrap();
             store.update(updated.clone(), 2).await.unwrap();
             store
-                .reorder(vec![OTHER_ID.into(), RUST_ID.into()], 3)
+                .reorder(
+                    vec![ChatBoardId::new(OTHER_ID), ChatBoardId::new(RUST_ID)],
+                    3,
+                )
                 .await
                 .unwrap();
             #[cfg(unix)]
@@ -96,7 +99,7 @@ async fn bun_and_rust_read_each_others_durable_board_catalogs() {
                 .create_with_generated_id("  Rust board  ".into(), 2, || RUST_ID.into())
                 .await
                 .unwrap();
-            assert_eq!(commit.catalog.boards[0].id, BUN_ID);
+            assert_eq!(commit.catalog.boards[0].id.as_str(), BUN_ID);
             assert_eq!(commit.catalog.boards[1].name, "Rust board");
             let after: Value = garcon_js::json::from_str(r#"{"catalog":{"revision":3,"boards":[{"id":"ad055ad1-84b9-44ae-83e6-8670941b7d8d","name":"Original board","columns":[{"id":"7c464326-f23e-405c-8331-24132fd26a15","name":"Active","match":"all","tags":["current","work"]}]},{"id":"00000000-0000-4000-8000-000000000001","name":"Rust board","columns":[]}]}}"#).unwrap();
             assert_eq!(
@@ -134,12 +137,12 @@ async fn emits_the_exact_committed_revision_and_reason_once() {
         let mut changed = created.catalog.boards[0].clone();
         changed.name = "Renamed".into();
         service.update(UpdateChatBoardRequest { board: changed, expected_revision: 1 }).await.unwrap();
-        service.reorder(ReorderChatBoardsRequest { ordered_board_ids: vec![RUST_ID.into()], expected_revision: 2 }).await.unwrap();
-        let stale: Box<dyn std::error::Error> = service.remove(DeleteChatBoardRequest { board_id: RUST_ID.into(), expected_revision: 2 }).await.unwrap_err().into();
+        service.reorder(ReorderChatBoardsRequest { ordered_board_ids: vec![ChatBoardId::new(RUST_ID)], expected_revision: 2 }).await.unwrap();
+        let stale: Box<dyn std::error::Error> = service.remove(DeleteChatBoardRequest { board_id: ChatBoardId::new(RUST_ID), expected_revision: 2 }).await.unwrap_err().into();
         let stale = as_chat_board_error(stale.as_ref()).unwrap();
         assert_eq!(stale.code, "CHAT_BOARD_REVISION_CONFLICT");
         assert_eq!(stale.catalog.as_ref().map(|catalog| catalog.revision), Some(3));
-        service.remove(DeleteChatBoardRequest { board_id: RUST_ID.into(), expected_revision: 3 }).await.unwrap();
+        service.remove(DeleteChatBoardRequest { board_id: ChatBoardId::new(RUST_ID), expected_revision: 3 }).await.unwrap();
         let reasons = [ChatBoardInvalidationReason::Created, ChatBoardInvalidationReason::Updated, ChatBoardInvalidationReason::Reordered, ChatBoardInvalidationReason::Removed];
         let events = events.borrow();
         assert_eq!(events.len(), reasons.len());
@@ -226,10 +229,10 @@ async fn preserves_state_after_a_pre_rename_failure_and_fences_a_post_rename_out
             assert!(error.is::<ChatBoardCatalogCommittedUnknownError>());
             let committed = fenced.snapshot();
             assert_eq!(committed.revision, 2);
-            assert_eq!(committed.boards[1].id, OTHER_ID);
+            assert_eq!(committed.boards[1].id.as_str(), OTHER_ID);
             let bytes = fs::read(&path).await.unwrap();
             let error: Box<dyn std::error::Error> = fenced
-                .remove(OTHER_ID.into(), 2)
+                .remove(ChatBoardId::new(OTHER_ID), 2)
                 .await
                 .err()
                 .unwrap()
@@ -282,7 +285,7 @@ async fn publishes_an_invalidation_but_fences_changes_after_unconfirmed_durabili
             assert_eq!(error.code, "CHAT_BOARD_CATALOG_SAVE_UNKNOWN");
             assert_eq!(error.status, 503);
             assert_eq!(store.snapshot().revision, 1);
-            assert_eq!(store.snapshot().boards[0].id, RUST_ID);
+            assert_eq!(store.snapshot().boards[0].id.as_str(), RUST_ID);
             let error: Box<dyn std::error::Error> =
                 service.acquire_revision(1).await.err().unwrap().into();
             assert_eq!(
@@ -291,7 +294,7 @@ async fn publishes_an_invalidation_but_fences_changes_after_unconfirmed_durabili
             );
             let error: Box<dyn std::error::Error> = service
                 .remove(DeleteChatBoardRequest {
-                    board_id: RUST_ID.into(),
+                    board_id: ChatBoardId::new(RUST_ID),
                     expected_revision: 1,
                 })
                 .await
@@ -349,8 +352,12 @@ async fn checks_revision_before_state_validation_and_requires_an_exact_reorder_p
                 .await
                 .unwrap()
                 .catalog;
-            let stale: Box<dyn std::error::Error> =
-                store.remove(OTHER_ID.into(), 0).await.err().unwrap().into();
+            let stale: Box<dyn std::error::Error> = store
+                .remove(ChatBoardId::new(OTHER_ID), 0)
+                .await
+                .err()
+                .unwrap()
+                .into();
             let stale = as_chat_board_error(stale.as_ref()).unwrap();
             assert_eq!(stale.code, "CHAT_BOARD_REVISION_CONFLICT");
             assert_eq!(stale.catalog.as_ref(), Some(&before));

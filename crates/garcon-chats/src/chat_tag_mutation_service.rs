@@ -5,8 +5,8 @@ pub use garcon_base::chat_board_error::ChatBoardDomainError;
 use garcon_base::{event_loop::spawn_started, keyed_lock::KeyedLock};
 use garcon_contract::{
     chat_boards::{
-        ChatBoardCatalog, ChatBoardColumn, ChatBoardMatchMode, calculate_chat_tag_transition,
-        chat_matches_board_column,
+        ChatBoardCatalog, ChatBoardColumn, ChatBoardColumnId, ChatBoardMatchMode,
+        calculate_chat_tag_transition, chat_matches_board_column,
     },
     chat_tag_mutations::{
         ApplyChatTagDeltaRequest, ChatTagTransitionTarget, ChatTagsMutationResponse,
@@ -359,11 +359,11 @@ fn normalize(tags: &[String]) -> Vec<String> {
 
 fn find_column<'a>(
     columns: &'a [ChatBoardColumn],
-    id: &str,
+    id: &ChatBoardColumnId,
 ) -> Result<&'a ChatBoardColumn, ChatBoardDomainError> {
     columns
         .iter()
-        .find(|column| column.id == id)
+        .find(|column| column.id == *id)
         .ok_or_else(|| {
             ChatBoardDomainError::new(
                 "CHAT_BOARD_NOT_FOUND",

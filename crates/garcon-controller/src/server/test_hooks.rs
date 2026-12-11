@@ -7,10 +7,10 @@ use garcon_stores::{
     tickets::{setup::TicketRuntime, store::TicketStoreOptions},
 };
 
+use garcon_pull_request_reviews::setup_worker::PullRequestReviewsRuntime;
+
 use super::{ShutdownPhases, local_executor::SupervisionTimings};
-use crate::{
-    pull_request_reviews::setup_worker::PullRequestReviewsRuntime, telegram::TelegramTransport,
-};
+use crate::telegram::TelegramTransport;
 
 pub(crate) type ObserveStores = Box<dyn FnOnce(Rc<TicketRuntime>, Rc<PullRequestReviewsRuntime>)>;
 

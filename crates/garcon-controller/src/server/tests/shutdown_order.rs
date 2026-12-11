@@ -25,7 +25,7 @@ use super::{
     Controller, ControllerResources, Subscription, TEST_SHUTDOWN_TIMEOUT, build_server_runtime,
     cli_endpoint, config, create_logger, workspace_write_shutdown::start_with_http_chats,
 };
-use crate::pull_request_reviews::setup_worker::PullRequestReviewsRuntime;
+use garcon_pull_request_reviews::setup_worker::PullRequestReviewsRuntime;
 
 #[tokio::test]
 async fn shutdown_joins_the_private_cli_request_before_closing_stores() {

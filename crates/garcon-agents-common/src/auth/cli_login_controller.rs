@@ -724,15 +724,6 @@ impl CliLoginSessionError {
     }
 }
 
-impl garcon_base::errors::DiagnosticError for CliLoginSessionError {
-    fn diagnostic_metadata(&self) -> garcon_base::errors::ErrorMetadata<'_> {
-        garcon_base::errors::ErrorMetadata {
-            code: Some(self.0.code.as_str()),
-            name: "CliLoginSessionError",
-        }
-    }
-}
-
 static ANSI: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("ANSI sequence"));
 static LOGIN_URL: LazyLock<Regex> =

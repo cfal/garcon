@@ -49,9 +49,6 @@
 		class="safe-viewport-dialog top-[var(--app-viewport-center-y)] h-auto max-h-[calc(var(--app-height)-1rem)] max-w-3xl overflow-x-hidden overflow-y-auto p-0 sm:top-[50%] sm:max-h-[90dvh] sm:max-w-3xl"
 		showCloseButton={false}
 		onOpenAutoFocus={(e) => {
-			// Prevent default auto-focus on the first input (project path),
-			// which would immediately trigger the directory browser overlay.
-			// The form focuses the textarea after its startup defaults load.
 			e.preventDefault();
 		}}
 	>

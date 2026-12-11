@@ -7,13 +7,12 @@ members = [
   "crates/garcon-agent-claude",
   "crates/garcon-agent-codex",
   "crates/garcon-agent-cursor",
-  "crates/garcon-agent-direct-anthropic-compatible",
-  "crates/garcon-agent-direct-openai-compatible",
-  "crates/garcon-agent-direct-openai-responses-compatible",
+  "crates/garcon-agent-direct",
   "crates/garcon-agent-factory",
   "crates/garcon-agent-opencode",
   "crates/garcon-agent-pi",
   "crates/garcon-agent-shell",
+  "crates/garcon-agents-acp",
   "crates/garcon-agents-common",
   "crates/garcon-base",
   "crates/garcon-bench",
@@ -32,6 +31,7 @@ members = [
   "crates/garcon-ledger",
   "crates/garcon-link",
   "crates/garcon-outbound",
+  "crates/garcon-pull-request-reviews",
   "crates/garcon-remote-client",
   "crates/garcon-runtime",
   "crates/garcon-search",
@@ -55,13 +55,12 @@ garcon-agent-antigravity = { path = "crates/garcon-agent-antigravity" }
 garcon-agent-claude = { path = "crates/garcon-agent-claude" }
 garcon-agent-codex = { path = "crates/garcon-agent-codex" }
 garcon-agent-cursor = { path = "crates/garcon-agent-cursor" }
-garcon-agent-direct-anthropic-compatible = { path = "crates/garcon-agent-direct-anthropic-compatible" }
-garcon-agent-direct-openai-compatible = { path = "crates/garcon-agent-direct-openai-compatible" }
-garcon-agent-direct-openai-responses-compatible = { path = "crates/garcon-agent-direct-openai-responses-compatible" }
+garcon-agent-direct = { path = "crates/garcon-agent-direct" }
 garcon-agent-factory = { path = "crates/garcon-agent-factory" }
 garcon-agent-opencode = { path = "crates/garcon-agent-opencode" }
 garcon-agent-pi = { path = "crates/garcon-agent-pi" }
 garcon-agent-shell = { path = "crates/garcon-agent-shell" }
+garcon-agents-acp = { path = "crates/garcon-agents-acp" }
 garcon-agents-common = { path = "crates/garcon-agents-common" }
 garcon-base = { path = "crates/garcon-base" }
 garcon-cases = { path = "crates/garcon-cases" }
@@ -78,6 +77,7 @@ garcon-js = { path = "crates/garcon-js" }
 garcon-ledger = { path = "crates/garcon-ledger" }
 garcon-link = { path = "crates/garcon-link" }
 garcon-outbound = { path = "crates/garcon-outbound" }
+garcon-pull-request-reviews = { path = "crates/garcon-pull-request-reviews" }
 garcon-remote-client = { path = "crates/garcon-remote-client" }
 garcon-runtime = { path = "crates/garcon-runtime" }
 garcon-search = { path = "crates/garcon-search" }

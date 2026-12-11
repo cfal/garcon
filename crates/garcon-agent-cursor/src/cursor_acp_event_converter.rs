@@ -1,6 +1,6 @@
 use std::{cell::RefCell, rc::Rc};
 
-use garcon_agents_common::acp::event_converter::{
+use garcon_agents_acp::event_converter::{
     AcpBlockingRequestToolUse, AcpCustomRequest, AcpEventConverter, AcpSessionUpdateContext,
     as_object, evict_oldest_tool_entry, is_acp_terminal_tool_status,
 };

@@ -6,9 +6,9 @@ use garcon_stores::tickets::setup::{PreparedTickets, TicketRuntime, TicketRuntim
 
 use super::*;
 use crate::chat_surface::StartedChatSurface;
-use crate::pull_request_reviews::setup_worker::PreparedPullRequestReviews;
 use crate::workflows::WorkflowFeatures;
 use crate::workspace_features::WorkspaceFeatures;
+use garcon_pull_request_reviews::setup_worker::PreparedPullRequestReviews;
 
 pub(super) struct StartupContext<'a> {
     pub config: &'a ServerConfig,

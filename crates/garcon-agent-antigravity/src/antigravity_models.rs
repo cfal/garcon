@@ -1,10 +1,9 @@
 use std::{collections::HashSet, process::Stdio, rc::Rc, time::Duration};
 
 use futures::future::LocalBoxFuture;
+use garcon_agents_acp::{shutdown::AcpShutdown, transport::AcpCommand};
 use garcon_agents_common::{
-    acp::{shutdown::AcpShutdown, transport::AcpCommand},
-    catalog::model_catalog::ModelCatalog,
-    shared::shared_probe::wait_unless_aborted,
+    catalog::model_catalog::ModelCatalog, shared::shared_probe::wait_unless_aborted,
 };
 use garcon_contract::agents::AgentModelOption;
 use garcon_interface::{

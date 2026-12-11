@@ -11,7 +11,6 @@ use garcon_agents_common::{
     execution::runtime_events::panic_error,
     lifecycle::stdout_frame::{StdoutFrameReadError, read_stdout_frame},
 };
-use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_base::log::create_logger;
 use garcon_base::panic_containment::{contain_sync, test_fault};
 use garcon_interface::resources::ExecutorResult;
@@ -53,15 +52,6 @@ impl PiRpcCommandError {
     }
 }
 
-impl DiagnosticError for PiRpcCommandError {
-    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
-        ErrorMetadata {
-            name: "PiRpcCommandError",
-            code: None,
-        }
-    }
-}
-
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub struct PiRpcTransportError {
@@ -74,15 +64,6 @@ impl PiRpcTransportError {
         Self {
             message: message.into(),
             write_attempted,
-        }
-    }
-}
-
-impl DiagnosticError for PiRpcTransportError {
-    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
-        ErrorMetadata {
-            name: "PiRpcTransportError",
-            code: None,
         }
     }
 }

@@ -32,7 +32,7 @@ async fn a_malformed_frame_retires_its_named_session_without_echoing_the_payload
             .current()
             .unwrap()
             .channel
-            .send_test_held(r#"{"type": SYNTHETIC_SENTINEL}"#.into())
+            .send(r#"{"type": SYNTHETIC_SENTINEL}"#.into())
             .unwrap();
         let closure = closures.recv().await.unwrap();
         assert_eq!(closure.session_id, old.id);

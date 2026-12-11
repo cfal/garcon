@@ -254,12 +254,10 @@ impl ClaudeCli {
             if let Some(activate) = on_session_activated {
                 activate();
             }
-            let compatible = self
-                .version_probe
+            self.version_probe
                 .assert_compatible(&(self.executable)()?)
-                .await;
-            microtask_hop().await;
-            compatible.map(Some)
+                .await
+                .map(Some)
         }
         .await;
         let version = match version {

@@ -300,7 +300,7 @@ async fn remote_budget_refusal_keeps_other_bindings_and_the_authenticated_link_l
                 }
             };
             assert_eq!(ack.session.id, session.id);
-            fixture.controller.test_ping().unwrap().await.unwrap();
+            fixture.round_trip().await;
             assert_eq!(fixture.controller.current().unwrap().id, session.id);
             assert_eq!(consumer.healthy_rows.get(), 1);
             assert_eq!(consumer.held.borrow().len(), held_count, "A still holds its admitted prefix");

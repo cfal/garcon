@@ -3,29 +3,18 @@ use std::error::Error;
 use bytes::Bytes;
 use garcon_base::domain_error::DomainError;
 use garcon_base::errors::{ErrorInput, NamedError};
-use garcon_base::{errors, http_body, http_error, portable_path, server_runtime, terminal_framing};
+use garcon_base::{errors, http_body, http_error};
 use garcon_cases::{CaseError, markers, replay, round_tripped, text, unknown};
-use garcon_contract::{
-    error_codes::is_error_code,
-    terminal::{TerminalStreamServerPayload, parse_terminal_stream_server_message},
-};
+use garcon_contract::error_codes::is_error_code;
 use garcon_interface::errors::{
     AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, is_agent_integration_error_code,
 };
 use http::{Request, Response, StatusCode, header};
 use http_body_util::Full;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 fn required_text<'a>(function: &str, value: Option<&'a Value>) -> Result<&'a str, CaseError> {
     text(function, value)?.ok_or_else(|| CaseError::unhandled(function))
-}
-
-fn port(function: &str, value: Option<&Value>) -> Result<u16, CaseError> {
-    value
-        .and_then(Value::as_u64)
-        .and_then(|port| u16::try_from(port).ok())
-        .ok_or_else(|| CaseError::unhandled(function))
 }
 
 fn status(function: &str, value: Option<&Value>) -> Result<StatusCode, CaseError> {
@@ -42,64 +31,6 @@ fn duplicate_header_values(
 ) -> Result<Vec<String>, CaseError> {
     let raw = unknown(function, argument)?;
     serde_json::from_value(raw.into_owned()).map_err(|_| CaseError::unhandled(function))
-}
-
-#[test]
-fn server_runtime_cases_match() {
-    let stats = replay(
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/cases/server-common/server-runtime"
-        ),
-        |function, args| match function {
-            "listeningServerUrl" | "advertisedServerUrl" => {
-                let address = required_text(function, args.first())?;
-                let port = port(function, args.get(1))?;
-                Ok(json!(if function == "listeningServerUrl" {
-                    server_runtime::listening_server_url(address, port)
-                } else {
-                    server_runtime::advertised_server_url(address, port)
-                }))
-            }
-            _ => Err(CaseError::unhandled(function)),
-        },
-    );
-    assert_eq!(stats.total, 7);
-    assert_eq!(stats.passed, stats.total);
-    assert_eq!(stats.with_wildcards, 0);
-}
-
-#[test]
-fn portable_path_cases_match() {
-    let stats = replay(
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/cases/server-common/portable-path"
-        ),
-        |function, args| {
-            if function == "isCanonicalExecutorPath"
-                && let Some(input) = args
-                    .first()
-                    .filter(|value| markers::kind(value) == Some("utf16"))
-            {
-                let units = serde_json::from_value::<Vec<u16>>(input["value"].clone())
-                    .map_err(|_| CaseError::unhandled(function))?;
-                return Ok(json!(portable_path::is_canonical_executor_path_utf16(
-                    &units
-                )));
-            }
-            let input = required_text(function, args.first())?;
-            match function {
-                "isCanonicalExecutorPath" => {
-                    Ok(json!(portable_path::is_canonical_executor_path(input)))
-                }
-                "parentExecutorPath" => Ok(json!(portable_path::parent_executor_path(input))),
-                _ => Err(CaseError::unhandled(function)),
-            }
-        },
-    );
-    assert_eq!(stats.passed, stats.total);
-    assert_eq!(stats.with_wildcards, 0);
 }
 
 #[test]
@@ -225,17 +156,6 @@ fn dispatch_unknown_http_error(function: &str, args: &[Value]) -> Result<Value, 
     http_response(function, response)
 }
 
-fn terminal_wire(
-    message: &garcon_contract::terminal::TerminalStreamServerMessage,
-) -> Result<Value, CaseError> {
-    let wire = terminal_framing::serialize_terminal_message(message)
-        .map_err(|e| CaseError::new("Error", e.to_string()))?;
-    Ok(json!({
-        "digest": format!("{:x}", Sha256::digest(wire.payload.as_bytes())),
-        "byteLength": wire.byte_length,
-    }))
-}
-
 #[test]
 fn edge_parity_cases_match() {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -320,30 +240,10 @@ fn edge_parity_cases_match() {
                 http_response(function, response)
             }
             "unknownHttpErrorFixture" => dispatch_unknown_http_error(function, args),
-            "terminalFrameFixture" => {
-                let message = unknown(function, args.first())?;
-                let mut message = parse_terminal_stream_server_message(&message)
-                    .ok_or_else(|| CaseError::unhandled(function))?;
-                if let (TerminalStreamServerPayload::TerminalOutput { data, .. }, Some(repeat)) =
-                    (&mut message.payload, args.get(1).and_then(Value::as_u64))
-                {
-                    *data = data.repeat(repeat as usize);
-                }
-                let mut wire = terminal_wire(&message)?;
-                let frames = terminal_framing::expand_terminal_message_for_delivery(&message)
-                    .map_err(|error| CaseError::new("Error", error.to_string()))?;
-                wire["frames"] = json!(
-                    frames
-                        .iter()
-                        .map(terminal_wire)
-                        .collect::<Result<Vec<_>, _>>()?
-                );
-                Ok(wire)
-            }
             _ => Err(CaseError::unhandled(function)),
         },
     );
-    assert_eq!(stats.total, 38);
+    assert_eq!(stats.total, 36);
     assert_eq!(stats.passed, stats.total);
     assert_eq!(stats.with_wildcards, 0);
 }

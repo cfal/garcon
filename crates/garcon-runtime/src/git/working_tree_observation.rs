@@ -2,7 +2,6 @@ use std::cell::RefCell;
 use std::convert::Infallible;
 
 use garcon_base::concurrency::map_with_concurrency_result;
-use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::git::{
     GIT_WORKING_TREE_FINGERPRINT_VERSION, GitWorkingTreeFingerprintResponse,
 };
@@ -169,15 +168,6 @@ pub struct GitWorkingTreeObservation {
 pub struct GitWorkingTreeNotRepositoryError {
     #[source]
     cause: Box<dyn std::error::Error>,
-}
-
-impl DiagnosticError for GitWorkingTreeNotRepositoryError {
-    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
-        ErrorMetadata {
-            name: "GitWorkingTreeNotRepositoryError",
-            code: None,
-        }
-    }
 }
 
 fn build_workbench_fingerprint_from_inputs(observation: &GitWorkingTreeObservation) -> String {

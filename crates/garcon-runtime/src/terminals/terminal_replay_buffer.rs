@@ -1,6 +1,5 @@
 use std::collections::VecDeque;
 
-use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::terminal::TerminalOutputChunk;
 use garcon_js::Number;
 
@@ -9,15 +8,6 @@ pub const DEFAULT_TERMINAL_REPLAY_BYTES: usize = 1024 * 1024;
 #[derive(Debug, thiserror::Error)]
 #[error("Terminal replay byte limit must be a positive integer")]
 pub struct InvalidTerminalReplayLimit;
-
-impl DiagnosticError for InvalidTerminalReplayLimit {
-    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
-        ErrorMetadata {
-            name: "RangeError",
-            code: None,
-        }
-    }
-}
 
 pub struct TerminalReplayBuffer {
     limit_bytes: f64,
@@ -121,9 +111,8 @@ mod tests {
                 let chunks = unknown(function, args.get(1))?;
                 let chunks: Vec<InputChunk> = from_slice(&to_vec(&*chunks).unwrap())
                     .map_err(|error| CaseError::undeliverable(error.to_string()))?;
-                let mut buffer = TerminalReplayBuffer::new(Some(number(0)?)).map_err(|error| {
-                    CaseError::new(error.diagnostic_metadata().name, error.to_string())
-                })?;
+                let mut buffer = TerminalReplayBuffer::new(Some(number(0)?))
+                    .map_err(|error| CaseError::new("RangeError", error.to_string()))?;
                 for InputChunk { sequence, data } in chunks {
                     buffer.append(TerminalOutputChunk { sequence, data });
                 }

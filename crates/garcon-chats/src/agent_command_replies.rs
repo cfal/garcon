@@ -9,7 +9,7 @@ use std::{
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::{
-    errors::{ErrorInput, diagnostic_error_code},
+    errors::diagnostic_error_code,
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
 };
@@ -30,6 +30,8 @@ use garcon_ledger::{
 use indexmap::IndexMap;
 use serde::Serialize;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
+
+use crate::diagnostics::chat_error_input;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -379,7 +381,7 @@ impl AgentCommandReplies {
                 target = format!(" scheduleId={schedule_id}");
             }
         }
-        let code = diagnostic_error_code(ErrorInput::Error(error));
+        let code = diagnostic_error_code(chat_error_input(error));
         create_logger("agent-commands").warn(&format!(
             "Agent command operation failed: {} phase={phase} errorCode={code}{target}",
             source.address()

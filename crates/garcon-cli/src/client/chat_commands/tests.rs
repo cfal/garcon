@@ -1,9 +1,9 @@
 use garcon_contract::{
     chat_command_contracts::{
-        AgentRunCommandRequest, ForkChatCommandRequest, PermissionDecisionCommandRequest,
-        SteerCommandRequest, parse_agent_run_command_request, parse_agent_stop_command_request,
-        parse_fork_run_command_request, parse_permission_decision_command_request,
-        parse_start_chat_command_request, parse_steer_command_request,
+        AgentRunCommandRequest, AgentStopCommandRequest, ForkChatCommandRequest,
+        PermissionDecisionCommandRequest, SteerCommandRequest, parse_agent_run_command_request,
+        parse_fork_run_command_request, parse_start_chat_command_request,
+        parse_steer_command_request,
     },
     chat_fork_command_parsing::parse_fork_chat_command_request,
 };
@@ -48,7 +48,7 @@ fn steer_request() -> SteerCommandRequest {
 }
 
 fn permission_request() -> PermissionDecisionCommandRequest {
-    parse_permission_decision_command_request(&json!({
+    serde_json::from_value(json!({
         "clientRequestId": "request-1",
         "chatId": CHAT_ID,
         "permissionOccurrenceId": "permission-1",
@@ -277,7 +277,7 @@ fn stop_acceptance(command_type: &str) -> Value {
 
 #[tokio::test]
 async fn stops_a_chat_and_correlates_its_stop_receipt() {
-    let request = parse_agent_stop_command_request(&json!({
+    let request: AgentStopCommandRequest = serde_json::from_value(json!({
         "clientRequestId": "request-1",
         "chatId": CHAT_ID,
     }))

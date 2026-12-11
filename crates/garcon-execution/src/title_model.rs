@@ -1,6 +1,9 @@
 use std::rc::Rc;
 
 use garcon_base::log::{Logger, create_logger};
+use garcon_chats::generation_limits::{
+    GENERATION_PROVIDER_TIMEOUT_MS, GenerationRequestSignal, create_generation_request_signal,
+};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -10,9 +13,6 @@ use crate::{
         resolve_automatic_title_generation_context, resolve_generation_context_for_selection,
     },
     generation_effective::{EffectiveGenerationConfig, resolve_effective_generation_config},
-    generation_limits::{
-        GENERATION_PROVIDER_TIMEOUT_MS, GenerationRequestSignal, create_generation_request_signal,
-    },
     types::ExecutionOperationResult,
 };
 

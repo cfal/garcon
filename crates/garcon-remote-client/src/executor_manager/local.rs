@@ -3,7 +3,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use garcon_base::{operation_result::ExecutionOperationResult, subscription::Subscription};
+use garcon_base::subscription::Subscription;
 use garcon_contract::executors::{ExecutorError, LOCAL_EXECUTOR_ID};
 use garcon_interface::execution_runtime::{
     ExecutionRuntimeApi, ExecutorAvailability, ExecutorInfo,
@@ -18,6 +18,7 @@ use super::{
         cli_access_denied, credential_denied, record_error, resolve_credential_call, shared_domain,
     },
 };
+use crate::operation_result::ExecutionOperationResult;
 
 enum LocalRuntime {
     Managed {

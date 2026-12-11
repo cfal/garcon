@@ -12,15 +12,15 @@ use garcon_agent_cursor::{
     cursor_acp_event_converter::CursorAcpEventConverter,
     cursor_acp_policy::create_cursor_acp_policy,
 };
-use garcon_agents_common::{
-    acp::{
-        agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
-        runtime_types::{
-            AcpExecutionRequest, AcpProjectPathUpdateRequest, AcpResumeRequest,
-            AcpSessionSettingsPatch, AcpStartRequest,
-        },
+use garcon_agents_acp::{
+    agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
+    runtime_types::{
+        AcpExecutionRequest, AcpProjectPathUpdateRequest, AcpResumeRequest,
+        AcpSessionSettingsPatch, AcpStartRequest,
     },
-    execution::runtime_events::{AgentRuntimeEvent, ProviderRunOutcome, runtime_operation},
+};
+use garcon_agents_common::execution::runtime_events::{
+    AgentRuntimeEvent, ProviderRunOutcome, runtime_operation,
 };
 use garcon_contract::{
     agent_execution::{AgentAttachment, AgentAttachmentKind, AgentAuthSource},

@@ -26,7 +26,7 @@ use garcon_contract::{
 };
 use garcon_js::{
     clock::{Clock, InvalidTimeValue, SystemClock, parse_iso_timestamp, to_iso_string},
-    json::as_number,
+    json::{as_number, parse_replacing_lone_surrogates_with},
     path::native,
 };
 use serde::Serialize;
@@ -42,6 +42,7 @@ const FILE_NAME: &str = "scheduled-prompts.json";
 const FILE_VERSION: u64 = 4;
 const WRITE_LOCK: &str = "scheduled-prompts";
 const MINUTE_MS: i64 = 60_000;
+const LONE_SURROGATE_PROBE: &[u8; 6] = b"\\uFFFF";
 
 mod writer {
     use serde::Serialize;
@@ -85,6 +86,7 @@ struct NormalizedScheduledPromptsFile {
     source_version: u64,
     ignored_prompt_count: usize,
     invalid_container_shape: bool,
+    disabled_prompt_ids: Vec<String>,
 }
 
 impl Default for NormalizedScheduledPromptsFile {
@@ -94,6 +96,7 @@ impl Default for NormalizedScheduledPromptsFile {
             source_version: FILE_VERSION,
             ignored_prompt_count: 0,
             invalid_container_shape: false,
+            disabled_prompt_ids: Vec::new(),
         }
     }
 }
@@ -198,7 +201,10 @@ fn normalize_legacy_scheduled_prompt(value: &Value, version: u64) -> Option<Sche
     })
 }
 
-fn normalize_file(value: &Value) -> Result<NormalizedScheduledPromptsFile> {
+fn normalize_file(
+    value: &Value,
+    lone_surrogate_probe: Option<&Value>,
+) -> Result<NormalizedScheduledPromptsFile> {
     let Some(raw) = value.as_object() else {
         return Ok(NormalizedScheduledPromptsFile {
             invalid_container_shape: true,
@@ -219,15 +225,26 @@ fn normalize_file(value: &Value) -> Result<NormalizedScheduledPromptsFile> {
     let mut seen = HashSet::new();
     let mut prompts = Vec::new();
     let mut ignored_prompt_count = 0;
-    for entry in entries.into_iter().flatten() {
+    let mut disabled_prompt_ids = Vec::new();
+    let probed_entries = lone_surrogate_probe
+        .and_then(|probe| probe.get("prompts"))
+        .and_then(Value::as_array);
+    for (index, entry) in entries.into_iter().flatten().enumerate() {
         let prompt = match source_version {
             1 | 2 => normalize_legacy_scheduled_prompt(entry, source_version),
             3 => normalize_scheduled_prompt(&with_legacy_preamble_choice(entry)),
             _ => normalize_scheduled_prompt(entry),
         };
-        if let Some(prompt) = prompt
+        if let Some(mut prompt) = prompt
             && seen.insert(prompt.id.clone())
         {
+            let altered = probed_entries
+                .and_then(|probed| probed.get(index))
+                .is_some_and(|probed| probed.get("prompt") != entry.get("prompt"));
+            if prompt.enabled && altered {
+                prompt.enabled = false;
+                disabled_prompt_ids.push(prompt.id.clone());
+            }
             prompts.push(prompt);
         } else {
             ignored_prompt_count += 1;
@@ -243,6 +260,7 @@ fn normalize_file(value: &Value) -> Result<NormalizedScheduledPromptsFile> {
         ignored_prompt_count,
         invalid_container_shape: (raw.contains_key("revision") && revision.is_none())
             || (raw.contains_key("prompts") && entries.is_none()),
+        disabled_prompt_ids,
     })
 }
 
@@ -256,7 +274,22 @@ async fn read_file(file_path: &str) -> Result<(NormalizedScheduledPromptsFile, O
     };
     let text = String::from_utf8_lossy(&source);
     let value = parse_stored_json(&text, &native::basename(file_path))?;
-    Ok((normalize_file(&value)?, Some(source)))
+    let probe = if any_prompt_holds_a_replacement_character(&value) {
+        parse_replacing_lone_surrogates_with(&text, LONE_SURROGATE_PROBE).ok()
+    } else {
+        None
+    };
+    Ok((normalize_file(&value, probe.as_ref())?, Some(source)))
+}
+
+fn any_prompt_holds_a_replacement_character(value: &Value) -> bool {
+    value
+        .get("prompts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("prompt").and_then(Value::as_str))
+        .any(|prompt| prompt.contains('\u{fffd}'))
 }
 
 async fn find_existing_backup(
@@ -463,6 +496,9 @@ impl ScheduledPromptStore {
             let count = loaded.ignored_prompt_count;
             let plural = plural_suffix(count as i64);
             logger.warn(&format!("Ignored {count} invalid or duplicate scheduled prompt record{plural} while loading scheduled-prompts.json.{backup}"));
+        }
+        for id in &loaded.disabled_prompt_ids {
+            logger.warn(&format!("Disabled scheduled prompt {id}: its stored prompt holds an unpaired UTF-16 surrogate that would run as U+FFFD. Edit the prompt and enable it again."));
         }
         if migrated {
             self.write(&loaded.file).await?;
