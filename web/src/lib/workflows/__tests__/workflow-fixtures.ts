@@ -1,6 +1,7 @@
 import type {
 	WorkflowCause,
 	WorkflowPendingFixture,
+	WorkflowRunDetail,
 	WorkflowSimulateResponse,
 	WorkflowTraceOperation,
 	WorkflowValidateResponse,
@@ -29,6 +30,12 @@ function operation(
 		source: { bundleDigest: SYNTHETIC_DIGEST, relativeFile: 'workflow.lua', line: 1 },
 		...extra,
 	};
+}
+
+export function outstanding(
+	overrides: Partial<WorkflowRunDetail['outstanding']> = {},
+): WorkflowRunDetail['outstanding'] {
+	return { claimedAttempts: 0, unknownAttempts: 0, canArchive: false, canAbandon: false, ...overrides };
 }
 
 export function reviewLoopTrace(): WorkflowTraceOperation[] {

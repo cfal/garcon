@@ -6,6 +6,7 @@ import {
 } from '../drafts/workflow-draft-storage.js';
 import type { WorkflowRunViewSnapshot } from '../runs/workflow-run-session.svelte.js';
 import { WorkflowWorkspace } from '../workflow-workspace.svelte.js';
+import { outstanding } from './workflow-fixtures.js';
 import { workflowEditorSurface, workflowRunSurface } from '$lib/workspace/surface-types.js';
 
 function harness() {
@@ -118,6 +119,7 @@ describe('workflow workspace run list', () => {
 			budget: { launchesUsed: 0, maxLaunches: 3 },
 			trace: [],
 			pending: [],
+			outstanding: outstanding(),
 		});
 		deps.runApi.stop = async (request) => ({ run: listedRun(request.runId, { status: 'stopped', journalVersion: 4 }) });
 		deps.runApi.archive = async (request) => ({

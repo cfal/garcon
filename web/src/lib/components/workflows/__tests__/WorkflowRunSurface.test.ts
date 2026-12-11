@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkflowRunDetail } from '$shared/workflow-types';
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import { WorkflowRunSession, type WorkflowRunApi } from '$lib/workflows/runs/workflow-run-session.svelte.js';
-import { pendingDecision, reviewLoopTrace } from '$lib/workflows/__tests__/workflow-fixtures.js';
+import { outstanding, pendingDecision, reviewLoopTrace } from '$lib/workflows/__tests__/workflow-fixtures.js';
 import WorkflowRunSurfaceTestHost from './WorkflowRunSurfaceTestHost.svelte';
 
 afterEach(cleanup);
@@ -25,6 +25,7 @@ function detail(overrides: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail {
 		budget: { launchesUsed: 0, maxLaunches: 3 },
 		trace: [],
 		pending: [],
+		outstanding: outstanding(),
 		...overrides,
 	};
 }
@@ -164,7 +165,13 @@ describe('WorkflowRunSurface', () => {
 			status: 'unknown',
 			attempts: [{ number: 1, status: 'unknown', reason: 'The executor disconnected after dispatch.' }],
 		};
-		const session = mount(detail({ run: { ...detail().run, status: 'running' }, trace }));
+		const session = mount(
+			detail({
+				run: { ...detail().run, status: 'running' },
+				trace,
+				outstanding: outstanding({ unknownAttempts: 1, canAbandon: true }),
+			}),
+		);
 		session.traceView.select('op-write');
 		await waitFor(() =>
 			expect(document.querySelector('[data-workflow-attempt-reason]')?.textContent).toBe(
@@ -227,14 +234,31 @@ describe('WorkflowRunSurface', () => {
 		session.dispose();
 	});
 
-	it('offers abandon for an unknown attempt of a stopped run and withholds archive until attempts settle', async () => {
+	it('offers abandon on a stopped run and withholds archive while an unknown outcome is unresolved', async () => {
 		const trace = reviewLoopTrace().slice(0, 2);
 		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 1, status: 'unknown' }] };
-		trace[1] = { ...trace[1], status: 'running', attempts: [{ number: 1, status: 'running' }] };
-		const session = mount(detail({ run: { ...detail().run, status: 'stopped' }, trace }));
+		const session = mount(
+			detail({
+				run: { ...detail().run, status: 'stopped' },
+				trace,
+				outstanding: outstanding({ unknownAttempts: 2, canAbandon: true }),
+			}),
+		);
 		session.traceView.select('op-write');
 		await waitFor(() => expect(screen.getByRole('button', { name: 'Abandon run' })).toBeTruthy());
 		expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
+		expect(document.querySelector('[data-workflow-unknown-outstanding]')?.textContent).toContain(
+			'Attempts with unknown outcomes: 2. Archive becomes available once they are reconciled or the run is abandoned.',
+		);
+		session.dispose();
+	});
+
+	it('offers archive only when the head page says the whole run is archivable', async () => {
+		const session = mount(
+			detail({ run: { ...detail().run, status: 'stopped' }, outstanding: outstanding({ canArchive: true }) }),
+		);
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Archive' })).toBeTruthy());
+		expect(document.querySelector('[data-workflow-unknown-outstanding]')).toBeNull();
 		session.dispose();
 	});
 
