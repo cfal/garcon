@@ -7,7 +7,7 @@ use tokio::task::{LocalSet, yield_now};
 use tokio::time::{advance, timeout};
 
 use super::*;
-use crate::acp::errors::AcpRpcError;
+use crate::errors::AcpRpcError;
 
 struct TestSteering;
 

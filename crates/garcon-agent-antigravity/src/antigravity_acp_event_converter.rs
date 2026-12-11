@@ -2,13 +2,11 @@ use std::cell::RefCell;
 use std::mem;
 use std::rc::Rc;
 
-use garcon_agents_common::acp::event_converter::{
+use garcon_agents_acp::event_converter::{
     AcpEventConverter, AcpRuntimeBoundary, AcpSessionUpdateContext, MAX_TOOL_ENTRIES_PER_SESSION,
     acp_content_text, as_object, evict_oldest_tool_entry, is_acp_terminal_tool_status,
 };
-use garcon_agents_common::acp::in_band_failure::{
-    AcpInBandFailure, AcpSplitChunk, acp_output_update_type,
-};
+use garcon_agents_acp::in_band_failure::{AcpInBandFailure, AcpSplitChunk, acp_output_update_type};
 use garcon_contract::chat_types::{
     AssistantMessage, ChatMessage, ErrorMessage, ThinkingMessage, ToolUseChatMessage,
 };

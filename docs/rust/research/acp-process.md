@@ -40,7 +40,7 @@
 ## Rust crate
 
 `tokio::process::Command` with the three pipes and `env_clear().envs(..)`,
-behind `AcpProcess` in `crates/garcon-agents-common/src/acp/transport.rs`. The
+behind `AcpProcess` in `crates/garcon-agents-acp/src/transport.rs`. The
 stdin sink (`transport/pipe.rs`) buffers as `FileSink` does: `write` hands
 what the pipe takes at once and reports the count, or a future for the rest;
 `flush` reports an error at once when the pipe is already broken.

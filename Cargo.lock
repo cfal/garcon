@@ -960,6 +960,7 @@ version = "0.4.2"
 dependencies = [
  "async-trait",
  "futures",
+ "garcon-agents-acp",
  "garcon-agents-common",
  "garcon-base",
  "garcon-cases",
@@ -1048,6 +1049,7 @@ version = "0.4.2"
 dependencies = [
  "async-trait",
  "futures",
+ "garcon-agents-acp",
  "garcon-agents-common",
  "garcon-base",
  "garcon-cases",
@@ -1197,6 +1199,30 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
+name = "garcon-agents-acp"
+version = "0.4.2"
+dependencies = [
+ "async-trait",
+ "futures",
+ "garcon-agents-common",
+ "garcon-base",
+ "garcon-cases",
+ "garcon-contract",
+ "garcon-interface",
+ "garcon-js",
+ "indexmap",
+ "libc",
+ "nix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "uuid",

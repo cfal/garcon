@@ -32,9 +32,9 @@ use super::errors::{AcpRpcError, boxed, plain_error, shared, shared_error};
 use super::protocol::{AcpJsonRpcId, AcpJsonRpcMessage};
 use super::shutdown::{AcpChild, AcpShutdown};
 use super::timers::delay;
-use crate::lifecycle::process_exit_fence::TerminatingProcess;
-use crate::lifecycle::process_group::ProcessGroupChild;
-use crate::lifecycle::stdout_frame::{StdoutFrameTooLarge, append_stdout_frame};
+use garcon_agents_common::lifecycle::process_exit_fence::TerminatingProcess;
+use garcon_agents_common::lifecycle::process_group::ProcessGroupChild;
+use garcon_agents_common::lifecycle::stdout_frame::{StdoutFrameTooLarge, append_stdout_frame};
 
 const DEFAULT_REQUEST_TIMEOUT_MS: f64 = 120_000.0;
 const MAX_OUTPUT_DURING_SEND: usize = 4 * 1024 * 1024;
@@ -42,7 +42,7 @@ const READ_CHUNK: usize = 64 * 1024;
 const MAX_OUTPUT_LINE_BYTES: usize = 16 * 1024 * 1024;
 const STDOUT_EXIT_DRAIN_LIMIT: Duration = Duration::from_millis(100);
 
-pub use crate::lifecycle::process_control::TerminationSignal as AcpSignal;
+pub use garcon_agents_common::lifecycle::process_control::TerminationSignal as AcpSignal;
 
 pub enum StdinReport {
     Accepted(Option<usize>),

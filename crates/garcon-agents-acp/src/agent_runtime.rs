@@ -18,14 +18,14 @@ use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, spawn_local};
 use tokio_util::sync::CancellationToken;
 
-use crate::execution::admission::assert_execution_open;
-use crate::execution::runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget};
-use crate::lifecycle::process_exit_fence::UnconfirmedProcessExit;
-use crate::shared::idle_session_purger::{
+use garcon_agents_common::execution::admission::assert_execution_open;
+use garcon_agents_common::execution::runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget};
+use garcon_agents_common::lifecycle::process_exit_fence::UnconfirmedProcessExit;
+use garcon_agents_common::shared::idle_session_purger::{
     DEFAULT_IDLE_SESSION_MAX_AGE_MS, DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS, IdleSessionPurger,
     purge_idle_sessions,
 };
-use crate::shared::shared_probe::wait_unless_aborted;
+use garcon_agents_common::shared::shared_probe::wait_unless_aborted;
 
 use super::client::{
     AcpClient, AcpClientOptions, AcpLoadSessionParams, AcpNewSessionParams, AcpPromptSessionParams,

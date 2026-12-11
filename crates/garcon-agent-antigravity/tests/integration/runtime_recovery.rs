@@ -5,7 +5,7 @@ use crate::{
     fake_antigravity_agent::{CancelReply, Deferred},
     support,
 };
-use garcon_agents_common::acp::runtime_types::{AcpResumeRequest, AcpStartRequest};
+use garcon_agents_acp::runtime_types::{AcpResumeRequest, AcpStartRequest};
 use garcon_contract::chat_modes::PermissionMode;
 use serde_json::json;
 use tokio::{

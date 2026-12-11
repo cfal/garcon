@@ -115,7 +115,7 @@ fn routes_transcript_events_through_concrete_operation_publishers() {
     let mut adapters = 0;
     for path in provider_source_roots()
         .into_iter()
-        .chain([shared])
+        .chain([shared, crates_root().join("garcon-agents-acp/src")])
         .flat_map(|root| rust_sources(&root))
     {
         let source = Source::read(&path);
@@ -198,7 +198,7 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
             Shape::Expr("runtime_operation(context.run_id, publish)"),
         ),
         (
-            "garcon-agents-common/src/acp/execution.rs",
+            "garcon-agents-acp/src/execution.rs",
             Shape::Expr("runtime_operation(context.run_id, publish)"),
         ),
         (
@@ -277,7 +277,7 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
             Shape::Expr("turn.borrow().operation.publish.clone()"),
         ),
         (
-            "garcon-agents-common/src/acp/agent_runtime/turn.rs",
+            "garcon-agents-acp/src/agent_runtime/turn.rs",
             Shape::Expr("Rc::clone(&turn.operation.publish)"),
         ),
         (
@@ -300,13 +300,22 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
 }
 
 const SHARED_RUNTIMES: [(&str, &str); 7] = [
-    ("garcon-agent-amp", "cli_turn"),
-    ("garcon-agent-antigravity", "acp"),
-    ("garcon-agent-cursor", "acp"),
-    ("garcon-agent-direct-anthropic-compatible", "direct"),
-    ("garcon-agent-direct-openai-compatible", "direct"),
-    ("garcon-agent-direct-openai-responses-compatible", "direct"),
-    ("garcon-agent-factory", "cli_turn"),
+    ("garcon-agent-amp", "garcon-agents-common/src/cli_turn/"),
+    ("garcon-agent-antigravity", "garcon-agents-acp/src/"),
+    ("garcon-agent-cursor", "garcon-agents-acp/src/"),
+    (
+        "garcon-agent-direct-anthropic-compatible",
+        "garcon-agents-common/src/direct/",
+    ),
+    (
+        "garcon-agent-direct-openai-compatible",
+        "garcon-agents-common/src/direct/",
+    ),
+    (
+        "garcon-agent-direct-openai-responses-compatible",
+        "garcon-agents-common/src/direct/",
+    ),
+    ("garcon-agent-factory", "garcon-agents-common/src/cli_turn/"),
 ];
 
 fn audit_covers_every_publishing_crate(captures: &[(&str, Shape)], emits: &[(&str, Shape)]) {
@@ -327,9 +336,8 @@ fn audit_covers_every_publishing_crate(captures: &[(&str, Shape)], emits: &[(&st
             .find(|(name, _)| *name == provider.as_str())
         {
             Some((_, runtime)) => {
-                let runtime = format!("garcon-agents-common/src/{runtime}/");
                 assert!(
-                    has_row(captures, &runtime) && has_row(emits, &runtime),
+                    has_row(captures, runtime) && has_row(emits, runtime),
                     "{provider} publishes through {runtime}, which has no captured-publisher and publication rows"
                 );
             }
@@ -347,9 +355,10 @@ fn audit_covers_every_publishing_crate(captures: &[(&str, Shape)], emits: &[(&st
     }
 
     let shared = crates_root().join("garcon-agents-common/src");
+    let acp = crates_root().join("garcon-agents-acp/src");
     for path in provider_source_roots()
         .into_iter()
-        .chain([shared.clone()])
+        .chain([shared.clone(), acp.clone()])
         .flat_map(|root| rust_sources(&root))
     {
         if !Source::read(&path).implements("AgentRuntimeExecution") {
@@ -360,11 +369,16 @@ fn audit_covers_every_publishing_crate(captures: &[(&str, Shape)], emits: &[(&st
             captures.iter().any(|(row, _)| *row == file),
             "{file} implements AgentRuntimeExecution without a captured-publisher row"
         );
-        if let Ok(inner) = path.strip_prefix(&shared) {
-            let runtime = format!(
+        let runtime = match path.strip_prefix(&shared) {
+            Ok(inner) => Some(format!(
                 "garcon-agents-common/src/{}/",
                 relative_to(inner).split('/').next().unwrap()
-            );
+            )),
+            Err(_) => path
+                .starts_with(&acp)
+                .then(|| "garcon-agents-acp/src/".to_owned()),
+        };
+        if let Some(runtime) = runtime {
             assert!(
                 has_row(emits, &runtime),
                 "{runtime} executes turns without a publication row"
@@ -433,6 +447,7 @@ fn tlv5_l09_03_native_activity_can_only_be_scheduled_by_history_activation() {
 fn keeps_ledger_conversation_projection_out_of_the_universal_execution_contract() {
     let roots = provider_source_roots().into_iter().chain([
         crates_root().join("garcon-agents-common/src"),
+        crates_root().join("garcon-agents-acp/src"),
         crates_root().join("garcon-execution/src"),
         crates_root().join("garcon-runtime/src/agents"),
     ]);

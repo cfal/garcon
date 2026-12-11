@@ -13,11 +13,13 @@ use garcon_interface::execution::{
 use garcon_interface::producer::AgentEstablishedSession;
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 
-use crate::execution::runtime_events::{
+use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, AgentRuntimeExecution, AgentRuntimeExecutionContext, AgentRuntimePublisher,
     AgentRuntimeResumeRequest, AgentRuntimeStartRequest, runtime_operation,
 };
-use crate::native_session::path_native_session::{PathNativeSessionCodec, PathNativeSessionValue};
+use garcon_agents_common::native_session::path_native_session::{
+    PathNativeSessionCodec, PathNativeSessionValue,
+};
 
 use super::agent_runtime::AcpAgentRuntime;
 use super::runtime_types::{

@@ -14,11 +14,11 @@ pub mod tool_use_converter;
 use std::rc::Rc;
 
 use async_trait::async_trait;
+use garcon_agents_acp::{
+    agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
+    execution::AcpExecution,
+};
 use garcon_agents_common::{
-    acp::{
-        agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
-        execution::AcpExecution,
-    },
     chats::artificial_native_path::get_artificial_agent_session_id,
     execution::{
         control_adapters::{RuntimeSteering, create_agent_steering},

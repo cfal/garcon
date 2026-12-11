@@ -11,7 +11,7 @@ use tokio_util::{
     task::{TaskTracker, task_tracker::TaskTrackerToken},
 };
 
-use crate::lifecycle::{
+use garcon_agents_common::lifecycle::{
     process_control::TerminationSignal,
     process_exit_fence::{ProcessExitFence, TerminatingProcess, UnconfirmedProcessExit},
 };
@@ -157,7 +157,7 @@ mod tests {
     use tokio::{sync::oneshot, task::LocalSet};
 
     use super::*;
-    use crate::acp::{
+    use crate::{
         testing::{Deferred, FakeAcpProcess},
         transport::{AcpSpawnSpec, AcpTransport, AcpTransportOptions, StdinReport},
     };

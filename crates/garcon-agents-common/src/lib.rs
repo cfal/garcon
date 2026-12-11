@@ -1,4 +1,3 @@
-pub mod acp;
 pub mod auth;
 pub mod catalog;
 pub mod chats;

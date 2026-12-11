@@ -2,13 +2,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use garcon_agents_common::acp::event_converter::as_object;
-use garcon_agents_common::acp::runtime_helpers::{
+use garcon_agents_acp::event_converter::as_object;
+use garcon_agents_acp::runtime_helpers::{
     automatic_permission_choice, build_env_fallback, build_prompt_fallback,
     fallback_permission_tool_use, permission_cancelled_outcome, permission_choice_outcome,
     permission_outcome, unless_settled,
 };
-use garcon_agents_common::acp::runtime_types::AcpExecutionRequest;
+use garcon_agents_acp::runtime_types::AcpExecutionRequest;
 use garcon_agents_common::execution::runtime_events::runtime_operation;
 use garcon_cases::{CaseError, markers, replay, round_tripped, text, unknown};
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};

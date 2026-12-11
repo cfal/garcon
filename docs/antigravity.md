@@ -10,7 +10,7 @@ Gemini models remain separately reachable without an agent through the `gemini` 
 
 ## Ownership
 
-- `crates/garcon-agents-common/src/acp/` owns the provider-neutral ACP client: the stdio JSON-RPC transport, the typed protocol subset, reconnect policy, and `AcpAgentRuntime`, which is shared by the Cursor and Antigravity integrations. Provider differences are expressed as an `AcpAgentPolicy` plus an `AcpEventConverter`.
+- `crates/garcon-agents-acp/` owns the provider-neutral ACP client: the stdio JSON-RPC transport, the typed protocol subset, reconnect policy, and `AcpAgentRuntime`, which is shared by the Cursor and Antigravity integrations. Provider differences are expressed as an `AcpAgentPolicy` plus an `AcpEventConverter`.
 - `crates/garcon-agent-antigravity/` owns the Antigravity policy: launch and authentication, model discovery, mode mapping, tool normalization, executor-error detection, login, and one-shot queries.
 - Core never branches on `antigravity`. The web layer adds only its label, provider color tokens, and its Settings card. The card is listed under Native Providers beside Claude and Codex: all three are first-party vendor CLIs whose account sign-in Garcon drives in-app, while the Other Agents tab holds harnesses that manage provider sign-in themselves.
 
@@ -212,7 +212,7 @@ An interactive permission releases calls older than its target, or all waiting c
 ## Testing
 
 - **Provider tests** in [garcon-agent-antigravity](../crates/garcon-agent-antigravity/tests) cover configuration and auth-method selection, model parsing, mode mapping, tool and result normalization, executor-error detection, and the login environment. The integration suite drives the shared ACP runtime against a fake agent that speaks agy's wire shapes, covering permission option IDs, cancellation, in-band errors, resume, and steering.
-- **Shared ACP tests** in the [client](../crates/garcon-agents-common/src/acp/client/tests.rs) and [transport](../crates/garcon-agents-common/src/acp/transport/tests.rs) cover authentication-method negotiation, permission handling, and protocol delivery.
+- **Shared ACP tests** in the [client](../crates/garcon-agents-acp/src/client/tests.rs) and [transport](../crates/garcon-agents-acp/src/transport/tests.rs) cover authentication-method negotiation, permission handling, and protocol delivery.
 - **Web tests** cover executor-scoped auth diagnostics, submitting a sign-in code, catalog refresh after Settings closes, and selecting Default or a discovered model in New Chat.
 - **Scripted-model tier** (`integration-tests/tests/server/antigravity-scripted-model.test.ts`) runs the real pinned `agy` behind `FakeGeminiModel`, the Gemini sibling of `FakeClaudeModel` and `FakeCodexModel`, in all three execution lanes with an isolated `HOME`. agy honors `GOOGLE_GEMINI_BASE_URL` with the `gemini-api-key` auth method and streams `POST /v1beta/models/<model>:streamGenerateContent?alt=sse`. Requests without tool declarations are auxiliary (title generation, web-search grounding) and get a canned reply outside the script. The suite covers catalog discovery, command approval and denial, file edits in accept-edits mode, and model switching on resume. It also covers Stop, upstream API errors, resume after a server restart, and the refused project path update.
   - agy keeps a model-supplied `functionCall.id` as the ACP `toolCallId`, so tool IDs are deterministic.

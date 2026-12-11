@@ -6,7 +6,7 @@ use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::execution::AgentExecutionAdmission;
 use garcon_interface::resources::ExecutorResult;
 
-use crate::execution::{admission, runtime_events::AgentRuntimeOperation};
+use garcon_agents_common::execution::{admission, runtime_events::AgentRuntimeOperation};
 
 pub struct AcpExecutionRequest {
     pub chat_id: String,

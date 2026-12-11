@@ -128,10 +128,11 @@ cargo clippy --locked -p garcon-controller --all-targets -- -D warnings
 cargo test --locked -p garcon-controller
 ```
 
-Substitute the owning crate. A crate whose `test-support` items other crates'
-tests call is also tested with that feature, for example
-`cargo test --locked -p garcon-pull-request-reviews --features test-support`.
-Run affected dependents for shared changes and
+Substitute the owning crate. A crate that declares a `test-support` feature
+needs it for its own tests, for example
+`cargo test --locked -p garcon-agents-acp --features test-support` or
+`cargo test --locked -p garcon-pull-request-reviews --features test-support`; only a
+workspace build enables it by unification. Run affected dependents for shared changes and
 use `--release` to reproduce release-only behavior, or `--profile ci-test` to
 reproduce the CI unit test build. For manifest or role
 boundary changes, run `cargo test --locked -p garcon-composition-tests --test composition workspace_structure`.

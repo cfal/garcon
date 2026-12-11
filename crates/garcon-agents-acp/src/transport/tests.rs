@@ -13,7 +13,7 @@ use tokio::io::ReadBuf;
 use tokio::time::{sleep, timeout};
 
 use super::*;
-use crate::acp::testing::{Deferred, FakeAcpControl, FakeAcpProcess, Report};
+use crate::testing::{Deferred, FakeAcpControl, FakeAcpProcess, Report};
 
 macro_rules! local_tests {
     (paused: $($name:ident),* $(,)?) => {
@@ -863,10 +863,9 @@ setInterval(() => {}, 10000);
     }
 
     pub(super) async fn matches_the_originals_json_rpc_wire_bytes() {
-        let expected: Value = garcon_js::json::parse(include_str!(
-            "../../../tests/fixtures/acp-transport-wire.json"
-        ))
-        .unwrap();
+        let expected: Value =
+            garcon_js::json::parse(include_str!("../../tests/fixtures/acp-transport-wire.json"))
+                .unwrap();
         let (process, control) = FakeAcpProcess::create();
         let transport = transport_for(process, 1000.0);
         let stderr = Rc::new(RefCell::new(Vec::new()));

@@ -12,7 +12,7 @@ use tokio::task::{JoinHandle, spawn_local};
 use tokio_util::sync::CancellationToken;
 
 use super::shutdown::AcpShutdown;
-use crate::execution::admission::check_signal;
+use garcon_agents_common::execution::admission::check_signal;
 
 use super::client::{AcpClient, AcpClientOptions, AcpNewSessionParams};
 use super::event_converter::{acp_content_text, as_object, as_string};

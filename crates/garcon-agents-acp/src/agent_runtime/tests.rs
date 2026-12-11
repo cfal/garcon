@@ -14,11 +14,13 @@ use tokio::task::LocalSet;
 use tokio::time::timeout;
 
 use super::*;
-use crate::acp::event_converter::AcpSessionUpdateContext;
-use crate::acp::testing::{Deferred, FakeAcpControl, FakeAcpProcess};
-use crate::acp::transport::AcpSignal;
-use crate::execution::runtime_events::{AgentRuntimeEvent, ProviderRunOutcome, runtime_operation};
-use crate::which::which;
+use crate::event_converter::AcpSessionUpdateContext;
+use crate::testing::{Deferred, FakeAcpControl, FakeAcpProcess};
+use crate::transport::AcpSignal;
+use garcon_agents_common::execution::runtime_events::{
+    AgentRuntimeEvent, ProviderRunOutcome, runtime_operation,
+};
+use garcon_agents_common::which::which;
 
 #[derive(Default)]
 struct Converter {
@@ -208,7 +210,7 @@ async fn shutdown_signals_a_child_mid_connect_and_confirms_its_exit() {
         assert_eq!(control.kills(), [AcpSignal::Sigterm]);
         assert!(futures::poll!(&mut shutdown).is_pending());
         tokio::time::sleep(Duration::from_millis(
-            crate::lifecycle::process_exit_fence::DEFAULT_TIMINGS.term_ms + 1,
+            garcon_agents_common::lifecycle::process_exit_fence::DEFAULT_TIMINGS.term_ms + 1,
         ))
         .await;
         assert_eq!(control.kills(), [AcpSignal::Sigterm, AcpSignal::Sigkill]);
@@ -265,12 +267,13 @@ async fn lifecycle_stop_joins_a_resumed_turn_with_an_open_producer() {
     };
     use garcon_js::json::Opaque;
 
-    use crate::{
-        acp::execution::AcpExecution,
+    use garcon_agents_common::{
         execution::producer_adapter::create_agent_producer_adapter,
         lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
         native_session::path_native_session::PathNativeSessionCodec,
     };
+
+    use crate::execution::AcpExecution;
 
     struct Logger;
     impl AgentLogger for Logger {
@@ -517,7 +520,7 @@ async fn accepts_an_empty_string_id_but_preserves_the_null_reply_type_error() {
 #[tokio::test]
 async fn the_running_runtime_emits_the_same_rows_and_terminal_outcomes_as_bun() {
     bounded(async {
-        let expected: Value = garcon_js::json::parse(include_str!("../../../tests/fixtures/acp-agent-runtime-wire.json")).unwrap();
+        let expected: Value = garcon_js::json::parse(include_str!("../../tests/fixtures/acp-agent-runtime-wire.json")).unwrap();
         let (runtime, sender, mut events) = setup(AcpAbortStrategy::Cancel, None);
         let session = runtime.start_session(AcpStartRequest {
             execution: request("first", "first", &sender), on_session_activated: None,

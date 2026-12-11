@@ -1,18 +1,16 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_agents_common::{
-    acp::{
-        policy::explicit_acp_model,
-        protocol::garcon_initialize_params,
-        shutdown::AcpShutdown,
-        single_query::{AcpSingleQueryOptions, run_acp_single_query_with_shutdown},
-        transport::{AcpSpawnSpec, AcpTransport},
-    },
-    shared::single_query_control::{
-        SingleQueryControlOptions, run_isolated_single_query, single_query_runtime_options,
-        with_single_query_control,
-    },
+use garcon_agents_acp::{
+    policy::explicit_acp_model,
+    protocol::garcon_initialize_params,
+    shutdown::AcpShutdown,
+    single_query::{AcpSingleQueryOptions, run_acp_single_query_with_shutdown},
+    transport::{AcpSpawnSpec, AcpTransport},
+};
+use garcon_agents_common::shared::single_query_control::{
+    SingleQueryControlOptions, run_isolated_single_query, single_query_runtime_options,
+    with_single_query_control,
 };
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_interface::{

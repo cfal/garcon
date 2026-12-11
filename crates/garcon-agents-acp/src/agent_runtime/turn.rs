@@ -14,26 +14,26 @@ use garcon_interface::producer::{
 };
 use garcon_js::clock::to_iso_string;
 
-use crate::execution::runtime_events::{
+use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, ProviderRunOutcome, RuntimePermissionResponse, runtime_event_type,
     runtime_rows,
 };
 
 use super::*;
-use crate::acp::event_converter::{
+use crate::event_converter::{
     AcpBlockingRequestToolUse, AcpCustomRequest, AcpRuntimeBoundary, AcpSessionUpdateContext,
     as_object, as_string,
 };
-use crate::acp::policy::{AcpPrompt, configure_session_for};
-use crate::acp::protocol::{AcpJsonRpcId, AcpJsonRpcMessage};
-use crate::acp::runtime_helpers::{
+use crate::policy::{AcpPrompt, configure_session_for};
+use crate::protocol::{AcpJsonRpcId, AcpJsonRpcMessage};
+use crate::runtime_helpers::{
     AcpPermissionChoice, automatic_permission_choice, await_microtask,
     fallback_permission_tool_use, permission_cancelled_outcome, permission_choice_outcome,
 };
-use crate::acp::runtime_session::AcpTurnContext;
-use crate::acp::runtime_types::mark_acp_execution_started;
-use crate::acp::transport::SentCallback;
-use crate::acp::turn_prompts::{AcpTurnPromptEvents, AcpTurnPrompts};
+use crate::runtime_session::AcpTurnContext;
+use crate::runtime_types::mark_acp_execution_started;
+use crate::transport::SentCallback;
+use crate::turn_prompts::{AcpTurnPromptEvents, AcpTurnPrompts};
 
 const TURN_FAILED: &str = "ACP turn failed";
 

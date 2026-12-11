@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, rc::Rc};
 
-use garcon_agents_common::acp::policy::{
+use garcon_agents_acp::policy::{
     AcpAbortStrategy, AcpAgentPolicy, AcpChildEnv, AcpSessionStatePatch,
 };
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};

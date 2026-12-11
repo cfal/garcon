@@ -1,8 +1,8 @@
 use std::sync::LazyLock;
 
-use garcon_agents_common::{
-    acp::event_converter::as_object, shared::normalize_util::normalize_tool_result_content,
-};
+use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
+
+use garcon_agents_acp::event_converter::as_object;
 use garcon_js::{Number, json::Opaque, trim};
 use indexmap::IndexSet;
 use regex::Regex;

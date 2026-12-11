@@ -7,8 +7,8 @@ use tokio::task::LocalSet;
 use tokio::time::timeout;
 
 use super::*;
-use crate::acp::protocol::garcon_initialize_params;
-use crate::which::which;
+use crate::protocol::garcon_initialize_params;
+use garcon_agents_common::which::which;
 
 const LIMIT: Duration = Duration::from_secs(15);
 const FIXTURE: &str = concat!(

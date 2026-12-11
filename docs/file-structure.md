@@ -56,6 +56,7 @@ crates/
   garcon-runtime/                Executor host services: files, Git, terminals, projects
   garcon-agent-<id>/             One provider per crate
   garcon-agents-common/          Shared provider-side facilities
+  garcon-agents-acp/             ACP client and runtime for the ACP integrations
   garcon-link/                   Encrypted transport, RPC protocol, continuity
   garcon-contract/               Shared DTOs and protocol payloads
   garcon-interface/              Runtime capability and provider integration traits

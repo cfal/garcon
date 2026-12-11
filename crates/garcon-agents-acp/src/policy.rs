@@ -6,7 +6,7 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_interface::services::AgentSteerRejectionReason;
 use serde_json::Value;
 
-use crate::chats::artificial_native_path::create_artificial_native_path;
+use garcon_agents_common::chats::artificial_native_path::create_artificial_native_path;
 
 use super::client::AcpClient;
 use super::errors::AcpRpcError;
