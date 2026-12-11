@@ -15,7 +15,7 @@ use std::{
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use garcon_contract::workflows::{
     WorkflowBundle, WorkflowCause, WorkflowOperationKind, WorkflowOperationStatus, WorkflowProgram,
-    WorkflowTarget, workflow_data_digest, workflow_json_digest,
+    WorkflowSourceRef, WorkflowTarget, workflow_data_digest, workflow_json_digest,
 };
 use garcon_js::clock::ManualClock;
 use garcon_stores::workflows::{
@@ -230,6 +230,16 @@ fn operation(
         data: BTreeMap::from([("text".into(), json!("synthetic"))]),
         fork_source: None,
         causes: vec![WorkflowCause::Entry],
+        source: Some(source_ref(sequence)),
+    }
+}
+
+fn source_ref(line: u32) -> WorkflowSourceRef {
+    WorkflowSourceRef {
+        bundle_digest: bundle("return 1").digest,
+        relative_file: "main.lua".into(),
+        line: line + 1,
+        range: None,
     }
 }
 
@@ -2183,6 +2193,142 @@ fn outstanding_unknown_reservations_are_paged() {
         .unwrap();
     assert_eq!(rest.items.len(), 1);
     assert_eq!(rest.items[0].operation_id, many[100].id);
+    assert_eq!(rest.next_cursor, None);
+    harness.close();
+}
+
+#[test]
+fn a_run_page_links_each_operation_to_its_own_evidence() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(200);
+    let research = agent(0, "research");
+    harness.commit_with(JournalCommit {
+        expected_version: 0,
+        operations: vec![research.clone()],
+        subscriptions: vec![NewSubscription {
+            producer_operation_id: research.id.clone(),
+            signal_id: "finding".into(),
+            subscription_id: "verify".into(),
+        }],
+        deliveries: Vec::new(),
+        terminal: None,
+    });
+    harness.claim(&research.id, "r");
+    for item in 0..300 {
+        let data = BTreeMap::from([("n".into(), json!(item))]);
+        harness
+            .block(harness.journal.record_signal(SignalRequest {
+                run_id: RUN.into(),
+                producer_operation_id: research.id.clone(),
+                attempt: 1,
+                signal_id: "finding".into(),
+                item_key: format!("F-{item}"),
+                digest: workflow_data_digest(&data),
+                data,
+            }))
+            .unwrap();
+    }
+    harness.settle(&research.id, 1, succeeded(Some("chat-r")));
+    let mut operations: Vec<_> = (1..120).map(|sequence| agent(sequence, "write")).collect();
+    let early = operation(&[], 120, "review", WorkflowOperationKind::UserDecision);
+    let late = operation(&[], 121, "review", WorkflowOperationKind::UserDecision);
+    operations.insert(2, early.clone());
+    operations.push(late.clone());
+    harness.commit(operations.clone());
+    harness.claim(&operations[0].id, "f");
+    harness.settle(&operations[0].id, 1, failed());
+    harness
+        .block(harness.journal.decide(DecideRequest {
+            receipt: receipt("decide"),
+            run_id: RUN.into(),
+            operation_id: early.id.clone(),
+            choice_id: "approved".into(),
+            fields: BTreeMap::new(),
+        }))
+        .unwrap();
+
+    let page = harness
+        .block(harness.journal.run_page(RUN.into(), None))
+        .unwrap()
+        .unwrap();
+    assert_eq!(page.operations.len(), 100);
+    assert!(page.next_cursor.is_some());
+    assert_eq!(page.detail.summary.id, RUN);
+    let by_id: BTreeMap<_, _> = page
+        .operations
+        .iter()
+        .map(|linked| (linked.record.id.clone(), linked))
+        .collect();
+    let produced = by_id[&research.id];
+    assert!(matches!(
+        &produced.result.as_ref().unwrap().event,
+        JournalEventKind::Succeeded { operation_id, .. } if *operation_id == research.id
+    ));
+    assert!(produced.result.as_ref().unwrap().sequence > 300);
+    assert_eq!(produced.record.source, Some(source_ref(0)));
+    assert_eq!(produced.attempts.len(), 1);
+    assert!(matches!(
+        &by_id[&early.id].result.as_ref().unwrap().event,
+        JournalEventKind::Decided { choice_id, .. } if choice_id == "approved"
+    ));
+    let failing = by_id[&operations[0].id];
+    assert_eq!(failing.result, None);
+    assert_eq!(failing.attempts[0].status, AttemptStatus::Failed);
+    assert!(!by_id.contains_key(&late.id));
+    assert_eq!(
+        page.pending_decisions
+            .iter()
+            .map(|record| record.id.clone())
+            .collect::<Vec<_>>(),
+        std::slice::from_ref(&late.id)
+    );
+    let rest = harness
+        .block(harness.journal.run_page(RUN.into(), page.next_cursor))
+        .unwrap()
+        .unwrap();
+    assert_eq!(rest.operations.len(), 22);
+    assert_eq!(rest.next_cursor, None);
+    let single = harness
+        .block(harness.journal.operation(RUN.into(), research.id.clone()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(&single, produced);
+    assert_eq!(
+        harness
+            .block(
+                harness
+                    .journal
+                    .operation(RUN.into(), "run/run-1/missing".into())
+            )
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        harness
+            .block(harness.journal.run_page("run-missing".into(), None))
+            .unwrap(),
+        None
+    );
+    harness.close();
+}
+
+#[test]
+fn a_run_page_is_bounded_by_linked_bytes() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    harness.commit((0..30).map(|sequence| large(sequence, 200_000)).collect());
+    let first = harness
+        .block(harness.journal.run_page(RUN.into(), None))
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.operations.len(), 20);
+    let rest = harness
+        .block(harness.journal.run_page(RUN.into(), first.next_cursor))
+        .unwrap()
+        .unwrap();
+    assert_eq!(rest.operations.len(), 10);
     assert_eq!(rest.next_cursor, None);
     harness.close();
 }

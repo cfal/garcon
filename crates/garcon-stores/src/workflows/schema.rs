@@ -89,6 +89,7 @@ pub(super) const WORKFLOW_SCHEMA_V1: &[&str] = &[
   data_json TEXT NOT NULL,
   fork_source TEXT,
   causes_json TEXT NOT NULL,
+  source_json TEXT,
   attempts INTEGER NOT NULL CHECK (attempts >= 0),
   result_sequence INTEGER,
   created_version INTEGER NOT NULL,
