@@ -17,6 +17,7 @@ import type { AgentState } from '$lib/chat/conversation/agent-state.svelte.js';
 import type { ConversationLifecyclePort } from '$lib/chat/conversation/conversation-lifecycle-registry.svelte.js';
 import type { ConversationPanelRegistry } from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
 import type { ConversationUiPort } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
+import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 import type { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
 import type { ReadReceiptOutboxStore } from '$lib/chat/sessions/read-receipt-outbox.svelte.js';
 import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte';
@@ -66,6 +67,7 @@ export const [getWs, setWs] = createContext<WsConnection>();
 export const [getChatProcessingReconciler, setChatProcessingReconciler] =
 	createContext<ChatProcessingPresentationRegistry>();
 export const [getFileSessions, setFileSessions] = createContext<FileSessionRegistry>();
+export const [getWorkflowWorkspace, setWorkflowWorkspace] = createContext<WorkflowWorkspace>();
 export const [getReadReceiptOutbox, setReadReceiptOutbox] = createContext<ReadReceiptOutboxStore>();
 export const [getModelCatalog, setModelCatalog] = createContext<ModelCatalogStore>();
 export const [getExecutors, setExecutors, hasExecutors] = createContext<ExecutorsStore>();

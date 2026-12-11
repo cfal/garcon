@@ -1,6 +1,10 @@
 import * as m from '$lib/paraglide/messages.js';
-import type { WorkspaceFiles, WorkspaceSingletons } from './workspace-resource-ports.js';
-import type { SurfaceDescriptor } from './surface-types.js';
+import type {
+	WorkspaceFiles,
+	WorkspaceSingletons,
+	WorkspaceWorkflows,
+} from './workspace-resource-ports.js';
+import { isWorkflowSurface, type SurfaceDescriptor } from './surface-types.js';
 
 export interface SurfaceCloseGuardRequest {
 	surfaceId: string;
@@ -12,6 +16,7 @@ export interface SurfaceCloseGuardRequest {
 interface SurfaceCloseDependencies {
 	files: WorkspaceFiles;
 	singletons: WorkspaceSingletons;
+	workflows: WorkspaceWorkflows;
 	confirmClose(request: SurfaceCloseGuardRequest): Promise<boolean>;
 }
 
@@ -61,7 +66,24 @@ export function prepareSurfaceClose(
 		return prepareFiles();
 	};
 
-	const prepareRemaining = (): ClosePreparation => {
+	const workflowDraft = descriptors.find(
+		(surface) => isWorkflowSurface(surface) && deps.workflows.needsCloseConfirmation(surface),
+	);
+	const prepareWorkflows = (next: () => ClosePreparation): ClosePreparation =>
+		workflowDraft
+			? deps
+					.confirmClose({
+						surfaceId: workflowDraft.id,
+						title: m.workflow_close_draft_title(),
+						description: m.workflow_close_draft_description(),
+						confirmLabel: m.workflow_close_draft_confirm(),
+					})
+					.then((confirmed) => (confirmed ? next() : null))
+			: next();
+
+	const prepareRemaining = (): ClosePreparation => prepareWorkflows(prepareTickets);
+
+	const prepareTickets = (): ClosePreparation => {
 		if (ticketSurface) {
 			const tickets = deps.singletons.ticketsIfPresent();
 			if (tickets?.drafts.pending) return null;
@@ -100,7 +122,7 @@ export function prepareSurfaceClose(
 }
 
 export function disposeClosedSurface(
-	deps: Pick<SurfaceCloseDependencies, 'files' | 'singletons'> & {
+	deps: Pick<SurfaceCloseDependencies, 'files' | 'singletons' | 'workflows'> & {
 		clearAttachmentError(surfaceId: string): void;
 		onTerminalLauncherDismissed?(): void;
 	},
@@ -108,6 +130,7 @@ export function disposeClosedSurface(
 ): void | Promise<void> {
 	deps.clearAttachmentError(surface.id);
 	if (surface.type === 'file') return deps.files.destroy(surface.fileSessionId);
+	if (isWorkflowSurface(surface)) deps.workflows.disposeSurface(surface);
 	if (surface.type === 'terminal-launcher') deps.onTerminalLauncherDismissed?.();
 	if (surface.type === 'singleton') {
 		if (surface.kind === 'commit') deps.singletons.commitIfPresent()?.discardDrafts();

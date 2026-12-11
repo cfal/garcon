@@ -1,0 +1,309 @@
+<script lang="ts">
+	import Archive from '@lucide/svelte/icons/archive';
+	import CircleStop from '@lucide/svelte/icons/circle-stop';
+	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import X from '@lucide/svelte/icons/x';
+	import type { WorkflowSourceRef } from '$shared/workflow-types';
+	import { getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
+	import { startVisibilityPolling } from '$lib/components/shared/visibility-polling';
+	import { CompositeRendererProvider } from '$lib/workspace/composite-renderer-provider.js';
+	import { getSurfaceFrameBridge } from '$lib/workspace/surface-frame-context.js';
+	import type { WorkspaceWindowId } from '$lib/workspace/surface-types.js';
+	import { WORKFLOW_RUN_POLL_INTERVAL_MS } from '$lib/workflows/runs/workflow-run-session.svelte.js';
+	import type { WorkflowTraceNode } from '$lib/workflows/trace/workflow-trace-model.js';
+	import * as m from '$lib/paraglide/messages.js';
+	import WorkflowBudgetDialog from './WorkflowBudgetDialog.svelte';
+	import WorkflowConfirmDialog from './WorkflowConfirmDialog.svelte';
+	import WorkflowFixtureForm from './WorkflowFixtureForm.svelte';
+	import WorkflowSourceEditor from './WorkflowSourceEditor.svelte';
+	import WorkflowTrace from './WorkflowTrace.svelte';
+	import { runStatusLabel, statusTone } from './workflow-labels.js';
+	import './workflows.css';
+
+	let {
+		surfaceId,
+		runId,
+		presentation,
+		visible,
+	}: {
+		surfaceId: string;
+		runId: string;
+		presentation: WorkspaceWindowId | 'mobile';
+		visible: boolean;
+	} = $props();
+	const workflows = getWorkflowWorkspace();
+	const workspace = getWorkspaceCoordinator();
+	const frame = getSurfaceFrameBridge();
+	const host = new CompositeRendererProvider();
+	const session = $derived(workflows.run(runId));
+	const detail = $derived(session?.detail ?? null);
+	const run = $derived(detail?.run ?? null);
+	const traceId = $derived(`workflow-run-${presentation}-${runId}`);
+	type RunDialog =
+		| { kind: 'stop' }
+		| { kind: 'archive' }
+		| { kind: 'budget' }
+		| { kind: 'abandon'; operationId: string; attempt: number };
+	let dialog = $state<RunDialog | null>(null);
+
+	$effect(() => frame.provideRenderer(host));
+
+	$effect(() => {
+		const current = session;
+		if (!visible || !current) return;
+		return startVisibilityPolling({
+			intervalMs: WORKFLOW_RUN_POLL_INTERVAL_MS,
+			pollImmediately: true,
+			poll: () => {
+				if (!current.detail || current.active) void current.refresh();
+			},
+		});
+	});
+
+	$effect(() => {
+		if (!visible) dialog = null;
+	});
+
+	function openChat(chatId: string): void {
+		if (presentation === 'mobile') void workspace.showChatInCurrentWindow(chatId);
+		else void workspace.showChatInWindow(chatId, presentation);
+	}
+
+	function showSource(ref: WorkflowSourceRef): void {
+		session?.showSource(ref);
+	}
+
+	function latestAttempt(node: WorkflowTraceNode): number {
+		return node.operation.attempts.at(-1)?.number ?? 1;
+	}
+
+	function pendingChoices(operationId: string) {
+		return detail?.pending.find((entry) => entry.operationId === operationId)?.choices ?? [];
+	}
+</script>
+
+{#snippet liveActions(node: WorkflowTraceNode)}
+	{#if node.capabilities.kind === 'live' && session}
+		{@const capabilities = node.capabilities}
+		<div class="space-y-2" data-workflow-live-actions={node.id}>
+			{#if node.status === 'unknown'}
+				<p class="text-status-warning-foreground">{m.workflow_outcome_unknown_help()}</p>
+			{/if}
+			{#if capabilities.canDecide}
+				<h4 class="font-medium">{m.workflow_decide_title()}</h4>
+				<WorkflowFixtureForm
+					formId={`${traceId}-decide-${node.id}`}
+					accepts={['decision']}
+					choices={pendingChoices(node.id)}
+					submitLabel={m.workflow_decide_submit()}
+					onsubmit={(observation) => {
+						if ('decision' in observation) {
+							void session.decide(node.id, observation.decision.choice, observation.decision.fields);
+						}
+					}}
+				/>
+			{/if}
+			<div class="flex flex-wrap gap-1.5">
+				{#if capabilities.canRetry}
+					<button
+						type="button"
+						class="workflow-button"
+						disabled={session.pendingAction !== null}
+						onclick={() => void session.retry(node.id, latestAttempt(node))}>{m.workflow_retry()}</button
+					>
+				{/if}
+				{#if capabilities.canAbandon}
+					<button
+						type="button"
+						class="workflow-button"
+						disabled={session.pendingAction !== null}
+						onclick={() =>
+							(dialog = { kind: 'abandon', operationId: node.id, attempt: latestAttempt(node) })}
+						>{m.workflow_abandon()}</button
+					>
+				{/if}
+			</div>
+		</div>
+	{/if}
+{/snippet}
+
+<div
+	class="flex h-full min-h-0 flex-col bg-background"
+	style:display={visible ? undefined : 'none'}
+	data-workflow-run-surface={surfaceId}
+>
+	{#if !session}
+		<div class="grid h-full place-items-center text-sm text-muted-foreground">
+			<div class="text-center">
+				<p>{m.workflow_run_unavailable()}</p>
+				<button type="button" class="workflow-button mt-3" onclick={() => void workspace.closeSurface(surfaceId)}>
+					<X class="h-3.5 w-3.5" aria-hidden="true" />{m.workspace_close_view()}
+				</button>
+			</div>
+		</div>
+	{:else}
+		<header class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 text-xs">
+			<span class="workflow-badge workflow-badge-live">{m.workflow_origin_live()}</span>
+			<h2 class="min-w-0 truncate text-sm font-semibold">{run?.name ?? m.workflow_run_surface()}</h2>
+			{#if run}
+				<span class="flex items-center gap-1" role="status" data-workflow-run-status={run.status}>
+					<span class="workflow-status-shape" data-tone={statusTone(run.status)} aria-hidden="true"></span>
+					{runStatusLabel(run.status)}
+				</span>
+				{#if run.isDraftTest}<span class="workflow-badge">{m.workflow_run_draft_test()}</span>{/if}
+				{#if run.archived}<span class="workflow-badge">{m.workflow_run_archived()}</span>{/if}
+			{/if}
+			{#if detail}
+				<span class="text-muted-foreground">
+					{m.workflow_budget_usage({ used: detail.budget.launchesUsed, max: detail.budget.maxLaunches })}
+				</span>
+			{/if}
+			<div class="ml-auto flex items-center gap-1.5">
+				<button
+					type="button"
+					class="workflow-button"
+					aria-label={m.workflow_refresh()}
+					title={m.workflow_refresh()}
+					disabled={session.loading}
+					onclick={() => void session.refresh()}><RefreshCw class="h-3.5 w-3.5" aria-hidden="true" /></button
+				>
+				{#if session.active}
+					<button type="button" class="workflow-button" disabled={session.pendingAction !== null} onclick={() => (dialog = { kind: 'budget' })}
+						>{m.workflow_budget_extend()}</button
+					>
+					<button
+						type="button"
+						class="workflow-button"
+						disabled={session.pendingAction !== null}
+						onclick={() => (dialog = { kind: 'stop' })}
+						data-workflow-stop
+						><CircleStop class="h-3.5 w-3.5" aria-hidden="true" />{m.workflow_stop()}</button
+					>
+				{:else if run && !run.archived}
+					<button type="button" class="workflow-button" disabled={session.pendingAction !== null} onclick={() => (dialog = { kind: 'archive' })}
+						><Archive class="h-3.5 w-3.5" aria-hidden="true" />{m.workflow_archive()}</button
+					>
+				{/if}
+			</div>
+		</header>
+		{#if session.loadError}
+			<p role="alert" class="shrink-0 border-b border-border px-3 py-1.5 text-xs text-destructive">
+				{m.workflow_run_load_failed({ detail: session.loadError })}
+			</p>
+		{/if}
+		{#if session.actionError && session.actionError.action !== 'extend-budget'}
+			<div role="alert" class="flex shrink-0 items-start gap-2 border-b border-border px-3 py-1.5 text-xs text-destructive">
+				<span class="flex-1">
+					{session.actionError.outcomeUnknown
+						? m.workflow_action_outcome_unknown({ detail: session.actionError.message })
+						: session.actionError.message}
+				</span>
+				<button type="button" class="workflow-button" onclick={() => session.dismissActionError()}
+					>{m.workflow_dismiss()}</button
+				>
+			</div>
+		{/if}
+		<div class="flex shrink-0 border-b border-border" role="tablist" aria-label={m.workflow_panes_label()}>
+			{#each [['trace', m.workflow_pane_trace()], ['source', m.workflow_pane_pinned_source()]] as [pane, label] (pane)}
+				<button
+					type="button"
+					role="tab"
+					aria-selected={session.pane === pane}
+					class="flex-1 px-3 py-1.5 text-xs font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+					class:border-b-2={session.pane === pane}
+					class:border-primary={session.pane === pane}
+					onclick={() => session.setPane(pane === 'source' ? 'source' : 'trace')}>{label}</button
+				>
+			{/each}
+		</div>
+		<div class="min-h-0 flex-1">
+			{#if session.pane === 'trace'}
+				{#if session.hasMoreTrace}
+					<div class="border-b border-border px-3 py-1 text-xs">
+						<button type="button" class="workflow-button" onclick={() => void session.loadMoreTrace()}
+							>{m.workflow_trace_load_more()}</button
+						>
+					</div>
+				{/if}
+				<WorkflowTrace
+					model={session.model}
+					viewState={session.traceView}
+					{visible}
+					{traceId}
+					onShowSource={showSource}
+					onOpenChat={openChat}
+					actions={liveActions}
+				/>
+			{:else}
+				<div class="flex h-full min-h-0 flex-col">
+					{#if session.bundle}
+						<label class="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1 text-xs">
+							<span class="text-muted-foreground">{m.workflow_source_file()}</span>
+							<select
+								class="workflow-input"
+								value={session.selectedFile ?? ''}
+								onchange={(event) => session.selectFile(event.currentTarget.value)}
+							>
+								{#each Object.keys(session.bundle.files).sort() as path (path)}
+									<option value={path}>{path}</option>
+								{/each}
+							</select>
+							<span class="text-muted-foreground">{m.workflow_source_read_only()}</span>
+						</label>
+					{:else if session.bundleError}
+						<p role="alert" class="px-3 py-2 text-xs text-destructive">{session.bundleError}</p>
+					{/if}
+					<div class="min-h-0 flex-1">
+						{#if session.sourceView}
+							{#key session.sourceView}
+								<WorkflowSourceEditor
+									view={session.sourceView}
+									{host}
+									label={m.workflow_pinned_source_label()}
+								/>
+							{/key}
+						{/if}
+					</div>
+				</div>
+			{/if}
+		</div>
+	{/if}
+</div>
+
+{#if visible && session && dialog}
+	{#if dialog.kind === 'stop'}
+		<WorkflowConfirmDialog
+			title={m.workflow_stop_title()}
+			description={m.workflow_stop_description()}
+			confirmLabel={m.workflow_stop()}
+			destructive
+			onconfirm={() => session.stop()}
+			onclose={() => (dialog = null)}
+		/>
+	{:else if dialog.kind === 'archive'}
+		<WorkflowConfirmDialog
+			title={m.workflow_archive_title()}
+			description={m.workflow_archive_description()}
+			confirmLabel={m.workflow_archive()}
+			onconfirm={() => session.archive()}
+			onclose={() => (dialog = null)}
+		/>
+	{:else if dialog.kind === 'abandon'}
+		{@const target = dialog}
+		<WorkflowConfirmDialog
+			title={m.workflow_abandon_title()}
+			description={m.workflow_abandon_description()}
+			confirmLabel={m.workflow_abandon()}
+			destructive
+			onconfirm={() => session.abandon(target.operationId, target.attempt)}
+			onclose={() => (dialog = null)}
+		/>
+	{:else if dialog.kind === 'budget' && detail}
+		<WorkflowBudgetDialog
+			{session}
+			launchesUsed={detail.budget.launchesUsed}
+			maxLaunches={detail.budget.maxLaunches}
+			onclose={() => (dialog = null)}
+		/>
+	{/if}
+{/if}
