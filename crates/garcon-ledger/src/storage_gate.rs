@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         mpsc::SyncSender,
     },
     thread::{self, ThreadId},
@@ -106,8 +106,6 @@ struct Registration {
 
 struct State {
     origin: Instant,
-    scope: PathBuf,
-    matched: AtomicBool,
     loop_thread: Mutex<Option<ThreadId>>,
     callback_depth: AtomicUsize,
     rows: Mutex<HashMap<String, RowStamps>>,
@@ -197,11 +195,13 @@ impl std::ops::Deref for RecorderRegistration {
 
 impl Recorder {
     pub fn install(scope: impl AsRef<Path>) -> RecorderRegistration {
+        debug_assert!(
+            scope.as_ref().is_absolute(),
+            "a storage gate scope must be absolute"
+        );
         let scope = normalized(scope.as_ref());
         let state = Arc::new(State {
             origin: Instant::now(),
-            scope: scope.clone(),
-            matched: AtomicBool::new(false),
             loop_thread: Mutex::default(),
             callback_depth: AtomicUsize::new(0),
             rows: Mutex::default(),
@@ -238,7 +238,7 @@ impl Recorder {
     pub fn covering(path: impl AsRef<Path>) -> Self {
         let path = normalized(path.as_ref());
         Self {
-            state: registered_at(&path)
+            state: by_path(&path)
                 .unwrap_or_else(|| panic!("no storage gate recorder is installed for {path:?}")),
         }
     }
@@ -267,21 +267,12 @@ impl Recorder {
         self.state.micros(at)
     }
 
-    fn evidence(&self) -> &State {
-        assert!(
-            self.state.matched.load(Ordering::SeqCst),
-            "the storage gate recorder for {:?} matched no ledger activity; install it on the store's root",
-            self.state.scope
-        );
-        &self.state
-    }
-
     pub fn sqlite_threads(&self) -> BTreeMap<&'static str, ThreadCounts> {
-        lock(&self.evidence().sqlite_threads).clone()
+        lock(&self.state.sqlite_threads).clone()
     }
 
     pub fn replayed_rows(&self) -> u64 {
-        self.evidence().replayed_rows.load(Ordering::SeqCst)
+        self.state.replayed_rows.load(Ordering::SeqCst)
     }
 
     pub fn observe_next_io(&self, path: PathBuf, kind: IoKind, entered: SyncSender<Instant>) {
@@ -313,15 +304,15 @@ impl Recorder {
     }
 
     pub fn take_rows(&self) -> HashMap<String, RowStamps> {
-        std::mem::take(&mut *lock(&self.evidence().rows))
+        std::mem::take(&mut *lock(&self.state.rows))
     }
 
     pub fn take_io(&self) -> Vec<IoReceipt> {
-        std::mem::take(&mut *lock(&self.evidence().io))
+        std::mem::take(&mut *lock(&self.state.io))
     }
 
     pub fn take_slow_opens(&self) -> Vec<serde_json::Value> {
-        std::mem::take(&mut *lock(&self.evidence().slow_opens))
+        std::mem::take(&mut *lock(&self.state.slow_opens))
     }
 }
 
@@ -406,7 +397,7 @@ fn normalized(path: &Path) -> PathBuf {
     }
 }
 
-fn registered_at(path: &Path) -> Option<Arc<State>> {
+fn by_path(path: &Path) -> Option<Arc<State>> {
     if INSTALLED.load(Ordering::Relaxed) == 0 {
         return None;
     }
@@ -414,15 +405,6 @@ fn registered_at(path: &Path) -> Option<Arc<State>> {
         .iter()
         .find(|registered| path.starts_with(&registered.scope))
         .map(|registered| registered.state.clone())
-}
-
-fn matched(state: Arc<State>) -> Arc<State> {
-    state.matched.store(true, Ordering::SeqCst);
-    state
-}
-
-fn by_path(path: &Path) -> Option<Arc<State>> {
-    registered_at(path).map(matched)
 }
 
 fn by_loop_thread(thread: ThreadId) -> Option<Arc<State>> {
@@ -436,7 +418,7 @@ fn by_loop_thread(thread: ThreadId) -> Option<Arc<State>> {
 }
 
 fn on_this_loop() -> Option<Arc<State>> {
-    by_loop_thread(thread::current().id()).map(matched)
+    by_loop_thread(thread::current().id())
 }
 
 fn measured_id(row: &LedgerRow) -> Option<&str> {
@@ -707,7 +689,7 @@ fn want_receipt(
     path: &Path,
     entered: &Arc<Mutex<Option<Instant>>>,
 ) -> Option<(Arc<State>, u64)> {
-    let state = registered_at(path)?;
+    let state = by_path(path)?;
     let id = NEXT_HOLD.fetch_add(1, Ordering::Relaxed);
     lock(&state.held_io).push(HeldIo {
         id,

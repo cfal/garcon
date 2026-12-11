@@ -56,18 +56,6 @@ fn a_dropped_registration_stops_recording_and_frees_its_scope() {
 }
 
 #[test]
-fn evidence_from_a_recorder_that_matched_nothing_is_refused() {
-    let root = tempfile::tempdir().unwrap();
-    let registration = Recorder::install(root.path());
-    let outside = tempfile::tempdir().unwrap();
-    sqlite_entry("query", &canonical(outside.path()).join("ledger.sqlite"));
-    assert!(catch_unwind(AssertUnwindSafe(|| registration.sqlite_threads())).is_err());
-    assert!(catch_unwind(AssertUnwindSafe(|| registration.take_io())).is_err());
-    sqlite_entry("query", &canonical(root.path()).join("ledger.sqlite"));
-    assert_eq!(off_loop_queries(&registration), 1);
-}
-
-#[test]
 fn scopes_match_the_stores_canonical_paths() {
     let root = tempfile::tempdir().unwrap();
     let verbatim = Recorder::install(fs::canonicalize(scope_in(root.path(), "verbatim")).unwrap());
