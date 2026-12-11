@@ -92,7 +92,7 @@ test('one settings dialog holds app and server tabs and executor-owned sections 
     await app.clickMenuItem('Settings');
     await app.waitForText('Max chat width');
     expect(await fixture.page.$eval('[role="dialog"] [role="tablist"]', element => element.getAttribute('aria-orientation'))).toBe('vertical');
-    expect(await fixture.page.$$eval('[role="dialog"] [role="tab"]', tabs => tabs.map(tab => tab.getAttribute('aria-label')))).toEqual(['Appearance', 'Behavior', 'Shortcuts', 'Providers', 'Other Agents', 'Authentication', 'General', 'Automation', 'Notifications', 'GitHub', 'Executors']);
+    expect(await fixture.page.$$eval('[role="dialog"] [role="tab"]', tabs => tabs.map(tab => tab.getAttribute('aria-label')))).toEqual(['Appearance', 'Behavior', 'Shortcuts', 'Providers', 'Other Agents', 'Authentication', 'General', 'Automation', 'Notifications', 'GitHub', 'Executors', 'Browser']);
     await app.clickButton('Shortcuts');
     await app.waitForText('Send by Shift+Enter');
     await app.clickButton('Executors');
@@ -122,6 +122,9 @@ test('one settings dialog holds app and server tabs and executor-owned sections 
     await app.clickButton('Notifications');
     await app.waitForText('Telegram notifications');
     expect(await fixture.page.$eval('[role="dialog"] [role="tabpanel"][data-state="active"]', element => element.textContent?.includes('Automatically generate chat titles'))).toBe(false);
+    await app.clickDialogButton('Browser');
+    await app.waitForText('Agent browser access');
+    await app.waitForText('No site rules. The defaults apply to every site.');
     await app.clickDialogButton('Close');
     fixture.assertNoBrowserErrors();
   }, { executionBackend: 'remote-controller-dials' });
