@@ -1,0 +1,73 @@
+import { test } from 'bun:test';
+import { expect } from 'playwright/test';
+import type {
+  WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunResponse, WorkflowRunsResponse,
+} from '../../../contract/workflow-types.js';
+import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { expectServedWebBuild, runSurface } from '../../support/workflow-browser.js';
+import { waitForRunDetail } from '../../support/workflow-runs.js';
+
+const api = '/api/v1/workflows';
+
+test('an operator can reach an older run and stop it when the browser cannot store receipts', async () => {
+  await withChromiumFixture('workflow-older-run-stop', async ({ page, integration }, phase) => {
+    const { client, executionDirs } = integration;
+    async function launchRequest(source: string) {
+      const request: WorkflowPreviewRequest = {
+        source: { draft: { bundle: { entry: 'main.lua', files: { 'main.lua': source } } } },
+        target: { executorId: client.executorId, projectPath: executionDirs.project, agentId: 'shell' },
+        inputs: {}, budget: { maxLaunches: 1 },
+      };
+      const preview = await client.post<WorkflowPreviewResponse>(api + '/preview', request);
+      expect(preview.diagnostics.filter(issue => issue.severity === 'error')).toEqual([]);
+      return { ...request, previewDigest: preview.previewDigest, confirmBypass: false };
+    }
+    const waiting = await launchRequest(`
+local review = user_decision { id = "review", prompt = "Continue?", choices = { { id = "yes" } } }
+return workflow { name = "Earlier review", run = function() return review:ask({}).choice end }`);
+    const { run } = await client.post<WorkflowRunResponse>(api + '/runs', { ...waiting, requestId: crypto.randomUUID() });
+    await waitForRunDetail(integration, run.runId, detail => detail.pending.some(item => item.actionId === 'review'));
+
+    phase('placing the pending run behind one full page of newer runs');
+    const finished = await launchRequest('return workflow { name = "Later work", run = function() return "done" end }');
+    for (let index = 0; index < 100; index++) {
+      await client.post<WorkflowRunResponse>(api + '/runs', { ...finished, requestId: crypto.randomUUID() });
+    }
+    const first = await client.get<WorkflowRunsResponse>(api + '/runs');
+    expect(first.runs).toHaveLength(100);
+    expect(first.runs.some(item => item.runId === run.runId)).toBe(false);
+    expect(first.nextCursor).toBeTruthy();
+
+    await expectServedWebBuild(integration.garcon.baseUrl);
+    await page.setViewportSize({ width: 1700, height: 900 });
+    await page.goto(integration.garcon.baseUrl);
+    const setup = page.getByRole('dialog', { name: 'Setup' });
+    if (await setup.isVisible()) await setup.getByRole('button', { name: 'Close', exact: true }).last().click();
+    const sidebar = page.locator('[data-workflow-sidebar]');
+    await sidebar.getByRole('button', { name: 'Workflows', exact: true }).click();
+    const links = sidebar.locator('[data-workflow-run-link]');
+    await expect(links).toHaveCount(100);
+    await sidebar.getByRole('button', { name: 'Older runs', exact: true }).click();
+    await sidebar.locator(`[data-workflow-run-link="${run.runId}"]`).click();
+    const surface = runSurface(page, `workflow-run:${run.runId}`);
+    await expect(surface.locator('[data-workflow-stop]')).toBeEnabled();
+
+    phase('confirming Stop with browser storage full');
+    await page.evaluate(() => {
+      Storage.prototype.setItem = () => { throw new DOMException('Storage full', 'QuotaExceededError'); };
+    });
+    await surface.locator('[data-workflow-stop]').click();
+    const [ack] = await Promise.all([
+      page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/v1/workflows/runs/stop'
+        && reply.request().method() === 'POST'),
+      page.getByRole('dialog', { name: 'Stop this run?' }).getByRole('button', { name: 'Stop', exact: true }).click(),
+    ]);
+    expect(ack.ok()).toBe(true);
+    expect(ack.request().postDataJSON().runId).toBe(run.runId);
+    await expect(surface.locator('[data-workflow-run-status]')).toHaveAttribute('data-workflow-run-status', 'stopped');
+    const stopped = await waitForRunDetail(integration, run.runId, detail => detail.run.status === 'stopped');
+    expect(stopped.budget.launchesUsed).toBe(0);
+    await sidebar.getByRole('button', { name: 'Newer runs', exact: true }).click();
+    await expect(links).toHaveCount(100);
+  });
+}, 120_000);
