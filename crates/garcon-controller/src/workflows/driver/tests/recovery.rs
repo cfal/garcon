@@ -188,3 +188,73 @@ fn two_restarts_keep_the_branch_fenced_without_waiting_subscribers_or_redispatch
         harness.close().await;
     });
 }
+
+#[test]
+fn a_run_only_operation_dispatches_like_a_declared_call_and_holds_completion_until_it_settles() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(REVIEW, 4).await;
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let write = harness.managed.dispatched(0);
+        harness.managed.succeed(&write.turn, "First draft");
+        let operations = harness
+            .until_operations("the review", |ops| pending_decisions(ops).len() == 1)
+            .await;
+        let cause = operations
+            .iter()
+            .find(|op| op.action_id == "write")
+            .map(|op| op.id.clone())
+            .expect("the write operation is recorded");
+        let review = pending_decisions(&operations)[0].id.clone();
+        let branch = vec!["manual".to_owned()];
+        harness
+            .journal
+            .add_operation(AddOperationRequest {
+                receipt: receipt("add-operation"),
+                run_id: RUN.into(),
+                cause_operation_id: cause.clone(),
+                operation: NewOperation {
+                    id: operation_id(RUN, &branch, 1),
+                    branch_path: branch,
+                    sequence: 1,
+                    action_id: "write".into(),
+                    occurrence: 1,
+                    kind: WorkflowOperationKind::Agent,
+                    intent_digest: "intent-manual".into(),
+                    data: WorkflowData::from([("note".into(), json!("Extra pass."))]),
+                    fork_source: None,
+                    causes: vec![WorkflowCause::Completion {
+                        operation_id: cause,
+                    }],
+                    source: None,
+                },
+            })
+            .await
+            .expect("the run-only operation is added");
+        harness.driver.wake(RUN);
+        harness.until_dispatched(2).await;
+        let manual = harness.managed.dispatched(1);
+        assert!(manual.watched && manual.claimed);
+        assert!(manual.command.contains(r#"{"note":"Extra pass."}"#));
+        harness
+            .decide(&review, "approve", WorkflowData::new())
+            .await;
+        settle_quietly().await;
+        assert_eq!(harness.run().await.summary.status, RunStatus::Active);
+        harness.managed.succeed(&manual.turn, "Manual draft");
+        let run = harness
+            .until_run("completion", |run| {
+                run.summary.status == RunStatus::Completed
+            })
+            .await;
+        assert_eq!(
+            run.terminal,
+            Some(RunTerminal::Completed {
+                result: json!("First draft")
+            })
+        );
+        assert_eq!(harness.managed.count(), 2);
+        harness.close().await;
+    });
+}

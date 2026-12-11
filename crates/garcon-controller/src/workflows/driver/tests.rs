@@ -18,8 +18,8 @@ use garcon_contract::{
     error_codes::ErrorCode,
     start_selection::{ResolvedModelSelection, ResolvedStartSelection},
     workflows::{
-        WorkflowBundle, WorkflowData, WorkflowOperationKind, WorkflowOperationStatus,
-        WorkflowTarget, WorkflowValidateRequest,
+        WorkflowBundle, WorkflowCause, WorkflowData, WorkflowOperationKind,
+        WorkflowOperationStatus, WorkflowTarget, WorkflowValidateRequest,
     },
 };
 use garcon_execution::managed_operation::{
@@ -34,10 +34,10 @@ use garcon_stores::workflows::{
     errors::WorkflowStoreErrorKind,
     identity::operation_id,
     records::{
-        AbandonRequest, AttemptRecord, AttemptStatus, CommitOutcome, DecideRequest, JournalCommit,
-        JournalEventKind, NewOperation, OpenedJournal, OperationRecord, PinnedBundle, Receipt,
-        RetryRequest, RunBudget, RunConsent, RunDetail, RunSnapshot, RunSource, RunStatus,
-        RunTargets, RunTerminal, StartRunRequest, StopRequest,
+        AbandonRequest, AddOperationRequest, AttemptRecord, AttemptStatus, CommitOutcome,
+        DecideRequest, JournalCommit, JournalEventKind, NewOperation, OpenedJournal,
+        OperationRecord, PinnedBundle, Receipt, RetryRequest, RunBudget, RunConsent, RunDetail,
+        RunSnapshot, RunSource, RunStatus, RunTargets, RunTerminal, StartRunRequest, StopRequest,
     },
     store::WorkflowStoreOptions,
 };
