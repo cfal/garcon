@@ -1,5 +1,6 @@
 use garcon_base::{
     log::{Logger, create_agent_logger, create_logger},
+    panic_containment::test_fault,
     subscription::Subscription,
 };
 use garcon_cases::{CaseError, replay, unknown};
@@ -97,6 +98,10 @@ impl Fixture {
     }
 
     fn with_workspace(workspace: tempfile::TempDir, ids: &[&str]) -> Self {
+        Self::with_logger(workspace, ids, create_agent_logger("search"))
+    }
+
+    fn with_logger(workspace: tempfile::TempDir, ids: &[&str], logger: Rc<dyn AgentLogger>) -> Self {
         let activities = Rc::<ActivityTracker>::default();
         let store = Rc::new(
             TranscriptLedgerStore::new_managed(
@@ -115,7 +120,6 @@ impl Fixture {
             store.clone(),
             Default::default(),
         ));
-        let logger = create_agent_logger("search");
         let registry = Rc::new(RefCell::new(
             ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
         ));
@@ -181,6 +185,57 @@ impl Fixture {
             })
             .await
     }
+}
+
+#[derive(Default)]
+struct IndexWarnings(RefCell<Vec<String>>);
+
+impl AgentLogger for IndexWarnings {
+    fn debug(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
+    fn info(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
+    fn warn(&self, message: &str, fields: Option<&indexmap::IndexMap<String, Opaque>>) {
+        if message == "Transcript search indexing job failed"
+            && let Some(code) = fields.and_then(|fields| fields.get("code"))
+            && let Some(code) = code.as_value().as_str()
+        {
+            self.0.borrow_mut().push(code.into());
+        }
+    }
+    fn error(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
+}
+
+#[tokio::test]
+async fn a_transient_ledger_probe_logs_the_sqlite_code_without_fencing_search() {
+    LocalSet::new()
+        .run_until(async {
+            let logger = Rc::new(IndexWarnings::default());
+            let chat = "1111111111111123";
+            let f = Fixture::with_logger(tempfile::tempdir().unwrap(), &[chat], logger.clone());
+            let view = seed(
+                &f.store,
+                chat,
+                &vec![message("syntheticmarker"); garcon_ledger::blocks::BLOCK_MAX_ROWS],
+            )
+            .await;
+            f.store.close_chat_for_test(chat).await.unwrap();
+            let mut fault = test_fault::fail(
+                garcon_ledger::fault_points::BLOCK_BLOB_READ,
+                view.view_id.as_str(),
+            );
+            f.controller.initialize(true).await.unwrap();
+            tokio::time::timeout(CLOSE_TIMEOUT, fault.entered())
+                .await
+                .unwrap();
+            let resync = f.controller.resync_tail.borrow().clone().unwrap();
+            tokio::time::timeout(CLOSE_TIMEOUT, resync.wait())
+                .await
+                .unwrap();
+            assert_eq!(logger.0.borrow().as_slice(), ["SQLITE_IOERR_READ"]);
+            assert!(!f.controller.admissions.borrow().fenced.contains_key(chat));
+            f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+            f.store.close_for_test().await.unwrap();
+        })
+        .await;
 }
 
 fn message(content: &str) -> LedgerRowDraft {
