@@ -84,8 +84,9 @@ pub fn validate_file_rpc_request(method: &str, request: &Value) -> Result<(), Do
                 && (method != "files.read"
                     || request.get("maxBytes").is_none_or(|limit| {
                         limit
-                            .as_u64()
-                            .is_some_and(|n| n <= MAX_FILE_VIEW_BYTES as u64)
+                            .as_f64()
+                            .and_then(garcon_interface::files::file_read_byte_limit)
+                            .is_some()
                     }))
         }
     };
@@ -116,7 +117,7 @@ mod tests {
                 }),
             )
         };
-        for cap in [json!(0), json!(1), json!(MAX_FILE_VIEW_BYTES)] {
+        for cap in [json!(0), json!(1), json!(2.0), json!(MAX_FILE_VIEW_BYTES)] {
             assert!(read(cap).is_ok());
         }
         for cap in [

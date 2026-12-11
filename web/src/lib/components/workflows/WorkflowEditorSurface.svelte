@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import X from '@lucide/svelte/icons/x';
 	import type { WorkflowSourceRef } from '$shared/workflow-types';
 	import { getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
@@ -43,7 +44,7 @@
 		session ? !session.validation.isCurrent(session.bundle) && session.validation.result !== null : false,
 	);
 
-	$effect(() => frame.provideRenderer(host));
+	$effect(() => untrack(() => frame.provideRenderer(host)));
 
 	function showSourceRef(ref: WorkflowSourceRef): void {
 		session?.showSource(ref, presentation);

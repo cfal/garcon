@@ -147,10 +147,12 @@ async fn smaller_read_limits_travel_with_the_target_and_bound_the_reply() {
             };
             assert_eq!(domain_code(read(2).await).0, ErrorCode::FILE_TOO_LARGE);
             assert_eq!(read(3).await.unwrap().bytes, b"abc");
-            assert_eq!(
-                worker.calls.borrow()[0].request,
-                json!({"projectPath":"/fixture","filePath":"notes.txt","maxBytes":2})
-            );
+            let call = &worker.calls.borrow()[0].request;
+            garcon_link::file_protocol::validate_file_rpc_request("files.read", call).unwrap();
+            let decoded: garcon_interface::files::ExecutionFileReadRequest =
+                serde::Deserialize::deserialize(call).unwrap();
+            assert_eq!(decoded.target, target());
+            assert_eq!(decoded.max_bytes, Some(2));
         })
         .await;
 }

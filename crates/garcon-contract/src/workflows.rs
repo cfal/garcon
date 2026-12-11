@@ -20,8 +20,17 @@ pub fn workflow_json_digest(mut value: Value) -> String {
     format!("sha256:{:x}", Sha256::digest(value.to_string().as_bytes()))
 }
 
+pub fn workflow_data_json(data: &WorkflowData) -> String {
+    let mut value = Value::Object(data.clone().into_iter().collect());
+    value.sort_all_objects();
+    value.to_string()
+}
+
 pub fn workflow_data_digest(data: &WorkflowData) -> String {
-    workflow_json_digest(Value::Object(data.clone().into_iter().collect()))
+    format!(
+        "sha256:{:x}",
+        Sha256::digest(workflow_data_json(data).as_bytes())
+    )
 }
 
 fn read_data<'de, D: Deserializer<'de>>(d: D) -> Result<WorkflowData, D::Error> {

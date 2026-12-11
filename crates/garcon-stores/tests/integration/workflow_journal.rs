@@ -28,9 +28,9 @@ use garcon_stores::workflows::{
         CloseIntakeRequest, CommitOutcome, DecideRequest, DeleteDefinitionRequest,
         ExtendBudgetRequest, JournalCommit, JournalEventKind, NewDelivery, NewOperation,
         NewSubscription, OpenedJournal, OperationOrigin, PinnedBundle, PublishRequest, Receipt,
-        ReconcileRequest, RetryRequest, RunBudget, RunConsent, RunFilter, RunSnapshot, RunSource,
-        RunStatus, RunTargets, RunTerminal, SettleOutcome, SettleRequest, Settlement,
-        SignalOutcome, SignalRequest, SignalSource, StartRunRequest, StopRequest,
+        ReconcileRequest, RetryRequest, RunAttention, RunBudget, RunConsent, RunFilter,
+        RunSnapshot, RunSource, RunStatus, RunTargets, RunTerminal, SettleOutcome, SettleRequest,
+        Settlement, SignalOutcome, SignalRequest, SignalSource, StartRunRequest, StopRequest,
     },
     store::{WORKFLOW_DATABASE_FILE, WorkflowStoreOptions},
 };
@@ -1820,5 +1820,176 @@ fn a_budget_extension_must_raise_a_limit() {
         .unwrap();
     assert_eq!(run.snapshot.budget.launches, 2);
     assert_eq!(run.snapshot.consent.preview_digest, "preview-digest-1");
+    harness.close();
+}
+
+#[test]
+fn a_stopped_run_with_unknown_attempts_must_be_abandoned_before_archive() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let write = agent(0, "write");
+    harness.commit(vec![write.clone()]);
+    harness.claim(&write.id, "a");
+    harness
+        .block(harness.journal.stop(StopRequest {
+            receipt: receipt("stop"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    harness.close();
+
+    let harness = Harness::open(workspace.path());
+    assert_eq!(harness.opened.recovered.len(), 1);
+    assert!(harness.journal.references_chat("chat-a"));
+    let archive = |operation: &str| {
+        harness.block(harness.journal.archive(ArchiveRequest {
+            receipt: receipt(operation),
+            run_id: RUN.into(),
+        }))
+    };
+    assert_eq!(
+        kind(archive("archive-unknown")),
+        WorkflowStoreErrorKind::Conflict
+    );
+    assert!(harness.journal.references_chat("chat-a"));
+    harness
+        .block(harness.journal.abandon(AbandonRequest {
+            receipt: receipt("abandon"),
+            run_id: RUN.into(),
+            operation_id: write.id.clone(),
+            attempt: 1,
+            expected_version: harness.version(),
+        }))
+        .unwrap();
+    archive("archive").unwrap();
+    assert!(!harness.journal.references_chat("chat-a"));
+    let attempts = harness
+        .block(harness.journal.attempts(RUN.into(), None))
+        .unwrap();
+    assert_eq!(attempts.items[0].status, AttemptStatus::Unknown);
+    let run = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.summary.status, RunStatus::Abandoned);
+    assert!(run.abandoned.is_some());
+    harness.close();
+}
+
+#[test]
+fn a_late_settlement_on_an_abandoned_run_records_no_evidence_but_clears_the_claim() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let (lost, live) = (agent(0, "write"), agent(1, "review"));
+    harness.commit(vec![lost.clone(), live.clone()]);
+    harness.claim(&lost.id, "a");
+    harness.claim(&live.id, "b");
+    harness.settle(
+        &lost.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "The executor disconnected.".into(),
+        },
+    );
+    harness
+        .block(harness.journal.abandon(AbandonRequest {
+            receipt: receipt("abandon"),
+            run_id: RUN.into(),
+            operation_id: lost.id.clone(),
+            attempt: 1,
+            expected_version: harness.version(),
+        }))
+        .unwrap();
+    let events = |harness: &Harness| {
+        harness
+            .block(harness.journal.events(RUN.into(), None))
+            .unwrap()
+            .events
+            .len()
+    };
+    let (before, version) = (events(&harness), harness.version());
+    assert_eq!(
+        harness.settle(&live.id, 1, succeeded(Some("chat-b"))),
+        SettleOutcome::RecordedLate
+    );
+    assert_eq!(events(&harness), before);
+    assert_eq!(harness.version(), version);
+    assert_eq!(
+        harness
+            .block(
+                harness
+                    .journal
+                    .checkpoint(RUN.into(), checkpoint_id(&live.id, 1))
+            )
+            .unwrap(),
+        None
+    );
+    let attempts = harness
+        .block(harness.journal.attempts(RUN.into(), None))
+        .unwrap();
+    let settled = attempts
+        .items
+        .iter()
+        .find(|attempt| attempt.operation_id == live.id)
+        .unwrap();
+    assert_eq!(settled.status, AttemptStatus::Succeeded);
+    assert!(settled.late_outcome.is_some());
+    assert_eq!(harness.status(&live.id), WorkflowOperationStatus::Stopped);
+    harness
+        .block(harness.journal.archive(ArchiveRequest {
+            receipt: receipt("archive"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    harness.close();
+}
+
+#[test]
+fn a_mismatch_block_fences_pending_work() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let (write, review) = (
+        agent(0, "write"),
+        operation(&[], 1, "review", WorkflowOperationKind::UserDecision),
+    );
+    harness.commit(vec![write.clone(), review.clone()]);
+    let changed = NewOperation {
+        intent_digest: "intent-changed".into(),
+        ..write.clone()
+    };
+    assert!(matches!(
+        harness.commit(vec![changed]),
+        CommitOutcome::Mismatch { .. }
+    ));
+    assert_eq!(harness.status(&write.id), WorkflowOperationStatus::Stopped);
+    assert_eq!(harness.status(&review.id), WorkflowOperationStatus::Stopped);
+    let run = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.summary.status, RunStatus::Blocked);
+    assert_eq!(run.summary.attention, RunAttention::default());
+    harness.close();
+}
+
+#[test]
+fn operation_pages_are_bounded_by_bytes_as_well_as_rows() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    harness.commit((0..30).map(|sequence| large(sequence, 200_000)).collect());
+    let first = harness
+        .block(harness.journal.operations(RUN.into(), None))
+        .unwrap();
+    assert_eq!(first.items.len(), 20);
+    let second = harness
+        .block(harness.journal.operations(RUN.into(), first.next_cursor))
+        .unwrap();
+    assert_eq!(second.items.len(), 10);
+    assert_eq!(second.next_cursor, None);
+    assert_eq!(second.items[0].sequence, 20);
     harness.close();
 }

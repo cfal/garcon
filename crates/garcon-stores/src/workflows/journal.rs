@@ -11,7 +11,7 @@ use super::{
         attempt_status, operation_kind, operation_origin, operation_status, read_attempt_status,
         read_operation_kind, read_operation_origin, read_operation_status, run_status,
     },
-    definitions::{lower, page},
+    definitions::lower,
     errors::{FaultResult, conflict, invalid, limit_reached, not_found, stale_version},
     identity::{branch_key, checkpoint_id, occurrence_id, operation_id},
     limits::{
@@ -531,6 +531,7 @@ fn block_on_mismatch(
             source: None,
         },
     };
+    fence_pending(db, run_id)?;
     db.prepare_cached(
         "UPDATE workflow_runs SET status = 'blocked', terminal_json = ?,
            journal_version = journal_version + 1, updated_at = ? WHERE id = ?",
@@ -809,7 +810,7 @@ pub(crate) fn settle(
     request: &SettleRequest,
     now: &str,
 ) -> FaultResult<SettleOutcome> {
-    run_state(db, &request.run_id)?;
+    let state = run_state(db, &request.run_id)?;
     let key = (
         request.run_id.as_str(),
         request.operation_id.as_str(),
@@ -818,6 +819,9 @@ pub(crate) fn settle(
     let status = attempt_state(db, key.0, key.1, key.2)?;
     if status != AttemptStatus::Claimed {
         return Ok(SettleOutcome::AlreadySettled { status });
+    }
+    if state.archived || state.status == RunStatus::Abandoned {
+        return record_fenced_settlement(db, key, &request.outcome, now);
     }
     match &request.outcome {
         AttemptOutcome::Settled { settlement } => {
@@ -845,6 +849,35 @@ pub(crate) fn settle(
             })
         }
     }
+}
+
+fn record_fenced_settlement(
+    db: &Connection,
+    key: (&str, &str, u32),
+    outcome: &AttemptOutcome,
+    now: &str,
+) -> FaultResult<SettleOutcome> {
+    let late = validation::payload("lateOutcome", outcome)?;
+    let (status, reason) = match outcome {
+        AttemptOutcome::Settled {
+            settlement: Settlement::Succeeded { .. },
+        } => (AttemptStatus::Succeeded, None),
+        AttemptOutcome::Settled {
+            settlement: Settlement::Failed { reason },
+        } => (AttemptStatus::Failed, Some(reason.as_str())),
+        AttemptOutcome::Unknown { reason } => (AttemptStatus::Unknown, Some(reason.as_str())),
+    };
+    if let Some(reason) = reason {
+        validation::reason(reason)?;
+    }
+    finish_attempt(db, key, status, reason, now)?;
+    db.prepare_cached(
+        "UPDATE workflow_attempts SET late_outcome_json = ?
+         WHERE run_id = ? AND operation_id = ? AND number = ?",
+    )?
+    .execute(params![late, key.0, key.1, key.2])?;
+    set_operation_status(db, key.0, key.1, WorkflowOperationStatus::Stopped)?;
+    Ok(SettleOutcome::RecordedLate)
 }
 
 pub(crate) fn reconcile(
@@ -1292,12 +1325,14 @@ pub(crate) fn operations(
     after: Option<Cursor>,
 ) -> FaultResult<Page<OperationRecord>> {
     run_state(db, run_id)?;
-    let items = rows(
+    bounded_page(
         db,
         "SELECT ordinal, id, branch_key, sequence, action_id, occurrence, kind, status, intent_digest,
-                data_json, fork_source, causes_json, attempts, result_sequence, created_version, origin
+                data_json, fork_source, causes_json, attempts, result_sequence, created_version, origin,
+                length(data_json) + length(causes_json)
          FROM workflow_operations WHERE run_id = ? AND ordinal > ? ORDER BY ordinal LIMIT ?",
         params![run_id, lower(after), PAGE_SIZE as i64 + 1],
+        16,
         |row| {
             Ok((
                 uint(row, 0)?,
@@ -1320,8 +1355,7 @@ pub(crate) fn operations(
                 },
             ))
         },
-    )?;
-    Ok(page(items))
+    )
 }
 
 pub(crate) fn attempts(
@@ -1330,14 +1364,16 @@ pub(crate) fn attempts(
     after: Option<Cursor>,
 ) -> FaultResult<Page<AttemptRecord>> {
     run_state(db, run_id)?;
-    let items = rows(
+    bounded_page(
         db,
         &format!(
             "SELECT sequence, operation_id, number, status, chat_confirmed, claimed_at, settled_at,
-                    reason, late_outcome_json, {RESERVATION_COLUMNS}
+                    reason, late_outcome_json, {RESERVATION_COLUMNS},
+                    coalesce(length(reason), 0) + coalesce(length(late_outcome_json), 0)
              FROM workflow_attempts WHERE run_id = ? AND sequence > ? ORDER BY sequence LIMIT ?"
         ),
         params![run_id, lower(after), PAGE_SIZE as i64 + 1],
+        14,
         |row| {
             Ok((
                 uint(row, 0)?,
@@ -1354,8 +1390,33 @@ pub(crate) fn attempts(
                 },
             ))
         },
-    )?;
-    Ok(page(items))
+    )
+}
+
+fn bounded_page<T>(
+    db: &Connection,
+    sql: &str,
+    parameters: impl rusqlite::Params,
+    bytes_column: usize,
+    convert: impl Fn(&rusqlite::Row<'_>) -> rusqlite::Result<(u64, T)>,
+) -> FaultResult<Page<T>> {
+    let mut statement = db.prepare_cached(sql)?;
+    let mut selected = statement.query(parameters)?;
+    let (mut items, mut bytes, mut last, mut next_cursor) = (Vec::new(), 0u64, None, None);
+    while let Some(row) = selected.next()? {
+        let size = uint(row, bytes_column)?;
+        if items.len() == PAGE_SIZE
+            || (!items.is_empty() && bytes.saturating_add(size) > JOURNAL_PAGE_BYTES as u64)
+        {
+            next_cursor = last;
+            break;
+        }
+        let (cursor, item) = convert(row)?;
+        bytes = bytes.saturating_add(size);
+        last = Some(cursor);
+        items.push(item);
+    }
+    Ok(Page { items, next_cursor })
 }
 
 pub(crate) fn checkpoint(
