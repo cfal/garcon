@@ -120,7 +120,11 @@ function normalizeJson(value: Json, context: Context): Json {
     return Object.fromEntries(Object.entries(value)
       .map(([key, item]) => [normalizeString(key, unnumbered), key, item] as const)
       .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-      .map(([, key, item]) => [normalizeString(key, context), normalizeJson(item, context)]));
+      .map(([, key, item]) => [
+        normalizeString(key, context),
+        key === 'pricingAsOf' && typeof item === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item)
+          ? item : normalizeJson(item, context),
+      ]));
   }
   return value;
 }
