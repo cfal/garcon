@@ -33,7 +33,6 @@ fn program() -> WorkflowProgram {
         actions: vec![
             action("write", WorkflowActionKind::Agent),
             routed,
-            action("check", WorkflowActionKind::Shell),
             action("review", WorkflowActionKind::UserDecision),
         ],
     }
@@ -181,9 +180,9 @@ async fn names_each_effectful_executor_and_provider_as_a_run_target() {
         targets.api_providers.iter().collect::<Vec<_>>(),
         ["provider-a"]
     );
-    let check = &planned.action("check").unwrap().target;
-    assert_eq!(check.executor_id, "local");
-    assert!(check.agent.is_none());
+    let review = &planned.action("review").unwrap().target;
+    assert_eq!(review.executor_id, "local");
+    assert!(review.agent.is_none());
     let routed = &planned.action("routed").unwrap().target;
     assert_eq!(routed.agent.as_ref().unwrap().provider_revision, Some(1));
 }

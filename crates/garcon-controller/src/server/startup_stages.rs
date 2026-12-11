@@ -281,9 +281,7 @@ pub(super) fn compose_features<'r>(
             journal: inputs.workflow_journal,
             chats,
             chat_ids: chat_ids.clone(),
-            api_providers: garcon_stores::api_providers::service::ApiProviderService::new(
-                providers.access(),
-            ),
+            providers: providers.access(),
             clock: clock.clone(),
         })?);
     let executor_sockets = slots.executor_sockets.insert(Rc::new(ExecutorSockets::new({

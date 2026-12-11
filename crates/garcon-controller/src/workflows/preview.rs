@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
+use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     chat_modes::PermissionMode,
+    error_codes::ErrorCode,
     settings::RemoteExecutionDefaults,
     start_selection::{
         ExplicitModes, PreviewStartSelection, RequestedModelSelection, RequestedStartSelection,
@@ -139,7 +141,11 @@ fn resolve_action(
                 provider_revision,
             })
         }
-        WorkflowActionKind::Shell | WorkflowActionKind::UserDecision => None,
+        WorkflowActionKind::Shell => {
+            diagnostics.push(shell_mode_unverified_diagnostic(&action.id));
+            None
+        }
+        WorkflowActionKind::UserDecision => None,
     };
     let effectful = action.kind != WorkflowActionKind::UserDecision;
     let (shown_executor, shown_project) = if effectful {
@@ -325,6 +331,24 @@ fn permission_rank(mode: PermissionMode) -> u8 {
         PermissionMode::ManualBypass => 3,
         PermissionMode::BypassPermissions => 4,
     }
+}
+
+const SHELL_MODE_UNVERIFIED: &str = "Literal Shell actions need a verified command mode, which this build cannot confirm yet.";
+
+pub(crate) fn shell_mode_unverified() -> DomainError {
+    DomainError::new(
+        ErrorCode::WORKFLOW_PREVIEW_CHANGED,
+        SHELL_MODE_UNVERIFIED,
+        409,
+        false,
+    )
+}
+
+fn shell_mode_unverified_diagnostic(action_id: &str) -> WorkflowDiagnostic {
+    error(
+        "workflow-shell-mode-unverified",
+        format!("Action {action_id}: {SHELL_MODE_UNVERIFIED}"),
+    )
 }
 
 fn error(code: &str, message: String) -> WorkflowDiagnostic {

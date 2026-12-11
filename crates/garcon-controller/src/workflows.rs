@@ -35,7 +35,7 @@ use garcon_http::{
 use garcon_js::Clock;
 use garcon_remote_client::executor_manager::ExecutorConfigGuards;
 use garcon_stores::{
-    api_providers::service::ApiProviderService,
+    api_providers::{access::ApiProviderAccess, service::ApiProviderService},
     workflows::{WorkflowJournal, WorkflowJournalOptions, records::OpenedJournal},
 };
 
@@ -45,7 +45,9 @@ use driver::{
     DriverDeps, WorkflowDriver, dispatch::ManagedExecutionAdapter, ports::LaunchAdmission,
 };
 use evaluator::LuaWorkflowEvaluator;
-use launch::{WorkspaceLaunchContext, WorkspaceLaunchAdmission};
+use launch::{
+    AdmissionGenerations, LaunchContext, WorkspaceLaunchAdmission, WorkspaceLaunchContext,
+};
 use runs::{UnavailableRuns, WorkflowRunService};
 
 pub(crate) struct OpenedWorkflowJournal(Option<(WorkflowJournal, OpenedJournal)>);
@@ -82,7 +84,7 @@ pub(crate) struct WorkflowDeps<'a> {
     pub(crate) journal: OpenedWorkflowJournal,
     pub(crate) chats: &'a StartedChatSurface,
     pub(crate) chat_ids: Rc<ChatIdAllocator>,
-    pub(crate) api_providers: Rc<ApiProviderService>,
+    pub(crate) providers: Rc<ApiProviderAccess>,
     pub(crate) clock: Rc<dyn Clock>,
 }
 
@@ -105,30 +107,32 @@ impl WorkflowFeatures {
             journal,
             chats,
             chat_ids,
-            api_providers,
+            providers,
             clock,
         } = deps;
         let authoring = Rc::new(WorkflowAuthoringService::new(
             Arc::new(LuaWorkflowEvaluator),
             AUTHORING_BUDGET,
         ));
-        let live = journal
-            .0
-            .map(|(journal, opened)| compose_live(chats, journal, opened, chat_ids));
+        let launch: Rc<dyn LaunchContext> = Rc::new(WorkspaceLaunchContext {
+            settings: chats.settings.clone(),
+            selection: Rc::new(AgentStartSelectionService {
+                agents: chats.agent_catalog().clone(),
+                api_providers: ApiProviderService::new(providers.clone()),
+            }),
+            executors: chats.executors().clone(),
+            generations: AdmissionGenerations::attach(&chats.settings, &providers, chats.executors()),
+        });
+        let live = journal.0.map(|(journal, opened)| {
+            compose_live(chats, journal, opened, chat_ids, launch.clone())
+        });
         guard_executor_removal(chats, live.clone());
         let runs = match &live {
             Some(live) => create_workflow_run_routes(Rc::new(WorkflowRunService {
                 journal: live.journal.clone(),
                 driver: live.driver.clone(),
                 authoring: authoring.clone(),
-                launch: Rc::new(WorkspaceLaunchContext {
-                    settings: chats.settings.clone(),
-                    selection: Rc::new(AgentStartSelectionService {
-                        agents: chats.agent_catalog().clone(),
-                        api_providers,
-                    }),
-                    executors: chats.executors().clone(),
-                }),
+                launch,
                 clock,
             })),
             None => create_workflow_run_routes(Rc::new(UnavailableRuns)),
@@ -184,6 +188,7 @@ fn compose_live(
     journal: WorkflowJournal,
     opened: OpenedJournal,
     chat_ids: Rc<ChatIdAllocator>,
+    launch: Rc<dyn LaunchContext>,
 ) -> Rc<LiveWorkflows> {
     let journal = Rc::new(journal);
     let observer = ManagedTurnObserver::new(chats.registry(), chats.transcript_ledger().clone());
@@ -201,7 +206,7 @@ fn compose_live(
     let driver = WorkflowDriver::new(DriverDeps {
         journal: journal.clone(),
         managed,
-        admission: Rc::new(WorkspaceLaunchAdmission) as Rc<dyn LaunchAdmission>,
+        admission: Rc::new(WorkspaceLaunchAdmission { launch }) as Rc<dyn LaunchAdmission>,
         allocate_chat_id: Rc::new(move || chat_ids.allocate(|id| registry.has_chat(id))),
         new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
     });

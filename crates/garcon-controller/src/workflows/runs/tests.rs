@@ -43,15 +43,17 @@ impl Harness {
         .unwrap();
         let journal = Rc::new(journal);
         let chat_ids = Rc::new(ChatIdAllocator::new(clock.clone()));
+        let launch = Rc::new(FakeLaunchContext::new());
         let driver = WorkflowDriver::new(DriverDeps {
             journal: journal.clone(),
             managed: Rc::new(RefusingManagedExecution),
-            admission: Rc::new(WorkspaceLaunchAdmission),
+            admission: Rc::new(WorkspaceLaunchAdmission {
+                launch: launch.clone(),
+            }),
             allocate_chat_id: Rc::new(move || chat_ids.allocate(|_| false)),
             new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
         });
         driver.seal();
-        let launch = Rc::new(FakeLaunchContext::new());
         Self {
             service: WorkflowRunService {
                 journal,

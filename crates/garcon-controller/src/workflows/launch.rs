@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
@@ -18,13 +19,19 @@ use garcon_contract::error_codes::ErrorCode;
 use garcon_execution::agent_start_selection_service::AgentStartSelectionService;
 use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::workflows::records::RunSnapshot;
-use garcon_stores::{settings::SettingsStore, workflows::records::RunTargets};
+use garcon_base::subscription::Subscription;
+use garcon_stores::{
+    api_providers::access::ApiProviderAccess,
+    settings::{SettingsChange, SettingsStore},
+    workflows::records::RunTargets,
+};
 use garcon_workflows::SEMANTICS_VERSION;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::driver::ports::{ApprovedLaunch, LaunchAdmission, LaunchCheck};
+use super::driver::ports::{AdmissionGeneration, ApprovedLaunch, LaunchAdmission, LaunchCheck};
 use super::errors::{conflict, consent_required, not_found, preview_changed};
+use super::preview::shell_mode_unverified;
 use super::preview::{
     LaunchPreview, PreviewContext, ResolvedAction, ResolvedTarget, resolve_launch_preview,
 };
@@ -33,6 +40,7 @@ use super::preview::{
 pub(crate) trait LaunchContext {
     fn execution_defaults(&self) -> RemoteExecutionDefaults;
     fn executor_ready(&self, executor_id: &str) -> bool;
+    fn generation(&self) -> AdmissionGeneration;
     async fn catalog(&self, executor_id: &str, agent_id: &str) -> Option<Value>;
 }
 
@@ -40,6 +48,72 @@ pub(crate) struct WorkspaceLaunchContext {
     pub(crate) settings: Rc<SettingsStore>,
     pub(crate) selection: Rc<AgentStartSelectionService>,
     pub(crate) executors: Rc<ExecutorManager>,
+    pub(crate) generations: AdmissionGenerations,
+}
+
+#[derive(Default)]
+struct Counters {
+    settings: Cell<u64>,
+    executor: Cell<u64>,
+    grants: Cell<u64>,
+    providers: Cell<u64>,
+}
+
+pub(crate) struct AdmissionGenerations {
+    counters: Rc<Counters>,
+    _subscriptions: [Subscription; 5],
+}
+
+impl AdmissionGenerations {
+    pub(crate) fn attach(
+        settings: &SettingsStore,
+        providers: &ApiProviderAccess,
+        executors: &ExecutorManager,
+    ) -> Self {
+        let counters = Rc::new(Counters::default());
+        let bump = |select: fn(&Counters) -> &Cell<u64>| {
+            let counters = counters.clone();
+            move || {
+                let counter = select(&counters);
+                counter.set(counter.get().wrapping_add(1));
+            }
+        };
+        let settings_changed = bump(|counters| &counters.settings);
+        let providers_changed = bump(|counters| &counters.providers);
+        let grants_changed = bump(|counters| &counters.grants);
+        let executor_changed = bump(|counters| &counters.executor);
+        let availability_changed = bump(|counters| &counters.executor);
+        Self {
+            _subscriptions: [
+                settings.on_change(Rc::new(move |change| {
+                    if matches!(change, SettingsChange::RemoteSettings) {
+                        settings_changed();
+                    }
+                    Ok(())
+                })),
+                providers.store.on_changed(Rc::new(move || {
+                    providers_changed();
+                    Ok(())
+                })),
+                providers.assignments.on_changed(Rc::new(move || {
+                    grants_changed();
+                    Ok(())
+                })),
+                executors.on_changed(Rc::new(executor_changed)),
+                executors.on_availability_changed(Rc::new(move |_, _| availability_changed())),
+            ],
+            counters,
+        }
+    }
+
+    fn current(&self) -> AdmissionGeneration {
+        AdmissionGeneration {
+            settings: self.counters.settings.get(),
+            executor: self.counters.executor.get(),
+            grants: self.counters.grants.get(),
+            providers: self.counters.providers.get(),
+        }
+    }
 }
 
 #[async_trait(?Send)]
@@ -50,6 +124,10 @@ impl LaunchContext for WorkspaceLaunchContext {
 
     fn executor_ready(&self, executor_id: &str) -> bool {
         self.executors.is_ready(executor_id)
+    }
+
+    fn generation(&self) -> AdmissionGeneration {
+        self.generations.current()
     }
 
     async fn catalog(&self, executor_id: &str, agent_id: &str) -> Option<Value> {
@@ -185,6 +263,15 @@ pub(crate) async fn plan_launch(
     }
 }
 
+fn executor_unavailable() -> DomainError {
+    DomainError::new(
+        ErrorCode::EXECUTOR_UNAVAILABLE,
+        "The executor for this workflow action is not ready.",
+        503,
+        true,
+    )
+}
+
 pub(crate) async fn verified_snapshot_plan(
     context: &dyn LaunchContext,
     snapshot: &RunSnapshot,
@@ -227,26 +314,59 @@ pub(crate) async fn admitted_target(
         return Err(consent_required());
     }
     if !context.executor_ready(&action.target.executor_id) {
-        return Err(DomainError::new(
-            ErrorCode::EXECUTOR_UNAVAILABLE,
-            "The executor for this workflow action is not ready.",
-            503,
-            true,
-        ));
+        return Err(executor_unavailable());
     }
     Ok(action.target.clone())
 }
 
-pub(crate) struct WorkspaceLaunchAdmission;
+pub(crate) struct WorkspaceLaunchAdmission {
+    pub(crate) launch: Rc<dyn LaunchContext>,
+}
 
+fn admission_changed() -> DomainError {
+    DomainError::new(
+        ErrorCode::WORKFLOW_PREVIEW_CHANGED,
+        "Workspace settings, grants or executor readiness changed while the launch was rechecked.",
+        409,
+        true,
+    )
+}
+
+#[async_trait(?Send)]
 impl LaunchAdmission for WorkspaceLaunchAdmission {
-    fn recheck(&self, _check: &LaunchCheck<'_>) -> Result<ApprovedLaunch, DomainError> {
-        Err(DomainError::new(
-            ErrorCode::WORKFLOW_PREVIEW_CHANGED,
-            "Workflow launch admission is not available in this build.",
-            503,
-            true,
-        ))
+    async fn recheck(&self, check: &LaunchCheck<'_>) -> Result<ApprovedLaunch, DomainError> {
+        let before = self.launch.generation();
+        let target = admitted_target(self.launch.as_ref(), check.snapshot, &check.action.id).await?;
+        if check
+            .fork_source
+            .is_some_and(|source| source.executor_id != target.executor_id)
+        {
+            return Err(conflict("A fork must run on the executor of its source."));
+        }
+        let Some(agent) = target.agent else {
+            return Err(shell_mode_unverified());
+        };
+        let generation = self.launch.generation();
+        if generation != before {
+            return Err(admission_changed());
+        }
+        Ok(ApprovedLaunch {
+            executor_id: target.executor_id,
+            project_path: target.project_path,
+            agent_id: agent.agent_id,
+            selection: agent.selection,
+            generation,
+        })
+    }
+
+    fn confirm(&self, _: &LaunchCheck<'_>, approved: &ApprovedLaunch) -> Result<(), DomainError> {
+        if self.launch.generation() != approved.generation {
+            return Err(admission_changed());
+        }
+        if !self.launch.executor_ready(&approved.executor_id) {
+            return Err(executor_unavailable());
+        }
+        Ok(())
     }
 }
 

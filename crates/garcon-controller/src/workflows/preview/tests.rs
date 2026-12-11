@@ -250,7 +250,6 @@ fn shows_shell_scripts_and_charges_only_effectful_actions() {
         &defaults(PermissionMode::Default),
         &BTreeMap::new(),
     );
-    assert!(preview.is_launchable(), "{:?}", preview.diagnostics);
     let [shell, review] = preview.actions.as_slice() else {
         panic!("two actions");
     };

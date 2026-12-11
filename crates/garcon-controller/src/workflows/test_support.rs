@@ -20,13 +20,14 @@ use garcon_interface::resources::ExecutorResult;
 use serde_json::{Value, json};
 
 use super::{
-    driver::ports::{ManagedExecution, TurnEvents},
+    driver::ports::{AdmissionGeneration, ManagedExecution, TurnEvents},
     launch::LaunchContext,
 };
 
 pub(crate) struct FakeLaunchContext {
     pub(crate) permission_mode: RefCell<PermissionMode>,
     pub(crate) provider_revision: RefCell<i64>,
+    pub(crate) generation: RefCell<AdmissionGeneration>,
 }
 
 impl FakeLaunchContext {
@@ -34,6 +35,7 @@ impl FakeLaunchContext {
         Self {
             permission_mode: RefCell::new(PermissionMode::Default),
             provider_revision: RefCell::new(1),
+            generation: RefCell::default(),
         }
     }
 }
@@ -51,6 +53,10 @@ impl LaunchContext for FakeLaunchContext {
 
     fn executor_ready(&self, executor_id: &str) -> bool {
         executor_id == "local"
+    }
+
+    fn generation(&self) -> AdmissionGeneration {
+        *self.generation.borrow()
     }
 
     async fn catalog(&self, executor_id: &str, agent_id: &str) -> Option<Value> {
