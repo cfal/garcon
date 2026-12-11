@@ -406,7 +406,7 @@ async fn two_review_permissions_and_the_attention_listener_progress_while_storag
 
             let chats = controller.chats();
             let runtime = &chats.execution.runtime;
-            let attention = crate::attention_tracker::original_event_wiring::StartupAttentionProbe::attach(
+            let attention = crate::attention_tracker::startup_probe::StartupAttentionProbe::attach(
                 true, &runtime.registry, &runtime.coordinator, &chats.registry(),
             );
             let observed = Rc::new(RefCell::new(Vec::new()));
