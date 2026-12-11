@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use garcon_cases::{CaseError, replay, round_tripped};
 use garcon_contract::{
-    chat_command_contracts::parse_agent_stop_command_request, chat_stop::ChatStopOutcome,
+    chat_command_contracts::AgentStopCommandRequest, chat_stop::ChatStopOutcome,
 };
 use garcon_execution::{
     command_ledger::command_ledger_key, command_validation_error::CommandValidationError,
@@ -22,9 +22,8 @@ async fn admits_stop_before_yielding_and_reports_already_idle_for_the_waiting_st
             let (queue, ports) = fixture("coalesced");
             let commands = commands(root.path(), queue.clone()).await;
             let reservation = queue.reserve_direct_turn(CHAT, &identity("turn")).unwrap();
-            let request = |id: &str| {
-                parse_agent_stop_command_request(&json!({ "chatId": CHAT, "clientRequestId": id }))
-                    .unwrap()
+            let request = |id: &str| -> AgentStopCommandRequest {
+                serde_json::from_value(json!({ "chatId": CHAT, "clientRequestId": id })).unwrap()
             };
             let key = |id| command_ledger_key("agent-stop", CHAT, id);
             let cancel_handoff = |_: &str| {};
@@ -69,7 +68,7 @@ async fn trace(steps: Vec<Vec<String>>) -> ExecutionOperationResult<Value> {
         if let Some(agent) = step.get(2) {
             body["agentId"] = json!(agent);
         }
-        let input = parse_agent_stop_command_request(&body)?;
+        let input: AgentStopCommandRequest = serde_json::from_value(body)?;
         let cancel = |_: &str| ports.effect(json!(["cancel-handoff"]));
         let result = match step.first().map(String::as_str) {
             Some("stop") => commands.submit_stop(input, &cancel).await,

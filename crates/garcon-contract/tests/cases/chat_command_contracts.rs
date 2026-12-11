@@ -77,12 +77,6 @@ fn main_dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
             wire(parse_fork_run_command_request(&input).map_err(thrown)?)
         }
         "parseSteerCommandRequest" => wire(parse_steer_command_request(&input).map_err(thrown)?),
-        "parsePermissionDecisionCommandRequest" => {
-            wire(parse_permission_decision_command_request(&input).map_err(thrown)?)
-        }
-        "parseAgentStopCommandRequest" => {
-            wire(parse_agent_stop_command_request(&input).map_err(thrown)?)
-        }
         "parseProjectPathPatchRequest" => {
             wire(parse_project_path_patch_request(&input).map_err(thrown)?)
         }
@@ -195,7 +189,9 @@ fn wire_matches_bun_parser_field_order_and_permission_response_json() {
             4 => serde_json::to_string(
                 &serde_json::from_value::<QueueEntryMoveCommandRequest>(input.clone()).unwrap(),
             ),
-            5 => serde_json::to_string(&parse_permission_decision_command_request(&input).unwrap()),
+            5 => serde_json::to_string(
+                &serde_json::from_value::<PermissionDecisionCommandRequest>(input.clone()).unwrap(),
+            ),
             _ => unreachable!(),
         }
         .unwrap();
@@ -207,7 +203,7 @@ fn wire_matches_bun_parser_field_order_and_permission_response_json() {
     }
 
     let input = garcon_js::json::parse(requests[5]["input"].as_str().unwrap()).unwrap();
-    let command = parse_permission_decision_command_request(&input).unwrap();
+    let command: PermissionDecisionCommandRequest = serde_json::from_value(input).unwrap();
     let decision = PermissionDecisionPayload {
         allow: command.allow,
         always_allow: Some(command.always_allow),

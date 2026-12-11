@@ -1,3 +1,4 @@
+mod control_requests;
 mod queue_entry_requests;
 mod responses;
 pub use responses::*;
@@ -19,8 +20,8 @@ use crate::chat_execution_command_parsing::{
 };
 use crate::chat_fork_command_parsing::parse_handoff_fork_consent;
 use crate::command_request_validation::{
-    optional_chat_id, optional_non_empty_string, optional_record, optional_string, request_record,
-    required_chat_id, required_command_correlation_id, required_content, required_string,
+    optional_chat_id, optional_non_empty_string, optional_string, request_record, required_chat_id,
+    required_command_correlation_id, required_content, required_string,
 };
 use crate::{
     agent_integration::AgentSettingsEnvelope,
@@ -35,7 +36,7 @@ use crate::{
         DEFAULT_PERMISSION_MODE, DEFAULT_THINKING_MODE, PermissionMode, ThinkingMode,
         normalize_permission_mode, normalize_thinking_mode,
     },
-    chat_transient_feed::{ChatTransientControlAction, parse_chat_transient_control_action},
+    chat_transient_feed::ChatTransientControlAction,
     executors::{ExecutorId, is_executor_id},
     preambles::{PREAMBLE_MAX_COUNT, PreambleId, is_preamble_id},
     tags::normalize_tags,
@@ -405,8 +406,11 @@ pub struct PermissionDecisionPayload {
     pub response: Option<PermissionDecisionResponse>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    rename_all = "camelCase",
+    try_from = "control_requests::PermissionDecisionBody"
+)]
 pub struct PermissionDecisionCommandRequest {
     pub client_request_id: String,
     pub chat_id: ChatId,
@@ -418,8 +422,8 @@ pub struct PermissionDecisionCommandRequest {
     pub response: Option<PermissionDecisionResponse>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", from = "control_requests::AgentStopBody")]
 pub struct AgentStopCommandRequest {
     pub client_request_id: String,
     pub chat_id: ChatId,
@@ -718,64 +722,6 @@ pub fn parse_steer_command_request(value: &Value) -> Result<SteerCommandRequest,
     })
 }
 
-pub fn parse_permission_decision_command_request(
-    value: &Value,
-) -> Result<PermissionDecisionCommandRequest, ValidationError> {
-    let body = request_record(value)?;
-    let allow = property(body, "allow")
-        .as_bool()
-        .ok_or_else(|| ValidationError::new("allow must be a boolean"))?;
-    let always_allow = property(body, "alwaysAllow")
-        .as_bool()
-        .ok_or_else(|| ValidationError::new("alwaysAllow must be a boolean"))?;
-    let raw_response = property(body, "response");
-    let response = match optional_record(raw_response, "response")? {
-        None => None,
-        Some(record) if property(record, "type") == "ask-user-question-response" => {
-            Some(PermissionDecisionResponse::Structured(
-                normalize_ask_user_question_decision_response(raw_response).ok_or_else(|| {
-                    ValidationError::new("response contains an invalid structured answer")
-                })?,
-            ))
-        }
-        Some(_) => Some(PermissionDecisionResponse::Provider(Opaque::from_value(
-            raw_response.clone(),
-        ))),
-    };
-    let control = parse_chat_transient_control_action(property(body, "control"))
-        .ok_or_else(|| ValidationError::new("control is invalid"))?;
-    let chat_id = required_chat_id(body, "chatId")?;
-    let permission_occurrence_id = required_string(body, "permissionOccurrenceId")?;
-    if control.chat_id != chat_id.as_str()
-        || control.permission_occurrence_id != permission_occurrence_id
-    {
-        return Err(ValidationError::new(
-            "control does not match the permission request",
-        ));
-    }
-    Ok(PermissionDecisionCommandRequest {
-        client_request_id: required_command_correlation_id(body, "clientRequestId")?.to_owned(),
-        chat_id,
-        permission_occurrence_id: permission_occurrence_id.to_owned(),
-        allow,
-        always_allow,
-        control,
-        response,
-    })
-}
-
-pub fn parse_agent_stop_command_request(
-    value: &Value,
-) -> Result<AgentStopCommandRequest, ValidationError> {
-    let body = request_record(value)?;
-    let agent_id = optional_string(body, "agentId", true)?.map(str::to_owned);
-    Ok(AgentStopCommandRequest {
-        client_request_id: required_command_correlation_id(body, "clientRequestId")?.to_owned(),
-        chat_id: required_chat_id(body, "chatId")?,
-        agent_id,
-    })
-}
-
 pub fn parse_project_path_patch_request(
     value: &Value,
 ) -> Result<ProjectPathPatchRequest, ValidationError> {
@@ -914,19 +860,5 @@ mod tests {
         assert!(request["apiProviderId"].is_null());
         assert!(request["modelEndpointId"].is_null());
         assert!(request.get("modelProtocol").is_none());
-    }
-
-    #[test]
-    fn keeps_permission_target_mismatch_ahead_of_request_id_errors() {
-        let input = json!({
-            "chatId":"1783725900000000","permissionOccurrenceId":"intended","allow":false,"alwaysAllow":false,
-            "control":{"serverInstanceId":"instance","chatId":"1783725900000000","runId":"run","permissionOccurrenceId":"different"}
-        });
-        assert_eq!(
-            parse_permission_decision_command_request(&input)
-                .unwrap_err()
-                .message,
-            "control does not match the permission request"
-        );
     }
 }

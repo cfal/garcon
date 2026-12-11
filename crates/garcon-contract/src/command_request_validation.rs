@@ -238,19 +238,6 @@ pub fn optional_nullable_string<'a>(
     }
 }
 
-pub fn optional_record<'a>(
-    value: &'a Value,
-    field: &str,
-) -> Result<Option<&'a Map<String, Value>>, CommandRequestValidationError> {
-    if value.is_null() {
-        return Ok(None);
-    }
-    value
-        .as_object()
-        .map(Some)
-        .ok_or_else(|| CommandRequestValidationError::new(format!("{field} must be an object")))
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;

@@ -7,11 +7,11 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_command_contracts::{
-        AgentInterruptAndSendCommandRequest, CompactCommandRequest, PartialChatRelationships,
-        parse_agent_stop_command_request, parse_delete_chat_command_request,
-        parse_permission_decision_command_request,
+        AgentInterruptAndSendCommandRequest, AgentStopCommandRequest, CompactCommandRequest,
+        PartialChatRelationships, PermissionDecisionCommandRequest,
+        parse_delete_chat_command_request,
     },
-    command_request_validation::{CommandChatId, CommandCorrelationId, TrimmedString},
+    command_request_validation::{CommandChatId, CommandCorrelationId},
     error_codes::ErrorCode,
 };
 use garcon_execution::{
@@ -32,25 +32,6 @@ use crate::{
 };
 
 use super::{command_error, relationships, validation};
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct InterruptAndSendBody {
-    client_request_id: CommandCorrelationId,
-    chat_id: CommandChatId,
-    #[serde(default)]
-    agent_id: Option<TrimmedString>,
-}
-
-impl From<InterruptAndSendBody> for AgentInterruptAndSendCommandRequest {
-    fn from(body: InterruptAndSendBody) -> Self {
-        Self {
-            client_request_id: body.client_request_id.into_string(),
-            chat_id: body.chat_id.into_chat_id(),
-            agent_id: body.agent_id.map(TrimmedString::into_string),
-        }
-    }
-}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -92,11 +73,8 @@ pub fn create_chat_stop_routes(
             let commands = commands.clone();
             let cancel_handoff = cancel_handoff.clone();
             async move {
-                let body = read_json_body(request).await?;
-                let input = match parse_agent_stop_command_request(&body) {
-                    Ok(input) => input,
-                    Err(error) => return command_error(&validation(error)),
-                };
+                let input: AgentStopCommandRequest =
+                    read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
                 if let Err(error) = context.assert_current() {
                     return command_error(&error);
                 }
@@ -119,13 +97,8 @@ pub fn create_chat_stop_routes(
         let commands = commands.clone();
         let cancel_handoff = cancel_handoff.clone();
         async move {
-            let input = AgentInterruptAndSendCommandRequest::from(
-                read_json_request::<InterruptAndSendBody>(
-                    request,
-                    ErrorCode::VALIDATION_FAILED.as_str(),
-                )
-                .await?,
-            );
+            let input: AgentInterruptAndSendCommandRequest =
+                read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
             if let Err(error) = context.assert_current() {
                 return command_error(&error);
             }
@@ -158,11 +131,8 @@ pub fn create_chat_permission_routes(
         let agents = agents.clone();
         let transient = transient.clone();
         async move {
-            let body = read_json_body(request).await?;
-            let input = match parse_permission_decision_command_request(&body) {
-                Ok(input) => input,
-                Err(error) => return command_error(&validation(error)),
-            };
+            let input: PermissionDecisionCommandRequest =
+                read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
             if let Err(error) = context.assert_current() {
                 return command_error(&error);
             }
