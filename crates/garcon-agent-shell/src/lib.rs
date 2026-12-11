@@ -43,7 +43,7 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    catalog::{ShellCatalog, is_notes_mode, require_shell_async},
+    catalog::{SHELL_FAMILIES, ShellCatalog, is_notes_mode, require_shell_async},
     execution::ShellExecution,
     native_store::ShellNativeStore,
 };
@@ -141,6 +141,10 @@ impl AgentIntegrationClass for ShellIntegration {
             literal_execution: Some(AgentLiteralExecution {
                 selection_label: "Mode".to_owned(),
                 input_format_by_model: json!({ "notes-markdown": "markdown" }).into(),
+                command_models: SHELL_FAMILIES
+                    .iter()
+                    .map(|family| family.as_str().to_owned())
+                    .collect(),
             }),
             attachments: None,
             execution: runtime.clone(),

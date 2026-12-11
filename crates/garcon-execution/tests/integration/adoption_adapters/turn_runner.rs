@@ -1043,6 +1043,7 @@ async fn trace(scenario: &str) -> Value {
             integration.literal_execution = Some(AgentLiteralExecution {
                 selection_label: "Mode".into(),
                 input_format_by_model: Opaque::from_value(json!({})),
+                command_models: Vec::new(),
             });
         }
     }

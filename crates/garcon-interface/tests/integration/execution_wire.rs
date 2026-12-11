@@ -72,6 +72,15 @@ fn transcript_dtos_round_trip_bun_json() {
 fn service_dtos_round_trip_bun_json() {
     let lines = fixtures();
     round_trip::<AgentLiteralExecution>(&lines[12]);
+    let literal = from_str::<AgentLiteralExecution>(&lines[12]).unwrap();
+    assert!(literal.runs_commands("fixture-model"));
+    assert!(!literal.runs_commands("fixture-notes"));
+    assert!(
+        from_str::<AgentLiteralExecution>(
+            r#"{"selectionLabel":"Fixture format","inputFormatByModel":{}}"#
+        )
+        .is_err()
+    );
     round_trip::<AgentAttachments>(&lines[13]);
     round_trip::<AgentReadinessStatus>(&lines[14]);
     let mut catalog: AgentCatalogRequest = from_str(&lines[15]).unwrap();

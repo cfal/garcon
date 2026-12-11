@@ -173,6 +173,7 @@ async fn fixture_with_registry(
         Rc::get_mut(&mut integration).unwrap().literal_execution = Some(AgentLiteralExecution {
             selection_label: "Mode".into(),
             input_format_by_model: Opaque::from_value(json!({"notes-markdown":"markdown"})),
+            command_models: Vec::new(),
         });
     }
     let directory = Rc::new(AgentDirectory::new(Rc::new(SourceDirectory {

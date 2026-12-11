@@ -82,6 +82,9 @@ impl AgentIntegration {
         if let Some(literal) = &self.literal_execution
             && (literal.selection_label.is_empty()
                 || !is_input_format_by_model(&literal.input_format_by_model)
+                || literal.command_models.iter().any(String::is_empty)
+                || literal.command_models.iter().collect::<HashSet<_>>().len()
+                    != literal.command_models.len()
                 || self.single_query.is_some()
                 || self.compaction.is_some()
                 || self.steering.is_some())

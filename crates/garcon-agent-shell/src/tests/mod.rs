@@ -440,14 +440,12 @@ shell_test!(
         .unwrap();
         assert!(f.integration.auth.is_none());
         assert!(f.integration.single_query.is_none());
-        assert_eq!(
-            f.integration
-                .literal_execution
-                .as_ref()
-                .unwrap()
-                .selection_label,
-            "Mode"
-        );
+        let literal = f.integration.literal_execution.as_ref().unwrap();
+        assert_eq!(literal.selection_label, "Mode");
+        assert_eq!(literal.command_models, ["sh", "bash", "zsh", "fish"]);
+        for notes in ["notes", "notes-markdown"] {
+            assert!(!literal.runs_commands(notes));
+        }
         assert!(
             f.integration
                 .readiness
@@ -566,6 +564,8 @@ shell_test!(
             .collect();
         assert_eq!(models, ["notes", "notes-markdown"]);
         assert_eq!(catalog.default_model, "notes");
+        let literal = f.integration.literal_execution.as_ref().unwrap();
+        assert!(models.iter().all(|model| !literal.runs_commands(model)));
         let presentation = UserMessagePresentation::Collapsed;
         let prompt = "  /md **Synthetic note**\n$(touch never-executed)\n<garcon-get-chat-id />  ";
         for model in ["notes", "notes-markdown"] {
