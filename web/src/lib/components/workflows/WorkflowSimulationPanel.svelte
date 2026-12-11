@@ -7,7 +7,10 @@
 		WORKFLOW_SCENARIO_PRESETS,
 		type WorkflowPresetId,
 	} from '$lib/workflows/simulation/workflow-presets.js';
-	import { observationKind } from '$lib/workflows/simulation/workflow-scenario.svelte.js';
+	import {
+		fixtureKey,
+		observationKind,
+	} from '$lib/workflows/simulation/workflow-scenario.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowFixtureForm from './WorkflowFixtureForm.svelte';
 	import WorkflowProblems from './WorkflowProblems.svelte';
@@ -38,7 +41,7 @@
 	const running = $derived(simulation.activity === 'running');
 	const inputNames = $derived(program ? Object.keys(program.inputs) : Object.keys(scenario.inputs));
 	const activityLabel = $derived(simulationActivityLabel(simulation.activity));
-	let editingIndex = $state<number | null>(null);
+	let editingKey = $state<string | null>(null);
 	let scenarioOpen = $state(true);
 
 	const presetLabels: Record<WorkflowPresetId, () => string> = {
@@ -99,8 +102,8 @@
 		<button
 			type="button"
 			class="workflow-button workflow-button-primary"
-			disabled={running}
-			onclick={() => void simulation.run()}
+			disabled={!session.canSimulate}
+			onclick={() => session.simulate()}
 			data-workflow-simulate
 		>
 			<Play class="h-3.5 w-3.5" aria-hidden="true" />{m.workflow_simulate()}
@@ -123,6 +126,28 @@
 			{/if}
 		</span>
 	</div>
+	{#if session.manifest && (!session.manifest.bundle || session.manifest.stale || session.manifest.capturing)}
+		{@const manifest = session.manifest}
+		<div
+			role="status"
+			class="flex shrink-0 flex-wrap items-center gap-2 border-b border-status-warning-border bg-status-warning px-3 py-1.5 text-xs text-status-warning-foreground"
+			data-workflow-capture-required
+		>
+			<span class="min-w-0 flex-1">
+				{manifest.capturing
+					? m.workflow_capture_running()
+					: manifest.bundle
+						? m.workflow_capture_stale_simulation()
+						: m.workflow_capture_required()}
+			</span>
+			<button
+				type="button"
+				class="workflow-button"
+				disabled={manifest.capturing}
+				onclick={() => void manifest.capture()}>{m.workflow_capture_again()}</button
+			>
+		</div>
+	{/if}
 	{#if simulation.problem}
 		<p role="alert" class="shrink-0 border-b border-border px-3 py-1.5 text-xs text-destructive">
 			{#if simulation.problem.kind === 'input'}
@@ -171,21 +196,22 @@
 						<p class="text-muted-foreground">{m.workflow_scenario_no_responses()}</p>
 					{:else}
 						<ol class="mt-1 space-y-1">
-							{#each scenario.fixtures as fixture, index (index)}
+							{#each scenario.fixtures as fixture (fixtureKey(fixture))}
+								{@const key = fixtureKey(fixture)}
 								<li class="rounded border border-border p-1.5">
-									{#if editingIndex === index}
+									{#if editingKey === key}
 										<WorkflowFixtureForm
-											formId={`${traceId}-fixture-${index}`}
+											formId={`${traceId}-fixture-${key}`}
 											accepts={acceptsFor(fixture)}
 											choices={choicesFor(fixture.actionId)}
 											signals={signalsFor(fixture.actionId)}
 											initial={fixture.observation}
 											submitLabel={m.workflow_fixture_save()}
 											onsubmit={(observation) => {
-												scenario.replaceObservation(index, observation);
-												editingIndex = null;
+												scenario.replaceObservationFor(key, observation);
+												editingKey = null;
 											}}
-											oncancel={() => (editingIndex = null)}
+											oncancel={() => (editingKey = null)}
 										/>
 									{:else}
 										<div class="flex items-center gap-2">
@@ -193,13 +219,16 @@
 												<span class="font-medium">{fixtureLabel(fixture)}</span>
 												<span class="text-muted-foreground">: {observationSummary(fixture)}</span>
 											</span>
-											<button type="button" class="workflow-button" onclick={() => (editingIndex = index)}
+											<button type="button" class="workflow-button" onclick={() => (editingKey = key)}
 												>{m.workflow_fixture_edit()}</button
 											>
 											<button
 												type="button"
 												class="workflow-button"
-												onclick={() => scenario.removeFixture(index)}>{m.workflow_fixture_remove()}</button
+												onclick={() => {
+													if (editingKey === key) editingKey = null;
+													scenario.removeFixtureFor(key);
+												}}>{m.workflow_fixture_remove()}</button
 											>
 										</div>
 									{/if}
@@ -234,7 +263,7 @@
 									occurrence: pending.occurrence,
 									observation,
 								});
-								void simulation.run({ pinned: true });
+								session.simulate({ pinned: true });
 							}}
 						/>
 					</div>

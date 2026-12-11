@@ -3,6 +3,7 @@
 	import { isWorkflowRelativePath } from '$shared/workflow-capture';
 	import { WORKFLOW_MAX_BUNDLE_FILES } from '$shared/workflow-types';
 	import { getExecutors, getWorkspaceContext } from '$lib/context';
+	import { hasCaseFoldedDuplicate } from '$lib/workflows/manifest/workflow-manifest.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 
 	let {
@@ -29,14 +30,10 @@
 	function submit(event: SubmitEvent): void {
 		event.preventDefault();
 		const entryPath = entry.trim();
-		const helpers = [
-			...new Set(
-				helpersText
-					.split('\n')
-					.map((line) => line.trim())
-					.filter((line) => line && line !== entryPath),
-			),
-		];
+		const helpers = helpersText
+			.split('\n')
+			.map((line) => line.trim())
+			.filter(Boolean);
 		if (!projectPath.trim()) {
 			error = m.workflow_from_files_folder_required();
 			return;
@@ -44,6 +41,10 @@
 		const invalid = [entryPath, ...helpers].find((path) => !isWorkflowRelativePath(path));
 		if (invalid !== undefined) {
 			error = m.workflow_manifest_invalid_path();
+			return;
+		}
+		if (hasCaseFoldedDuplicate([entryPath, ...helpers])) {
+			error = m.workflow_manifest_duplicate_path();
 			return;
 		}
 		if (helpers.length + 1 > WORKFLOW_MAX_BUNDLE_FILES) {
