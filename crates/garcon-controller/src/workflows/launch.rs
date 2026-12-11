@@ -154,11 +154,7 @@ impl LaunchContext for WorkspaceLaunchContext {
             .inspect_project(
                 requested.to_owned(),
                 Some(executor_id),
-                Some(ExecutorCallOptions {
-                    signal: None,
-                    timeout_ms: Some(timeout.as_secs_f64() * 1000.0),
-                    dispatch_deadline: None,
-                }),
+                Some(project_lookup_options(timeout)?),
             )
             .await
             .map_err(|error| error.to_string())?;
@@ -496,6 +492,18 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
 
 pub(crate) const MAX_PROJECT_LOOKUPS: usize = 64;
 pub(crate) const PROJECT_LOOKUP_BUDGET: Duration = Duration::from_secs(10);
+
+fn project_lookup_options(remaining: Duration) -> Result<ExecutorCallOptions, &'static str> {
+    let milliseconds =
+        i32::try_from(remaining.as_millis()).map_err(|_| "Invalid executor deadline")?;
+    if milliseconds == 0 {
+        return Err("the folder lookup deadline passed");
+    }
+    Ok(ExecutorCallOptions {
+        timeout_ms: Some(f64::from(milliseconds)),
+        ..Default::default()
+    })
+}
 
 struct ResolvedProjectKeys {
     keys: ProjectKeys,

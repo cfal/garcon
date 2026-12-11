@@ -8,6 +8,24 @@ use serde_json::json;
 use super::*;
 use crate::workflows::test_support::FakeLaunchContext as FakeContext;
 
+#[test]
+fn executor_lookup_uses_positive_whole_milliseconds_without_extending_the_plan_budget() {
+    for (remaining, expected) in [
+        (PROJECT_LOOKUP_BUDGET - Duration::from_nanos(1), 9_999.0),
+        (Duration::from_micros(1_500), 1.0),
+        (Duration::from_millis(1), 1.0),
+    ] {
+        let options = project_lookup_options(remaining).unwrap();
+        assert_eq!(options.timeout_ms, Some(expected));
+    }
+    for remaining in [Duration::ZERO, Duration::from_micros(999)] {
+        assert_eq!(
+            project_lookup_options(remaining).unwrap_err(),
+            "the folder lookup deadline passed"
+        );
+    }
+}
+
 fn action(id: &str, kind: WorkflowActionKind) -> WorkflowAction {
     WorkflowAction {
         id: id.into(),
