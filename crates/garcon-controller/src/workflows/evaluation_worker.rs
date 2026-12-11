@@ -1,7 +1,9 @@
 use std::{
     error::Error,
-    rc::Rc,
-    sync::Mutex,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -18,24 +20,33 @@ pub(crate) struct EvaluationBudget {
 }
 
 pub(crate) struct EvaluationInterrupt<'a> {
-    worker: &'a CancellationToken,
+    flag: &'a Arc<AtomicBool>,
     deadline: Instant,
 }
 
 impl EvaluationInterrupt<'_> {
     pub(crate) fn is_interrupted(&self) -> bool {
-        self.worker.is_cancelled() || Instant::now() >= self.deadline
+        self.flag.load(Ordering::Acquire) || Instant::now() >= self.deadline
     }
 }
 
 struct EvaluationJob<J> {
     job: J,
+    interrupted: Arc<AtomicBool>,
     started: Mutex<Option<oneshot::Sender<()>>>,
+}
+
+struct InterruptOnDrop(Arc<AtomicBool>);
+
+impl Drop for InterruptOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 pub(crate) struct EvaluationWorker<J, O> {
     worker: TaskWorker<EvaluationJob<J>, (), O>,
-    admission: Rc<Semaphore>,
+    admission: Semaphore,
     budget: EvaluationBudget,
 }
 
@@ -50,7 +61,7 @@ impl<J: Send + 'static, O: Send + 'static> EvaluationWorker<J, O> {
         let worker = TaskWorker::new(
             thread_name,
             label,
-            move |job: EvaluationJob<J>, _: Vec<()>, token: &CancellationToken| {
+            move |job: EvaluationJob<J>, _: Vec<()>, _: &CancellationToken| {
                 let deadline = Instant::now() + deadline;
                 if let Some(started) = job
                     .started
@@ -63,7 +74,7 @@ impl<J: Send + 'static, O: Send + 'static> EvaluationWorker<J, O> {
                 Ok(evaluate(
                     job.job,
                     &EvaluationInterrupt {
-                        worker: token,
+                        flag: &job.interrupted,
                         deadline,
                     },
                 ))
@@ -71,7 +82,7 @@ impl<J: Send + 'static, O: Send + 'static> EvaluationWorker<J, O> {
         );
         Self {
             worker,
-            admission: Rc::new(Semaphore::new(budget.queued)),
+            admission: Semaphore::new(budget.queued),
             budget,
         }
     }
@@ -80,15 +91,17 @@ impl<J: Send + 'static, O: Send + 'static> EvaluationWorker<J, O> {
         if signal.is_cancelled() {
             return Err(abort_error());
         }
-        let _admitted = match self.admission.clone().try_acquire_owned() {
+        let _admitted = match self.admission.try_acquire() {
             Ok(permit) => permit,
             Err(TryAcquireError::NoPermits) => return Err(busy().into()),
             Err(TryAcquireError::Closed) => return Err(unavailable().into()),
         };
         let (started, running) = oneshot::channel();
+        let interrupted = InterruptOnDrop(Arc::new(AtomicBool::new(false)));
         let run = self.worker.run_with_abort_reason(
             EvaluationJob {
                 job,
+                interrupted: interrupted.0.clone(),
                 started: Mutex::new(Some(started)),
             },
             Vec::new(),

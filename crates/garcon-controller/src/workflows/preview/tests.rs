@@ -1,0 +1,270 @@
+use garcon_contract::{
+    chat_modes::ThinkingMode,
+    settings::default_execution_defaults,
+    workflows::{WorkflowChoice, WorkflowSchema},
+};
+use serde_json::json;
+
+use super::*;
+
+fn catalog(agent_id: &str, fork: bool, fork_at_message: bool) -> Value {
+    json!({"catalog": {
+        "agents": [{
+            "id": agent_id, "executionPolicy": "conversation", "selectionLabel": "Model",
+            "inputFormatByModel": {},
+            "models": [
+                {"value": "native-a", "label": "Native A", "rawModel": "native-a"},
+                {"value": "native-b", "label": "Native B", "rawModel": "native-b"}
+            ],
+            "defaultModel": "native-a",
+            "supportedPermissionModes": ["default", "acceptEdits", "bypassPermissions", "plan"],
+            "supportedThinkingModes": ["none", "high"],
+            "supportedProtocols": [], "acceptsApiProviderEndpoints": false,
+            "requiresStrictModelDiscovery": false,
+            "supportsFork": fork, "supportsForkAtMessage": fork_at_message,
+            "defaultSettings": {"ownerId": agent_id, "schemaVersion": 1, "values": {}}
+        }],
+        "apiProviders": []
+    }})
+}
+
+fn defaults(permission_mode: PermissionMode) -> RemoteExecutionDefaults {
+    let mut global = default_execution_defaults();
+    global.permission_mode = permission_mode;
+    RemoteExecutionDefaults {
+        global,
+        by_agent: Default::default(),
+    }
+}
+
+fn action(id: &str, kind: WorkflowActionKind) -> WorkflowAction {
+    WorkflowAction {
+        id: id.into(),
+        kind,
+        prompt: None,
+        script: None,
+        settings: WorkflowSettings::default(),
+        choices: Vec::new(),
+        fork_sources: Vec::new(),
+        signals: BTreeMap::new(),
+    }
+}
+
+fn program(actions: Vec<WorkflowAction>) -> WorkflowProgram {
+    WorkflowProgram {
+        name: "Synthetic".into(),
+        inputs: WorkflowSchema::new(),
+        actions,
+    }
+}
+
+fn target() -> WorkflowTarget {
+    WorkflowTarget {
+        executor_id: "local".into(),
+        project_path: "/projects/synthetic".into(),
+        agent_id: "agent-a".into(),
+    }
+}
+
+fn preview(
+    program: &WorkflowProgram,
+    defaults: &RemoteExecutionDefaults,
+    catalogs: &BTreeMap<String, Value>,
+) -> LaunchPreview {
+    resolve_launch_preview(&PreviewContext {
+        program,
+        target: &target(),
+        defaults,
+        catalogs,
+        budget: &WorkflowBudget { max_launches: 6 },
+    })
+}
+
+fn catalogs(entries: &[(&str, bool, bool)]) -> BTreeMap<String, Value> {
+    entries
+        .iter()
+        .map(|(id, fork, at_message)| ((*id).to_owned(), catalog(id, *fork, *at_message)))
+        .collect()
+}
+
+#[test]
+fn shows_every_inherited_setting_of_an_agent_action() {
+    let program = program(vec![action("write", WorkflowActionKind::Agent)]);
+    let preview = preview(
+        &program,
+        &defaults(PermissionMode::Default),
+        &catalogs(&[("agent-a", true, true)]),
+    );
+    assert!(preview.is_launchable(), "{:?}", preview.diagnostics);
+    assert!(!preview.requires_bypass_confirmation);
+    let [shown] = preview.actions.as_slice() else {
+        panic!("one action");
+    };
+    assert_eq!(
+        shown.settings,
+        WorkflowSettings {
+            executor_id: Some("local".into()),
+            project_path: Some("/projects/synthetic".into()),
+            agent_id: Some("agent-a".into()),
+            model: Some("native-a".into()),
+            permission_mode: Some(PermissionMode::Default),
+            thinking_mode: Some(ThinkingMode::None),
+            api_provider_id: None,
+            model_endpoint_id: None,
+        }
+    );
+    assert_eq!(
+        shown.inherited,
+        [
+            "executorId",
+            "projectPath",
+            "agentId",
+            "model",
+            "thinkingMode",
+            "permissionMode"
+        ]
+    );
+    assert_eq!(shown.max_activations, 6);
+}
+
+#[test]
+fn an_inherited_bypass_default_requires_confirmation_instead_of_failing() {
+    let mut explicit = action("explicit", WorkflowActionKind::Agent);
+    explicit.settings.permission_mode = Some(PermissionMode::Plan);
+    explicit.settings.model = Some("native-b".into());
+    let program = program(vec![action("write", WorkflowActionKind::Agent), explicit]);
+    let preview = preview(
+        &program,
+        &defaults(PermissionMode::BypassPermissions),
+        &catalogs(&[("agent-a", true, true)]),
+    );
+    assert!(preview.is_launchable(), "{:?}", preview.diagnostics);
+    assert!(preview.requires_bypass_confirmation);
+    assert_eq!(
+        preview.actions[0].settings.permission_mode,
+        Some(PermissionMode::BypassPermissions)
+    );
+    assert!(
+        preview.actions[0]
+            .inherited
+            .contains(&"permissionMode".to_owned())
+    );
+    assert_eq!(
+        preview.actions[1].settings.permission_mode,
+        Some(PermissionMode::Plan)
+    );
+    assert_eq!(preview.actions[1].settings.model.as_deref(), Some("native-b"));
+    assert!(
+        !preview.actions[1]
+            .inherited
+            .iter()
+            .any(|field| field == "permissionMode" || field == "model")
+    );
+}
+
+#[test]
+fn refuses_a_declaration_outside_the_launch_envelope_or_agent_catalog() {
+    let mut elsewhere = action("elsewhere", WorkflowActionKind::Agent);
+    elsewhere.settings.executor_id = Some("remote-b".into());
+    let mut same = action("same", WorkflowActionKind::Agent);
+    same.settings.project_path = Some("/projects/synthetic".into());
+    let mut missing = action("missing", WorkflowActionKind::Agent);
+    missing.settings.agent_id = Some("agent-missing".into());
+    let program = program(vec![elsewhere, same, missing]);
+    let preview = preview(
+        &program,
+        &defaults(PermissionMode::Default),
+        &catalogs(&[("agent-a", true, true)]),
+    );
+    assert!(!preview.is_launchable());
+    assert_eq!(
+        preview
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code.as_str())
+            .collect::<Vec<_>>(),
+        ["workflow-target-override", "workflow-agent-selection"]
+    );
+    assert_eq!(
+        preview
+            .actions
+            .iter()
+            .map(|action| action.action_id.as_str())
+            .collect::<Vec<_>>(),
+        ["elsewhere", "same"]
+    );
+    assert!(
+        !preview.actions[1]
+            .inherited
+            .contains(&"projectPath".to_owned())
+    );
+}
+
+#[test]
+fn shows_shell_scripts_and_charges_only_effectful_actions() {
+    let mut shell = action("check", WorkflowActionKind::Shell);
+    shell.script = Some("printf synthetic".into());
+    let mut review = action("review", WorkflowActionKind::UserDecision);
+    review.choices = vec![WorkflowChoice {
+        id: "approved".into(),
+        fields: WorkflowSchema::new(),
+    }];
+    let program = program(vec![shell, review]);
+    let preview = preview(&program, &defaults(PermissionMode::Default), &BTreeMap::new());
+    assert!(preview.is_launchable(), "{:?}", preview.diagnostics);
+    let [shell, review] = preview.actions.as_slice() else {
+        panic!("two actions");
+    };
+    assert_eq!(shell.script.as_deref(), Some("printf synthetic"));
+    assert_eq!(shell.settings.executor_id.as_deref(), Some("local"));
+    assert_eq!(shell.max_activations, 6);
+    assert_eq!(review.settings, WorkflowSettings::default());
+    assert!(review.inherited.is_empty());
+    assert_eq!(review.max_activations, 0);
+}
+
+#[test]
+fn classifies_each_declared_fork_pair_before_launch() {
+    let write = action("write", WorkflowActionKind::Agent);
+    let mut fix = action("fix", WorkflowActionKind::Agent);
+    fix.fork_sources = vec!["write".into(), "fix".into(), "review".into()];
+    let mut other = action("other", WorkflowActionKind::Agent);
+    other.settings.agent_id = Some("agent-b".into());
+    other.fork_sources = vec!["write".into()];
+    let mut wider = action("wider", WorkflowActionKind::Agent);
+    wider.settings.permission_mode = Some(PermissionMode::BypassPermissions);
+    wider.fork_sources = vec!["write".into()];
+    let review = action("review", WorkflowActionKind::UserDecision);
+    let program = program(vec![write, fix, other, wider, review]);
+    let statuses = |catalogs: &BTreeMap<String, Value>| {
+        preview(&program, &defaults(PermissionMode::Default), catalogs)
+            .fork_pairs
+            .into_iter()
+            .map(|pair| {
+                (
+                    format!("{}->{}", pair.source_action_id, pair.target_action_id),
+                    pair.status,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    use WorkflowForkSupport::*;
+    assert_eq!(
+        statuses(&catalogs(&[("agent-a", true, true), ("agent-b", true, true)])),
+        [
+            ("write->fix".to_owned(), Supported),
+            ("fix->fix".to_owned(), Supported),
+            ("review->fix".to_owned(), Refused),
+            ("write->other".to_owned(), Refused),
+            ("write->wider".to_owned(), Refused),
+        ]
+    );
+    assert_eq!(
+        statuses(&catalogs(&[("agent-a", true, false), ("agent-b", true, false)]))[0],
+        ("write->fix".to_owned(), Unverified)
+    );
+    assert_eq!(
+        statuses(&catalogs(&[("agent-a", false, false), ("agent-b", false, false)]))[0],
+        ("write->fix".to_owned(), Refused)
+    );
+}

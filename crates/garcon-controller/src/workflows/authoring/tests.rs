@@ -8,14 +8,14 @@ use garcon_contract::{
     error_codes::ErrorCode,
     workflows::{
         WorkflowBundle, WorkflowFixture, WorkflowLimits, WorkflowObservation,
-        WorkflowSimulationKind, WorkflowSimulationStatus,
+        WORKFLOW_MAX_BUNDLE_FILES, WorkflowSimulationKind, WorkflowSimulationStatus,
     },
 };
 use garcon_http::routes::workflows::WorkflowPrincipal;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-use crate::workflows::{evaluation_worker::EvaluationInterrupt, limits::MAX_BUNDLE_FILES};
+use crate::workflows::evaluation_worker::EvaluationInterrupt;
 
 #[derive(Default)]
 struct RecordingEvaluator {
@@ -143,7 +143,7 @@ async fn evaluates_drafts_on_the_authoring_worker_with_server_capped_limits() {
 async fn refuses_oversized_drafts_and_scenarios_without_evaluating() {
     let (evaluator, service) = service();
     for oversized in [
-        bundle(MAX_BUNDLE_FILES + 1, 1),
+        bundle(WORKFLOW_MAX_BUNDLE_FILES + 1, 1),
         bundle(2, 600 * 1024),
         WorkflowBundle {
             entry: "e".repeat(513),

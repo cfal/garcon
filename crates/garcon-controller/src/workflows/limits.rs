@@ -1,9 +1,13 @@
 use garcon_base::domain_error::DomainError;
-use garcon_contract::{error_codes::ErrorCode, workflows::WorkflowBundle};
+use garcon_contract::{
+    error_codes::ErrorCode,
+    workflows::{
+        WORKFLOW_MAX_BUNDLE_BYTES as MAX_BUNDLE_BYTES,
+        WORKFLOW_MAX_BUNDLE_FILES as MAX_BUNDLE_FILES,
+        WORKFLOW_MAX_BUNDLE_PATH_BYTES as MAX_BUNDLE_PATH_BYTES, WorkflowBundle,
+    },
+};
 
-pub(crate) const MAX_BUNDLE_FILES: usize = 64;
-pub(crate) const MAX_BUNDLE_PATH_BYTES: usize = 512;
-pub(crate) const MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 pub(crate) const MAX_SCENARIO_FIXTURES: usize = 1024;
 pub(crate) const MAX_SIMULATED_OPERATIONS: u32 = 1000;
 
