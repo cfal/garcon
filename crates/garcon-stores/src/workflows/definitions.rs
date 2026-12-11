@@ -208,6 +208,10 @@ fn published(row: &rusqlite::Row<'_>) -> rusqlite::Result<PublishedRevision> {
     })
 }
 
+pub(crate) fn lower(cursor: Option<Cursor>) -> i64 {
+    cursor.map_or(0, |cursor| i64::try_from(cursor).unwrap_or(i64::MAX))
+}
+
 pub(crate) fn upper(cursor: Option<Cursor>) -> i64 {
     cursor.map_or(i64::MAX, |cursor| i64::try_from(cursor).unwrap_or(i64::MAX))
 }

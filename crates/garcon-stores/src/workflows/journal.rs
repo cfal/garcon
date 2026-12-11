@@ -11,9 +11,9 @@ use super::{
         attempt_status, operation_kind, operation_origin, operation_status, read_attempt_status,
         read_operation_kind, read_operation_origin, read_operation_status, run_status,
     },
-    definitions::page,
+    definitions::{lower, page},
     errors::{FaultResult, conflict, invalid, limit_reached, not_found, stale_version},
-    identity::{branch_key, occurrence_id, operation_id},
+    identity::{branch_key, checkpoint_id, occurrence_id, operation_id},
     limits::{
         JOURNAL_PAGE_BYTES, JOURNAL_PAGE_ROWS, MAX_ATTEMPTS_PER_OPERATION, MAX_BRANCH_DEPTH,
         MAX_COMMIT_ENTRIES, MAX_RUN_OPERATIONS, MAX_RUN_SIGNALS, PAGE_SIZE,
@@ -721,10 +721,6 @@ fn record_settlement(
     })
 }
 
-fn checkpoint_id(operation_id: &str, attempt: u32) -> String {
-    format!("{operation_id}/checkpoint/{attempt}")
-}
-
 fn mint_checkpoint(
     db: &Connection,
     changes: &mut Changes,
@@ -1183,17 +1179,18 @@ pub(crate) fn close_intake(
         });
     }
     state.require_admitting()?;
-    attempt_state(
+    let settled = attempt_state(
         db,
         &request.run_id,
         &request.producer_operation_id,
         request.attempt,
     )?;
-    if operation_state(db, &request.run_id, &request.producer_operation_id)?.attempts
-        != request.attempt
+    if settled != AttemptStatus::Succeeded
+        || operation_state(db, &request.run_id, &request.producer_operation_id)?.attempts
+            != request.attempt
     {
         return Err(conflict(
-            "Only the producer's latest attempt can close its intake.",
+            "Only the producer's latest successful attempt can close its intake.",
         ));
     }
     let (sequence, version) = append_event(
@@ -1237,11 +1234,8 @@ pub(crate) fn events(
         "SELECT sequence, version, at, payload_json FROM workflow_events
          WHERE run_id = ? AND sequence > ? ORDER BY sequence LIMIT ?",
     )?;
-    let mut selected = statement.query(params![
-        run_id,
-        Int(after.unwrap_or(0)),
-        JOURNAL_PAGE_ROWS as i64 + 1
-    ])?;
+    let mut selected =
+        statement.query(params![run_id, lower(after), JOURNAL_PAGE_ROWS as i64 + 1])?;
     let (mut events, mut bytes, mut more) = (Vec::new(), 0usize, false);
     while let Some(row) = selected.next()? {
         let payload: String = row.get(3)?;
@@ -1279,7 +1273,7 @@ pub(crate) fn operations(
         "SELECT ordinal, id, branch_key, sequence, action_id, occurrence, kind, status, intent_digest,
                 data_json, fork_source, causes_json, attempts, result_sequence, created_version, origin
          FROM workflow_operations WHERE run_id = ? AND ordinal > ? ORDER BY ordinal LIMIT ?",
-        params![run_id, Int(after.unwrap_or(0)), PAGE_SIZE as i64 + 1],
+        params![run_id, lower(after), PAGE_SIZE as i64 + 1],
         |row| {
             Ok((
                 uint(row, 0)?,
@@ -1319,7 +1313,7 @@ pub(crate) fn attempts(
                     reason, late_outcome_json, {RESERVATION_COLUMNS}
              FROM workflow_attempts WHERE run_id = ? AND sequence > ? ORDER BY sequence LIMIT ?"
         ),
-        params![run_id, Int(after.unwrap_or(0)), PAGE_SIZE as i64 + 1],
+        params![run_id, lower(after), PAGE_SIZE as i64 + 1],
         |row| {
             Ok((
                 uint(row, 0)?,
