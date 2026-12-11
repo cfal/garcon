@@ -31,7 +31,7 @@ fn declarations_and_fixtures_require_live_signal_names_and_item_keys() {
                 .any(|d| d.message.contains("must match"))
         );
     }
-    for invalid in ["key ", " key", "a\nb", "a\tb"] {
+    for invalid in ["key ", " key", "a\nb", "a\tb", "a\u{7f}b", "a\u{85}b"] {
         let run = simulate(&request(
             FAN_OUT,
             json!({"topic":"test"}),

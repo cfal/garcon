@@ -3,7 +3,7 @@ use serde::Serialize;
 
 use crate::{
     chat_types::AssistantMessage,
-    garcon_command_envelope::{invalid_text_controls, parse_garcon_xml_envelope},
+    garcon_command_envelope::parse_garcon_xml_envelope,
 };
 
 const GARCON_WORKFLOW_SIGNAL_NAME: &str = "garcon-workflow-signal";
@@ -113,8 +113,7 @@ pub fn is_item_key(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= WORKFLOW_SIGNAL_KEY_MAX_BYTES
         && value.trim() == value
-        && !invalid_text_controls(value)
-        && !value.contains(['\t', '\r', '\n'])
+        && !value.chars().any(char::is_control)
 }
 
 #[cfg(test)]
