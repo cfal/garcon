@@ -40,6 +40,7 @@ mod tags;
 mod template_tokens;
 mod terminal;
 mod terminal_error;
+mod terminal_framing;
 mod ticket_validation_cases;
 mod tickets;
 mod transcript_page_cases;

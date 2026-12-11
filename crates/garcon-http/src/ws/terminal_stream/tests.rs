@@ -660,7 +660,7 @@ async fn bounds_a_noisy_terminal_without_closing_other_multiplexed_sessions() {
 
 #[tokio::test]
 async fn fragments_large_replay_while_backpressured_without_closing_the_socket() {
-    use garcon_base::terminal_framing::TERMINAL_STREAM_TARGET_MESSAGE_BYTES;
+    use garcon_contract::terminal::framing::TERMINAL_STREAM_TARGET_MESSAGE_BYTES;
 
     LocalSet::new()
         .run_until(async {
