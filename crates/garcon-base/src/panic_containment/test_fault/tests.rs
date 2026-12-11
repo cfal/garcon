@@ -272,3 +272,132 @@ fn a_blocking_point_holds_a_runtime_thread_until_release() {
     releaser.join().unwrap();
     assert_eq!(reached, Reached::Proceed);
 }
+
+#[tokio::test]
+async fn a_releaser_releases_a_held_point_from_another_thread() {
+    let mut gate = hold(SITE, "releaser");
+    let worker = tokio::task::spawn_blocking(|| reach_blocking(SITE, "releaser"));
+    timeout(WAIT, gate.entered()).await.unwrap();
+    let releaser = gate.releaser();
+    std::thread::spawn(move || releaser.release())
+        .join()
+        .unwrap();
+    assert_eq!(
+        timeout(WAIT, worker).await.unwrap().unwrap(),
+        Reached::Proceed
+    );
+    gate.release();
+}
+
+#[tokio::test]
+async fn dropping_a_held_gate_frees_its_point_while_a_releaser_lives() {
+    let mut gate = hold(SITE, "releaser.dropped");
+    let _releaser = gate.releaser();
+    let worker = tokio::task::spawn_blocking(|| reach_blocking(SITE, "releaser.dropped"));
+    timeout(WAIT, gate.entered()).await.unwrap();
+    drop(gate);
+    assert_eq!(
+        timeout(WAIT, worker).await.unwrap().unwrap(),
+        Reached::Proceed
+    );
+}
+
+#[test]
+fn has_entered_reports_entry_without_blocking() {
+    let mut gate = pass(SITE, "has_entered");
+    assert!(!gate.has_entered());
+    assert_eq!(reach_blocking(SITE, "has_entered"), Reached::Proceed);
+    assert!(gate.has_entered());
+    assert!(gate.has_entered());
+}
+
+#[tokio::test]
+async fn release_resumed_returns_after_the_held_point_resumes() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let resumed = std::rc::Rc::new(std::cell::Cell::new(false));
+            let mut gate = hold(SITE, "resumed");
+            let point = tokio::task::spawn_local({
+                let resumed = resumed.clone();
+                async move {
+                    let reached = reach(SITE, "resumed").await;
+                    resumed.set(true);
+                    reached
+                }
+            });
+            timeout(WAIT, gate.entered()).await.unwrap();
+            assert!(!resumed.get());
+            timeout(WAIT, gate.release_resumed()).await.unwrap();
+            assert!(resumed.get());
+            assert_eq!(point.await.unwrap(), Reached::Proceed);
+        })
+        .await;
+}
+
+#[test]
+fn a_lazy_scope_is_built_only_to_meet_an_armed_gate() {
+    let _failing = fail(SITE, "lazy");
+    assert_eq!(reach_blocking_with(SITE, || "lazy"), Reached::Fail);
+    assert_eq!(
+        reach_blocking_with(SITE, || "lazy.elsewhere"),
+        Reached::Proceed
+    );
+}
+
+#[tokio::test]
+async fn an_async_lazy_scope_meets_its_gate() {
+    let _failing = fail(SITE, "lazy.async");
+    assert_eq!(reach_with(SITE, || "lazy.async").await, Reached::Fail);
+}
+
+#[test]
+fn a_stored_scope_reaches_its_gate_and_an_absent_scope_proceeds() {
+    let _failing = fail_all(SITE, "stored");
+    let stored = Scope::new(|| Some("stored"));
+    let absent = Scope::new(|| None::<&str>);
+    assert_eq!(reach_blocking_scoped(SITE, &stored), Reached::Fail);
+    assert_eq!(reach_blocking_scoped(SITE, &absent), Reached::Proceed);
+}
+
+#[tokio::test]
+async fn an_async_stored_scope_reaches_its_gate() {
+    let _failing = fail(SITE, "stored.async");
+    let stored = Scope::new(|| Some("stored.async"));
+    assert_eq!(reach_scoped(SITE, &stored).await, Reached::Fail);
+}
+
+#[tokio::test]
+#[should_panic(expected = "only after the point has entered it")]
+async fn release_resumed_refuses_a_gate_its_point_never_entered() {
+    hold(SITE, "resumed.unentered").release_resumed().await;
+}
+
+#[tokio::test]
+async fn a_cancelled_held_point_unblocks_release_resumed() {
+    let mut gate = hold(SITE, "resumed.cancelled");
+    let cancel = CancellationToken::new();
+    let point = tokio::spawn({
+        let cancel = cancel.clone();
+        async move { reach_cancellable(SITE, "resumed.cancelled", &cancel).await }
+    });
+    timeout(WAIT, gate.entered()).await.unwrap();
+    cancel.cancel();
+    assert_eq!(timeout(WAIT, point).await.unwrap().unwrap(), None);
+    timeout(WAIT, gate.release_resumed()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_dropped_held_point_unblocks_release_resumed() {
+    let mut gate = hold(SITE, "resumed.dropped");
+    let point = tokio::spawn(async { reach(SITE, "resumed.dropped").await });
+    timeout(WAIT, gate.entered()).await.unwrap();
+    point.abort();
+    assert!(
+        timeout(WAIT, point)
+            .await
+            .unwrap()
+            .unwrap_err()
+            .is_cancelled()
+    );
+    timeout(WAIT, gate.release_resumed()).await.unwrap();
+}

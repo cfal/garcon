@@ -107,9 +107,14 @@ impl ArmedGate {
 }
 
 enum GateAction {
-    Hold(oneshot::Receiver<Settle>),
+    Hold {
+        released: oneshot::Receiver<Settle>,
+        resumed: oneshot::Sender<()>,
+    },
     Settle(Settle),
 }
+
+type ReleaseSlot = Arc<Mutex<Option<oneshot::Sender<Settle>>>>;
 
 #[derive(Clone, Copy)]
 enum Settle {
@@ -132,12 +137,29 @@ impl Settle {
 pub struct Gate {
     id: u64,
     entered: Option<oneshot::Receiver<()>>,
-    release: Option<oneshot::Sender<Settle>>,
+    release: ReleaseSlot,
+    resumed: Option<oneshot::Receiver<()>>,
+}
+
+#[derive(Clone)]
+pub struct GateReleaser {
+    release: ReleaseSlot,
 }
 
 pub fn hold(site: &'static str, scope: &(impl AsRef<OsStr> + ?Sized)) -> Gate {
-    let (release, held) = oneshot::channel();
-    arm(site, scope.as_ref(), GateAction::Hold(held), Some(release))
+    let (release, released) = oneshot::channel();
+    let (resumed_point, resumed) = oneshot::channel();
+    let mut gate = arm(
+        site,
+        scope.as_ref(),
+        GateAction::Hold {
+            released,
+            resumed: resumed_point,
+        },
+        Some(release),
+    );
+    gate.resumed = Some(resumed);
+    gate
 }
 
 pub fn pass(site: &'static str, scope: &(impl AsRef<OsStr> + ?Sized)) -> Gate {
@@ -173,7 +195,8 @@ fn arm(
     Gate {
         id,
         entered: Some(reached),
-        release,
+        release: Arc::new(Mutex::new(release)),
+        resumed: None,
     }
 }
 
@@ -259,8 +282,42 @@ impl Gate {
         }
     }
 
+    pub fn has_entered(&mut self) -> bool {
+        let Some(entered) = self.entered.as_mut() else {
+            return true;
+        };
+        match entered.try_recv() {
+            Ok(()) => {
+                self.entered = None;
+                true
+            }
+            Err(oneshot::error::TryRecvError::Empty) => false,
+            Err(oneshot::error::TryRecvError::Closed) => {
+                panic!("an armed gate is spent only by its point")
+            }
+        }
+    }
+
+    pub fn releaser(&self) -> GateReleaser {
+        GateReleaser {
+            release: self.release.clone(),
+        }
+    }
+
     pub fn release(self) {
         self.settle(Settle::Proceed);
+    }
+
+    pub async fn release_resumed(mut self) {
+        assert!(
+            self.has_entered(),
+            "a gate awaits its point's resumption only after the point has entered it"
+        );
+        let resumed = self.resumed.take();
+        self.settle(Settle::Proceed);
+        if let Some(resumed) = resumed {
+            let _ = resumed.await;
+        }
     }
 
     pub fn release_failing(self) {
@@ -279,16 +336,31 @@ impl Gate {
         self.settle(settle);
     }
 
-    fn settle(mut self, settle: Settle) {
-        if let Some(release) = self.release.take() {
-            let _ = release.send(settle);
-        }
+    fn settle(self, settle: Settle) {
+        send_settle(&self.release, settle);
+    }
+}
+
+impl GateReleaser {
+    pub fn release(&self) {
+        send_settle(&self.release, Settle::Proceed);
+    }
+}
+
+fn send_settle(release: &ReleaseSlot, settle: Settle) {
+    let release = release
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some(release) = release {
+        let _ = release.send(settle);
     }
 }
 
 impl Drop for Gate {
     fn drop(&mut self) {
         disarm(self.id);
+        send_settle(&self.release, Settle::Proceed);
     }
 }
 
@@ -319,13 +391,22 @@ fn take(site: &'static str, scope: &OsStr) -> Option<GateAction> {
     }
 }
 
+fn resumed(settle: Settle, resumed: oneshot::Sender<()>) -> Settle {
+    let _ = resumed.send(());
+    settle
+}
+
 pub fn reach_blocking(site: &'static str, scope: &(impl AsRef<OsStr> + ?Sized)) -> Reached {
     let settle = match take(site, scope.as_ref()) {
         None => Settle::Proceed,
         Some(GateAction::Settle(settle)) => settle,
-        Some(GateAction::Hold(release)) => {
-            futures::executor::block_on(release).unwrap_or(Settle::Proceed)
-        }
+        Some(GateAction::Hold {
+            released,
+            resumed: point,
+        }) => resumed(
+            futures::executor::block_on(released).unwrap_or(Settle::Proceed),
+            point,
+        ),
     };
     settle.reached(site)
 }
@@ -334,9 +415,51 @@ pub async fn reach(site: &'static str, scope: &(impl AsRef<OsStr> + ?Sized)) -> 
     let settle = match take(site, scope.as_ref()) {
         None => Settle::Proceed,
         Some(GateAction::Settle(settle)) => settle,
-        Some(GateAction::Hold(release)) => release.await.unwrap_or(Settle::Proceed),
+        Some(GateAction::Hold {
+            released,
+            resumed: point,
+        }) => resumed(released.await.unwrap_or(Settle::Proceed), point),
     };
     settle.reached(site)
+}
+
+pub fn reach_blocking_with<S: AsRef<OsStr>>(
+    site: &'static str,
+    scope: impl FnOnce() -> S,
+) -> Reached {
+    if ARMED_GATES.load(Ordering::Relaxed) == 0 {
+        return Reached::Proceed;
+    }
+    reach_blocking(site, &scope())
+}
+
+pub async fn reach_with<S: AsRef<OsStr>>(site: &'static str, scope: impl FnOnce() -> S) -> Reached {
+    if ARMED_GATES.load(Ordering::Relaxed) == 0 {
+        return Reached::Proceed;
+    }
+    reach(site, &scope()).await
+}
+
+pub struct Scope(Option<OsString>);
+
+impl Scope {
+    pub fn new<S: Into<OsString>>(scope: impl FnOnce() -> Option<S>) -> Self {
+        Self(scope().map(Into::into))
+    }
+}
+
+pub fn reach_blocking_scoped(site: &'static str, scope: &Scope) -> Reached {
+    match &scope.0 {
+        Some(scope) => reach_blocking(site, scope),
+        None => Reached::Proceed,
+    }
+}
+
+pub async fn reach_scoped(site: &'static str, scope: &Scope) -> Reached {
+    match &scope.0 {
+        Some(scope) => reach(site, scope).await,
+        None => Reached::Proceed,
+    }
 }
 
 pub async fn reach_cancellable(
@@ -347,10 +470,13 @@ pub async fn reach_cancellable(
     let settle = match take(site, scope.as_ref()) {
         None => Settle::Proceed,
         Some(GateAction::Settle(settle)) => settle,
-        Some(GateAction::Hold(release)) => tokio::select! {
+        Some(GateAction::Hold {
+            released,
+            resumed: point,
+        }) => tokio::select! {
             biased;
             () = cancel.cancelled() => return None,
-            released = release => released.unwrap_or(Settle::Proceed),
+            settle = released => resumed(settle.unwrap_or(Settle::Proceed), point),
         },
     };
     Some(settle.reached(site))
