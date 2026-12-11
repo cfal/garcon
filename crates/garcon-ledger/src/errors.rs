@@ -1,4 +1,4 @@
-use std::error::Error;
+use std::{error::Error, fmt, io, sync::Arc};
 
 use garcon_base::{
     domain_error::as_domain_error,
@@ -18,6 +18,28 @@ use crate::{
     failure_fences::SharedLedgerFailure,
     sqlite_operations::{QueryFailure, SqliteError, TransactionFailure},
 };
+
+#[derive(Debug)]
+pub(crate) struct BlockReadFailure(pub Arc<io::Error>);
+
+impl fmt::Display for BlockReadFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "Transcript block BLOB read failed: {}", self.0)
+    }
+}
+
+impl Error for BlockReadFailure {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(io_or_sqlite_cause(&self.0))
+    }
+}
+
+pub(crate) fn io_or_sqlite_cause(error: &io::Error) -> &(dyn Error + 'static) {
+    error
+        .get_ref()
+        .and_then(|cause| cause.downcast_ref::<rusqlite::Error>())
+        .map_or(error as &dyn Error, |cause| cause)
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum LedgerError {

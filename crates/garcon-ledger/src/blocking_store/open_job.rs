@@ -15,7 +15,7 @@ use crate::{
         CloseStaging, LedgerSynchronous, close_connection_with_staging, open_connection_observed,
     },
     directories::resolve_ledger_file,
-    errors::{LedgerError, safe_fence_diagnostic},
+    errors::{BlockReadFailure, LedgerError, io_or_sqlite_cause, safe_fence_diagnostic},
     sqlite_operations::{QueryFailure, SqliteError, TransactionFailure},
 };
 
@@ -31,13 +31,8 @@ pub(super) struct OpenRequest {
     pub(super) probes: super::tests::OpenProbes,
 }
 
-#[derive(Debug, Clone, thiserror::Error)]
-#[error("{message}")]
-pub struct ProbeFailure {
-    kind: io::ErrorKind,
-    os_code: Option<i32>,
-    message: String,
-}
+#[derive(Debug, Clone)]
+pub struct ProbeFailure(Arc<io::Error>);
 
 #[derive(Debug, Clone)]
 pub(crate) struct OpenFailure(Arc<OpenCause>);
@@ -95,7 +90,7 @@ impl OpenRequest {
             match resolve_ledger_file(&directory) {
                 Ok(file) if !file.existed => return OpenOutcome::Missing,
                 Ok(_) => {}
-                Err(error) => return OpenOutcome::ProbeFailed(ProbeFailure::from_io(&error)),
+                Err(error) => return OpenOutcome::ProbeFailed(ProbeFailure(Arc::new(error))),
             }
         }
         #[cfg(test)]
@@ -110,8 +105,17 @@ impl OpenRequest {
             &mut observer,
         ) {
             Ok(entry) => OpenOutcome::Opened(entry),
-            Err(error) => OpenOutcome::Failed(OpenFailure::capture(error)),
+            Err(error) => classify_open_failure(error),
         }
+    }
+}
+
+fn classify_open_failure(error: Box<dyn Error>) -> OpenOutcome {
+    let block_read = std::iter::successors(Some(error.as_ref()), |&cause| cause.source())
+        .find_map(|cause| cause.downcast_ref::<BlockReadFailure>());
+    match block_read {
+        Some(read) => OpenOutcome::ProbeFailed(ProbeFailure(read.0.clone())),
+        None => OpenOutcome::Failed(OpenFailure::capture(error)),
     }
 }
 
@@ -176,23 +180,27 @@ pub(super) fn lost_close(error: &tokio::task::JoinError) -> OpenFailure {
 }
 
 impl ProbeFailure {
-    fn from_io(error: &io::Error) -> Self {
-        Self {
-            kind: error.kind(),
-            os_code: error.raw_os_error(),
-            message: error.to_string(),
-        }
-    }
-
     pub fn kind(&self) -> io::ErrorKind {
-        self.kind
+        self.0.kind()
     }
 
     pub fn to_io_error(&self) -> io::Error {
-        self.os_code.map_or_else(
-            || io::Error::new(self.kind, self.message.clone()),
+        self.0.raw_os_error().map_or_else(
+            || io::Error::new(self.kind(), self.0.clone()),
             io::Error::from_raw_os_error,
         )
+    }
+}
+
+impl fmt::Display for ProbeFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+impl Error for ProbeFailure {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(io_or_sqlite_cause(&self.0))
     }
 }
 

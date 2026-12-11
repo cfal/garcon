@@ -183,6 +183,8 @@ pub enum BlockError {
     Compression(#[source] io::Error),
     #[error("Transcript block decompression failed: {0}")]
     Decompression(#[source] io::Error),
+    #[error("Transcript block input read failed: {0}")]
+    Read(#[source] io::Error),
     #[error("Transcript block holds {actual} bytes where {expected} were recorded")]
     SizeMismatch { expected: u64, actual: u64 },
     #[error("Transcript block layout version {0} is not supported")]
@@ -294,13 +296,13 @@ pub fn open_block_kind_from(
     extent: BlockExtent,
     payload_zstd: impl io::Read,
 ) -> Result<String, BlockError> {
-    let mut payload_zstd = io::Read::take(payload_zstd, PEEK_INPUT_BUDGET);
+    let mut payload_zstd = io::Read::take(PeekInput(payload_zstd), PEEK_INPUT_BUDGET);
     let mut frame_header = [0_u8; FRAME_HEADER_MAX_BYTES];
     let filled = read_available(&mut payload_zstd, &mut frame_header)?;
     let frame_header = frame_header.get(..filled).ok_or(BlockError::Truncated)?;
     let (expected_rows, capacity) = checked_frame(extent, frame_header)?;
     let mut decoder = zstd::stream::read::Decoder::new(io::Read::chain(frame_header, payload_zstd))
-        .map_err(BlockError::Decompression)?;
+        .map_err(peek_read_error)?;
     decoder
         .window_log_max(BLOCK_WINDOW_LOG_MAX)
         .map_err(BlockError::Decompression)?;
@@ -333,6 +335,28 @@ pub fn open_block_kind_from(
     String::from_utf8(kind).map_err(|_| BlockError::InvalidUtf8)
 }
 
+struct PeekInput<R>(R);
+
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+struct PeekInputError(io::Error);
+
+impl<R: io::Read> io::Read for PeekInput<R> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.0
+            .read(bytes)
+            .map_err(|error| io::Error::new(error.kind(), PeekInputError(error)))
+    }
+}
+
+fn peek_read_error(error: io::Error) -> BlockError {
+    match error.downcast::<PeekInputError>() {
+        Ok(input) => BlockError::Read(input.0),
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => BlockError::Truncated,
+        Err(error) => BlockError::Decompression(error),
+    }
+}
+
 fn read_available(reader: &mut impl io::Read, buffer: &mut [u8]) -> Result<usize, BlockError> {
     let mut filled = 0;
     while let Some(rest) = buffer.get_mut(filled..).filter(|rest| !rest.is_empty()) {
@@ -340,20 +364,14 @@ fn read_available(reader: &mut impl io::Read, buffer: &mut [u8]) -> Result<usize
             Ok(0) => break,
             Ok(read) => filled += read,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(error) => return Err(BlockError::Decompression(error)),
+            Err(error) => return Err(peek_read_error(error)),
         }
     }
     Ok(filled)
 }
 
 fn read_prefix(reader: &mut impl io::Read, buffer: &mut [u8]) -> Result<(), BlockError> {
-    reader.read_exact(buffer).map_err(|error| {
-        if error.kind() == io::ErrorKind::UnexpectedEof {
-            BlockError::Truncated
-        } else {
-            BlockError::Decompression(error)
-        }
-    })
+    reader.read_exact(buffer).map_err(peek_read_error)
 }
 
 fn checked_frame(extent: BlockExtent, payload_zstd: &[u8]) -> Result<(usize, usize), BlockError> {

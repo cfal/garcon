@@ -13,7 +13,7 @@ use crate::{
 };
 
 mod result_code_names;
-use result_code_names::sqlite_code_name;
+pub(crate) use result_code_names::sqlite_code_name;
 
 pub type LedgerResult<T> = Result<T, Box<dyn Error>>;
 

@@ -3,8 +3,8 @@ use std::{error::Error, io};
 use garcon_base::errors::{DiagnosticError, ErrorInput, diagnostic_error_code};
 
 use crate::{
-    errors::{LedgerError, UNDECODABLE_LEDGER_ROW, UndecodableLedgerRowError},
-    sqlite_operations::SqliteError,
+    errors::{BlockReadFailure, LedgerError, UNDECODABLE_LEDGER_ROW, UndecodableLedgerRowError},
+    sqlite_operations::{SqliteError, sqlite_code_name},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,8 +175,10 @@ impl Diagnosis {
     fn of(error: &(dyn Error + 'static)) -> Self {
         let mut first_code = None;
         let mut disk_full = false;
+        let mut block_read = false;
         let mut cause = Some(error);
         while let Some(current) = cause {
+            block_read |= current.is::<BlockReadFailure>();
             if current.is::<UndecodableLedgerRowError>() {
                 return Self {
                     code: UNDECODABLE_LEDGER_ROW.into(),
@@ -202,7 +204,7 @@ impl Diagnosis {
             if let Some(sqlite) = current.downcast_ref::<SqliteError>()
                 && let Some(code) = sqlite.diagnostic_metadata().code
             {
-                if is_corrupt_sqlite_code(code) {
+                if !block_read && is_corrupt_sqlite_code(code) {
                     return Self {
                         code: code.into(),
                         corrupt: true,
@@ -216,19 +218,25 @@ impl Diagnosis {
             if let Some(sqlite) = current.downcast_ref::<rusqlite::Error>()
                 && let Some(code) = sqlite.sqlite_error_code()
             {
-                if matches!(
-                    code,
-                    rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
-                ) {
+                let name = sqlite
+                    .sqlite_extended_error_code()
+                    .and_then(sqlite_code_name);
+                let code_name = || name.map_or_else(|| format!("{code:?}"), str::to_owned);
+                if !block_read
+                    && matches!(
+                        code,
+                        rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
+                    )
+                {
                     return Self {
-                        code: format!("{code:?}"),
+                        code: code_name(),
                         corrupt: true,
                         unreadable_row: false,
                         disk_full: false,
                     };
                 }
                 disk_full |= code == rusqlite::ErrorCode::DiskFull;
-                first_code.get_or_insert_with(|| format!("{code:?}"));
+                first_code.get_or_insert_with(code_name);
             }
             if let Some(io) = current.downcast_ref::<io::Error>() {
                 disk_full |= is_disk_full_io(io);

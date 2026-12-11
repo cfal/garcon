@@ -517,3 +517,36 @@ fn a_kind_peek_reads_no_more_than_one_zstd_block_of_input() {
     assert!(open_block(extent, &padded).is_ok());
     assert!(open_block_kind(extent, &padded).is_err());
 }
+
+#[test]
+fn a_kind_peek_preserves_input_failures_before_and_after_the_frame_header() {
+    struct FailsRead;
+
+    impl io::Read for FailsRead {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "synthetic input failure",
+            ))
+        }
+    }
+
+    let row = BlockRowRef {
+        kind: "a synthetic row kind that does not fit in the frame header",
+        at: "2030-01-01T00:00:00.000Z",
+        client_message_id: None,
+        payload_json: "{}",
+    };
+    let block = seal(1, &[row]);
+    for length in [0, FRAME_HEADER_MAX_BYTES] {
+        let prefix = &block.payload_zstd[..length];
+        let input = io::Read::chain(prefix, FailsRead);
+        let error = open_block_kind_from(block.extent, input).unwrap_err();
+        assert!(matches!(
+            error,
+            BlockError::Read(cause)
+                if cause.kind() == io::ErrorKind::UnexpectedEof
+                    && cause.to_string() == "synthetic input failure"
+        ));
+    }
+}

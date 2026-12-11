@@ -1,12 +1,14 @@
-use std::ops::ControlFlow;
+use std::{io, ops::ControlFlow, sync::Arc};
 
+use garcon_base::panic_containment::test_fault::{self, Reached};
 use garcon_js::Number;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, blob::Blob, ffi, params};
 
 use crate::{
     blocks::{BlockError, BlockExtent, BlockRow, open_block, open_block_kind_from},
     codec::StoredLedgerRow,
-    errors::{LedgerCodecError, UndecodableLedgerRowError},
+    errors::{BlockReadFailure, LedgerCodecError, UndecodableLedgerRowError},
+    fault_points,
     sqlite_operations::{LedgerResult, as_error, non_negative_integer},
 };
 
@@ -417,7 +419,14 @@ impl<'a> ViewRows<'a> {
             .db
             .blob_open("main", "transcript_blocks", "payload_zstd", block.id, true)
             .map_err(as_error)?;
-        open_block_kind_from(block.extent, payload).map_err(undecodable)
+        let payload = BlockPayload {
+            payload,
+            view_id: self.view_id,
+        };
+        open_block_kind_from(block.extent, payload).map_err(|error| match error {
+            BlockError::Read(error) => Box::new(BlockReadFailure(Arc::new(error))),
+            error => undecodable(error),
+        })
     }
 
     fn stored(&self, row: BlockRow, ordinal: u64) -> StoredLedgerRow {
@@ -429,6 +438,24 @@ impl<'a> ViewRows<'a> {
             client_message_id: row.client_message_id,
             payload_json: row.payload_json,
         }
+    }
+}
+
+struct BlockPayload<'a> {
+    payload: Blob<'a>,
+    view_id: &'a str,
+}
+
+impl io::Read for BlockPayload<'_> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        if test_fault::reach_blocking(fault_points::BLOCK_BLOB_READ, self.view_id) == Reached::Fail
+        {
+            return Err(io::Error::other(rusqlite::Error::SqliteFailure(
+                ffi::Error::new(ffi::SQLITE_IOERR_READ),
+                None,
+            )));
+        }
+        io::Read::read(&mut self.payload, bytes)
     }
 }
 

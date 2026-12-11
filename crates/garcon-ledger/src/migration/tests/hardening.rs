@@ -1,5 +1,6 @@
 use std::{
     cell::Cell,
+    error::Error,
     fs,
     path::{Path, PathBuf},
     rc::Rc,
@@ -10,11 +11,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use garcon_base::panic_containment::test_fault;
 use rusqlite::{Connection, OpenFlags};
 
 use super::*;
 use crate::{
+    blocks::BLOCK_MAX_ROWS,
     errors::LedgerError,
+    fault_points,
     migration::{
         CustodyGate, CustodyPhase, LedgerMigration, LedgerMigrationOptions, LedgerMigrationPorts,
         builder::{
@@ -28,10 +32,149 @@ use crate::{
         verifier::IndependentVerifier,
         worker::{Job, MigrationWorker, WorkerSteps},
     },
+    store::ProbeFailure,
 };
 
 const CHAT: &str = "chat";
 const VIEW: &str = "chat-view";
+
+#[tokio::test]
+async fn a_blob_read_fault_during_published_read_back_retries_and_migrates() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let view = "cutover-blob-read";
+        let legacy = write_legacy(
+            root.path(),
+            CHAT,
+            view,
+            &vec![assistant("row"); BLOCK_MAX_ROWS],
+        );
+        let target = root.path().join(CHAT).join(V4_LEDGER_FILENAME);
+        let expected = legacy_rows(&legacy);
+        let store = new_store(root.path());
+        registered(&store, &[CHAT]);
+        let mut fault = test_fault::fail(fault_points::BLOCK_BLOB_READ, view);
+        let recorder = Arc::new(Recorder::default());
+        let migration = LedgerMigration::start(
+            &store,
+            Default::default(),
+            LedgerMigrationOptions {
+                startup_delay: Duration::from_secs(3600),
+                builder: recorder.clone(),
+                ..quick_options()
+            },
+        );
+        tokio::time::timeout(WAIT, migration.ensure_migrated(CHAT))
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(WAIT, fault.entered()).await.unwrap();
+        assert_eq!(recorder.built().len(), 2);
+        assert!(!legacy.exists());
+        assert_eq!(v4_rows(&target), expected);
+        migration.close().await;
+        store.close_for_test().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_blob_read_fault_during_managed_cold_open_does_not_fence_the_ledger() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let view = "cold-open-blob-read";
+        let legacy = write_legacy(
+            root.path(),
+            CHAT,
+            view,
+            &vec![assistant("row"); BLOCK_MAX_ROWS],
+        );
+        publish_dual_file(&root.path().join(CHAT));
+        let store = new_store(root.path());
+        registered(&store, &[CHAT]);
+        let key = store.capture_chat_key(CHAT).unwrap();
+        let mut fault = test_fault::fail(fault_points::BLOCK_BLOB_READ, view);
+        let error = store.probe_existing_pinned(&key).await.err().unwrap();
+        let retry = error.downcast_ref::<ProbeFailure>().unwrap();
+        let cause = retry
+            .source()
+            .unwrap()
+            .downcast_ref::<rusqlite::Error>()
+            .unwrap();
+        assert_eq!(
+            cause.sqlite_extended_error_code(),
+            Some(rusqlite::ffi::SQLITE_IOERR_READ)
+        );
+        tokio::time::timeout(WAIT, fault.entered()).await.unwrap();
+
+        let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+        assert_eq!(
+            store.ledger_format_for_pin(&key, &pin).unwrap(),
+            LedgerFormat::V4
+        );
+        assert_eq!(store.current_rows(CHAT).unwrap().len(), BLOCK_MAX_ROWS);
+        assert!(legacy.is_file());
+        drop(pin);
+        store.close_for_test().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_bad_final_block_extent_still_refuses_migration_and_preserves_legacy() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = write_legacy(
+            root.path(),
+            CHAT,
+            VIEW,
+            &vec![assistant("row"); BLOCK_MAX_ROWS],
+        );
+        let before = fs::read(&legacy).unwrap();
+        let store = new_store(root.path());
+        registered(&store, &[CHAT]);
+        let planted = Arc::new(AtomicBool::new(false));
+        let recorder = Arc::new(Recorder::default());
+        let sync = {
+            let planted = planted.clone();
+            move |directory: &Path| {
+                if !planted.swap(true, Ordering::AcqRel) {
+                    let db = Connection::open(directory.join(V4_LEDGER_FILENAME)).unwrap();
+                    let changed = db
+                        .execute(
+                            "UPDATE transcript_blocks SET end_ordinal = end_ordinal - 1",
+                            [],
+                        )
+                        .unwrap();
+                    assert_eq!(changed, 1);
+                    db.close().unwrap();
+                }
+                fsync_directory(directory)
+            }
+        };
+        let migration = LedgerMigration::start(
+            &store,
+            Default::default(),
+            LedgerMigrationOptions {
+                startup_delay: Duration::from_secs(3600),
+                sync_directory: Arc::new(sync),
+                builder: recorder.clone(),
+                ..quick_options()
+            },
+        );
+        for _ in 0..2 {
+            let error = migration.ensure_migrated(CHAT).await.unwrap_err();
+            let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
+            assert_eq!((domain.status, domain.retryable), (422, false));
+        }
+        assert!(planted.load(Ordering::Acquire));
+        assert_eq!(recorder.built().len(), 1);
+        assert_eq!(fs::read(legacy).unwrap(), before);
+        migration.close().await;
+        store.close_for_test().await.unwrap();
+    })
+    .await;
+}
 
 fn legacy_chat(root: &Path) -> (PathBuf, PathBuf, Vec<u8>) {
     let path = write_legacy(root, CHAT, VIEW, &transcript(VIEW, 3));

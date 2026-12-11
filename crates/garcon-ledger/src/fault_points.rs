@@ -6,3 +6,4 @@ pub const PASSIVE_CHECKPOINT_CLOSED: &str = "ledger.passive_checkpoint.closed";
 pub const CLOSE: &str = "ledger.close";
 pub const SHUTDOWN_CLOSE: &str = "ledger.shutdown_close";
 pub const MAINTENANCE_STEP: &str = "ledger.maintenance.step";
+pub const BLOCK_BLOB_READ: &str = "ledger.block.blob_read";
