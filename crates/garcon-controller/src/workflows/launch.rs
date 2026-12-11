@@ -2,12 +2,14 @@ use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
+    time::Duration,
 };
 
 use async_trait::async_trait;
 use garcon_base::domain_error::DomainError;
 use garcon_base::subscription::Subscription;
 use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::project_resolution::ProjectResolution;
 use garcon_contract::{
     settings::RemoteExecutionDefaults,
     start_selection::ResolvedStartSelection,
@@ -18,6 +20,7 @@ use garcon_contract::{
     },
 };
 use garcon_execution::agent_start_selection_service::AgentStartSelectionService;
+use garcon_interface::resources::ExecutorCallOptions;
 use garcon_remote_client::{directory::AgentDirectory, executor_manager::ExecutorManager};
 use garcon_stores::workflows::records::RunSnapshot;
 use garcon_stores::{
@@ -28,12 +31,13 @@ use garcon_stores::{
 use garcon_workflows::SEMANTICS_VERSION;
 use serde::Serialize;
 use serde_json::Value;
+use tokio::time::Instant;
 
 use super::driver::ports::{AdmissionGeneration, ApprovedLaunch, LaunchAdmission, LaunchCheck};
 use super::errors::{conflict, consent_required, not_found, preview_changed};
 use super::preview::{
-    ForkCapabilities, LaunchPreview, LiteralAgent, PreviewContext, ResolvedAction, ResolvedTarget,
-    resolve_launch_preview,
+    ForkCapabilities, LaunchPreview, LiteralAgent, PreviewContext, ProjectKeys, ResolvedAction,
+    ResolvedTarget, resolve_launch_preview,
 };
 
 #[async_trait(?Send)]
@@ -43,6 +47,12 @@ pub(crate) trait LaunchContext {
     fn generation(&self) -> AdmissionGeneration;
     fn literal_agent(&self, executor_id: &str) -> Result<LiteralAgent, String>;
     fn literal_commands(&self, executor_id: &str, agent_id: &str) -> Option<Vec<String>>;
+    async fn project_key(
+        &self,
+        executor_id: &str,
+        requested: &str,
+        timeout: Duration,
+    ) -> Result<String, String>;
     async fn catalog(&self, executor_id: &str, agent_id: &str) -> Option<Value>;
 }
 
@@ -131,6 +141,33 @@ impl LaunchContext for WorkspaceLaunchContext {
 
     fn generation(&self) -> AdmissionGeneration {
         self.generations.current()
+    }
+
+    async fn project_key(
+        &self,
+        executor_id: &str,
+        requested: &str,
+        timeout: Duration,
+    ) -> Result<String, String> {
+        let resolution = self
+            .executors
+            .inspect_project(
+                requested.to_owned(),
+                Some(executor_id),
+                Some(ExecutorCallOptions {
+                    signal: None,
+                    timeout_ms: Some(timeout.as_secs_f64() * 1000.0),
+                    dispatch_deadline: None,
+                }),
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        match resolution {
+            ProjectResolution::Available {
+                effective_project_key,
+            } => Ok(effective_project_key),
+            ProjectResolution::Unavailable { reason } => Err(reason.as_str().to_owned()),
+        }
     }
 
     fn literal_commands(&self, executor_id: &str, agent_id: &str) -> Option<Vec<String>> {
@@ -300,6 +337,7 @@ pub(crate) async fn plan_launch(
             catalogs.insert(pair, catalog);
         }
     }
+    let project_keys = resolve_project_keys(context, request.program, request.target).await;
     let defaults = context.execution_defaults();
     let mut preview = resolve_launch_preview(&PreviewContext {
         program: request.program,
@@ -308,8 +346,10 @@ pub(crate) async fn plan_launch(
         catalogs: &catalogs,
         literals: &literals,
         literal_commands: &literal_commands,
+        project_keys: &project_keys.keys,
         budget: request.budget,
     });
+    preview.diagnostics.extend(project_keys.diagnostic);
     preview
         .diagnostics
         .extend(check_inputs(request.program, request.inputs));
@@ -431,8 +471,8 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
         }
         Ok(ApprovedLaunch {
             executor_id: target.executor_id,
-            requested_project_path: target.project_path.clone(),
             project_path: target.project_path,
+            requested_project_path: target.requested_project_path,
             agent_id: agent.agent_id,
             selection: agent.selection,
             generation,
@@ -451,6 +491,82 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
             return Err(executor_unavailable());
         }
         Ok(())
+    }
+}
+
+pub(crate) const MAX_PROJECT_LOOKUPS: usize = 64;
+pub(crate) const PROJECT_LOOKUP_BUDGET: Duration = Duration::from_secs(10);
+
+struct ResolvedProjectKeys {
+    keys: ProjectKeys,
+    diagnostic: Option<WorkflowDiagnostic>,
+}
+
+async fn resolve_project_keys(
+    context: &dyn LaunchContext,
+    program: &WorkflowProgram,
+    target: &WorkflowTarget,
+) -> ResolvedProjectKeys {
+    let folders = program
+        .actions
+        .iter()
+        .filter(|action| action.kind != WorkflowActionKind::UserDecision)
+        .map(|action| {
+            (
+                action
+                    .settings
+                    .executor_id
+                    .clone()
+                    .unwrap_or_else(|| target.executor_id.clone()),
+                action
+                    .settings
+                    .project_path
+                    .clone()
+                    .unwrap_or_else(|| target.project_path.clone()),
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    if folders.len() > MAX_PROJECT_LOOKUPS {
+        return ResolvedProjectKeys {
+            keys: ProjectKeys::new(),
+            diagnostic: Some(error_diagnostic(
+                "workflow-project-lookups-limit",
+                format!(
+                    "The workflow uses {} executor folders; at most {MAX_PROJECT_LOOKUPS} can be resolved.",
+                    folders.len()
+                ),
+            )),
+        };
+    }
+    let deadline = Instant::now() + PROJECT_LOOKUP_BUDGET;
+    let mut keys = ProjectKeys::new();
+    for (executor_id, requested) in folders {
+        let key = if executor_id.is_empty() || requested.is_empty() {
+            Err("an executor and a folder are required".to_owned())
+        } else {
+            match deadline.checked_duration_since(Instant::now()) {
+                Some(remaining) if !remaining.is_zero() => {
+                    context
+                        .project_key(&executor_id, &requested, remaining)
+                        .await
+                }
+                _ => Err("the folder lookup deadline passed".to_owned()),
+            }
+        };
+        keys.insert((executor_id, requested), key);
+    }
+    ResolvedProjectKeys {
+        keys,
+        diagnostic: None,
+    }
+}
+
+fn error_diagnostic(code: &str, message: String) -> WorkflowDiagnostic {
+    WorkflowDiagnostic {
+        severity: WorkflowSeverity::Error,
+        code: code.to_owned(),
+        message,
+        source: None,
     }
 }
 
@@ -497,7 +613,8 @@ struct LaunchIdentity<'a> {
     semantics_version: &'a str,
     bundle_digest: &'a str,
     inputs_digest: &'a str,
-    target: &'a WorkflowTarget,
+    target_executor_id: &'a str,
+    target_agent_id: &'a str,
     actions: Vec<ActionIdentity<'a>>,
     fork_capabilities: Vec<(&'a str, &'a str, bool)>,
 }
@@ -507,8 +624,8 @@ struct LaunchIdentity<'a> {
 struct ActionIdentity<'a> {
     action_id: &'a str,
     kind: WorkflowActionKind,
-    executor_id: &'a str,
-    project_path: &'a str,
+    executor_id: Option<&'a str>,
+    project_path: Option<&'a str>,
     agent_id: Option<&'a str>,
     selection: Option<&'a ResolvedStartSelection>,
     provider_revision: Option<i64>,
@@ -525,16 +642,18 @@ fn launch_identity_digest(
         semantics_version: SEMANTICS_VERSION,
         bundle_digest,
         inputs_digest,
-        target,
+        target_executor_id: &target.executor_id,
+        target_agent_id: &target.agent_id,
         actions: resolved
             .iter()
             .map(|action| {
                 let agent = action.target.agent.as_ref();
+                let effectful = action.target.kind != WorkflowActionKind::UserDecision;
                 ActionIdentity {
                     action_id: &action.target.action_id,
                     kind: action.target.kind,
-                    executor_id: &action.target.executor_id,
-                    project_path: &action.target.project_path,
+                    executor_id: effectful.then_some(action.target.executor_id.as_str()),
+                    project_path: effectful.then_some(action.target.project_path.as_str()),
                     agent_id: agent.map(|agent| agent.agent_id.as_str()),
                     selection: agent.map(|agent| &agent.selection),
                     provider_revision: agent.and_then(|agent| agent.provider_revision),

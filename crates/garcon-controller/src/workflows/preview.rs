@@ -29,6 +29,7 @@ pub(crate) struct PreviewContext<'a> {
     pub(crate) catalogs: &'a BTreeMap<(String, String), Value>,
     pub(crate) literals: &'a BTreeMap<String, Result<LiteralAgent, String>>,
     pub(crate) literal_commands: &'a BTreeMap<(String, String), Vec<String>>,
+    pub(crate) project_keys: &'a ProjectKeys,
     pub(crate) budget: &'a WorkflowBudget,
 }
 
@@ -45,6 +46,7 @@ pub(crate) struct ResolvedTarget {
     pub(crate) kind: WorkflowActionKind,
     pub(crate) executor_id: String,
     pub(crate) project_path: String,
+    pub(crate) requested_project_path: String,
     pub(crate) agent: Option<ResolvedAgent>,
 }
 
@@ -59,6 +61,7 @@ pub(crate) const MAX_FORK_PAIR_BYTES: usize = 256 << 10;
 const FORK_PAIR_DETAIL_BYTES: usize = 128;
 
 pub(crate) type ForkCapabilities = BTreeMap<(String, String), bool>;
+pub(crate) type ProjectKeys = BTreeMap<(String, String), Result<String, String>>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LaunchPreview {
@@ -126,7 +129,39 @@ fn resolve_action(
         }
     };
     let executor_id = defaulted("executorId", &declared.executor_id, &target.executor_id);
-    let project_path = defaulted("projectPath", &declared.project_path, &target.project_path);
+    let requested_project_path =
+        defaulted("projectPath", &declared.project_path, &target.project_path);
+    let effectful = action.kind != WorkflowActionKind::UserDecision;
+    let project_path = if effectful {
+        match context
+            .project_keys
+            .get(&(executor_id.clone(), requested_project_path.clone()))
+        {
+            Some(Ok(key)) => key.clone(),
+            Some(Err(reason)) => {
+                diagnostics.push(error(
+                    "workflow-project-unavailable",
+                    format!(
+                        "Action {}: folder {requested_project_path} on executor {executor_id} is unavailable: {reason}.",
+                        action.id
+                    ),
+                ));
+                return None;
+            }
+            None => {
+                diagnostics.push(error(
+                    "workflow-project-unavailable",
+                    format!(
+                        "Action {}: folder {requested_project_path} on executor {executor_id} was not resolved.",
+                        action.id
+                    ),
+                ));
+                return None;
+            }
+        }
+    } else {
+        requested_project_path.clone()
+    };
     let mut requires_bypass = false;
     let mut shown = WorkflowSettings {
         executor_id: Some(executor_id.clone()),
@@ -180,7 +215,6 @@ fn resolve_action(
         }
         WorkflowActionKind::UserDecision => None,
     };
-    let effectful = action.kind != WorkflowActionKind::UserDecision;
     let (shown_executor, shown_project) = if effectful {
         (shown.executor_id.clone(), shown.project_path.clone())
     } else {
@@ -208,6 +242,7 @@ fn resolve_action(
                 kind: action.kind,
                 executor_id,
                 project_path,
+                requested_project_path,
                 agent: selection,
             },
             requires_bypass,

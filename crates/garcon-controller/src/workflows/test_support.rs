@@ -1,4 +1,4 @@
-use std::{cell::RefCell, collections::BTreeMap};
+use std::{cell::RefCell, collections::BTreeMap, time::Duration};
 
 use async_trait::async_trait;
 use garcon_base::operation_result::ExecutionOperationResult;
@@ -29,6 +29,8 @@ pub(crate) struct FakeLaunchContext {
     pub(crate) permission_mode: RefCell<PermissionMode>,
     pub(crate) provider_revision: RefCell<i64>,
     pub(crate) generation: RefCell<AdmissionGeneration>,
+    pub(crate) folders: RefCell<BTreeMap<(String, String), Result<String, String>>>,
+    pub(crate) folder_lookups: RefCell<Vec<(String, String)>>,
 }
 
 impl FakeLaunchContext {
@@ -37,6 +39,8 @@ impl FakeLaunchContext {
             permission_mode: RefCell::new(PermissionMode::Default),
             provider_revision: RefCell::new(1),
             generation: RefCell::default(),
+            folders: RefCell::default(),
+            folder_lookups: RefCell::default(),
         }
     }
 }
@@ -58,6 +62,30 @@ impl LaunchContext for FakeLaunchContext {
 
     fn generation(&self) -> AdmissionGeneration {
         *self.generation.borrow()
+    }
+
+    async fn project_key(
+        &self,
+        executor_id: &str,
+        requested: &str,
+        _: Duration,
+    ) -> Result<String, String> {
+        self.folder_lookups
+            .borrow_mut()
+            .push((executor_id.to_owned(), requested.to_owned()));
+        if let Some(resolved) = self
+            .folders
+            .borrow()
+            .get(&(executor_id.to_owned(), requested.to_owned()))
+        {
+            return resolved.clone();
+        }
+        if executor_id == "local" {
+            let trimmed = requested.trim_end_matches('/');
+            Ok(if trimmed.is_empty() { "/" } else { trimmed }.to_owned())
+        } else {
+            Err("executor unavailable".to_owned())
+        }
     }
 
     fn literal_commands(&self, executor_id: &str, agent_id: &str) -> Option<Vec<String>> {
