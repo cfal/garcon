@@ -1,11 +1,13 @@
 use std::{error::Error, rc::Rc};
 
+use async_trait::async_trait;
+
 use garcon_agents_acp::{
     client::AcpClient,
     config_options::{config_option_choices, config_option_value, find_config_option},
     policy::{
         AcpAgentPolicy, AcpPrompt, AcpSessionConfigurationContext, AcpSessionStatePatch,
-        explicit_acp_model,
+        AcpTerminalStatus, explicit_acp_model,
     },
     runtime_types::AcpExecutionRequest,
 };
@@ -14,7 +16,14 @@ use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{PermissionMode, ThinkingMode},
 };
-use garcon_interface::{errors::AgentIntegrationErrorCode as Code, resources::ExecutorResult};
+use garcon_interface::{
+    errors::AgentIntegrationErrorCode as Code,
+    execution::{
+        AgentConfigurationValidation, AgentSessionConfiguration, AgentSessionConfigurationUpdate,
+        AgentSessionConfigurationUpdates,
+    },
+    resources::{ExecutorCallOptions, ExecutorResult},
+};
 use garcon_js::trim;
 use serde_json::{Value, json};
 
@@ -36,6 +45,26 @@ const MODE_OPTION: &str = "mode";
 const MODEL_OPTION: &str = "model";
 const EFFORT_OPTION: &str = "effort";
 const UNNAMED_MODEL: &str = "the current model";
+
+pub struct FxTerminalStatus;
+
+impl AcpTerminalStatus for FxTerminalStatus {
+    fn failure_reason(&self, result: &Value) -> Option<String> {
+        let reason = match result.get("stopReason").and_then(Value::as_str) {
+            Some("end_turn" | "cancelled") => return None,
+            Some("refusal" | "refused") => "Vercel fx refused the prompt.",
+            Some("max_tokens" | "max_output_tokens") => {
+                "Vercel fx stopped after reaching the model output-token limit."
+            }
+            Some("max_turn_requests" | "max_model_turns") => {
+                "Vercel fx stopped after reaching the model turn limit."
+            }
+            Some("yielded") => "Vercel fx yielded without completing the prompt.",
+            _ => "Vercel fx returned an invalid terminal stop reason.",
+        };
+        Some(reason.to_owned())
+    }
+}
 
 pub fn fx_session_permission_mode(options: &Value) -> Option<&str> {
     let mode = find_config_option(options, MODE_OPTION)?;
@@ -110,12 +139,17 @@ fn confirm_model(updated: &Value, expected: &str) -> ExecutorResult<()> {
 }
 
 fn effort_selection(options: &Value, thinking_mode: ThinkingMode) -> ExecutorResult<Option<&str>> {
-    if thinking_mode == ThinkingMode::None {
-        return Ok(None);
-    }
-    let level = thinking_mode.as_str();
-    let offered = find_config_option(options, EFFORT_OPTION)
-        .ok_or_else(|| unsupported_effort(level, session_model(options)))?;
+    let level = if thinking_mode == ThinkingMode::None {
+        "auto"
+    } else {
+        thinking_mode.as_str()
+    };
+    let Some(offered) = find_config_option(options, EFFORT_OPTION) else {
+        if thinking_mode == ThinkingMode::None {
+            return Ok(None);
+        }
+        return Err(unsupported_effort(level, session_model(options)));
+    };
     if config_option_value(offered) == Some(level) {
         return Ok(None);
     }
@@ -187,14 +221,45 @@ fn verify_fx_initialize(initialized: Option<&Value>) -> ExecutorResult<()> {
     Ok(())
 }
 
-async fn configure_session(context: AcpSessionConfigurationContext<'_>) -> ExecutorResult<()> {
-    verify_fx_initialize(context.client.initialize_result().as_ref())?;
-    if context.request.permission_mode != PermissionMode::Default {
+fn require_default_permission_mode(mode: PermissionMode) -> ExecutorResult<()> {
+    if mode != PermissionMode::Default {
         return Err(integration_error(
             Code::OPERATION_UNSUPPORTED,
             "Vercel fx supports only the default permission mode.",
         ));
     }
+    Ok(())
+}
+
+pub struct FxSessionConfiguration;
+
+#[async_trait(?Send)]
+impl AgentConfigurationValidation for FxSessionConfiguration {
+    async fn validate(
+        &self,
+        configuration: AgentSessionConfiguration,
+        _options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        require_default_permission_mode(configuration.permission_mode)
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentSessionConfigurationUpdates for FxSessionConfiguration {
+    async fn apply(
+        &self,
+        _id: &str,
+        configuration: AgentSessionConfigurationUpdate,
+        _previous: AgentSessionConfiguration,
+        _options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        require_default_permission_mode(configuration.configuration.permission_mode)
+    }
+}
+
+async fn configure_session(context: AcpSessionConfigurationContext<'_>) -> ExecutorResult<()> {
+    verify_fx_initialize(context.client.initialize_result().as_ref())?;
+    require_default_permission_mode(context.request.permission_mode)?;
     let mut options = session_options(context.config_options.as_ref())?.clone();
     verify_ask_mode(&options)?;
     let model = model_selection(&options, explicit_acp_model(Some(&context.request.model)))?;
@@ -204,11 +269,21 @@ async fn configure_session(context: AcpSessionConfigurationContext<'_>) -> Execu
         options = updated;
     }
     verify_ask_mode(&options)?;
+    let expected_model = session_model(&options).to_owned();
     let effort = effort_selection(&options, context.request.thinking_mode)?;
     if let Some(effort) = effort {
         let updated =
             set_option(&context.client, &context.session_id, EFFORT_OPTION, effort).await?;
         confirm_effort(&updated, effort)?;
+        verify_ask_mode(&updated)?;
+        if session_model(&updated) != expected_model.as_str() {
+            return Err(integration_error(
+                Code::PROVIDER_FAILURE,
+                format!(
+                    "fx changed the effective model while applying {effort} reasoning effort."
+                ),
+            ));
+        }
         options = updated;
     }
     (context.apply_state)(AcpSessionStatePatch {
@@ -247,6 +322,7 @@ pub fn create_fx_acp_policy(probes: Rc<FxProbes>) -> AcpAgentPolicy {
     });
     policy.args = Some(vec!["acp".into(), "--ask".into()]);
     policy.steering_delivery = Some(crate::steering::fx_steering());
+    policy.terminal_status = Some(Rc::new(FxTerminalStatus));
     policy.client_capabilities = Some(json!({}));
     policy.configure_session = Some(Rc::new(|context| Box::pin(configure_session(context))));
     policy.build_prompt = Some(Rc::new(|request: &AcpExecutionRequest| {
@@ -419,7 +495,7 @@ mod tests {
         let options = options("ask");
         assert_eq!(
             effort_selection(&options, ThinkingMode::None).unwrap(),
-            None
+            Some("auto")
         );
         assert_eq!(
             effort_selection(&options, ThinkingMode::Low).unwrap(),
@@ -433,6 +509,15 @@ mod tests {
             effort_selection(&current, ThinkingMode::High).unwrap(),
             None
         );
+        assert_eq!(
+            effort_selection(&current, ThinkingMode::None).unwrap(),
+            Some("auto")
+        );
+        let automatic = json!([
+            {"id": "effort", "currentValue": "auto", "options": [{"value": "auto"}, {"value": "high"}]}
+        ]);
+        assert_eq!(effort_selection(&automatic, ThinkingMode::None).unwrap(), None);
+        assert_eq!(effort_selection(&json!([]), ThinkingMode::None).unwrap(), None);
         let error = effort_selection(&options, ThinkingMode::Xhigh).unwrap_err();
         assert_eq!(code(error.as_ref()), Some(Code::OPERATION_UNSUPPORTED));
         assert_eq!(
@@ -487,6 +572,28 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn classifies_only_completed_or_cancelled_prompts_as_successful() {
+        let terminal = FxTerminalStatus;
+        for reason in ["end_turn", "cancelled"] {
+            assert_eq!(terminal.failure_reason(&json!({"stopReason": reason})), None);
+        }
+        for (reason, message) in [
+            ("refusal", "Vercel fx refused the prompt."),
+            ("max_tokens", "Vercel fx stopped after reaching the model output-token limit."),
+            ("max_turn_requests", "Vercel fx stopped after reaching the model turn limit."),
+            ("yielded", "Vercel fx yielded without completing the prompt."),
+            ("unknown", "Vercel fx returned an invalid terminal stop reason."),
+        ] {
+            assert_eq!(
+                terminal.failure_reason(&json!({"stopReason": reason})).as_deref(),
+                Some(message)
+            );
+        }
+        assert!(terminal.failure_reason(&json!({})).is_some());
+        assert!(terminal.failure_reason(&json!({"stopReason": null})).is_some());
     }
 
     #[test]

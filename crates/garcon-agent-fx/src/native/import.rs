@@ -44,20 +44,26 @@ impl AgentHistoryImport for FxHistoryImport {
         let context = self.context.clone();
         stream::once(async move {
             let replay = prepare(context, request).await?;
-            Ok::<_, Box<dyn Error>>(stream::try_unfold(replay, |mut replay| async move {
-                match replay.advance().await {
-                    Ok(Some(rows)) => Ok(Some((rows, replay))),
-                    Ok(None) => Ok(None),
-                    Err(error) => {
-                        replay.close_spool().await;
-                        Err(error)
-                    }
-                }
-            }))
+            Ok::<_, Box<dyn Error>>(replay_stream(replay))
         })
         .try_flatten()
         .boxed_local()
     }
+}
+
+fn replay_stream(
+    replay: FxReplay,
+) -> impl futures::Stream<Item = ExecutorResult<Vec<AgentImportedTranscriptRow>>> {
+    stream::try_unfold(replay, |mut replay| async move {
+        match replay.advance().await {
+            Ok(Some(rows)) => Ok(Some((rows, replay))),
+            Ok(None) => Ok(None),
+            Err(error) => {
+                replay.close_spool().await;
+                Err(error)
+            }
+        }
+    })
 }
 
 async fn prepare(
@@ -310,7 +316,32 @@ mod tests {
         let operation = root.path().join("fx-history-spool");
         let rows = collect(&mut replay(spool)).await.unwrap();
         assert!(rows.is_empty());
-        assert_eq!(fs::read_dir(operation).await.unwrap().next_entry().await.unwrap(), None);
+        assert!(fs::read_dir(operation).await.unwrap().next_entry().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn dropping_a_suspended_replay_stream_eventually_cleans_its_operation_off_loop() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage(root.path().to_string_lossy().into_owned());
+        let mut spool = FxHistorySpool::create(&storage).await.unwrap();
+        for index in 0..32 {
+            spool
+                .append(page(
+                    vec![update("user_message_chunk", "message", &format!("update {index}"))],
+                    false,
+                ))
+                .await
+                .unwrap();
+        }
+        let cleanup = std::rc::Rc::clone(&spool.cleanup);
+        let stream = replay_stream(replay(spool));
+        drop(stream);
+        cleanup.close();
+        tokio::time::timeout(std::time::Duration::from_secs(5), cleanup.wait())
+            .await
+            .unwrap();
+        let operation = root.path().join("fx-history-spool");
+        assert!(fs::read_dir(operation).await.unwrap().next_entry().await.unwrap().is_none());
     }
 
     #[tokio::test]
@@ -349,7 +380,7 @@ mod tests {
             }
             replay.close_spool().await.unwrap();
             let operation = root.path().join("fx-history-spool");
-            assert_eq!(fs::read_dir(operation).await.unwrap().next_entry().await.unwrap(), None);
+            assert!(fs::read_dir(operation).await.unwrap().next_entry().await.unwrap().is_none());
         }
     }
 }

@@ -82,6 +82,7 @@ impl Script {
             delivery: self
                 .delivery
                 .then(|| Rc::new(Delivery) as Rc<dyn AcpTurnSteering>),
+            terminal_status: None,
             take_failure: Rc::new({
                 let script = Rc::clone(self);
                 move || Ok(script.failure.borrow_mut().take())

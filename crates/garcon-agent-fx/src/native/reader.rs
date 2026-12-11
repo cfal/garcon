@@ -7,6 +7,7 @@ use garcon_agents_acp::{
 };
 use garcon_agents_common::shared::shared_probe::wait_unless_aborted;
 use garcon_interface::resources::ExecutorResult;
+use garcon_js::{is_safe_integer, json::as_number};
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -34,6 +35,7 @@ impl FxHistoryReader {
     ) -> ExecutorResult<Self> {
         let command = wait_unless_aborted(context.config.binary_async(), Some(signal)).await?;
         let transport = AcpTransport::new(AcpTransportOptions::default())
+            .with_strict_frames()
             .with_shutdown(context.runtime.shutdown_scope());
         let client = Rc::new(AcpClient::new(
             transport,
@@ -141,7 +143,8 @@ fn verify_history_capability(client: &AcpClient) -> ExecutorResult<()> {
     let initialized = client
         .initialize_result()
         .ok_or(FxHistoryProblem::Unsupported("initialization"))?;
-    if initialized.get("protocolVersion").and_then(Value::as_u64) != Some(1) {
+    let protocol = initialized.get("protocolVersion").and_then(as_number);
+    if !protocol.is_some_and(|version| is_safe_integer(version) && version == 1.0) {
         return Err(FxHistoryProblem::Unsupported("protocol").into());
     }
     let agent = initialized
@@ -258,7 +261,8 @@ mod tests {
                     .ok_or_else(|| plain_error("already spawned"))
             })),
             request_timeout_ms: Some(1_000.0),
-        });
+        })
+        .with_strict_frames();
         let client = Rc::new(AcpClient::new(
             transport,
             AcpClientOptions {
@@ -440,6 +444,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn malformed_newest_metadata_yields_no_import_and_preserves_existing_history() {
+        let (client, control, mut received) = client();
+        initialize(&client, &control, &mut received, initialization()).await;
+        let root = tempfile::tempdir().unwrap();
+        let sentinel = root.path().join("existing-history");
+        fs::write(&sentinel, b"preserved").await.unwrap();
+        let storage = Storage(root.path().to_string_lossy().into_owned());
+        let mut spool = FxHistorySpool::create(&storage).await.unwrap();
+        let signal = CancellationToken::new();
+        let reader = FxHistoryReader::from_client(client);
+        let (result, ()) = tokio::join!(
+            reader.read_and_close(SESSION, PROJECT, &mut spool, &signal),
+            async {
+                let request = frame(&mut received).await;
+                assert_eq!(request["method"], "session/load");
+                notify(&control, update("new", "newest"));
+                notify(&control, marker());
+                control.write_stdout_line(&json!({
+                    "id": request["id"],
+                    "result": {"_meta": []},
+                }));
+            }
+        );
+        let error = result.unwrap_err();
+        assert_eq!(history_reason_of(error.as_ref()), Some("invalid-page"));
+        assert_eq!(spool.page_count(), 0);
+        spool.close().await.unwrap();
+        assert_eq!(fs::read(&sentinel).await.unwrap(), b"preserved");
+    }
+
+    #[tokio::test]
+    async fn a_corrupt_frame_mixed_with_valid_history_yields_no_import_and_preserves_existing_history() {
+        let (client, control, mut received) = client();
+        initialize(&client, &control, &mut received, initialization()).await;
+        let root = tempfile::tempdir().unwrap();
+        let sentinel = root.path().join("existing-history");
+        fs::write(&sentinel, b"preserved").await.unwrap();
+        let storage = Storage(root.path().to_string_lossy().into_owned());
+        let mut spool = FxHistorySpool::create(&storage).await.unwrap();
+        let signal = CancellationToken::new();
+        let reader = FxHistoryReader::from_client(client);
+        let (result, ()) = tokio::join!(
+            reader.read_and_close(SESSION, PROJECT, &mut spool, &signal),
+            async {
+                let request = frame(&mut received).await;
+                assert_eq!(request["method"], "session/load");
+                notify(&control, update("new", "newest"));
+                control.write_stdout(b"{definitely-not-json}\n");
+                notify(&control, marker());
+                control.write_stdout_line(&json!({
+                    "id": request["id"],
+                    "result": {"_meta": {"fx": {}}},
+                }));
+            }
+        );
+        let error = result.unwrap_err();
+        assert!(error.to_string().contains("invalid JSON"), "{error}");
+        assert_eq!(spool.page_count(), 0);
+        spool.close().await.unwrap();
+        assert_eq!(fs::read(&sentinel).await.unwrap(), b"preserved");
+    }
+
+    #[tokio::test]
     async fn refuses_a_wrong_agent_version_or_missing_page_capability_before_load() {
         let mut wrong_agent = initialization();
         wrong_agent["agentInfo"]["name"] = "other".into();
@@ -448,7 +515,7 @@ mod tests {
         let mut no_pages = initialization();
         no_pages["agentCapabilities"]["_meta"]["fx"]["historyPages"] = Value::Bool(false);
         let mut no_page_field = initialization();
-        no_pages["agentCapabilities"]["_meta"]["fx"]
+        no_page_field["agentCapabilities"]["_meta"]["fx"]
             .as_object_mut()
             .unwrap()
             .remove("historyPages");

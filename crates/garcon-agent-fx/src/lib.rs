@@ -45,7 +45,7 @@ use crate::{
     config::{FX_AGENT_ID, FX_BINARY_VARIABLE, FxConfig},
     converter::FxAcpEventConverter,
     models::create_fx_catalog,
-    policy::{FX_THINKING_MODES, create_fx_acp_policy},
+    policy::{FX_THINKING_MODES, FxSessionConfiguration, create_fx_acp_policy},
     status::{FxAuth, FxProbes},
 };
 
@@ -155,6 +155,7 @@ impl AgentIntegrationClass for FxAgentIntegration {
             runtime: runtime.clone(),
             storage: host.storage,
         };
+        let session_configuration = Rc::new(FxSessionConfiguration);
         AgentIntegration {
             descriptor: fx_descriptor(),
             literal_execution: None,
@@ -180,8 +181,8 @@ impl AgentIntegrationClass for FxAgentIntegration {
             native_history_import: Some(native::create_history_import(context.clone())),
             native_activity: None,
             native_sessions: Some(native::create_native_sessions(context)),
-            configuration_validation: None,
-            session_configuration: Some(execution),
+            configuration_validation: Some(session_configuration.clone()),
+            session_configuration: Some(session_configuration),
             project_path_updates: None,
             usage_history: None,
             cli_updates: None,

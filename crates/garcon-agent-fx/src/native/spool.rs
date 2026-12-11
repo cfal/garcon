@@ -1,9 +1,10 @@
-use std::{error::Error, path::PathBuf};
+use std::{error::Error, path::PathBuf, rc::Rc};
 
+use garcon_agents_common::shared::private_temp_dir::PrivateTempDir;
 use garcon_interface::{host::AgentScopedStorage, resources::ExecutorResult};
 use serde_json::{Value, json};
-use tempfile::TempDir;
 use tokio::{fs, task::spawn_blocking};
+use tokio_util::task::TaskTracker;
 
 use crate::cli::clip;
 
@@ -22,7 +23,8 @@ pub struct FxSpooledPage {
 }
 
 pub struct FxHistorySpool {
-    directory: Option<TempDir>,
+    directory: Option<PrivateTempDir>,
+    pub(super) cleanup: Rc<TaskTracker>,
     pages: Vec<FxSpooledPage>,
     bytes: usize,
 }
@@ -30,16 +32,13 @@ pub struct FxHistorySpool {
 impl FxHistorySpool {
     pub async fn create(storage: &dyn AgentScopedStorage) -> ExecutorResult<Self> {
         let root = storage.directory("fx-history-spool").await?;
-        let directory = spawn_blocking(move || {
-            tempfile::Builder::new()
-                .prefix("import-")
-                .tempdir_in(root)
-        })
-        .await
-        .map_err(|error| spool_failure("create", error))?
-        .map_err(|error| spool_failure("create", error))?;
+        let cleanup = Rc::new(TaskTracker::new());
+        let directory = PrivateTempDir::create_in("import-", root, Some(cleanup.as_ref()))
+            .await
+            .map_err(|error| spool_failure("create", error))?;
         Ok(Self {
             directory: Some(directory),
+            cleanup,
             pages: Vec::new(),
             bytes: 0,
         })
@@ -123,14 +122,16 @@ impl FxHistorySpool {
 
     pub async fn close(mut self) -> ExecutorResult<()> {
         self.pages.clear();
-        let Some(directory) = self.directory.take() else {
-            return Ok(());
+        let result = match self.directory.take() {
+            Some(directory) => directory
+                .cleanup()
+                .await
+                .map_err(|error| spool_failure("remove", error)),
+            None => Ok(()),
         };
-        spawn_blocking(move || directory.close())
-            .await
-            .map_err(|error| spool_failure("remove", error))?
-            .map_err(|error| spool_failure("remove", error))?;
-        Ok(())
+        self.cleanup.close();
+        self.cleanup.wait().await;
+        result
     }
 }
 
@@ -255,16 +256,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn drop_cleans_only_the_operation_directory() {
+    async fn suspended_owner_drop_schedules_tracked_cleanup_and_preserves_unrelated_files() {
         let root = tempfile::tempdir().unwrap();
         let sentinel = root.path().join("keep");
         fs::write(&sentinel, b"unrelated").await.unwrap();
         let storage = Storage(root.path().to_string_lossy().into_owned());
         let mut spool = FxHistorySpool::create(&storage).await.unwrap();
         let operation = spool.directory.as_ref().unwrap().path().to_owned();
-        spool.append(page(vec![], false)).await.unwrap();
+        for index in 0..32 {
+            spool
+                .append(page(
+                    vec![update("session", "message", &format!("update {index}"))],
+                    false,
+                ))
+                .await
+                .unwrap();
+        }
         assert!(operation.exists());
+        let cleanup = Rc::clone(&spool.cleanup);
         drop(spool);
+        cleanup.close();
+        tokio::time::timeout(std::time::Duration::from_secs(5), cleanup.wait())
+            .await
+            .unwrap();
         assert!(!operation.exists());
         assert_eq!(fs::read(&sentinel).await.unwrap(), b"unrelated");
     }

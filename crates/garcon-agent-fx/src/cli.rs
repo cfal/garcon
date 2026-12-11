@@ -20,9 +20,6 @@ pub const MODELS_COMMAND: &str = "models --json";
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const MODELS_TIMEOUT: Duration = Duration::from_secs(20);
 
-const MAX_VERSION_BYTES: usize = 4 * 1024;
-const MAX_STATUS_BYTES: usize = 1024 * 1024;
-const MAX_MODELS_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DETAIL_CHARS: usize = 300;
 const READ_CHUNK: usize = 16 * 1024;
 

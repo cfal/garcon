@@ -5,7 +5,7 @@ mod process;
 mod read;
 mod write;
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::future::Future;
@@ -24,8 +24,8 @@ use garcon_base::{
     subscription::Subscription,
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::json::{Opaque, is_truthy, stringify};
-use garcon_js::{number_to_string, trim};
+use garcon_js::json::{Opaque, as_number, is_truthy, stringify};
+use garcon_js::{is_integer, number_to_string, trim};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
@@ -144,6 +144,7 @@ struct TransportInner {
     spawn: Option<AcpSpawn>,
     request_timeout_ms: f64,
     max_line_bytes: usize,
+    strict_frames: Cell<bool>,
     shutdown: OnceCell<AcpShutdown>,
     state: RefCell<TransportState>,
     listeners: Listeners,
@@ -167,6 +168,7 @@ impl AcpTransport {
                 .request_timeout_ms
                 .unwrap_or(DEFAULT_REQUEST_TIMEOUT_MS),
             max_line_bytes,
+            strict_frames: Cell::new(false),
             shutdown: OnceCell::new(),
             state: RefCell::new(TransportState {
                 process: None,
@@ -189,6 +191,11 @@ impl AcpTransport {
         });
         assert!(inner.me.set(Rc::downgrade(&inner)).is_ok());
         Self(inner)
+    }
+
+    pub fn with_strict_frames(self) -> Self {
+        self.0.strict_frames.set(true);
+        self
     }
 
     pub fn with_shutdown(self, shutdown: AcpShutdown) -> Self {
@@ -432,6 +439,52 @@ fn id_value(id: &AcpJsonRpcId) -> Value {
         AcpJsonRpcId::Number(number) => Value::from(*number),
         AcpJsonRpcId::String(text) => Value::String(text.clone()),
     }
+}
+
+fn validate_json_rpc_frame(message: &AcpJsonRpcMessage) -> ExecutorResult<()> {
+    let invalid = || plain_error("ACP transport received a non-JSON-RPC frame");
+    let entries = message.as_object().ok_or_else(|| invalid())?;
+    if entries.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return Err(invalid());
+    }
+    if entries
+        .get("id")
+        .is_some_and(|id| AcpJsonRpcId::of(id).is_none())
+    {
+        return Err(invalid());
+    }
+    if let Some(method) = entries.get("method") {
+        if !method.is_string() || entries.contains_key("result") || entries.contains_key("error") {
+            return Err(invalid());
+        }
+        if entries
+            .get("params")
+            .is_some_and(|params| !params.is_object() && !params.is_array())
+        {
+            return Err(invalid());
+        }
+        return Ok(());
+    }
+    if !entries.contains_key("id") {
+        return Err(invalid());
+    }
+    let has_result = entries.contains_key("result");
+    let has_error = entries.contains_key("error");
+    if has_result == has_error {
+        return Err(invalid());
+    }
+    if has_error {
+        let error = entries["error"].as_object().ok_or_else(|| invalid())?;
+        if !error
+            .get("code")
+            .and_then(as_number)
+            .is_some_and(is_integer)
+            || error.get("message").and_then(Value::as_str).is_none()
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
 }
 
 impl TransportInner {

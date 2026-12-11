@@ -345,6 +345,7 @@ impl AcpAgentRuntime {
             let prompts = AcpTurnPrompts::new(AcpTurnPromptEvents {
                 steering: self.0.policy.steering.clone(),
                 delivery: self.0.policy.steering_delivery.clone(),
+                terminal_status: self.0.policy.terminal_status.clone(),
                 take_failure: Rc::new({
                     let context = context.clone();
                     move || {

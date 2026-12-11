@@ -61,7 +61,11 @@ describe.skipIf(!FX_BINARY)('scripted fx native history', () => {
 
         const failure = await rejectionOf(fixture.client.reloadChat(chatId));
         expect(failure).toBeInstanceOf(GarconWsRequestError);
-        expect(failure).toMatchObject({ response: { code: 'HISTORY_LOAD_FAILED' } });
+        expect(failure).toMatchObject({ response: {
+          code: 'HISTORY_LOAD_FAILED',
+          message: expect.stringContaining('another fx process'),
+          retryable: true,
+        } });
         expect(owner.exited).toBe(false);
         expect(owner.pid).toBe(ownerPid);
         expect(await fixture.client.getMessages(chatId)).toEqual(before);

@@ -106,8 +106,10 @@ export function startScriptedFxTestEnvironment(
         FX_HOME: join(directories.home, '.fx'),
       }),
       async prepareRemoteController(directories) {
-        await prepareWorkspace(directories);
-        return { FX_HOME: join(directories.home, '.fx') };
+        return {
+          GARCON_FX_BINARY: join(directories.home, 'missing-fx'),
+          FX_HOME: join(directories.home, '.fx'),
+        };
       },
       extraDiagnostics: () => ({
         fx: {

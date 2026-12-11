@@ -15,7 +15,9 @@ use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, spawn_local};
 
 use super::errors::{as_rpc_error, boxed, plain_error, shared_error};
-use super::policy::{AcpSteerDelivery, AcpSteerRefusal, AcpSteeringProtocol, AcpTurnSteering};
+use super::policy::{
+    AcpSteerDelivery, AcpSteerRefusal, AcpSteeringProtocol, AcpTerminalStatus, AcpTurnSteering,
+};
 use super::protocol::{AcpJsonRpcId, AcpSessionPromptResult};
 use super::runtime_helpers::{await_microtask, humanize_error};
 use super::timers::delay;
@@ -33,6 +35,7 @@ type BoundaryCallback = Rc<dyn Fn(Option<&str>) -> ExecutorResult<()>>;
 pub struct AcpTurnPromptEvents {
     pub steering: Option<Rc<dyn AcpSteeringProtocol>>,
     pub delivery: Option<Rc<dyn AcpTurnSteering>>,
+    pub terminal_status: Option<Rc<dyn AcpTerminalStatus>>,
     pub take_failure: Rc<dyn Fn() -> ExecutorResult<Option<String>>>,
     pub on_boundary: BoundaryCallback,
     pub on_steerable: Rc<dyn Fn()>,
@@ -471,6 +474,30 @@ impl AcpTurnPrompts {
             .any(|open| !state.steers.contains_key(open))
     }
 
+    fn record_terminal_failure(
+        &self,
+        result: &AcpSessionPromptResult,
+    ) -> ExecutorResult<Option<String>> {
+        let failure = self
+            .0
+            .events
+            .terminal_status
+            .as_deref()
+            .and_then(|terminal| terminal.failure_reason(result));
+        let Some(failure) = failure else {
+            return Ok(None);
+        };
+        if self.0.state.borrow().failure.is_none() {
+            (self.0.events.on_boundary)(Some(&failure))?;
+            self.0
+                .state
+                .borrow_mut()
+                .failure
+                .get_or_insert_with(|| failure.clone());
+        }
+        Ok(Some(failure))
+    }
+
     fn settle_delivery(
         &self,
         reply: AcpReply<'_>,
@@ -485,13 +512,19 @@ impl AcpTurnPrompts {
             AcpReply::Error(error) => delivery_error(delivery, steer, error),
             AcpReply::Result(result) => {
                 steer.written.set(true);
+                let terminal_failure = self.record_terminal_failure(result)?;
                 let stopped = result.get("stopReason").is_some_and(is_truthy);
+                let cancelled = result.get("stopReason").and_then(Value::as_str) == Some("cancelled");
                 match delivery.and_then(|delivery| delivery.delivered(result)) {
                     _ if echoed => AgentSteerResult::Accepted,
                     Some(AcpSteerDelivery::Absorbed) => AgentSteerResult::Accepted,
                     Some(AcpSteerDelivery::Dropped) => not_delivered(DROPPED),
                     _ if !stopped => unconfirmed(UNCONFIRMED),
                     _ if running => unconfirmed(CONTRADICTORY),
+                    _ if cancelled => not_delivered(DROPPED),
+                    _ if terminal_failure.is_some() => {
+                        unconfirmed(terminal_failure.unwrap_or_else(|| UNCONFIRMED.to_owned()))
+                    }
                     _ => {
                         (self.0.events.on_boundary)(None)?;
                         AgentSteerResult::Accepted
@@ -578,7 +611,13 @@ impl AcpTurnPrompts {
         let candidate = (self.0.events.take_failure)()?;
         let error = match reply {
             AcpReply::Error(error) => Some(humanize_error(error)),
-            AcpReply::Result(_) => candidate,
+            AcpReply::Result(result) => candidate.or_else(|| {
+                self.0
+                    .events
+                    .terminal_status
+                    .as_deref()
+                    .and_then(|terminal| terminal.failure_reason(result))
+            }),
         };
         let has_error = error.as_ref().is_some_and(|error| !error.is_empty());
         if let Some(successor) = successor

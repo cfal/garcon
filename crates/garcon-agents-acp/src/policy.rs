@@ -48,6 +48,10 @@ pub trait AcpTurnSteering {
     fn refusal(&self, error: &AcpRpcError) -> Option<AcpSteerRefusal>;
 }
 
+pub trait AcpTerminalStatus {
+    fn failure_reason(&self, result: &AcpSessionPromptResult) -> Option<String>;
+}
+
 #[derive(Default)]
 pub struct AcpSessionStatePatch {
     pub config_options: Option<Value>,
@@ -82,6 +86,7 @@ pub struct AcpAgentPolicy {
     pub abort_strategy: AcpAbortStrategy,
     pub steering: Option<Rc<dyn AcpSteeringProtocol>>,
     pub steering_delivery: Option<Rc<dyn AcpTurnSteering>>,
+    pub terminal_status: Option<Rc<dyn AcpTerminalStatus>>,
     pub accepts_edits_on_client: bool,
     pub authenticate_method_id: Option<Rc<dyn Fn() -> ExecutorResult<String>>>,
     pub mcp_servers: Option<Vec<Value>>,
@@ -102,6 +107,7 @@ impl AcpAgentPolicy {
             abort_strategy: AcpAbortStrategy::default(),
             steering: None,
             steering_delivery: None,
+            terminal_status: None,
             accepts_edits_on_client: false,
             authenticate_method_id: None,
             mcp_servers: None,

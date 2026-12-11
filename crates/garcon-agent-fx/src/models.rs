@@ -1,4 +1,10 @@
-use std::{cell::RefCell, collections::HashMap, error::Error, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    error::Error,
+    rc::Rc,
+    time::Duration,
+};
 
 use garcon_agents_common::{
     catalog::model_catalog::ModelCatalog,
@@ -65,9 +71,10 @@ fn model(value: &str, label: &str, thinking_modes: Option<Vec<ThinkingMode>>) ->
 
 pub fn parse_fx_models(stdout: &str) -> ExecutorResult<Vec<AgentModelOption>> {
     let value = parse_object(stdout).ok_or_else(|| unreadable(MODELS_COMMAND))?;
-    let complete = value
-        .get("more_count")
-        .is_none_or(|more| more.as_u64() == Some(0));
+    let complete = value.get("more_count").is_none_or(|more| {
+        garcon_js::json::as_number(more)
+            .is_some_and(|number| garcon_js::is_safe_integer(number) && number == 0.0)
+    });
     let ids = value.get("ids").and_then(Value::as_array);
     let (Some(ids), true) = (ids, complete) else {
         return Err(unreadable(MODELS_COMMAND));
@@ -76,27 +83,33 @@ pub fn parse_fx_models(stdout: &str) -> ExecutorResult<Vec<AgentModelOption>> {
         return Err(unreadable(MODELS_COMMAND));
     }
     let details = value.get("models").and_then(Value::as_array);
+    let details_by_id: HashMap<&str, &Value> = details
+        .into_iter()
+        .flatten()
+        .filter_map(|detail| {
+            let id = detail.get("id").and_then(Value::as_str)?;
+            (!garcon_js::trim(id).is_empty()).then_some((id, detail))
+        })
+        .fold(HashMap::new(), |mut indexed, (id, detail)| {
+            indexed.entry(id).or_insert(detail);
+            indexed
+        });
+    let mut seen = HashSet::new();
     let mut options: Vec<AgentModelOption> = Vec::new();
     for id in ids {
         let id = id
             .as_str()
-            .filter(|id| !id.is_empty())
+            .filter(|id| !garcon_js::trim(id).is_empty())
             .ok_or_else(|| unreadable(MODELS_COMMAND))?;
-        if options.iter().any(|option| option.value == id) {
+        if !seen.insert(id) {
             continue;
         }
-        let detail = || {
-            details.and_then(|details| {
-                details
-                    .iter()
-                    .find(|detail| detail.get("id").and_then(Value::as_str) == Some(id))
-            })
-        };
-        let name = detail()
+        let detail = details_by_id.get(id).copied();
+        let name = detail
             .and_then(|detail| detail.get("name"))
             .and_then(Value::as_str)
             .filter(|name| !name.is_empty());
-        let efforts: Vec<&str> = detail()
+        let efforts: Vec<&str> = detail
             .and_then(|detail| detail.get("efforts"))
             .and_then(Value::as_array)
             .map(|efforts| efforts.iter().filter_map(Value::as_str).collect())
@@ -220,6 +233,20 @@ fn listing_failure(result: &FxCliResult) -> Box<dyn Error> {
     .into()
 }
 
+async fn parse_models_off_loop(stdout: String) -> ExecutorResult<Vec<AgentModelOption>> {
+    tokio::task::spawn_blocking(move || parse_fx_models(&stdout).map_err(|_| ()))
+        .await
+        .map_err(|error| {
+            AgentIntegrationError::new(
+                Code::UNAVAILABLE,
+                format!("Vercel fx model catalog parsing failed: {error}"),
+                true,
+                None,
+            )
+        })?
+        .map_err(|_| unreadable(MODELS_COMMAND))
+}
+
 async fn get_models(
     listings: &ModelListings,
     signal: &CancellationToken,
@@ -229,7 +256,7 @@ async fn get_models(
         return Err(listing_failure(&result));
     }
     let mut models = vec![model(DEFAULT_MODEL, "Default", None)];
-    models.extend(parse_fx_models(&result.stdout)?);
+    models.extend(parse_models_off_loop(result.stdout).await?);
     Ok(models)
 }
 
@@ -338,6 +365,21 @@ mod tests {
                 Some(Code::UNAVAILABLE),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn reads_a_complete_catalog_from_the_javascript_number_wire_parser() {
+        let options = parse_fx_models(
+            "{\"kind\":\"models\",\"more_count\":0.0,\"ids\":[\"synthetic/model\"]}",
+        )
+        .unwrap();
+        assert_eq!(options.len(), 1);
+        for more_count in ["0.5", "-1", "null", "\"0\""] {
+            let output = format!(
+                "{{\"kind\":\"models\",\"more_count\":{more_count},\"ids\":[\"synthetic/model\"]}}"
+            );
+            assert!(parse_fx_models(&output).is_err(), "{more_count}");
         }
     }
 
