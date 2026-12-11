@@ -122,14 +122,15 @@ to maintain a second implementation or to keep unobservable JS quirks.
   string or character a string, a boolean a boolean, a unit null, a unit
   enum variant only its name string (any object form is refused), and a
   variant with data a one-key object, though no request type has one
-  today. `deserialize_any` refuses every value, so raw
-  JSON in a request is a `RequestJson`, never a `serde_json::Value`, and a
-  type that needs a self-describing value (`serde_json::Value`, an
-  internally tagged or untagged enum, a flattened field) is refused on every
-  input and fails its route's tests. An adjacently tagged enum is read
-  directly when its tag comes first and refused when its content does, so a
-  request type does not use one; express a tagged request as a struct with
-  an explicit kind field and a `TryFrom`. `json_route/request_value/tests.rs`
+  today. Raw JSON in a request is a `RequestJson`, never a
+  `serde_json::Value`. A type that needs a self-describing value
+  (`serde_json::Value`, an internally tagged or untagged enum, a flattened
+  field) reaches `deserialize_any`, which the reader treats as a server
+  defect: the request answers 500 and the log names the request type and
+  field path, so any test that sends the route a body fails. An adjacently
+  tagged enum is read directly when its tag comes first and answers 500
+  when its content does, so a request type does not use one; express a
+  tagged request as a struct with an explicit kind field and a `TryFrom`. `json_route/request_value/tests.rs`
   pins the kinds each entry point accepts. A refused body answers 400 with
   the route family's error code, a named constant in its contract module. The status and the code are the
   contract; the message names the field path (declared field names and
