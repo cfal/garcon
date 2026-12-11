@@ -289,10 +289,12 @@ function traceOperation(value: unknown, path: string): WorkflowTraceOperation {
 		attempts: list(source.attempts ?? [], `${path}.attempts`, (raw, attemptPath) => {
 			const attempt = record(raw, attemptPath);
 			const chatId = optional(attempt.chatId, `${attemptPath}.chatId`, text);
+			const reason = optional(attempt.reason, `${attemptPath}.reason`, text);
 			return {
 				number: integer(attempt.number, `${attemptPath}.number`),
 				status: operationStatus(attempt.status, `${attemptPath}.status`),
 				...(chatId ? { chatId } : {}),
+				...(reason ? { reason } : {}),
 			};
 		}),
 		causes: list(source.causes ?? [], `${path}.causes`, cause),
@@ -468,8 +470,10 @@ export function decodeRunDetail(value: unknown): WorkflowRunDetail {
 	const source = record(value, 'runDetail');
 	const nextCursor = optional(source.nextCursor, 'runDetail.nextCursor', text);
 	const result = source.result === undefined ? undefined : jsonValue(source.result, 'runDetail.result');
+	const runDiagnostic = optional(source.diagnostic, 'runDetail.diagnostic', diagnostic);
 	return {
 		run: run(source.run, 'runDetail.run'),
+		...(runDiagnostic ? { diagnostic: runDiagnostic } : {}),
 		inputs: jsonObject(source.inputs ?? {}, 'runDetail.inputs'),
 		budget: (() => {
 			const budget = record(source.budget, 'runDetail.budget');

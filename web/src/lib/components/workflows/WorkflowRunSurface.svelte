@@ -190,6 +190,29 @@
 				{/if}
 			</div>
 		</header>
+		{#if detail?.diagnostic}
+			{@const diagnostic = detail.diagnostic}
+			<div
+				role={diagnostic.severity === 'error' ? 'alert' : 'status'}
+				class="flex shrink-0 flex-wrap items-center gap-2 border-b border-status-warning-border bg-status-warning px-3 py-1.5 text-xs text-status-warning-foreground"
+				data-workflow-run-diagnostic={diagnostic.code}
+			>
+				<span class="min-w-0 flex-1">{diagnostic.message}</span>
+				{#if diagnostic.source}
+					{@const source = diagnostic.source}
+					<button type="button" class="workflow-button" onclick={() => showSource(source)}
+						>{m.workflow_inspector_show_source()}</button
+					>
+				{/if}
+			</div>
+		{:else if run?.status === 'needs-attention'}
+			<p
+				role="status"
+				class="shrink-0 border-b border-status-warning-border bg-status-warning px-3 py-1.5 text-xs text-status-warning-foreground"
+			>
+				{m.workflow_run_needs_attention()}
+			</p>
+		{/if}
 		{#if session.loadError}
 			<p role="alert" class="shrink-0 border-b border-border px-3 py-1.5 text-xs text-destructive">
 				{m.workflow_run_load_failed({ detail: session.loadError })}
