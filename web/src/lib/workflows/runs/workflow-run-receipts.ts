@@ -12,9 +12,15 @@ export interface WorkflowRunReceiptStorage {
 
 export type WorkflowReceiptRefusal = 'receipts-full' | 'receipt-unrecorded';
 
+export interface WorkflowRunReceipt {
+	readonly owner: string;
+	readonly requestId: string;
+	readonly refusal?: never;
+}
+
 export type WorkflowRunReceiptClaim =
-	| { readonly requestId: string; readonly refusal?: never }
-	| { readonly requestId?: never; readonly refusal: WorkflowReceiptRefusal };
+	| WorkflowRunReceipt
+	| { readonly owner?: never; readonly requestId?: never; readonly refusal: WorkflowReceiptRefusal };
 
 interface StoredReceipt {
 	readonly owner: string;
@@ -38,8 +44,16 @@ export function workflowIntentDigest(intent: string): string {
 	return `${seededDigest(intent, 1)}${seededDigest(intent, 2)}`;
 }
 
+export function workflowStopRequestId(runId: string): string {
+	return `stop-${workflowIntentDigest(runId)}`;
+}
+
 function runPrefix(runId: string): string {
 	return `${encodeURIComponent(runId)}/`;
+}
+
+function intentKeyPrefix(runId: string, intent: string): string {
+	return `${runPrefix(runId)}${workflowIntentDigest(intent)}/`;
 }
 
 function parseReceipt(value: string | null): StoredReceipt | null {
@@ -63,26 +77,33 @@ export class WorkflowRunReceipts {
 	claim(runId: string, intent: string): WorkflowRunReceiptClaim {
 		const owner = this.owner();
 		if (owner === null) return { refusal: 'receipt-unrecorded' };
-		const key = `${runPrefix(runId)}${workflowIntentDigest(intent)}`;
-		const existing = parseReceipt(this.storage.read(key));
-		if (existing?.owner === owner) return { requestId: existing.requestId };
-		if (!existing && this.storage.keys().length >= WORKFLOW_RUN_RECEIPT_LIMIT) {
-			return { refusal: 'receipts-full' };
+		const intentPrefix = intentKeyPrefix(runId, intent);
+		const keys = [...this.storage.keys()].sort();
+		for (const key of keys) {
+			if (!key.startsWith(intentPrefix)) continue;
+			const existing = parseReceipt(this.storage.read(key));
+			if (existing?.owner === owner && key === `${intentPrefix}${existing.requestId}`) {
+				return { owner, requestId: existing.requestId };
+			}
 		}
+		if (keys.length >= WORKFLOW_RUN_RECEIPT_LIMIT) return { refusal: 'receipts-full' };
 		const requestId = createRandomId();
+		const key = `${intentPrefix}${requestId}`;
 		const value = JSON.stringify({ owner, requestId } satisfies StoredReceipt);
 		this.storage.write(key, value);
-		return this.storage.read(key) === value ? { requestId } : { refusal: 'receipt-unrecorded' };
+		return this.storage.read(key) === value ? { owner, requestId } : { refusal: 'receipt-unrecorded' };
 	}
 
-	release(runId: string, intent: string): void {
-		this.storage.remove(`${runPrefix(runId)}${workflowIntentDigest(intent)}`);
+	release(runId: string, intent: string, receipt: WorkflowRunReceipt): void {
+		this.storage.remove(`${intentKeyPrefix(runId, intent)}${receipt.requestId}`);
 	}
 
-	releaseRun(runId: string): void {
+	releaseRun(runId: string, owner: string | null = this.owner()): void {
 		const prefix = runPrefix(runId);
 		for (const key of this.storage.keys()) {
-			if (key.startsWith(prefix)) this.storage.remove(key);
+			if (key.startsWith(prefix) && parseReceipt(this.storage.read(key))?.owner === owner) {
+				this.storage.remove(key);
+			}
 		}
 	}
 

@@ -125,7 +125,7 @@ export function createWorkflowWorkspace(
 		runViewStorage: browserRunViewStorage,
 		startReceiptStorage: browserStartReceiptStorage,
 		runReceiptStorage: browserRunReceiptStorage,
-		listRuns: async (signal) => (await listWorkflowRuns(undefined, signal)).runs,
+		listRuns: listWorkflowRuns,
 		runApi: {
 			getRun: getWorkflowRun,
 			getBundle: getWorkflowBundle,

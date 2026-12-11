@@ -53,7 +53,7 @@
 	function startedRun(run: WorkflowRun): void {
 		dialog = null;
 		workflows.openRun(run.runId);
-		void workflows.refreshRunList();
+		void workflows.showLatestRuns();
 		const windowId = presentation === 'mobile' ? undefined : presentation;
 		void workspace
 			.openWorkflowSurface(workflowRunSurface(run.runId), windowId)

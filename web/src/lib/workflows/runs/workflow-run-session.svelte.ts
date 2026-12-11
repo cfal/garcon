@@ -25,6 +25,7 @@ import { isDefiniteWorkflowRejection } from '../launch/workflow-intent-receipt.s
 import {
 	memoryRunReceiptStorage,
 	WorkflowRunReceipts,
+	workflowStopRequestId,
 	type WorkflowReceiptRefusal,
 } from './workflow-run-receipts.js';
 import type { WorkflowEditorRuntimeModule } from '../source/workflow-editor-runtime.js';
@@ -121,6 +122,12 @@ export function parseRunViewSnapshot(value: unknown): WorkflowRunViewSnapshot | 
 		pane: source.pane === 'source' ? 'source' : 'trace',
 		selectedFile: typeof source.selectedFile === 'string' ? source.selectedFile : null,
 	};
+}
+
+interface WorkflowMutationIdentity {
+	readonly requestId: string;
+	settle(): void;
+	releaseArchived(): void;
 }
 
 interface WorkflowTraceWindow {
@@ -361,7 +368,8 @@ export class WorkflowRunSession {
 	}
 
 	stop(): Promise<boolean> {
-		return this.#mutate('stop', ['stop'], (requestId) =>
+		const requestId = workflowStopRequestId(this.runId);
+		return this.#perform('stop', () => ({ requestId, settle: () => {}, releaseArchived: () => {} }), () =>
 			this.api.stop({ requestId, runId: this.runId }),
 		);
 	}
@@ -443,25 +451,43 @@ export class WorkflowRunSession {
 		this.storage.remove(this.runId);
 	}
 
-	async #mutate(
+	#mutate(
 		action: WorkflowRunAction,
 		intent: readonly unknown[],
 		send: (requestId: string) => Promise<WorkflowRunResponse>,
 	): Promise<boolean> {
-		if (this.pendingAction || this.#disposed) return false;
+		return this.#perform(action, () => this.#durableIdentity(intent), send);
+	}
+
+	#durableIdentity(intent: readonly unknown[]): WorkflowMutationIdentity | WorkflowReceiptRefusal {
 		const key = stableJsonStringify(intent);
 		const receipt = this.#receipts.claim(this.runId, key);
-		if (receipt.refusal) {
-			this.actionError = { action, message: '', outcomeUnknown: false, refusal: receipt.refusal };
+		if (receipt.refusal) return receipt.refusal;
+		return {
+			requestId: receipt.requestId,
+			settle: () => this.#receipts.release(this.runId, key, receipt),
+			releaseArchived: () => this.#receipts.releaseRun(this.runId, receipt.owner),
+		};
+	}
+
+	async #perform(
+		action: WorkflowRunAction,
+		identify: () => WorkflowMutationIdentity | WorkflowReceiptRefusal,
+		send: (requestId: string) => Promise<WorkflowRunResponse>,
+	): Promise<boolean> {
+		if (this.pendingAction || this.#disposed) return false;
+		const identity = identify();
+		if (typeof identity === 'string') {
+			this.actionError = { action, message: '', outcomeUnknown: false, refusal: identity };
 			return false;
 		}
 		this.pendingAction = action;
 		this.actionError = null;
 		try {
-			const response = await send(receipt.requestId);
-			this.#receipts.release(this.runId, key);
-			if (response.run.archived) this.#receipts.releaseRun(this.runId);
+			const response = await send(identity.requestId);
+			identity.settle();
 			if (this.#disposed) return true;
+			if (response.run.archived) identity.releaseArchived();
 			this.#onRunCommitted(response.run);
 			const detail = this.detail;
 			if (detail && response.run.journalVersion >= detail.run.journalVersion) {
@@ -471,7 +497,7 @@ export class WorkflowRunSession {
 			return true;
 		} catch (error) {
 			const definite = isDefiniteWorkflowRejection(error);
-			if (definite) this.#receipts.release(this.runId, key);
+			if (definite) identity.settle();
 			if (!this.#disposed) {
 				this.actionError = {
 					action,
