@@ -29,6 +29,35 @@ fn syncs_the_parent_directory_after_the_atomic_rename() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+async fn quarantine_lookup_distinguishes_native_basenames_with_the_same_lossy_text() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    use super::{JsonFileStore, fs, newest_quarantine_path, with_suffix};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(OsStr::from_bytes(b"state-\xff.json"));
+    let other = dir.path().join(OsStr::from_bytes(b"state-\xfe.json"));
+    assert_eq!(path.to_string_lossy(), other.to_string_lossy());
+
+    let other_quarantine = with_suffix(&other, ".corrupt-20260102T000000000Z-abcdef12");
+    fs::write(&other_quarantine, b"{").await.unwrap();
+    let value = JsonFileStore::default()
+        .read_json_state_file(&path, || 0, |_| Ok(1))
+        .await
+        .unwrap();
+    assert_eq!(value, 0);
+
+    let quarantine = with_suffix(&path, ".corrupt-20260101T000000000Z-abcdef12");
+    fs::write(&quarantine, b"{").await.unwrap();
+    assert_eq!(
+        newest_quarantine_path(&path).await.unwrap(),
+        Some(quarantine)
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 async fn failed_candidate_write_preserves_the_target_and_discards_the_candidate() {
     use super::*;
     use garcon_cases::child_test::{file_size_limited_test_dir, run_file_size_limited_test};
