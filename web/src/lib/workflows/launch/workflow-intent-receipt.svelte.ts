@@ -74,3 +74,9 @@ export class WorkflowIntentReceipt {
 		this.onChange();
 	}
 }
+
+export interface WorkflowIntentReceiptStorage {
+	read(scope: string): WorkflowIntentReceiptSnapshot | null;
+	write(scope: string, snapshot: WorkflowIntentReceiptSnapshot | null): void;
+	removeAll(): void;
+}

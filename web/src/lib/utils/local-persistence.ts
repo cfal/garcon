@@ -32,6 +32,7 @@ export const LOCAL_STORAGE_PREFIXES = {
 	chatDraft: 'chat_draft_',
 	workflowDraft: 'workflow_draft_v1_',
 	workflowRunView: 'workflow_run_view_v1_',
+	workflowStartReceipt: 'workflow_start_receipt_v1_',
 } as const;
 
 export const SESSION_STORAGE_KEYS = {
@@ -43,7 +44,8 @@ export const SESSION_STORAGE_KEYS = {
 export type ChatDraftStorageKey = `${typeof LOCAL_STORAGE_PREFIXES.chatDraft}${string}`;
 export type WorkflowStorageKey =
 	| `${typeof LOCAL_STORAGE_PREFIXES.workflowDraft}${string}`
-	| `${typeof LOCAL_STORAGE_PREFIXES.workflowRunView}${string}`;
+	| `${typeof LOCAL_STORAGE_PREFIXES.workflowRunView}${string}`
+	| `${typeof LOCAL_STORAGE_PREFIXES.workflowStartReceipt}${string}`;
 export type LocalStorageKey =
 	| ValueOf<typeof LOCAL_STORAGE_KEYS>
 	| ChatDraftStorageKey
@@ -66,6 +68,10 @@ export function chatDraftStorageKey(chatId: string): ChatDraftStorageKey {
 
 export function workflowDraftStorageKey(draftId: string): WorkflowStorageKey {
 	return `${LOCAL_STORAGE_PREFIXES.workflowDraft}${draftId}`;
+}
+
+export function workflowStartReceiptStorageKey(scope: string): WorkflowStorageKey {
+	return `${LOCAL_STORAGE_PREFIXES.workflowStartReceipt}${scope}`;
 }
 
 export function workflowRunViewStorageKey(runId: string): WorkflowStorageKey {

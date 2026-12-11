@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
-	import type { JsonObject } from '$shared/json';
-	import type { WorkflowLaunchSource, WorkflowRun } from '$shared/workflow-types';
+	import type { JsonObject, JsonValue } from '$shared/json';
+	import type { WorkflowLaunchSource, WorkflowRun, WorkflowSchema } from '$shared/workflow-types';
+	import { convertFieldValue } from '$lib/workflows/simulation/workflow-scenario.svelte.js';
 	import { previewWorkflow, startWorkflow } from '$lib/api/workflows.js';
 	import { getExecutors, getModelCatalog, getWorkspaceContext } from '$lib/context';
 	import { WorkflowLaunchState } from '$lib/workflows/launch/workflow-launch.svelte.js';
@@ -15,15 +16,17 @@
 		title,
 		source,
 		inputs,
-		lastSimulationDigest,
+		inputSchema,
+		lastSimulationDigest = null,
 		receipt,
 		onstarted,
 		onclose,
 	}: {
 		title: string;
 		source: () => WorkflowLaunchSource;
-		inputs: () => JsonObject | null;
-		lastSimulationDigest: string | null;
+		inputs?: () => JsonObject | null;
+		inputSchema?: WorkflowSchema;
+		lastSimulationDigest?: string | null;
 		receipt: WorkflowIntentReceipt;
 		onstarted: (run: WorkflowRun) => void;
 		onclose: () => void;
@@ -32,6 +35,18 @@
 	const modelCatalog = getModelCatalog();
 	const workspaceContext = getWorkspaceContext();
 	const initial = workspaceContext.current;
+	let inputValues = $state<Record<string, string>>({});
+	const schemaInputs = $derived.by((): JsonObject | null => {
+		if (!inputSchema) return null;
+		const values: Record<string, JsonValue> = {};
+		for (const [name, type] of Object.entries(inputSchema)) {
+			const converted = convertFieldValue(type, inputValues[name] ?? '');
+			if (!converted.ok) return null;
+			values[name] = converted.value;
+		}
+		return values;
+	});
+	const currentInputs = (): JsonObject | null => (inputSchema ? schemaInputs : (inputs?.() ?? null));
 	const launch = new WorkflowLaunchState(
 		{
 			executorId: initial?.executorId ?? 'local',
@@ -42,13 +57,13 @@
 			preview: previewWorkflow,
 			start: startWorkflow,
 			source: () => source(),
-			inputs: () => inputs(),
+			inputs: () => currentInputs(),
 			receipt: untrack(() => receipt),
 		},
 	);
 	const agents = $derived(modelCatalog.forExecutor(launch.executorId).getSelectableAgents());
 	const preview = $derived(launch.preview?.response ?? null);
-	const inputsValid = $derived(inputs() !== null);
+	const inputsValid = $derived(currentInputs() !== null);
 
 	async function start(): Promise<void> {
 		const run = await launch.start();
@@ -115,6 +130,21 @@
 					/>
 				</label>
 			</div>
+			{#if inputSchema && Object.keys(inputSchema).length > 0}
+				<fieldset class="space-y-1" data-workflow-launch-inputs>
+					<legend class="font-medium">{m.workflow_scenario_inputs()}</legend>
+					{#each Object.entries(inputSchema) as [name, type] (name)}
+						<label class="flex items-center gap-2">
+							<span class="w-32 shrink-0 truncate text-muted-foreground">{m.workflow_fixture_field({ name, type })}</span>
+							<input
+								class="workflow-input text-base min-w-0 flex-1"
+								value={inputValues[name] ?? ''}
+								oninput={(event) => (inputValues = { ...inputValues, [name]: event.currentTarget.value })}
+							/>
+						</label>
+					{/each}
+				</fieldset>
+			{/if}
 			{#if !inputsValid}
 				<p role="alert" class="text-destructive">{m.workflow_launch_inputs_invalid()}</p>
 			{/if}

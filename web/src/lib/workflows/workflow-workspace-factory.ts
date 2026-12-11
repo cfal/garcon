@@ -26,7 +26,12 @@ import {
 	removeLocalStorageItemsWithPrefix,
 	setLocalStorageItem,
 	workflowRunViewStorageKey,
+	workflowStartReceiptStorageKey,
 } from '$lib/utils/local-persistence.js';
+import {
+	parseIntentReceipt,
+	type WorkflowIntentReceiptStorage,
+} from './launch/workflow-intent-receipt.svelte.js';
 import { browserWorkflowDraftStorage } from './drafts/workflow-draft-storage.js';
 import {
 	parseRunViewSnapshot,
@@ -52,6 +57,26 @@ const browserRunViewStorage: WorkflowRunViewStorage = {
 	},
 	removeAll() {
 		removeLocalStorageItemsWithPrefix(LOCAL_STORAGE_PREFIXES.workflowRunView);
+	},
+};
+
+const browserStartReceiptStorage: WorkflowIntentReceiptStorage = {
+	read(scope) {
+		const raw = getLocalStorageItem(workflowStartReceiptStorageKey(scope));
+		if (!raw) return null;
+		try {
+			return parseIntentReceipt(JSON.parse(raw));
+		} catch {
+			return null;
+		}
+	},
+	write(scope, snapshot) {
+		const key = workflowStartReceiptStorageKey(scope);
+		if (snapshot) setLocalStorageItem(key, JSON.stringify(snapshot));
+		else removeLocalStorageItem(key);
+	},
+	removeAll() {
+		removeLocalStorageItemsWithPrefix(LOCAL_STORAGE_PREFIXES.workflowStartReceipt);
 	},
 };
 
@@ -87,6 +112,7 @@ export function createWorkflowWorkspace(
 		loadEditorRuntime: () => import('./source/workflow-editor-runtime.js'),
 		draftStorage: browserWorkflowDraftStorage,
 		runViewStorage: browserRunViewStorage,
+		startReceiptStorage: browserStartReceiptStorage,
 		listRuns: async (signal) => (await listWorkflowRuns(undefined, signal)).runs,
 		runApi: {
 			getRun: getWorkflowRun,

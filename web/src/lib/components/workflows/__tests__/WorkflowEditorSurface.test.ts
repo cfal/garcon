@@ -40,6 +40,7 @@ function workspace(
 		loadEditorRuntime,
 		draftStorage: storage,
 		runViewStorage: { read: () => null, write: () => undefined, remove: () => undefined, removeAll: () => undefined },
+		startReceiptStorage: { read: () => null, write: () => undefined, removeAll: () => undefined },
 		runApi: {
 			getRun: never, getBundle: never, decide: never, addItem: never, addOperation: never, stop: never, retry: never,
 			abandon: never, archive: never, previewBudget: never, extendBudget: never,

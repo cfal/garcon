@@ -22,6 +22,10 @@ import {
 	type WorkflowPresetId,
 } from './simulation/workflow-presets.js';
 import {
+	WorkflowIntentReceipt,
+	type WorkflowIntentReceiptStorage,
+} from './launch/workflow-intent-receipt.svelte.js';
+import {
 	WorkflowRunSession,
 	type WorkflowRunApi,
 	type WorkflowRunViewStorage,
@@ -33,6 +37,7 @@ export interface WorkflowWorkspaceDeps
 	extends Omit<WorkflowDraftSessionDeps, 'editorSettings' | 'storage'> {
 	draftStorage: WorkflowDraftStorage;
 	runViewStorage: WorkflowRunViewStorage;
+	startReceiptStorage: WorkflowIntentReceiptStorage;
 	runApi: WorkflowRunApi;
 	listRuns(signal: AbortSignal): Promise<readonly WorkflowRun[]>;
 	editorSettings(): Omit<EditorPresentationSettings, 'editorThemeId'>;
@@ -50,7 +55,21 @@ export class WorkflowWorkspace {
 	#editorThemeId = $state<RendererThemeId>('standard-light');
 	#runListController: AbortController | null = null;
 
+	readonly #publishedStartReceipts = new Map<string, WorkflowIntentReceipt>();
+
 	constructor(private readonly deps: WorkflowWorkspaceDeps) {}
+
+	publishedStartReceipt(definitionId: string, revision: number): WorkflowIntentReceipt {
+		const scope = JSON.stringify([this.#owner, definitionId, revision]);
+		const existing = this.#publishedStartReceipts.get(scope);
+		if (existing) return existing;
+		const storage = this.deps.startReceiptStorage;
+		const receipt: WorkflowIntentReceipt = new WorkflowIntentReceipt(storage.read(scope), () =>
+			storage.write(scope, receipt.current),
+		);
+		this.#publishedStartReceipts.set(scope, receipt);
+		return receipt;
+	}
 
 	draft(draftId: string): WorkflowDraftSession | null {
 		return this.drafts[draftId] ?? null;
@@ -259,6 +278,8 @@ export class WorkflowWorkspace {
 		this.#pendingRestore = [];
 		this.deps.draftStorage.removeAll();
 		this.deps.runViewStorage.removeAll();
+		this.#publishedStartReceipts.clear();
+		this.deps.startReceiptStorage.removeAll();
 	}
 
 	suspendRequests(): void {
