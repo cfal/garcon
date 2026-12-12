@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+	decodeBundleResponse,
+	decodeCaptureResponse,
 	decodePreviewResponse,
 	decodeRunDetail,
 	decodeSimulateResponse,
@@ -13,6 +15,18 @@ import {
 } from '$lib/workflows/__tests__/workflow-fixtures.js';
 
 describe('workflow boundary decoders', () => {
+	it('preserves pinned semantics in bundle and capture responses without defaulting legacy bundles', () => {
+		const legacy = { entry: 'main.lua', files: { 'main.lua': 'return {}' } };
+		const pinned = { ...legacy, semanticsVersion: 'garcon-workflows/2 lua-5.4' };
+		const response = { bundleDigest: 'sha256:synthetic', bundle: legacy };
+		expect(decodeBundleResponse(response)).toStrictEqual(response);
+		expect(decodeBundleResponse({ ...response, bundle: pinned }).bundle).toStrictEqual(pinned);
+		const capture = { ...response, executorId: 'local', rootPath: '/p', files: [], bundle: pinned };
+		expect(decodeCaptureResponse(capture).bundle).toStrictEqual(pinned);
+		expect(() => decodeBundleResponse({ ...response, bundle: { ...pinned, semanticsVersion: 'unknown' } }))
+			.toThrow('bundle.bundle.semanticsVersion');
+	});
+
 	it('round-trips simulation and validation payloads', () => {
 		const simulation = simulateResponse({
 			status: 'awaiting-fixture',

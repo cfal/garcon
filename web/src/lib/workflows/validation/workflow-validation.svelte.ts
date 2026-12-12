@@ -24,7 +24,7 @@ export interface WorkflowValidationDeps {
 }
 
 export function sameBundle(left: WorkflowBundle, right: WorkflowBundle): boolean {
-	if (left.entry !== right.entry) return false;
+	if (left.entry !== right.entry || left.semanticsVersion !== right.semanticsVersion) return false;
 	const leftKeys = Object.keys(left.files);
 	if (leftKeys.length !== Object.keys(right.files).length) return false;
 	return leftKeys.every((key) => right.files[key] === left.files[key]);

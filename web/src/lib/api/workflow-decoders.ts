@@ -5,6 +5,7 @@ import {
 	type ThinkingMode,
 } from '$shared/chat-modes';
 import type { JsonObject, JsonValue } from '$shared/json';
+import { isWorkflowSemanticsVersion } from '$lib/workflows/source/workflow-semantics.js';
 import type {
 	WorkflowCaptureResponse,
 	WorkflowCapturedFile,
@@ -336,7 +337,15 @@ function pendingFixture(value: unknown, path: string): WorkflowPendingFixture {
 
 function bundle(value: unknown, path: string): WorkflowBundle {
 	const source = record(value, path);
-	return { entry: text(source.entry, `${path}.entry`), files: stringRecord(source.files, `${path}.files`) };
+	const { semanticsVersion } = source;
+	if (semanticsVersion !== undefined && !isWorkflowSemanticsVersion(semanticsVersion)) {
+		throw new WorkflowDecodeError(`${path}.semanticsVersion`);
+	}
+	return {
+		entry: text(source.entry, `${path}.entry`),
+		files: stringRecord(source.files, `${path}.files`),
+		...(semanticsVersion === undefined ? {} : { semanticsVersion }),
+	};
 }
 
 function definition(value: unknown, path: string): WorkflowDefinition {

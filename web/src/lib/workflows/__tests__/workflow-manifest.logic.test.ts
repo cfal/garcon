@@ -166,7 +166,11 @@ describe('workflow manifest capture', () => {
 			helpers: ['ok.lua', '../bad.lua', 'ok.lua', 'workflow.lua'],
 			captured: {
 				bundleDigest: 'sha256:x',
-				bundle: { entry: 'workflow.lua', files: { 'workflow.lua': 'x' } },
+				bundle: {
+					entry: 'workflow.lua',
+					files: { 'workflow.lua': 'x' },
+					semanticsVersion: 'garcon-workflows/2 lua-5.4',
+				},
 				files: [{ path: 'workflow.lua', revision: 'r', origin: 'file' }],
 				capturedAt: '2026-12-11T00:00:00Z',
 			},
@@ -181,6 +185,7 @@ describe('workflow manifest capture', () => {
 			})?.helpers,
 		).toEqual(['Lib.lua']);
 		expect(parsed?.captured?.bundle.files['workflow.lua']).toBe('x');
+		expect(parsed?.captured?.bundle.semanticsVersion).toBe('garcon-workflows/2 lua-5.4');
 		expect(parseManifestSnapshot({ executorId: 'local', projectPath: '/p', entry: '../x.lua' })).toBeNull();
 	});
 });

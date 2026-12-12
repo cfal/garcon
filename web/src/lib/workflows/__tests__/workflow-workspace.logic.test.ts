@@ -310,6 +310,7 @@ describe('workflow source import', () => {
 		first.workspace.setOwner('owner-a');
 		const bundle = {
 			entry: 'main.lua',
+			semanticsVersion: 'garcon-workflows/2 lua-5.4' as const,
 			files: {
 				'main.lua': '-- synthetic entry\r\nreturn workflow { name = "Imported CRLF" }\r\n',
 				'lib/helper.lua': 'return {}\r\n',
@@ -330,6 +331,7 @@ describe('workflow source import', () => {
 		restored.source.replaceContent(edited);
 		expect(restored.bundle.files['main.lua']).toBe(edited);
 		expect(restored.bundle.files['lib/helper.lua']).toBe(bundle.files['lib/helper.lua']);
+		expect(restored.bundle.semanticsVersion).toBe(bundle.semanticsVersion);
 		restored.setPublished({ definitionId: 'definition-synthetic', revision: 1 });
 		expect(restored.bundle.files['main.lua']).toBe(edited);
 		expect(restored.dirty).toBe(false);

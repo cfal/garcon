@@ -7,6 +7,7 @@ import {
 	type WorkflowCapturedFile,
 } from '$shared/workflow-capture';
 import { WORKFLOW_MAX_BUNDLE_FILES, type WorkflowBundle } from '$shared/workflow-types';
+import { isWorkflowSemanticsVersion } from '../source/workflow-semantics.js';
 import { ApiError } from '$lib/api/client.js';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
 
@@ -126,9 +127,15 @@ function parseCaptured(value: unknown): WorkflowCaptureSnapshot | null {
 	) {
 		return null;
 	}
+	const { semanticsVersion } = bundle;
+	if (semanticsVersion !== undefined && !isWorkflowSemanticsVersion(semanticsVersion)) return null;
 	return {
 		bundleDigest: source.bundleDigest,
-		bundle: { entry: bundle.entry, files: { ...(bundle.files as Record<string, string>) } },
+		bundle: {
+			entry: bundle.entry,
+			files: { ...(bundle.files as Record<string, string>) },
+			...(semanticsVersion === undefined ? {} : { semanticsVersion }),
+		},
 		files: (source.files as WorkflowCapturedFile[]).filter(
 			(file) => typeof file?.path === 'string' && typeof file.revision === 'string',
 		),

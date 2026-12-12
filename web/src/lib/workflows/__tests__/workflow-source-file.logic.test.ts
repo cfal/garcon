@@ -41,7 +41,13 @@ describe('workflow source files', () => {
 		]);
 	});
 
-	it('refuses anything other than a bounded entry and files record', () => {
+	it('round-trips an explicit bundle semantics pin and rejects unknown pins', () => {
+		const pinned: WorkflowBundle = { ...BUNDLE, semanticsVersion: 'garcon-workflows/2 lua-5.4' };
+		expect(parseWorkflowSourceFile(workflowSourceFileText(pinned))).toStrictEqual({ ok: true, bundle: pinned });
+		expect(problem(JSON.stringify({ ...BUNDLE, semanticsVersion: 'unknown' }))).toEqual({ kind: 'not-bundle' });
+	});
+
+	it('refuses anything other than a bounded bundle', () => {
 		expect(problem('{')).toEqual({ kind: 'not-json' });
 		expect(problem('[]')).toEqual({ kind: 'not-bundle' });
 		expect(problem(JSON.stringify({ entry: 'main.lua' }))).toEqual({ kind: 'not-bundle' });

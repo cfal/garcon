@@ -3464,7 +3464,7 @@
 	"workflow_import_problem_file_count": "it must contain between 1 and {max} files",
 	"workflow_import_problem_invalid_path": "{path} is not a normalized relative path",
 	"workflow_import_problem_missing_entry": "its entry file is not listed in files",
-	"workflow_import_problem_not_bundle": "it must be a JSON object with only entry and files",
+	"workflow_import_problem_not_bundle": "it must be a JSON object with entry, files, and an optional supported semanticsVersion",
 	"workflow_import_problem_not_json": "it is not valid JSON",
 	"workflow_import_problem_not_text": "{path} is not text",
 	"workflow_import_problem_over_limit": "its sources exceed {max} bytes",

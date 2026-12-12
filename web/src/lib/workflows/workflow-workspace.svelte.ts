@@ -169,6 +169,7 @@ export class WorkflowWorkspace {
 			ownerKey: this.#owner,
 			title,
 			entry: bundle.entry,
+			...(bundle.semanticsVersion === undefined ? {} : { semanticsVersion: bundle.semanticsVersion }),
 			helpers,
 			content,
 			baseline: content,

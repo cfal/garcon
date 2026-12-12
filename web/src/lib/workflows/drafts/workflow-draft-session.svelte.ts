@@ -118,6 +118,7 @@ export class WorkflowDraftSession {
 	readonly id: string;
 	readonly ownerKey: string | null;
 	readonly entry: string;
+	readonly semanticsVersion: WorkflowBundle['semanticsVersion'];
 	readonly helpers: Readonly<Record<string, string>>;
 	title = $state('');
 	pane = $state<WorkflowEditorPane>('source');
@@ -145,6 +146,7 @@ export class WorkflowDraftSession {
 		this.id = record.draftId;
 		this.ownerKey = record.ownerKey;
 		this.entry = record.entry;
+		this.semanticsVersion = record.semanticsVersion;
 		this.helpers = record.helpers;
 		this.title = record.title;
 		this.pane = record.pane;
@@ -217,6 +219,7 @@ export class WorkflowDraftSession {
 		return {
 			entry: this.entry,
 			files: { ...this.helpers, [this.entry]: this.#entryText() },
+			...(this.semanticsVersion === undefined ? {} : { semanticsVersion: this.semanticsVersion }),
 		};
 	}
 
@@ -406,6 +409,7 @@ export class WorkflowDraftSession {
 			ownerKey: this.ownerKey,
 			title: this.title,
 			entry: this.entry,
+			...(this.semanticsVersion === undefined ? {} : { semanticsVersion: this.semanticsVersion }),
 			helpers: this.helpers,
 			content: this.source.content,
 			baseline: this.source.baseline,

@@ -1,4 +1,5 @@
-import { WORKFLOW_MAX_BUNDLE_BYTES } from '$shared/workflow-types';
+import { WORKFLOW_MAX_BUNDLE_BYTES, type WorkflowSemanticsVersion } from '$shared/workflow-types';
+import { isWorkflowSemanticsVersion } from '../source/workflow-semantics.js';
 import { WORKFLOW_UNTITLED_ENTRY } from '../simulation/workflow-presets.js';
 import { canPersistBrowserData } from '$lib/utils/browser-data-lifetime.js';
 import { setLocalStorageWithCacheRecovery } from '$lib/utils/local-storage-cache-recovery.js';
@@ -35,6 +36,7 @@ export interface PersistedWorkflowDraft {
 	readonly ownerKey: string | null;
 	readonly title: string;
 	readonly entry: string;
+	readonly semanticsVersion?: WorkflowSemanticsVersion;
 	readonly helpers: Readonly<Record<string, string>>;
 	readonly content: string;
 	readonly baseline: string;
@@ -88,6 +90,8 @@ export function parsePersistedWorkflowDraft(
 	try {
 		const value = JSON.parse(raw) as Record<string, unknown>;
 		if (value?.version !== 1 || value.draftId !== draftId) return null;
+		const { semanticsVersion } = value;
+		if (semanticsVersion !== undefined && !isWorkflowSemanticsVersion(semanticsVersion)) return null;
 		if (typeof value.content !== 'string' || value.content.length > WORKFLOW_MAX_BUNDLE_BYTES) {
 			return null;
 		}
@@ -99,6 +103,7 @@ export function parsePersistedWorkflowDraft(
 			ownerKey: typeof value.ownerKey === 'string' ? value.ownerKey : null,
 			title: typeof value.title === 'string' ? value.title : '',
 			entry,
+			...(semanticsVersion === undefined ? {} : { semanticsVersion }),
 			helpers: parseHelpers(value.helpers, entry),
 			content: value.content,
 			baseline: typeof value.baseline === 'string' ? value.baseline : value.content,

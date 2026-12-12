@@ -4,6 +4,7 @@ import {
 	type WorkflowBundle,
 } from '$shared/workflow-types';
 import { isWorkflowRelativePath } from '$shared/workflow-capture';
+import { isWorkflowSemanticsVersion } from './workflow-semantics.js';
 
 export const WORKFLOW_SOURCE_FILE_MAX_BYTES = 8 * WORKFLOW_MAX_BUNDLE_BYTES;
 
@@ -41,11 +42,14 @@ export function parseWorkflowSourceFile(text: string): WorkflowSourceFileResult 
 	} catch {
 		return fail({ kind: 'not-json' });
 	}
-	if (!isRecord(value) || Object.keys(value).some((key) => key !== 'entry' && key !== 'files')) {
+	if (!isRecord(value) || Object.keys(value).some((key) => !['entry', 'files', 'semanticsVersion'].includes(key))) {
 		return fail({ kind: 'not-bundle' });
 	}
-	const { entry, files } = value;
-	if (typeof entry !== 'string' || !isRecord(files)) return fail({ kind: 'not-bundle' });
+	const { entry, files, semanticsVersion } = value;
+	if (typeof entry !== 'string' || !isRecord(files) ||
+		(semanticsVersion !== undefined && !isWorkflowSemanticsVersion(semanticsVersion))) {
+		return fail({ kind: 'not-bundle' });
+	}
 	const paths = Object.keys(files);
 	if (paths.length === 0 || paths.length > WORKFLOW_MAX_BUNDLE_FILES)
 		return fail({ kind: 'file-count' });
@@ -69,7 +73,10 @@ export function parseWorkflowSourceFile(text: string): WorkflowSourceFileResult 
 		});
 	}
 	if (!Object.hasOwn(copied, entry)) return fail({ kind: 'missing-entry' });
-	return { ok: true, bundle: { entry, files: copied } };
+	return {
+		ok: true,
+		bundle: { entry, files: copied, ...(semanticsVersion === undefined ? {} : { semanticsVersion }) },
+	};
 }
 
 export function workflowSourceFileText(bundle: WorkflowBundle): string {
@@ -82,7 +89,7 @@ export function workflowSourceFileText(bundle: WorkflowBundle): string {
 			configurable: true,
 		});
 	}
-	return `${JSON.stringify({ entry: bundle.entry, files }, null, 2)}\n`;
+	return `${JSON.stringify({ entry: bundle.entry, files, semanticsVersion: bundle.semanticsVersion }, null, 2)}\n`;
 }
 
 export function workflowSourceFileName(name: string): string {
