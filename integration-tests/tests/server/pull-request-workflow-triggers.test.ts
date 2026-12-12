@@ -266,7 +266,8 @@ end }` } },
           expect((await post()).post?.status).toBe('unknown');
           expect(await Bun.file(commentsPath).exists()).toBe(false);
           expect(await rejectionOf(abandon())).toMatchObject({
-            status: 409, body: { message: expect.stringContaining('still being sent') },
+            status: 409,
+            body: { errorCode: 'PULL_REQUEST_REVIEW_CONFLICT', error: expect.stringContaining('still being sent') },
           });
           await fixture.crashAndRestartGarcon({
             beforeStart: async () => {
