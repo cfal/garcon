@@ -1,6 +1,6 @@
 use garcon_js::ManualClock;
 use garcon_stores::{
-    auth::store::AuthAccount,
+    auth::store::{AuthAccount, AuthAccountStore},
     workflows::{WorkflowJournalOptions, errors::WorkflowStoreErrorKind},
 };
 use tokio::task::LocalSet;
@@ -108,7 +108,7 @@ async fn credential_revision_changes_revoke_a_grant_and_its_active_generation() 
                 workflows: None,
                 clock,
                 admissions: RefCell::default(),
-                authority: Some(auth.clone()),
+                authority: TriggerAuthority::new(Some(auth.clone())),
                 auth_subscription: RefCell::default(),
             });
             service.watch_authority();

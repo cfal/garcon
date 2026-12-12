@@ -17,11 +17,10 @@ use garcon_contract::{
     },
     workflows::{WorkflowRunOrigin, workflow_json_digest},
 };
-use garcon_http::{
-    http_route_types::ServerPrincipal,
-    routes::{
-        pull_request_reviews_worker::ReviewRequest, pull_request_triggers::PullRequestTriggerRoutes,
-    },
+use garcon_http::routes::{
+    pull_request_reviews_worker::ReviewRequest,
+    pull_request_triggers::PullRequestTriggerRoutes,
+    workflow_approval::{TriggerApprover, TriggerAuthority},
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
@@ -29,10 +28,6 @@ use garcon_pull_request_reviews::{
     scanner_worker::ObservePullRequestScan, setup_worker::PullRequestReviewsRuntime,
 };
 use garcon_stores::{
-    auth::{
-        service::invalid_principal,
-        store::{AuthAccountStore, AuthChange},
-    },
     error::StoreResult,
     pull_request_reviews::{
         database::{NormalPayload, ReviewDb},
@@ -82,19 +77,13 @@ pub(crate) struct PullRequestTriggers {
     workflows: Option<Rc<WorkflowRunService>>,
     clock: Rc<dyn Clock>,
     admissions: RefCell<HashMap<String, Admission>>,
-    authority: Option<Rc<AuthAccountStore>>,
+    authority: TriggerAuthority,
     auth_subscription: RefCell<Option<Subscription>>,
 }
 
 struct Admission {
     generation: u32,
     signal: CancellationToken,
-}
-
-struct Approver {
-    actor: String,
-    username: Option<String>,
-    credential_revision: Option<u64>,
 }
 
 struct FiringIdentity {
@@ -162,7 +151,7 @@ impl PullRequestTriggers {
         reviews: &Rc<PullRequestReviewsRuntime>,
         workflows: Option<Rc<WorkflowRunService>>,
         clock: Rc<dyn Clock>,
-        authority: Option<Rc<AuthAccountStore>>,
+        authority: TriggerAuthority,
     ) -> Rc<Self> {
         let service = Rc::new(Self {
             reviews: Rc::downgrade(reviews),
@@ -180,22 +169,15 @@ impl PullRequestTriggers {
     }
 
     fn watch_authority(self: &Rc<Self>) {
-        if let Some(auth) = &self.authority {
-            let weak = Rc::downgrade(self);
-            let subscription = auth.on_change(Rc::new(move |change| {
-                if matches!(
-                    change,
-                    AuthChange::Credentials | AuthChange::StorageUnavailable
-                ) && let Some(service) = weak.upgrade()
-                {
-                    for grant in service.admissions.borrow().values() {
-                        grant.signal.cancel();
-                    }
+        let weak = Rc::downgrade(self);
+        let subscription = self.authority.on_revocation(move || {
+            if let Some(service) = weak.upgrade() {
+                for grant in service.admissions.borrow().values() {
+                    grant.signal.cancel();
                 }
-                Ok(())
-            }));
-            self.auth_subscription.replace(Some(subscription));
-        }
+            }
+        });
+        self.auth_subscription.replace(subscription);
     }
 
     fn workflows(&self) -> ExecutorResult<&WorkflowRunService> {
@@ -220,45 +202,14 @@ impl PullRequestTriggers {
         self.reviews()?.workflow_trigger_database()
     }
 
-    fn current_approver(&self, access: &ReviewRequest) -> ExecutorResult<Approver> {
+    fn current_approver(&self, access: &ReviewRequest) -> ExecutorResult<TriggerApprover> {
         access.assert_current()?;
-        match (&self.authority, access.browser_principal()) {
-            (None, Some(ServerPrincipal::Local)) => Ok(Approver {
-                actor: "browser:local".into(),
-                username: None,
-                credential_revision: None,
-            }),
-            (
-                Some(store),
-                Some(ServerPrincipal::Authenticated {
-                    owner_key,
-                    username,
-                    credential_revision,
-                    expires_at_ms,
-                    session_id,
-                }),
-            ) if store.is_current(owner_key, *credential_revision)
-                && store.is_session_current(owner_key, session_id, *expires_at_ms) =>
-            {
-                Ok(Approver {
-                    actor: format!("account:{owner_key}"),
-                    username: Some(username.clone()),
-                    credential_revision: Some(*credential_revision),
-                })
-            }
-            _ => Err(invalid_principal().into()),
-        }
+        self.authority.capture(access.browser_principal())
     }
 
     fn grant_actor_current(&self, grant: &PullRequestTriggerGrant) -> bool {
-        match (&self.authority, grant.credential_revision) {
-            (None, None) => grant.actor == "browser:local",
-            (Some(store), Some(revision)) => grant
-                .actor
-                .strip_prefix("account:")
-                .is_some_and(|owner| store.is_current(owner, revision)),
-            _ => false,
-        }
+        self.authority
+            .is_current(&grant.actor, grant.credential_revision)
     }
 
     async fn revoke_drifted_grant(
