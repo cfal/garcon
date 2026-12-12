@@ -7,7 +7,6 @@ use garcon_contract::workflow_workspace::{
 use super::{
     errors::{FaultResult, invalid, limit_reached},
     identity::checkpoint_id,
-    limits::MAX_NAME_BYTES,
     records::{Settlement, WorkspaceSettlementRequest},
 };
 
@@ -15,12 +14,9 @@ pub(super) fn call(action_id: &str, encoded: &str) -> FaultResult<WorkflowWorksp
     let call = garcon_js::json::from_str(encoded)
         .map_err(|_| invalid("A workspace operation requires a supported typed call."))?;
     let valid = match &call {
-        WorkflowWorkspaceCall::ListChats { limit, filter, .. } => {
+        WorkflowWorkspaceCall::ListChats { limit, .. } => {
             action_id == WORKFLOW_LIST_CHATS_ACTION_ID
                 && (1..=MAX_WORKFLOW_CHAT_PAGE).contains(limit)
-                && filter
-                    .as_ref()
-                    .is_none_or(|filter| filter.len() <= MAX_NAME_BYTES)
         }
         WorkflowWorkspaceCall::CaptureCheckpoint { .. } => {
             action_id == WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID

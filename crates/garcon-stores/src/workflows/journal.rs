@@ -1503,11 +1503,12 @@ fn live_signal_producer(
 ) -> FaultResult<(OperationState, bool)> {
     let run = run_state(db, run_id)?;
     run.require_admitting()?;
+    let attempt_status = attempt_state(db, run_id, operation_id, attempt)?;
     let producer = operation_state(db, run_id, operation_id)?;
     if !is_launch(producer.kind)
         || producer.status != WorkflowOperationStatus::Running
         || producer.attempts != attempt
-        || attempt_state(db, run_id, operation_id, attempt)? != AttemptStatus::Claimed
+        || attempt_status != AttemptStatus::Claimed
     {
         return Err(conflict(
             "Only the producer's live attempt can emit signals.",
