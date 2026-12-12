@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
+import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
@@ -61,6 +62,7 @@ test('committed assistant script returns its captured chat ID to the next provid
     }, {
       serverEnvironment: environment.serverEnvironment,
       prepareControllerWorkspace: async ({ workspace }) => {
+        await seedCurrentWorkspace(workspace);
         await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
           scriptPermissions: {
             scriptsEnabled: true,
