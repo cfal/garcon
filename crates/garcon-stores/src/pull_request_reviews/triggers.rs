@@ -30,6 +30,8 @@ pub struct PullRequestTriggerGrant {
     pub plan_digest: String,
     pub consent_digest: String,
     pub actor: String,
+    #[serde(default)]
+    pub username: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -218,6 +220,15 @@ impl PullRequestReviewStore {
                     generation: trigger.generation,
                     event: EligiblePull { number: row.get(1)?, head: row.get(2)? },
                 }),
+            ).optional()?)
+        })
+    }
+
+    pub fn latest_pull_request_run(&self, id: &str) -> StoreResult<Option<String>> {
+        self.read(|db| {
+            Ok(db.query_row(
+                "SELECT run_id FROM pr_workflow_claims WHERE trigger_id = ? AND state = 'started' ORDER BY rowid DESC LIMIT 1",
+                [id], |row| row.get(0),
             ).optional()?)
         })
     }
@@ -483,6 +494,7 @@ mod tests {
             plan_digest,
             consent_digest,
             actor,
+            username: None,
         }
     }
 

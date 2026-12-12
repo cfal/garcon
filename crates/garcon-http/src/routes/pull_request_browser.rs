@@ -153,7 +153,7 @@ struct ScanAccepted {
     accepted: bool,
 }
 
-fn required_query(url: &Url, key: &str) -> ExecutorResult<String> {
+pub(super) fn required_query(url: &Url, key: &str) -> ExecutorResult<String> {
     let mut values = url.query_pairs().filter(|(name, _)| name == key);
     match (values.next(), values.next()) {
         (Some((_, value)), None) => Ok(value.into_owned()),
@@ -162,8 +162,12 @@ fn required_query(url: &Url, key: &str) -> ExecutorResult<String> {
 }
 
 fn connection_id(value: String) -> ExecutorResult<String> {
+    bounded_id(value, "connectionId")
+}
+
+pub(super) fn bounded_id(value: String, field: &str) -> ExecutorResult<String> {
     if value.is_empty() || value.len() > 128 || value.contains('\0') {
-        return Err(review_invalid("connectionId is invalid").into());
+        return Err(review_invalid(format!("{field} is invalid")).into());
     }
     Ok(value)
 }

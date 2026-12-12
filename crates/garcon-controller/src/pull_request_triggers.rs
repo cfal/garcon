@@ -1,0 +1,505 @@
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::{Rc, Weak},
+};
+
+use async_trait::async_trait;
+use garcon_base::domain_error::{DomainError, as_domain_error};
+use garcon_contract::{
+    error_codes::ErrorCode,
+    pull_request_trigger::{
+        EnablePullRequestTriggerRequest, PausePullRequestTriggerRequest, PullRequestTriggerConfig,
+        PullRequestTriggerPreviewResponse, PullRequestTriggerView,
+    },
+    workflows::{WorkflowRunOrigin, workflow_json_digest},
+};
+use garcon_http::routes::{
+    pull_request_reviews_worker::ReviewRequest, pull_request_triggers::PullRequestTriggerRoutes,
+};
+use garcon_interface::resources::ExecutorResult;
+use garcon_js::Clock;
+use garcon_pull_request_reviews::{
+    scanner_worker::ObservePullRequestScan, setup_worker::PullRequestReviewsRuntime,
+};
+use garcon_stores::{
+    error::StoreResult,
+    pull_request_reviews::{
+        database::{NormalPayload, ReviewDb},
+        errors::{review_conflict, review_storage_unavailable},
+        store::PullRequestReviewStore,
+        trigger_policy::{
+            EligiblePull, approved_pull_request_trigger_digest, pull_request_trigger_inputs,
+        },
+        triggers::{
+            PullRequestClaimOutcome, PullRequestTriggerClaim, PullRequestTriggerGeneration,
+            PullRequestTriggerGrant,
+        },
+    },
+    workflows::records::{Receipt, RunStatus},
+};
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
+
+use crate::workflows::{TriggeredWorkflowPreview, TriggeredWorkflowStart, WorkflowRunService};
+
+const MAX_PREVIEW_SCAN_AGE_MS: i64 = 6 * 60_000;
+
+pub(crate) struct PullRequestTriggers {
+    reviews: Weak<PullRequestReviewsRuntime>,
+    workflows: Option<Rc<WorkflowRunService>>,
+    clock: Rc<dyn Clock>,
+    admissions: RefCell<HashMap<String, Admission>>,
+}
+
+struct Admission {
+    generation: u32,
+    signal: CancellationToken,
+}
+
+struct FiringIdentity {
+    receipt: Receipt,
+    origin: WorkflowRunOrigin,
+}
+
+impl FiringIdentity {
+    fn new(claim: &PullRequestTriggerClaim, grant: &PullRequestTriggerGrant) -> Self {
+        let origin = WorkflowRunOrigin::PullRequest {
+            trigger_id: claim.trigger_id.clone(),
+            claim_id: claim.id.clone(),
+            repo_id: grant.config.connection_id.clone(),
+            pr_number: claim.event.number,
+            observed_head: claim.event.head.clone(),
+        };
+        let receipt = Receipt {
+            actor: grant.actor.clone(),
+            operation_id: claim.id.clone(),
+            intent_digest: workflow_json_digest(json!([
+                "garcon.pull-request-start.v1",
+                grant.consent_digest,
+                claim.generation,
+                origin,
+            ])),
+        };
+        Self { receipt, origin }
+    }
+
+    async fn recorded(
+        &self,
+        workflows: &WorkflowRunService,
+        grant: &PullRequestTriggerGrant,
+    ) -> ExecutorResult<Option<String>> {
+        Ok(workflows
+            .journal
+            .recorded_triggered_start(
+                self.receipt.clone(),
+                grant.config.definition_id.clone(),
+                grant.config.revision,
+                self.origin.clone(),
+            )
+            .await?
+            .map(|recorded| recorded.run_id))
+    }
+}
+
+impl PullRequestTriggers {
+    pub(crate) fn new(
+        reviews: &Rc<PullRequestReviewsRuntime>,
+        workflows: Option<Rc<WorkflowRunService>>,
+        clock: Rc<dyn Clock>,
+    ) -> Rc<Self> {
+        let service = Rc::new(Self {
+            reviews: Rc::downgrade(reviews),
+            workflows,
+            clock,
+            admissions: RefCell::default(),
+        });
+        if service.workflows.is_some() {
+            reviews.bind_workflow_scan_observer(service.clone());
+        }
+        service
+    }
+
+    fn workflows(&self) -> ExecutorResult<&WorkflowRunService> {
+        self.workflows.as_deref().ok_or_else(|| {
+            DomainError::new(
+                ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE,
+                "Workflow storage is unavailable.",
+                503,
+                true,
+            )
+            .into()
+        })
+    }
+
+    fn reviews(&self) -> ExecutorResult<Rc<PullRequestReviewsRuntime>> {
+        self.reviews
+            .upgrade()
+            .ok_or_else(|| review_storage_unavailable().into())
+    }
+
+    fn db(&self) -> ExecutorResult<Rc<ReviewDb>> {
+        self.reviews()?.workflow_trigger_database()
+    }
+
+    async fn read<T: Send + 'static>(
+        &self,
+        signal: &CancellationToken,
+        payload: NormalPayload,
+        read: impl FnOnce(&PullRequestReviewStore) -> StoreResult<T> + Send + 'static,
+    ) -> ExecutorResult<T> {
+        let db = self.db()?;
+        Ok(db
+            .reserve_public(payload, signal)
+            .await?
+            .read(read)?
+            .await?)
+    }
+
+    fn generation_signal(&self, trigger: &PullRequestTriggerGeneration) -> CancellationToken {
+        let mut admissions = self.admissions.borrow_mut();
+        let current = admissions
+            .entry(trigger.id.clone())
+            .or_insert_with(|| Admission {
+                generation: trigger.generation,
+                signal: CancellationToken::new(),
+            });
+        if current.generation < trigger.generation {
+            current.signal.cancel();
+            *current = Admission {
+                generation: trigger.generation,
+                signal: CancellationToken::new(),
+            };
+        }
+        if current.generation == trigger.generation {
+            current.signal.clone()
+        } else {
+            let cancelled = CancellationToken::new();
+            cancelled.cancel();
+            cancelled
+        }
+    }
+
+    async fn prepare(
+        &self,
+        access: &ReviewRequest,
+        config: &PullRequestTriggerConfig,
+    ) -> ExecutorResult<PullRequestTriggerPreviewResponse> {
+        let workflows = self.workflows()?;
+        let actor = access.browser_actor()?;
+        let (connection, pulls) = self
+            .read(access.signal(), NormalPayload::Snapshot, {
+                let config = config.clone();
+                move |store| store.pull_request_trigger_preview(&config)
+            })
+            .await?;
+        let now = self.clock.now_ms();
+        let recent = connection
+            .scan
+            .scanned_at
+            .as_deref()
+            .and_then(garcon_js::clock::parse_iso_timestamp)
+            .is_some_and(|scanned| {
+                (0..=MAX_PREVIEW_SCAN_AGE_MS).contains(&now.saturating_sub(scanned))
+            });
+        if !recent {
+            return Err(review_conflict(
+                "Refresh the pull request list before previewing the trigger.",
+            )
+            .into());
+        }
+        let event = pulls
+            .iter()
+            .find(|pull| pull.exclusion.is_none())
+            .map(|pull| EligiblePull {
+                number: pull.number,
+                head: pull.observed_head.clone(),
+            })
+            .unwrap_or_else(|| EligiblePull {
+                number: 1,
+                head: "0".repeat(40),
+            });
+        let inputs = pull_request_trigger_inputs(config, &connection, &event);
+        let preview = workflows
+            .preview_triggered(
+                TriggeredWorkflowPreview {
+                    definition_id: config.definition_id.clone(),
+                    revision: config.revision,
+                    target: config.target.clone(),
+                    inputs,
+                    budget: config.budget.clone(),
+                },
+                access.signal(),
+            )
+            .await?;
+        access.assert_current()?;
+        let config_digest = approved_pull_request_trigger_digest(
+            &connection,
+            config,
+            &preview.preview_digest,
+            &actor,
+        );
+        Ok(PullRequestTriggerPreviewResponse {
+            config_digest,
+            preview,
+            pulls,
+        })
+    }
+
+    async fn settle(
+        &self,
+        claim: PullRequestTriggerClaim,
+        result: PullRequestClaimOutcome,
+    ) -> ExecutorResult<()> {
+        Ok(self
+            .db()?
+            .reserve_settlement(NormalPayload::Small)
+            .await?
+            .write(move |store| store.settle_pull_request_claim(&claim, result))?
+            .await?)
+    }
+}
+
+#[async_trait(?Send)]
+impl PullRequestTriggerRoutes for PullRequestTriggers {
+    async fn trigger(
+        &self,
+        access: &ReviewRequest,
+        connection_id: String,
+    ) -> ExecutorResult<Option<PullRequestTriggerView>> {
+        let view = self
+            .read(access.signal(), NormalPayload::Small, move |store| {
+                store.require_pull_request_connection(&connection_id)?;
+                store.pull_request_trigger_view(&connection_id)
+            })
+            .await?;
+        access.assert_current()?;
+        Ok(view)
+    }
+
+    async fn preview(
+        &self,
+        access: &ReviewRequest,
+        config: PullRequestTriggerConfig,
+    ) -> ExecutorResult<PullRequestTriggerPreviewResponse> {
+        self.prepare(access, &config).await
+    }
+
+    async fn enable(
+        &self,
+        access: &ReviewRequest,
+        input: EnablePullRequestTriggerRequest,
+    ) -> ExecutorResult<PullRequestTriggerView> {
+        let actor = access.browser_actor()?;
+        let preview = self.prepare(access, &input.config).await?;
+        if preview.config_digest != input.config_digest {
+            return Err(review_conflict("The approved trigger preview changed.").into());
+        }
+        let connection = input.config.connection_id.clone();
+        let previous = self
+            .read(access.signal(), NormalPayload::Small, {
+                let id = connection.clone();
+                move |store| store.pull_request_trigger_for_connection(&id)
+            })
+            .await?;
+        if previous.as_ref().map(|grant| grant.generation) != input.expected_generation {
+            return Err(review_conflict(
+                "The connection trigger changed. Refresh before enabling.",
+            )
+            .into());
+        }
+        if previous.as_ref().is_some_and(|grant| grant.enabled) {
+            return Err(review_conflict("Pause the current grant before replacing it.").into());
+        }
+        let reviews = self.reviews()?;
+        let db = reviews.workflow_trigger_database()?;
+        let permit = db
+            .reserve_public(NormalPayload::Snapshot, access.signal())
+            .await?;
+        access.assert_current()?;
+        let grant = PullRequestTriggerGrant {
+            config: input.config,
+            plan_digest: preview.preview.preview_digest,
+            consent_digest: input.config_digest,
+            actor,
+            username: access.browser_username().map(str::to_owned),
+        };
+        let view = permit
+            .write(move |store| {
+                let trigger =
+                    store.enable_pull_request_trigger(grant, input.expected_generation)?;
+                store.require_pull_request_trigger_view(&trigger.id)
+            })?
+            .await?;
+        reviews.request_workflow_baseline(&connection);
+        Ok(view)
+    }
+
+    async fn pause(
+        &self,
+        access: &ReviewRequest,
+        input: PausePullRequestTriggerRequest,
+    ) -> ExecutorResult<PullRequestTriggerView> {
+        let db = self.db()?;
+        let permit = db
+            .reserve_public(NormalPayload::Small, access.signal())
+            .await?;
+        access.assert_current()?;
+        let expected = PullRequestTriggerGeneration {
+            id: input.trigger_id,
+            generation: input.expected_generation,
+        };
+        if let Some(active) = self.admissions.borrow().get(&expected.id)
+            && active.generation == expected.generation
+        {
+            active.signal.cancel();
+        }
+        let revoked = expected.clone();
+        let view = permit
+            .write(move |store| {
+                store.pause_pull_request_trigger(&revoked.id, revoked.generation)?;
+                store.require_pull_request_trigger_view(&revoked.id)
+            })?
+            .await?;
+        self.generation_signal(&expected).cancel();
+        Ok(view)
+    }
+}
+
+#[async_trait(?Send)]
+impl ObservePullRequestScan for PullRequestTriggers {
+    async fn observe_scan(
+        &self,
+        connection_id: &str,
+        captured: PullRequestTriggerGeneration,
+        scanned_at: &str,
+        stop: &CancellationToken,
+    ) -> ExecutorResult<()> {
+        let workflows = self.workflows()?;
+        let (trigger, pending, latest) = self
+            .read(stop, NormalPayload::Small, {
+                let captured = captured.clone();
+                move |store| {
+                    Ok((
+                        store.require_pull_request_trigger(&captured.id)?,
+                        store.pending_pull_request_claim(&captured)?,
+                        store.latest_pull_request_run(&captured.id)?,
+                    ))
+                }
+            })
+            .await?;
+        if trigger.generation != captured.generation {
+            return Ok(());
+        }
+        if let Some(pending) = pending {
+            let identity = FiringIdentity::new(&pending, &trigger.grant);
+            if let Some(run_id) = identity.recorded(workflows, &trigger.grant).await? {
+                self.settle(pending, PullRequestClaimOutcome::Started(run_id))
+                    .await?;
+            }
+            return Ok(());
+        }
+        if !trigger.enabled {
+            return Ok(());
+        }
+        let generation = self.generation_signal(&captured);
+        if generation.is_cancelled() || stop.is_cancelled() {
+            return Ok(());
+        }
+        if let Some(run) = latest
+            && workflows.journal.run_summary(run).await?.status == RunStatus::Active
+        {
+            return Ok(());
+        }
+        let db = self.db()?;
+        let permit = db.reserve_public(NormalPayload::Snapshot, stop).await?;
+        if generation.is_cancelled() || stop.is_cancelled() {
+            return Ok(());
+        }
+        let (connection_id, scanned_at) = (connection_id.to_owned(), scanned_at.to_owned());
+        let work_signal = generation.child_token();
+        let durable_signal = work_signal.clone();
+        let next = permit
+            .write(move |store| {
+                if durable_signal.is_cancelled() {
+                    return Ok(None);
+                }
+                let Some(claim) =
+                    store.observe_pull_request_trigger(&connection_id, &scanned_at, &captured)?
+                else {
+                    return Ok(None);
+                };
+                let context = store.pull_request_claim_context(&claim, &scanned_at)?;
+                Ok(Some((claim, context)))
+            })?
+            .await?;
+        let Some((claim, context)) = next else {
+            return Ok(());
+        };
+        let Some((grant, connection)) =
+            context.filter(|_| !work_signal.is_cancelled() && !stop.is_cancelled())
+        else {
+            return self.settle(claim, PullRequestClaimOutcome::Refused).await;
+        };
+        let start = FiringIdentity::new(&claim, &grant);
+        let inputs = pull_request_trigger_inputs(&grant.config, &connection, &claim.event);
+        let request = TriggeredWorkflowStart {
+            definition_id: grant.config.definition_id.clone(),
+            revision: grant.config.revision,
+            target: grant.config.target.clone(),
+            inputs,
+            budget: grant.config.budget.clone(),
+            preview_digest: grant.plan_digest.clone(),
+            actor: grant.actor.clone(),
+            origin: start.origin.clone(),
+            receipt: start.receipt.clone(),
+        };
+        let dispatch = workflows.start_triggered(request, &work_signal);
+        tokio::pin!(dispatch);
+        let result = tokio::select! {
+            biased;
+            () = stop.cancelled() => {
+                work_signal.cancel();
+                dispatch.await
+            }
+            result = &mut dispatch => result,
+        };
+        let settled = match result {
+            Ok(run) => PullRequestClaimOutcome::Started(run.run_id),
+            Err(error) => {
+                let code = as_domain_error(error.as_ref()).map(|error| error.code);
+                if let Ok(Some(run_id)) = start.recorded(workflows, &grant).await {
+                    PullRequestClaimOutcome::Started(run_id)
+                } else if matches!(
+                    code,
+                    Some(
+                        ErrorCode::WORKFLOW_PREVIEW_CHANGED
+                            | ErrorCode::WORKFLOW_VALIDATION_FAILED
+                            | ErrorCode::WORKFLOW_NOT_FOUND
+                            | ErrorCode::WORKFLOW_LIMIT_REACHED
+                            | ErrorCode::WORKFLOW_CONFLICT
+                    )
+                ) {
+                    if matches!(
+                        code,
+                        Some(ErrorCode::WORKFLOW_PREVIEW_CHANGED | ErrorCode::WORKFLOW_NOT_FOUND)
+                    ) {
+                        generation.cancel();
+                        let trigger_id = claim.trigger_id.clone();
+                        let current = claim.generation;
+                        let permit = db.reserve_settlement(NormalPayload::Small).await?;
+                        let _ = permit
+                            .write(move |store| {
+                                store.pause_pull_request_trigger(&trigger_id, current)
+                            })?
+                            .await;
+                    }
+                    PullRequestClaimOutcome::Refused
+                } else {
+                    PullRequestClaimOutcome::Unknown
+                }
+            }
+        };
+        self.settle(claim, settled).await
+    }
+}

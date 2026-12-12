@@ -155,7 +155,7 @@ impl PullRequestReviewStore {
                 "The folder is no longer a checkout of {}.",
                 connection.repository.name_with_owner
             );
-            self.fail_browser_scan(connection, PullRequestReviewScanStatus::Failed, message)?;
+            self.fail_browser_checkout(connection, message)?;
             return Ok(None);
         };
         let scanned_at = to_iso_string(now)?;
@@ -183,18 +183,58 @@ impl PullRequestReviewStore {
         Ok(())
     }
 
+    pub fn fail_browser_checkout(
+        &self,
+        mut connection: PullRequestConnection,
+        message: String,
+    ) -> StoreResult<()> {
+        connection.scan.status = PullRequestReviewScanStatus::Failed;
+        connection.scan.message = Some(message);
+        self.write(|db| {
+            if update_scan(db, &connection, None)? {
+                pause_connection_trigger(db, &connection.id)?;
+            }
+            Ok(())
+        })
+    }
+
     fn write_browser_scan(
         &self,
         connection: &PullRequestConnection,
         pulls: Option<&[PullRequestSummary]>,
     ) -> StoreResult<bool> {
         self.write(|db| {
-            Ok(db.execute(
-                "UPDATE pr_connections SET payload_json = ?, pulls_json = coalesce(?, pulls_json) WHERE id = ? AND json_extract(payload_json, '$.updatedAt') = ?",
-                params![serde_json::to_string(connection)?, pulls.map(serde_json::to_string).transpose()?, connection.id, connection.updated_at],
-            )? == 1)
+            let changed_viewer = db.query_row(
+                "SELECT json_extract(payload_json, '$.viewerLogin') IS NOT ? FROM pr_connections WHERE id = ?",
+                params![connection.viewer_login, connection.id],
+                |row| row.get::<_, bool>(0),
+            ).optional()?.unwrap_or(false);
+            let installed = update_scan(db, connection, pulls)?;
+            if installed && changed_viewer {
+                pause_connection_trigger(db, &connection.id)?;
+            }
+            Ok(installed)
         })
     }
+}
+
+fn update_scan(
+    db: &rusqlite::Connection,
+    connection: &PullRequestConnection,
+    pulls: Option<&[PullRequestSummary]>,
+) -> StoreResult<bool> {
+    Ok(db.execute(
+        "UPDATE pr_connections SET payload_json = ?, pulls_json = coalesce(?, pulls_json) WHERE id = ? AND json_extract(payload_json, '$.updatedAt') = ?",
+        params![serde_json::to_string(connection)?, pulls.map(serde_json::to_string).transpose()?, connection.id, connection.updated_at],
+    )? == 1)
+}
+
+fn pause_connection_trigger(db: &rusqlite::Connection, id: &str) -> StoreResult<()> {
+    db.execute(
+        "UPDATE pr_workflow_triggers SET enabled = 0 WHERE connection_id = ? AND enabled = 1",
+        [id],
+    )?;
+    Ok(())
 }
 
 fn identity_matches(expected: &GhRepositoryIdentity, name: &str, url: &str) -> bool {

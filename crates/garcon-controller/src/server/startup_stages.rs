@@ -6,6 +6,7 @@ use garcon_stores::tickets::setup::{PreparedTickets, TicketRuntime, TicketRuntim
 
 use super::*;
 use crate::chat_surface::StartedChatSurface;
+use crate::pull_request_triggers::PullRequestTriggers;
 use crate::workflows::{OpenedWorkflowJournal, WorkflowDeps, WorkflowFeatures};
 use crate::workspace_features::WorkspaceFeatures;
 use garcon_base::domain_error::DomainError;
@@ -227,6 +228,7 @@ pub(super) struct ComposedFeatures<'r> {
     pub scheduled: &'r Rc<ScheduledPrompts>,
     pub features: &'r WorkspaceFeatures,
     pub workflows: &'r WorkflowFeatures,
+    pull_request_triggers: Rc<PullRequestTriggers>,
     pub executor_sockets: &'r Rc<ExecutorSockets>,
 }
 
@@ -292,6 +294,8 @@ pub(super) fn compose_features<'r>(
             clock: clock.clone(),
         })?);
     guard_executor_removal(chats, features, workflows);
+    let pull_request_triggers =
+        PullRequestTriggers::new(&features.reviews(), workflows.run_service(), clock.clone());
     let executor_sockets = slots.executor_sockets.insert(Rc::new(ExecutorSockets::new({
         let manager = Rc::downgrade(chats.executors());
         move |executor_id| manager.upgrade()?.inbound_link(executor_id)
@@ -301,6 +305,7 @@ pub(super) fn compose_features<'r>(
         scheduled,
         features,
         workflows,
+        pull_request_triggers,
         executor_sockets,
     })
 }
@@ -537,6 +542,9 @@ pub(super) fn compose_workspace_routes(
         &create_canvas_routes(catalogs.canvases),
         features.features.routes(),
         features.workflows.routes(),
+        &garcon_http::routes::pull_request_triggers::create_pull_request_trigger_routes(
+            features.pull_request_triggers.clone(),
+        ),
     ])?)
 }
 

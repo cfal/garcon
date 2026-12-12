@@ -20,6 +20,7 @@ use garcon_contract::{
         GhRepositoryIdentity, ListPullRequestsRequest, PullRequestListResult, PullRequestSummary,
     },
     gh_identity::gh_repository_identity,
+    git_error::{GitServiceError, GitServiceErrorCode},
     git_execution::GH_DETAIL_TIMEOUT_MS,
     pull_request_browser::PullRequestConnection,
     pull_request_reviews::{
@@ -474,6 +475,9 @@ impl PullRequestReviewScanner {
                 }
             }
             Err(error) => {
+                let checkout_changed = error
+                    .downcast_ref::<GitServiceError>()
+                    .is_some_and(|error| error.code == GitServiceErrorCode::GIT_CONFLICT);
                 let (status, message) = scan_failure(error.as_ref());
                 let permit = self
                     .deps
@@ -483,7 +487,13 @@ impl PullRequestReviewScanner {
                     .await?;
                 if self.generation_is_current(&connection.id, generation) {
                     permit
-                        .write(move |store| store.fail_browser_scan(connection, status, message))?
+                        .write(move |store| {
+                            if checkout_changed {
+                                store.fail_browser_checkout(connection, message)
+                            } else {
+                                store.fail_browser_scan(connection, status, message)
+                            }
+                        })?
                         .await?;
                 }
             }

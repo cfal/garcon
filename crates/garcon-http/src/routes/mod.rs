@@ -39,6 +39,7 @@ pub mod project_resolution;
 pub mod prompt_refinement;
 pub mod pull_request_browser;
 pub mod pull_request_reviews_worker;
+pub mod pull_request_triggers;
 pub mod saved_searches;
 pub mod scheduled_prompts;
 pub mod script_permissions;

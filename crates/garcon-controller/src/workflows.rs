@@ -59,8 +59,8 @@ use launch::{
     AdmissionGenerations, LaunchContext, WorkspaceLaunchAdmission, WorkspaceLaunchContext,
 };
 use program::ProgramValidator;
-pub(crate) use runs::{TriggeredWorkflowPreview, TriggeredWorkflowStart};
-use runs::{UnavailableRuns, WorkflowRunService};
+use runs::UnavailableRuns;
+pub(crate) use runs::{TriggeredWorkflowPreview, TriggeredWorkflowStart, WorkflowRunService};
 
 pub(crate) struct OpenedWorkflowJournal {
     opened: Option<(Rc<WorkflowJournal>, OpenedJournal)>,

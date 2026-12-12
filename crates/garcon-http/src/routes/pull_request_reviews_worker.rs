@@ -19,7 +19,7 @@ use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route_types::{HttpRouteContext, Route, RouteMetadata, RouteResult},
+    http_route_types::{HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal},
     json_route::{json_response, read_json_body, unknown_error_response},
 };
 
@@ -102,6 +102,23 @@ impl ReviewRequest {
 
     pub fn signal(&self) -> &CancellationToken {
         &self.signal
+    }
+
+    pub fn browser_actor(&self) -> ExecutorResult<String> {
+        match self.context.browser_principal() {
+            Some(ServerPrincipal::Local) => Ok("browser:local".into()),
+            Some(ServerPrincipal::Authenticated { owner_key, .. }) => {
+                Ok(format!("account:{owner_key}"))
+            }
+            _ => Err(review_invalid("A browser session is required.").into()),
+        }
+    }
+
+    pub fn browser_username(&self) -> Option<&str> {
+        match self.context.browser_principal() {
+            Some(ServerPrincipal::Authenticated { username, .. }) => Some(username),
+            _ => None,
+        }
     }
 
     pub fn assert_current(&self) -> ExecutorResult<()> {

@@ -189,6 +189,18 @@ impl PullRequestReviewsRuntime {
         }
     }
 
+    pub fn workflow_trigger_database(
+        &self,
+    ) -> ExecutorResult<Rc<garcon_stores::pull_request_reviews::database::ReviewDb>> {
+        Ok(self.service()?.store.db().clone())
+    }
+
+    pub fn request_workflow_baseline(&self, connection_id: &str) {
+        if let Some(service) = &self.service {
+            service.scanner.request_repository_scan(connection_id);
+        }
+    }
+
     pub fn handle_transcript_commit(&self, event: &TranscriptCommitEvent) -> ExecutorResult<()> {
         if let Some(service) = &self.service {
             service.runner.handle_transcript_commit(event);
