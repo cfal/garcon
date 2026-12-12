@@ -35,6 +35,31 @@ const MAX_CHAT_REQUESTS: usize = 8;
 const MAX_REQUESTS: usize = 128;
 const INVOCATION_TIMEOUT: Duration = Duration::from_secs(20);
 const STEP_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_FOLLOW_UPS: usize = 5;
+
+#[derive(Debug, Default)]
+pub struct ScriptReplyChain {
+    replies: Cell<usize>,
+    lifetime: CancellationToken,
+}
+
+impl ScriptReplyChain {
+    pub fn reserve_follow_up(&self) -> bool {
+        if self.lifetime.is_cancelled() || self.replies.get() >= MAX_FOLLOW_UPS {
+            return false;
+        }
+        self.replies.set(self.replies.get() + 1);
+        true
+    }
+
+    pub fn restart_budget(&self) {
+        self.replies.set(0);
+    }
+
+    pub fn lifetime(&self) -> &CancellationToken {
+        &self.lifetime
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct ScriptInvocationOrigin {
@@ -44,6 +69,7 @@ pub struct ScriptInvocationOrigin {
     pub ownership_epoch: String,
     pub scope: AgentResourceScope,
     pub lifetime: CancellationToken,
+    pub reply_chain: Rc<ScriptReplyChain>,
     pub managed: bool,
     pub profile: ScriptTurnProfile,
     pub policy_revision: String,

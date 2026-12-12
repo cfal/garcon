@@ -18,14 +18,13 @@ use garcon_ledger::service::{TranscriptLedgerService, TranscriptNoticeInput};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use super::{ReplyChains, Scope, reserve_reply};
+use super::Scope;
 
 pub(super) struct ChildReplies {
     scope: Rc<Scope>,
     ledger: Rc<TranscriptLedgerService>,
     coordinator: Rc<ChatExecutionCoordinator>,
     turns: Rc<dyn ChildTurnTerminals>,
-    chains: ReplyChains,
     admission: Arc<Semaphore>,
     stop: CancellationToken,
     tasks: TaskTracker,
@@ -37,14 +36,12 @@ impl ChildReplies {
         ledger: Rc<TranscriptLedgerService>,
         coordinator: Rc<ChatExecutionCoordinator>,
         turns: Rc<dyn ChildTurnTerminals>,
-        chains: ReplyChains,
     ) -> Self {
         Self {
             scope,
             ledger,
             coordinator,
             turns,
-            chains,
             admission: Arc::new(Semaphore::new(128)),
             stop: CancellationToken::new(),
             tasks: TaskTracker::new(),
@@ -70,8 +67,10 @@ impl ChildReplies {
         permit: OwnedSemaphorePermit,
     ) -> Option<Box<dyn FnOnce()>> {
         let origin = request.invocation.origin.clone();
-        let chain = reserve_reply(&self.chains, origin.ledger_key.chat_id(), false)?;
-        let signal = chain.child_token();
+        let signal = origin.reply_chain.lifetime().child_token();
+        if signal.is_cancelled() {
+            return None;
+        }
         let pending = self
             .turns
             .wait_for_turn_terminal(child, turn, signal.clone());
@@ -158,14 +157,19 @@ impl ChildReplies {
             return;
         }
         drop(pin);
-        let Some(chain) = reserve_reply(&self.chains, chat, true) else {
+        if !origin.reply_chain.reserve_follow_up() {
             return;
-        };
-        let guard = ScriptControlGuard::from_turn(origin.profile, origin.managed, {
-            let scope = self.scope.clone();
-            let origin = origin.clone();
-            move || !chain.is_cancelled() && disclosure() && scope.is_current(&origin)
-        });
+        }
+        let guard = ScriptControlGuard::for_reply(
+            origin.profile,
+            origin.managed,
+            origin.reply_chain.clone(),
+            {
+                let scope = self.scope.clone();
+                let origin = origin.clone();
+                move || disclosure() && scope.is_current(&origin)
+            },
+        );
         let _ = self
             .coordinator
             .queue_script_control_input(

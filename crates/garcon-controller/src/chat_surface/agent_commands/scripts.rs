@@ -1,4 +1,8 @@
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::{Rc, Weak},
+};
 
 use async_trait::async_trait;
 use garcon_base::{keyed_lock::LockAborted, subscription::Subscription};
@@ -6,7 +10,7 @@ use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     script_invocations::{
         ScriptDisclosureGuard, ScriptHostOutcome, ScriptHostRequest, ScriptInvocation,
-        ScriptInvocationOrigin, ScriptInvocationPorts, ScriptInvocations,
+        ScriptInvocationOrigin, ScriptInvocationPorts, ScriptInvocations, ScriptReplyChain,
     },
     script_state::ScriptStateStore,
     store::{ChatRegistry, RegistryEvent},
@@ -44,16 +48,55 @@ mod children;
 mod operations;
 use operations::Operations;
 
-const MAX_FOLLOW_UPS: usize = 5;
 const MAX_REPLY_CHAINS: usize = 1024;
 
 #[derive(Default)]
-struct ReplyChain {
-    replies: usize,
-    lifetime: CancellationToken,
+struct ReplyChains {
+    active: RefCell<HashMap<String, Weak<ScriptReplyChain>>>,
 }
 
-type ReplyChains = Rc<RefCell<HashMap<String, ReplyChain>>>;
+impl ReplyChains {
+    fn acquire(&self, chat: &str) -> Option<Rc<ScriptReplyChain>> {
+        let mut active = self.active.borrow_mut();
+        if let Some(chain) = active.get(chat).and_then(Weak::upgrade) {
+            return Some(chain);
+        }
+        if active.len() >= MAX_REPLY_CHAINS {
+            active.retain(|_, chain| chain.strong_count() > 0);
+            if active.len() >= MAX_REPLY_CHAINS {
+                return None;
+            }
+        }
+        let chain = Rc::new(ScriptReplyChain::default());
+        active.insert(chat.to_owned(), Rc::downgrade(&chain));
+        Some(chain)
+    }
+
+    fn discard(&self, chat: &str) {
+        if let Some(chain) = self
+            .active
+            .borrow_mut()
+            .remove(chat)
+            .and_then(|entry| entry.upgrade())
+        {
+            chain.lifetime().cancel();
+        }
+    }
+
+    fn note_input(&self, chat: &str) {
+        if let Some(chain) = self.active.borrow().get(chat).and_then(Weak::upgrade) {
+            chain.restart_budget();
+        }
+    }
+
+    fn cancel_all(&self) {
+        for (_, chain) in self.active.borrow_mut().drain() {
+            if let Some(chain) = chain.upgrade() {
+                chain.lifetime().cancel();
+            }
+        }
+    }
+}
 
 pub(super) struct ChatScripts {
     driver: Rc<ScriptInvocations>,
@@ -100,6 +143,7 @@ impl Scope {
         self.policy()
             .is_some_and(|policy| policy.policy_revision == origin.policy_revision)
             && !origin.lifetime.is_cancelled()
+            && !origin.reply_chain.lifetime().is_cancelled()
             && !self.ownership.has_pending(chat)
             && self
                 .store
@@ -132,31 +176,6 @@ struct Ports {
     coordinator: Rc<ChatExecutionCoordinator>,
     chains: ReplyChains,
     operations: Operations,
-}
-
-impl Ports {
-    fn reserve_reply(&self, chat: &str) -> Option<CancellationToken> {
-        reserve_reply(&self.chains, chat, true)
-    }
-
-    fn discard_chain(&self, chat: &str) {
-        if let Some(chain) = self.chains.borrow_mut().remove(chat) {
-            chain.lifetime.cancel();
-        }
-    }
-}
-
-fn reserve_reply(chains: &ReplyChains, chat: &str, charge: bool) -> Option<CancellationToken> {
-    let mut chains = chains.borrow_mut();
-    if chains.len() >= MAX_REPLY_CHAINS && !chains.contains_key(chat) {
-        return None;
-    }
-    let chain = chains.entry(chat.to_owned()).or_default();
-    if charge && chain.replies >= MAX_FOLLOW_UPS {
-        return None;
-    }
-    chain.replies += usize::from(charge);
-    Some(chain.lifetime.clone())
 }
 
 #[async_trait(?Send)]
@@ -237,18 +256,19 @@ impl ScriptInvocationPorts for Ports {
         let Some(content) = result.to_control_input() else {
             return Ok(());
         };
-        let Some(chain) = self.reserve_reply(chat) else {
+        if !origin.reply_chain.reserve_follow_up() {
             return Ok(());
-        };
-        let guard = ScriptControlGuard::from_turn(origin.profile, origin.managed, {
-            let scope = self.scope.clone();
-            let origin = origin.clone();
-            move || {
-                !chain.is_cancelled()
-                    && scope.is_current(&origin)
-                    && disclosures.iter().all(|guard| guard())
-            }
-        });
+        }
+        let guard = ScriptControlGuard::for_reply(
+            origin.profile,
+            origin.managed,
+            origin.reply_chain.clone(),
+            {
+                let scope = self.scope.clone();
+                let origin = origin.clone();
+                move || scope.is_current(&origin) && disclosures.iter().all(|guard| guard())
+            },
+        );
         self.coordinator
             .deliver_script_control_input(
                 chat,
@@ -299,19 +319,17 @@ impl ChatScripts {
             executors: execution.runtime.manager.clone(),
             settings,
         });
-        let chains = ReplyChains::default();
         let children = Rc::new(children::ChildReplies::new(
             scope.clone(),
             ledger.clone(),
             execution.runtime.coordinator.clone(),
             execution.runtime.command_ledger.clone(),
-            chains.clone(),
         ));
         let ports = Rc::new(Ports {
             scope: scope.clone(),
             ledger: ledger.clone(),
             coordinator: execution.runtime.coordinator.clone(),
-            chains,
+            chains: ReplyChains::default(),
             operations: Operations {
                 scope,
                 approvals,
@@ -366,6 +384,11 @@ impl ChatScripts {
                 else {
                     return Ok(());
                 };
+                let Some(reply_chain) =
+                    producer.reserve_reply_chain(|| ports.chains.acquire(event.chat_id))
+                else {
+                    return Ok(());
+                };
                 let key = ports.scope.store.capture_chat_key(event.chat_id)?;
                 let origin = ScriptInvocationOrigin {
                     ledger_key: key,
@@ -374,6 +397,7 @@ impl ChatScripts {
                     ownership_epoch: producer.ownership_epoch.clone(),
                     scope: producer.scope.clone(),
                     lifetime: producer.lifetime.clone(),
+                    reply_chain,
                     managed: event.managed,
                     profile: if event.managed {
                         ScriptTurnProfile::Unattended
@@ -404,12 +428,13 @@ impl ChatScripts {
             move |event| {
                 let chat = match event {
                     RegistryEvent::ChatRemoved(chat, _)
-                    | RegistryEvent::ChatScriptPermissionsUpdated(chat) => chat.as_str(),
+                    | RegistryEvent::ChatScriptPermissionsUpdated(chat)
+                    | RegistryEvent::ChatScriptAuthorityUpdated(chat) => chat.as_str(),
                     RegistryEvent::ChatProjectPathUpdated(change) => change.chat_id.as_str(),
                     _ => return Ok(()),
                 };
                 driver.discard_source(chat);
-                ports.discard_chain(chat);
+                ports.chains.discard(chat);
                 Ok(())
             }
         }));
@@ -419,7 +444,7 @@ impl ChatScripts {
             move |event| {
                 if let TranscriptCommitEvent::ViewReplaced { chat_id, .. } = event.as_ref() {
                     driver.discard_source(chat_id);
-                    ports.discard_chain(chat_id);
+                    ports.chains.discard(chat_id);
                 }
                 TranscriptCommitWork::Complete(Ok(()))
             }
@@ -453,15 +478,13 @@ impl ChatScripts {
                         .fence_script_producer(chat, &run);
                 }
                 driver.discard_source(chat);
-                ports.discard_chain(chat);
+                ports.chains.discard(chat);
             }
         });
         let input = ledger.subscribe_input_committed(Rc::new({
             let ports = ports.clone();
             move |chat, _| {
-                if let Some(chain) = ports.chains.borrow_mut().get_mut(chat) {
-                    chain.replies = 0;
-                }
+                ports.chains.note_input(chat);
             }
         }));
         Self {
@@ -474,13 +497,58 @@ impl ChatScripts {
     pub(super) fn shutdown(&self) {
         self.driver.shutdown();
         self.ports.operations.children.shutdown();
-        for (_, chain) in self.ports.chains.borrow_mut().drain() {
-            chain.lifetime.cancel();
-        }
+        self.ports.chains.cancel_all();
     }
 
     pub(super) async fn drain(&self) {
         self.driver.drain().await;
         self.ports.operations.children.drain().await;
+    }
+}
+
+#[cfg(test)]
+mod reply_chain_tests {
+    use super::*;
+
+    #[test]
+    fn sequential_finished_chats_do_not_exhaust_live_chain_capacity() {
+        let chains = ReplyChains::default();
+        for chat in 0..=MAX_REPLY_CHAINS {
+            let chain = chains.acquire(&chat.to_string()).unwrap();
+            assert!(chain.reserve_follow_up());
+        }
+        assert!(chains.acquire("next-chat").is_some());
+        assert!(chains.active.borrow().len() <= MAX_REPLY_CHAINS);
+    }
+
+    #[test]
+    fn pending_child_and_synthetic_turn_keep_the_limit_until_real_input_or_stop() {
+        let chains = ReplyChains::default();
+        let parent = chains.acquire("parent").unwrap();
+        let pending_child = parent.clone();
+        for _ in 0..5 {
+            assert!(parent.reserve_follow_up());
+        }
+        let queued = ScriptControlGuard::for_reply(
+            ScriptTurnProfile::Unattended,
+            true,
+            parent.clone(),
+            || true,
+        );
+        drop(parent);
+        let other_chats: Vec<_> = (1..MAX_REPLY_CHAINS)
+            .map(|id| chains.acquire(&id.to_string()).unwrap())
+            .collect();
+        assert!(chains.acquire("overflow").is_none());
+        let synthetic = chains.acquire("parent").unwrap();
+        assert!(Rc::ptr_eq(&synthetic, &pending_child));
+        assert!(!synthetic.reserve_follow_up());
+        chains.note_input("parent");
+        assert!(synthetic.reserve_follow_up());
+        chains.discard("parent");
+        assert!(!queued.is_current());
+        assert!(pending_child.lifetime().is_cancelled());
+        assert!(chains.acquire("parent").unwrap().reserve_follow_up());
+        assert_eq!(other_chats.len(), MAX_REPLY_CHAINS - 1);
     }
 }

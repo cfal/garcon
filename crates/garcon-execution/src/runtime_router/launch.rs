@@ -571,7 +571,7 @@ impl RegisteredTurnRunner {
                     run,
                     &producer_binding.scope,
                     &entry.agent_ownership_epoch,
-                    options.script_profile,
+                    options,
                     point,
                 )?;
         }

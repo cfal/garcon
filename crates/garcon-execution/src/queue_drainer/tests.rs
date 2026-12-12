@@ -32,8 +32,10 @@ const REPLACEMENT: &str = "replacement-view";
 
 #[test]
 fn script_control_admission_preserves_unattended_managed_provenance() {
+    use garcon_chats::script_invocations::ScriptReplyChain;
     use garcon_contract::script_permissions::ScriptTurnProfile;
 
+    let chain = Rc::new(ScriptReplyChain::default());
     let input = DequeuedTurnInput::Control {
         entry: StoredControlInputEntry {
             id: "synthetic-input".into(),
@@ -43,9 +45,10 @@ fn script_control_admission_preserves_unattended_managed_provenance() {
                 created_at: AT.into(),
                 receipt: None,
             },
-            script_guard: Some(crate::control_state::ScriptControlGuard::from_turn(
+            script_guard: Some(crate::control_state::ScriptControlGuard::for_reply(
                 ScriptTurnProfile::Unattended,
                 true,
+                chain.clone(),
                 || true,
             )),
         },
@@ -61,6 +64,10 @@ fn script_control_admission_preserves_unattended_managed_provenance() {
     assert_eq!(options.script_profile, ScriptTurnProfile::Unattended);
     assert!(options.managed_script_origin);
     assert!(options.literal_script_reply);
+    let transferred = options.script_control_guard.unwrap().reply_chain().unwrap();
+    assert!(Rc::ptr_eq(&chain, &transferred));
+    chain.lifetime().cancel();
+    assert!(transferred.lifetime().is_cancelled());
 }
 
 struct Harness {

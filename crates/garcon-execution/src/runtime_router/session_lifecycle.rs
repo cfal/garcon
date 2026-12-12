@@ -8,6 +8,7 @@ use garcon_base::{
     executor_disconnect::{EXECUTOR_DISCONNECTED_BEFORE_START, EXECUTOR_DISCONNECTED_MID_TURN},
     log::Logger,
 };
+use garcon_chats::script_invocations::ScriptReplyChain;
 use garcon_contract::{chat_id::ChatId, executors::effective_executor_id};
 use garcon_interface::{
     execution_v5::AgentExecutionHandle,
@@ -56,9 +57,21 @@ pub struct ScriptProducerOrigin {
     pub lifetime: CancellationToken,
     pub profile: garcon_contract::script_permissions::ScriptTurnProfile,
     admitted: Rc<Cell<usize>>,
+    reply_chain: Rc<RefCell<Option<Rc<ScriptReplyChain>>>>,
 }
 
 impl ScriptProducerOrigin {
+    pub fn reserve_reply_chain(
+        &self,
+        acquire: impl FnOnce() -> Option<Rc<ScriptReplyChain>>,
+    ) -> Option<Rc<ScriptReplyChain>> {
+        let mut chain = self.reply_chain.borrow_mut();
+        if chain.is_none() {
+            *chain = acquire();
+        }
+        chain.clone()
+    }
+
     pub fn admit(&self) -> bool {
         const MAX_SCRIPTS_PER_TURN: usize = 8;
         if self.lifetime.is_cancelled() || self.admitted.get() >= MAX_SCRIPTS_PER_TURN {
@@ -206,7 +219,7 @@ impl RuntimeSessions {
         run_id: &str,
         scope: &AgentResourceScope,
         ownership_epoch: &str,
-        profile: garcon_contract::script_permissions::ScriptTurnProfile,
+        options: &crate::session_types::RunAgentTurnOptions,
         point: Option<NativePointBinding>,
     ) -> ExecutionOperationResult<()> {
         let mut publications = self.publications.borrow_mut();
@@ -217,8 +230,14 @@ impl RuntimeSessions {
             scope: scope.clone(),
             ownership_epoch: ownership_epoch.into(),
             lifetime: CancellationToken::new(),
-            profile,
+            profile: options.script_profile,
             admitted: Rc::default(),
+            reply_chain: Rc::new(RefCell::new(
+                options
+                    .script_control_guard
+                    .as_ref()
+                    .and_then(|guard| guard.reply_chain()),
+            )),
         });
         publication.point = point.map(|binding| PendingNativePoint {
             binding,

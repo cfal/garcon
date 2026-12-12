@@ -1,5 +1,6 @@
 use std::{fmt, rc::Rc};
 
+use garcon_chats::script_invocations::ScriptReplyChain;
 use garcon_contract::attachments::MAX_CHAT_ATTACHMENT_TOTAL_BYTES;
 use garcon_contract::chat_execution_control::ChatExecutionControlState;
 pub use garcon_contract::queue_state::MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES;
@@ -20,6 +21,7 @@ pub struct ScriptControlGuard {
     check: Rc<dyn Fn() -> bool>,
     profile: ScriptTurnProfile,
     managed: bool,
+    reply_chain: Option<Rc<ScriptReplyChain>>,
 }
 
 impl ScriptControlGuard {
@@ -36,7 +38,24 @@ impl ScriptControlGuard {
             check: Rc::new(check),
             profile,
             managed,
+            reply_chain: None,
         }
+    }
+
+    pub fn for_reply(
+        profile: ScriptTurnProfile,
+        managed: bool,
+        chain: Rc<ScriptReplyChain>,
+        check: impl Fn() -> bool + 'static,
+    ) -> Self {
+        Self {
+            reply_chain: Some(chain),
+            ..Self::from_turn(profile, managed, check)
+        }
+    }
+
+    pub(crate) fn reply_chain(&self) -> Option<Rc<ScriptReplyChain>> {
+        self.reply_chain.clone()
     }
 
     pub(crate) fn provenance(&self) -> (ScriptTurnProfile, bool) {
@@ -44,7 +63,10 @@ impl ScriptControlGuard {
     }
 
     pub fn is_current(&self) -> bool {
-        (self.check)()
+        self.reply_chain
+            .as_ref()
+            .is_none_or(|chain| !chain.lifetime().is_cancelled())
+            && (self.check)()
     }
 
     pub(crate) fn check(&self) -> Result<(), garcon_base::keyed_lock::LockAborted> {

@@ -294,6 +294,7 @@ fn origin(run: &str) -> ScriptInvocationOrigin {
         run_id: run.to_owned(),
         ownership_epoch: "owner-1".into(),
         lifetime: CancellationToken::new(),
+        reply_chain: Rc::default(),
         managed: false,
         profile: ScriptTurnProfile::Interactive,
         policy_revision: "1".into(),
