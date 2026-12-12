@@ -31,8 +31,9 @@ use tokio::sync::mpsc;
 use crate::{chat_execution_coordinator::ChatExecutionCoordinator, turn_identity::TurnIdentity};
 
 use super::{
-    DirectDispatchCertainty, ManagedCheckpoint, ManagedCommandOutcome, ManagedSignalOccurrence,
-    ManagedTurnEvent, ManagedTurnEvidence, ManagedTurnKey, ManagedUnknownReason,
+    DirectDispatchCertainty, ManagedCheckpoint, ManagedCommandOutcome, ManagedSignalIntake,
+    ManagedSignalOccurrence, ManagedSignalScript, ManagedTurnEvent, ManagedTurnEvidence,
+    ManagedTurnKey, ManagedUnknownReason,
 };
 
 pub const MAX_SIGNALS_PER_TURN: usize = 1024;
@@ -99,7 +100,7 @@ struct WatchState {
     signals: usize,
     signal_bytes: usize,
     signal_limit_exceeded: bool,
-    pending_signals: BTreeMap<u64, ManagedSignalOccurrence>,
+    pending_signals: BTreeMap<u64, ManagedTurnEvent>,
     gap: Option<ManagedUnknownReason>,
     signal_rejected: bool,
     uncertain: bool,
@@ -108,6 +109,7 @@ struct WatchState {
 
 struct Watch {
     key: ManagedTurnKey,
+    intake: ManagedSignalIntake,
     state: RefCell<WatchState>,
     events: mpsc::UnboundedSender<ManagedTurnEvent>,
     signal_intake: RefCell<Option<Subscription>>,
@@ -223,6 +225,14 @@ impl ManagedTurnObserver {
         self: &Rc<Self>,
         key: ManagedTurnKey,
     ) -> Result<ManagedTurnWatch, ManagedWatchError> {
+        self.watch_with_intake(key, ManagedSignalIntake::Legacy)
+    }
+
+    pub fn watch_with_intake(
+        self: &Rc<Self>,
+        key: ManagedTurnKey,
+        intake: ManagedSignalIntake,
+    ) -> Result<ManagedTurnWatch, ManagedWatchError> {
         if self.closed.get() {
             return Err(ManagedWatchError::ObserverClosed);
         }
@@ -240,15 +250,18 @@ impl ManagedTurnObserver {
         let (sender, receiver) = mpsc::unbounded_channel();
         let watch = Rc::new(Watch {
             key: key.clone(),
+            intake,
             state: RefCell::new(WatchState {
                 gap: late.then_some(ManagedUnknownReason::LateAttach),
                 ..WatchState::default()
             }),
             events: sender,
-            signal_intake: RefCell::new((!late).then(|| {
-                self.ledger
-                    .accept_workflow_signals(key.chat_id.as_str(), &key.turn_id)
-            })),
+            signal_intake: RefCell::new((!late && intake != ManagedSignalIntake::None).then(
+                || {
+                    self.ledger
+                        .accept_workflow_signals(key.chat_id.as_str(), &key.turn_id)
+                },
+            )),
         });
         watches.insert(key.chat_id.to_string(), watch.clone());
         Ok(ManagedTurnWatch {
@@ -324,7 +337,6 @@ impl ManagedTurnObserver {
             return;
         };
         let mut state = watch.state.borrow_mut();
-        state.signal_rejected |= event.workflow_signal_rejected;
         let command_overflowed = state.command.overflowed;
         for row in event.rows {
             observe_turn_row(&mut state, row);
@@ -332,33 +344,70 @@ impl ManagedTurnObserver {
         if state.command.overflowed && !command_overflowed {
             self.limit_exceeded(&watch.key, "command output", MAX_COMMAND_OUTPUT_BYTES);
         }
-        for signal in &event.workflow_signals {
-            if state.signal_limit_exceeded {
-                break;
-            }
-            let bytes = signal.signal.signal.len()
-                + signal.signal.key.len()
-                + signal.signal.payload_json.len();
-            if state.signals >= MAX_SIGNALS_PER_TURN
+        if !event.emit_only || watch.intake == ManagedSignalIntake::None || state.gap.is_some() {
+            return;
+        }
+        state.signal_rejected |= event.workflow_signal_rejected;
+        let mut signals = event.workflow_signals.iter().peekable();
+        let mut scripts = event
+            .scripts
+            .iter()
+            .filter(|_| watch.intake == ManagedSignalIntake::EmitOnly)
+            .peekable();
+        for row in event.rows {
+            let ordinal = row.ordinal;
+            let signal = signals.next_if(|signal| signal.request_ordinal == ordinal);
+            let script = scripts.next_if(|script| script.request_ordinal == ordinal);
+            let bytes = match (signal, script) {
+                (Some(signal), None) => {
+                    signal.signal.signal.len()
+                        + signal.signal.key.len()
+                        + signal.signal.payload_json.len()
+                }
+                (None, Some(script)) => script.source.as_ref().map_or(0, |source| source.len()),
+                (None, None) => continue,
+                (Some(_), Some(_)) => {
+                    state.signal_rejected = true;
+                    continue;
+                }
+            };
+            if state.signal_limit_exceeded
+                || state.signals >= MAX_SIGNALS_PER_TURN
                 || state.signal_bytes + bytes > MAX_SIGNAL_BYTES_PER_TURN
             {
-                state.signal_limit_exceeded = true;
-                self.limit_exceeded(&watch.key, "workflow signals", MAX_SIGNAL_BYTES_PER_TURN);
+                if !state.signal_limit_exceeded {
+                    state.signal_limit_exceeded = true;
+                    self.limit_exceeded(&watch.key, "workflow signals", MAX_SIGNAL_BYTES_PER_TURN);
+                }
                 break;
             }
+            let view_id = event.view_id.as_str().to_owned();
+            let event = if let Some(signal) = signal {
+                ManagedTurnEvent::Signal {
+                    occurrence: ManagedSignalOccurrence {
+                        turn: watch.key.clone(),
+                        transcript_view_id: view_id,
+                        request_ordinal: ordinal,
+                        signal: signal.signal.signal.clone(),
+                        key: signal.signal.key.clone(),
+                        payload_json: signal.signal.payload_json.clone(),
+                    },
+                }
+            } else if let Some(script) = script {
+                ManagedTurnEvent::SignalScript {
+                    occurrence: ManagedSignalScript {
+                        turn: watch.key.clone(),
+                        transcript_view_id: view_id,
+                        request_ordinal: ordinal,
+                        source: script.source.map(str::to_owned),
+                    },
+                }
+            } else {
+                continue;
+            };
             state.signals += 1;
             state.signal_bytes += bytes;
-            state.pending_signals.insert(
-                signal.request_ordinal,
-                ManagedSignalOccurrence {
-                    turn: watch.key.clone(),
-                    transcript_view_id: event.view_id.as_str().to_owned(),
-                    request_ordinal: signal.request_ordinal,
-                    signal: signal.signal.signal.clone(),
-                    key: signal.signal.key.clone(),
-                    payload_json: signal.signal.payload_json.clone(),
-                },
-            );
+            state.pending_signals.insert(ordinal, event);
         }
     }
 
@@ -467,8 +516,8 @@ fn release_committed_signals(watch: &Watch, rows: &[LedgerRow]) {
             state.gap = Some(ManagedUnknownReason::PublicationGap);
             continue;
         }
-        if let Some(occurrence) = state.pending_signals.remove(&row.ordinal) {
-            watch.emit(ManagedTurnEvent::Signal { occurrence });
+        if let Some(event) = state.pending_signals.remove(&row.ordinal) {
+            watch.emit(event);
         }
     }
 }

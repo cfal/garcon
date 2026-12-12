@@ -230,6 +230,7 @@ async fn settle(
     loop {
         match watch.next().await {
             Some(ManagedTurnEvent::Signal { occurrence }) => signals.push(occurrence),
+            Some(ManagedTurnEvent::SignalScript { .. }) => panic!("unexpected script event"),
             Some(ManagedTurnEvent::Uncertain { reason }) => uncertain.push(reason),
             Some(ManagedTurnEvent::Settled { evidence }) => return (signals, evidence, uncertain),
             None => panic!("watch finished without settlement"),
@@ -282,6 +283,53 @@ async fn reports_the_exact_turn_text_signal_and_checkpoint() {
                 },
             }
         );
+        assert!(watch.next().await.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn emit_only_scripts_share_the_committed_signal_fifo_and_precede_settlement() {
+    run(async |fixture| {
+        let mut watch = fixture
+            .observer
+            .watch_with_intake(key(), ManagedSignalIntake::EmitOnly)
+            .unwrap();
+        let block =
+            "<garcon-script>emit_signal('finding', 'S-1', {claim='Synthetic'})</garcon-script>";
+        fixture.rows(vec![assistant(block)]);
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        fixture.rows(vec![
+            assistant(SIGNAL),
+            assistant(&format!("Finished.\n{block}")),
+        ]);
+        fixture.end(
+            RUN,
+            AgentRunOutcome::Finished {
+                final_response: Some(AgentFinalResponse::Text {
+                    text: "Finished.".into(),
+                }),
+            },
+        );
+        let Some(ManagedTurnEvent::Signal { occurrence: first }) = watch.next().await else {
+            panic!("expected the committed legacy signal");
+        };
+        let Some(ManagedTurnEvent::SignalScript { occurrence: script }) = watch.next().await else {
+            panic!("expected the committed script before settlement");
+        };
+        assert_eq!(script.turn, key());
+        assert_eq!(script.transcript_view_id, VIEW);
+        assert!(first.request_ordinal < script.request_ordinal);
+        assert_eq!(
+            script.source.as_deref(),
+            Ok("emit_signal('finding', 'S-1', {claim='Synthetic'})")
+        );
+        assert!(matches!(
+            watch.next().await,
+            Some(ManagedTurnEvent::Settled {
+                evidence: ManagedTurnEvidence::AgentSucceeded { .. }
+            })
+        ));
         assert!(watch.next().await.is_none());
     })
     .await;

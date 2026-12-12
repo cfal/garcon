@@ -99,6 +99,23 @@ pub struct ManagedSignalOccurrence {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagedSignalScript {
+    pub turn: ManagedTurnKey,
+    pub transcript_view_id: String,
+    pub request_ordinal: u64,
+    #[serde(skip)]
+    pub source: Result<String, garcon_contract::script_frame::ScriptFrameError>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManagedSignalIntake {
+    None,
+    Legacy,
+    EmitOnly,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(
     tag = "kind",
     rename_all = "kebab-case",
@@ -106,6 +123,7 @@ pub struct ManagedSignalOccurrence {
 )]
 pub enum ManagedTurnEvent {
     Signal { occurrence: ManagedSignalOccurrence },
+    SignalScript { occurrence: ManagedSignalScript },
     Uncertain { reason: ManagedUnknownReason },
     Settled { evidence: ManagedTurnEvidence },
 }

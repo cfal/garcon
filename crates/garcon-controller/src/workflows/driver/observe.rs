@@ -75,6 +75,9 @@ impl WorkflowDriver {
                     self.accept_signal(watched, recorded, &mut intake, occurrence)
                         .await;
                 }
+                Some(ManagedTurnEvent::SignalScript { .. }) => {
+                    intake.gap = true;
+                }
                 Some(ManagedTurnEvent::Uncertain { reason }) => {
                     if recorded == Recorded::Claimed {
                         recorded = self.settle(watched, unknown(unknown_reason(reason))).await;
