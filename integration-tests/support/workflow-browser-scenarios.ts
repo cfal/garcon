@@ -49,6 +49,7 @@ export async function reloadRestoresVisibleSources(page: Page, integration: Inte
   await expect(sourceContent(draft)).toBeVisible();
   await typeIntoSource(page, draft, '\n-- synthetic reload marker');
   await waitForStoredText(page, 'synthetic reload marker');
+  await expect(draft.locator('[data-workflow-validation-status]')).toHaveText('No problems');
 
   const runId = await openLiveRun(page);
   expect(await windowIdOf(page, runId)).toBe(workflowWindow);
@@ -69,6 +70,7 @@ export async function reloadRestoresVisibleSources(page: Page, integration: Inte
   await expect(sourceContent(draft)).toContainText('synthetic reload marker');
   await typeIntoSource(page, draft, '\n-- typed after the first reload');
   await waitForStoredText(page, 'typed after the first reload');
+  await expect(draft.locator('[data-workflow-validation-status]')).toHaveText('No problems');
 
   await page.reload();
   expect(await windowIdOf(page, draftId)).toBe(workflowWindow);
