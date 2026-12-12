@@ -5,12 +5,14 @@ use garcon_contract::{
     error_codes::ErrorCode,
     pull_request_reviews::PullRequestReviewPost,
     pull_request_trigger::{
-        EnablePullRequestTriggerRequest, PausePullRequestTriggerRequest, PullRequestTriggerConfig,
+        AbandonPullRequestWorkflowPostRequest, EnablePullRequestTriggerRequest,
+        PausePullRequestTriggerRequest, PullRequestTriggerConfig,
         PullRequestTriggerPreviewResponse, PullRequestTriggerResponse, PullRequestTriggerView,
         PullRequestWorkflowPostResponse,
     },
 };
 use garcon_interface::resources::ExecutorResult;
+use garcon_stores::pull_request_reviews::errors::review_invalid;
 use http::{Method, StatusCode};
 use url::Url;
 
@@ -54,6 +56,11 @@ pub trait PullRequestTriggerRoutes {
         access: &ReviewRequest,
         run_id: String,
     ) -> ExecutorResult<Option<PullRequestReviewPost>>;
+    async fn abandon_workflow_post(
+        &self,
+        access: &ReviewRequest,
+        run_id: String,
+    ) -> ExecutorResult<PullRequestReviewPost>;
 }
 
 #[derive(Clone, Copy)]
@@ -63,6 +70,7 @@ enum Action {
     Enable,
     Pause,
     PostStatus,
+    AbandonPost,
 }
 
 pub fn create_pull_request_trigger_routes(
@@ -75,8 +83,9 @@ pub fn create_pull_request_trigger_routes(
         ("/enable", Method::POST, Action::Enable),
         ("/pause", Method::POST, Action::Pause),
         ("/post-status", Method::GET, Action::PostStatus),
+        ("/post-abandon", Method::POST, Action::AbandonPost),
     ] {
-        let mutation = matches!(action, Action::Enable | Action::Pause);
+        let mutation = matches!(action, Action::Enable | Action::Pause | Action::AbandonPost);
         let service = service.clone();
         let route = Route::new(RouteMetadata::default(), move |request, url, context| {
             let service = service.clone();
@@ -146,6 +155,21 @@ async fn handle(
             return Ok(json_response(
                 StatusCode::OK,
                 &PullRequestWorkflowPostResponse { post },
+            )?);
+        }
+        Action::AbandonPost => {
+            let body: AbandonPullRequestWorkflowPostRequest =
+                read_json_request(request, code).await?;
+            let run_id = bounded_id(body.run_id, "runId")?;
+            if !body.confirm {
+                return Err(
+                    review_invalid("Confirm abandonment of this exact workflow post.").into(),
+                );
+            }
+            let post = service.abandon_workflow_post(access, run_id).await?;
+            return Ok(json_response(
+                StatusCode::OK,
+                &PullRequestWorkflowPostResponse { post: Some(post) },
             )?);
         }
     };

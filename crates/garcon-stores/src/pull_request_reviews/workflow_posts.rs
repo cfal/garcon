@@ -1,4 +1,5 @@
 use garcon_contract::pull_request_reviews::{PullRequestReviewPost, PullRequestReviewPostStatus};
+use garcon_js::clock::to_iso_string;
 use rusqlite::{OptionalExtension, params};
 
 use crate::error::StoreResult;
@@ -89,6 +90,35 @@ impl PullRequestReviewStore {
                 params![claim_id, serde_json::to_string(post)?],
             )?;
             Ok(())
+        })
+    }
+
+    pub fn abandon_pull_request_workflow_post(
+        &self,
+        run_id: &str,
+        now: i64,
+    ) -> StoreResult<PullRequestReviewPost> {
+        self.write(|db| {
+            let existing: Option<(String, PullRequestReviewPost)> = db.query_row(
+                "SELECT post.claim_id, post.payload_json FROM pr_workflow_posts AS post
+                 JOIN pr_workflow_claims AS claim ON claim.id = post.claim_id
+                 WHERE claim.run_id = ? AND claim.state = 'started'",
+                [run_id],
+                |row| Ok((row.get(0)?, json_column(row, 1)?)),
+            ).optional()?;
+            let Some((claim_id, mut post)) =
+                existing.filter(|(_, post)| post.status == PullRequestReviewPostStatus::Unknown)
+            else {
+                return Err(review_conflict("Only an unresolved workflow post can be abandoned.").into());
+            };
+            post.status = PullRequestReviewPostStatus::Abandoned;
+            post.abandoned_at = Some(to_iso_string(now)?);
+            post.message = Some("Post recovery was abandoned. The comment may already exist on GitHub. This run will not post it again.".to_owned());
+            db.execute(
+                "UPDATE pr_workflow_posts SET payload_json = ? WHERE claim_id = ?",
+                params![serde_json::to_string(&post)?, claim_id],
+            )?;
+            Ok(post)
         })
     }
 }

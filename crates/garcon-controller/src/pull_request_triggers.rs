@@ -1,6 +1,6 @@
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::{Rc, Weak},
 };
 
@@ -11,6 +11,7 @@ use garcon_base::{
 };
 use garcon_contract::{
     error_codes::ErrorCode,
+    pull_request_reviews::PullRequestReviewPost,
     pull_request_trigger::{
         EnablePullRequestTriggerRequest, PausePullRequestTriggerRequest, PullRequestTriggerConfig,
         PullRequestTriggerPreviewResponse, PullRequestTriggerView,
@@ -77,6 +78,7 @@ pub(crate) struct PullRequestTriggers {
     workflows: Option<Rc<WorkflowRunService>>,
     clock: Rc<dyn Clock>,
     admissions: RefCell<HashMap<String, Admission>>,
+    posting_runs: RefCell<HashSet<String>>,
     authority: TriggerAuthority,
     auth_subscription: RefCell<Option<Subscription>>,
 }
@@ -158,6 +160,7 @@ impl PullRequestTriggers {
             workflows,
             clock,
             admissions: RefCell::default(),
+            posting_runs: RefCell::default(),
             authority,
             auth_subscription: RefCell::default(),
         });
@@ -484,7 +487,7 @@ impl PullRequestTriggerRoutes for PullRequestTriggers {
         &self,
         access: &ReviewRequest,
         run_id: String,
-    ) -> ExecutorResult<Option<garcon_contract::pull_request_reviews::PullRequestReviewPost>> {
+    ) -> ExecutorResult<Option<PullRequestReviewPost>> {
         let post = self
             .read(access.signal(), NormalPayload::Small, move |store| {
                 store.workflow_post_for_run(&run_id)
@@ -492,6 +495,28 @@ impl PullRequestTriggerRoutes for PullRequestTriggers {
             .await?;
         access.assert_current()?;
         Ok(post)
+    }
+
+    async fn abandon_workflow_post(
+        &self,
+        access: &ReviewRequest,
+        run_id: String,
+    ) -> ExecutorResult<PullRequestReviewPost> {
+        let db = self.db()?;
+        let permit = db
+            .reserve_public(NormalPayload::Small, access.signal())
+            .await?;
+        self.current_approver(access)?;
+        if self.posting_runs.borrow().contains(&run_id) {
+            return Err(review_conflict(
+                "The comment is still being sent. Wait before abandoning it.",
+            )
+            .into());
+        }
+        let now = self.clock.now_ms();
+        Ok(permit
+            .write(move |store| store.abandon_pull_request_workflow_post(&run_id, now))?
+            .await?)
     }
 }
 

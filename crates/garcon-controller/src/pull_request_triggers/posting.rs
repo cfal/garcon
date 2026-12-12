@@ -1,3 +1,4 @@
+use garcon_base::panic_containment::defer;
 use garcon_contract::{
     gh::{GH_COMMENT_BODY_MAX_LENGTH, GhActorIdentity, PullRequestState},
     git_error::{GitServiceError, GitServiceErrorCode},
@@ -225,6 +226,12 @@ impl PullRequestTriggers {
             actor,
             Some("GitHub has not confirmed the comment. Garcon will not send it again."),
         );
+        if !self.posting_runs.borrow_mut().insert(work.run_id.clone()) {
+            return Ok(true);
+        }
+        let _posting_run = defer(|| {
+            self.posting_runs.borrow_mut().remove(&work.run_id);
+        });
         if !self.begin_post(&work, &generation, stop, unknown).await? {
             return Ok(true);
         }

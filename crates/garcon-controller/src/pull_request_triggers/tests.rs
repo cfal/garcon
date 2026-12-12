@@ -108,6 +108,7 @@ async fn credential_revision_changes_revoke_a_grant_and_its_active_generation() 
                 workflows: None,
                 clock,
                 admissions: RefCell::default(),
+                posting_runs: RefCell::default(),
                 authority: TriggerAuthority::new(Some(auth.clone())),
                 auth_subscription: RefCell::default(),
             });
