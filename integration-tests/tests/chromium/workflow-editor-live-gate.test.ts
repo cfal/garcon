@@ -118,7 +118,7 @@ test('a published workflow schedule enrolls the selected revision without firing
     const dialog = page.locator('[data-workflow-schedule-dialog]');
     await dialog.getByLabel('Folder', { exact: true }).fill(executionDirs.project);
     await dialog.getByLabel('Agent', { exact: true }).selectOption('shell');
-    await dialog.getByLabel('Cadence', { exact: true }).selectOption('recurring');
+    await dialog.getByRole('combobox', { name: 'Cadence', exact: true }).selectOption('recurring');
     await dialog.getByLabel('First date', { exact: true }).fill('2099-02-02');
     await dialog.getByLabel(/^Time \(/).fill('09:15');
     await dialog.getByLabel('Maximum firings', { exact: true }).fill('2');
@@ -172,7 +172,7 @@ test('the editable Auto-review template previews a connected PR without enabling
     await page.locator('[data-workflow-configure-pr]').click();
     const setup = page.locator('[data-workflow-pr-trigger]');
     await setup.getByLabel('Agent', { exact: true }).selectOption(integration.directAgents.openAi.agentId);
-    await expect(setup.getByLabel('Source for observed_head', { exact: true })).toHaveValue('observedHead');
+    await expect(setup.getByRole('combobox', { name: 'Source for observed_head', exact: true })).toHaveValue('observedHead');
     await setup.locator('[data-workflow-pr-trigger-preview]').click();
     await expect(setup.locator('[data-workflow-pr-trigger-matches]')).toContainText('#7');
     const enable = setup.locator('[data-workflow-pr-trigger-enable]');

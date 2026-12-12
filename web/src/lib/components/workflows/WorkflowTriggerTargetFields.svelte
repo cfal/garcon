@@ -13,6 +13,7 @@
 	} = $props();
 	const executors = getExecutors();
 	const catalog = getModelCatalog();
+	const fieldId = $props.id();
 	const agents = $derived(catalog.forExecutor(target.executorId).getSelectableAgents());
 
 	function selectExecutor(executorId: string): void {
@@ -22,25 +23,25 @@
 </script>
 
 <fieldset {disabled} class="grid min-w-0 gap-2 sm:grid-cols-2">
-	<label class="block min-w-0">
-		<span>{m.workflow_launch_executor()}</span>
-		<select class="workflow-input text-base mt-1 w-full" value={target.executorId} disabled={fixedCheckout} onchange={(event) => selectExecutor(event.currentTarget.value)}>
+	<div class="min-w-0">
+		<label for={`${fieldId}-executor`}>{m.workflow_launch_executor()}</label>
+		<select id={`${fieldId}-executor`} class="workflow-input text-base mt-1 w-full" value={target.executorId} disabled={fixedCheckout} onchange={(event) => selectExecutor(event.currentTarget.value)}>
 			{#if !executors.executors.some((executor) => executor.id === target.executorId)}
 				<option value={target.executorId} disabled>{target.executorId}</option>
 			{/if}
 			{#each executors.executors as executor (executor.id)}<option value={executor.id}>{executor.label}</option>{/each}
 		</select>
-	</label>
-	<label class="block min-w-0">
-		<span>{m.workflow_launch_agent()}</span>
-		<select class="workflow-input text-base mt-1 w-full" value={target.agentId}
+	</div>
+	<div class="min-w-0">
+		<label for={`${fieldId}-agent`}>{m.workflow_launch_agent()}</label>
+		<select id={`${fieldId}-agent`} class="workflow-input text-base mt-1 w-full" value={target.agentId}
 			onchange={(event) => ontarget({ ...target, agentId: event.currentTarget.value })}>
 			{#if !agents.some((agent) => agent === target.agentId)}
 				<option value={target.agentId} disabled>{target.agentId || m.workflow_trigger_agent_choose()}</option>
 			{/if}
 			{#each agents as agent (agent)}<option value={agent}>{catalog.forExecutor(target.executorId).getAgentLabel(agent)}</option>{/each}
 		</select>
-	</label>
+	</div>
 	<label class="block min-w-0">
 		<span>{m.workflow_launch_folder()}</span>
 		<input class="workflow-input text-base mt-1 w-full" value={target.projectPath} readonly={fixedCheckout}
