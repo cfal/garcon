@@ -22,6 +22,7 @@ fn role(package: &str) -> Option<Role> {
         | "garcon-js"
         | "garcon-link"
         | "garcon-outbound"
+        | "garcon-script"
         | "garcon-test-doubles"
         | "garcon-tls" => Some(Role::Shared),
         "garcon-executor" | "garcon-runtime" | "garcon-agents-common" | "garcon-agents-acp" => {
@@ -58,10 +59,11 @@ fn integration_may_depend_on(dependency: &str) -> bool {
         || matches!(dependency, "garcon-agents-common" | "garcon-agents-acp")
 }
 
-const SHARED_ORDER: [&str; 10] = [
+const SHARED_ORDER: [&str; 11] = [
     "garcon-js",
     "garcon-cases",
     "garcon-contract",
+    "garcon-script",
     "garcon-interface",
     "garcon-base",
     "garcon-test-doubles",
@@ -130,11 +132,17 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
                 continue;
             }
             if name == "garcon-workflows"
-                && !matches!(dependency, "garcon-contract" | "garcon-cases")
+                && !matches!(
+                    dependency,
+                    "garcon-contract" | "garcon-cases" | "garcon-script"
+                )
             {
                 violations.push(format!(
                     "the pure workflow evaluator depends on {dependency}"
                 ));
+            }
+            if name == "garcon-script" && dependency != "garcon-contract" {
+                violations.push(format!("the pure Lua sandbox depends on {dependency}"));
             }
             if name == "garcon-remote-client"
                 && dependency != name

@@ -1808,6 +1808,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "garcon-script"
+version = "0.4.2"
+dependencies = [
+ "memchr",
+ "mlua",
+ "serde_json",
+]
+
+[[package]]
 name = "garcon-search"
 version = "0.4.2"
 dependencies = [
@@ -1893,7 +1902,7 @@ version = "0.4.2"
 dependencies = [
  "garcon-cases",
  "garcon-contract",
- "memchr",
+ "garcon-script",
  "mlua",
  "serde_json",
  "sha2 0.10.9",

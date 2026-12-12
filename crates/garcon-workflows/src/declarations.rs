@@ -12,8 +12,8 @@ use mlua::{Function, Lua, Table, Value as LuaValue};
 
 use crate::canonical::digest_of;
 use crate::diagnostics::{DiagnosticCode, error};
-use crate::keys::{EntriesError, sorted_entries};
 use crate::sandbox::{ActionHandle, Host, Phase, WorkflowHandle};
+use garcon_script::keys::{EntriesError, sorted_entries};
 
 pub(crate) struct ActionDeclaration {
     pub(crate) action: WorkflowAction,

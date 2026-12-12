@@ -39,6 +39,7 @@ members = [
   "crates/garcon-test-doubles",
   "crates/garcon-tls",
   "crates/garcon-workflows",
+  "crates/garcon-script",
 ]
 
 [workspace.package]
@@ -85,6 +86,7 @@ garcon-stores = { path = "crates/garcon-stores" }
 garcon-test-doubles = { path = "crates/garcon-test-doubles" }
 garcon-tls = { path = "crates/garcon-tls" }
 garcon-workflows = { path = "crates/garcon-workflows" }
+garcon-script = { path = "crates/garcon-script" }
 async-trait = "0.1"
 base64 = "0.23"
 bytes = "1"

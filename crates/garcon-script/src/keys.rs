@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 
 use mlua::{Table, Value as LuaValue};
 
-pub(crate) enum EntriesError {
+pub enum EntriesError {
     TooMany,
     Lua(mlua::Error),
 }
@@ -51,11 +51,11 @@ impl KeyOrder {
     }
 }
 
-pub(crate) fn is_orderable(key: &LuaValue) -> bool {
+pub fn is_orderable(key: &LuaValue) -> bool {
     !matches!(KeyOrder::of(key), KeyOrder::Unordered(_))
 }
 
-pub(crate) fn sorted_entries(
+pub fn sorted_entries(
     table: &Table,
     max_entries: usize,
 ) -> Result<Vec<(LuaValue, LuaValue)>, EntriesError> {

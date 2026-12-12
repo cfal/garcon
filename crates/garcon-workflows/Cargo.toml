@@ -11,7 +11,7 @@ workspace = true
 
 [dependencies]
 garcon-contract.workspace = true
-memchr.workspace = true
+garcon-script.workspace = true
 mlua.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

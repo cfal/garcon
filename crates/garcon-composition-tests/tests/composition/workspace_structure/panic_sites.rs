@@ -67,6 +67,7 @@ const PANIC_SITES: [(&str, [usize; 6]); 33] = [
     ("garcon-stores", [0, 0, 6, 0, 0, 2]),
     ("garcon-tls", [0, 0, 0, 0, 0, 0]),
     ("garcon-workflows", [0, 0, 0, 0, 0, 0]),
+    ("garcon-script", [0, 0, 0, 0, 0, 0]),
 ];
 
 type PanicSiteCounts = [usize; 6];

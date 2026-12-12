@@ -1,0 +1,15 @@
+[package]
+name = "garcon-script"
+version.workspace = true
+description = "Pure bounded Lua execution for Garcon scripts and workflows."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+memchr.workspace = true
+mlua.workspace = true
+serde_json.workspace = true

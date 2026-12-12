@@ -43,6 +43,7 @@ const TEST_SEAMS: [(&str, [usize; 3]); 33] = [
     ("garcon-stores", [3, 0, 23]),
     ("garcon-tls", [0, 0, 0]),
     ("garcon-workflows", [0, 0, 0]),
+    ("garcon-script", [0, 0, 0]),
 ];
 
 type TestSeamCounts = [usize; 3];

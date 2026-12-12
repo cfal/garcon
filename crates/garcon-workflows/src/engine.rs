@@ -864,7 +864,7 @@ impl Engine {
         match self.branches[index].membership {
             None => {
                 if !value.is_nil() {
-                    let mut converter = Converter::new(
+                    let converter = Converter::new(
                         &self.sandbox.lua,
                         Purpose::Result,
                         &self.domain,

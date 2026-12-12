@@ -53,6 +53,7 @@ crates/
   garcon-ledger/                 Authoritative per-chat SQLite transcript
   garcon-stores/                 Other workspace stores; tickets, reviews and workflows on SQLite workers
   garcon-workflows/              Pure Lua evaluation, journal replay and fixture-only simulation
+  garcon-script/                 Pure Lua sandbox and bounded script evaluation
   garcon-search/                 Derived, rebuildable transcript index
   garcon-runtime/                Executor host services: files, Git, terminals, projects
   garcon-agent-<id>/             One provider per crate

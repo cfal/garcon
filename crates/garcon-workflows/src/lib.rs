@@ -6,7 +6,6 @@ mod diagnostics;
 mod engine;
 mod identity;
 mod journal;
-mod keys;
 mod limits;
 mod output;
 mod sandbox;
