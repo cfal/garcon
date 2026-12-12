@@ -178,6 +178,8 @@ describe('transcript notice contracts', () => {
         { chatId: '1787973671383699', status: 'queued' },
         { chatId: '1787971111111111', status: 'failed', reason: 'target-not-found' },
         { chatId: '1787972222222222', status: 'failed', reason: 'disabled' },
+        { chatId: '1787973333333333', status: 'failed', reason: 'delivery-unknown' },
+        { chatId: '1787974444444444', status: 'failed', reason: 'not-attempted' },
       ],
     };
     const received = {

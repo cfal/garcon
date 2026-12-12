@@ -396,7 +396,7 @@ impl ChatExecutionCoordinator {
         guard: &crate::control_state::ScriptControlGuard,
         signal: ControlInputSignal<'_>,
         deadline: f64,
-    ) -> ExecutionOperationResult<ServerControlOffer> {
+    ) -> ExecutionOperationResult<ServerControlDisposition> {
         self.check_server_control(chat, signal)?;
         let control = self.controls.read(chat).await?;
         if control.pause.is_none()
@@ -420,7 +420,7 @@ impl ChatExecutionCoordinator {
                     )
                     .await
                 {
-                    Ok(()) => return Ok(ServerControlOffer::Delivered),
+                    Ok(()) => return Ok(ServerControlDisposition::Delivered),
                     Err(error)
                         if crate::control_input_delivery::is_definitive_control_non_delivery(
                             error.as_ref(),
@@ -428,16 +428,13 @@ impl ChatExecutionCoordinator {
                     Err(error) => return Err(error),
                 }
             }
-            return Ok(ServerControlOffer::AfterTurn {
-                attempt: target.attempt,
-            });
         }
         self.enqueue_checked_message(chat, input, guard.clone(), signal)
             .await?;
-        Ok(ServerControlOffer::Queued)
+        Ok(ServerControlDisposition::Queued)
     }
 
-    pub(crate) async fn enqueue_checked_message(
+    async fn enqueue_checked_message(
         &self,
         chat: &str,
         input: &ServerControlInput,

@@ -65,6 +65,7 @@ export type InterAgentMessageFailureReason =
   | 'queue-full'
   | 'provider-rejected'
   | 'delivery-unknown'
+  | 'not-attempted'
   | 'server-shutting-down'
   | 'delivery-failed';
 
@@ -332,6 +333,7 @@ function isInterAgentMessageFailureReason(value: unknown): value is InterAgentMe
     || value === 'queue-full'
     || value === 'provider-rejected'
     || value === 'delivery-unknown'
+    || value === 'not-attempted'
     || value === 'server-shutting-down'
     || value === 'delivery-failed';
 }

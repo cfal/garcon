@@ -34,6 +34,7 @@ pub enum InterAgentMessageFailureReason {
     QueueFull,
     ProviderRejected,
     DeliveryUnknown,
+    NotAttempted,
     ServerShuttingDown,
     DeliveryFailed,
 }
@@ -232,6 +233,7 @@ fn inter_agent_failure_reason(value: &Value) -> Option<InterAgentMessageFailureR
         "queue-full" => Some(QueueFull),
         "provider-rejected" => Some(ProviderRejected),
         "delivery-unknown" => Some(DeliveryUnknown),
+        "not-attempted" => Some(NotAttempted),
         "server-shutting-down" => Some(ServerShuttingDown),
         "delivery-failed" => Some(DeliveryFailed),
         _ => None,

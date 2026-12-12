@@ -1,8 +1,8 @@
-use std::rc::Rc;
+use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::errors::abort_error;
+use garcon_base::{domain_error::DomainError, errors::abort_error};
 use garcon_chats::{
     agent_child_turn_replies::{ChildTurnReceipt, ChildTurnTerminals},
     agent_command_replies::{AgentCommandControl, ServerControlDisposition, ServerControlInput},
@@ -18,6 +18,7 @@ use crate::{
     command_ledger::CommandLedger,
     control_input_delivery::ControlInputSignal,
     control_state::{ScriptControlGuard, StoredControlInput, StoredControlReceipt},
+    execution_errors::execution_domain_error,
     types::{ServerControlDisposition as Disposition, ServerControlOffer},
 };
 
@@ -86,9 +87,8 @@ impl InterAgentMessageExecution for AgentCommandQueue {
         signal: &CancellationToken,
         deadline: f64,
         check: Rc<dyn Fn() -> bool>,
-    ) -> LedgerResult<InterAgentControlOffer> {
-        let offer = self
-            .0
+    ) -> LedgerResult<ServerControlDisposition> {
+        self.0
             .offer_checked_message(
                 chat,
                 &control_input(input),
@@ -96,25 +96,9 @@ impl InterAgentMessageExecution for AgentCommandQueue {
                 control_signal(signal),
                 deadline,
             )
-            .await?;
-        Ok(message_offer(offer))
-    }
-
-    async fn queue_checked_message(
-        &self,
-        chat: &str,
-        input: ServerControlInput,
-        signal: &CancellationToken,
-        check: Rc<dyn Fn() -> bool>,
-    ) -> LedgerResult<()> {
-        self.0
-            .enqueue_checked_message(
-                chat,
-                &control_input(input),
-                ScriptControlGuard::new(move || check()),
-                control_signal(signal),
-            )
             .await
+            .map(disposition)
+            .map_err(message_delivery_error)
     }
 
     async fn offer_server_control_input(
@@ -132,7 +116,8 @@ impl InterAgentMessageExecution for AgentCommandQueue {
                 control_signal(signal),
                 Some(deadline),
             )
-            .await?;
+            .await
+            .map_err(message_delivery_error)?;
         Ok(message_offer(offer))
     }
 
@@ -146,6 +131,23 @@ impl InterAgentMessageExecution for AgentCommandQueue {
             .await
             .map(|_| ())
     }
+}
+
+fn message_delivery_error(error: Box<dyn Error>) -> Box<dyn Error> {
+    if error.is::<DomainError>() {
+        return error;
+    }
+    let Some(domain) = execution_domain_error(error.as_ref()) else {
+        return error;
+    };
+    Box::new(DomainError {
+        code: domain.code,
+        message: domain.message.clone(),
+        status: domain.status,
+        retryable: domain.retryable,
+        kind: domain.kind.clone(),
+        cause: Some(error),
+    })
 }
 
 fn message_offer(offer: ServerControlOffer) -> InterAgentControlOffer {

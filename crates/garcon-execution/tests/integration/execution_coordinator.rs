@@ -67,7 +67,8 @@ use garcon_interface::{
     execution::AgentExecutionAdmission,
     resources::{AgentResourceRef, AgentResourceScope},
     services::{
-        AgentSteerRejectionReason, AgentSteerResult, AgentSteerTarget, AgentSteerTargetKind,
+        AgentSteerFailureOutcome, AgentSteerRejectionReason, AgentSteerResult, AgentSteerTarget,
+        AgentSteerTargetKind,
     },
 };
 use garcon_js::clock::ManualClock;
@@ -80,6 +81,8 @@ use tokio_util::sync::CancellationToken;
 mod admission_abort;
 #[path = "../support/chat_id_discovery.rs"]
 mod chat_id_discovery;
+#[path = "../support/checked_message_delivery.rs"]
+mod checked_message_delivery;
 #[path = "../support/coordinator_control_delivery.rs"]
 mod coordinator_control_delivery;
 #[path = "../support/coordinator_control_queue.rs"]
@@ -223,6 +226,7 @@ impl AgentTurnRunnerPort for Ports {
             "held-control-capture" => self.capture_released.notified().await,
             "capture-failure" => return Err("Synthetic capture failure".into()),
             "capture-unavailable" => return Err(node_reconnecting().into()),
+            "checked-not-steerable" => return Ok(None),
             _ => {}
         }
         if matches!(
@@ -270,6 +274,19 @@ impl AgentTurnRunnerPort for Ports {
                 false,
             )
             .into());
+        }
+        if self.scenario == "checked-not-sent" {
+            return Ok(AgentSteerResult::Failed {
+                outcome: AgentSteerFailureOutcome::NotSent,
+                message: "Synthetic undelivered steer".into(),
+            });
+        }
+        if self.scenario == "checked-unknown" {
+            prepare().await?;
+            return Ok(AgentSteerResult::Failed {
+                outcome: AgentSteerFailureOutcome::Unknown,
+                message: "Synthetic lost steer acknowledgement".into(),
+            });
         }
         if matches!(
             self.scenario.as_str(),
