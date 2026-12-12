@@ -151,10 +151,9 @@ async fn revocation_fences_admitted_disclosure_and_approval_cannot_survive_resta
         ScriptApprovalDecision::AllowSession,
     )
     .unwrap();
-    let permit = f
-        .broker
-        .recheck(pending.await.unwrap(), &operation)
-        .unwrap();
+    let approved = pending.await.unwrap();
+    assert!(f.broker.views(&f.origin, &policy.stamp).1.is_empty());
+    let permit = f.broker.recheck(approved, &operation).unwrap();
     let mut next_turn = f.origin.clone();
     next_turn.turn_id = "turn-b".into();
     let next_policy = f.broker.snapshot(&next_turn).unwrap();

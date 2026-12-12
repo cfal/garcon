@@ -117,6 +117,7 @@ pub(crate) enum ScriptPolicyError {
 pub(crate) struct ScriptAuthorization {
     operation: ScriptOperation,
     disclosure: ScriptDisclosure,
+    grant_session: bool,
 }
 
 pub(crate) struct ScriptDisclosure {
@@ -213,24 +214,29 @@ impl ScriptApprovalBroker {
         if !operation.bounded() || policy.origin.profile == ScriptTurnProfile::EmitOnly {
             return Err(ScriptPolicyError::PermissionDenied);
         }
-        let session_grant = match required_script_permission(&policy.effective, &operation.rules) {
-            ScriptPermissionValue::Deny => return Err(ScriptPolicyError::PermissionDenied),
-            ScriptPermissionValue::Allow => None,
-            ScriptPermissionValue::Ask
-                if policy.origin.profile != ScriptTurnProfile::Interactive =>
-            {
-                return Err(ScriptPolicyError::PermissionDenied);
-            }
-            ScriptPermissionValue::Ask => {
-                if let Some(grant) = self.matching_grant(policy, &operation) {
-                    Some(grant)
-                } else {
-                    self.ask(policy, &operation, deadline, cancellation).await?
+        let (session_grant, grant_session) =
+            match required_script_permission(&policy.effective, &operation.rules) {
+                ScriptPermissionValue::Deny => return Err(ScriptPolicyError::PermissionDenied),
+                ScriptPermissionValue::Allow => (None, false),
+                ScriptPermissionValue::Ask
+                    if policy.origin.profile != ScriptTurnProfile::Interactive =>
+                {
+                    return Err(ScriptPolicyError::PermissionDenied);
                 }
-            }
-        };
+                ScriptPermissionValue::Ask => {
+                    if let Some(grant) = self.matching_grant(policy, &operation) {
+                        (Some(grant), false)
+                    } else {
+                        (
+                            None,
+                            self.ask(policy, &operation, deadline, cancellation).await?,
+                        )
+                    }
+                }
+            };
         Ok(ScriptAuthorization {
             operation,
+            grant_session,
             disclosure: ScriptDisclosure {
                 policy: policy.clone(),
                 cancellation: cancellation.clone(),
@@ -241,13 +247,17 @@ impl ScriptApprovalBroker {
 
     pub(crate) fn recheck(
         &self,
-        permit: ScriptAuthorization,
+        mut permit: ScriptAuthorization,
         operation: &ScriptOperation,
     ) -> Result<ScriptDisclosure, ScriptPolicyError> {
         if permit.operation != *operation {
             return Err(ScriptPolicyError::Stale);
         }
         self.recheck_disclosure(&permit.disclosure)?;
+        if permit.grant_session {
+            permit.disclosure.session_grant =
+                Some(self.grant(&permit.disclosure.policy, operation)?);
+        }
         Ok(permit.disclosure)
     }
 
@@ -275,7 +285,7 @@ impl ScriptApprovalBroker {
         operation: &ScriptOperation,
         deadline: Instant,
         cancellation: &CancellationToken,
-    ) -> Result<Option<String>, ScriptPolicyError> {
+    ) -> Result<bool, ScriptPolicyError> {
         let now = Instant::now();
         let deadline = deadline.min(now + APPROVAL_WAIT);
         if deadline <= now {
@@ -326,8 +336,8 @@ impl ScriptApprovalBroker {
         self.check(policy, cancellation)?;
         match decision {
             ScriptApprovalDecision::Deny => Err(ScriptPolicyError::UserDenied),
-            ScriptApprovalDecision::AllowOnce => Ok(None),
-            ScriptApprovalDecision::AllowSession => self.grant(policy, operation).map(Some),
+            ScriptApprovalDecision::AllowOnce => Ok(false),
+            ScriptApprovalDecision::AllowSession => Ok(true),
         }
     }
 
