@@ -147,12 +147,15 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
                 .build()
                 .unwrap();
             let page = runtime
-                .block_on(read_anchor_page_in_steps(
-                    &input,
-                    |progress, due| read_anchor_batch(database, &view, &input, progress, due),
-                    || Ok(()),
-                    EventLoopSteps::new("ledger anchor page"),
-                ))
+                .block_on(async {
+                    read_anchor_page_in_steps(
+                        &input,
+                        |progress, due| read_anchor_batch(database, &view, &input, progress, due),
+                        || Ok(()),
+                        EventLoopSteps::new("ledger anchor page"),
+                    )
+                    .await
+                })
                 .map_err(error_case)?;
             serialize(page)
         }
