@@ -94,7 +94,7 @@ impl ProducerPublication {
 fn committed_request_row(rows: &[LedgerRow], index: usize) -> LedgerResult<&LedgerRow> {
     rows.get(index)
         .filter(|row| matches!(row.data, LedgerRowData::Notice { .. }))
-        .ok_or_else(|| missing_evidence("Committed Garcon request row is missing"))
+        .ok_or_else(|| missing_evidence("Committed Garcon request row is missing").into())
 }
 
 #[derive(Debug)]
