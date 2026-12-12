@@ -1,51 +1,17 @@
 use super::*;
 
-const MIGRATION_REVIEW: &str = r#"
-local write = agent { id="write", prompt="Write the sample." }
-local unrelated = agent { id="unrelated", prompt="Unused example." }
-local fix = agent { id="fix", fork_sources={"unrelated"}, prompt="Fix the sample." }
-local review = user_decision { id="review", prompt="Approve?", choices={{id="approve"}, {id="fork"}} }
-return workflow { name="V1 migration sample", run=function()
-  local draft = write:run {}
-  if review:ask({text=draft.text}).choice == "fork" then
-    return fix:fork(draft.checkpoint, {}).text
-  end
-  return draft.text
-end }"#;
+const V1_MIGRATION_FIXTURE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/workflow-journal-v1.sql"
+));
+const V1_BUNDLE_DIGEST: &str =
+    "sha256:5290eb4f705f27050c1a3e01cfd909b7cda9bb2748fabdceea62e7f256c4612f";
 
-fn write_v1_fixture(source: &Path, target: &Path) {
-    use garcon_stores::workflows::store::{WORKFLOW_DATABASE_FILE, workflow_schema_v1_for_test};
+fn install_v1_fixture(target: &Path) {
+    use garcon_stores::workflows::store::WORKFLOW_DATABASE_FILE;
 
     let fixture = rusqlite::Connection::open(target.join(WORKFLOW_DATABASE_FILE)).unwrap();
-    fixture
-        .execute_batch(&workflow_schema_v1_for_test().join(";\n"))
-        .unwrap();
-    fixture.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
-    fixture
-        .execute(
-            "ATTACH DATABASE ? AS typed_fixture",
-            [source.join(WORKFLOW_DATABASE_FILE).to_str().unwrap()],
-        )
-        .unwrap();
-    let v1_tables: Vec<String> = fixture.prepare(
-        "SELECT name FROM main.sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-    ).unwrap().query_map([], |row| row.get(0)).unwrap()
-        .collect::<rusqlite::Result<_>>().unwrap();
-    for table in v1_tables {
-        let columns: Vec<String> = fixture
-            .prepare("SELECT name FROM pragma_table_info(?, 'main') ORDER BY cid")
-            .unwrap()
-            .query_map([&table], |row| row.get(0))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap();
-        let columns = columns.join(", ");
-        fixture
-            .execute_batch(&format!(
-                "INSERT INTO main.{table} ({columns}) SELECT {columns} FROM typed_fixture.{table}"
-            ))
-            .unwrap();
-    }
+    fixture.execute_batch(V1_MIGRATION_FIXTURE).unwrap();
     assert_eq!(
         fixture
             .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
@@ -63,71 +29,121 @@ fn write_v1_fixture(source: &Path, target: &Path) {
 
 #[test]
 fn v1_schema_migration_preserves_receipt_and_replays_completed_work_with_old_fork_rules() {
-    use garcon_stores::workflows::records::StartedRun;
+    use garcon_stores::workflows::records::{CheckpointCapture, RunFilter, StartedRun};
 
     on_local(async {
-        let original = Harness::open().await;
-        original.start(MIGRATION_REVIEW, 2).await;
-        original.driver.wake(RUN);
-        original.until_dispatched(1).await;
-        let source = original.managed.dispatched(0).turn;
-        original
-            .managed
-            .succeed(&source, "Synthetic completed draft");
-        let old_ops = original
-            .until_operations("recorded V1 review", |ops| {
-                pending_decisions(ops).len() == 1
-            })
-            .await;
-        let old_version = original.run().await.summary.journal_version;
-        let draft_checkpoint = garcon_stores::workflows::identity::checkpoint_id(&old_ops[0].id, 1);
-        let old_capture = original
-            .journal
-            .checkpoint(RUN.into(), draft_checkpoint.clone())
-            .await
-            .unwrap()
-            .unwrap();
-        let decision = pending_decisions(&old_ops)[0].id.clone();
-        original.driver.drain().await;
-        original.journal.close().await;
-
         for choice in ["approve", "fork"] {
             let dir = tempfile::tempdir().unwrap();
-            let src = original.dir.path().to_owned();
             let dst = dir.path().to_owned();
-            tokio::task::spawn_blocking(move || write_v1_fixture(&src, &dst))
+            tokio::task::spawn_blocking(move || install_v1_fixture(&dst))
                 .await
                 .unwrap();
             let (journal, opened) = open_journal(dir.path()).await;
             assert!(opened.recovered.is_empty());
             let migrated = Harness::composed(dir, journal, None);
-            let receipt = migrated
+            let before = migrated.run().await;
+            let started = migrated
                 .journal
                 .recorded::<StartedRun>(receipt("start"))
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(receipt.run_id, RUN);
-            migrated.start(MIGRATION_REVIEW, 2).await;
-            assert_eq!(migrated.run().await.summary.journal_version, old_version);
-            assert_eq!(
-                migrated.run().await.summary.origin,
-                garcon_contract::workflows::WorkflowRunOrigin::Manual
-            );
-            assert_eq!(migrated.operations().await, old_ops);
+            assert_eq!(started.run_id, RUN);
+            assert_eq!(started.journal_version, 0);
+            assert_eq!(started.created_at, "2025-01-02T00:00:00.000Z");
+            assert_eq!(started.bundle_digest, V1_BUNDLE_DIGEST);
+            assert_eq!(started.bundle_digest, before.snapshot.bundle_digest);
+            assert_eq!(before.summary.journal_version, 3);
+            assert_eq!(before.summary.budget.launches_used, 1);
+            let bundle = migrated
+                .journal
+                .bundle(started.bundle_digest.clone())
+                .await
+                .unwrap()
+                .unwrap();
+            let replayed = migrated
+                .journal
+                .start_run(StartRunRequest {
+                    receipt: receipt("start"),
+                    run_id: "unexpected-duplicate".into(),
+                    source: RunSource::Draft {
+                        bundle: PinnedBundle {
+                            digest: bundle.digest,
+                            bundle: bundle.bundle,
+                        },
+                    },
+                    snapshot: before.snapshot.clone(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(replayed.result, started);
+            assert_eq!(migrated.run().await, before);
             assert_eq!(
                 migrated
                     .journal
-                    .checkpoint(RUN.into(), draft_checkpoint.clone())
+                    .runs(RunFilter::Unarchived, None)
+                    .await
+                    .unwrap()
+                    .items
+                    .len(),
+                1
+            );
+            assert_eq!(
+                before.summary.origin,
+                garcon_contract::workflows::WorkflowRunOrigin::Manual
+            );
+            let old_ops = migrated.operations().await;
+            let [draft, decision] = old_ops.as_slice() else {
+                panic!("expected an agent and a decision");
+            };
+            assert_eq!(draft.id, "run/run-1/1");
+            assert_eq!(draft.action_id, "write");
+            assert_eq!(draft.status, WorkflowOperationStatus::Completed);
+            assert_eq!(
+                draft.intent_digest,
+                "sha256:ceb280d80e803dd4ae4059462b6cef0666ac145b2c0e66868bd72f6a5302ceec"
+            );
+            assert_eq!(decision.id, "run/run-1/2");
+            assert_eq!(decision.action_id, "review");
+            assert_eq!(decision.status, WorkflowOperationStatus::Pending);
+            assert_eq!(
+                decision.intent_digest,
+                "sha256:5ea9942c2c308191c2ea5df8c1ed4c455a7173c930be5914111f190dab7e9327"
+            );
+            assert_eq!(
+                decision.data.get("text"),
+                Some(&json!("Synthetic completed draft"))
+            );
+            let attempts = migrated.attempts().await;
+            let [attempt] = attempts.as_slice() else {
+                panic!("expected the completed old attempt");
+            };
+            assert_eq!(attempt.status, AttemptStatus::Succeeded);
+            assert!(attempt.chat_confirmed);
+            let reservation = attempt.reservation.as_ref().unwrap();
+            assert_eq!(reservation.chat_id.as_deref(), Some("1700000000000001"));
+            assert_eq!(reservation.turn_id, "id-2");
+            assert_eq!(
+                migrated
+                    .journal
+                    .checkpoint(RUN.into(), "run/run-1/1/checkpoint/1".into())
                     .await
                     .unwrap()
                     .unwrap()
                     .capture,
-                old_capture.capture
+                CheckpointCapture {
+                    executor_id: EXECUTOR.into(),
+                    chat_id: reservation.chat_id.clone().unwrap(),
+                    view_id: "view-a".into(),
+                    ordinal: 7,
+                    source_turn_id: reservation.turn_id.clone(),
+                    anchor_ordinal: 6,
+                    agent_ownership_epoch: "epoch-a".into(),
+                }
             );
             migrated.driver.recover(&opened).await;
             migrated
-                .decide(&decision, choice, WorkflowData::new())
+                .decide(&decision.id, choice, WorkflowData::new())
                 .await;
             let run = migrated
                 .until_run("migrated replay", |run| run.terminal.is_some())
@@ -144,8 +160,12 @@ fn v1_schema_migration_preserves_receipt_and_replays_completed_work_with_old_for
                     matches!(run.terminal, Some(RunTerminal::Blocked { diagnostic }) if diagnostic.message.contains("add it to fork_sources"))
                 );
             }
-            assert_eq!(migrated.operations().await.len(), 2);
-            assert_eq!(migrated.attempts().await.len(), 1);
+            let after = migrated.operations().await;
+            assert_eq!(after.len(), 2);
+            assert_eq!(&after[0], draft);
+            assert_eq!(after[1].id, decision.id);
+            assert_eq!(after[1].intent_digest, decision.intent_digest);
+            assert_eq!(migrated.attempts().await, attempts);
             assert_eq!(migrated.managed.count(), 0);
             assert_eq!(run.summary.budget.launches_used, 1);
             migrated.close().await;
