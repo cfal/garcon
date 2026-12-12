@@ -3718,5 +3718,11 @@
 	"workflow_start_revision_none": "Start revision",
 	"workflow_start_published_title": "Start {name} revision {revision}",
 	"permission_editor_mode": "Mode",
-	"permission_editor_effective": "Effective: {value}"
+	"permission_editor_effective": "Effective: {value}",
+	"script_notice_completed": "Script completed",
+	"script_notice_failed": "Script failed",
+	"script_notice_unknown": "Script outcome unknown",
+	"script_notice_line": "Line {line}",
+	"script_notice_effects": "Recorded effects: {count}",
+	"script_permissions_mode_label": "Script permissions: {mode}"
 }

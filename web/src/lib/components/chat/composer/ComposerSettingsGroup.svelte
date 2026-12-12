@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import ShieldAlert from '@lucide/svelte/icons/shield-alert';
+	import GarconMark from '$lib/components/shared/GarconMark.svelte';
 	import type { ModelTriggerWidths } from '$lib/agents/model-trigger-fit';
 	import ModelSelectorMenuItem from '$lib/components/model-selector/ModelSelectorMenuItem.svelte';
 	import type {
@@ -14,6 +15,7 @@
 	import {
 		DropdownMenu,
 		DropdownMenuContent,
+		DropdownMenuItem,
 		DropdownMenuTrigger,
 	} from '$lib/components/ui/dropdown-menu';
 	import AgentSettingControl from './AgentSettingControl.svelte';
@@ -31,6 +33,7 @@
 		onExecutorMeasure,
 		agentSettings,
 		permission,
+		scriptPermission,
 		effort,
 		bypass,
 		disabled,
@@ -56,8 +59,16 @@
 			? permission.options.find(({ value }) => value === permission.selected)
 			: undefined,
 	);
+	const scriptLabel = $derived(scriptPermission
+		? m.script_permissions_mode_label({ mode: scriptPermission.modeLabel })
+		: '');
+	const hiddenScriptBypass = $derived(
+		scriptPermission?.bypass && folded.includes('script-permission'),
+	);
 	const menuLabel = $derived(
-		[m.chat_composer_more_settings(), hiddenBypass?.label].filter(Boolean).join(': '),
+		[m.chat_composer_more_settings(), hiddenBypass?.label, hiddenScriptBypass && scriptLabel]
+			.filter(Boolean)
+			.join(': '),
 	);
 
 	$effect.pre(() => {
@@ -97,6 +108,39 @@
 			{side}
 			{disabled}
 		/>
+	{:else if id === 'script-permission' && scriptPermission}
+		{@const settings = scriptPermission}
+		{#if placement === 'inline'}
+			<button
+				type="button"
+				data-composer-control={id}
+				data-script-bypass={settings.bypass || undefined}
+				title={scriptLabel}
+				aria-label={scriptLabel}
+				{disabled}
+				onclick={(event) => settings.onOpen(event.currentTarget)}
+				class="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70 {settings.bypass
+					? 'border-status-warning-border bg-status-warning/20'
+					: 'border-border bg-background hover:bg-muted'}"
+			>
+				<GarconMark class="size-4" />
+			</button>
+		{:else if placement === 'menu'}
+			<DropdownMenuItem
+				data-composer-control={id}
+				data-script-bypass={settings.bypass || undefined}
+				{disabled}
+				onSelect={() => {
+					const origin = menuTrigger;
+					closeOverflow(() => {
+						if (origin?.isConnected) settings.onOpen(origin);
+					});
+				}}
+			>
+				<GarconMark class="size-4 shrink-0" />
+				<span class="min-w-0 break-words">{scriptLabel}</span>
+			</DropdownMenuItem>
+		{/if}
 	{:else if id === 'model' && model}
 		{#if placement === 'menu'}
 			<ModelSelectorMenuItem
@@ -137,10 +181,12 @@
 		data-composer-overflow={folded.length ? 'settings' : undefined}
 		title={menuLabel}
 		aria-label={menuLabel}
-		class="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border focus-visible:ring-2 focus-visible:ring-ring {hiddenBypass?.toneClass ??
-			'border-border bg-background hover:bg-muted'}"
+		class="inline-flex size-9 shrink-0 items-center justify-center gap-0.5 rounded-lg border focus-visible:ring-2 focus-visible:ring-ring {hiddenBypass?.toneClass ??
+			(hiddenScriptBypass ? 'border-status-warning-border bg-status-warning/20' : 'border-border bg-background hover:bg-muted')}"
 	>
-		{#if hiddenBypass}<ShieldAlert class="size-4" />{:else}<Ellipsis class="size-4" />{/if}
+		{#if hiddenBypass}<ShieldAlert class="size-4" aria-hidden="true" />{/if}
+		{#if hiddenScriptBypass}<GarconMark class="size-4" />{/if}
+		{#if !hiddenBypass && !hiddenScriptBypass}<Ellipsis class="size-4" aria-hidden="true" />{/if}
 	</DropdownMenuTrigger>
 	<DropdownMenuContent
 		{align}
