@@ -288,7 +288,7 @@ impl RegisteredTurnRunner {
             let call = sending(&options, deadline);
             let context = self.context(chat, &entry, &options, &selection, &run_id, &integration, lease, call.clone(), submission).await?;
             let request = AgentStartRequestV5 { context, prompt: outbound_prompt, attachments, carried_context: carryover.context };
-            Self::assert_admission(&options)?;
+            Self::wait_for_dispatch_admission(&options).await?;
             Self::assert_workflow_selection(&options, &integration, &request.context.model)?;
             self.options.endpoints.resolve_endpoint_reference(&selection)?;
             state.invoked = true;
@@ -399,7 +399,7 @@ impl RegisteredTurnRunner {
                 prompt: outbound_prompt,
                 attachments,
             };
-            Self::assert_admission(&options)?;
+            Self::wait_for_dispatch_admission(&options).await?;
             Self::assert_workflow_selection(&options, &integration, &request.context.model)?;
             self.options
                 .endpoints
@@ -451,6 +451,30 @@ impl RegisteredTurnRunner {
             assert_workflow_conversation(integration, model)?;
         }
         Ok(())
+    }
+
+    async fn wait_for_dispatch_admission(
+        options: &RunAgentTurnOptions,
+    ) -> ExecutionOperationResult<()> {
+        loop {
+            Self::assert_admission(options)?;
+            let Some(wait) = options
+                .workflow_control_guard
+                .as_ref()
+                .and_then(|guard| guard.wait_for_fence())
+            else {
+                return Ok(());
+            };
+            if let Some(signal) = admission_signal(options) {
+                tokio::select! {
+                    biased;
+                    () = signal.cancelled() => {},
+                    () = wait => {},
+                }
+            } else {
+                wait.await;
+            }
+        }
     }
 
     fn capture_launch<'a>(&self, chat: &'a str) -> ExecutionOperationResult<PendingLaunch<'a>> {

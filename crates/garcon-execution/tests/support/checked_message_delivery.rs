@@ -19,7 +19,10 @@ use garcon_contract::{
     transcript_notice_details::{InterAgentMessageFailureReason, InterAgentMessageResult},
     workflow_workspace::{WorkflowWorkspaceCall, WorkflowWorkspaceResult},
 };
-use garcon_execution::{agent_command_ports::AgentCommandQueue, types::ChatExecutionCommands};
+use garcon_execution::{
+    agent_command_ports::AgentCommandQueue, types::ChatExecutionCommands,
+    workflow_control::WorkflowControlCheck,
+};
 use garcon_ledger::{
     contracts::{TranscriptViewId, transcript_view_id},
     sqlite_operations::LedgerResult,
@@ -39,6 +42,39 @@ fn input() -> ServerControlInput {
         created_at: TIME.into(),
         receipt: None,
     }
+}
+
+pub(crate) async fn queued_workflow_launch_check(
+    chat: &ChatId,
+    view: TranscriptViewId,
+    check: WorkflowMessageCheck,
+) -> WorkflowControlCheck {
+    let (execution, _) = fixture("checked-not-steerable");
+    let active = execution
+        .reserve_direct_turn(chat, &identity("first"))
+        .unwrap();
+    let admitted = AgentCommandQueue(execution.clone())
+        .offer_checked_message(
+            chat,
+            ServerControlInput {
+                transcript_view_id: view,
+                ..input()
+            },
+            &CancellationToken::new(),
+            1000.0,
+            CheckedMessageGuards {
+                admission: Rc::new(|| true),
+                workflow: Some(check),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(admitted, ServerControlDisposition::Queued);
+    let mut control = execution.read_chat_execution_control(chat).await.unwrap();
+    let guard = control.control_entries.remove(0).workflow_guard.unwrap();
+    execution.begin_shutdown();
+    execution.release_direct_turn(&active).await.unwrap();
+    guard
 }
 
 #[tokio::test]

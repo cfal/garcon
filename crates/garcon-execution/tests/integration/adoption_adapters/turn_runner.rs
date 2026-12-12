@@ -12,6 +12,7 @@ use garcon_chats::carryover::{
     context::CreateCarriedContextInput,
     outcome::{CarryOverNotice, CarryOverOutcome},
 };
+use garcon_chats::inter_agent_message_controller::WorkflowMessageCheck;
 use garcon_contract::{
     agent_execution::{AgentAttachment, AgentAttachmentKind, AgentEndpointSelection},
     api_providers::ApiProtocol,
@@ -38,6 +39,7 @@ use garcon_execution::{
         StartSessionOptions,
     },
     types::{AgentTurnRunnerPort, ExecutionOperationResult},
+    workflow_control::WorkflowControlCheck,
 };
 use garcon_interface::{
     errors::{
@@ -74,6 +76,7 @@ use garcon_stores::api_providers::{
 use tokio_util::sync::CancellationToken;
 
 use super::*;
+use crate::execution_coordinator::queued_workflow_launch_check;
 
 struct Peer {
     scenario: String,
@@ -95,6 +98,42 @@ const SEED_DEADLINE: &str = "seed-deadline-direct";
 const SEED_SUMMARY: &str = "Objective\n\n  Preserve this indentation.";
 
 type NotificationListener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
+
+#[derive(Default)]
+struct HeldWorkflowFence {
+    blocked: Cell<bool>,
+    committed_stop: CancellationToken,
+    waiting: tokio::sync::Notify,
+    released: tokio::sync::Notify,
+}
+
+impl HeldWorkflowFence {
+    async fn queued_check(self: &Rc<Self>) -> WorkflowControlCheck {
+        let chat = parse_chat_id(&json!(CHAT)).unwrap();
+        let view = transcript_view_id("view-1").unwrap();
+        let check = WorkflowMessageCheck::new(chat.clone(), view.clone(), {
+            let state = self.clone();
+            move || !state.committed_stop.is_cancelled()
+        })
+        .with_fence_wait(Rc::new({
+            let state = self.clone();
+            move || -> Option<LocalBoxFuture<'static, ()>> {
+                if !state.blocked.get() {
+                    return None;
+                }
+                let state = state.clone();
+                Some(Box::pin(async move {
+                    state.waiting.notify_one();
+                    tokio::select! {
+                        () = state.committed_stop.cancelled() => {},
+                        () = state.released.notified() => {},
+                    }
+                }))
+            }
+        }));
+        queued_workflow_launch_check(&chat, view, check).await
+    }
+}
 
 impl Peer {
     fn new(executor: &'static str, scenario: &str, effects: Effects) -> Self {
@@ -415,6 +454,10 @@ impl AgentProducers for Peer {
             );
         }
         self.binding.replace(Some(request.binding));
+        if self.scenario.contains("-workflow-fence-") {
+            self.launch_entered.notify_one();
+            self.release_launch.notified().await;
+        }
         if let Some(assignments) = &self.revoke_on_bind {
             assignments.remove_provider("acme".into()).await?;
         }
@@ -1158,6 +1201,13 @@ async fn trace(scenario: &str) -> Value {
     if scenario == "seed-stopped-before-adoption" {
         admission.token.cancel();
     }
+    let workflow_fence = scenario
+        .contains("-workflow-fence-")
+        .then(|| Rc::new(HeldWorkflowFence::default()));
+    let workflow_control_guard = match &workflow_fence {
+        Some(fence) => Some(fence.queued_check().await),
+        None => None,
+    };
     let launch = || {
         runner.run_agent_turn(
             CHAT,
@@ -1191,8 +1241,10 @@ async fn trace(scenario: &str) -> Value {
                     OptionalNullable::ABSENT
                 },
                 execution_admission: (scenario.starts_with("seed-")
-                    || scenario.ends_with("-binding-unknown"))
+                    || scenario.ends_with("-binding-unknown")
+                    || workflow_fence.is_some())
                 .then(|| admission.clone() as Rc<dyn AgentExecutionAdmission>),
+                workflow_control_guard: workflow_control_guard.clone(),
                 ..Default::default()
             },
         )
@@ -1213,7 +1265,34 @@ async fn trace(scenario: &str) -> Value {
         }
     }
     let deadline = (scenario == SEED_DEADLINE).then(interactive_deadline);
-    let result = if compact {
+    let result = if let Some(fence) = &workflow_fence {
+        let mut pending = Box::pin(launch());
+        tokio::select! {
+            result = &mut pending => panic!("Workflow preparation ended before the producer bound: {result:?}"),
+            () = peer.launch_entered.notified() => {},
+        }
+        fence.blocked.set(true);
+        peer.release_launch.notify_one();
+        tokio::select! {
+            result = &mut pending => panic!("Workflow dispatch did not wait for the run fence: {result:?}"),
+            () = fence.waiting.notified() => {},
+        }
+        assert!(
+            !effects
+                .borrow()
+                .iter()
+                .any(|effect| matches!(effect[0].as_str(), Some("start" | "resume")))
+        );
+        if scenario.ends_with("-stop") {
+            fence.committed_stop.cancel();
+        } else if scenario.ends_with("-shutdown") {
+            admission.token.cancel();
+        } else {
+            fence.blocked.set(false);
+            fence.released.notify_one();
+        }
+        pending.await
+    } else if compact {
         runner
             .compact_session(
                 CHAT,
@@ -1993,6 +2072,35 @@ fn registered_turn_runner_matches_bun() {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/cases/registered-turn-runner"
     ));
+}
+
+#[tokio::test]
+async fn queued_workflow_dispatch_waits_after_a_held_producer_bind() {
+    LocalSet::new()
+        .run_until(async {
+            for kind in ["start", "resume"] {
+                for resolution in ["rejected", "stop", "shutdown"] {
+                    let scenario = format!("{kind}-workflow-fence-{resolution}");
+                    let result =
+                        tokio::time::timeout(std::time::Duration::from_secs(3), trace(&scenario))
+                            .await
+                            .unwrap();
+                    let invoked: Vec<_> = operations(&result)
+                        .into_iter()
+                        .filter(|operation| matches!(*operation, "start" | "resume"))
+                        .collect();
+                    if resolution == "rejected" {
+                        assert_eq!(invoked, [kind], "{scenario}: {result}");
+                        assert!(result["error"].is_null(), "{scenario}: {result}");
+                    } else {
+                        assert!(invoked.is_empty(), "{scenario}: {result}");
+                        assert!(!result["error"].is_null(), "{scenario}: {result}");
+                        assert!(result["active"].is_null(), "{scenario}: {result}");
+                    }
+                }
+            }
+        })
+        .await;
 }
 
 #[tokio::test]
