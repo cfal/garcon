@@ -228,8 +228,12 @@ impl AgentCommandComposition {
             .map_err(|_| "Agent command controllers are already initialized".into())
     }
 
+    pub fn observe_legacy_usage(&self, input: &GarconCommandDispatch<'_>) {
+        self.legacy_usage.observe(input);
+    }
+
     pub fn dispatch(&self, input: GarconCommandDispatch<'_>) -> LedgerResult<()> {
-        self.legacy_usage.observe(&input);
+        self.observe_legacy_usage(&input);
         let ready = |message| self.controllers.get().ok_or(message);
         match input {
             GarconCommandDispatch::Request { source, command } => {

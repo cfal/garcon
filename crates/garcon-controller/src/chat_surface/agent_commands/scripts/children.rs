@@ -18,7 +18,7 @@ use garcon_ledger::service::{TranscriptLedgerService, TranscriptNoticeInput};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use super::Scope;
+use super::{Scope, ScriptFollowUpSuppression, ScriptUsage, ScriptUsageKind};
 
 pub(super) struct ChildReplies {
     scope: Rc<Scope>,
@@ -28,6 +28,7 @@ pub(super) struct ChildReplies {
     admission: Arc<Semaphore>,
     stop: CancellationToken,
     tasks: TaskTracker,
+    usage: Rc<ScriptUsage>,
 }
 
 impl ChildReplies {
@@ -36,6 +37,7 @@ impl ChildReplies {
         ledger: Rc<TranscriptLedgerService>,
         coordinator: Rc<ChatExecutionCoordinator>,
         turns: Rc<dyn ChildTurnTerminals>,
+        usage: Rc<ScriptUsage>,
     ) -> Self {
         Self {
             scope,
@@ -45,6 +47,7 @@ impl ChildReplies {
             admission: Arc::new(Semaphore::new(128)),
             stop: CancellationToken::new(),
             tasks: TaskTracker::new(),
+            usage,
         }
     }
 
@@ -88,11 +91,12 @@ impl ChildReplies {
             tasks.spawn_local(async move {
                 let _permit = permit;
                 let _cancel = signal.clone().drop_guard();
+                let usage_kind = ScriptUsageKind::from_legacy(origin.legacy);
                 let receipt = tokio::select! {
                     biased;
-                    () = owner.stop.cancelled() => return,
-                    () = signal.cancelled() => return,
-                    () = origin.lifetime.cancelled() => return,
+                    () = owner.stop.cancelled() => { owner.usage.suppressed(usage_kind, ScriptFollowUpSuppression::Stale); return; },
+                    () = signal.cancelled() => { owner.usage.suppressed(usage_kind, ScriptFollowUpSuppression::Stale); return; },
+                    () = origin.lifetime.cancelled() => { owner.usage.suppressed(usage_kind, ScriptFollowUpSuppression::Stale); return; },
                     result = tokio::time::timeout(Duration::from_secs(300), pending) => {
                         result.ok().and_then(Result::ok).flatten()
                     }
@@ -123,8 +127,13 @@ impl ChildReplies {
         legacy: Option<garcon_contract::garcon_agent_request::GarconAgentRequestOptions>,
     ) {
         let chat = origin.ledger_key.chat_id();
+        let suppress = |reason| {
+            self.usage
+                .suppressed(ScriptUsageKind::from_legacy(origin.legacy), reason)
+        };
         let current = || !signal.is_cancelled() && disclosure() && self.scope.is_current(&origin);
         if !current() {
+            suppress(ScriptFollowUpSuppression::Stale);
             return;
         }
         let output = match legacy {
@@ -135,6 +144,7 @@ impl ChildReplies {
             }),
         };
         let Some((title, summary, detail, content)) = output else {
+            suppress(ScriptFollowUpSuppression::Unavailable);
             return;
         };
         let Ok(Some(pin)) = self
@@ -143,9 +153,11 @@ impl ChildReplies {
             .probe_existing_pinned(&origin.ledger_key)
             .await
         else {
+            suppress(ScriptFollowUpSuppression::Stale);
             return;
         };
         if !current() {
+            suppress(ScriptFollowUpSuppression::Stale);
             return;
         }
         if self
@@ -162,10 +174,12 @@ impl ChildReplies {
             )
             .is_err()
         {
+            suppress(ScriptFollowUpSuppression::Unavailable);
             return;
         }
         drop(pin);
         if !origin.reply_chain.reserve_follow_up() {
+            suppress(ScriptFollowUpSuppression::Limit);
             return;
         }
         let guard = ScriptControlGuard::for_reply(
@@ -178,7 +192,7 @@ impl ChildReplies {
                 move || disclosure() && scope.is_current(&origin)
             },
         );
-        let _ = self
+        let delivered = self
             .coordinator
             .queue_script_control_input(
                 chat,
@@ -195,6 +209,9 @@ impl ChildReplies {
                 },
             )
             .await;
+        if delivered.is_err() {
+            suppress(ScriptFollowUpSuppression::Unavailable);
+        }
     }
 
     pub(super) fn shutdown(&self) {

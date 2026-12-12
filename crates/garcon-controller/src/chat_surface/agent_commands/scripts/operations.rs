@@ -2,6 +2,7 @@ use std::{collections::HashSet, rc::Rc};
 
 use garcon_chats::{
     agent_command_composition::InterAgentMessageComposition,
+    agent_command_usage::{ScriptUsage, ScriptUsageKind},
     inter_agent_message_controller::{CheckedMessage, CheckedMessageOrigin},
     script_invocations::{
         ScriptDisclosureGuard, ScriptHostOutcome, ScriptHostRequest, ScriptInvocationOrigin,
@@ -34,6 +35,7 @@ use crate::script_permissions::broker::{
 use super::Scope;
 
 pub(super) struct Operations {
+    pub usage: Rc<ScriptUsage>,
     pub scope: Rc<Scope>,
     pub approvals: Rc<ScriptApprovalBroker>,
     pub messages: Rc<InterAgentMessageComposition>,
@@ -55,6 +57,12 @@ pub(super) struct Operations {
 
 mod delegation;
 mod workspace;
+
+pub(super) struct CheckedSend {
+    pub receipts: Vec<InterAgentMessageResult>,
+    pub certainty: ScriptEffectStatus,
+    pub disclosure: ScriptDisclosureGuard,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 struct MessageTarget {
@@ -167,6 +175,25 @@ impl Operations {
         if let Err(error) = &mut outcome.answer {
             error.function = Some(function_name(&request.call).into());
         }
+        self.usage.operation(
+            ScriptUsageKind::from_legacy(request.invocation.origin.legacy),
+            &request.call,
+            outcome
+                .effect
+                .as_ref()
+                .map(ScriptEffect::status)
+                .or_else(|| {
+                    outcome
+                        .answer
+                        .is_ok()
+                        .then_some(ScriptEffectStatus::Accepted)
+                }),
+            outcome
+                .answer
+                .as_ref()
+                .err()
+                .is_some_and(ScriptUsage::is_denial),
+        );
         outcome
     }
 
@@ -175,7 +202,11 @@ impl Operations {
         request: &ScriptHostRequest<'_>,
         message: &ScriptSendMessage,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        let (receipts, disclosed) = self.send_checked(request, message).await?;
+        let CheckedSend {
+            receipts,
+            certainty: status,
+            disclosure: disclosed,
+        } = self.send_checked(request, message).await?;
         let effects: Vec<ScriptMessageEffect> = receipts.into_iter().map(Into::into).collect();
         let successful: Vec<_> = effects
             .iter()
@@ -191,18 +222,6 @@ impl Operations {
                 })
             })
             .collect();
-        let status = if effects
-            .iter()
-            .any(|effect| effect.status == ScriptMessageEffectStatus::Unknown)
-        {
-            ScriptEffectStatus::Unknown
-        } else if successful.len() == effects.len() {
-            ScriptEffectStatus::Accepted
-        } else if successful.is_empty() {
-            ScriptEffectStatus::Rejected
-        } else {
-            ScriptEffectStatus::Partial
-        };
         let answer = if status == ScriptEffectStatus::Accepted {
             Ok(ScriptCallResult::SendMessage {
                 recipients: successful,
@@ -237,7 +256,7 @@ impl Operations {
         &self,
         request: &ScriptHostRequest<'_>,
         message: &ScriptSendMessage,
-    ) -> Result<(Vec<InterAgentMessageResult>, ScriptDisclosureGuard), ScriptResultError> {
+    ) -> Result<CheckedSend, ScriptResultError> {
         let origin = &request.invocation.origin;
         let source = to_policy_origin(origin).map_err(|_| refused(request.index))?;
         if message.body.trim().is_empty()
@@ -320,7 +339,41 @@ impl Operations {
             )
             .await
             .map_err(|_| refused(request.index))?;
-        Ok((receipts, disclosed))
+        Ok(CheckedSend {
+            certainty: message_certainty(&receipts),
+            receipts,
+            disclosure: disclosed,
+        })
+    }
+}
+
+fn message_certainty(receipts: &[InterAgentMessageResult]) -> ScriptEffectStatus {
+    use garcon_contract::transcript_notice_details::InterAgentMessageFailureReason;
+    let successful = receipts
+        .iter()
+        .filter(|receipt| {
+            matches!(
+                receipt,
+                InterAgentMessageResult::Delivered { .. } | InterAgentMessageResult::Queued { .. }
+            )
+        })
+        .count();
+    if receipts.iter().any(|receipt| {
+        matches!(
+            receipt,
+            InterAgentMessageResult::Failed {
+                reason: InterAgentMessageFailureReason::DeliveryUnknown,
+                ..
+            }
+        )
+    }) {
+        ScriptEffectStatus::Unknown
+    } else if successful == receipts.len() {
+        ScriptEffectStatus::Accepted
+    } else if successful == 0 {
+        ScriptEffectStatus::Rejected
+    } else {
+        ScriptEffectStatus::Partial
     }
 }
 

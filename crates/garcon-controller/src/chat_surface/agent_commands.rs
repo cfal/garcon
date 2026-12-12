@@ -109,6 +109,7 @@ impl AgentCommandRuntime {
                     .get()
                     .is_none_or(|script| !script.legacy_compatibility(&command))
                 {
+                    runtime.commands.observe_legacy_usage(&command);
                     return Ok(());
                 }
                 runtime.commands.dispatch(command)?;

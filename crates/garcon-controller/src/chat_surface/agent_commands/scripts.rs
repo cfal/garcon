@@ -7,6 +7,7 @@ use std::{
 use async_trait::async_trait;
 use garcon_base::{keyed_lock::LockAborted, subscription::Subscription};
 use garcon_chats::{
+    agent_command_usage::{ScriptFollowUpSuppression, ScriptUsage, ScriptUsageKind},
     agent_ownership_journal::AgentOwnershipJournal,
     script_invocations::{
         ScriptBudget, ScriptDisclosureGuard, ScriptHostOutcome, ScriptHostRequest,
@@ -320,36 +321,52 @@ impl ScriptInvocationPorts for Ports {
     ) -> ExecutorResult<()> {
         let origin = &invocation.origin;
         let chat = origin.ledger_key.chat_id();
+        let kind = ScriptUsageKind::from_legacy(origin.legacy);
+        let expects_reply = result.status != garcon_contract::script_result::ScriptResultStatus::Ok
+            || !matches!(&result.value, garcon_contract::script::ScriptReturn::Silent);
+        let suppress = |reason| {
+            if expects_reply {
+                self.operations.usage.suppressed(kind, reason);
+            }
+        };
         if signal.is_cancelled() || !self.is_current(origin) {
+            suppress(ScriptFollowUpSuppression::Stale);
             return Ok(());
         }
         let Some(pin) = self
             .scope
             .store
             .probe_existing_pinned(&origin.ledger_key)
-            .await?
+            .await
+            .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?
         else {
+            suppress(ScriptFollowUpSuppression::Stale);
             return Ok(());
         };
         if signal.is_cancelled() || !self.is_current(origin) {
+            suppress(ScriptFollowUpSuppression::Stale);
             return Ok(());
         }
         let (summary, detail) = result.notice();
-        self.ledger.append_notice(
-            chat,
-            &origin.view_id,
-            TranscriptNoticeInput {
-                title: Some("Garcon Script"),
-                content: &summary,
-                detail: Some(&detail),
-                at: None,
-            },
-        )?;
+        self.ledger
+            .append_notice(
+                chat,
+                &origin.view_id,
+                TranscriptNoticeInput {
+                    title: Some("Garcon Script"),
+                    content: &summary,
+                    detail: Some(&detail),
+                    at: None,
+                },
+            )
+            .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
         drop(pin);
         let Some(content) = result.to_control_input() else {
+            suppress(ScriptFollowUpSuppression::Unavailable);
             return Ok(());
         };
         if !origin.reply_chain.reserve_follow_up() {
+            suppress(ScriptFollowUpSuppression::Limit);
             return Ok(());
         }
         let guard = ScriptControlGuard::for_reply(
@@ -378,7 +395,8 @@ impl ScriptInvocationPorts for Ports {
                     reason: &|| LockAborted.into(),
                 },
             )
-            .await?;
+            .await
+            .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
         Ok(())
     }
 }
@@ -412,11 +430,13 @@ impl ChatScripts {
             executors: execution.runtime.manager.clone(),
             settings,
         });
+        let usage = Rc::new(ScriptUsage::default());
         let children = Rc::new(children::ChildReplies::new(
             scope.clone(),
             ledger.clone(),
             execution.runtime.coordinator.clone(),
             execution.runtime.command_ledger.clone(),
+            usage.clone(),
         ));
         let ports = Rc::new(Ports {
             scope: scope.clone(),
@@ -424,6 +444,7 @@ impl ChatScripts {
             coordinator: execution.runtime.coordinator.clone(),
             chains: ReplyChains::default(),
             operations: Operations {
+                usage: usage.clone(),
                 scope,
                 approvals,
                 messages,
@@ -447,9 +468,10 @@ impl ChatScripts {
                 projector: execution.command_chat_projection.projector.clone(),
             },
         });
-        let driver = ScriptInvocations::with_persist(
+        let driver = ScriptInvocations::with_usage(
             ports.clone(),
             Some(ScriptStateStore::new(ports.scope.store.clone())),
+            usage,
         );
         let registry = execution.runtime.registry.clone();
         let rows = ledger.subscribe_provider_rows_committed(Rc::new({

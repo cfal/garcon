@@ -387,6 +387,8 @@ async fn two_pass_chat_id_preserves_origin_and_fifo_order() {
         .await;
 }
 
+mod usage;
+
 #[tokio::test]
 async fn invalid_index_call_profile_and_unrequested_state_fail_without_another_step() {
     LocalSet::new()

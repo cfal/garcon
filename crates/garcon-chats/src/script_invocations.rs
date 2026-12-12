@@ -15,13 +15,13 @@ use garcon_contract::{
         SCRIPT_MAX_CALLS, SCRIPT_MAX_PREFIX_BYTES, SCRIPT_MAX_SOURCE_BYTES, SCRIPT_MAX_STEP_BYTES,
         SCRIPT_MAX_VALUE_BYTES, SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptCallResult,
         ScriptErrorCode, ScriptObject, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptStepReply,
-        ScriptStepRequest, object_depth_is_valid, script_fits_encoded,
+        ScriptStepRequest, object_depth_is_valid, script_encoded_len, script_fits_encoded,
     },
     script_frame::ScriptFrameError,
     script_permissions::{ScriptPermissions, ScriptTurnProfile},
     script_result::{
-        MAX_SCRIPT_DIAGNOSTIC_BYTES, SCRIPT_EFFECT_BYTES, ScriptEffect, ScriptErrorPhase,
-        ScriptPersistStatus, ScriptResultEnvelope, ScriptResultError,
+        MAX_SCRIPT_DIAGNOSTIC_BYTES, SCRIPT_EFFECT_BYTES, ScriptEffect, ScriptEffectStatus,
+        ScriptErrorPhase, ScriptPersistStatus, ScriptResultEnvelope, ScriptResultError,
     },
 };
 use garcon_interface::resources::{AgentResourceScope, ExecutorCallOptions, ExecutorResult};
@@ -29,7 +29,13 @@ use garcon_ledger::{contracts::TranscriptViewId, store::LedgerKey};
 use tokio::time::{Instant, timeout_at};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::script_state::ScriptStateStore;
+use crate::{
+    agent_command_usage::{
+        ScriptFollowUpSuppression, ScriptQueueOutcome, ScriptStateFailure, ScriptUsage,
+        ScriptUsageKind,
+    },
+    script_state::{ScriptStateError, ScriptStateStore},
+};
 
 const MAX_CHAT_REQUESTS: usize = 8;
 const MAX_REQUESTS: usize = 128;
@@ -198,7 +204,7 @@ pub trait ScriptInvocationPorts {
 struct Pending {
     invocation: ScriptInvocation,
     input: InvocationInput,
-    deadline: Instant,
+    enqueued_at: Instant,
 }
 
 enum InvocationInput {
@@ -219,6 +225,7 @@ pub struct ScriptInvocations {
     tasks: TaskTracker,
     ports: Rc<dyn ScriptInvocationPorts>,
     persist: Option<Rc<ScriptStateStore>>,
+    usage: Rc<ScriptUsage>,
 }
 
 impl ScriptInvocations {
@@ -230,6 +237,14 @@ impl ScriptInvocations {
         ports: Rc<dyn ScriptInvocationPorts>,
         persist: Option<Rc<ScriptStateStore>>,
     ) -> Rc<Self> {
+        Self::with_usage(ports, persist, Rc::default())
+    }
+
+    pub fn with_usage(
+        ports: Rc<dyn ScriptInvocationPorts>,
+        persist: Option<Rc<ScriptStateStore>>,
+        usage: Rc<ScriptUsage>,
+    ) -> Rc<Self> {
         Rc::new(Self {
             chats: RefCell::default(),
             count: Cell::default(),
@@ -237,6 +252,7 @@ impl ScriptInvocations {
             tasks: TaskTracker::new(),
             ports,
             persist,
+            usage,
         })
     }
 
@@ -278,7 +294,10 @@ impl ScriptInvocations {
         at: &str,
         input: InvocationInput,
     ) -> bool {
+        let kind = ScriptUsageKind::from_legacy(origin.legacy);
         if self.closed.get() || self.count.get() >= MAX_REQUESTS || !self.ports.is_current(origin) {
+            self.usage
+                .queue(kind, ScriptQueueOutcome::Refused, Duration::ZERO);
             return false;
         }
         let chat = origin.ledger_key.chat_id();
@@ -286,8 +305,11 @@ impl ScriptInvocations {
         let spawn = !chats.contains_key(chat);
         let fifo = chats.entry(chat.to_owned()).or_default();
         if fifo.pending.len() + usize::from(fifo.active.is_some()) >= MAX_CHAT_REQUESTS {
+            self.usage
+                .queue(kind, ScriptQueueOutcome::Refused, Duration::ZERO);
             return false;
         }
+        let now = Instant::now();
         fifo.pending.push_back(Pending {
             invocation: ScriptInvocation {
                 origin: origin.clone(),
@@ -295,7 +317,7 @@ impl ScriptInvocations {
                 at: at.to_owned(),
             },
             input,
-            deadline: Instant::now() + INVOCATION_TIMEOUT,
+            enqueued_at: now,
         });
         self.count.set(self.count.get() + 1);
         drop(chats);
@@ -322,8 +344,13 @@ impl ScriptInvocations {
             return;
         };
         let before = fifo.pending.len();
-        fifo.pending
-            .retain(|item| run.is_some_and(|run| item.invocation.origin.run_id != run));
+        fifo.pending.retain(|item| {
+            let retain = run.is_some_and(|run| item.invocation.origin.run_id != run);
+            if !retain {
+                self.record_queue(item, ScriptQueueOutcome::Cancelled);
+            }
+            retain
+        });
         self.count
             .set(self.count.get() - (before - fifo.pending.len()));
         if let Some((active, token)) = &fifo.active
@@ -337,7 +364,9 @@ impl ScriptInvocations {
         self.closed.set(true);
         let mut count = 0;
         for fifo in self.chats.borrow_mut().values_mut() {
-            fifo.pending.clear();
+            for item in fifo.pending.drain(..) {
+                self.record_queue(&item, ScriptQueueOutcome::Cancelled);
+            }
             if let Some((_, signal)) = &fifo.active {
                 signal.cancel();
                 count += 1;
@@ -391,20 +420,26 @@ impl ScriptInvocations {
     }
 
     async fn run_one(&self, pending: Pending, signal: &CancellationToken) -> ExecutorResult<()> {
+        let alive = !signal.is_cancelled()
+            && self.ports.is_current(&pending.invocation.origin)
+            && !pending.invocation.origin.lifetime.is_cancelled();
+        if !alive {
+            self.record_queue(&pending, ScriptQueueOutcome::Cancelled);
+            return Ok(());
+        }
+        self.record_queue(&pending, ScriptQueueOutcome::Started);
         let Pending {
             invocation,
             input,
-            deadline,
+            enqueued_at,
         } = pending;
+        let deadline = enqueued_at + INVOCATION_TIMEOUT;
         let origin = &invocation.origin;
         let current = || {
             !signal.is_cancelled()
                 && !origin.lifetime.is_cancelled()
                 && self.ports.is_current(origin)
         };
-        if !current() {
-            return Ok(());
-        }
         let source = match input {
             InvocationInput::Script(source) => source,
             InvocationInput::Legacy(command) => {
@@ -430,6 +465,10 @@ impl ScriptInvocations {
             ),
         };
         if !current() {
+            if !matches!(&result, Ok(ScriptReturn::Silent)) {
+                self.usage
+                    .suppressed(ScriptUsageKind::Lua, ScriptFollowUpSuppression::Stale);
+            }
             return Ok(());
         }
         let view = origin.view_id.to_string();
@@ -461,6 +500,14 @@ impl ScriptInvocations {
             }
         }
         finished
+    }
+
+    fn record_queue(&self, pending: &Pending, outcome: ScriptQueueOutcome) {
+        self.usage.queue(
+            ScriptUsageKind::from_legacy(pending.invocation.origin.legacy),
+            outcome,
+            pending.enqueued_at.elapsed(),
+        );
     }
 
     async fn evaluate_with_persist(
@@ -501,7 +548,10 @@ impl ScriptInvocations {
         }
         let snapshot = match store.load(&origin.ledger_key, &origin.view_id).await {
             Ok(snapshot) => snapshot,
-            Err(error) => return state_error(error),
+            Err(error) => {
+                self.usage.state_failure(ScriptStateFailure::Load);
+                return state_error(error);
+            }
         };
         let (value, Some(data)) = (match self
             .evaluate(
@@ -547,7 +597,15 @@ impl ScriptInvocations {
             .await
         {
             Ok(status) => (Ok(value), status),
-            Err(error) => state_error(error),
+            Err(error) => {
+                let kind = match error {
+                    ScriptStateError::Conflict => ScriptStateFailure::CommitConflict,
+                    ScriptStateError::Unknown => ScriptStateFailure::CommitUnknown,
+                    _ => ScriptStateFailure::CommitRefused,
+                };
+                self.usage.state_failure(kind);
+                state_error(error)
+            }
         }
     }
 
@@ -589,15 +647,18 @@ impl ScriptInvocations {
             if Instant::now() >= deadline {
                 return Err(deadline_error());
             }
-            if !script_fits_encoded(&request.answers, SCRIPT_MAX_PREFIX_BYTES)
-                || !script_fits_encoded(&request, SCRIPT_MAX_STEP_BYTES)
-            {
-                return Err(diagnostic(
+            let too_large = || {
+                diagnostic(
                     ScriptErrorPhase::Limit,
                     "SCRIPT_TOO_LARGE",
                     "The script request exceeds its size limit.",
-                ));
+                )
+            };
+            if !script_fits_encoded(&request.answers, SCRIPT_MAX_PREFIX_BYTES) {
+                return Err(too_large());
             }
+            let request_bytes =
+                script_encoded_len(&request, SCRIPT_MAX_STEP_BYTES).ok_or_else(too_large)?;
             let step_deadline = deadline.min(Instant::now() + STEP_TIMEOUT);
             let timeout_ms = step_deadline
                 .saturating_duration_since(Instant::now())
@@ -616,22 +677,31 @@ impl ScriptInvocations {
                     dispatch_deadline: None,
                 },
             );
+            let began = Instant::now();
             let reply = tokio::select! {
                 biased;
-                () = signal.cancelled() => return Err(diagnostic(ScriptErrorPhase::Transport, "CANCELLED", "The script was cancelled.")),
-                () = origin.lifetime.cancelled() => return Err(diagnostic(ScriptErrorPhase::Transport, "CANCELLED", "The script origin changed.")),
-                result = timeout_at(step_deadline, step) => result.map_err(|_| deadline_error())?
-                    .map_err(|_| diagnostic(ScriptErrorPhase::Transport, "STEP_UNAVAILABLE", "The originating executor could not evaluate the script."))?,
+                () = signal.cancelled() => Err(diagnostic(ScriptErrorPhase::Transport, "CANCELLED", "The script was cancelled.")),
+                () = origin.lifetime.cancelled() => Err(diagnostic(ScriptErrorPhase::Transport, "CANCELLED", "The script origin changed.")),
+                result = timeout_at(step_deadline, step) => result.map_err(|_| deadline_error())
+                    .and_then(|result| result
+                        .map_err(|_| diagnostic(ScriptErrorPhase::Transport, "STEP_UNAVAILABLE", "The originating executor could not evaluate the script."))),
             };
+            let elapsed = began.elapsed();
             drop(guard);
+            let reply =
+                reply.inspect_err(|_| self.usage.step(request_bytes, None, elapsed, true))?;
             if signal.is_cancelled() || !self.ports.is_current(origin) {
+                self.usage.step(request_bytes, None, elapsed, true);
                 return Err(diagnostic(
                     ScriptErrorPhase::Transport,
                     "CANCELLED",
                     "The script origin changed.",
                 ));
             }
-            if !script_fits_encoded(&reply, SCRIPT_MAX_STEP_BYTES) {
+            let reply_bytes = script_encoded_len(&reply, SCRIPT_MAX_STEP_BYTES);
+            let failed = reply_bytes.is_none() || matches!(&reply, ScriptStepReply::Failed { .. });
+            self.usage.step(request_bytes, reply_bytes, elapsed, failed);
+            if reply_bytes.is_none() {
                 return Err(invalid_reply());
             }
             match reply {
@@ -648,9 +718,32 @@ impl ScriptInvocations {
                     }
                     let answer = match call {
                         ScriptCall::ChatId if self.ports.allows_chat_id(origin) => {
+                            self.usage.operation(
+                                ScriptUsageKind::Lua,
+                                &ScriptCall::ChatId,
+                                Some(ScriptEffectStatus::Accepted),
+                                false,
+                            );
                             ScriptCallResult::ChatId {
                                 chat_id: origin.ledger_key.chat_id().to_owned(),
                             }
+                        }
+                        ScriptCall::ChatId => {
+                            self.usage.operation(
+                                ScriptUsageKind::Lua,
+                                &ScriptCall::ChatId,
+                                Some(ScriptEffectStatus::Rejected),
+                                true,
+                            );
+                            return Err(ScriptResultError {
+                                call_index: Some(index),
+                                function: Some("chat_id".into()),
+                                ..diagnostic(
+                                    ScriptErrorPhase::Host,
+                                    "PERMISSION_DENIED",
+                                    "Chat ID disclosure is disabled.",
+                                )
+                            });
                         }
                         other => {
                             if !script_fits_encoded(

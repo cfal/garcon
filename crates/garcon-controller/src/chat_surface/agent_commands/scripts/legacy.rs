@@ -45,10 +45,16 @@ impl Ports {
     ) -> ExecutorResult<()> {
         let (call, kind, legacy_child) = match command {
             GarconEdgeCommand::GetChatId => {
-                if self
+                let allowed = self
                     .scope
-                    .allows(&invocation.origin, ScriptPermissionKey::ChatId)
-                {
+                    .allows(&invocation.origin, ScriptPermissionKey::ChatId);
+                self.operations.usage.operation(
+                    ScriptUsageKind::Legacy,
+                    &ScriptCall::ChatId,
+                    allowed.then_some(ScriptEffectStatus::Accepted),
+                    !allowed,
+                );
+                if allowed {
                     let id = ChatId::parse_str(invocation.origin.ledger_key.chat_id())?;
                     self.legacy_reply(
                         invocation,
@@ -85,19 +91,35 @@ impl Ports {
                 };
                 let (results, disclosure) =
                     match self.operations.send_checked(&request, &message).await {
-                        Ok((results, proof)) => (results, Some(proof)),
-                        Err(_) => (
-                            message
-                                .recipients
-                                .iter()
-                                .cloned()
-                                .map(|chat_id| InterAgentMessageResult::Failed {
-                                    chat_id,
-                                    reason: InterAgentMessageFailureReason::Disabled,
-                                })
-                                .collect(),
-                            None,
-                        ),
+                        Ok(sent) => {
+                            self.operations.usage.operation(
+                                ScriptUsageKind::Legacy,
+                                &request.call,
+                                Some(sent.certainty),
+                                false,
+                            );
+                            (sent.receipts, Some(sent.disclosure))
+                        }
+                        Err(error) => {
+                            self.operations.usage.operation(
+                                ScriptUsageKind::Legacy,
+                                &request.call,
+                                None,
+                                ScriptUsage::is_denial(&error),
+                            );
+                            (
+                                message
+                                    .recipients
+                                    .iter()
+                                    .cloned()
+                                    .map(|chat_id| InterAgentMessageResult::Failed {
+                                        chat_id,
+                                        reason: InterAgentMessageFailureReason::Disabled,
+                                    })
+                                    .collect(),
+                                None,
+                            )
+                        }
                     };
                 self.legacy_reply(
                     invocation,
@@ -350,32 +372,49 @@ impl Ports {
     ) -> ExecutorResult<()> {
         let origin = &invocation.origin;
         let chat = origin.ledger_key.chat_id();
+        let expects_reply = !content.is_empty();
+        let suppress = |reason| {
+            if expects_reply {
+                self.operations
+                    .usage
+                    .suppressed(ScriptUsageKind::Legacy, reason);
+            }
+        };
         let Some(pin) = self
             .scope
             .store
             .probe_existing_pinned(&origin.ledger_key)
-            .await?
+            .await
+            .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?
         else {
+            suppress(ScriptFollowUpSuppression::Stale);
             return Ok(());
         };
         if signal.is_cancelled()
             || !self.scope.is_current(origin)
             || proof.as_ref().is_some_and(|proof| !proof())
         {
+            suppress(ScriptFollowUpSuppression::Stale);
             return Ok(());
         }
-        self.ledger.append_notice(
-            chat,
-            &origin.view_id,
-            TranscriptNoticeInput {
-                title: Some(title),
-                content: &summary,
-                detail: Some(&detail),
-                at: Some(&invocation.at),
-            },
-        )?;
+        self.ledger
+            .append_notice(
+                chat,
+                &origin.view_id,
+                TranscriptNoticeInput {
+                    title: Some(title),
+                    content: &summary,
+                    detail: Some(&detail),
+                    at: Some(&invocation.at),
+                },
+            )
+            .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
         drop(pin);
-        if !content.is_empty() && origin.reply_chain.reserve_follow_up() {
+        if expects_reply {
+            if !origin.reply_chain.reserve_follow_up() {
+                suppress(ScriptFollowUpSuppression::Limit);
+                return Ok(());
+            }
             let guard = ScriptControlGuard::for_reply(
                 origin.profile,
                 origin.managed,
@@ -402,7 +441,8 @@ impl Ports {
                         reason: &|| LockAborted.into(),
                     },
                 )
-                .await?;
+                .await
+                .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
         }
         Ok(())
     }

@@ -39,3 +39,10 @@ unconfigured. Otherwise live legacy markup uses the typed operation rules
 and the same approval checks, while retaining its legacy result format. The
 master agent-command switch always applies. A workflow's subscribed producer
 uses only its signal profile, not the ordinary approval path.
+
+The controller logs cumulative `agent-command-usage` samples at power-of-two
+counts. They report queue wait, executor-step round-trip time, validated JSON
+bytes (not link overhead), operation outcomes, state failures and suppressed
+follow-ups. Typed legacy operations are counted separately from Lua. These
+process-local logs contain no chat IDs, arguments, transcript text or state
+values.
