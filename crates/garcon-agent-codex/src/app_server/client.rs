@@ -12,20 +12,24 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
-use garcon_agents_common::lifecycle::process_control::{TerminationSignal, terminate_gracefully};
 #[cfg(unix)]
 use garcon_agents_common::lifecycle::process_control::{signal_group, signal_process};
 #[cfg(unix)]
 use garcon_agents_common::lifecycle::process_group::ProcessGroupChild;
 use garcon_agents_common::lifecycle::stdout_frame::{StdoutFrameTooLarge, append_stdout_frame};
+use garcon_agents_common::lifecycle::{
+    process_control::{TerminationSignal, terminate_gracefully},
+    process_exit_fence::PreviousProcessNotExited,
+};
 use garcon_agents_common::spawn_failure::spawn_failure_in_async;
-#[cfg(unix)]
-use garcon_base::log::Logger;
 use garcon_base::{
     errors::{NamedError, SharedDiagnosticError, error_metadata},
     listener_set::ListenerSet,
-    log::create_logger,
-    panic_containment::{PanicReport, contain_future, contain_sync, defer, test_fault},
+    log::{Logger, create_logger},
+    panic_containment::{
+        PanicReport, contain_future, contain_sync, defer,
+        test_fault::{self, Reached},
+    },
     performance_clock::performance_now_ms,
     subscription::Subscription,
 };
@@ -71,6 +75,7 @@ const STDERR_LINE_SITE: &str = "codex.app_server.stderr_line";
 const EXIT_SITE: &str = "codex.app_server.exit";
 const START_SITE: &str = "codex.app_server.start";
 const SHUTDOWN_SITE: &str = "codex.app_server.shutdown";
+const REAP_SITE: &str = "codex.app_server.reap";
 const EXIT_OBSERVATION_LOST: &str = "Codex app-server exit observation was lost";
 
 pub(crate) type CodexCliResolver = Rc<
@@ -166,8 +171,23 @@ pub enum CodexAppServerEvent {
     ServerRequest(JsonRpcServerRequest),
     Warning(String),
     Stderr(String),
-    Exit(i32),
+    Exit(CodexAppServerExit),
     Metric(CodexAppServerMetric),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodexAppServerExit {
+    Exited(i32),
+    ObservationLost,
+}
+
+impl CodexAppServerExit {
+    fn describe(self) -> String {
+        match self {
+            Self::Exited(code) => format!("Codex app-server exited with code {code}"),
+            Self::ObservationLost => EXIT_OBSERVATION_LOST.to_owned(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
@@ -205,11 +225,15 @@ struct CodexAppServerProcess {
 }
 
 impl CodexAppServerProcess {
+    fn exit_observation_lost(&self) -> bool {
+        self.exited.has_changed().is_err() && self.exited.borrow().is_none()
+    }
+
     fn signal(&self, signal: TerminationSignal) -> io::Result<()> {
         if self.exited.borrow().is_some() {
             return Ok(());
         }
-        if self.exited.has_changed().is_err() {
+        if self.exit_observation_lost() {
             return Err(io::Error::other(EXIT_OBSERVATION_LOST));
         }
         #[cfg(unix)]
@@ -230,11 +254,12 @@ impl CodexAppServerProcess {
         Ok(())
     }
 
-    async fn exit_by(&self, deadline: Instant) -> Option<()> {
+    async fn exit_by(&self, deadline: Instant) -> io::Result<Option<()>> {
         let mut exited = self.exited.clone();
         match tokio::time::timeout_at(deadline, exited.wait_for(Option::is_some)).await {
-            Ok(Ok(_)) => Some(()),
-            Ok(Err(_)) | Err(_) => None,
+            Ok(Ok(_)) => Ok(Some(())),
+            Ok(Err(_)) => Err(io::Error::other(EXIT_OBSERVATION_LOST)),
+            Err(_) => Ok(None),
         }
     }
 }
@@ -335,6 +360,7 @@ mod tests {
                 process
                     .exit_by(Instant::now() + Duration::from_secs(5))
                     .await
+                    .unwrap()
                     .expect("Codex app-server was not reaped after stdout overflow");
                 assert_eq!(client.exit_message(exited.get().unwrap()), message);
                 assert!(client.0.state.borrow().process.is_none());
@@ -355,11 +381,13 @@ mod tests {
             #[cfg(windows)]
             signals: mpsc::unbounded_channel().0,
         };
-        assert!(
+        assert_eq!(
             process
                 .exit_by(Instant::now() + Duration::from_secs(1))
                 .await
-                .is_none()
+                .unwrap_err()
+                .to_string(),
+            EXIT_OBSERVATION_LOST
         );
         assert_eq!(
             process
@@ -368,8 +396,22 @@ mod tests {
                 .to_string(),
             EXIT_OBSERVATION_LOST
         );
+        let client = idle_client();
+        let process = Rc::new(process);
+        client.0.state.borrow_mut().process = Some(process.clone());
         assert_eq!(
-            idle_client()
+            client.connect().await.unwrap_err().to_string(),
+            EXIT_OBSERVATION_LOST
+        );
+        assert_eq!(
+            client
+                .notify("initialized", None::<&Value>)
+                .unwrap_err()
+                .to_string(),
+            EXIT_OBSERVATION_LOST
+        );
+        assert_eq!(
+            client
                 .shutdown_process(&process)
                 .await
                 .unwrap_err()
@@ -392,10 +434,58 @@ mod tests {
             reaped
                 .exit_by(Instant::now() + Duration::from_secs(1))
                 .await
+                .unwrap()
                 .is_some()
         );
         reaped.signal(TerminationSignal::Sigkill).unwrap();
         idle_client().shutdown_process(&reaped).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn reaper_observes_a_real_exit_or_reports_loss_on_a_live_child() {
+        tokio::task::LocalSet::new()
+            .run_until(tokio::time::timeout(Duration::from_secs(10), async {
+                #[cfg(unix)]
+                let (binary, exit, wait) =
+                    ("sh", &["-c", "exit 23"][..], &["-c", "read ignored"][..]);
+                #[cfg(windows)]
+                let (binary, exit, wait) = (
+                    "cmd.exe",
+                    &["/D", "/C", "exit 23"][..],
+                    &["/D", "/Q", "/K"][..],
+                );
+                let args =
+                    |args: &[&str]| args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+                let control = idle_client();
+                control.spawn(binary, &args(exit)).await.unwrap();
+                let process = control.0.state.borrow().process.clone().unwrap();
+                let mut exited = process.exited.clone();
+                assert_eq!(*exited.wait_for(Option::is_some).await.unwrap(), Some(23));
+                control.shutdown().await.unwrap();
+
+                let client = idle_client();
+                let mut reap = test_fault::hold(REAP_SITE, binary);
+                client.spawn(binary, &args(wait)).await.unwrap();
+                let process = client.0.state.borrow().process.clone().unwrap();
+                reap.entered().await;
+                assert!(process.exited.has_changed().is_ok());
+                reap.release_failing();
+                assert_eq!(
+                    process
+                        .exit_by(Instant::now() + Duration::from_secs(5))
+                        .await
+                        .unwrap_err()
+                        .to_string(),
+                    EXIT_OBSERVATION_LOST
+                );
+                process.stdin.closed().await;
+                assert_eq!(
+                    client.shutdown().await.unwrap_err().to_string(),
+                    EXIT_OBSERVATION_LOST
+                );
+            }))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -466,7 +556,7 @@ mod tests {
                     writes.try_recv().unwrap(),
                     WriterMessage::Frame { .. }
                 ));
-                client.watch_exit(1);
+                client.watch_exit(0, CodexAppServerExit::Exited(1));
                 let error = request.await.unwrap_err();
                 let delivery = error.downcast_ref::<CodexAppServerDeliveryError>().unwrap();
                 assert_eq!(delivery.outcome, CodexDeliveryOutcome::Unknown);
@@ -508,8 +598,8 @@ mod tests {
                 Ok(())
             }
         }));
-        client.watch_exit(7);
-        assert_eq!(seen.get(), Some(7));
+        client.watch_exit(0, CodexAppServerExit::Exited(7));
+        assert_eq!(seen.get(), Some(CodexAppServerExit::Exited(7)));
     }
 
     #[tokio::test]
@@ -530,11 +620,34 @@ struct ClientState {
     process_generation: u64,
     pending: IndexMap<u64, PendingRequest>,
     stdout_failure: Option<AgentIntegrationError>,
+    exit_observation_lost: bool,
     ready: Option<SharedTask<Opaque>>,
     initialized: bool,
     shutdown: Option<SharedTask<()>>,
     shutdown_requested: bool,
     owned: Vec<Subscription>,
+}
+
+impl ClientState {
+    fn require_writable(&self) -> ExecutorResult<()> {
+        self.require_exit_observation()?;
+        if self.shutdown_requested || self.shutdown.is_some() {
+            return Err(stdin_unavailable());
+        }
+        Ok(())
+    }
+
+    fn require_exit_observation(&self) -> ExecutorResult<()> {
+        if self.exit_observation_lost
+            || self
+                .process
+                .as_ref()
+                .is_some_and(|process| process.exit_observation_lost())
+        {
+            return Err(message(EXIT_OBSERVATION_LOST));
+        }
+        Ok(())
+    }
 }
 
 struct Client {
@@ -592,6 +705,7 @@ impl CodexAppServerClient {
     pub async fn connect(&self) -> ExecutorResult<Opaque> {
         let ready = {
             let mut state = self.0.state.borrow_mut();
+            state.require_exit_observation()?;
             if state.shutdown_requested {
                 return Err(message("Codex app-server client is shut down"));
             }
@@ -612,14 +726,25 @@ impl CodexAppServerClient {
                         }
                     }
                 });
-                let ready = contain_future(START_SITE, async move {
-                    let result = client.start().await.map_err(Rc::from);
+                let ready = async move {
+                    let result = contain_future(START_SITE, client.start())
+                        .await
+                        .map_or_else(
+                            |report| Err(contained_failure(&report)),
+                            |result| result.map_err(Rc::from),
+                        );
                     if result.is_ok() {
                         forget.disarm();
+                    } else if result
+                        .as_ref()
+                        .is_err_and(|error| error.is::<IncompatibleCodex>())
+                    {
+                        client.shutdown().await.map_err(Rc::from)?;
+                    } else if client.0.state.borrow().process.is_some() {
+                        client.stop_current_process().await.map_err(Rc::from)?;
                     }
                     result
-                })
-                .map(|contained| contained.unwrap_or_else(|report| Err(contained_failure(&report))))
+                }
                 .boxed_local()
                 .shared();
                 state.ready = Some(ready.clone());
@@ -627,7 +752,13 @@ impl CodexAppServerClient {
                 ready
             }
         };
-        ready.await.map_err(shared_error)
+        let result = ready.await;
+        self.require_exit_observation()?;
+        result.map_err(shared_error)
+    }
+
+    pub(super) fn require_exit_observation(&self) -> ExecutorResult<()> {
+        self.0.state.borrow().require_exit_observation()
     }
 
     pub async fn request(
@@ -640,6 +771,7 @@ impl CodexAppServerClient {
         let started = performance_now_ms();
         let result = self.send_request(method, params, timeout).await;
         self.emit_request_metric(method, started, result.is_ok())?;
+        self.require_exit_observation()?;
         result
     }
 
@@ -720,48 +852,51 @@ impl CodexAppServerClient {
         self.begin_shutdown().await
     }
 
-    pub(super) fn begin_shutdown(&self) -> impl Future<Output = ExecutorResult<()>> + use<> {
-        let shutdown = {
+    pub(crate) fn begin_shutdown(&self) -> impl Future<Output = ExecutorResult<()>> + use<> {
+        let ready = {
             let mut state = self.0.state.borrow_mut();
             state.shutdown_requested = true;
+            state.ready.take()
+        };
+        drop(ready);
+        let task = self.stop_current_process();
+        self.release_closed_wiring();
+        task
+    }
+
+    fn stop_current_process(&self) -> impl Future<Output = ExecutorResult<()>> + use<> {
+        let shutdown = {
+            let mut state = self.0.state.borrow_mut();
             if let Some(existing) = &state.shutdown {
                 Some(existing.clone())
+            } else if let Some(proc) = state.process.clone() {
+                let client = self.clone();
+                let generation = state.process_generation;
+                let release = defer({
+                    let client = Rc::downgrade(&self.0);
+                    move || {
+                        if let Some(client) = client.upgrade() {
+                            CodexAppServerClient(client).release_closed_wiring();
+                        }
+                    }
+                });
+                let task = contain_future(SHUTDOWN_SITE, async move {
+                    let result = client.shutdown_process(&proc).await.map_err(Rc::from);
+                    if result.is_ok() {
+                        client.clear_confirmed_shutdown(generation);
+                    }
+                    test_fault::maybe_panic(SHUTDOWN_SITE);
+                    drop(release);
+                    result
+                })
+                .map(|contained| contained.unwrap_or_else(|report| Err(contained_failure(&report))))
+                .boxed_local()
+                .shared();
+                state.shutdown = Some(task.clone());
+                tokio::task::spawn_local(task.clone());
+                Some(task)
             } else {
-                state.ready = None;
-                if let Some(proc) = state.process.take() {
-                    let client = self.clone();
-                    let release = defer({
-                        let client = Rc::downgrade(&self.0);
-                        move || {
-                            if let Some(client) = client.upgrade() {
-                                CodexAppServerClient(client).release_owned();
-                            }
-                        }
-                    });
-                    let task = contain_future(SHUTDOWN_SITE, async move {
-                        let result = client.shutdown_process(&proc).await.map_err(Rc::from);
-                        if result.is_ok()
-                            && let Ok(mut state) = client.0.state.try_borrow_mut()
-                        {
-                            state.shutdown = None;
-                        }
-                        test_fault::maybe_panic(SHUTDOWN_SITE);
-                        drop(release);
-                        result
-                    })
-                    .map(|contained| {
-                        contained.unwrap_or_else(|report| Err(contained_failure(&report)))
-                    })
-                    .boxed_local()
-                    .shared();
-                    state.shutdown = Some(task.clone());
-                    tokio::task::spawn_local(task.clone());
-                    Some(task)
-                } else {
-                    drop(state);
-                    self.release_owned();
-                    None
-                }
+                None
             }
         };
         async move {
@@ -772,7 +907,54 @@ impl CodexAppServerClient {
         }
     }
 
-    fn release_owned(&self) {
+    fn clear_confirmed_shutdown(&self, generation: u64) {
+        let confirmed = {
+            let mut state = self.0.state.borrow_mut();
+            if state.process_generation != generation {
+                return;
+            }
+            (state.process.take(), state.shutdown.take())
+        };
+        drop(confirmed);
+    }
+
+    pub(crate) fn has_unconfirmed_exit(&self) -> bool {
+        let state = self.0.state.borrow();
+        state.process.as_ref().is_some_and(|process| {
+            (state.shutdown_requested
+                || state.shutdown.is_some()
+                || process.exit_observation_lost())
+                && process.exited.borrow().is_none()
+        })
+    }
+
+    pub(super) fn closing_process(
+        &self,
+    ) -> Result<Option<impl Future<Output = ()> + use<>>, PreviousProcessNotExited> {
+        if !self.has_unconfirmed_exit() {
+            return Ok(None);
+        }
+        let state = self.0.state.borrow();
+        state
+            .require_exit_observation()
+            .map_err(|_| PreviousProcessNotExited)?;
+        let shutdown = state
+            .shutdown
+            .as_ref()
+            .filter(|shutdown| shutdown.peek().is_none())
+            .cloned()
+            .ok_or(PreviousProcessNotExited)?;
+        Ok(Some(async move {
+            let _ = shutdown.await;
+        }))
+    }
+
+    fn release_closed_wiring(&self) {
+        if !self.0.state.borrow().shutdown_requested
+            || (self.has_unconfirmed_exit() && self.require_exit_observation().is_ok())
+        {
+            return;
+        }
         let Ok(mut state) = self.0.state.try_borrow_mut() else {
             return;
         };
@@ -788,12 +970,8 @@ impl CodexAppServerClient {
         if self.0.state.borrow().shutdown_requested {
             return Err(message("Codex app-server client is shut down"));
         }
-        let previous = self.0.state.borrow().process.clone();
-        if let Some(previous) = previous {
-            self.shutdown_process(&previous).await?;
-            if self.0.state.borrow().shutdown_requested {
-                return Err(message("Codex app-server client is shut down"));
-            }
+        if self.0.state.borrow().process.is_some() {
+            return Err(message("Codex app-server already owns a process"));
         }
         let mut args = vec!["app-server".into(), "--listen".into(), "stdio://".into()];
         append_codex_config_args(&mut args, options.config.as_ref())?;
@@ -822,12 +1000,8 @@ impl CodexAppServerClient {
         let initialized = self
             .send_request("initialize", Some(&initialization), None)
             .await?;
-        if let Err(error) =
-            assert_compatible_codex(initialized["userAgent"].as_str().unwrap_or_default())
-        {
-            self.shutdown().await?;
-            return Err(Box::new(error));
-        }
+        self.require_exit_observation()?;
+        assert_compatible_codex(initialized["userAgent"].as_str().unwrap_or_default())?;
         test_fault::maybe_panic(START_SITE);
         self.emit(CodexAppServerEvent::Metric(CodexAppServerMetric::Startup {
             duration_ms: math_round(performance_now_ms() - started),
@@ -872,6 +1046,9 @@ impl CodexAppServerClient {
             CodexAppServerDeliveryError::new(CodexDeliveryOutcome::NotSent, error)
         })?;
         options.prepare_delivery.await?;
+        self.0.state.borrow().require_writable().map_err(|error| {
+            CodexAppServerDeliveryError::new(CodexDeliveryOutcome::NotSent, error)
+        })?;
         let response = self.pending_request(
             id,
             method,
@@ -971,8 +1148,8 @@ impl CodexAppServerClient {
         Ok(())
     }
 
-    fn emit_exit(&self, code: i32) {
-        let event = CodexAppServerEvent::Exit(code);
+    fn emit_exit(&self, exit: CodexAppServerExit) {
+        let event = CodexAppServerEvent::Exit(exit);
         for listener in self.0.listeners.snapshot() {
             match contain_sync(EXIT_SITE, || {
                 test_fault::maybe_panic(EXIT_SITE);
@@ -993,6 +1170,7 @@ impl CodexAppServerClient {
 
     fn stdin(&self) -> ExecutorResult<mpsc::UnboundedSender<WriterMessage>> {
         let state = self.0.state.borrow();
+        state.require_writable()?;
         if let Some(error) = &state.stdout_failure {
             return Err(error.clone().into());
         }
@@ -1030,6 +1208,8 @@ impl CodexAppServerClient {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        #[cfg(windows)]
+        command.kill_on_drop(true);
         let env = &self.0.options.env;
         let spawn_error = async |error| {
             let path = env.get("PATH").or_else(|| env.get("Path")).map(OsStr::new);
@@ -1067,18 +1247,19 @@ impl CodexAppServerClient {
             signals,
         });
         let reader_process = Rc::clone(&proc);
-        let generation = {
+        let (generation, previous_shutdown) = {
             let mut state = self.0.state.borrow_mut();
             state.process_generation += 1;
             state.process = Some(proc);
-            state.process_generation
+            (state.process_generation, state.shutdown.take())
         };
+        drop(previous_shutdown);
         let client = self.clone();
-        tokio::task::spawn_local(async move {
+        let writer = tokio::task::spawn_local(async move {
             client.write_stdin(stdin, frames).await;
         });
         let client = self.clone();
-        tokio::task::spawn_local(async move {
+        let stdout_reader = tokio::task::spawn_local(async move {
             let read = contain_future(
                 STDOUT_READER_SITE,
                 client.read_stdout(stdout, generation, max_bytes),
@@ -1097,27 +1278,56 @@ impl CodexAppServerClient {
             }
         });
         let client = self.clone();
-        tokio::task::spawn_local(async move {
+        let stderr_reader = tokio::task::spawn_local(async move {
             client.read_stderr(stderr, generation).await;
         });
         let client = self.clone();
+        let reap_scope = executable.to_owned();
         tokio::task::spawn_local(async move {
+            let status = if test_fault::reach(REAP_SITE, &reap_scope).await == Reached::Fail {
+                Err(io::Error::other("Injected Codex app-server reap failure"))
+            } else {
+                #[cfg(unix)]
+                let status = owned
+                    .reap(|error| {
+                        create_logger(LOG_SCOPE).warn(&format!(
+                            "Could not signal the exited app-server's process group: {error}"
+                        ));
+                    })
+                    .await;
+                #[cfg(windows)]
+                let status = wait_child(&mut child, signal_commands).await;
+                status
+            };
             #[cfg(unix)]
-            let status = owned
-                .reap(|error| {
-                    create_logger(LOG_SCOPE).warn(&format!(
-                        "Could not signal the exited app-server's process group: {error}"
-                    ));
-                })
-                .await;
+            drop(owned);
             #[cfg(windows)]
-            let status = wait_child(&mut child, signal_commands).await;
-            let code = status.map_or(1, exit_code);
-            let _exited = defer(move || {
-                let _ = exit.send(Some(code));
-            });
-            if let Err(report) = contain_sync(EXIT_SITE, || client.watch_exit(code)) {
-                report.log(&create_logger(LOG_SCOPE), "Codex app-server exit handler");
+            drop(child);
+            let report_exit = |outcome| {
+                if let Err(report) =
+                    contain_sync(EXIT_SITE, || client.watch_exit(generation, outcome))
+                {
+                    report.log(&create_logger(LOG_SCOPE), "Codex app-server exit handler");
+                }
+            };
+            match status {
+                Ok(status) => {
+                    let code = exit_code(status);
+                    let _exited = defer(move || {
+                        let _ = exit.send(Some(code));
+                    });
+                    report_exit(CodexAppServerExit::Exited(code));
+                }
+                Err(error) => {
+                    drop(exit);
+                    writer.abort();
+                    stdout_reader.abort();
+                    stderr_reader.abort();
+                    create_logger(LOG_SCOPE).warn(&format!(
+                        "Codex app-server exit could not be observed: {error}"
+                    ));
+                    report_exit(CodexAppServerExit::ObservationLost);
+                }
             }
         });
         Ok(())
@@ -1325,40 +1535,56 @@ impl CodexAppServerClient {
         }
     }
 
-    pub(super) fn exit_message(&self, code: i32) -> String {
-        self.0.state.borrow().stdout_failure.as_ref().map_or_else(
-            || format!("Codex app-server exited with code {code}"),
-            |error| error.message.clone(),
-        )
+    pub(super) fn exit_message(&self, exit: CodexAppServerExit) -> String {
+        self.0
+            .state
+            .borrow()
+            .stdout_failure
+            .as_ref()
+            .map_or_else(|| exit.describe(), |error| error.message.clone())
     }
 
-    fn watch_exit(&self, code: i32) {
-        let (pending, stdout_failure) = {
+    fn watch_exit(&self, generation: u64, exit: CodexAppServerExit) {
+        if let CodexAppServerExit::Exited(_) = exit {
+            self.clear_confirmed_shutdown(generation);
+        }
+        let (ready, pending, stdout_failure) = {
             let mut state = self.0.state.borrow_mut();
-            state.process = None;
-            if std::mem::take(&mut state.initialized) {
-                state.ready = None;
+            if state.process_generation != generation {
+                return;
             }
+            if exit == CodexAppServerExit::ObservationLost {
+                state.exit_observation_lost = true;
+            }
+            let was_initialized = std::mem::take(&mut state.initialized);
+            let ready = if was_initialized || state.exit_observation_lost {
+                state.ready.take()
+            } else {
+                None
+            };
             (
+                ready,
                 std::mem::take(&mut state.pending),
                 state.stdout_failure.clone(),
             )
         };
+        drop(ready);
         for (_, request) in pending {
             let error = stdout_failure.as_ref().map_or_else(
-                || message(format!("Codex app-server exited with code {code}")),
+                || message(exit.describe()),
                 |failure| failure.clone().into(),
             );
             reject_pending(request, error);
         }
-        self.emit_exit(code);
+        self.emit_exit(exit);
+        self.release_closed_wiring();
     }
 
     async fn shutdown_process(&self, process: &CodexAppServerProcess) -> ExecutorResult<()> {
         let _ = process.stdin.send(WriterMessage::Close);
         if process
             .exit_by(Instant::now() + self.0.options.shutdown_grace)
-            .await
+            .await?
             .is_some()
         {
             return Ok(());
@@ -1367,9 +1593,10 @@ impl CodexAppServerClient {
             self.0.options.shutdown_terminate,
             self.0.options.shutdown_kill,
             |signal| process.signal(signal),
-            |deadline| process.exit_by(deadline),
+            |deadline| async move { process.exit_by(deadline).await.transpose() },
         )
-        .await?;
+        .await?
+        .transpose()?;
         if exit.is_some() {
             return Ok(());
         }
@@ -1444,7 +1671,15 @@ async fn wait_child(
         tokio::select! {
             exit = child.wait() => return exit,
             signal = signals.recv() => {
-                if signal.is_some() { child.start_kill()?; } else { return child.wait().await; }
+                if signal.is_none() {
+                    return child.wait().await;
+                }
+                if let Err(error) = child.start_kill() {
+                    return match child.try_wait() {
+                        Ok(Some(status)) => Ok(status),
+                        Ok(None) | Err(_) => Err(error),
+                    };
+                }
             }
         }
     }

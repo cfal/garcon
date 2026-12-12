@@ -80,6 +80,14 @@ impl CodexAppServerRuntime {
             let operation = &request.execution.operation;
             let message = humanize_codex_app_server_error(error.as_ref());
             let admission_closed = request.execution.assert_open().is_err();
+            let stopping = if let Some(source) = &active {
+                (admission_closed && action == ResumeAction::Turn)
+                    .then(|| self.shutdown_client(&source.client))
+            } else {
+                opening
+                    .as_ref()
+                    .map(|(client, _)| self.shutdown_client(client))
+            };
             if let Some(source) = active {
                 if let Some((_, events)) = &opening {
                     events.discard();
@@ -92,7 +100,6 @@ impl CodexAppServerRuntime {
                 self.finish_session(&source, options, Some(operation));
                 if admission_closed && action == ResumeAction::Turn {
                     self.retire_source(&source);
-                    self.shutdown_client(&source.client).await;
                 }
             } else {
                 if !admission_closed {
@@ -103,10 +110,12 @@ impl CodexAppServerRuntime {
                         Some(operation),
                     );
                 }
-                if let Some((client, events)) = opening {
+                if let Some((_, events)) = opening {
                     events.discard();
-                    self.shutdown_client(&client).await;
                 }
+            }
+            if let Some(shutdown) = stopping {
+                shutdown.await;
             }
         }
         result
@@ -157,6 +166,7 @@ impl CodexAppServerRuntime {
             events.release()?;
         }
         mark_resume_started(execution).await?;
+        self.assert_thread_exited(&source.thread_id)?;
         source.expect_turn(execution.operation.clone());
         source
             .client
@@ -175,6 +185,9 @@ impl CodexAppServerRuntime {
         opening: &mut Option<OpeningClient>,
     ) -> ExecutorResult<Rc<CodexSessionSource>> {
         let thread_id = request.agent_session_id.clone();
+        self.wait_for_closing_thread(&thread_id, request.execution.admission.as_deref())
+            .await?;
+        request.execution.assert_open()?;
         let chat_id = request.execution.operation.chat_id.clone();
         let runtime_identity = codex_source_runtime_identity(
             request.execution.env_overrides.as_ref(),
@@ -261,6 +274,7 @@ impl CodexAppServerRuntime {
                     continue;
                 }
                 if self.is_retained(source) && writer_ready(source) && can_reuse(source, request) {
+                    self.assert_thread_exited(&thread_id)?;
                     return self.reactivate(source, request);
                 }
             }
@@ -273,17 +287,21 @@ impl CodexAppServerRuntime {
         if let Some(source) = &retained
             && is_terminal_session_status(source.status())
         {
+            let shutdown = self.shutdown_client(&source.client);
             self.retire_source(source);
-            self.shutdown_client(&source.client).await;
+            shutdown.await;
         }
 
+        self.assert_thread_exited(&thread_id)?;
         let (client, events) = self.new_client(
             request.execution.env_overrides.as_ref(),
             request.execution.activation.codex_config.as_ref(),
+            Some(&thread_id),
         )?;
         *opening = Some((client.clone(), events));
         let initialize = client.connect().await?;
         request.execution.assert_open()?;
+        self.assert_thread_exited(&thread_id)?;
         let params = build_thread_resume_params(
             &request.execution.activation,
             &thread_id,
