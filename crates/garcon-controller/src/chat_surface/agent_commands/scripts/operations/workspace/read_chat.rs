@@ -1,11 +1,13 @@
+use garcon_base::domain_error::DomainError;
 use garcon_chats::{
     chat_message_reader::TranscriptPageReader,
     store::{ChatOwnership, ChatRegistry},
 };
 use garcon_contract::{
     chat_view::{TranscriptPage, TranscriptReadPurpose},
+    error_codes::ErrorCode,
     script_permissions::{ScriptPermissionValue, ScriptTurnProfile, required_script_permission},
-    workspace_reads::{ReadChatRequest, ReadChatWindow},
+    workspace_reads::ReadChatRequest,
 };
 use garcon_ledger::{
     contracts::TranscriptViewId,
@@ -55,7 +57,6 @@ impl TranscriptReadCustody {
         registry: &ChatRegistry,
         store: &Rc<TranscriptLedgerStore>,
         chat: &ChatId,
-        expected_view: Option<&str>,
         allowed: impl Fn() -> bool,
     ) -> Option<Self> {
         if !allowed() {
@@ -71,10 +72,7 @@ impl TranscriptReadCustody {
             view,
             owner,
         };
-        (allowed()
-            && expected_view.is_none_or(|view| view == target.view.as_str())
-            && target.is_current(registry, store))
-        .then_some(target)
+        (allowed() && target.is_current(registry, store)).then_some(target)
     }
 
     fn is_current(&self, registry: &ChatRegistry, store: &TranscriptLedgerStore) -> bool {
@@ -141,12 +139,17 @@ impl TranscriptPageReader for PinnedScriptPages<'_> {
         signal: &CancellationToken,
         _: Option<TranscriptReadPurpose>,
     ) -> ExecutorResult<TranscriptPage> {
-        if signal.is_cancelled()
-            || !(self.allowed)()
-            || chat_id != self.target.key.chat_id()
-            || expected_view_id != Some(self.target.view.as_str())
-        {
+        if signal.is_cancelled() || !(self.allowed)() || chat_id != self.target.key.chat_id() {
             return Err(LockAborted.into());
+        }
+        if expected_view_id.is_some_and(|view| view != self.target.view.as_str()) {
+            return Err(DomainError::new(
+                ErrorCode::STALE_TRANSCRIPT_VIEW,
+                "The transcript view has changed.",
+                409,
+                false,
+            )
+            .into());
         }
         self.store.read_pinned_transcript_page(
             &self.target.key,
@@ -192,12 +195,14 @@ impl Operations {
             biased;
             () = request.signal.cancelled() => None,
             result = tokio::time::timeout_at(deadline, TranscriptReadCustody::capture(
-                &scope.chats, &scope.store, target_id, input.transcript_view_id.as_deref(), allowed,
+                &scope.chats, &scope.store, target_id, allowed,
             )) => result.ok().flatten(),
         }
         .ok_or_else(|| read_error(request.index))?;
         let mut input = input.clone();
-        input.transcript_view_id = Some(captured.view.to_string());
+        input
+            .transcript_view_id
+            .get_or_insert_with(|| captured.view.to_string());
         let details = serde_json::to_string(&input).map_err(|_| read_error(request.index))?;
         let digest = captured
             .approval_digest(&scope.chats, &input)
@@ -219,81 +224,66 @@ impl Operations {
             let chat = captured.chat.clone();
             move || !source_scope.ownership.has_pending(&chat)
         });
-        let result = captured
+        captured
             .read(
-                &scope.chats,
-                &scope.store,
+                (&scope.chats, &scope.store),
                 &input,
                 &authority,
                 target_scope,
                 request.signal,
+                request.index,
             )
-            .await;
-        let (window, disclosure) = result.ok_or_else(|| read_error(request.index))?;
-        Ok(ScriptHostOutcome {
-            answer: Ok(ScriptCallResult::ReadChat(window)),
-            disclosure: Some(disclosure),
-            after_result: None,
-            effect: None,
-        })
+            .await
     }
 }
 
 impl TranscriptReadCustody {
     async fn read(
         self,
-        registry: &Rc<ChatRegistry>,
-        store: &Rc<TranscriptLedgerStore>,
+        (registry, store): (&Rc<ChatRegistry>, &Rc<TranscriptLedgerStore>),
         input: &ReadChatRequest,
         authority: &Authorized,
         target_scope: ScriptDisclosureGuard,
         signal: &CancellationToken,
-    ) -> Option<(ReadChatWindow, ScriptDisclosureGuard)> {
-        let read = async {
-            let allowed = || target_scope() && authority.check().is_ok();
-            let pin = self.pin(registry, store, &allowed).await?;
-            authority.admit().ok()?;
-            let proof = authority.proof.take()?;
-            let target = Rc::new(self);
-            let disclosure: ScriptDisclosureGuard = Rc::new({
-                let registry = registry.clone();
-                let store = store.clone();
-                let target = target.clone();
-                let target_scope = target_scope.clone();
-                let source = authority.check.clone();
-                move || {
-                    source() && proof() && target_scope() && target.is_current(&registry, &store)
-                }
-            });
-            let current = || allowed() && disclosure();
-            let pages = PinnedScriptPages {
-                target: &target,
-                store,
-                pin: &pin,
-                allowed: &current,
-            };
-            let window = workspace_reads::read_chat(
-                registry,
-                &pages,
-                input,
-                ChatListAccess {
-                    executor_id: Some(&target.owner.executor_id),
-                    transcript_previews: true,
-                },
-                garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
-                signal,
-            )
-            .await
-            .ok()?;
-            if !current() {
-                return None;
-            }
-            Some((window, disclosure))
+        index: u32,
+    ) -> Result<ScriptHostOutcome, ScriptResultError> {
+        let allowed = || target_scope() && authority.check().is_ok();
+        let pin = tokio::select! {
+            biased;
+            () = signal.cancelled() => None,
+            result = tokio::time::timeout_at(authority.deadline, self.pin(registry, store, &allowed)) => result.ok().flatten(),
+        }.ok_or_else(|| read_error(index))?;
+        authority.admit().map_err(|_| read_error(index))?;
+        let target = Rc::new(self);
+        let target_current = {
+            let registry = registry.clone();
+            let store = store.clone();
+            let target = target.clone();
+            Rc::new(move || target_scope() && target.is_current(&registry, &store))
         };
         tokio::select! {
             biased;
-            () = signal.cancelled() => None,
-            result = tokio::time::timeout_at(authority.deadline, read) => result.ok().flatten(),
+            () = signal.cancelled() => Err(read_error(index)),
+            result = authority.run_read(index, target_current, |disclosure| async move {
+                let pages = PinnedScriptPages {
+                    target: &target,
+                    store,
+                    pin: &pin,
+                    allowed: disclosure.as_ref(),
+                };
+                let window = workspace_reads::read_chat(
+                    registry,
+                    &pages,
+                    input,
+                    ChatListAccess {
+                        executor_id: Some(&target.owner.executor_id),
+                        transcript_previews: true,
+                    },
+                    garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
+                    signal,
+                ).await?;
+                Ok(ScriptCallResult::ReadChat(window))
+            }) => result,
         }
     }
 }

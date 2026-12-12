@@ -165,11 +165,24 @@ async fn byte_limited_pages_advance_only_over_the_rows_they_return() {
                 .unwrap();
             assert_eq!(constrained.items, page.items);
             assert_eq!(constrained.page.next_offset, Some(1));
-            assert!(
-                list_chats(&registry, &projector, &request, access, 1, &signal)
-                    .await
-                    .is_err()
+            let list_error = list_chats(&registry, &projector, &request, access, 1, &signal)
+                .await
+                .unwrap_err();
+            let list_error = list_error.downcast_ref::<DomainError>().unwrap();
+            assert_eq!(
+                (list_error.code, list_error.status),
+                (ErrorCode::CLI_RESULT_TOO_LARGE, 413)
             );
+
+            let catalog_error = chat_catalog(&registry, &projector, &request, access, 1, &signal)
+                .await
+                .unwrap_err();
+            let catalog_error = catalog_error.downcast_ref::<DomainError>().unwrap();
+            assert_eq!(
+                (catalog_error.code, catalog_error.status),
+                (ErrorCode::VALIDATION_FAILED, 400)
+            );
+            assert_eq!(catalog_error.message, PAGE_TOO_LARGE);
         })
         .await;
 }

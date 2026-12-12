@@ -45,11 +45,11 @@ fn initial_view(rows: &[LedgerRowDraft]) -> InitializeViewInput<'_> {
 }
 
 impl Fixture {
-    async fn new(seeded: bool) -> Self {
+    async fn new(body: Option<&str>) -> Self {
         let root = tempfile::tempdir().unwrap();
         let ledger_root = root.path().join("transcript-ledgers");
         let ledger_path = ledger_root.to_str().unwrap();
-        if seeded {
+        if let Some(body) = body {
             TranscriptLedgerStore::seed_on_disk_for_test(
                 ledger_path,
                 Default::default(),
@@ -59,7 +59,7 @@ impl Fixture {
                     data: LedgerRowData::ProviderRow {
                         message: ChatMessage::Assistant(AssistantMessage {
                             timestamp: AT.into(),
-                            content: BODY.into(),
+                            content: body.into(),
                             questions: None,
                         }),
                     },
@@ -101,14 +101,8 @@ impl Fixture {
     }
 
     async fn capture(&self) -> Option<TranscriptReadCustody> {
-        TranscriptReadCustody::capture(
-            &self.registry,
-            &self.store,
-            &self.input.chat_id,
-            self.input.transcript_view_id.as_deref(),
-            || true,
-        )
-        .await
+        TranscriptReadCustody::capture(&self.registry, &self.store, &self.input.chat_id, || true)
+            .await
     }
 
     async fn move_to(&self, executor: &str) {
@@ -264,7 +258,7 @@ impl Approval {
 async fn reads_seeded_offline_target_from_a_cold_controller_ledger() {
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::new(true).await;
+            let fixture = Fixture::new(Some(BODY)).await;
             assert!(fixture.store.existing_current_view(CHAT).is_err());
             let target = fixture.capture().await.unwrap();
             assert_eq!(target.owner.executor_id, OFFLINE);
@@ -272,17 +266,21 @@ async fn reads_seeded_offline_target_from_a_cold_controller_ledger() {
             let authorized = approval
                 .approve(&fixture, &target, std::future::ready(()))
                 .await;
-            let (window, disclosure) = target
+            let outcome = target
                 .read(
-                    &fixture.registry,
-                    &fixture.store,
+                    (&fixture.registry, &fixture.store),
                     &fixture.input,
                     &authorized,
                     Rc::new(|| true),
                     &approval.signal,
+                    0,
                 )
                 .await
                 .unwrap();
+            let ScriptCallResult::ReadChat(window) = outcome.answer.unwrap() else {
+                panic!("Expected transcript window");
+            };
+            let disclosure = outcome.disclosure.unwrap();
             assert_eq!(window.transcript_view_id, VIEW);
             assert_eq!(window.messages.len(), 1);
             assert!(matches!(&window.messages[0].message, ChatMessage::Assistant(message) if message.content == BODY));
@@ -301,7 +299,7 @@ async fn reads_seeded_offline_target_from_a_cold_controller_ledger() {
 async fn unavailable_history_leaves_no_ledger_to_approve() {
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::new(false).await;
+            let fixture = Fixture::new(None).await;
             assert!(fixture.capture().await.is_none());
             assert!(fixture.store.existing_current_view(CHAT).unwrap().is_none());
             assert!(
@@ -326,7 +324,7 @@ async fn ownership_aba_and_view_or_ledger_replacement_during_approval_refuse_dis
     LocalSet::new()
         .run_until(async {
             for drift in [Drift::Ownership, Drift::View, Drift::Incarnation] {
-                let fixture = Fixture::new(true).await;
+                let fixture = Fixture::new(Some(BODY)).await;
                 let target = fixture.capture().await.unwrap();
                 let before = target
                     .approval_digest(&fixture.registry, &fixture.input)
@@ -348,7 +346,6 @@ async fn ownership_aba_and_view_or_ledger_replacement_during_approval_refuse_dis
                     &fixture.registry,
                     &fixture.store,
                     &fixture.input.chat_id,
-                    None,
                     || true,
                 )
                 .await
@@ -359,20 +356,62 @@ async fn ownership_aba_and_view_or_ledger_replacement_during_approval_refuse_dis
                         .approval_digest(&fixture.registry, &fixture.input)
                         .unwrap()
                 );
-                assert!(
-                    target
-                        .read(
-                            &fixture.registry,
-                            &fixture.store,
-                            &fixture.input,
-                            &authorized,
-                            Rc::new(|| true),
-                            &approval.signal,
-                        )
-                        .await
-                        .is_none()
-                );
+                let outcome = target
+                    .read(
+                        (&fixture.registry, &fixture.store),
+                        &fixture.input,
+                        &authorized,
+                        Rc::new(|| true),
+                        &approval.signal,
+                        0,
+                    )
+                    .await;
+                assert!(matches!(outcome, Err(error) if error.code == "WORKSPACE_READ_REFUSED"));
                 assert_eq!(approval.grants(), 0);
+                fixture.close().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn authorized_explicit_stale_view_and_oversized_anchor_report_safe_lua_codes() {
+    LocalSet::new()
+        .run_until(async {
+            let oversized = "x".repeat(garcon_contract::script::SCRIPT_MAX_VALUE_BYTES);
+            for (expected, code) in [
+                ("synthetic-stale-view", "STALE_TRANSCRIPT_VIEW"),
+                (VIEW, "RESULT_TOO_LARGE"),
+            ] {
+                let mut fixture = Fixture::new(Some(&oversized)).await;
+                fixture.input.ordinal = Some(1);
+                fixture.input.limit = None;
+                fixture.input.transcript_view_id = Some(expected.into());
+                let target = fixture.capture().await.unwrap();
+                let approval = Approval::new();
+                let authorized = approval
+                    .approve(&fixture, &target, std::future::ready(()))
+                    .await;
+                let outcome = target
+                    .read(
+                        (&fixture.registry, &fixture.store),
+                        &fixture.input,
+                        &authorized,
+                        Rc::new(|| true),
+                        &approval.signal,
+                        0,
+                    )
+                    .await
+                    .unwrap();
+                let error = outcome.answer.unwrap_err();
+                assert_eq!(error.code, code);
+                assert!(!error.message.contains(CHAT));
+                assert!(!error.message.contains(VIEW));
+                let disclosure = outcome.disclosure.unwrap();
+                assert!(disclosure());
+                approval.signal.cancel();
+                assert!(!disclosure());
+                drop(disclosure);
                 fixture.close().await;
             }
         })

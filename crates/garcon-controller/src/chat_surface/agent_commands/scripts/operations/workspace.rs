@@ -1,23 +1,29 @@
 use std::cell::RefCell;
 
-use garcon_base::keyed_lock::LockAborted;
+use garcon_base::{domain_error::as_domain_error, keyed_lock::LockAborted};
 use garcon_chats::{
     agent_schedule_controller::AgentScheduleError,
+    chat_list_projector::ChatListProjector,
     script_operations::{
         schedule,
         tickets::{self, TicketOperationError, TicketOperationSource},
     },
-    workspace_reads::{self, ChatListAccess},
+    store::ChatRegistry,
+    workspace_reads::{self, ChatListAccess, ChatSearchDep},
 };
 use garcon_contract::{
+    error_codes::ErrorCode,
     script::ScriptSchedule,
     ticket_commands::{MarkupTicketMutationPayload, TicketMutationPayload, TicketReadPayload},
     workspace_reads::{ListChatsRequest, SearchTranscriptsRequest},
 };
+use tokio_util::sync::CancellationToken;
 
 use super::*;
 
 mod read_chat;
+#[cfg(test)]
+mod tests;
 
 struct Authorized {
     approvals: Rc<ScriptApprovalBroker>,
@@ -47,6 +53,68 @@ impl Authorized {
         })));
         Ok(())
     }
+
+    async fn run_read<F>(
+        &self,
+        index: u32,
+        target_current: ScriptDisclosureGuard,
+        read: impl FnOnce(ScriptDisclosureGuard) -> F,
+    ) -> Result<ScriptHostOutcome, ScriptResultError>
+    where
+        F: Future<Output = ExecutorResult<ScriptCallResult>>,
+    {
+        let refused = || read_error(index);
+        let proof = self.proof.take().ok_or_else(refused)?;
+        let source_current = self.check.clone();
+        let disclosure: ScriptDisclosureGuard =
+            Rc::new(move || source_current() && proof() && target_current());
+        let current = || Instant::now() < self.deadline && disclosure();
+        if !current() {
+            return Err(refused());
+        }
+        let result = tokio::time::timeout_at(self.deadline, read(disclosure.clone()))
+            .await
+            .map_err(|_| refused())?;
+        if !current() {
+            return Err(refused());
+        }
+        Ok(ScriptHostOutcome {
+            answer: result.map_err(|error| read_domain_error(index, error.as_ref())),
+            disclosure: Some(disclosure),
+            after_result: None,
+            effect: None,
+        })
+    }
+}
+
+fn registry_read_scope(registry: Rc<ChatRegistry>) -> ScriptDisclosureGuard {
+    let revision = registry.ownership_revision();
+    Rc::new(move || registry.ownership_revision() == revision)
+}
+
+async fn run_search(
+    authority: &Authorized,
+    index: u32,
+    (registry, projector, search): (&Rc<ChatRegistry>, &ChatListProjector, &dyn ChatSearchDep),
+    input: &SearchTranscriptsRequest,
+    signal: &CancellationToken,
+) -> Result<ScriptHostOutcome, ScriptResultError> {
+    authority
+        .run_read(index, registry_read_scope(registry.clone()), |_| async {
+            let page = workspace_reads::search_transcripts(
+                (registry, projector, search),
+                input,
+                ChatListAccess {
+                    executor_id: None,
+                    transcript_previews: true,
+                },
+                garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
+                signal,
+            )
+            .await?;
+            Ok(ScriptCallResult::SearchTranscripts(Box::new(page.search)))
+        })
+        .await
 }
 
 impl Operations {
@@ -66,29 +134,27 @@ impl Operations {
         let authority = self
             .read_authority(request, key, "List selected chats", &input)
             .await?;
-        let revision = self.scope.chats.ownership_revision();
-        let result = tokio::time::timeout_at(
-            authority.deadline,
-            workspace_reads::list_chats(
-                &self.scope.chats,
-                &self.projector,
-                &input,
-                ChatListAccess {
-                    executor_id: None,
-                    transcript_previews: false,
-                },
-                garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
-                request.signal,
-            ),
-        )
-        .await
-        .ok()
-        .and_then(Result::ok);
-        let answer = result
-            .filter(|_| self.scope.chats.ownership_revision() == revision)
-            .filter(|page| {
-                parent.is_none_or(|parent| {
-                    page.items.iter().all(|item| {
+        authority
+            .run_read(
+                request.index,
+                registry_read_scope(self.scope.chats.clone()),
+                |_| async {
+                    let page = workspace_reads::list_chats(
+                        &self.scope.chats,
+                        &self.projector,
+                        &input,
+                        ChatListAccess {
+                            executor_id: None,
+                            transcript_previews: false,
+                        },
+                        garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
+                        request.signal,
+                    )
+                    .await?;
+                    let Some(parent) = parent else {
+                        return Ok(ScriptCallResult::ListChats(page));
+                    };
+                    if !page.items.iter().all(|item| {
                         self.scope
                             .chats
                             .get_chat(&item.chat_id)
@@ -99,23 +165,13 @@ impl Operations {
                                     entry.parent_chat_id.as_deref(),
                                 )
                             })
-                    })
-                })
-            })
-            .ok_or_else(|| read_error(request.index))
-            .map(|page| {
-                if parent.is_some() {
-                    ScriptCallResult::Children(page)
-                } else {
-                    ScriptCallResult::ListChats(page)
-                }
-            });
-        Ok(ScriptHostOutcome {
-            answer,
-            disclosure: authority.proof.take(),
-            after_result: None,
-            effect: None,
-        })
+                    }) {
+                        return Err(LockAborted.into());
+                    }
+                    Ok(ScriptCallResult::Children(page))
+                },
+            )
+            .await
     }
 
     pub(super) async fn search_transcripts(
@@ -131,33 +187,14 @@ impl Operations {
                 input,
             )
             .await?;
-        let revision = self.scope.chats.ownership_revision();
-        let result = tokio::time::timeout_at(
-            authority.deadline,
-            workspace_reads::search_transcripts(
-                (&self.scope.chats, &self.projector, self.search.as_ref()),
-                input,
-                ChatListAccess {
-                    executor_id: None,
-                    transcript_previews: true,
-                },
-                garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
-                request.signal,
-            ),
+        run_search(
+            &authority,
+            request.index,
+            (&self.scope.chats, &self.projector, self.search.as_ref()),
+            input,
+            request.signal,
         )
         .await
-        .ok()
-        .and_then(Result::ok);
-        let answer = result
-            .filter(|_| self.scope.chats.ownership_revision() == revision)
-            .ok_or_else(|| read_error(request.index))
-            .map(|page| ScriptCallResult::SearchTranscripts(Box::new(page.search)));
-        Ok(ScriptHostOutcome {
-            answer,
-            disclosure: authority.proof.take(),
-            after_result: None,
-            effect: None,
-        })
     }
 
     async fn read_authority(
@@ -502,4 +539,27 @@ fn read_error(index: u32) -> ScriptResultError {
         "WORKSPACE_READ_REFUSED",
         "The selected workspace read could not be completed.",
     )
+}
+
+fn read_domain_error(index: u32, error: &(dyn std::error::Error + 'static)) -> ScriptResultError {
+    let (code, message) = match as_domain_error(error).map(|error| error.code) {
+        Some(ErrorCode::TRANSCRIPT_SEARCH_DISABLED) => (
+            ErrorCode::TRANSCRIPT_SEARCH_DISABLED.as_str(),
+            "Transcript search is disabled.",
+        ),
+        Some(ErrorCode::STALE_TRANSCRIPT_VIEW) => (
+            ErrorCode::STALE_TRANSCRIPT_VIEW.as_str(),
+            "The transcript view has changed.",
+        ),
+        Some(ErrorCode::CLI_RESULT_TOO_LARGE) => (
+            "RESULT_TOO_LARGE",
+            "The workspace read exceeds its result size limit.",
+        ),
+        Some(ErrorCode::VALIDATION_FAILED) => (
+            ErrorCode::VALIDATION_FAILED.as_str(),
+            "The workspace read arguments are invalid or too broad.",
+        ),
+        _ => return read_error(index),
+    };
+    workspace_error(index, code, message)
 }

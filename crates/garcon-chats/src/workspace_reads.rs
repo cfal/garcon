@@ -11,6 +11,7 @@ use garcon_contract::{
     chat_id::ChatId,
     chat_list::ChatListEntry,
     chat_order_sort::{ChatOrderTimestamps, chat_activity_time_ms},
+    error_codes::ErrorCode,
     executors::effective_executor_id,
     workspace_reads::{
         ChatCatalogItem, ChatCatalogPage, ChatPage, LIST_CHATS_MAX_LIMIT, ListChatsPage,
@@ -34,6 +35,7 @@ pub use window::read_chat;
 
 const MAX_SAFE_OFFSET: u64 = 9_007_199_254_740_991;
 const MAX_FILTER_BYTES: usize = 16 * 1024;
+const PAGE_TOO_LARGE: &str = "chat list result exceeds its byte limit";
 
 #[derive(Debug, Clone, Copy)]
 pub struct ChatListAccess<'a> {
@@ -201,6 +203,9 @@ pub async fn list_chats(
             signal,
             bytes: max_result_bytes,
             items_field: "items",
+            too_large: || {
+                DomainError::new(ErrorCode::CLI_RESULT_TOO_LARGE, PAGE_TOO_LARGE, 413, false)
+            },
         },
         |entry| WorkspaceChatSummary {
             executor_id: effective_executor_id(entry.executor_id.as_deref()),
@@ -231,6 +236,7 @@ pub async fn chat_catalog(
             signal,
             bytes: max_result_bytes,
             items_field: "chats",
+            too_large: || DomainError::new_validation(PAGE_TOO_LARGE),
         },
         ChatCatalogItem::from,
     )
@@ -242,6 +248,7 @@ struct PageLimit<'a> {
     signal: &'a CancellationToken,
     bytes: usize,
     items_field: &'static str,
+    too_large: fn() -> DomainError,
 }
 
 async fn build_page<T: serde::Serialize>(
@@ -292,9 +299,7 @@ async fn build_page<T: serde::Serialize>(
         let envelope = page_envelope(limit.items_field, &page_range(request, total, consumed + 1))?;
         if envelope.saturating_add(item_bytes).saturating_add(bytes) > limit.bytes {
             if result.is_empty() {
-                return Err(
-                    DomainError::new_validation("chat list result exceeds its byte limit").into(),
-                );
+                return Err((limit.too_large)().into());
             }
             break;
         }
@@ -304,7 +309,7 @@ async fn build_page<T: serde::Serialize>(
     }
     let page = page_range(request, total, consumed);
     if page_envelope(limit.items_field, &page)?.saturating_add(item_bytes) > limit.bytes {
-        return Err(DomainError::new_validation("chat list result exceeds its byte limit").into());
+        return Err((limit.too_large)().into());
     }
     Ok((result, page))
 }
