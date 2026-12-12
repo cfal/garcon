@@ -32,7 +32,7 @@ test('a repository connection browses and refreshes pulls without running automa
     const { connection } = await connect(projectPath);
     expect(connection).toMatchObject({
       executorId: client.executorId, projectPath,
-      repository: { host: 'github.com', nameWithOwner: 'synthetic-browser/repository' },
+      repository: { host: 'git.example.invalid', nameWithOwner: 'synthetic-browser/repository' },
       viewerLogin: 'synthetic-browser', scan: { status: 'ok' },
     });
     expect(connection).not.toHaveProperty('settings');
