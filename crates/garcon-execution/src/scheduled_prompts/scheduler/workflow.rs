@@ -1,27 +1,34 @@
-use std::{cell::{OnceCell, RefCell}, collections::HashMap, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
 use async_trait::async_trait;
+use garcon_base::reference_retention::ReferenceLease;
 use garcon_contract::{
     scheduled_prompts::{
-        CreateWorkflowScheduleRequest, MAX_WORKFLOW_SCHEDULE_FIRINGS, MAX_WORKFLOW_SCHEDULE_INPUT_BYTES,
-        PublishedWorkflowScheduledPromptTarget, ScheduledPromptDefinitionInput,
-        ScheduledPromptScheduleInput, ScheduledPromptTarget, WorkflowScheduleConfig,
-        WorkflowSchedulePreviewResponse, is_minute_aligned_iso, is_scheduled_prompt_interval_minutes,
-        normalize_scheduled_prompt_name,
+        CreateWorkflowScheduleRequest, MAX_WORKFLOW_SCHEDULE_FIRINGS,
+        MAX_WORKFLOW_SCHEDULE_INPUT_BYTES, PublishedWorkflowScheduledPromptTarget,
+        ScheduledPromptDefinitionInput, ScheduledPromptScheduleInput, ScheduledPromptTarget,
+        WorkflowScheduleConfig, WorkflowSchedulePreviewResponse, is_minute_aligned_iso,
+        is_scheduled_prompt_interval_minutes, normalize_scheduled_prompt_name,
     },
     workflows::WorkflowPreviewResponse,
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::clock::parse_iso_timestamp;
-use garcon_stores::scheduled_prompts::store::{ScheduledPromptWriteError, WorkflowScheduleGrant};
+use garcon_stores::scheduled_prompts::store::{
+    ScheduledPromptStore, ScheduledPromptWriteError, WorkflowScheduleGrant,
+};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::{
     ScheduledPromptCreationOutcomeUnknownError, ScheduledPromptCreationResult,
-    ScheduledPromptScheduler, ScheduledPromptsInvalidationReason, next_minute, prompt_from_definition,
-    validation_error,
+    ScheduledPromptScheduler, ScheduledPromptsInvalidationReason, next_minute,
+    prompt_from_definition, validation_error,
 };
 
 pub struct WorkflowScheduleApprover {
@@ -31,9 +38,19 @@ pub struct WorkflowScheduleApprover {
 
 #[async_trait(?Send)]
 pub trait ScheduledWorkflowDispatch {
-    async fn preview(&self, config: &WorkflowScheduleConfig, signal: &CancellationToken) -> ExecutorResult<WorkflowPreviewResponse>;
+    async fn preview(
+        &self,
+        config: &WorkflowScheduleConfig,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<WorkflowPreviewResponse>;
 
-    async fn start(&self, grant: WorkflowScheduleGrant, schedule_id: String, slot_utc: String, signal: &CancellationToken) -> ExecutorResult<String>;
+    async fn start(
+        &self,
+        grant: WorkflowScheduleGrant,
+        schedule_id: String,
+        slot_utc: String,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<String>;
 }
 
 #[derive(Default)]
@@ -42,9 +59,26 @@ pub(super) struct Workflows {
     admitting: RefCell<HashMap<String, CancellationToken>>,
 }
 
+pub(super) struct Admission<'a> {
+    workflows: &'a Workflows,
+    id: &'a str,
+    pub(super) signal: CancellationToken,
+    _executors: Option<ReferenceLease>,
+    _providers: Option<ReferenceLease>,
+}
+
+impl Drop for Admission<'_> {
+    fn drop(&mut self) {
+        self.workflows.admitting.borrow_mut().remove(self.id);
+    }
+}
+
 impl Workflows {
     fn dispatch(&self) -> ExecutorResult<&dyn ScheduledWorkflowDispatch> {
-        self.dispatch.get().map(Rc::as_ref).ok_or_else(|| validation_error("The workflow run service is unavailable.").into())
+        self.dispatch
+            .get()
+            .map(Rc::as_ref)
+            .ok_or_else(|| validation_error("The workflow run service is unavailable.").into())
     }
 
     pub(super) fn cancel(&self, id: &str) {
@@ -54,33 +88,62 @@ impl Workflows {
     }
 
     pub(super) fn cancel_all(&self) {
-        for token in self.admitting.borrow().values() { token.cancel(); }
+        for token in self.admitting.borrow().values() {
+            token.cancel();
+        }
     }
 
-    pub(super) async fn revalidate(&self, grant: &WorkflowScheduleGrant, signal: &CancellationToken) -> ExecutorResult<()> {
+    pub(super) async fn revalidate(
+        &self,
+        grant: &WorkflowScheduleGrant,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<()> {
         let preview = self.dispatch()?.preview(&grant.config, signal).await?;
         if preview.preview_digest != grant.plan_digest {
-            return Err(validation_error("The approved workflow launch plan changed. Preview a new schedule.").into());
+            return Err(validation_error(
+                "The approved workflow launch plan changed. Preview a new schedule.",
+            )
+            .into());
         }
         Ok(())
     }
 
-    pub(super) async fn start(&self, grant: WorkflowScheduleGrant, id: &str, slot: &str) -> ExecutorResult<String> {
-        struct Admission<'a> { workflows: &'a Workflows, id: &'a str }
-        impl Drop for Admission<'_> {
-            fn drop(&mut self) { self.workflows.admitting.borrow_mut().remove(self.id); }
+    pub(super) fn begin<'a>(
+        &'a self,
+        store: &ScheduledPromptStore,
+        grant: &WorkflowScheduleGrant,
+        id: &'a str,
+    ) -> ExecutorResult<Admission<'a>> {
+        self.dispatch()?;
+        let executors: Vec<_> = grant.executors.iter().cloned().collect();
+        let providers: Vec<_> = grant.providers.iter().cloned().collect();
+        let _executors = store.retain_executors(&executors, &executors)?;
+        let _providers = store.retain_providers(&providers, &providers)?;
+        let mut admitting = self.admitting.borrow_mut();
+        if admitting.contains_key(id) {
+            return Err(validation_error("The preceding workflow start is still settling.").into());
         }
-        let signal = {
-            let mut admitting = self.admitting.borrow_mut();
-            if admitting.contains_key(id) {
-                return Err(validation_error("The preceding workflow start is still settling.").into());
-            }
-            let signal = CancellationToken::new();
-            admitting.insert(id.to_owned(), signal.clone());
-            signal
-        };
-        let _admission = Admission { workflows: self, id };
-        self.dispatch()?.start(grant, id.to_owned(), slot.to_owned(), &signal).await
+        let signal = CancellationToken::new();
+        admitting.insert(id.to_owned(), signal.clone());
+        Ok(Admission {
+            workflows: self,
+            id,
+            signal,
+            _executors,
+            _providers,
+        })
+    }
+
+    pub(super) async fn start(
+        &self,
+        grant: WorkflowScheduleGrant,
+        id: &str,
+        slot: &str,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<String> {
+        self.dispatch()?
+            .start(grant, id.to_owned(), slot.to_owned(), signal)
+            .await
     }
 }
 
@@ -89,91 +152,179 @@ impl ScheduledPromptScheduler {
         self.workflows.dispatch.set(dispatch).is_ok()
     }
 
-    pub async fn preview_workflow_schedule(&self, config: WorkflowScheduleConfig, signal: &CancellationToken) -> ExecutorResult<WorkflowSchedulePreviewResponse> {
+    pub async fn preview_workflow_schedule(
+        &self,
+        config: WorkflowScheduleConfig,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<WorkflowSchedulePreviewResponse> {
         let config = validate_config(config, self.deps.clock.now_ms())?;
         self.preview_workflow_plan(&config, signal).await
     }
 
-    async fn preview_workflow_plan(&self, config: &WorkflowScheduleConfig, signal: &CancellationToken) -> ExecutorResult<WorkflowSchedulePreviewResponse> {
+    async fn preview_workflow_plan(
+        &self,
+        config: &WorkflowScheduleConfig,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<WorkflowSchedulePreviewResponse> {
         let preview = self.workflows.dispatch()?.preview(config, signal).await?;
         let config_digest = WorkflowScheduleGrant::digest(config, &preview.preview_digest);
-        Ok(WorkflowSchedulePreviewResponse { config_digest, preview })
+        Ok(WorkflowSchedulePreviewResponse {
+            config_digest,
+            preview,
+        })
     }
 
-    pub async fn create_workflow_schedule(self: &Rc<Self>, request: CreateWorkflowScheduleRequest, approver: WorkflowScheduleApprover, signal: &CancellationToken) -> ExecutorResult<ScheduledPromptCreationResult> {
+    pub async fn create_workflow_schedule(
+        self: &Rc<Self>,
+        request: CreateWorkflowScheduleRequest,
+        approver: WorkflowScheduleApprover,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<ScheduledPromptCreationResult> {
         let config = validate_config(request.config, self.deps.clock.now_ms())?;
         let preview = self.preview_workflow_plan(&config, signal).await?;
         if preview.config_digest != request.config_digest {
-            return Err(validation_error("The workflow schedule changed. Preview it again before enabling.").into());
+            return Err(validation_error(
+                "The workflow schedule changed. Preview it again before enabling.",
+            )
+            .into());
         }
         self.with_schedule_lock(|| async {
             let now = self.deps.clock.now_ms();
             self.reconcile_missed(now, false).await?;
             let config = validate_config(config, now)?;
-            if self.stopped.get() { return Err(validation_error("The scheduler is stopping.").into()); }
+            if self.stopped.get() {
+                return Err(validation_error("The scheduler is stopping.").into());
+            }
             let mut grant = WorkflowScheduleGrant {
                 executors: [config.target.executor_id.clone()].into_iter().collect(),
                 providers: Default::default(),
-                actor: approver.actor, username: approver.username,
-                plan_digest: preview.preview.preview_digest, config_digest: preview.config_digest,
+                actor: approver.actor,
+                username: approver.username,
+                plan_digest: preview.preview.preview_digest,
+                config_digest: preview.config_digest,
                 config,
+                pending_slot: None,
             };
             for action in &preview.preview.actions {
-                grant.executors.extend(action.settings.executor_id.iter().cloned());
-                grant.providers.extend(action.settings.api_provider_id.iter().cloned());
+                grant
+                    .executors
+                    .extend(action.settings.executor_id.iter().cloned());
+                grant
+                    .providers
+                    .extend(action.settings.api_provider_id.iter().cloned());
             }
             let config = &grant.config;
-            let prompt = prompt_from_definition(Uuid::new_v4().to_string(), ScheduledPromptDefinitionInput {
-                name: config.name.clone(),
-                schedule: config.schedule.clone(),
-                target: ScheduledPromptTarget::PublishedWorkflow(Box::new(PublishedWorkflowScheduledPromptTarget {
-                    definition_id: config.definition_id.clone(), revision: config.revision,
-                    target: config.target.clone(), inputs: config.inputs.clone(), budget: config.budget.clone(),
-                    remaining_firings: config.max_firings,
-                })),
-                prompt: "Published workflow".into(),
-            }, now, None)?;
-            if let Err(error) = self.deps.store.create_workflow(prompt.clone(), request.expected_revision.get(), grant, || {
-                if signal.is_cancelled() { return Err(validation_error("Workflow schedule admission was cancelled.").into()); }
-                Ok(())
-            }).await {
+            let prompt = prompt_from_definition(
+                Uuid::new_v4().to_string(),
+                ScheduledPromptDefinitionInput {
+                    name: config.name.clone(),
+                    schedule: config.schedule.clone(),
+                    target: ScheduledPromptTarget::PublishedWorkflow(Box::new(
+                        PublishedWorkflowScheduledPromptTarget {
+                            definition_id: config.definition_id.clone(),
+                            revision: config.revision,
+                            target: config.target.clone(),
+                            inputs: config.inputs.clone(),
+                            budget: config.budget.clone(),
+                            remaining_firings: config.max_firings,
+                        },
+                    )),
+                    prompt: "Published workflow".into(),
+                },
+                now,
+                None,
+            )?;
+            if let Err(error) = self
+                .deps
+                .store
+                .create_workflow(
+                    prompt.clone(),
+                    request.expected_revision.get(),
+                    grant,
+                    || {
+                        if self.stopped.get() || signal.is_cancelled() {
+                            return Err(validation_error(
+                                "Workflow schedule admission was cancelled.",
+                            )
+                            .into());
+                        }
+                        Ok(())
+                    },
+                )
+                .await
+            {
                 let error: Box<dyn std::error::Error> = error.into();
-                if error.downcast_ref::<ScheduledPromptWriteError>().is_some_and(|failure| failure.renamed) {
-                    return Err(ScheduledPromptCreationOutcomeUnknownError { schedule_id: prompt.id, cause: error }.into());
+                if error
+                    .downcast_ref::<ScheduledPromptWriteError>()
+                    .is_some_and(|failure| failure.renamed)
+                {
+                    return Err(ScheduledPromptCreationOutcomeUnknownError {
+                        schedule_id: prompt.id,
+                        cause: error,
+                    }
+                    .into());
                 }
                 return Err(error);
             }
             if let Err(error) = self.register(&prompt) {
-                if let Err(cause) = self.deps.store.remove(&prompt.id, self.deps.store.revision()).await {
-                    return Err(ScheduledPromptCreationOutcomeUnknownError { schedule_id: prompt.id, cause: cause.into() }.into());
+                if let Err(cause) = self
+                    .deps
+                    .store
+                    .remove(&prompt.id, self.deps.store.revision())
+                    .await
+                {
+                    return Err(ScheduledPromptCreationOutcomeUnknownError {
+                        schedule_id: prompt.id,
+                        cause: cause.into(),
+                    }
+                    .into());
                 }
                 return Err(error);
             }
             self.emit_invalidated(ScheduledPromptsInvalidationReason::Created);
-            Ok(ScheduledPromptCreationResult { scheduled_prompt: prompt, snapshot: self.snapshot() })
-        }).await
+            Ok(ScheduledPromptCreationResult {
+                scheduled_prompt: prompt,
+                snapshot: self.snapshot(),
+            })
+        })
+        .await
     }
 }
 
-fn validate_config(mut config: WorkflowScheduleConfig, now: i64) -> ExecutorResult<WorkflowScheduleConfig> {
+fn validate_config(
+    mut config: WorkflowScheduleConfig,
+    now: i64,
+) -> ExecutorResult<WorkflowScheduleConfig> {
     let valid_instant = |text: &str| is_minute_aligned_iso(&json!(text));
     let (first, valid_cadence) = match &config.schedule {
-        ScheduledPromptScheduleInput::Once(schedule) => (&schedule.run_at_utc, config.max_firings == 1),
+        ScheduledPromptScheduleInput::Once(schedule) => {
+            (&schedule.run_at_utc, config.max_firings == 1)
+        }
         ScheduledPromptScheduleInput::Recurring(schedule) => (
             &schedule.first_run_at_utc,
             is_scheduled_prompt_interval_minutes(&json!(schedule.interval_minutes))
-                && schedule.end_at_utc.as_ref().is_none_or(|end| valid_instant(end) && end >= &schedule.first_run_at_utc),
+                && schedule
+                    .end_at_utc
+                    .as_ref()
+                    .is_none_or(|end| valid_instant(end) && end >= &schedule.first_run_at_utc),
         ),
     };
-    if !valid_instant(first) || parse_iso_timestamp(first).is_none_or(|first| first < next_minute(now))
-        || !valid_cadence || !(1..=MAX_WORKFLOW_SCHEDULE_FIRINGS).contains(&config.max_firings)
+    if !valid_instant(first)
+        || parse_iso_timestamp(first).is_none_or(|first| first < next_minute(now))
+        || !valid_cadence
+        || !(1..=MAX_WORKFLOW_SCHEDULE_FIRINGS).contains(&config.max_firings)
         || serde_json::to_string(&config.inputs)?.len() > MAX_WORKFLOW_SCHEDULE_INPUT_BYTES
     {
-        return Err(validation_error("Invalid workflow schedule cadence, firing allowance, or inputs.").into());
+        return Err(validation_error(
+            "Invalid workflow schedule cadence, firing allowance, or inputs.",
+        )
+        .into());
     }
     if let Some(name) = config.name.take() {
         let name = normalize_scheduled_prompt_name(Some(&json!(name)));
-        if name.is_null() { return Err(validation_error("Invalid workflow schedule name.").into()); }
+        if name.is_null() {
+            return Err(validation_error("Invalid workflow schedule name.").into());
+        }
         config.name = name.as_option().cloned();
     }
     Ok(config)

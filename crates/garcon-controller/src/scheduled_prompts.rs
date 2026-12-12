@@ -28,7 +28,8 @@ use garcon_execution::{
         scheduler::{
             ScheduledProjectInspector, ScheduledPromptChat,
             ScheduledPromptCreationOutcomeUnknownError, ScheduledPromptScheduler,
-            ScheduledPromptSchedulerDependencies, ScheduledPromptValidation, TokioCronRuntime,
+            ScheduledPromptSchedulerDependencies, ScheduledPromptValidation,
+            ScheduledWorkflowDispatch, TokioCronRuntime,
         },
     },
 };
@@ -48,6 +49,8 @@ use garcon_stores::{
     },
     scheduled_prompts::store::{ScheduledPromptStore, ScheduledPromptStoreOptions},
 };
+
+mod workflow;
 
 #[cfg(test)]
 mod tests;
@@ -142,6 +145,16 @@ impl ScheduledPrompts {
 
     pub fn references_api_provider(&self, id: &str) -> bool {
         self.store.references_api_provider(id)
+    }
+
+    pub(crate) fn references_workflow_executor(&self, id: &str) -> bool {
+        self.store.references_workflow_executor(id)
+    }
+
+    pub(crate) fn bind_workflows(&self, workflows: &crate::workflows::WorkflowFeatures) {
+        let dispatch: Rc<dyn ScheduledWorkflowDispatch> =
+            Rc::new(workflow::WorkflowDispatch::new(workflows));
+        assert!(self.scheduler.bind_workflow_dispatch(dispatch));
     }
 
     pub fn on_invalidated(&self, sockets: &Rc<BrowserSockets>) {

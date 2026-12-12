@@ -269,6 +269,14 @@ The controller validates an entire producer signal batch against the pinned sign
 
 Run reads report a manual, schedule, or pull-request origin. `GET /api/v1/workflows/runs` accepts `origin=manual`, `origin=schedule`, or `origin=pullRequest`; the filter applies before pagination. A trusted scheduled start identifies a published revision and UTC slot of a specific schedule. A trusted pull-request start identifies the trigger, connection, pull request, and observed head. A lost reply to either start can be reconciled with its original receipt; retrying the receipt does not grant new authority or start another run.
 
+### Published Workflow Schedules
+
+In the browser, preview the exact published revision, fixed inputs, executor and launch budget together with the UTC cadence and maximum number of firings. A one-off allows one firing. Automatic starts are limited to trigger-eligible workflow semantics and non-bypass plans. Creation checks the preview again and records the approving browser account; neither a chat prompt nor CLI can approve or edit this consent. To change the revision, inputs, target, cadence, budget or allowance, pause or delete the old schedule, then preview and enroll a new one.
+
+The scheduler claims a slot only in its own UTC minute. Missed slots never launch and do not spend allowance. A claimed slot spends one firing before admission; the same slot cannot create a second run. Pause, deletion and controller shutdown cancel admission that has not yet committed. For a committed run, use Stop in Workflows. Such runs are linked in schedule history and carry their schedule origin in Workflows. A schedule stays disabled after spending its final firing and retains executor and provider references until it is deleted.
+
+An admission refusal pauses the schedule. Browser Enable rechecks the unchanged grant, and cannot enable an exhausted schedule. If a start cannot be confirmed, schedule history identifies the slot, including after a restart. The scheduler neither retries the slot nor runs later slots under that grant. Check Workflow runs for the slot before deleting or enrolling a replacement.
+
 Executors own provider sessions, files and Shell. Local is a managed worker and both remote dial directions use the [same link](executor/transport.md). A database transaction cannot atomically perform a remote effect. Simulation has no access to that dispatch path.
 
 ## Design evidence

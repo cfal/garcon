@@ -592,10 +592,13 @@ pub fn normalize_scheduled_prompt_target(value: &Value) -> Option<ScheduledPromp
         "published-workflow" => {
             let mut fields = raw.clone();
             fields.remove("type");
-            let target: PublishedWorkflowScheduledPromptTarget = serde_json::from_value(Value::Object(fields)).ok()?;
-            if target.definition_id.is_empty() || target.revision == 0
-                || !(1..=MAX_WORKFLOW_SCHEDULE_FIRINGS).contains(&target.remaining_firings)
-                || serde_json::to_string(&target.inputs).ok()?.len() > MAX_WORKFLOW_SCHEDULE_INPUT_BYTES
+            let target: PublishedWorkflowScheduledPromptTarget =
+                serde_json::from_value(Value::Object(fields)).ok()?;
+            if target.definition_id.is_empty()
+                || target.revision == 0
+                || target.remaining_firings > MAX_WORKFLOW_SCHEDULE_FIRINGS
+                || serde_json::to_string(&target.inputs).ok()?.len()
+                    > MAX_WORKFLOW_SCHEDULE_INPUT_BYTES
             {
                 return None;
             }
@@ -676,6 +679,11 @@ pub fn normalize_scheduled_prompt(value: &Value) -> Option<ScheduledPrompt> {
         None => true,
         Some(value) => value.as_bool()?,
     };
+    if enabled
+        && matches!(&target, ScheduledPromptTarget::PublishedWorkflow(target) if target.remaining_firings == 0)
+    {
+        return None;
+    }
     if utf16::len(prompt) > SCHEDULED_PROMPT_MAX_LENGTH {
         return None;
     }

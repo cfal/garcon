@@ -220,6 +220,8 @@ POST /api/v1/pull-request-reviews/scan
 POST /api/v1/scheduled-prompts
 POST /api/v1/scheduled-prompts/in
 POST /api/v1/scheduled-prompts/render
+POST /api/v1/scheduled-prompts/workflows
+POST /api/v1/scheduled-prompts/workflows/preview
 POST /api/v1/snippets
 POST /api/v1/snippets/expand
 POST /api/v1/terminals

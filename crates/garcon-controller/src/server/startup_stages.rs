@@ -293,7 +293,8 @@ pub(super) fn compose_features<'r>(
             providers: providers.access(),
             clock: clock.clone(),
         })?);
-    guard_executor_removal(chats, features, workflows);
+    scheduled.bind_workflows(workflows);
+    guard_executor_removal(chats, features, workflows, scheduled);
     let pull_request_triggers =
         PullRequestTriggers::new(&features.reviews(), workflows.run_service(), clock.clone());
     let executor_sockets = slots.executor_sockets.insert(Rc::new(ExecutorSockets::new({
@@ -314,6 +315,7 @@ fn guard_executor_removal(
     chats: &StartedChatSurface,
     features: &WorkspaceFeatures,
     workflows: &WorkflowFeatures,
+    scheduled: &Rc<ScheduledPrompts>,
 ) {
     let base = executor_config_guards(
         chats.registry(),
@@ -322,12 +324,15 @@ fn guard_executor_removal(
     );
     let reviews = Rc::downgrade(&features.reviews());
     let workflows = workflows.executor_references();
+    let scheduled = Rc::downgrade(scheduled);
     chats.executors().set_guards(ExecutorConfigGuards {
         assert_idle: base.assert_idle,
         assert_removable: Rc::new(move |id| {
             (base.assert_removable)(id)?;
             let message = if workflows(id) {
                 "A workflow run references this executor. Archive or finish it before deleting the executor."
+            } else if scheduled.upgrade().is_none_or(|scheduled| scheduled.references_workflow_executor(id)) {
+                "A workflow schedule references this executor or its references are unavailable."
             } else if reviews.upgrade().is_none_or(|reviews| reviews.references_browser_executor(id)) {
                 "A pull request connection references this executor or its references are unavailable."
             } else {

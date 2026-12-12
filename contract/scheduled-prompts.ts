@@ -451,7 +451,7 @@ export function normalizeScheduledPromptTarget(value: unknown): ScheduledPromptT
     const inputs = asRecord(raw.inputs);
     if (!definitionId || typeof raw.revision !== 'number' || !Number.isSafeInteger(raw.revision) || raw.revision < 1 ||
         typeof raw.remainingFirings !== 'number' || !Number.isSafeInteger(raw.remainingFirings) ||
-        raw.remainingFirings < 1 || raw.remainingFirings > MAX_WORKFLOW_SCHEDULE_FIRINGS ||
+        raw.remainingFirings < 0 || raw.remainingFirings > MAX_WORKFLOW_SCHEDULE_FIRINGS ||
         !target || typeof target.executorId !== 'string' || typeof target.agentId !== 'string' || typeof target.projectPath !== 'string' ||
         !budget || typeof budget.maxLaunches !== 'number' || !Number.isSafeInteger(budget.maxLaunches) || budget.maxLaunches < 0 || !inputs) return null;
     return {
@@ -503,6 +503,7 @@ export function normalizeScheduledPrompt(value: unknown): ScheduledPrompt | null
     prompt.length > SCHEDULED_PROMPT_MAX_LENGTH ||
     !schedule ||
     !target ||
+    (target.type === 'published-workflow' && target.remainingFirings === 0 && raw.enabled !== false) ||
     typeof raw.createdAt !== 'string' ||
     Number.isNaN(Date.parse(raw.createdAt)) ||
     typeof raw.updatedAt !== 'string' ||

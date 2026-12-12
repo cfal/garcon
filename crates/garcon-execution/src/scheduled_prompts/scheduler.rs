@@ -212,6 +212,7 @@ impl ScheduledPromptScheduler {
                 || async {
                     self.stopped.set(false);
                     self.reconcile_missed(now_ms, true).await?;
+                    self.report_unsettled_workflow_starts()?;
                     self.rebuild_jobs()?;
                     let scheduler = Rc::downgrade(self);
                     let tasks = self.tasks.clone();
@@ -390,7 +391,10 @@ impl ScheduledPromptScheduler {
                 .await?;
             let previous = self.deps.store.get(id).ok_or_else(prompt_not_found)?;
             if matches!(previous.target, ScheduledPromptTarget::PublishedWorkflow(_)) {
-                return Err(validation_error("A workflow schedule replacement requires new browser consent.").into());
+                return Err(validation_error(
+                    "A workflow schedule replacement requires new browser consent.",
+                )
+                .into());
             }
             let mut validated =
                 self.validate_normalized_definition(definition, self.deps.clock.now_ms())?;
@@ -447,6 +451,15 @@ impl ScheduledPromptScheduler {
         let preview = if request.enabled {
             match self.deps.store.workflow_grant(&request.id) {
                 Some(grant) => {
+                    if grant.pending_slot.is_some() {
+                        return Err(validation_error("The prior workflow start is unconfirmed. Check Workflow runs before enrolling a new schedule.").into());
+                    }
+                    if self.deps.store.get(&request.id).is_some_and(|prompt| matches!(
+                        &prompt.target,
+                        ScheduledPromptTarget::PublishedWorkflow(target) if target.remaining_firings == 0
+                    )) {
+                        return Err(validation_error("This workflow schedule has no remaining firings. Preview a new schedule.").into());
+                    }
                     self.workflows.revalidate(&grant, signal).await?;
                     Some((grant.config_digest, signal.clone()))
                 }
@@ -689,6 +702,8 @@ fn target_references(target: &ScheduledPromptTarget) -> (Vec<String>, Vec<String
             vec![effective_executor_id(target.executor_id.as_deref())],
             target.api_provider_id.iter().cloned().collect(),
         ),
-        ScheduledPromptTarget::ExistingChat(_) | ScheduledPromptTarget::PublishedWorkflow(_) => (vec![], vec![]),
+        ScheduledPromptTarget::ExistingChat(_) | ScheduledPromptTarget::PublishedWorkflow(_) => {
+            (vec![], vec![])
+        }
     }
 }
