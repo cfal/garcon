@@ -128,6 +128,13 @@ async fn reports_detached_dispatch_failures_once_and_does_not_report_waited_fail
 }
 
 fn dispatch_fixture(log: Rc<DispatchLog>) -> Rc<ChatExecutionCoordinator> {
+    dispatch_fixture_with_id(log, || unreachable!())
+}
+
+fn dispatch_fixture_with_id(
+    log: Rc<DispatchLog>,
+    new_id: impl Fn() -> String + 'static,
+) -> Rc<ChatExecutionCoordinator> {
     use crate::chat_execution_control_repository::InMemoryChatExecutionControlRepository;
     use garcon_base::detached_failures::DetachedFailures;
 
@@ -150,7 +157,7 @@ fn dispatch_fixture(log: Rc<DispatchLog>) -> Rc<ChatExecutionCoordinator> {
             },
         },
         Rc::new(garcon_js::clock::ManualClock::new(0)),
-        || unreachable!(),
+        new_id,
         || 0.0,
     )
 }
@@ -159,7 +166,9 @@ fn dispatch_fixture(log: Rc<DispatchLog>) -> Rc<ChatExecutionCoordinator> {
 async fn workflow_stop_refuses_a_revoked_claim_and_never_retargets_another_turn() {
     use crate::workflow_control::{WorkflowControlGuard, WorkflowControlRefused};
 
-    let coordinator = dispatch_fixture(Rc::new(DispatchLog::default()));
+    let coordinator = dispatch_fixture_with_id(Rc::new(DispatchLog::default()), || {
+        "synthetic-reservation".into()
+    });
     let chat = "1700000000000001";
     let current = TurnIdentity {
         turn_id: Some("current-turn".into()),
