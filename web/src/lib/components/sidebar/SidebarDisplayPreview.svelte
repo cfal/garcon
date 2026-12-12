@@ -27,11 +27,19 @@
 		sidebarDisplayRows(projection.rowModel.rows, options.chatItemLayout),
 	);
 	const summary = $derived.by(() => {
-		const chats = projection.rowModel.rows.filter((row) => row.type === 'chat');
+		const titles: string[] = [];
+		for (const row of projection.rowModel.rows) {
+			if (row.type !== 'chat') continue;
+			const { title, isUnread, activityStatus } = row.chat;
+			const statuses = [];
+			if (isUnread) statuses.push(m.sidebar_chat_unread());
+			if (activityStatus === 'error') statuses.push(m.sidebar_chat_status_error());
+			titles.push(statuses.length ? `${title} (${statuses.join(', ')})` : title);
+		}
 		return m.sidebar_display_preview_summary({
-			count: chats.length,
+			count: titles.length,
 			total: SIDEBAR_PREVIEW_CHATS.length,
-			titles: chats.map((row) => row.chat.title).join(', '),
+			titles: titles.join(', '),
 		});
 	});
 </script>

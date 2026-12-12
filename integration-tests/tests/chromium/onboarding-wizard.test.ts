@@ -101,6 +101,15 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
 
         if (title === 'Arrange your sidebar') {
           await browserExpect(wizard.getByRole('checkbox', { name: 'Nest delegated chats', exact: true })).toBeChecked();
+          const visibility = wizard.getByRole('combobox', { name: 'Show idle delegated chats when' });
+          await browserExpect(visibility).toHaveValue('unread-errors');
+          expect(await visibility.evaluate((select: HTMLSelectElement) => {
+            const style = getComputedStyle(select);
+            const available = select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            const context = document.createElement('canvas').getContext('2d')!;
+            context.font = style.font;
+            return [...select.options].every(option => context.measureText(option.text).width <= available);
+          })).toBe(true);
           const grouping = wizard.getByRole('checkbox', { name: 'Project path', exact: true });
           await browserExpect(grouping).not.toBeChecked();
           await grouping.check();

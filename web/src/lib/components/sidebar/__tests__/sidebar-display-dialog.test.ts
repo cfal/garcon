@@ -154,7 +154,7 @@ it('hides idle delegates in the preview by default and applies an opt-out', asyn
 	expect(rows()).toHaveLength(3);
 	expect(preview.textContent).not.toContain('Previous release audit');
 	expect(summary()).toContain('Showing 3 of 5 sample chats');
-	expect(summary()).toContain('Failed build');
+	expect(summary()).toContain('Failed build (Unread, Chat error)');
 	expect(summary()).not.toContain('Investigate failing tests');
 	const separate = screen.getByRole('checkbox', { name: 'Separate archived branches' });
 	await fireEvent.click(separate);
@@ -196,6 +196,9 @@ it('previews each idle delegate choice and keeps it when the master switch is of
 	expect(preview.textContent).toContain('Showing 2 of 5 sample chats');
 	await fireEvent.change(choice, { target: { value: 'unread' } });
 	expect(preview.textContent).toContain('Investigate failing tests');
+	const summary = preview.querySelector(':scope > .sr-only')?.textContent;
+	expect(summary).toContain('Investigate failing tests (Unread)');
+	expect(summary).toContain('Failed build (Unread, Chat error)');
 	expect(preview.querySelector('[data-status="error"]')).toBeTruthy();
 	expect(preview.textContent).toContain('Showing 4 of 5 sample chats');
 	await fireEvent.click(hideIdle);

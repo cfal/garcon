@@ -61,55 +61,57 @@
 </script>
 
 <div class="min-w-0 space-y-5">
-	<label class="flex min-h-11 items-center gap-3 text-sm">
-		<input
-			type="checkbox"
-			class="size-4"
-			checked={value.sidebarNestDelegatedChats}
-			onchange={(event) =>
-				onChange({ ...value, sidebarNestDelegatedChats: event.currentTarget.checked })}
-		/>
-		{m.sidebar_nest_delegated_chats()}
-	</label>
-	<label class="flex min-h-11 items-center gap-3 pl-7 text-sm">
-		<input
-			type="checkbox"
-			class="size-4"
-			disabled={!value.sidebarNestDelegatedChats}
-			checked={value.sidebarSeparateArchivedBranches}
-			onchange={(event) =>
-				onChange({ ...value, sidebarSeparateArchivedBranches: event.currentTarget.checked })}
-		/>
-		{m.sidebar_separate_archived_branches()}
-	</label>
-	<label class="flex min-h-11 items-center gap-3 pl-7 text-sm">
-		<input
-			type="checkbox"
-			class="size-4"
-			disabled={!value.sidebarNestDelegatedChats}
-			checked={value.sidebarHideIdleDelegatedChats}
-			onchange={(event) =>
-				onChange({ ...value, sidebarHideIdleDelegatedChats: event.currentTarget.checked })}
-		/>
-		{m.sidebar_hide_idle_delegated_chats()}
-	</label>
-	<label class="flex flex-col gap-2 pl-14 text-sm">
-		{m.sidebar_idle_delegate_visibility()}
-		<select
-			class="select-native select-native-surface h-11 w-full text-base"
-			disabled={!value.sidebarNestDelegatedChats || !value.sidebarHideIdleDelegatedChats}
-			value={value.sidebarIdleDelegateVisibility}
-			onchange={(event) =>
-				onChange({
-					...value,
-					sidebarIdleDelegateVisibility: parseIdleDelegateVisibility(event.currentTarget.value),
-				})}
-		>
-			{#each IDLE_DELEGATE_VISIBILITY_OPTIONS as mode (mode)}
-				<option value={mode}>{idleDelegateLabels[mode]()}</option>
-			{/each}
-		</select>
-	</label>
+	<div>
+		<label class="flex min-h-11 items-center gap-3 text-sm">
+			<input
+				type="checkbox"
+				class="size-4"
+				checked={value.sidebarNestDelegatedChats}
+				onchange={(event) =>
+					onChange({ ...value, sidebarNestDelegatedChats: event.currentTarget.checked })}
+			/>
+			{m.sidebar_nest_delegated_chats()}
+		</label>
+		<label class="flex min-h-11 items-center gap-3 pl-7 text-sm">
+			<input
+				type="checkbox"
+				class="size-4"
+				disabled={!value.sidebarNestDelegatedChats}
+				checked={value.sidebarSeparateArchivedBranches}
+				onchange={(event) =>
+					onChange({ ...value, sidebarSeparateArchivedBranches: event.currentTarget.checked })}
+			/>
+			{m.sidebar_separate_archived_branches()}
+		</label>
+		<label class="flex min-h-11 items-center gap-3 pl-7 text-sm">
+			<input
+				type="checkbox"
+				class="size-4"
+				disabled={!value.sidebarNestDelegatedChats}
+				checked={value.sidebarHideIdleDelegatedChats}
+				onchange={(event) =>
+					onChange({ ...value, sidebarHideIdleDelegatedChats: event.currentTarget.checked })}
+			/>
+			{m.sidebar_hide_idle_delegated_chats()}
+		</label>
+		<label class="mt-2 flex flex-col gap-2 text-sm min-[22rem]:pl-7">
+			{m.sidebar_idle_delegate_visibility()}
+			<select
+				class="select-native select-native-surface h-11 w-full text-base"
+				disabled={!value.sidebarNestDelegatedChats || !value.sidebarHideIdleDelegatedChats}
+				value={value.sidebarIdleDelegateVisibility}
+				onchange={(event) =>
+					onChange({
+						...value,
+						sidebarIdleDelegateVisibility: parseIdleDelegateVisibility(event.currentTarget.value),
+					})}
+			>
+				{#each IDLE_DELEGATE_VISIBILITY_OPTIONS as mode (mode)}
+					<option value={mode}>{idleDelegateLabels[mode]()}</option>
+				{/each}
+			</select>
+		</label>
+	</div>
 	<fieldset>
 		<legend class="mb-2 text-sm font-medium">{m.sidebar_group_heading()}</legend>
 		{#each value.sidebarGroupingFields as entry, index (entry.field)}
