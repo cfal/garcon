@@ -465,7 +465,7 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                     .map_err(ManagedDispatchError::Refused)?;
                 let (turn_id, uncertain) = match self
                     .controls
-                    .resume(identity.clone(), target, prompt.clone(), fence)
+                    .resume(identity.clone(), target.clone(), prompt.clone(), fence)
                     .await
                 {
                     Ok(receipt)
@@ -475,11 +475,16 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                     {
                         (Some(receipt.accepted.turn_id), false)
                     }
-                    Ok(_)
-                    | Err(
-                        ManagedDispatchError::Uncertain(_)
-                        | ManagedDispatchError::ForkCopyUncertain(_),
-                    ) => (None, true),
+                    Err(ManagedDispatchError::Uncertain(_)) => {
+                        let known = self
+                            .controls
+                            .accepted_resume_turn(&identity, &target, prompt)
+                            .await
+                            .filter(|turn| turn.chat_id == *chat_id)
+                            .map(|turn| turn.turn_id);
+                        (known, true)
+                    }
+                    Ok(_) | Err(ManagedDispatchError::ForkCopyUncertain(_)) => (None, true),
                     Err(error) => return Err(error.into()),
                 };
                 Ok(WorkflowWorkspaceResult::ResumeAgent {
