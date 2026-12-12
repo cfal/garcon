@@ -351,7 +351,11 @@ impl ChatExecutionCoordinator {
         self.owned_operation(Box::pin(async move {
             owner
                 .controls
-                .enqueue_control_guarded(&chat, &input, Some(guard))
+                .enqueue_control_guarded(
+                    &chat,
+                    &input,
+                    crate::chat_execution_control_operations::ControlAdmission::ScriptReply(guard),
+                )
                 .await?;
             owner.request_drain(&chat, "script result")?;
             Ok(ServerControlDisposition::Queued)
@@ -371,6 +375,73 @@ impl ChatExecutionCoordinator {
         if !self.options.host.chat_exists(chat_id) {
             return Err(Box::new(chat_not_found_error()));
         }
+        Ok(())
+    }
+
+    pub(crate) async fn offer_checked_message(
+        &self,
+        chat: &str,
+        input: &ServerControlInput,
+        guard: &crate::control_state::ScriptControlGuard,
+        signal: ControlInputSignal<'_>,
+        deadline: f64,
+    ) -> ExecutionOperationResult<ServerControlOffer> {
+        self.check_server_control(chat, signal)?;
+        let control = self.controls.read(chat).await?;
+        if control.pause.is_none()
+            && control.control_entries.is_empty()
+            && let Some(target) = self
+                .steer_input
+                .capture_control_target(chat, Some(deadline))
+                .await
+        {
+            guard.check()?;
+            signal.check()?;
+            if target.provider_target.is_some() {
+                match self
+                    .steer_input
+                    .deliver_script_control(
+                        chat,
+                        &input.content,
+                        &input.transcript_view_id,
+                        &target,
+                        guard,
+                    )
+                    .await
+                {
+                    Ok(()) => return Ok(ServerControlOffer::Delivered),
+                    Err(error)
+                        if crate::control_input_delivery::is_definitive_control_non_delivery(
+                            error.as_ref(),
+                        ) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            return Ok(ServerControlOffer::AfterTurn {
+                attempt: target.attempt,
+            });
+        }
+        self.enqueue_checked_message(chat, input, guard.clone(), signal)
+            .await?;
+        Ok(ServerControlOffer::Queued)
+    }
+
+    pub(crate) async fn enqueue_checked_message(
+        &self,
+        chat: &str,
+        input: &ServerControlInput,
+        guard: crate::control_state::ScriptControlGuard,
+        signal: ControlInputSignal<'_>,
+    ) -> ExecutionOperationResult<()> {
+        self.check_server_control(chat, signal)?;
+        self.controls
+            .enqueue_control_guarded(
+                chat,
+                input,
+                crate::chat_execution_control_operations::ControlAdmission::Checked(guard),
+            )
+            .await?;
+        self.request_drain(chat, "checked message")?;
         Ok(())
     }
 

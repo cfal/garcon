@@ -549,6 +549,11 @@ pub(crate) async fn start_chat_surface(
 }
 
 impl StartedChatSurface {
+    pub(crate) fn inter_agent_messages(
+        &self,
+    ) -> &garcon_chats::agent_command_composition::InterAgentMessageComposition {
+        self.agent_commands.inter_agent_messages()
+    }
     pub(crate) fn bind_agent_commands(
         &mut self,
         clock: Rc<dyn Clock>,

@@ -17,7 +17,7 @@ use crate::{
     chat_execution_coordinator::ChatExecutionCoordinator,
     command_ledger::CommandLedger,
     control_input_delivery::ControlInputSignal,
-    control_state::{StoredControlInput, StoredControlReceipt},
+    control_state::{ScriptControlGuard, StoredControlInput, StoredControlReceipt},
     types::{ServerControlDisposition as Disposition, ServerControlOffer},
 };
 
@@ -79,6 +79,44 @@ impl AgentCommandControl for AgentCommandQueue {
 
 #[async_trait(?Send)]
 impl InterAgentMessageExecution for AgentCommandQueue {
+    async fn offer_checked_message(
+        &self,
+        chat: &str,
+        input: ServerControlInput,
+        signal: &CancellationToken,
+        deadline: f64,
+        check: Rc<dyn Fn() -> bool>,
+    ) -> LedgerResult<InterAgentControlOffer> {
+        let offer = self
+            .0
+            .offer_checked_message(
+                chat,
+                &control_input(input),
+                &ScriptControlGuard::new(move || check()),
+                control_signal(signal),
+                deadline,
+            )
+            .await?;
+        Ok(message_offer(offer))
+    }
+
+    async fn queue_checked_message(
+        &self,
+        chat: &str,
+        input: ServerControlInput,
+        signal: &CancellationToken,
+        check: Rc<dyn Fn() -> bool>,
+    ) -> LedgerResult<()> {
+        self.0
+            .enqueue_checked_message(
+                chat,
+                &control_input(input),
+                ScriptControlGuard::new(move || check()),
+                control_signal(signal),
+            )
+            .await
+    }
+
     async fn offer_server_control_input(
         &self,
         chat_id: &str,
@@ -95,16 +133,7 @@ impl InterAgentMessageExecution for AgentCommandQueue {
                 Some(deadline),
             )
             .await?;
-        Ok(match offer {
-            ServerControlOffer::Delivered => InterAgentControlOffer::Delivered,
-            ServerControlOffer::Queued => InterAgentControlOffer::Queued,
-            ServerControlOffer::AfterTurn { attempt } => {
-                InterAgentControlOffer::AfterTurn(Box::pin(async move {
-                    attempt.wait_until_settled().await;
-                    Ok(())
-                }))
-            }
-        })
+        Ok(message_offer(offer))
     }
 
     async fn queue_server_control_input(
@@ -116,6 +145,19 @@ impl InterAgentMessageExecution for AgentCommandQueue {
         AgentCommandControl::queue_server_control_input(self, chat_id, input, signal)
             .await
             .map(|_| ())
+    }
+}
+
+fn message_offer(offer: ServerControlOffer) -> InterAgentControlOffer {
+    match offer {
+        ServerControlOffer::Delivered => InterAgentControlOffer::Delivered,
+        ServerControlOffer::Queued => InterAgentControlOffer::Queued,
+        ServerControlOffer::AfterTurn { attempt } => {
+            InterAgentControlOffer::AfterTurn(Box::pin(async move {
+                attempt.wait_until_settled().await;
+                Ok(())
+            }))
+        }
     }
 }
 

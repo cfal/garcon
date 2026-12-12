@@ -61,6 +61,27 @@ pub trait InterAgentMessageExecution {
         input: ServerControlInput,
         signal: &CancellationToken,
     ) -> LedgerResult<()>;
+
+    async fn offer_checked_message(
+        &self,
+        _chat_id: &str,
+        _input: ServerControlInput,
+        _signal: &CancellationToken,
+        _deadline: f64,
+        _check: Rc<dyn Fn() -> bool>,
+    ) -> LedgerResult<InterAgentControlOffer> {
+        Err(LockAborted.into())
+    }
+
+    async fn queue_checked_message(
+        &self,
+        _chat_id: &str,
+        _input: ServerControlInput,
+        _signal: &CancellationToken,
+        _check: Rc<dyn Fn() -> bool>,
+    ) -> LedgerResult<()> {
+        Err(LockAborted.into())
+    }
 }
 
 #[async_trait(?Send)]
@@ -123,6 +144,24 @@ pub struct InterAgentMessageController {
     deliveries: KeyedLock,
 }
 
+#[derive(Clone, Copy)]
+pub enum CheckedMessageOrigin<'a> {
+    Chat {
+        chat_id: &'a ChatId,
+        hide_sender: bool,
+    },
+    Workflow {
+        run_id: &'a str,
+    },
+}
+
+pub struct CheckedMessage<'a> {
+    pub origin: CheckedMessageOrigin<'a>,
+    pub recipients: &'a [ChatId],
+    pub body: &'a str,
+    pub at: &'a str,
+}
+
 impl InterAgentMessageController {
     pub fn new(options: InterAgentMessageControllerOptions) -> Rc<Self> {
         Rc::new(Self {
@@ -162,6 +201,172 @@ impl InterAgentMessageController {
         if delivery.as_mut().now_or_never().is_none() {
             self.options.tasks.spawn_local(delivery);
         }
+    }
+
+    pub async fn send_checked(
+        &self,
+        input: CheckedMessage<'_>,
+        signal: &CancellationToken,
+        check: Rc<dyn Fn() -> bool>,
+    ) -> LedgerResult<Vec<DeliveryResult>> {
+        use garcon_contract::garcon_commands::{
+            GARCON_MESSAGE_BODY_MAX_BYTES, MAX_GARCON_MESSAGE_RECIPIENTS,
+        };
+        let mut unique = std::collections::HashSet::new();
+        if input.body.is_empty()
+            || input.body.len() > GARCON_MESSAGE_BODY_MAX_BYTES
+            || input.recipients.is_empty()
+            || input.recipients.len() > MAX_GARCON_MESSAGE_RECIPIENTS
+            || !input.recipients.iter().all(|id| unique.insert(id))
+        {
+            return Err("Invalid inter-agent message".into());
+        }
+        let (content, receipt) = match input.origin {
+            CheckedMessageOrigin::Chat {
+                chat_id,
+                hide_sender,
+            } => {
+                let from = (!hide_sender).then_some(chat_id);
+                (
+                    garcon_message_content(from, input.body),
+                    received_message_notice(from, input.body),
+                )
+            }
+            CheckedMessageOrigin::Workflow { run_id } => {
+                uuid::Uuid::parse_str(run_id)?;
+                let attributed = format!("Workflow run {run_id}:\n\n{}", input.body);
+                (
+                    garcon_message_content(None, &attributed),
+                    ServerControlReceipt {
+                        title: format!("Message from workflow {run_id}"),
+                        content: input.body.to_owned(),
+                        detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
+                            from_chat_id: None,
+                        }),
+                    },
+                )
+            }
+        };
+        let mut receipts = Vec::with_capacity(input.recipients.len());
+        let keys: Vec<_> = input
+            .recipients
+            .iter()
+            .map(|target| self.options.notices.capture_chat_key(target.as_str()))
+            .collect();
+        for (target, key) in input.recipients.iter().zip(keys) {
+            let failed = |reason| DeliveryResult::Failed {
+                chat_id: target.clone(),
+                reason,
+            };
+            if matches!(input.origin, CheckedMessageOrigin::Chat { chat_id, .. } if chat_id == target)
+            {
+                receipts.push(failed(Failure::SelfSend));
+                continue;
+            }
+            if signal.is_cancelled() || !check() {
+                receipts.push(failed(Failure::TargetUnavailable));
+                continue;
+            }
+            let Ok(Some(key)) = key else {
+                receipts.push(failed(Failure::TargetNotFound));
+                continue;
+            };
+            let result = self
+                .send_checked_to_target(
+                    target,
+                    &key,
+                    &content,
+                    input.at,
+                    &receipt,
+                    signal,
+                    check.clone(),
+                )
+                .await;
+            receipts.push(match result {
+                Ok(result) => result,
+                Err(error) => failed(classify_delivery_failure(error.as_ref())),
+            });
+        }
+        Ok(receipts)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "target delivery uses the captured key, frozen body and one cancellation/authority pair"
+    )]
+    async fn send_checked_to_target(
+        &self,
+        target: &ChatId,
+        key: &LedgerKey,
+        content: &str,
+        at: &str,
+        receipt: &ServerControlReceipt,
+        signal: &CancellationToken,
+        check: Rc<dyn Fn() -> bool>,
+    ) -> LedgerResult<DeliveryResult> {
+        let deadline = interactive_deadline();
+        self.deliveries.run_exclusive(target.as_str(), || async {
+            let view = self.options.adoption.ensure(target.as_str(), Some(key), signal).await?;
+            let mut settled = false;
+            loop {
+                let offered = self.options.chat_mutation_lock.run_exclusive(
+                    &format!("chat:{target}"),
+                    || async {
+                        check_signal(signal)?;
+                        let Some(_pin) = pin_captured_chat(self.options.notices.as_ref(), Some(key)).await? else {
+                            return Err(LockAborted.into());
+                        };
+                        let guard: Rc<dyn Fn() -> bool> = Rc::new({
+                            let key = key.clone();
+                            let view = view.clone();
+                            let signal = signal.clone();
+                            let target = target.clone();
+                            let check = check.clone();
+                            let notices = self.options.notices.clone();
+                            move || !signal.is_cancelled()
+                                && check()
+                                && original_chat(notices.as_ref(), target.as_str(), Some(&key)).unwrap_or(false)
+                                && notices.existing_current_view(target.as_str()).ok().flatten().as_ref() == Some(&view)
+                        });
+                        if !guard() {
+                            return Err(LockAborted.into());
+                        }
+                        let message = ServerControlInput {
+                            content: content.to_owned(),
+                            transcript_view_id: view.clone(),
+                            created_at: at.into(),
+                            receipt: Some(receipt.clone()),
+                        };
+                        if settled {
+                            self.options.execution.queue_checked_message(target.as_str(), message, signal, guard).await?;
+                            return Ok(InterAgentControlOffer::Queued);
+                        }
+                        let offer = self.options.execution.offer_checked_message(target.as_str(), message, signal, deadline, guard).await?;
+                        if matches!(offer, InterAgentControlOffer::Delivered) {
+                            let _ = self.options.notices.append_notice(target.as_str(), &view, AgentCommandNotice {
+                                title: receipt.title.clone(),
+                                content: receipt.content.clone(),
+                                detail: *receipt.detail.clone(),
+                                at: Some(at.to_owned()),
+                            });
+                        }
+                        Ok::<_, Box<dyn Error>>(offer)
+                    }, Some(signal),
+                ).await??;
+                match offered {
+                    InterAgentControlOffer::Delivered => return Ok(DeliveryResult::Delivered { chat_id: target.clone() }),
+                    InterAgentControlOffer::Queued => return Ok(DeliveryResult::Queued { chat_id: target.clone() }),
+                    InterAgentControlOffer::AfterTurn(turn) => {
+                        tokio::select! {
+                            biased;
+                            () = signal.cancelled() => return Err(LockAborted.into()),
+                            result = tokio::time::timeout(std::time::Duration::from_secs(20), turn) => result??,
+                        }
+                        settled = true;
+                    }
+                }
+            }
+        }, Some(signal)).await?
     }
 
     pub fn discard_source(&self, chat_id: &str) {

@@ -1,5 +1,6 @@
 use std::{cell::OnceCell, rc::Rc};
 
+pub use crate::inter_agent_message_composition::InterAgentMessageComposition;
 use garcon_base::{
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
@@ -38,7 +39,6 @@ use crate::{
         ChatIdDiscoveryController, ChatIdDiscoveryControllerOptions, ChatIdDiscoveryExecution,
         ChatIdDiscoveryRequest,
     },
-    inter_agent_message_composition::InterAgentMessageComposition,
     inter_agent_message_controller::{
         InterAgentMessageAdoption, InterAgentMessageControllerOptions, InterAgentMessageExecution,
         InterAgentMessageRequest,

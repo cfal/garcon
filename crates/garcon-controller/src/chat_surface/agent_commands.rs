@@ -65,6 +65,11 @@ pub(super) struct AgentCommandRuntimeOptions<'a> {
 }
 
 impl AgentCommandRuntime {
+    pub(super) fn inter_agent_messages(
+        &self,
+    ) -> &garcon_chats::agent_command_composition::InterAgentMessageComposition {
+        &self.commands.inter_agent_messages
+    }
     pub(super) fn new(#[cfg(test)] workspace: &Path) -> Self {
         Self {
             commands: AgentCommandComposition::default(),
