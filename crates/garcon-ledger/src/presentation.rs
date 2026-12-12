@@ -118,6 +118,7 @@ fn project(row: &LedgerRow, warn_omitted_request: impl FnOnce()) -> Option<ChatM
                     let mut fields = detail.clone();
                     if let Some(fields) = fields.as_object_mut() {
                         fields.shift_remove("title");
+                        fields.shift_remove("nativeResultInput");
                     }
                     (title, parse_transcript_notice_detail(&fields))
                 } else {

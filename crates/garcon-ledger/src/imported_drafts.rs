@@ -16,6 +16,7 @@ use garcon_contract::{
         parse_garcon_ticket_result, parse_ticket_command_outcome, ticket_command_outcome,
     },
     script_frame::extract_script,
+    script_result::parse_script_result_notice,
     ticket_command_notice::ticket_command_notice_text,
 };
 use garcon_js::json::Opaque;
@@ -163,6 +164,12 @@ fn imported_control_input(
                 })
                 .collect(),
         ));
+    }
+    if let Some((summary, outcome)) = parse_script_result_notice(content) {
+        let mut detail = serde_json::to_value(outcome)?;
+        detail["nativeResultInput"] = Value::Bool(true);
+        detail["title"] = json!("Script");
+        return Ok(Some(vec![notice(at, summary, detail)]));
     }
     if let Some(result) = parse_garcon_ticket_result(content) {
         let outcome = ticket_command_outcome(&serde_json::to_value(result)?);

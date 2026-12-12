@@ -351,6 +351,58 @@ fn mixed_or_incomplete_scripts_never_dispatch_nested_commands() {
     }
 }
 
+#[tokio::test]
+async fn imported_script_results_preserve_original_correlation_without_private_data() {
+    LocalSet::new()
+        .run_until(async {
+            let ledger = CommandLedger::new(&[]).await;
+            let payload = json!({
+                "requestViewId":VIEW,
+                "requestOrdinal":72,
+                "value":{"sample":"synthetic-private-value"},
+                "status":"ok",
+                "persistStatus":"unchanged",
+                "effects":[]
+            });
+            let result = format!("<garcon-script-result>\n{payload}\n</garcon-script-result>");
+            let drafts = import_commands([
+                command_assistant("<garcon-script>return persist.sample</garcon-script>"),
+                command_user(result),
+            ])
+            .await;
+            assert_eq!(drafts.len(), 2);
+            assert_eq!(notice_detail(&drafts[1].data)["nativeResultInput"], true);
+            ledger.replace_with_imported(&drafts).await;
+            let public = ledger.project_after_reopen().await;
+            assert_eq!(public.len(), 1);
+            let expected = json!({
+                "type":"script-outcome",
+                "requestViewId":VIEW,
+                "requestOrdinal":72,
+                "status":"ok",
+                "effectCount":0
+            });
+            assert_eq!(
+                assert_notice(&public[0], "Script", &expected, LATER),
+                "Script completed."
+            );
+            assert!(
+                !serde_json::to_string(&public)
+                    .unwrap()
+                    .contains("synthetic-private-value")
+            );
+            let watermark = ledger
+                .service
+                .native_activity_state(CHAT)
+                .unwrap()
+                .provider_watermark
+                .unwrap();
+            assert_eq!((watermark.ordinal, watermark.at.as_str()), (2, LATER));
+            assert_eq!(ledger.dispatched.get(), 0);
+        })
+        .await;
+}
+
 fn outcome_cases() -> [(&'static str, Value); 3] {
     [
         (

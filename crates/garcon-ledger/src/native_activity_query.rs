@@ -48,7 +48,10 @@ pub fn read_provider_activity_watermark(
             'inter-agent-message-received'
           )
           OR (
-            json_extract(payload_json, '$.value.detail.type') IN ('agent-start-outcome', 'agent-resume-outcome', 'agent-schedule-outcome', 'ticket-command-outcome')
+            json_extract(payload_json, '$.value.detail.type') IN (
+              'agent-start-outcome', 'agent-resume-outcome', 'agent-schedule-outcome',
+              'ticket-command-outcome', 'script-outcome'
+            )
             AND json_type(payload_json, '$.value.detail.nativeResultInput') = 'true'
           )
           OR (
