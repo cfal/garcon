@@ -103,6 +103,7 @@ export class WorkflowSimulationState {
 		try {
 			const response = await this.deps.simulate(request, controller.signal);
 			if (generation !== this.#generation || this.#disposed) return;
+			if (response.draftRevision !== request.draftRevision) throw new Error('Workflow simulation returned a different draft revision.');
 			this.#controller = null;
 			if (!pinned && this.result) this.#previous = this.result;
 			this.result = { request, response, scenarioRevision, inputRevision };

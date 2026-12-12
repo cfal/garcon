@@ -181,6 +181,21 @@ describe('workflow draft session', () => {
 		expect(session.simulation.result).toBeNull();
 	});
 
+	it('shows failures instead of using evidence for a different draft revision', async () => {
+		const { deps, simulations, validations } = harness();
+		const session = create(deps);
+		session.checkNow();
+		const checking = validations.at(-1)!;
+		checking.reply.resolve(validateResponse({ draftRevision: checking.request.draftRevision + 1 }));
+		await vi.waitFor(() => expect(session.validation.status).toBe('failed'));
+		expect(session.validation.result).toBeNull();
+		void session.simulation.run();
+		const simulating = simulations[0];
+		simulating.reply.resolve(simulateResponse({ draftRevision: simulating.request.draftRevision + 1 }));
+		await vi.waitFor(() => expect(session.simulation.activity).toBe('failed'));
+		expect(session.simulation.result).toBeNull();
+	});
+
 	it('rejects mistyped inputs before contacting the simulator', async () => {
 		const { deps, validations, simulations } = harness();
 		const session = create(deps);

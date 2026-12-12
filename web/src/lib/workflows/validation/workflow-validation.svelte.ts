@@ -80,7 +80,7 @@ export class WorkflowValidationState {
 		try {
 			const response = await this.deps.validate({ draftRevision, bundle }, controller.signal);
 			if (generation !== this.#generation || this.#disposed) return;
-			if (response.draftRevision !== draftRevision) return;
+			if (response.draftRevision !== draftRevision) throw new Error('Workflow validation returned a different draft revision.');
 			this.#controller = null;
 			if (!sameBundle(bundle, this.deps.currentBundle())) {
 				this.schedule();

@@ -16,6 +16,7 @@
 	const current = $derived(session.validation.isCurrent(bundle));
 	const actions = $derived(current ? session.validation.result?.response.program?.actions ?? [] : []);
 	const version = $derived(bundle.semanticsVersion);
+	const inputFields = $derived(current ? Object.entries(session.validation.result?.response.program?.inputs ?? {}) : []);
 	const snippetLabels = {
 		agent: m.workflow_kind_agent,
 		decision: m.workflow_kind_decision,
@@ -72,6 +73,17 @@
 							</DropdownMenuItem>
 						{/if}
 					{/each}
+					{#if inputFields.length > 0}
+						<DropdownMenuSeparator />
+						<DropdownMenuLabel>{m.workflow_insert_input()}</DropdownMenuLabel>
+						{#each inputFields as [field, kind] (field)}
+							<DropdownMenuItem disabled={!session.editor} onSelect={() => {
+								inserted = session.editor?.insertAtSelection(`inputs[${JSON.stringify(field)}]`) ?? false;
+							}}>
+								<code>{field}</code><span class="ms-auto text-xs text-muted-foreground">{kind}</span>
+							</DropdownMenuItem>
+						{/each}
+					{/if}
 				</DropdownMenuContent>
 			</DropdownMenu>
 		{/if}
