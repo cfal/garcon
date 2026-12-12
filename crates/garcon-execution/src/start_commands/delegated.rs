@@ -7,7 +7,10 @@ use super::{
 };
 use crate::{
     accepted_input_handler::ExecutionAggregateError,
-    agent_start_selection_service::{DelegatedScriptCeiling, delegated_provider_mode_allowed},
+    agent_start_selection_service::{
+        DelegatedScriptCeiling, delegated_provider_mode_allowed,
+        delegated_start_requires_change_target,
+    },
     command_project_path::StartProjectUnavailableError,
     control_state::ScriptControlCheck,
     execution_errors::{execution_domain_error, is_recoverable_preamble_admission_error},
@@ -34,7 +37,7 @@ use garcon_contract::{
     chat_parentage::{ChatLineage, ChatLineageKind},
     executors::effective_executor_id,
     garcon_agent_result::AgentPreambleRejectionReason,
-    script_permissions::{ScriptPermissionMode, ScriptPermissions, ScriptTurnProfile},
+    script_permissions::{ScriptPermissions, ScriptTurnProfile},
     start_selection::StartSelectionError,
 };
 use garcon_interface::execution::AgentExecutionAdmission;
@@ -181,20 +184,22 @@ impl StartCommands {
         let selection = input.selection;
         if was_explicitly_approved
             && !self
-                .directory
-                .require(input.agent_id, Some(input.executor_id))
-                .is_ok_and(|integration| {
-                    !integration
-                        .literal_execution
-                        .as_ref()
-                        .is_some_and(|literal| {
-                            literal.runs_commands(&selection.model_selection.model)
-                        })
+                .support
+                .chats
+                .get_chat(input.parent_chat_id)
+                .is_some_and(|parent| {
+                    delegated_provider_mode_allowed(
+                        &self.directory,
+                        &parent,
+                        input.agent_id,
+                        input.executor_id,
+                        &selection,
+                    )
                 })
         {
             return Err(validation(
                 ErrorCode::OPERATION_UNSUPPORTED,
-                "A delegated chat script cannot launch literal command mode",
+                "The delegated provider permission mode is wider, unsupported, or not comparable",
                 403,
             )
             .into());
@@ -245,6 +250,9 @@ impl StartCommands {
             .into());
         }
         check_signal(Some(signal))?;
+        if let Some(guard) = &guard {
+            guard.check()?;
+        }
         let (start, ready) = oneshot::channel();
         let record = self
             .admit_start(
@@ -282,7 +290,7 @@ impl StartCommands {
             .settings
             .script_policy()
             .ok_or("Script settings are unavailable")?;
-        if !workspace.scripts_enabled && policy.mode() == ScriptPermissionMode::Global {
+        if workspace.uses_legacy_categories_for(policy.mode()) {
             return Ok(None);
         }
         let denied = || {
@@ -294,7 +302,18 @@ impl StartCommands {
         };
         let chat = input.parent_chat_id.to_owned();
         let parent = self.support.chats.get_chat(&chat).ok_or_else(denied)?;
-        if !delegated_provider_mode_allowed(&parent, input.agent_id, &input.selection) {
+        if delegated_start_requires_change_target(
+            &parent,
+            input.agent_id,
+            input.executor_id,
+            &input.selection,
+        ) || !delegated_provider_mode_allowed(
+            &self.directory,
+            &parent,
+            input.agent_id,
+            input.executor_id,
+            &input.selection,
+        ) {
             return Err(denied().into());
         }
         let source_id = effective_executor_id(parent.executor_id.as_deref());

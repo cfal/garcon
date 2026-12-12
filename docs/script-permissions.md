@@ -45,6 +45,13 @@ explicit Custom policy in a workflow denies unlisted rules unless the author
 selects Global for those rules. Unattended turns cannot Ask or use interactive
 session grants.
 
+A delegated start that changes the executor, integration, model or provider
+route also needs the Change target rule. The child cannot use broader provider
+permissions, even with approval. Across different integrations, only Default
+to Default between the built-in direct API integrations is comparable: these
+integrations do not execute tools on the worker. Other cross-integration starts
+are refused because the same permission label can grant different authority.
+
 ## Approvals
 
 An approval applies to one resolved operation and target. Allow once is bound

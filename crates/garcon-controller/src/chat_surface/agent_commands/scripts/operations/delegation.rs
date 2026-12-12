@@ -11,7 +11,8 @@ use garcon_contract::script::{
 };
 use garcon_execution::{
     agent_start_selection_service::{
-        DelegatedScriptCeiling, delegated_provider_mode_allowed, provider_mode_is_narrower,
+        DelegatedScriptCeiling, delegated_provider_mode_allowed,
+        delegated_start_requires_change_target, provider_mode_is_narrower,
         resolve_script_start_selection,
     },
     control_state::ScriptControlCheck,
@@ -66,24 +67,51 @@ impl Operations {
         let approved = resolve_script_start_selection(&catalog, start, &defaults, &parent)
             .map_err(|_| refuse())?;
         let selected = &approved.selection;
-        if !delegated_provider_mode_allowed(&parent, &approved.agent_id, selected) {
+        if !delegated_provider_mode_allowed(
+            &self.directory,
+            &parent,
+            &approved.agent_id,
+            &approved.executor_id,
+            selected,
+        ) {
             return Err(delegation_error(
                 request.index,
                 "PERMISSION_DENIED",
                 "The delegated provider permission mode is broader than the parent's or cannot be compared.",
             ));
         }
-        let integration = self
-            .directory
-            .require(&approved.agent_id, Some(&approved.executor_id))
-            .map_err(|_| refuse())?;
-        if integration
-            .literal_execution
+        let model = &selected.model_selection;
+        let provider_route = model
+            .api_provider_id
             .as_ref()
-            .is_some_and(|literal| literal.runs_commands(&selected.model_selection.model))
-        {
-            return Err(refuse());
-        }
+            .map(|id| {
+                let provider = catalog
+                    .catalog
+                    .api_providers
+                    .iter()
+                    .find(|provider| &provider.id == id)
+                    .ok_or_else(refuse)?;
+                let endpoint = provider
+                    .endpoints
+                    .iter()
+                    .find(|endpoint| {
+                        Some(&endpoint.id) == model.model_endpoint_id.as_ref()
+                            && Some(endpoint.protocol) == model.model_protocol
+                    })
+                    .ok_or_else(refuse)?;
+                Ok::<_, ScriptResultError>((id.clone(), endpoint.id.clone(), provider.revision))
+            })
+            .transpose()?;
+        let route_current = {
+            let providers = self.selection.api_providers.clone();
+            let executor = approved.executor_id.clone();
+            let route = provider_route.clone();
+            Rc::new(move || {
+                route.as_ref().is_none_or(|(provider, endpoint, revision)| {
+                    providers.endpoint_revision_is_current(&executor, provider, endpoint, *revision)
+                })
+            })
+        };
         let project = tokio::time::timeout_at(
             request.budget.deadline(),
             garcon_execution::command_project_path::resolve_start_project_path(
@@ -131,21 +159,36 @@ impl Operations {
         if start.fork {
             keys.push(ScriptPermissionKey::CopyHistory);
         }
-        if approved.agent_id != parent.agent_id
-            || approved.executor_id != origin.scope.executor_id
-            || selected.model_selection.model != parent.model
-            || selected.model_selection.api_provider_id != parent.api_provider_id
-            || selected.model_selection.model_endpoint_id != parent.model_endpoint_id
-            || selected.model_selection.model_protocol != parent.model_protocol
-            || selected.permission_mode != parent.permission_mode
-            || selected.thinking_mode != parent.thinking_mode
-        {
+        let change_target = delegated_start_requires_change_target(
+            &parent,
+            &approved.agent_id,
+            &approved.executor_id,
+            selected,
+        );
+        if change_target {
             keys.push(ScriptPermissionKey::ChangeTarget);
         }
         let chat = self
             .ids
             .allocate(|chat| self.scope.chats.has_chat(chat))
             .map_err(|_| refuse())?;
+        let mut details = vec![
+            format!("{} on {}", approved.agent_id, approved.executor_id),
+            project.clone(),
+            format!("{} / {}", model.model, selected.permission_mode.as_str()),
+        ];
+        if change_target && let Some((provider, endpoint, _)) = &provider_route {
+            details.push(format!("Provider {provider}, endpoint {endpoint}"));
+        }
+        details.push(if start.fork {
+            format!(
+                "Copy this chat through message {}",
+                request.invocation.ordinal
+            )
+        } else {
+            "Start without history".into()
+        });
+        details.push(start.prompt.clone());
         let operation = ScriptOperation {
             request_ordinal: request.invocation.ordinal,
             call_index: request.index,
@@ -158,6 +201,7 @@ impl Operations {
                 &instance,
                 &chat,
                 &target_ceiling,
+                &provider_route,
             ))
             .map_err(|_| refuse())?,
             session_scope_digest: Some(
@@ -170,31 +214,27 @@ impl Operations {
                     &instance,
                     start.fork.then_some(request.invocation.ordinal),
                     &target_ceiling,
+                    &provider_route,
                 ))
                 .map_err(|_| refuse())?,
             ),
             presentation: ScriptApprovalPresentation {
                 summary: "Start a delegated child".into(),
-                details: vec![
-                    format!("{} on {}", approved.agent_id, approved.executor_id),
-                    project.clone(),
-                    format!(
-                        "{} / {}",
-                        selected.model_selection.model,
-                        selected.permission_mode.as_str()
-                    ),
-                    if start.fork {
-                        format!(
-                            "Copy this chat through message {}",
-                            request.invocation.ordinal
-                        )
-                    } else {
-                        "Start without history".into()
-                    },
-                    start.prompt.clone(),
-                ],
+                details,
             },
         };
+        if !route_current()
+            || self.scope.chats.get_chat(&source.chat_id).as_ref() != Some(&parent)
+            || self
+                .scope
+                .executors
+                .ready_instance_id(target_executor)
+                .as_ref()
+                .ok()
+                != Some(&instance)
+        {
+            return Err(refuse());
+        }
         let permit = self.ask(request, &source, &operation).await?;
         let deadline = request.budget.deadline();
         let source_key = format!("chat:{}", source.chat_id);
@@ -203,6 +243,7 @@ impl Operations {
             .run_exclusive_many(&[&source_key, &target_key], || async {
                 let current = || {
                     self.scope.is_current(origin)
+                        && route_current()
                         && self.scope.chats.get_chat(&source.chat_id).as_ref() == Some(&parent)
                         && self
                             .scope
@@ -245,12 +286,22 @@ impl Operations {
                     let agent = approved.agent_id.clone();
                     let selection = approved.selection.clone();
                     let child = child.clone();
+                    let directory = self.directory.clone();
+                    let route_current = route_current.clone();
                     move || {
                         disclosed()
+                            && route_current()
                             && scope.is_current(&origin)
                             && Instant::now() < deadline
                             && scope.chats.get_chat(origin.ledger_key.chat_id()).as_ref()
                                 == Some(&parent)
+                            && delegated_provider_mode_allowed(
+                                &directory,
+                                &parent,
+                                &agent,
+                                &target_executor,
+                                &selection,
+                            )
                             && scope
                                 .executors
                                 .ready_instance_id(&target_executor)
@@ -279,6 +330,8 @@ impl Operations {
                                         == selection.model_selection.model_protocol
                                     && entry.permission_mode == selection.permission_mode
                                     && entry.thinking_mode == selection.thinking_mode
+                                    && entry.agent_settings_by_id.get(&agent)
+                                        == Some(&selection.agent_settings)
                                     && entry.script_permissions == child
                             })
                     }

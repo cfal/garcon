@@ -5,10 +5,11 @@ use garcon_chats::{
     agent_start_controller::AgentStartSelection, registry_contracts::ChatRegistryEntry,
 };
 use garcon_contract::{
-    agent_integration::parse_agent_settings_envelope,
+    agent_integration::{AgentDescriptor, parse_agent_settings_envelope},
     agent_settings::normalize_agent_settings,
-    agents::AgentCatalog,
+    agents::{AgentCatalog, direct_api_agent_protocol},
     chat_modes::PermissionMode,
+    execution_defaults::is_permission_mode_supported,
     executors::{ExecutorId, LOCAL_EXECUTOR_ID, effective_executor_id},
     garcon_start_agent::GarconStartAgentCommand,
     model_catalog::ModelCatalogResponse,
@@ -19,13 +20,14 @@ use garcon_contract::{
     },
     settings::RemoteExecutionDefaults,
     start_selection::{
-        ExplicitModes, RequestedModelSelection, RequestedStartSelection, ResolvedStartSelection,
-        StartSelectionError, StartSelectionErrorCode, require_catalog_agent,
-        resolve_start_selection,
+        ExplicitModes, RequestedModelSelection, RequestedStartSelection, ResolvedModelSelection,
+        ResolvedStartSelection, StartSelectionError, StartSelectionErrorCode,
+        require_catalog_agent, resolve_start_selection,
     },
 };
+use garcon_interface::{integration::AgentIntegration, services::AgentLiteralExecution};
 use garcon_js::OptionalNullable;
-use garcon_remote_client::executor_manager::ExecutorManager;
+use garcon_remote_client::{directory::AgentDirectory, executor_manager::ExecutorManager};
 use garcon_stores::api_providers::service::ApiProviderService;
 use serde::Serialize;
 use serde_json::Value;
@@ -50,16 +52,115 @@ pub struct DelegatedStartSelection {
 }
 
 pub fn delegated_provider_mode_allowed(
+    directory: &AgentDirectory,
     source: &ChatRegistryEntry,
     agent_id: &str,
+    executor_id: &str,
     target: &ResolvedStartSelection,
 ) -> bool {
-    let model = &target.model_selection;
-    source.agent_id == agent_id
-        && source.api_provider_id == model.api_provider_id
-        && source.model_endpoint_id == model.model_endpoint_id
-        && source.model_protocol == model.model_protocol
-        && provider_mode_is_narrower(source.permission_mode, target.permission_mode)
+    let Ok(parent) = directory.require(&source.agent_id, source.executor_id.as_deref()) else {
+        return false;
+    };
+    let Ok(child) = directory.require(agent_id, Some(executor_id)) else {
+        return false;
+    };
+    if parent.descriptor.id != source.agent_id || child.descriptor.id != agent_id {
+        return false;
+    }
+    let route = ResolvedModelSelection {
+        model: source.model.clone(),
+        api_provider_id: source.api_provider_id.clone(),
+        model_endpoint_id: source.model_endpoint_id.clone(),
+        model_protocol: source.model_protocol,
+    };
+    DelegatedModeSelection::new(&parent, &route, source.permission_mode).permits(
+        DelegatedModeSelection::new(&child, &target.model_selection, target.permission_mode),
+    )
+}
+
+pub fn delegated_start_requires_change_target(
+    source: &ChatRegistryEntry,
+    agent_id: &str,
+    executor_id: &str,
+    target: &ResolvedStartSelection,
+) -> bool {
+    let route = &target.model_selection;
+    agent_id != source.agent_id
+        || executor_id != effective_executor_id(source.executor_id.as_deref())
+        || route.model != source.model
+        || route.api_provider_id != source.api_provider_id
+        || route.model_endpoint_id != source.model_endpoint_id
+        || route.model_protocol != source.model_protocol
+        || target.permission_mode != source.permission_mode
+        || target.thinking_mode != source.thinking_mode
+}
+
+struct DelegatedModeSelection<'a> {
+    descriptor: &'a AgentDescriptor,
+    literal: Option<&'a AgentLiteralExecution>,
+    route: &'a ResolvedModelSelection,
+    mode: PermissionMode,
+}
+
+impl<'a> DelegatedModeSelection<'a> {
+    fn new(
+        integration: &'a AgentIntegration,
+        route: &'a ResolvedModelSelection,
+        mode: PermissionMode,
+    ) -> Self {
+        Self {
+            descriptor: &integration.descriptor,
+            literal: integration.literal_execution.as_ref(),
+            route,
+            mode,
+        }
+    }
+
+    fn supported(&self) -> bool {
+        !self.route.model.is_empty()
+            && is_permission_mode_supported(self.mode, &self.descriptor.supported_permission_modes)
+            && !self
+                .literal
+                .is_some_and(|literal| literal.runs_commands(&self.route.model))
+            && match (
+                self.route.api_provider_id.as_deref(),
+                self.route.model_endpoint_id.as_deref(),
+                self.route.model_protocol,
+            ) {
+                (None, None, None) => true,
+                (Some(provider), Some(endpoint), Some(protocol)) => {
+                    !provider.is_empty()
+                        && !endpoint.is_empty()
+                        && self
+                            .descriptor
+                            .supported_endpoint_protocols
+                            .contains(&protocol)
+                }
+                _ => false,
+            }
+    }
+
+    fn direct_default(&self) -> bool {
+        self.mode == PermissionMode::Default
+            && self
+                .descriptor
+                .supported_permission_modes
+                .contains(&self.mode)
+            && self.literal.is_none()
+            && self.route.model_protocol.is_some_and(|protocol| {
+                direct_api_agent_protocol(&self.descriptor.id) == Some(protocol)
+            })
+    }
+
+    fn permits(&self, target: Self) -> bool {
+        self.supported()
+            && target.supported()
+            && if self.descriptor.id == target.descriptor.id {
+                provider_mode_is_narrower(self.mode, target.mode)
+            } else {
+                self.direct_default() && target.direct_default()
+            }
+    }
 }
 
 pub fn provider_mode_is_narrower(source: PermissionMode, target: PermissionMode) -> bool {
@@ -346,8 +447,18 @@ fn assert_inherited_route(
 
 #[cfg(test)]
 mod tests {
-    use garcon_contract::script_permissions::{
-        ScriptDefaults, ScriptPermissionKey, ScriptPermissionValue,
+    use garcon_chats::store::NewChatRegistryEntry;
+    use garcon_contract::{
+        agents::{
+            DIRECT_ANTHROPIC_COMPATIBLE_AGENT_ID as ANTHROPIC,
+            DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID as CHAT_COMPLETIONS,
+            DIRECT_OPENAI_RESPONSES_COMPATIBLE_AGENT_ID as RESPONSES,
+        },
+        api_providers::ApiProtocol,
+        chat_id::ChatId,
+        chat_modes::{PERMISSION_MODE_VALUES, ThinkingMode},
+        preambles::ChatPreambleSelection,
+        script_permissions::{ScriptDefaults, ScriptPermissionKey, ScriptPermissionValue},
     };
 
     use super::*;
@@ -359,6 +470,238 @@ mod tests {
             },
             revision: "synthetic-revision".into(),
         }
+    }
+
+    fn descriptor(id: &str, protocol: ApiProtocol) -> AgentDescriptor {
+        AgentDescriptor {
+            id: id.into(),
+            label: "Synthetic integration".into(),
+            icon: None,
+            supported_permission_modes: PERMISSION_MODE_VALUES.to_vec(),
+            supported_thinking_modes: vec![ThinkingMode::None],
+            supports_images: false,
+            supports_project_path_update: false,
+            requires_native_path_for_project_path_update: false,
+            supported_endpoint_protocols: vec![protocol],
+            configuration: Vec::new(),
+        }
+    }
+
+    fn route(provider: &str, endpoint: &str, protocol: ApiProtocol) -> ResolvedModelSelection {
+        ResolvedModelSelection {
+            model: "synthetic-model".into(),
+            api_provider_id: Some(provider.into()),
+            model_endpoint_id: Some(endpoint.into()),
+            model_protocol: Some(protocol),
+        }
+    }
+
+    #[test]
+    fn comparable_same_agent_provider_switch_still_requires_change_target() {
+        use PermissionMode::*;
+
+        let agent = descriptor(CHAT_COMPLETIONS, ApiProtocol::OpenAiCompatible);
+        let prior = route(
+            "synthetic-first",
+            "first-endpoint",
+            ApiProtocol::OpenAiCompatible,
+        );
+        let next = route(
+            "synthetic-second",
+            "second-endpoint",
+            ApiProtocol::OpenAiCompatible,
+        );
+        let compare = |from, to| {
+            DelegatedModeSelection {
+                descriptor: &agent,
+                literal: None,
+                route: &prior,
+                mode: from,
+            }
+            .permits(DelegatedModeSelection {
+                descriptor: &agent,
+                literal: None,
+                route: &next,
+                mode: to,
+            })
+        };
+        assert!(compare(Default, Default));
+        assert!(compare(AcceptEdits, Default));
+        assert!(!compare(Plan, Default));
+        assert!(!compare(Default, ManualBypass));
+        assert!(!compare(ManualBypass, BypassPermissions));
+
+        let mut parent = NewChatRegistryEntry::new(
+            ChatId::parse_str("1700000000000001").unwrap(),
+            agent.id.clone(),
+            prior.model.clone(),
+            "/synthetic-project".into(),
+            ChatPreambleSelection {
+                revision: 0,
+                ordered_preamble_ids: Vec::new(),
+            },
+        )
+        .entry;
+        parent.api_provider_id = prior.api_provider_id.clone();
+        parent.model_endpoint_id = prior.model_endpoint_id.clone();
+        parent.model_protocol = prior.model_protocol;
+        parent.thinking_mode = ThinkingMode::None;
+        parent.permission_mode = Default;
+        let mut selection = ResolvedStartSelection {
+            model_selection: prior,
+            permission_mode: Default,
+            thinking_mode: ThinkingMode::None,
+            agent_settings: garcon_contract::agent_settings::create_empty_agent_settings(&agent.id),
+        };
+        assert!(!delegated_start_requires_change_target(
+            &parent,
+            &agent.id,
+            LOCAL_EXECUTOR_ID,
+            &selection
+        ));
+        selection.model_selection = next;
+        assert!(delegated_start_requires_change_target(
+            &parent,
+            &agent.id,
+            LOCAL_EXECUTOR_ID,
+            &selection
+        ));
+    }
+
+    #[test]
+    fn cross_agent_delegation_only_compares_default_on_proven_direct_routes() {
+        use PermissionMode::*;
+
+        let agents = [
+            descriptor(CHAT_COMPLETIONS, ApiProtocol::OpenAiCompatible),
+            descriptor(RESPONSES, ApiProtocol::OpenAiCompatible),
+            descriptor(ANTHROPIC, ApiProtocol::AnthropicMessages),
+            descriptor("synthetic-unknown", ApiProtocol::OpenAiCompatible),
+        ];
+        for source in &agents {
+            let from = route(
+                "source-provider",
+                "source-endpoint",
+                source.supported_endpoint_protocols[0],
+            );
+            for target in agents.iter().filter(|target| target.id != source.id) {
+                let to = route(
+                    "target-provider",
+                    "target-endpoint",
+                    target.supported_endpoint_protocols[0],
+                );
+                for (source_mode, target_mode) in [
+                    (Default, Default),
+                    (AcceptEdits, Default),
+                    (Default, AcceptEdits),
+                    (ManualBypass, ManualBypass),
+                    (BypassPermissions, BypassPermissions),
+                    (BypassPermissions, ManualBypass),
+                    (Plan, Default),
+                ] {
+                    let expected = source.id != "synthetic-unknown"
+                        && target.id != "synthetic-unknown"
+                        && (source_mode, target_mode) == (Default, Default);
+                    assert_eq!(
+                        DelegatedModeSelection {
+                            descriptor: source,
+                            literal: None,
+                            route: &from,
+                            mode: source_mode
+                        }
+                        .permits(DelegatedModeSelection {
+                            descriptor: target,
+                            literal: None,
+                            route: &to,
+                            mode: target_mode
+                        }),
+                        expected,
+                        "{} {source_mode:?} -> {} {target_mode:?}",
+                        source.id,
+                        target.id,
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn delegated_selection_refuses_literal_commands_and_unproven_modes_or_routes() {
+        use PermissionMode::*;
+
+        let agent = descriptor(CHAT_COMPLETIONS, ApiProtocol::OpenAiCompatible);
+        let peer = descriptor(RESPONSES, ApiProtocol::OpenAiCompatible);
+        let route = route(
+            "synthetic-provider",
+            "synthetic-endpoint",
+            ApiProtocol::OpenAiCompatible,
+        );
+        let literal = AgentLiteralExecution {
+            selection_label: "Synthetic mode".into(),
+            input_format_by_model: serde_json::json!({}).into(),
+            command_models: vec![route.model.clone()],
+        };
+        let source = || DelegatedModeSelection {
+            descriptor: &agent,
+            literal: None,
+            route: &route,
+            mode: Default,
+        };
+        assert!(!source().permits(DelegatedModeSelection {
+            literal: Some(&literal),
+            ..source()
+        }));
+        let noncommand = ResolvedModelSelection {
+            model: "notes".into(),
+            ..route.clone()
+        };
+        assert!(source().permits(DelegatedModeSelection {
+            route: &noncommand,
+            literal: Some(&literal),
+            ..source()
+        }));
+        assert!(!source().permits(DelegatedModeSelection {
+            descriptor: &peer,
+            route: &noncommand,
+            literal: Some(&literal),
+            ..source()
+        }));
+        let incomplete = ResolvedModelSelection {
+            model_endpoint_id: None,
+            ..route.clone()
+        };
+        assert!(!source().permits(DelegatedModeSelection {
+            route: &incomplete,
+            ..source()
+        }));
+        let wrong_protocol = ResolvedModelSelection {
+            model_protocol: Some(ApiProtocol::AnthropicMessages),
+            ..route.clone()
+        };
+        assert!(!source().permits(DelegatedModeSelection {
+            descriptor: &peer,
+            route: &wrong_protocol,
+            ..source()
+        }));
+        let mut unsupported = agent.clone();
+        unsupported.supported_permission_modes = vec![Default];
+        assert!(
+            !DelegatedModeSelection {
+                mode: AcceptEdits,
+                ..source()
+            }
+            .permits(DelegatedModeSelection {
+                descriptor: &unsupported,
+                mode: AcceptEdits,
+                ..source()
+            })
+        );
+        let mut unadvertised = peer;
+        unadvertised.supported_permission_modes.clear();
+        assert!(!source().permits(DelegatedModeSelection {
+            descriptor: &unadvertised,
+            ..source()
+        }));
     }
 
     #[test]
