@@ -1,5 +1,158 @@
 use super::*;
 
+const MIGRATION_REVIEW: &str = r#"
+local write = agent { id="write", prompt="Write the sample." }
+local unrelated = agent { id="unrelated", prompt="Unused example." }
+local fix = agent { id="fix", fork_sources={"unrelated"}, prompt="Fix the sample." }
+local review = user_decision { id="review", prompt="Approve?", choices={{id="approve"}, {id="fork"}} }
+return workflow { name="V1 migration sample", run=function()
+  local draft = write:run {}
+  if review:ask({text=draft.text}).choice == "fork" then
+    return fix:fork(draft.checkpoint, {}).text
+  end
+  return draft.text
+end }"#;
+
+fn write_v1_fixture(source: &Path, target: &Path) {
+    use garcon_stores::workflows::store::{WORKFLOW_DATABASE_FILE, workflow_schema_v1_for_test};
+
+    let fixture = rusqlite::Connection::open(target.join(WORKFLOW_DATABASE_FILE)).unwrap();
+    fixture
+        .execute_batch(&workflow_schema_v1_for_test().join(";\n"))
+        .unwrap();
+    fixture.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
+    fixture
+        .execute(
+            "ATTACH DATABASE ? AS typed_fixture",
+            [source.join(WORKFLOW_DATABASE_FILE).to_str().unwrap()],
+        )
+        .unwrap();
+    let v1_tables: Vec<String> = fixture.prepare(
+        "SELECT name FROM main.sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    ).unwrap().query_map([], |row| row.get(0)).unwrap()
+        .collect::<rusqlite::Result<_>>().unwrap();
+    for table in v1_tables {
+        let columns: Vec<String> = fixture
+            .prepare("SELECT name FROM pragma_table_info(?, 'main') ORDER BY cid")
+            .unwrap()
+            .query_map([&table], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let columns = columns.join(", ");
+        fixture
+            .execute_batch(&format!(
+                "INSERT INTO main.{table} ({columns}) SELECT {columns} FROM typed_fixture.{table}"
+            ))
+            .unwrap();
+    }
+    assert_eq!(
+        fixture
+            .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
+            .unwrap(),
+        1
+    );
+    assert!(
+        !fixture
+            .prepare("PRAGMA main.foreign_key_check")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+}
+
+#[test]
+fn v1_schema_migration_preserves_receipt_and_replays_completed_work_with_old_fork_rules() {
+    use garcon_stores::workflows::records::StartedRun;
+
+    on_local(async {
+        let original = Harness::open().await;
+        original.start(MIGRATION_REVIEW, 2).await;
+        original.driver.wake(RUN);
+        original.until_dispatched(1).await;
+        let source = original.managed.dispatched(0).turn;
+        original
+            .managed
+            .succeed(&source, "Synthetic completed draft");
+        let old_ops = original
+            .until_operations("recorded V1 review", |ops| {
+                pending_decisions(ops).len() == 1
+            })
+            .await;
+        let old_version = original.run().await.summary.journal_version;
+        let draft_checkpoint = garcon_stores::workflows::identity::checkpoint_id(&old_ops[0].id, 1);
+        let old_capture = original
+            .journal
+            .checkpoint(RUN.into(), draft_checkpoint.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let decision = pending_decisions(&old_ops)[0].id.clone();
+        original.driver.drain().await;
+        original.journal.close().await;
+
+        for choice in ["approve", "fork"] {
+            let dir = tempfile::tempdir().unwrap();
+            let src = original.dir.path().to_owned();
+            let dst = dir.path().to_owned();
+            tokio::task::spawn_blocking(move || write_v1_fixture(&src, &dst))
+                .await
+                .unwrap();
+            let (journal, opened) = open_journal(dir.path()).await;
+            assert!(opened.recovered.is_empty());
+            let migrated = Harness::composed(dir, journal, None);
+            let receipt = migrated
+                .journal
+                .recorded::<StartedRun>(receipt("start"))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(receipt.run_id, RUN);
+            migrated.start(MIGRATION_REVIEW, 2).await;
+            assert_eq!(migrated.run().await.summary.journal_version, old_version);
+            assert_eq!(
+                migrated.run().await.summary.origin,
+                garcon_contract::workflows::WorkflowRunOrigin::Manual
+            );
+            assert_eq!(migrated.operations().await, old_ops);
+            assert_eq!(
+                migrated
+                    .journal
+                    .checkpoint(RUN.into(), draft_checkpoint.clone())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .capture,
+                old_capture.capture
+            );
+            migrated.driver.recover(&opened).await;
+            migrated
+                .decide(&decision, choice, WorkflowData::new())
+                .await;
+            let run = migrated
+                .until_run("migrated replay", |run| run.terminal.is_some())
+                .await;
+            if choice == "approve" {
+                assert_eq!(
+                    run.terminal,
+                    Some(RunTerminal::Completed {
+                        result: json!("Synthetic completed draft")
+                    })
+                );
+            } else {
+                assert!(
+                    matches!(run.terminal, Some(RunTerminal::Blocked { diagnostic }) if diagnostic.message.contains("add it to fork_sources"))
+                );
+            }
+            assert_eq!(migrated.operations().await.len(), 2);
+            assert_eq!(migrated.attempts().await.len(), 1);
+            assert_eq!(migrated.managed.count(), 0);
+            assert_eq!(run.summary.budget.launches_used, 1);
+            migrated.close().await;
+        }
+    });
+}
+
 #[test]
 fn a_restart_after_dispatch_leaves_the_attempt_unknown_and_never_redispatches() {
     on_local(async {

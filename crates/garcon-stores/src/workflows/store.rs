@@ -24,6 +24,11 @@ use super::{
 };
 
 pub const WORKFLOW_DATABASE_FILE: &str = "workflow-journal.sqlite";
+
+#[cfg(feature = "test-support")]
+pub fn workflow_schema_v1_for_test() -> &'static [&'static str] {
+    WORKFLOW_SCHEMA_V1
+}
 pub(super) const RESTART_REASON: &str =
     "The controller restarted before this attempt settled; its outcome is unknown.";
 
