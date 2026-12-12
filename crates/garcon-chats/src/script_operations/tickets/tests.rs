@@ -57,180 +57,192 @@ async fn list(service: &TicketService) -> garcon_contract::tickets::TicketPage {
 
 #[tokio::test(flavor = "current_thread")]
 async fn explicit_refs_replay_legacy_receipts_after_restart_before_project_io() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tickets.sqlite");
-    let token = CancellationToken::new();
-    let service = open(&path).await;
-    let payload = create("Synthetic ticket", None);
-    let context = markup_ticket_context(
-        service.store_id().to_owned(),
-        TicketSource {
-            chat_id: CHAT.into(),
-            transcript_view_id: VIEW.into(),
-            ordinal: 3,
-        },
-        "sample-ref",
-        &payload,
-    )
-    .unwrap();
-    let mut prepared = serde_json::to_value(&payload).unwrap();
-    prepared["input"]["project"] = json!("Synthetic project");
-    let legacy = service
-        .write_or_replay(
-            || Ok(parse_ticket_mutation_payload(&prepared)?),
-            context,
-            &token,
-            || Ok(()),
-        )
-        .await
-        .unwrap();
-    service.close().await;
-    let service = open(&path).await;
-    let consumed = Cell::new(0);
-    let replay = write(
-        &service,
-        source(19, 2),
-        Some("sample-ref"),
-        payload,
-        &token,
-        || Ok(()),
-        || {
-            consumed.set(consumed.get() + 1);
-            Ok(())
-        },
-        async || panic!("receipt replay must not resolve a project"),
-    )
-    .await
-    .unwrap();
-    assert_eq!(replay, ticket_mutation_receipt(&legacy));
-    assert_eq!(consumed.get(), 1);
-    let conflict = write(
-        &service,
-        source(20, 0),
-        Some("sample-ref"),
-        create("Changed content", None),
-        &token,
-        || Ok(()),
-        || Ok(()),
-        async || panic!("receipt conflict must not resolve a project"),
-    )
-    .await
-    .unwrap_err();
-    assert!(matches!(
-        conflict,
-        TicketOperationError::Refused {
-            code: ErrorCode::TICKET_REQUEST_CONFLICT,
-            ..
-        }
-    ));
-    let page = list(&service).await;
-    assert_eq!(page.items.len(), 1);
-    assert_eq!(page.items[0].project, "Synthetic project");
-    assert_eq!(page.version.collection_revision, replay.collection_revision);
-    service.close().await;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+            let token = CancellationToken::new();
+            let service = open(&path).await;
+            let payload = create("Synthetic ticket", None);
+            let context = markup_ticket_context(
+                service.store_id().to_owned(),
+                TicketSource {
+                    chat_id: CHAT.into(),
+                    transcript_view_id: VIEW.into(),
+                    ordinal: 3,
+                },
+                "sample-ref",
+                &payload,
+            )
+            .unwrap();
+            let mut prepared = serde_json::to_value(&payload).unwrap();
+            prepared["input"]["project"] = json!("Synthetic project");
+            let legacy = service
+                .write_or_replay(
+                    || Ok(parse_ticket_mutation_payload(&prepared)?),
+                    context,
+                    &token,
+                    || Ok(()),
+                )
+                .await
+                .unwrap();
+            service.close().await;
+            let service = open(&path).await;
+            let consumed = Cell::new(0);
+            let replay = write(
+                &service,
+                source(19, 2),
+                Some("sample-ref"),
+                payload,
+                &token,
+                || Ok(()),
+                || {
+                    consumed.set(consumed.get() + 1);
+                    Ok(())
+                },
+                async || panic!("receipt replay must not resolve a project"),
+            )
+            .await
+            .unwrap();
+            assert_eq!(replay, ticket_mutation_receipt(&legacy));
+            assert_eq!(consumed.get(), 1);
+            let conflict = write(
+                &service,
+                source(20, 0),
+                Some("sample-ref"),
+                create("Changed content", None),
+                &token,
+                || Ok(()),
+                || Ok(()),
+                async || panic!("receipt conflict must not resolve a project"),
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(
+                conflict,
+                TicketOperationError::Refused {
+                    code: ErrorCode::TICKET_REQUEST_CONFLICT,
+                    ..
+                }
+            ));
+            let page = list(&service).await;
+            assert_eq!(page.items.len(), 1);
+            assert_eq!(page.items[0].project, "Synthetic project");
+            assert_eq!(page.version.collection_revision, replay.collection_revision);
+            service.close().await;
+        })
+        .await;
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn no_ref_keys_distinguish_new_calls_and_preserve_the_original_receipt() {
-    let dir = tempfile::tempdir().unwrap();
-    let service = open(&dir.path().join("tickets.sqlite")).await;
-    let token = CancellationToken::new();
-    let run = async |ordinal, index, reference| {
-        write(
-            &service,
-            source(ordinal, index),
-            reference,
-            create("Synthetic ticket", Some("Project")),
-            &token,
-            || Ok(()),
-            || Ok(()),
-            async || panic!("explicit project must not resolve"),
-        )
-        .await
-        .unwrap()
-    };
-    let first = run(7, 0, None).await;
-    assert_eq!(run(7, 0, None).await, first);
-    assert_ne!(run(7, 1, None).await.ticket_id, first.ticket_id);
-    assert_ne!(run(8, 0, None).await.ticket_id, first.ticket_id);
-    assert_ne!(
-        run(7, 0, Some("sample-ref")).await.ticket_id,
-        first.ticket_id
-    );
-    assert_eq!(list(&service).await.items.len(), 4);
-    service.close().await;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+        let service = open(dir.path()).await;
+            let token = CancellationToken::new();
+            let run = async |ordinal, index, reference| {
+                write(
+                    &service,
+                    source(ordinal, index),
+                    reference,
+                    create("Synthetic ticket", Some("Project")),
+                    &token,
+                    || Ok(()),
+                    || Ok(()),
+                    async || panic!("explicit project must not resolve"),
+                )
+                .await
+                .unwrap()
+            };
+            let first = run(7, 0, None).await;
+            assert_eq!(run(7, 0, None).await, first);
+            assert_ne!(run(7, 1, None).await.ticket_id, first.ticket_id);
+            assert_ne!(run(8, 0, None).await.ticket_id, first.ticket_id);
+            assert_ne!(
+                run(7, 0, Some("sample-ref")).await.ticket_id,
+                first.ticket_id
+            );
+            assert_eq!(list(&service).await.items.len(), 4);
+            service.close().await;
+        })
+        .await;
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn revoked_origin_and_refused_final_admission_cannot_write_or_disclose() {
-    let dir = tempfile::tempdir().unwrap();
-    let service = open(&dir.path().join("tickets.sqlite")).await;
-    let token = CancellationToken::new();
-    let current = Cell::new(true);
-    let check = || {
-        if current.get() {
-            Ok(())
-        } else {
-            Err(abort_error())
-        }
-    };
-    let result = write(
-        &service,
-        source(9, 0),
-        Some("sample-ref"),
-        create("Synthetic ticket", None),
-        &token,
-        check,
-        || panic!("stale request must not consume permit"),
-        async || {
-            current.set(false);
-            Ok("Project".into())
-        },
-    )
-    .await
-    .unwrap_err();
-    assert!(matches!(
-        result,
-        TicketOperationError::Refused {
-            code: ErrorCode::REQUEST_CANCELLED,
-            ..
-        }
-    ));
-    current.set(true);
-    let result = write(
-        &service,
-        source(9, 0),
-        Some("sample-ref"),
-        create("Synthetic ticket", Some("Project")),
-        &token,
-        check,
-        || Err(abort_error()),
-        async || panic!("explicit project"),
-    )
-    .await
-    .unwrap_err();
-    assert!(matches!(
-        result,
-        TicketOperationError::Refused {
-            code: ErrorCode::REQUEST_CANCELLED,
-            ..
-        }
-    ));
-    assert!(list(&service).await.items.is_empty());
-    let payload = TicketReadPayload::List {
-        query: parse_ticket_list_query(&json!({})).unwrap(),
-    };
-    let result = read(&service, CHAT, payload, &token, || Err(abort_error()))
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        result,
-        TicketOperationError::Refused {
-            code: ErrorCode::REQUEST_CANCELLED,
-            ..
-        }
-    ));
-    service.close().await;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+        let service = open(dir.path()).await;
+            let token = CancellationToken::new();
+            let current = Cell::new(true);
+            let check = || {
+                if current.get() {
+                    Ok(())
+                } else {
+                    Err(abort_error())
+                }
+            };
+            let result = write(
+                &service,
+                source(9, 0),
+                Some("sample-ref"),
+                create("Synthetic ticket", None),
+                &token,
+                check,
+                || panic!("stale request must not consume permit"),
+                async || {
+                    current.set(false);
+                    Ok("Project".into())
+                },
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(
+                result,
+                TicketOperationError::Refused {
+                    code: ErrorCode::REQUEST_CANCELLED,
+                    ..
+                }
+            ));
+            current.set(true);
+            let result = write(
+                &service,
+                source(9, 0),
+                Some("sample-ref"),
+                create("Synthetic ticket", Some("Project")),
+                &token,
+                check,
+                || Err(abort_error()),
+                async || panic!("explicit project"),
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(
+                result,
+                TicketOperationError::Refused {
+                    code: ErrorCode::REQUEST_CANCELLED,
+                    ..
+                }
+            ));
+            assert!(list(&service).await.items.is_empty());
+            let payload = TicketReadPayload::List {
+                query: parse_ticket_list_query(&json!({})).unwrap(),
+            };
+            let result = read(&service, CHAT, payload, &token, || Err(abort_error()))
+                .await
+                .unwrap_err();
+            assert!(matches!(
+                result,
+                TicketOperationError::Refused {
+                    code: ErrorCode::REQUEST_CANCELLED,
+                    ..
+                }
+            ));
+            service.close().await;
+        })
+        .await;
 }
 
 #[test]
