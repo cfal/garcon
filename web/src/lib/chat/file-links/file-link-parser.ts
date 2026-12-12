@@ -97,9 +97,10 @@ export function parseFileLink(
 
 	if (SCHEME_RE.test(href) && !DRIVE_LETTER_RE.test(href)) return ignored(href);
 
-	let decoded: string;
+	const { cleanPath, line, col } = extractLineInfo(href);
+	let pathOnly: string;
 	try {
-		decoded = decodeURIComponent(href);
+		pathOnly = decodeURIComponent(stripQueryAndHash(cleanPath));
 	} catch {
 		if (PROTOCOL_RELATIVE_RE.test(href) && !matchesUncBasePath(href, options?.projectBasePath)) {
 			return ignored(href);
@@ -109,17 +110,13 @@ export function parseFileLink(
 		}
 		return ignored(href);
 	}
-	if (SCHEME_RE.test(decoded) && !DRIVE_LETTER_RE.test(decoded)) return ignored(href);
+	if (SCHEME_RE.test(pathOnly) && !DRIVE_LETTER_RE.test(pathOnly)) return ignored(href);
 	if (
-		PROTOCOL_RELATIVE_RE.test(decoded) &&
-		!matchesUncBasePath(decoded, options?.projectBasePath)
+		PROTOCOL_RELATIVE_RE.test(pathOnly) &&
+		!matchesUncBasePath(pathOnly, options?.projectBasePath)
 	) {
 		return ignored(href);
 	}
-
-	const { cleanPath: afterLineExtract, line, col } = extractLineInfo(decoded);
-
-	const pathOnly = stripQueryAndHash(afterLineExtract);
 
 	const isAbsolute = ABSOLUTE_UNIX_RE.test(pathOnly) || DRIVE_LETTER_RE.test(pathOnly);
 	let relativePath = pathOnly;

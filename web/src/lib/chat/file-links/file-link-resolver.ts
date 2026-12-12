@@ -38,7 +38,7 @@ function stripQueryAndHash(href: string): string {
 function decodeHrefPath(rawHref: string | undefined | null): string | null {
 	if (!rawHref) return null;
 	try {
-		return stripQueryAndHash(decodeURIComponent(rawHref.trim()));
+		return decodeURIComponent(stripQueryAndHash(rawHref.trim()));
 	} catch {
 		return null;
 	}
