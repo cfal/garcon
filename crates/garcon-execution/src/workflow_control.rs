@@ -19,10 +19,14 @@ use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    agent_run_command_input::attributed_run_payload,
     chat_execution_coordinator::ChatExecutionCoordinator,
-    command_ledger::command_ledger_key,
+    command_ledger::{
+        CommandLedger, PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key, command_payload_hash,
+    },
     managed_operation::{
-        ManagedDispatchError, ManagedStopOutcome, dispatch::classify_dispatch_failure,
+        ManagedDispatchError, ManagedStopOutcome, ManagedTurnKey,
+        dispatch::classify_dispatch_failure,
     },
     session_commands::SessionCommands,
     turn_identity::TurnIdentity,
@@ -69,7 +73,8 @@ impl WorkflowControlIdentity {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkflowControlTarget {
     pub chat_id: ChatId,
     pub transcript_view_id: String,
@@ -223,11 +228,11 @@ impl WorkflowChatControls {
         let request_id = workflow
             .request_id()
             .map_err(ManagedDispatchError::Refused)?;
-        let mut input = resume_input(&target, prompt, request_id.clone());
+        let input = resume_input(&target, prompt, request_id.clone());
         let chat_id = target.chat_id.clone();
         let key = command_ledger_key("agent-run", &chat_id, &request_id);
         let deadline = fence.deadline;
-        let guard = self.guard(target, fence);
+        let guard = self.guard(target.clone(), fence);
         let commands = self.commands.clone();
         let receipt_identity = workflow.clone();
         let outcome = self
@@ -237,16 +242,11 @@ impl WorkflowChatControls {
                 std::slice::from_ref(&chat_id),
                 move |ordinary_deadline| async move {
                     guard.check()?;
-                    input.expected_agent_id = commands
-                        .support
-                        .chats
-                        .get_chat(&input.chat_id)
-                        .map(|chat| chat.agent_id);
                     commands
                         .submit_workflow_resume_locked(
                             input,
                             deadline.min(ordinary_deadline),
-                            &workflow,
+                            (&workflow, &target),
                             guard,
                         )
                         .await
@@ -266,6 +266,15 @@ impl WorkflowChatControls {
                 error,
             )),
         }
+    }
+
+    pub async fn accepted_resume_turn(
+        &self,
+        workflow: &WorkflowControlIdentity,
+        target: &WorkflowControlTarget,
+        prompt: &str,
+    ) -> Option<ManagedTurnKey> {
+        accepted_resume_turn(&self.commands.ledger, workflow, target, prompt).await
     }
 
     pub async fn stop(
@@ -359,6 +368,37 @@ impl WorkflowChatControls {
             Ok(())
         })
     }
+}
+
+async fn accepted_resume_turn(
+    ledger: &CommandLedger,
+    workflow: &WorkflowControlIdentity,
+    target: &WorkflowControlTarget,
+    prompt: &str,
+) -> Option<ManagedTurnKey> {
+    if prompt.len() > GARCON_START_PROMPT_MAX_BYTES {
+        return None;
+    }
+    let request_id = workflow.request_id().ok()?;
+    let key = command_ledger_key("agent-run", &target.chat_id, &request_id);
+    let record = ledger.get_record(&key).await?;
+    if !record.reached_scheduled
+        || record
+            .error_code()
+            .is_some_and(|code| code == PRE_SCHEDULE_FAILURE_ERROR_CODE)
+    {
+        return None;
+    }
+    let input = resume_input(target, prompt.into(), request_id);
+    let payload =
+        attributed_run_payload(&input, &input.client_message_id, Some((workflow, target))).ok()?;
+    if record.payload_hash != command_payload_hash(&payload) {
+        return None;
+    }
+    Some(ManagedTurnKey {
+        chat_id: target.chat_id.clone(),
+        turn_id: record.turn_id.filter(|turn_id| !turn_id.is_empty())?,
+    })
 }
 
 fn resume_input(

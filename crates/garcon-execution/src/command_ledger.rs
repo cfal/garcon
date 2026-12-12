@@ -188,6 +188,7 @@ pub struct CommandLedgerRecord {
     pub updated_at: String,
     pub turn_id: Option<String>,
     pub entry_id: Option<String>,
+    pub(crate) reached_scheduled: bool,
     details: Vec<CommandLedgerDetail>,
     payload_at_end: bool,
 }
@@ -272,7 +273,10 @@ impl CommandLedgerChange {
             Self::ClientRequestId(value) => record.client_request_id = value,
             Self::PayloadHash(value) => record.payload_hash = value,
             Self::Payload(value) => record.payload = value,
-            Self::Status(value) => record.status = value,
+            Self::Status(value) => {
+                record.reached_scheduled |= value == CommandLedgerStatus::Scheduled;
+                record.status = value;
+            }
             Self::AcceptedAt(value) => record.accepted_at = value,
             Self::TurnId(value) => record.turn_id = value,
             Self::EntryId(value) => record.entry_id = value,
@@ -934,6 +938,7 @@ impl CommandLedger {
                 state.captured_chat_deletion_receipts.shift_remove(&key);
                 record.payload = payload;
                 record.status = CommandLedgerStatus::Accepted;
+                record.reached_scheduled = false;
                 record.accepted_at = now.clone();
                 record.updated_at = now;
                 record.turn_id.clone_from(&input.turn_id);
@@ -983,6 +988,7 @@ impl CommandLedger {
             updated_at: now,
             turn_id: input.turn_id.clone(),
             entry_id: input.entry_id.clone(),
+            reached_scheduled: false,
             details: Vec::new(),
             payload_at_end: false,
         };

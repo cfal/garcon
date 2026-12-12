@@ -61,7 +61,7 @@ use crate::{
         AcceptedDirectInput, AcceptedExecutionCommand, ChatExecutionCommands,
         DirectInputPreparation, DirectInputScheduleOutcome, ExecutionOperationResult,
     },
-    workflow_control::{WorkflowControlGuard, WorkflowControlIdentity},
+    workflow_control::{WorkflowControlGuard, WorkflowControlIdentity, WorkflowControlTarget},
 };
 use garcon_remote_client::directory::AgentDirectory;
 
@@ -100,7 +100,10 @@ pub type ChatDeletionGuard = dyn Fn(&str) -> Result<(), DomainError>;
 
 enum DirectRunOrigin<'a> {
     Interactive,
-    Workflow(&'a WorkflowControlIdentity, WorkflowControlGuard),
+    Workflow(
+        (&'a WorkflowControlIdentity, &'a WorkflowControlTarget),
+        WorkflowControlGuard,
+    ),
     Script(
         crate::control_state::ScriptControlGuard,
         Box<dyn FnOnce(&str) + 'a>,
@@ -148,7 +151,7 @@ impl SessionCommands {
         &self,
         input: AgentRunCommandRequest,
         deadline: f64,
-        workflow: &WorkflowControlIdentity,
+        workflow: (&WorkflowControlIdentity, &WorkflowControlTarget),
         guard: WorkflowControlGuard,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
         self.submit_direct_run_locked_with(
