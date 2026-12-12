@@ -151,6 +151,24 @@ fn rejects_forged_profile_and_call_fields_without_changing_the_public_shapes() {
     ] {
         assert!(from_str::<ScriptProfile>(source).is_err(), "{source}");
     }
+    for (wire, expected) in [
+        (r#"{"kind":"silent"}"#, ScriptReturn::Silent),
+        (r#"{"kind":"null"}"#, ScriptReturn::Null),
+        (
+            r#"{"kind":"value","value":false}"#,
+            ScriptReturn::Value(ScriptValue::Bool(false)),
+        ),
+    ] {
+        assert_eq!(from_str::<ScriptReturn>(wire).unwrap(), expected);
+    }
+    for source in [
+        r#"{"kind":"silent","value":null}"#,
+        r#"{"kind":"null","value":null}"#,
+        r#"{"kind":"value","value":null}"#,
+        r#"{"kind":"value","value":true,"origin":"forged"}"#,
+    ] {
+        assert!(from_str::<ScriptReturn>(source).is_err(), "{source}");
+    }
 }
 
 fn assert_failed(request: &ScriptStepRequest, code: ScriptErrorCode) {

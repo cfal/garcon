@@ -71,7 +71,11 @@ pub enum ScriptStepReply {
     },
     Done {
         result: ScriptReturn,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
         persist: Option<ScriptObject>,
     },
     Emitted {
@@ -90,12 +94,30 @@ pub enum ScriptStepReply {
     tag = "kind",
     content = "value",
     rename_all = "camelCase",
-    deny_unknown_fields
+    from = "ScriptReturnInput"
 )]
 pub enum ScriptReturn {
     Silent,
     Null,
     Value(ScriptValue),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+enum ScriptReturnInput {
+    Silent {},
+    Null {},
+    Value { value: ScriptValue },
+}
+
+impl From<ScriptReturnInput> for ScriptReturn {
+    fn from(input: ScriptReturnInput) -> Self {
+        match input {
+            ScriptReturnInput::Silent {} => Self::Silent,
+            ScriptReturnInput::Null {} => Self::Null,
+            ScriptReturnInput::Value { value } => Self::Value(value),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
