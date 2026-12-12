@@ -45,3 +45,4 @@ pub mod store;
 pub mod token_fitting;
 pub mod transcript_export;
 pub mod transcript_rendering;
+pub mod workspace_reads;

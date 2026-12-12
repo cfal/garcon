@@ -99,6 +99,14 @@ impl ChatListProjector {
         &self,
         chat_id: &ChatId,
     ) -> Result<Option<ProjectedChatListEntry>, ChatListProjectionError> {
+        self.build_one_with_membership(chat_id, &self.membership_snapshot())
+    }
+
+    pub(crate) fn build_one_with_membership(
+        &self,
+        chat_id: &ChatId,
+        membership: &ChatListMembershipSnapshot,
+    ) -> Result<Option<ProjectedChatListEntry>, ChatListProjectionError> {
         let Some(session) = self.0.registry.get_chat(chat_id) else {
             return Ok(None);
         };
@@ -108,7 +116,7 @@ impl ChatListProjector {
             summary,
             &session,
             metadata.as_ref(),
-            &self.membership_snapshot(),
+            membership,
         )))
     }
 
