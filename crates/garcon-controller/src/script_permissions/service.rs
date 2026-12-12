@@ -2,7 +2,9 @@ use std::{rc::Rc, time::Duration};
 
 use async_trait::async_trait;
 use garcon_base::{KeyedLock, domain_error::DomainError, subscription::Subscription};
-use garcon_chats::store::{ChatRegistry, RegistryDurability, RegistryEvent, ScriptChatAuthority};
+use garcon_chats::store::{
+    ChatRegistry, RegistryDurability, RegistryError, RegistryEvent, ScriptChatAuthority,
+};
 use garcon_contract::{
     chat_id::ChatId,
     error_codes::ErrorCode,
@@ -44,7 +46,7 @@ pub(crate) struct ScriptPermissionService {
     authority: Rc<Authority>,
     pub(crate) broker: Rc<ScriptApprovalBroker>,
     chat_lock: Rc<KeyedLock>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 pub(crate) struct ScriptPermissionServiceDeps<'a> {
@@ -96,7 +98,8 @@ impl ScriptPermissionService {
             let wiring = Rc::downgrade(wiring);
             move |event| {
                 match event {
-                    RegistryEvent::ChatRemoved(chat, _) => {
+                    RegistryEvent::ChatRemoved(chat, _)
+                    | RegistryEvent::ChatScriptAuthorityUpdated(chat) => {
                         if let Some(broker) = broker.upgrade() {
                             broker.invalidate_chat(chat);
                         }
@@ -145,6 +148,14 @@ impl ScriptPermissionService {
                 }
             }
         }));
+        let dial_changes = authority.executors.on_availability_changed(Rc::new({
+            let broker = Rc::downgrade(&broker);
+            move |_, _| {
+                if let Some(broker) = broker.upgrade() {
+                    broker.invalidate_stale();
+                }
+            }
+        }));
         Rc::new(Self {
             authority,
             broker,
@@ -154,6 +165,7 @@ impl ScriptPermissionService {
                 ledger_changes,
                 settings_changes,
                 executor_changes,
+                dial_changes,
             ],
         })
     }
@@ -355,7 +367,7 @@ impl ScriptPermissionRoutes for ScriptPermissionService {
         let id = &request.chat_id;
         self.chat_lock
             .run_exclusive(
-                id,
+                &format!("chat:{id}"),
                 || async {
                     self.ensure_view(id, &CancellationToken::new()).await?;
                     let current = self.chat_snapshot(id)?;
@@ -388,7 +400,8 @@ impl ScriptPermissionRoutes for ScriptPermissionService {
                         .authority
                         .chats
                         .set_script_permissions(id, revision, request.script_permissions)
-                        .await?
+                        .await
+                        .map_err(chat_write_error)?
                         .ok_or_else(chat_missing)?;
                     if updated.durability != RegistryDurability::Durable {
                         self.broker.invalidate_chat(id);
@@ -450,4 +463,12 @@ fn approval_error(error: ScriptPolicyError) -> DomainError {
         409,
         false,
     )
+}
+
+fn chat_write_error(error: RegistryError) -> Box<dyn std::error::Error> {
+    match error {
+        RegistryError::Domain(error) => error.into(),
+        RegistryError::DurabilityUnknown(_) => unavailable().into(),
+        error => error.into(),
+    }
 }

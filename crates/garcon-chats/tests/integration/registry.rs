@@ -25,6 +25,7 @@ use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     chat_id::{ChatId, parse_chat_id},
     error_codes::ErrorCode,
+    script_permissions::{ScriptPermissionMode, ScriptPermissions},
     ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_interface::transcript::AgentNativeSessionRef;
@@ -426,6 +427,48 @@ async fn shutdown_flush_seals_an_idle_registry_before_the_future_is_polled() {
             );
         })
         .await;
+}
+
+#[tokio::test]
+async fn script_policy_waits_for_durability_and_refuses_a_stale_revision() {
+    LocalSet::new().run_until(async {
+        let directory = directory();
+        let writer = Rc::new(FaultWriter(Cell::new(Fault::None)));
+        let registry = ChatRegistry::open_with_options(directory.path(), ChatRegistryOptions {
+            writer: writer.clone(),
+            ..Default::default()
+        }).await.unwrap();
+        add(&registry, LOCAL);
+        registry.flush().await.unwrap();
+        let old = registry.script_policy(LOCAL).unwrap();
+        assert_eq!(old.script_permissions.mode(), ScriptPermissionMode::Global);
+        let published = Rc::new(Cell::new(0));
+        let _subscription = registry.subscribe(Rc::new({
+            let published = published.clone();
+            move |event| {
+                if matches!(event, RegistryEvent::ChatScriptPermissionsUpdated(_)) {
+                    published.set(published.get() + 1);
+                }
+                Ok(())
+            }
+        }));
+        writer.0.set(Fault::AfterRename);
+        let result = registry.set_script_permissions(LOCAL, old.revision, ScriptPermissions::OFF).await.unwrap().unwrap();
+        assert_eq!(result.durability, RegistryDurability::Unknown);
+        assert!(registry.script_policy(LOCAL).is_none());
+        assert_eq!(registry.get_chat(LOCAL).unwrap().script_permissions.mode(), ScriptPermissionMode::Global);
+        assert_eq!(published.get(), 0);
+        assert_eq!(registry.reconcile_unknown_durability(LOCAL).await, ReconciledDurability::Confirmed);
+        let result = registry.set_script_permissions(LOCAL, old.revision, ScriptPermissions::OFF).await.unwrap().unwrap();
+        assert_eq!(result.durability, RegistryDurability::Durable);
+        assert_eq!(published.get(), 1);
+        assert!(matches!(
+            registry.set_script_permissions(LOCAL, old.revision, ScriptPermissions::default()).await,
+            Err(RegistryError::Domain(error)) if error.code == ErrorCode::SCRIPT_POLICY_CHANGED
+        ));
+        let reopened = ChatRegistry::open(directory.path()).await.unwrap();
+        assert_eq!(reopened.script_policy(LOCAL).unwrap().script_permissions.mode(), ScriptPermissionMode::Off);
+    }).await;
 }
 
 #[tokio::test]

@@ -218,6 +218,11 @@ impl Update {
         if before.script_permissions != after.script_permissions {
             events.push(RegistryEvent::ChatScriptPermissionsUpdated(id.clone()));
         }
+        if before.agent_ownership_epoch != after.agent_ownership_epoch
+            || before.executor_id != after.executor_id
+        {
+            events.push(RegistryEvent::ChatScriptAuthorityUpdated(id.clone()));
+        }
         events
     }
 }
@@ -1024,7 +1029,9 @@ impl ChatRegistry {
             let Some(current) = state.snapshot.sessions.get_mut(&id) else {
                 return Ok(None);
             };
-            if update.project_path.is_some() && durability == RegistryDurability::Unknown {
+            if (update.project_path.is_some() || update.script_policy.is_some())
+                && durability == RegistryDurability::Unknown
+            {
                 return Ok(Some((
                     PhasedChatUpdate {
                         entry: candidate,

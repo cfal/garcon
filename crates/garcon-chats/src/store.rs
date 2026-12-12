@@ -79,6 +79,7 @@ pub enum RegistryEvent {
     ChatTagsUpdated(ChatId),
     ChatParentUpdated(ChatId),
     ChatScriptPermissionsUpdated(ChatId),
+    ChatScriptAuthorityUpdated(ChatId),
 }
 
 #[async_trait(?Send)]
