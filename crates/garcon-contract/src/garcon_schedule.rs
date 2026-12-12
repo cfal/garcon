@@ -121,10 +121,7 @@ pub fn parse_garcon_schedule_fields(
     } else {
         ScheduleForChatFirstRun::AfterInterval
     };
-    let action = garcon_schedule_action_content(body);
-    if utf16::len(&action) > SCHEDULED_PROMPT_MAX_LENGTH
-        || !scheduled_prompt_fits_rendered_limit(&action, None).ok()?
-    {
+    if !garcon_schedule_body_is_valid(body) {
         return None;
     }
     Some(GarconScheduleCommand {
@@ -135,6 +132,12 @@ pub fn parse_garcon_schedule_fields(
         busy_behavior,
         body: body.to_owned(),
     })
+}
+
+pub(crate) fn garcon_schedule_body_is_valid(body: &str) -> bool {
+    let action = garcon_schedule_action_content(body);
+    utf16::len(&action) <= SCHEDULED_PROMPT_MAX_LENGTH
+        && scheduled_prompt_fits_rendered_limit(&action, None).unwrap_or(false)
 }
 
 pub fn garcon_schedule_action_content(body: &str) -> String {

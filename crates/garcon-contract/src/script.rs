@@ -3,6 +3,7 @@ use std::io::{self, Write};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
+mod call_validation;
 mod functions;
 mod operations;
 pub mod preamble;

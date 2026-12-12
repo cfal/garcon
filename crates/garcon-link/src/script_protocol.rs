@@ -89,8 +89,10 @@ impl ScriptReplyShape {
             (_, ScriptStepReply::Failed { line, message, .. }) => {
                 *line != Some(0) && !message.is_empty() && message.len() <= MAX_SCRIPT_ERROR_BYTES
             }
-            (ReplyProfile::Interactive { .. }, ScriptStepReply::Need { index, .. }) => {
-                self.answered < SCRIPT_MAX_CALLS && *index as usize == self.answered
+            (ReplyProfile::Interactive { .. }, ScriptStepReply::Need { index, call }) => {
+                self.answered < SCRIPT_MAX_CALLS
+                    && *index as usize == self.answered
+                    && call.is_valid()
             }
             (
                 ReplyProfile::Interactive { persist: expected },
@@ -209,6 +211,137 @@ mod tests {
             persist: None,
         };
         assert!(shape.decode(&encode_reply(&large_result).unwrap()).is_err());
+    }
+
+    #[test]
+    fn need_checks_each_call_before_host_lookup() {
+        use garcon_contract::{
+            garcon_commands::{GARCON_MESSAGE_BODY_MAX_BYTES, MAX_GARCON_MESSAGE_RECIPIENTS},
+            garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES,
+            scheduled_prompts::SCHEDULED_PROMPT_MAX_LENGTH,
+        };
+
+        let shape = ScriptReplyShape::for_request(&interactive());
+        let chat = "1700000000000001";
+        let recipients = (0..=MAX_GARCON_MESSAGE_RECIPIENTS)
+            .map(|index| (1_700_000_000_000_001_u64 + index as u64).to_string())
+            .collect::<Vec<_>>();
+        let schedule = json!({
+            "kind":"schedule", "first_run":{"type":"after","minutes":1},
+            "busy":"queue", "body":"Sample"
+        });
+        let cases = [
+            (json!({"kind":"chat_id"}), vec![("origin", json!("forged"))]),
+            (
+                json!({"kind":"start_agent", "prompt":"Example", "title":"Sample", "model":"sample", "ref":"start-1"}),
+                vec![
+                    ("title", json!("bad\nline")),
+                    ("title", json!(" padded ")),
+                    ("executor_id", json!("not-an-executor")),
+                    ("agent_id", json!("\t")),
+                    ("provider_id", json!("x".repeat(257))),
+                    ("reasoning_effort", json!("\ninvalid")),
+                    ("ref", json!("not a ref")),
+                    (
+                        "prompt",
+                        json!("x".repeat(GARCON_START_PROMPT_MAX_BYTES + 1)),
+                    ),
+                ],
+            ),
+            (
+                json!({"kind":"resume_agent", "chat_id":chat, "prompt":"Example", "notify":false}),
+                vec![("prompt", json!("  ")), ("ref", json!("not a ref"))],
+            ),
+            (
+                json!({"kind":"stop_agent", "chat_id":chat, "remove":false}),
+                vec![("chat_id", json!("not-a-chat")), ("origin", json!(chat))],
+            ),
+            (
+                json!({"kind":"send_message", "recipients":[chat], "body":"Sample", "hide_sender":false}),
+                vec![
+                    ("recipients", json!(recipients)),
+                    ("recipients", json!([chat, chat])),
+                    ("recipients", json!([])),
+                    ("body", json!("x".repeat(GARCON_MESSAGE_BODY_MAX_BYTES + 1))),
+                ],
+            ),
+            (
+                schedule,
+                vec![
+                    ("first_run", json!({"type":"after","minutes":0.5})),
+                    ("first_run", json!({"type":"after-interval"})),
+                    (
+                        "first_run",
+                        json!({"type":"at","atUtc":"2026-12-12T00:00:01.000Z"}),
+                    ),
+                    ("interval_minutes", json!(0)),
+                    ("end_at", json!("2026-12-12T00:00:00.000Z")),
+                    ("body", json!("x".repeat(SCHEDULED_PROMPT_MAX_LENGTH))),
+                ],
+            ),
+            (
+                json!({"kind":"schedule", "first_run":{"type":"after-interval"}, "busy":"skip", "interval_minutes":5, "body":""}),
+                vec![(
+                    "first_run",
+                    json!({"type":"after-interval", "origin":"forged"}),
+                )],
+            ),
+            (
+                json!({"kind":"children", "limit":100, "offset":0}),
+                vec![("limit", json!(101)), ("offset", json!(u64::MAX))],
+            ),
+            (
+                json!({"kind":"list_chats", "limit":100, "offset":0}),
+                vec![("limit", json!(0)), ("filter", json!("x".repeat(4097)))],
+            ),
+            (
+                json!({"kind":"search_transcripts", "query":"sample", "sort":"relevance", "offset":0, "limit":5, "snippetLimit":1}),
+                vec![("query", json!(" ")), ("snippetLimit", json!(0))],
+            ),
+            (
+                json!({"kind":"read_chat", "chatId":chat, "limit":5}),
+                vec![("ordinal", json!(7)), ("transcriptViewId", json!("\n"))],
+            ),
+            (
+                json!({"kind":"ticket_write", "ref":"ticket-1", "payload":{"action":"create","input":{"title":"Sample"}}}),
+                vec![
+                    ("ref", json!(" padded ")),
+                    ("payload", json!({"action":"create","input":{"title":""}})),
+                ],
+            ),
+            (
+                json!({"kind":"ticket_read", "payload":{"action":"list","query":{"limit":5}}}),
+                vec![
+                    ("ref", json!("x".repeat(129))),
+                    ("payload", json!({"action":"list","query":{"limit":0}})),
+                    (
+                        "payload",
+                        json!({"action":"read","query":{"ticketId":"G-1","beforeCommentSequence":7}}),
+                    ),
+                    (
+                        "payload",
+                        json!({"action":"history","query":{"ticketId":"invalid"}}),
+                    ),
+                ],
+            ),
+        ];
+        let need = |call: &Value| {
+            Opaque::from_value(json!(
+                json!({"kind":"need","index":0,"call":call}).to_string()
+            ))
+        };
+        for (call, invalid_fields) in cases {
+            assert!(shape.decode(&need(&call)).is_ok(), "{}", call["kind"]);
+            for (name, invalid) in invalid_fields {
+                let mut forged = call.clone();
+                forged[name] = invalid;
+                assert!(
+                    shape.decode(&need(&forged)).is_err(),
+                    "{}.{name}",
+                    call["kind"]
+                );
+            }
+        }
     }
 
     #[test]

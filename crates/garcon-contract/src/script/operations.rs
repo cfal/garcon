@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::chat_id::ChatId;
 use crate::chat_modes::PermissionMode;
@@ -61,6 +61,7 @@ pub struct ScriptSendMessage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScriptSchedule {
+    #[serde(deserialize_with = "strict_first_run")]
     pub first_run: ScheduleForChatFirstRun,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interval_minutes: Option<u64>,
@@ -68,6 +69,28 @@ pub struct ScriptSchedule {
     pub end_at: Option<String>,
     pub busy: ScheduledPromptBusyBehavior,
     pub body: String,
+}
+
+fn strict_first_run<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<ScheduleForChatFirstRun, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(
+        tag = "type",
+        rename_all = "kebab-case",
+        rename_all_fields = "camelCase",
+        deny_unknown_fields
+    )]
+    enum FirstRun {
+        After { minutes: garcon_js::Number },
+        AfterInterval {},
+        At { at_utc: String },
+    }
+    Ok(match FirstRun::deserialize(deserializer)? {
+        FirstRun::After { minutes } => ScheduleForChatFirstRun::After { minutes },
+        FirstRun::AfterInterval {} => ScheduleForChatFirstRun::AfterInterval,
+        FirstRun::At { at_utc } => ScheduleForChatFirstRun::At { at_utc },
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

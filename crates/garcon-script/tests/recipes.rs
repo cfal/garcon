@@ -327,6 +327,7 @@ fn run_recipe(recipe: Recipe) {
             .insert_str(0, "args.patch.parent_id = tickets.clear\n");
     }
     let expected = expected_call(legacy(&recipe.xml));
+    assert!(expected.is_valid(), "{}", recipe.xml);
     let interrupt = Interrupt::new();
     let reply = step(&request, &interrupt);
     assert_eq!(
