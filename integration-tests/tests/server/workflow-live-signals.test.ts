@@ -4,6 +4,7 @@ import type {
   WorkflowTraceOperation,
 } from '../../../contract/workflow-types.js';
 import type { WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import type { TicketActivity, TicketPage, TicketSequencePage } from '../../../contract/tickets.js';
 import { withTimeout } from '../../support/deferred.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
 import { claudeText } from '../../support/fake-claude-model.js';
@@ -127,6 +128,51 @@ end }`;
     } finally {
       delivery.releaseText('Synthetic workflow delivery received.');
     }
+  }, { serverEnvironment: { GARCON_WORKFLOW_V2_LIVE: '1' } });
+}, 75_000);
+
+test('a trusted workflow retains one attributed ticket write and replays its read after restart', async () => {
+  await withIntegrationFixture('workflow-trusted-ticket', async fixture => {
+    await fixture.client.updateSettings({ features: { agentCommands: { enabled: false } } });
+    const data = `
+local proceed = user_decision { name="proceed", prompt="Continue?", choices={{id="yes"}} }
+return workflow { name="Record sample ticket", run=function()
+  local saved = tickets.create {title="Synthetic workflow ticket", project="sample"}
+  local original = tickets.read {ticket_id=saved.ticket_id}
+  proceed:ask({})
+  return {ticket_id=saved.ticket_id, original_title=original.ticket.title, revision=saved.revision}
+end }`;
+    const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
+    const intent: WorkflowPreviewRequest = {
+      source: { draft: { bundle: {
+        entry: 'main.lua', files: { 'main.lua': data }, semanticsVersion: 'garcon-workflows/2 lua-5.4',
+      } } }, inputs: {}, budget: { maxLaunches: 1 },
+      target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
+    };
+    const preview = await post<WorkflowPreviewResponse>('/preview', intent);
+    const { run } = await post<WorkflowRunResponse>('/runs', {
+      ...intent, previewDigest: preview.previewDigest, confirmBypass: false, requestId: crypto.randomUUID(),
+    });
+    const paused = await waitForRunDetail(fixture, run.runId, detail => detail.pending.length === 1);
+    const created = await fixture.client.get<TicketPage>('/api/v1/tickets?project=sample');
+    expect(created.items).toHaveLength(1);
+    const ticket = created.items[0];
+    const ticketId = encodeURIComponent(ticket.id);
+    const history = await fixture.client.get<TicketSequencePage<TicketActivity>>(`/api/v1/tickets/history?ticketId=${ticketId}`);
+    expect(history.items[0]?.actor).toMatchObject({ kind: 'user', workflowRunId: run.runId });
+    await fixture.client.post('/api/v1/tickets/mutate', {
+      requestId: crypto.randomUUID(), expectedStoreId: created.storeId,
+      payload: { action: 'update', ticketId: ticket.id, expectedRevision: ticket.revision, patch: { title: 'Changed later' } },
+    });
+    await fixture.restartGarcon();
+    await post('/runs/decide', {
+      runId: run.runId, operationId: paused.pending[0].operationId, requestId: crypto.randomUUID(), choice: 'yes', fields: {},
+    });
+    const done = await waitForRunDetail(fixture, run.runId, detail => detail.run.status === 'completed');
+    expect(done.result).toEqual({ ticket_id: ticket.id, original_title: 'Synthetic workflow ticket', revision: ticket.revision });
+    expect(done.budget.launchesUsed).toBe(0);
+    expect((await fixture.client.get<TicketPage>('/api/v1/tickets?project=sample')).items.map(item => item.title))
+      .toEqual(['Changed later']);
   }, { serverEnvironment: { GARCON_WORKFLOW_V2_LIVE: '1' } });
 }, 75_000);
 
