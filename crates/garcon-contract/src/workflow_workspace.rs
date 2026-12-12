@@ -6,9 +6,12 @@ use crate::{
     chat_types::ChatProcessingPhase,
     executors::ExecutorId,
     garcon_commands::{GARCON_MESSAGE_BODY_MAX_BYTES, MAX_GARCON_MESSAGE_RECIPIENTS},
+    garcon_schedule::{garcon_schedule_body_is_valid, parse_garcon_schedule_instant},
     garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES,
     garcon_ticket_result::TicketMutationReceipt,
-    script::{accepts_script_read, accepts_script_search},
+    schedule_duration::SCHEDULE_IN_MAX_DELAY_MINUTES,
+    scheduled_prompts::{ScheduleForChatFirstRun, ScheduledPromptBusyBehavior},
+    script::{ScriptSchedule, ScriptScheduledPrompt, accepts_script_read, accepts_script_search},
     script_result::{ScriptMessageEffect, ScriptMessageEffectStatus},
     ticket_commands::{TicketMutationPayload, TicketReadPayload},
     workspace_reads::{ReadChatRequest, ReadChatWindow, SearchTranscriptsRequest},
@@ -30,8 +33,9 @@ pub const WORKFLOW_READ_ACTION_ID: &str = "workspace:read_chat";
 pub const WORKFLOW_SEND_ACTION_ID: &str = "workspace:send_message";
 pub const WORKFLOW_RESUME_ACTION_ID: &str = "workspace:resume_agent";
 pub const WORKFLOW_STOP_ACTION_ID: &str = "workspace:stop_agent";
+pub const WORKFLOW_SCHEDULE_ACTION_ID: &str = "workspace:schedule";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -73,6 +77,10 @@ pub enum WorkflowWorkspaceCall {
     TicketWrite {
         #[serde(deserialize_with = "tickets::mutation")]
         payload: TicketMutationPayload,
+    },
+    SchedulePrompt {
+        chat_id: ChatId,
+        schedule: ScriptSchedule,
     },
 }
 
@@ -119,6 +127,22 @@ pub enum WorkflowWorkspaceResult {
     TicketWrite {
         receipt: TicketMutationReceipt,
     },
+    SchedulePrompt {
+        chat_id: ChatId,
+        outcome: WorkflowScheduleOutcome,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum WorkflowScheduleOutcome {
+    Scheduled { receipt: ScriptScheduledPrompt },
+    Uncertain { schedule_id: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,6 +170,9 @@ impl WorkflowWorkspaceResult {
                 .any(|receipt| receipt.status == ScriptMessageEffectStatus::Unknown),
             Self::ResumeAgent { uncertain, .. } => *uncertain,
             Self::StopAgent { outcome, .. } => *outcome == WorkflowStopOutcome::Failed,
+            Self::SchedulePrompt { outcome, .. } => {
+                matches!(outcome, WorkflowScheduleOutcome::Uncertain { .. })
+            }
             _ => false,
         }
     }
@@ -185,6 +212,7 @@ impl WorkflowWorkspaceCall {
             Self::StopAgent { .. } => WORKFLOW_STOP_ACTION_ID,
             Self::TicketRead { payload } => tickets::read_action_id(payload),
             Self::TicketWrite { .. } => WORKFLOW_TICKET_WRITE_ACTION_ID,
+            Self::SchedulePrompt { .. } => WORKFLOW_SCHEDULE_ACTION_ID,
         }
     }
 
@@ -195,7 +223,12 @@ impl WorkflowWorkspaceCall {
                 | Self::ResumeAgent { .. }
                 | Self::StopAgent { .. }
                 | Self::TicketWrite { .. }
+                | Self::SchedulePrompt { .. }
         )
+    }
+
+    pub fn uses_launch_credit(&self) -> bool {
+        matches!(self, Self::ResumeAgent { .. } | Self::SchedulePrompt { .. })
     }
 
     pub fn is_valid(&self) -> bool {
@@ -224,6 +257,7 @@ impl WorkflowWorkspaceCall {
             Self::StopAgent { turn_id, .. } => turn_id.as_deref().is_none_or(valid_turn),
             Self::TicketRead { payload } => tickets::valid_read(payload),
             Self::TicketWrite { payload } => tickets::valid_mutation(payload),
+            Self::SchedulePrompt { schedule, .. } => valid_schedule(schedule),
         }
     }
 
@@ -330,6 +364,33 @@ impl WorkflowWorkspaceCall {
             (Self::TicketWrite { payload }, WorkflowWorkspaceResult::TicketWrite { receipt }) => {
                 tickets::accepts_mutation(payload, receipt)
             }
+            (
+                Self::SchedulePrompt { chat_id, schedule },
+                WorkflowWorkspaceResult::SchedulePrompt {
+                    chat_id: actual,
+                    outcome,
+                },
+            ) => {
+                chat_id == actual
+                    && match outcome {
+                        WorkflowScheduleOutcome::Scheduled { receipt } => {
+                            crate::garcon_command_results::is_command_uuid(&receipt.schedule_id)
+                                && valid_schedule_date(&receipt.next_run_at)
+                                && match &schedule.first_run {
+                                    ScheduleForChatFirstRun::At { at_utc } => {
+                                        &receipt.next_run_at == at_utc
+                                    }
+                                    _ => true,
+                                }
+                                && receipt.interval_minutes == schedule.interval_minutes
+                                && receipt.end_at == schedule.end_at
+                                && receipt.busy == schedule.busy
+                        }
+                        WorkflowScheduleOutcome::Uncertain { schedule_id } => {
+                            crate::garcon_command_results::is_command_uuid(schedule_id)
+                        }
+                    }
+            }
             _ => false,
         }
     }
@@ -337,6 +398,28 @@ impl WorkflowWorkspaceCall {
 
 fn valid_turn(turn_id: &str) -> bool {
     !turn_id.is_empty() && turn_id.len() <= 128 && !turn_id.chars().any(char::is_control)
+}
+
+fn valid_schedule_date(instant: &str) -> bool {
+    parse_garcon_schedule_instant(instant).as_deref() == Some(instant)
+}
+
+fn valid_schedule(request: &ScriptSchedule) -> bool {
+    if request.busy != ScheduledPromptBusyBehavior::Skip
+        || !garcon_schedule_body_is_valid(&request.body)
+        || request.interval_minutes.is_some()
+        || request.end_at.is_some()
+    {
+        return false;
+    }
+    match &request.first_run {
+        ScheduleForChatFirstRun::After { minutes } => {
+            garcon_js::is_safe_integer(minutes.0)
+                && (1.0..=SCHEDULE_IN_MAX_DELAY_MINUTES as f64).contains(&minutes.0)
+        }
+        ScheduleForChatFirstRun::At { at_utc } => valid_schedule_date(at_utc),
+        ScheduleForChatFirstRun::AfterInterval => false,
+    }
 }
 
 #[cfg(test)]

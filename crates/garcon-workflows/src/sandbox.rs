@@ -7,6 +7,8 @@ use garcon_contract::{
     chat_search::{
         CHAT_SEARCH_DEFAULT_PAGE_SIZE, CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT, ChatSearchSort,
     },
+    garcon_schedule::parse_garcon_schedule_fields,
+    script::ScriptSchedule,
     ticket_commands::{TicketAction, TicketReadPayload, parse_ticket_mutation_payload},
     ticket_query::{parse_ticket_history_query, parse_ticket_list_query, parse_ticket_read_query},
     workflow_workspace::{MAX_WORKFLOW_CHAT_PAGE, WorkflowWorkspaceCall},
@@ -393,6 +395,13 @@ fn capture_function(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Function> {
                         source: host.source_ref(lua),
                     }
                 }
+                "schedule" if !host.bundle.semantics_version().is_v1() => {
+                    host.require_phase(lua, Phase::Run, &method)?;
+                    Request::Workspace {
+                        call: capture_schedule(lua, &host, &first, &second)?,
+                        source: host.source_ref(lua),
+                    }
+                }
                 "checkpoint" if !host.bundle.semantics_version().is_v1() => {
                     host.require_phase(lua, Phase::Run, "wf:checkpoint")?;
                     run_receiver(lua, &host, &receiver, "checkpoint")?;
@@ -658,6 +667,63 @@ fn capture_ticket(
         }
     };
     Ok(WorkflowWorkspaceCall::TicketRead { payload })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScheduleOptions {
+    after: Option<String>,
+    at: Option<String>,
+    busy: String,
+    body: String,
+}
+
+fn capture_schedule(
+    lua: &Lua,
+    host: &Host,
+    first: &LuaValue,
+    second: &LuaValue,
+) -> mlua::Result<WorkflowWorkspaceCall> {
+    let invalid = || {
+        host.located(
+            lua,
+            "schedule requires a chat ID, one due time or delay, and busy = 'skip'",
+        )
+    };
+    let LuaValue::String(chat) = first else {
+        return Err(invalid());
+    };
+    if chat.as_bytes().len() > 32 {
+        return Err(invalid());
+    }
+    let chat_id =
+        ChatId::parse_str(&chat.to_str().map_err(|_| invalid())?).map_err(|_| invalid())?;
+    let opts: ScheduleOptions = serde_json::from_value(serde_json::Value::Object(
+        host.convert_record(lua, second, "schedule options")?
+            .into_iter()
+            .collect(),
+    ))
+    .map_err(|_| invalid())?;
+    let parsed = parse_garcon_schedule_fields(
+        opts.after.as_deref(),
+        opts.at.as_deref(),
+        None,
+        None,
+        Some(&opts.busy),
+        &opts.body,
+    )
+    .ok_or_else(invalid)?;
+    let call = WorkflowWorkspaceCall::SchedulePrompt {
+        chat_id,
+        schedule: ScriptSchedule {
+            first_run: parsed.first_run,
+            interval_minutes: parsed.interval_minutes,
+            end_at: parsed.end_at_utc,
+            busy: parsed.busy_behavior,
+            body: parsed.body,
+        },
+    };
+    call.is_valid().then_some(call).ok_or_else(invalid)
 }
 
 fn run_receiver(lua: &Lua, host: &Host, receiver: &LuaValue, method: &str) -> mlua::Result<()> {
@@ -983,6 +1049,10 @@ if host.workflow_v2 then
   end
   env.stop_agent = function(chat_id, turn_id)
     capture("stop_agent", nil, chat_id, turn_id)
+    return yield()
+  end
+  env.schedule = function(chat_id, options)
+    capture("schedule", nil, chat_id, options)
     return yield()
   end
   local tickets = {}

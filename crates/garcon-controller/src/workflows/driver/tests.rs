@@ -631,6 +631,7 @@ struct Composed {
 pub(crate) struct FakeWorkspace {
     calls: RefCell<Vec<WorkflowWorkspaceCall>>,
     hold: RefCell<Option<oneshot::Receiver<()>>>,
+    scheduled: Cell<usize>,
     sent: Cell<usize>,
     uncertain_send: Cell<bool>,
     resume_fence: RefCell<Option<Rc<dyn Fn() -> bool>>>,
@@ -691,6 +692,25 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
                         }
                     })
                     .collect(),
+            }
+            .into());
+        }
+        if let WorkflowWorkspaceCall::SchedulePrompt { chat_id, schedule } = call {
+            if !(context.dispatch_allowed)() {
+                return Err(ManagedDispatchError::Refused(revoked().into()).into());
+            }
+            self.scheduled.set(self.scheduled.get() + 1);
+            return Ok(WorkflowWorkspaceResult::SchedulePrompt {
+                chat_id: chat_id.clone(),
+                outcome: garcon_contract::workflow_workspace::WorkflowScheduleOutcome::Scheduled {
+                    receipt: garcon_contract::script::ScriptScheduledPrompt {
+                        schedule_id: "00000000-0000-4000-8000-000000000001".into(),
+                        next_run_at: "2027-01-01T00:00:00.000Z".into(),
+                        interval_minutes: None,
+                        end_at: None,
+                        busy: schedule.busy,
+                    },
+                },
             }
             .into());
         }

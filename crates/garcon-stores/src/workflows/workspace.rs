@@ -37,7 +37,8 @@ pub(super) fn settlement(
             | WorkflowWorkspaceResult::ResumeAgent { .. }
             | WorkflowWorkspaceResult::StopAgent { .. }
             | WorkflowWorkspaceResult::TicketRead { .. }
-            | WorkflowWorkspaceResult::TicketWrite { .. },
+            | WorkflowWorkspaceResult::TicketWrite { .. }
+            | WorkflowWorkspaceResult::SchedulePrompt { .. },
             None,
         ) => {}
         (

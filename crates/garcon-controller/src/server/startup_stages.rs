@@ -293,6 +293,7 @@ pub(super) fn compose_features<'r>(
             chats,
             chat_ids: chat_ids.clone(),
             providers: providers.access(),
+            scheduled: scheduled.clone(),
             clock: clock.clone(),
         })?);
     scheduled.bind_workflows(workflows);

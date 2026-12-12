@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use garcon_base::{domain_error::DomainError, interactive_deadline::interactive_deadline};
 use garcon_chats::{
     agent_command_composition::InterAgentMessageComposition,
+    agent_schedule_controller::AgentScheduleError,
     chat_list_projector::ChatListProjector,
     chat_message_reader::TranscriptPageReader,
     store::ChatRegistry,
@@ -20,8 +21,8 @@ use garcon_contract::{
     script::script_fits_encoded,
     workflow_workspace::{
         MAX_WORKFLOW_WORKSPACE_RESULT_BYTES, WorkflowChatSummary, WorkflowPage,
-        WorkflowStopOutcome, WorkflowTicketReadResult, WorkflowWorkspaceCall,
-        WorkflowWorkspaceResult,
+        WorkflowScheduleOutcome, WorkflowStopOutcome, WorkflowTicketReadResult,
+        WorkflowWorkspaceCall, WorkflowWorkspaceResult,
     },
     workflows::WorkflowData,
     workspace_reads::{ListChatsPage, ListChatsRequest},
@@ -43,6 +44,8 @@ use garcon_stores::workflows::{
     },
 };
 use tokio_util::sync::CancellationToken;
+
+use crate::scheduled_prompts::ScheduledPrompts;
 
 use super::{
     PassEnd, WorkflowDriver, bounded, diagnostic,
@@ -94,6 +97,7 @@ pub(crate) struct WorkspaceWorkflowAdapter {
     pub(crate) messages: InterAgentMessageComposition,
     pub(crate) controls: Rc<WorkflowChatControls>,
     pub(crate) tickets: Rc<OnceCell<Rc<TicketRuntime>>>,
+    pub(crate) scheduled: Rc<ScheduledPrompts>,
 }
 
 const WORKSPACE_READ_LIMIT: usize = MAX_WORKFLOW_WORKSPACE_RESULT_BYTES - 64;
@@ -165,7 +169,7 @@ impl WorkflowDriver {
         snapshot: &RunSnapshot,
         cancel: &Rc<CancellationToken>,
     ) -> PassEnd {
-        let claimed = if matches!(call, WorkflowWorkspaceCall::ResumeAgent { .. }) {
+        let claimed = if call.uses_launch_credit() {
             self.deps
                 .journal
                 .claim_workspace_launch(run_id.into(), operation_id.into())
@@ -630,6 +634,44 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 .await
                 .map_err(ticket_error)?;
                 Ok(WorkflowWorkspaceResult::TicketWrite { receipt }.into())
+            }
+            WorkflowWorkspaceCall::SchedulePrompt { chat_id, schedule } => {
+                let check =
+                    self.non_bypass_targets(std::slice::from_ref(chat_id), dispatch_allowed)?;
+                let identity = WorkflowControlIdentity {
+                    run_id: run_id.into(),
+                    operation_id: operation_id.into(),
+                    attempt,
+                    approved_by: approved_by.into(),
+                };
+                let fence = WorkflowControlFence {
+                    deadline: interactive_deadline(),
+                    signal: signal.clone(),
+                    is_current: check,
+                };
+                let target = self
+                    .controls
+                    .capture_target(chat_id.clone(), &fence)
+                    .await
+                    .map_err(ManagedDispatchError::Refused)?;
+                let outcome = match self
+                    .scheduled
+                    .schedule_from_workflow(identity, target, schedule.clone(), fence)
+                    .await
+                {
+                    Ok(receipt) => WorkflowScheduleOutcome::Scheduled { receipt },
+                    Err(AgentScheduleError::OutcomeUnknown { schedule_id, .. }) => {
+                        WorkflowScheduleOutcome::Uncertain { schedule_id }
+                    }
+                    Err(AgentScheduleError::Failed(error)) => {
+                        return Err(ManagedDispatchError::Refused(error).into());
+                    }
+                };
+                Ok(WorkflowWorkspaceResult::SchedulePrompt {
+                    chat_id: chat_id.clone(),
+                    outcome,
+                }
+                .into())
             }
         }
     }

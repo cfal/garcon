@@ -5,7 +5,8 @@ use garcon_contract::garcon_workflow_signal::{WORKFLOW_SIGNAL_KEY_MAX_BYTES, is_
 use garcon_contract::script::script_fits_encoded;
 use garcon_contract::workflow_workspace::{
     MAX_WORKFLOW_WORKSPACE_RESULT_BYTES, WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID,
-    WorkflowTicketReadResult, WorkflowWorkspaceCall, WorkflowWorkspaceResult,
+    WorkflowScheduleOutcome, WorkflowTicketReadResult, WorkflowWorkspaceCall,
+    WorkflowWorkspaceResult,
 };
 use garcon_contract::workflows::{
     WORKFLOW_TIMER_ACTION_ID, WorkflowActionKind, WorkflowCause, WorkflowData, WorkflowDiagnostic,
@@ -1454,6 +1455,23 @@ impl Engine {
                                 "Could not project the ticket mutation receipt.",
                             )
                         })?;
+                        self.complete_host_operation(index, attempt, value)
+                    }
+                    WorkflowWorkspaceResult::SchedulePrompt { outcome, .. } => {
+                        let WorkflowScheduleOutcome::Scheduled { receipt } = outcome else {
+                            return Err(Rejection::new(
+                                DiagnosticCode::ObservationRejected,
+                                "A known schedule result needs a receipt.",
+                            ));
+                        };
+                        if entry.checkpoint.is_some() {
+                            return Err(Rejection::new(
+                                DiagnosticCode::ObservationRejected,
+                                "A schedule receipt cannot carry a checkpoint.",
+                            ));
+                        }
+                        let value = json!({"schedule_id": receipt.schedule_id,
+                            "next_run_at": receipt.next_run_at, "busy": receipt.busy});
                         self.complete_host_operation(index, attempt, value)
                     }
                     WorkflowWorkspaceResult::CaptureCheckpoint {

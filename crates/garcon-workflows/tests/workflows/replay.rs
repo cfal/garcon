@@ -665,6 +665,51 @@ end }"#;
 }
 
 #[test]
+fn v2_schedules_replay_typed_receipts_without_accepting_queue_or_recurrence() {
+    let source = |options: &str| {
+        format!(
+            r#"
+return workflow {{name="Prompt schedule", run=function()
+  local saved = schedule("1700000000000001", {{after="4h",{options},body="Check the sample."}})
+  return saved.schedule_id
+end}}"#
+        )
+    };
+    let schedule_id = "00000000-0000-4000-8000-000000000001";
+    let scenario = |options, outcome| {
+        let mut input = request(
+            &source(options),
+            json!({}),
+            json!([fixture(
+                &[],
+                "workspace:schedule",
+                1,
+                json!({"workspace":{"result":{"kind":"schedulePrompt","chatId":"1700000000000001","outcome":outcome}}})
+            )]),
+        );
+        input.bundle.semantics_version = WorkflowSemanticsVersion::V2;
+        input
+    };
+    let receipt = json!({"status":"scheduled","receipt":{
+        "schedule_id":schedule_id,"next_run_at":"2026-12-12T20:00:00.000Z","busy":"skip",
+    }});
+    let done = simulate(&scenario("busy='skip'", receipt.clone()));
+    assert_status(&done.response, WorkflowSimulationStatus::Completed);
+    assert_eq!(done.response.result, Some(json!(schedule_id)));
+    for options in ["busy='queue'", "busy='skip',every='1d'"] {
+        let refused = simulate(&scenario(options, receipt.clone()));
+        assert_status(&refused.response, WorkflowSimulationStatus::Error);
+        assert!(refused.response.trace.is_empty());
+    }
+    let unknown = simulate(&scenario(
+        "busy='skip'",
+        json!({"status":"uncertain","scheduleId":schedule_id}),
+    ));
+    assert_status(&unknown.response, WorkflowSimulationStatus::Unknown);
+    assert!(unknown.response.result.is_none());
+}
+
+#[test]
 fn v2_ticket_create_needs_an_explicit_project_and_replays_the_receipt() {
     let source = |project: &str| {
         format!(

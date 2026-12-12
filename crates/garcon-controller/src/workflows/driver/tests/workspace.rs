@@ -76,6 +76,70 @@ end }"#,
     });
 }
 
+const SCHEDULE: &str = r#"
+return workflow {name="Schedule", run=function()
+  return schedule("1700000000000001", {at="2027-01-01T00:00:00Z",busy="skip",body="Check the sample."})
+end}"#;
+
+#[test]
+fn exhausted_schedule_does_not_claim_or_submit_a_prompt() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness
+            .start_version(SCHEDULE, 0, WorkflowSemanticsVersion::V2)
+            .await;
+        harness.driver.wake(RUN);
+        harness
+            .until_operations("schedule is budget limited", |ops| {
+                ops.iter()
+                    .any(|op| op.status == WorkflowOperationStatus::BudgetLimited)
+            })
+            .await;
+        until("driver idle", || {
+            !harness.driver.passes.borrow().contains_key(RUN)
+        })
+        .await;
+        assert!(harness.attempts().await.is_empty());
+        assert!(harness.workspace.calls.borrow().is_empty());
+        assert_eq!(harness.run().await.summary.budget.launches_used, 0);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn schedule_spends_one_credit_at_claim_and_stop_revokes_a_waiting_write() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness
+            .start_version(SCHEDULE, 1, WorkflowSemanticsVersion::V2)
+            .await;
+        let (release, held) = oneshot::channel();
+        harness.workspace.hold.replace(Some(held));
+        harness.driver.wake(RUN);
+        until("claimed schedule waiting for custody", || {
+            harness.workspace.calls.borrow().len() == 1
+        })
+        .await;
+        let attempts = harness.attempts().await;
+        assert_eq!(attempts.len(), 1);
+        assert!(attempts[0].reservation.is_none());
+        assert_eq!(harness.run().await.summary.budget.launches_used, 1);
+        let fence = harness.driver.fence(RUN);
+        assert!(harness.stop().await.is_empty());
+        harness.driver.cancel_workspace_call(RUN);
+        drop(fence);
+        release.send(()).unwrap();
+        until("driver idle after Stop", || {
+            !harness.driver.passes.borrow().contains_key(RUN)
+        })
+        .await;
+        assert_eq!(harness.workspace.scheduled.get(), 0);
+        assert_eq!(harness.run().await.summary.status, RunStatus::Stopped);
+        assert_eq!(harness.run().await.summary.budget.launches_used, 1);
+        harness.close().await;
+    });
+}
+
 #[test]
 fn only_v2_manual_runs_may_use_the_approved_fork_destination_permissions() {
     use super::super::pass::fork_permissions;

@@ -112,7 +112,14 @@ export type WorkflowWorkspaceResult = {
       | { kind: 'list'; data: TicketPage }
       | { kind: 'read'; data: TicketDetail }
       | { kind: 'history'; data: TicketSequencePage<TicketActivity> } }
-  | { kind: 'ticketWrite'; receipt: TicketMutationReceipt };
+  | { kind: 'ticketWrite'; receipt: TicketMutationReceipt }
+  | { kind: 'schedulePrompt'; chatId: string; outcome: WorkflowScheduleOutcome };
+
+export type WorkflowScheduleOutcome =
+  | { status: 'scheduled'; receipt: {
+      schedule_id: string; next_run_at: string; busy: 'skip';
+    } }
+  | { status: 'uncertain'; scheduleId: string };
 
 export type WorkflowStopOutcome = 'not-current' | 'already-idle' | 'interrupt-requested' | 'failed';
 

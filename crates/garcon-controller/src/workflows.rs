@@ -50,6 +50,7 @@ use garcon_stores::{
 use tokio_util::task::TaskTracker;
 
 use crate::chat_surface::StartedChatSurface;
+use crate::scheduled_prompts::ScheduledPrompts;
 use authoring::{AUTHORING_BUDGET, WorkflowAuthoringService};
 use driver::{
     DriverDeps, WorkflowDriver, WorkspaceWorkflowAdapter, dispatch::ManagedExecutionAdapter,
@@ -137,6 +138,7 @@ pub(crate) struct WorkflowDeps<'a> {
     pub(crate) chats: &'a StartedChatSurface,
     pub(crate) chat_ids: Rc<ChatIdAllocator>,
     pub(crate) providers: Rc<ApiProviderAccess>,
+    pub(crate) scheduled: Rc<ScheduledPrompts>,
     pub(crate) clock: Rc<dyn Clock>,
 }
 
@@ -165,6 +167,7 @@ impl WorkflowFeatures {
             chats,
             chat_ids,
             providers,
+            scheduled,
             clock,
         } = deps;
         let evaluator: Arc<dyn WorkflowEvaluator> = Arc::new(LuaWorkflowEvaluator);
@@ -200,15 +203,30 @@ impl WorkflowFeatures {
                     .is_some_and(|policy| policy.master_enabled && policy.scripts_enabled)
             }
         });
-        let live = journal.opened.map(|(journal, opened)| {
+        let live = journal.opened.map(|opened| {
+            let workspace = Rc::new(WorkspaceWorkflowAdapter {
+                registry: chats.registry(),
+                projector: chats.execution.start_commands.projector.projector.clone(),
+                forks: chats.fork_handoff.fork.clone(),
+                pages: chats.transcript_reader(),
+                search: chats.workflow_search_index(),
+                messages: chats.inter_agent_messages().clone(),
+                tickets: tickets.clone(),
+                scheduled,
+                controls: garcon_execution::workflow_control::WorkflowChatControls::new(
+                    chats.execution.session_commands.clone(),
+                    chats.execution.runtime.coordinator.clone(),
+                    chats.executors().clone(),
+                    chats.ownership.clone(),
+                ),
+            });
             compose_live(
                 chats,
-                journal,
                 opened,
                 chat_ids,
                 launch.clone(),
                 clock.clone(),
-                tickets.clone(),
+                workspace,
                 emit_enabled.clone(),
             )
         });
@@ -314,12 +332,11 @@ impl WorkflowFeatures {
 
 fn compose_live(
     chats: &StartedChatSurface,
-    journal: Rc<WorkflowJournal>,
-    opened: OpenedJournal,
+    (journal, opened): (Rc<WorkflowJournal>, OpenedJournal),
     chat_ids: Rc<ChatIdAllocator>,
     launch: Rc<dyn LaunchContext>,
     clock: Rc<dyn Clock>,
-    tickets: Rc<OnceCell<Rc<TicketRuntime>>>,
+    workspace: Rc<WorkspaceWorkflowAdapter>,
     emit_enabled: Rc<dyn Fn() -> bool>,
 ) -> Rc<LiveWorkflows> {
     let observer = ManagedTurnObserver::new(
@@ -341,21 +358,7 @@ fn compose_live(
     let driver = WorkflowDriver::new(DriverDeps {
         journal: journal.clone(),
         clock,
-        workspace: Rc::new(WorkspaceWorkflowAdapter {
-            registry: registry.clone(),
-            projector: chats.execution.start_commands.projector.projector.clone(),
-            forks: chats.fork_handoff.fork.clone(),
-            pages: chats.transcript_reader(),
-            search: chats.workflow_search_index(),
-            messages: chats.inter_agent_messages().clone(),
-            tickets,
-            controls: garcon_execution::workflow_control::WorkflowChatControls::new(
-                chats.execution.session_commands.clone(),
-                chats.execution.runtime.coordinator.clone(),
-                chats.executors().clone(),
-                chats.ownership.clone(),
-            ),
-        }),
+        workspace,
         managed,
         admission: Rc::new(WorkspaceLaunchAdmission { launch }) as Rc<dyn LaunchAdmission>,
         allocate_chat_id: Rc::new(move || chat_ids.allocate(|id| registry.has_chat(id))),

@@ -5,7 +5,9 @@ use garcon_contract::{
         WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES, WORKFLOW_SIGNALS_PER_MESSAGE_MAX, is_item_key,
         is_signal_name,
     },
-    workflow_workspace::{WORKFLOW_RESUME_ACTION_ID, WORKFLOW_STOP_ACTION_ID},
+    workflow_workspace::{
+        WORKFLOW_RESUME_ACTION_ID, WORKFLOW_SCHEDULE_ACTION_ID, WORKFLOW_STOP_ACTION_ID,
+    },
     workflows::{
         WorkflowAction, WorkflowActionKind, WorkflowAgentAdmission, WorkflowCause, WorkflowData,
         WorkflowDiagnostic, WorkflowOperationKind, WorkflowOperationStatus, WorkflowSeverity,
@@ -638,7 +640,10 @@ fn is_launch(kind: WorkflowOperationKind) -> bool {
 
 fn is_workspace_launch(operation: &OperationState) -> bool {
     operation.kind == WorkflowOperationKind::Workspace
-        && operation.action_id == WORKFLOW_RESUME_ACTION_ID
+        && matches!(
+            operation.action_id.as_str(),
+            WORKFLOW_RESUME_ACTION_ID | WORKFLOW_SCHEDULE_ACTION_ID
+        )
 }
 
 fn charge(db: &Connection, run_id: &str, action_id: &str) -> FaultResult<bool> {
