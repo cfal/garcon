@@ -287,12 +287,20 @@ impl HttpControllerCliRoutes {
         }
         let registry = self.registry.clone().ok_or_else(scope_denied)?;
         let origin = origin.to_owned();
+        let reparent = request.operation.as_str() == "PUT /api/v1/chats/parent";
         let check = Rc::new(move || {
-            let allowed = chats.iter().all(|chat| {
+            let in_scope = |chat: &ChatId| {
                 registry.get_chat(chat).is_some_and(|entry| {
                     effective_executor_id(entry.executor_id.as_deref()) == origin
                 })
-            });
+            };
+            let allowed = chats.iter().all(in_scope)
+                && (!reparent
+                    || registry
+                        .get_chat(&chats[0])
+                        .and_then(|entry| entry.parent_chat_id)
+                        .as_ref()
+                        .is_none_or(in_scope));
             if allowed { Ok(()) } else { Err(scope_denied()) }
         });
         check()?;
@@ -347,7 +355,8 @@ fn explicit_targets(request: &CliHttpRequest) -> Result<(Vec<String>, Vec<ChatId
             chats.push(chat(body["chatId"].as_str())?);
             if body.get("handoff").is_some_and(|value| !value.is_null()) {
                 executors.push(executor(
-                    body.pointer("/handoff/target/executorId").ok_or_else(scope_denied)?
+                    body.pointer("/handoff/target/executorId")
+                        .ok_or_else(scope_denied)?,
                 )?);
             }
         }

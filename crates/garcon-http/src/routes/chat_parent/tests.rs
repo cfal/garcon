@@ -81,6 +81,15 @@ async fn fixture(root: &Path, writer: Rc<Writer>) -> Rc<ChatParentMutationServic
 }
 
 async fn put(routes: &RouteMap<Route>, body: Value) -> (u16, Value) {
+    put_as(
+        routes,
+        body,
+        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+    )
+    .await
+}
+
+async fn put_as(routes: &RouteMap<Route>, body: Value, context: HttpRouteContext) -> (u16, Value) {
     let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
     let request = Request::put(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
@@ -89,14 +98,9 @@ async fn put(routes: &RouteMap<Route>, body: Value) -> (u16, Value) {
             Default::default(),
         ))
         .unwrap();
-    let reply = invoke_raw_route(
-        &routes[PATH][&Method::PUT],
-        request,
-        url,
-        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
-    )
-    .await
-    .unwrap();
+    let reply = invoke_raw_route(&routes[PATH][&Method::PUT], request, url, context)
+        .await
+        .unwrap();
     let RouteBody::Buffered(Some(body)) = reply.body() else {
         panic!("expected JSON");
     };
@@ -142,6 +146,49 @@ async fn passes_only_validated_desired_state_to_the_service() {
             );
             assert_eq!(writer.writes.get(), 1);
             assert!(saved_parent(root.path()).await.is_null());
+            service.drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn delegated_authority_is_rechecked_at_the_parent_write() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let writer = Rc::new(Writer {
+                writes: Cell::new(0),
+                refuse: false,
+            });
+            let service = fixture(root.path(), writer.clone()).await;
+            let routes = create_chat_parent_routes(service.clone());
+            let checked = Rc::new(Cell::new(false));
+            let context = HttpRouteContext::delegated(
+                "11111111-1111-4111-8111-111111111111".into(),
+                ([127, 0, 0, 1], 0).into(),
+                move || {
+                    if checked.replace(true) {
+                        Err(garcon_base::domain_error::DomainError::new(
+                            garcon_contract::error_codes::ErrorCode::CLI_ACCESS_DENIED,
+                            "The parent is no longer on the authenticated executor",
+                            403,
+                            false,
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                },
+            );
+            let (status, body) = put_as(
+                &routes,
+                json!({"chatId":CHILD,"parentChatId":null}),
+                context,
+            )
+            .await;
+            assert_eq!(status, 403);
+            assert_eq!(body["errorCode"], "CLI_ACCESS_DENIED");
+            assert_eq!(writer.writes.get(), 0);
+            assert_eq!(saved_parent(root.path()).await, PARENT);
             service.drain().await;
         })
         .await;

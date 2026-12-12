@@ -26,6 +26,7 @@ use super::{
     RegistryError, RegistryEvent, State, provider_ids,
 };
 use crate::{
+    chat_parent_mutation_service::ChatParentAuthority,
     debounced_save::DebouncedSave,
     registry_contracts::{
         CarryOverMigrationQuarantine, CarryOverSegmentRef, ChatRegistryEntry, EntryField,
@@ -925,15 +926,22 @@ impl ChatRegistry {
         id: &str,
         parent: Option<ChatId>,
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
+        self.set_delegation_parent_with_authority(id, parent, None)
+            .await
+    }
+
+    pub(crate) async fn set_delegation_parent_with_authority(
+        self: &Rc<Self>,
+        id: &str,
+        parent: Option<ChatId>,
+        authority: Option<ChatParentAuthority>,
+    ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
         ChatId::parse_str(id).map_err(crate::registry_entry_codec::RegistryCodecError::from)?;
-        self.update_phased(
-            id,
-            Update {
-                parent: Some(parent),
-                ..Default::default()
-            },
-        )
-        .await
+        let update = Update {
+            parent: Some(parent),
+            ..Default::default()
+        };
+        self.track_phased_update(id, update, authority).await
     }
 
     async fn update_phased(
@@ -941,10 +949,19 @@ impl ChatRegistry {
         id: &str,
         update: Update,
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
+        self.track_phased_update(id, update, None).await
+    }
+
+    async fn track_phased_update(
+        self: &Rc<Self>,
+        id: &str,
+        update: Update,
+        authority: Option<ChatParentAuthority>,
+    ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
         let owner = self.clone();
         let id = id.to_owned();
         self.writes
-            .run_started(async move { owner.write_phased(&id, update).await })
+            .run_started(async move { owner.write_phased(&id, update, authority).await })
             .await
     }
 
@@ -952,8 +969,12 @@ impl ChatRegistry {
         &self,
         id: &str,
         update: Update,
+        authority: Option<ChatParentAuthority>,
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
         let _lock = self.persistence.lock(&self.write_lock).await?;
+        if let Some(check) = authority {
+            check()?;
+        }
         let written = self.write_phased_locked(id, update).await;
         let Some((result, events)) = written? else {
             return Ok(None);

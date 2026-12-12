@@ -174,13 +174,13 @@ pub fn assert_cli_grants(
         | "GET /api/v1/models"
         | "GET /api/v1/app/settings"
         | "GET /api/v1/preambles"
-        | "POST /api/v1/chats/lookup-native-session"
-        | "PUT /api/v1/app/session-name"
+        | "POST /api/v1/chats/lookup-native-session" => &[ChatMetadata],
+        "PUT /api/v1/app/session-name"
         | "PUT /api/v1/chats/pin"
         | "PUT /api/v1/chats/archive"
         | "GET /api/v1/chats/tags"
         | "PUT /api/v1/chats/tags"
-        | "PUT /api/v1/chats/parent" => &[ChatMetadata],
+        | "PUT /api/v1/chats/parent" => &[ChatMetadata, Maintenance],
         "GET /api/v1/chats/turn-receipt"
         | "POST /api/v1/chats/steer"
         | "POST /api/v1/chats/stop" => &[Control],
@@ -365,6 +365,44 @@ mod grants_tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn metadata_reads_do_not_allow_writing_chat_metadata_or_parentage() {
+        let policy: CliPermissions = serde_json::from_value(json!({
+            "mode":"custom", "rules":{"chat_metadata":"allow","transcripts":"allow"},
+        }))
+        .unwrap();
+        let reads = policy.resolve(&CliDefaults::default(), false);
+        let editable = CliPermissions::from_legacy(true).resolve(&CliDefaults::default(), false);
+        for operation in [
+            "PUT /api/v1/app/session-name",
+            "PUT /api/v1/chats/pin",
+            "PUT /api/v1/chats/archive",
+            "GET /api/v1/chats/tags",
+            "PUT /api/v1/chats/tags",
+            "PUT /api/v1/chats/parent",
+        ] {
+            let body = if operation.starts_with("GET ") {
+                Value::Null
+            } else {
+                json!({"chatId":"1787000000000001"})
+            };
+            let request = request(operation, body);
+            assert_eq!(
+                cli_target_check(request.operation),
+                CliTargetCheck::Targeted
+            );
+            assert_eq!(
+                assert_cli_grants(&request, &reads).unwrap_err().code,
+                ErrorCode::CLI_ACCESS_DENIED,
+                "{operation}",
+            );
+            assert!(
+                assert_cli_grants(&request, &editable).is_ok(),
+                "{operation}"
+            );
+        }
     }
 }
 

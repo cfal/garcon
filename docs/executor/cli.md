@@ -258,6 +258,10 @@ destinations. A nested operation needs its own grant even when its enclosing
 HTTP operation is allowlisted. An unavailable or unconfirmed policy denies
 instead of falling back to Local or the previous grant.
 
+Renaming, pinning, archiving, tag updates/recovery, and changing delegation
+parents require both chat metadata and maintenance. The current parent and any
+new parent must also be in scope when changing a relationship.
+
 Every reverse call checks the current executor entry, link/session ownership, readiness, CLI grant, and controller lifecycle before dispatch. Use `integrationId: ''` for this executor-level reverse service; do not treat it as an individual provider facet. Install the dispatcher only after its application dependencies exist, without making remote connection readiness block startup.
 
 Introduce an explicit delegated-executor principal with stable executor-based authority. Never authenticate a forwarded request using `LOCAL_SERVER_PRINCIPAL`, a fabricated human username, or caller-supplied identity. Executor labels are mutable presentation, not authority keys. Shared principal/actor validation and consumers such as ticket attribution must represent this origin honestly and retain their existing author/edit rules. Supplied `--parent` and `--from-chat` values remain declared relations or attribution, not observed provider provenance.

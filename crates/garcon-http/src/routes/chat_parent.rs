@@ -24,9 +24,10 @@ pub fn create_chat_parent_routes(service: Rc<ChatParentMutationService>) -> Rout
                     None,
                 ));
             };
+            let authority = context.executor_authority();
             context
                 .workspace_write(async move {
-                    match service.set(input).await {
+                    match service.set_with_authority(input, authority).await {
                         Ok(value) => Ok(json_response(StatusCode::OK, &value)?),
                         Err(error) => unknown_error_response(error.as_ref()),
                     }
