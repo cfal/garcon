@@ -63,8 +63,8 @@ fn discovery_routes(
                 }
                 .await;
                 result.or_else(|error| match action {
-                    DiscoveryAction::Test => provider_storage_error(error.as_ref()),
-                    DiscoveryAction::Models => provider_error(error.as_ref()),
+                    DiscoveryAction::Test => provider_storage_error(error),
+                    DiscoveryAction::Models => provider_error(error),
                 })
             }
         });
