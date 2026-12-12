@@ -1,17 +1,22 @@
 use std::{error::Error, fmt, rc::Rc, time::Duration};
 
 use garcon_base::domain_error::DomainError;
-use garcon_chats::agent_ownership_journal::AgentOwnershipJournal;
+use garcon_chats::{
+    agent_ownership_journal::AgentOwnershipJournal,
+    inter_agent_message_controller::WorkflowMessageGuard,
+};
 use garcon_contract::{
     chat_command_contracts::{
         AgentRunCommandRequest, AgentTurnAcknowledgement, CommandRoutingOverrides,
     },
     chat_id::ChatId,
+    chat_modes::PermissionMode,
     error_codes::ErrorCode,
     executors::effective_executor_id,
     garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES,
 };
 use garcon_js::OptionalNullable;
+use garcon_ledger::contracts::transcript_view_id;
 use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::workflows::limits::MAX_ID_BYTES;
 use serde::Serialize;
@@ -130,6 +135,10 @@ impl WorkflowControlGuard {
     pub(crate) fn check(&self) -> ExecutionOperationResult<()> {
         (self.0)().map_err(|error| Box::new(WorkflowControlRefused(error)) as Box<dyn Error>)
     }
+
+    pub(crate) fn is_current(&self) -> bool {
+        (self.0)().is_ok()
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -211,6 +220,26 @@ impl WorkflowChatControls {
 
     pub fn capture_stop_turn(&self, target: &WorkflowControlTarget) -> Option<String> {
         self.coordinator.workflow_stop_turn(&target.chat_id)
+    }
+
+    pub async fn capture_message_guard(
+        self: &Rc<Self>,
+        chat_id: ChatId,
+        fence: &WorkflowControlFence,
+    ) -> ExecutionOperationResult<WorkflowMessageGuard> {
+        let target = self.capture_target(chat_id.clone(), fence).await?;
+        let view = transcript_view_id(&target.transcript_view_id)?;
+        self.check_target(&target, NonBypass::Required)?;
+        let controls = Rc::downgrade(self);
+        let signal = fence.signal.clone();
+        let is_current = fence.is_current.clone();
+        Ok(WorkflowMessageGuard::new(chat_id, view, move || {
+            !signal.is_cancelled()
+                && is_current()
+                && controls.upgrade().is_some_and(|controls| {
+                    controls.check_target(&target, NonBypass::Required).is_ok()
+                })
+        }))
     }
 
     pub async fn resume(
@@ -322,52 +351,79 @@ impl WorkflowChatControls {
     }
 
     fn guard(
-        &self,
+        self: &Rc<Self>,
         target: WorkflowControlTarget,
         fence: WorkflowControlFence,
     ) -> WorkflowControlGuard {
-        let commands = self.commands.clone();
-        let executors = self.executors.clone();
-        let ownership = self.ownership.clone();
+        let controls = self.clone();
         WorkflowControlGuard::new(move || {
-            fence.check((commands.support.now)())?;
-            if ownership.has_pending(&target.chat_id) {
-                return Err(DomainError::new_ownership_transfer_pending().into());
-            }
-            let chat = commands
-                .support
-                .chats
-                .get_chat(&target.chat_id)
-                .ok_or_else(chat_missing)?;
-            if target.agent_ownership_epoch != chat.agent_ownership_epoch
-                || target.executor_id != effective_executor_id(chat.executor_id.as_deref())
-            {
-                return Err(DomainError::new(
-                    ErrorCode::STALE_CHAT_OWNERSHIP,
-                    "Workflow chat ownership or executor changed",
-                    409,
-                    false,
-                )
-                .into());
-            }
-            let current = commands
-                .transcripts
-                .existing_current_view(&target.chat_id)?;
-            if current.is_none_or(|view| view.view_id.as_str() != target.transcript_view_id) {
-                return Err(stale_view().into());
-            }
-            if executors.ready_instance_id(&target.executor_id)? != target.executor_instance_id {
-                return Err(DomainError::new(
-                    ErrorCode::EXECUTOR_UNAVAILABLE,
-                    "Workflow executor instance changed",
-                    409,
-                    false,
-                )
-                .into());
-            }
-            Ok(())
+            fence.check((controls.commands.support.now)())?;
+            controls.check_target(&target, NonBypass::ExistingPolicy)
         })
     }
+
+    fn check_target(
+        &self,
+        target: &WorkflowControlTarget,
+        mode: NonBypass,
+    ) -> ExecutionOperationResult<()> {
+        if self.ownership.has_pending(&target.chat_id) {
+            return Err(DomainError::new_ownership_transfer_pending().into());
+        }
+        let chat = self
+            .commands
+            .support
+            .chats
+            .get_chat(&target.chat_id)
+            .ok_or_else(chat_missing)?;
+        if target.agent_ownership_epoch != chat.agent_ownership_epoch
+            || target.executor_id != effective_executor_id(chat.executor_id.as_deref())
+        {
+            return Err(DomainError::new(
+                ErrorCode::STALE_CHAT_OWNERSHIP,
+                "Workflow chat ownership or executor changed",
+                409,
+                false,
+            )
+            .into());
+        }
+        if matches!(mode, NonBypass::Required)
+            && matches!(
+                chat.permission_mode,
+                PermissionMode::ManualBypass | PermissionMode::BypassPermissions
+            )
+        {
+            return Err(DomainError::new(
+                ErrorCode::EXPLICIT_BYPASS_REQUIRED,
+                "A queued workflow message cannot use bypass permissions",
+                422,
+                false,
+            )
+            .into());
+        }
+        let current = self
+            .commands
+            .transcripts
+            .existing_current_view(&target.chat_id)?;
+        if current.is_none_or(|view| view.view_id.as_str() != target.transcript_view_id) {
+            return Err(stale_view().into());
+        }
+        if self.executors.ready_instance_id(&target.executor_id)? != target.executor_instance_id {
+            return Err(DomainError::new(
+                ErrorCode::EXECUTOR_UNAVAILABLE,
+                "Workflow executor instance changed",
+                409,
+                false,
+            )
+            .into());
+        }
+        Ok(())
+    }
+}
+
+enum NonBypass {
+    Required,
+    ExistingPolicy,
 }
 
 async fn accepted_resume_turn(

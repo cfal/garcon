@@ -96,6 +96,7 @@ mod tests {
         let mut entry = StoredControlInputEntry {
             id: "entry".into(),
             script_guard: None,
+            workflow_guard: None,
             input: StoredControlInput {
                 content: "input".into(),
                 transcript_view_id: "".into(),
@@ -145,6 +146,7 @@ mod tests {
             append_control_receipt(&service, chat, &StoredControlInputEntry {
                 id: "entry".into(),
                 script_guard: None,
+                workflow_guard: None,
                 input: StoredControlInput {
                     content: "input".into(),
                     transcript_view_id: view_id.to_string(),

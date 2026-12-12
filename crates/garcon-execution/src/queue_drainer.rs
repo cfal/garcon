@@ -461,6 +461,13 @@ impl QueueDrainer {
             input,
             &*self.new_id,
         ));
+        if turn
+            .workflow_control_guard
+            .as_ref()
+            .is_some_and(|guard| !guard.is_current())
+        {
+            return Ok(DequeuedTurnAdmission::Discarded);
+        }
         callbacks.publish_turn_started(
             chat_id,
             turn.turn_id.as_deref().expect("dequeue assigned a turn id"),
@@ -704,6 +711,7 @@ fn options_for_turn(
     match input {
         DequeuedTurnInput::Control { entry } => {
             options.script_control_guard = entry.script_guard.clone();
+            options.workflow_control_guard = entry.workflow_guard.clone();
             options.literal_script_reply = entry.script_guard.is_some();
             if let Some(guard) = &entry.script_guard {
                 (options.script_profile, options.managed_script_origin) = guard.provenance();

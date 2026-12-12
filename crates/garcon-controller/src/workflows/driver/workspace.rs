@@ -1,4 +1,4 @@
-use std::{cell::OnceCell, rc::Rc};
+use std::{cell::OnceCell, collections::BTreeMap, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::{domain_error::DomainError, interactive_deadline::interactive_deadline};
@@ -148,7 +148,10 @@ impl WorkflowDriver {
         let end = self
             .execute_workspace(run_id, operation_id, &call, snapshot, &cancel)
             .await;
-        if !matches!(call, WorkflowWorkspaceCall::ResumeAgent { .. }) {
+        if !matches!(
+            call,
+            WorkflowWorkspaceCall::ResumeAgent { .. } | WorkflowWorkspaceCall::SendMessage { .. }
+        ) {
             cancel.cancel();
         }
         end
@@ -446,7 +449,22 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 .into())
             }
             WorkflowWorkspaceCall::SendMessage { recipients, body } => {
-                let check = self.non_bypass_targets(recipients, dispatch_allowed)?;
+                let check = self.non_bypass_targets(recipients, dispatch_allowed.clone())?;
+                let fence = WorkflowControlFence {
+                    deadline: interactive_deadline(),
+                    signal: signal.clone(),
+                    is_current: dispatch_allowed,
+                };
+                let mut guards = BTreeMap::new();
+                for chat in recipients {
+                    if let Ok(guard) = self
+                        .controls
+                        .capture_message_guard(chat.clone(), &fence)
+                        .await
+                    {
+                        guards.insert(chat.clone(), guard);
+                    }
+                }
                 let receipts = self
                     .messages
                     .send_from_workflow(
@@ -456,6 +474,7 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                         to_iso_string(at_ms)?,
                         signal,
                         check,
+                        &guards,
                     )
                     .await?;
                 Ok(WorkflowWorkspaceResult::SendMessage {

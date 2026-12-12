@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::domain_error::as_domain_error;
@@ -6,9 +8,9 @@ use garcon_chats::{
         AgentCommandNotice, AgentCommandNotices, ServerControlDisposition, ServerControlInput,
     },
     inter_agent_message_controller::{
-        CheckedMessage, CheckedMessageOrigin, InterAgentControlOffer, InterAgentMessageAdoption,
-        InterAgentMessageController, InterAgentMessageControllerOptions,
-        InterAgentMessageExecution,
+        CheckedMessage, CheckedMessageGuards, CheckedMessageOrigin, InterAgentControlOffer,
+        InterAgentMessageAdoption, InterAgentMessageController, InterAgentMessageControllerOptions,
+        InterAgentMessageExecution, WorkflowMessageGuard,
     },
 };
 use garcon_contract::{
@@ -60,7 +62,8 @@ async fn checked_send_queues_immediately_on_a_long_turn_or_manual_pause() {
                     ));
                 }
                 let disposition = tokio::time::timeout(Duration::from_secs(1),
-                    adapter.offer_checked_message(CHAT, input(), &signal, 1000.0, Rc::new(|| true)))
+                    adapter.offer_checked_message(CHAT, input(), &signal, 1000.0,
+                        CheckedMessageGuards { admission: Rc::new(|| true), workflow: None }))
                     .await.unwrap().unwrap();
                 assert_eq!(disposition, ServerControlDisposition::Queued);
                 assert!(execution.owns_execution(CHAT));
@@ -78,6 +81,71 @@ async fn checked_send_queues_immediately_on_a_long_turn_or_manual_pause() {
             }).await.unwrap();
         }
     }).await;
+}
+
+#[tokio::test]
+async fn guarded_queue_survives_admission_end_but_not_workflow_stop_or_target_change() {
+    LocalSet::new()
+        .run_until(async {
+            for (stop, target_changed) in [(false, false), (true, false), (false, true)] {
+                let (execution, ports) = fixture("checked-not-steerable");
+                let chat = ChatId::parse_str("1700000000000001").unwrap();
+                let active = execution.reserve_direct_turn(&chat, &identity("first")).unwrap();
+                let invocation = CancellationToken::new();
+                let stopped = CancellationToken::new();
+                let target_current = Rc::new(Cell::new(true));
+                let message = input();
+                let guard = WorkflowMessageGuard::new(
+                    chat.clone(),
+                    message.transcript_view_id.clone(),
+                    {
+                        let stopped = stopped.clone();
+                        let target_current = target_current.clone();
+                        move || !stopped.is_cancelled() && target_current.get()
+                    },
+                );
+                let disposition = AgentCommandQueue(execution.clone())
+                    .offer_checked_message(
+                        &chat,
+                        message,
+                        &invocation,
+                        1000.0,
+                        CheckedMessageGuards {
+                            admission: Rc::new({
+                                let invocation = invocation.clone();
+                                move || !invocation.is_cancelled()
+                            }),
+                            workflow: Some(guard),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(disposition, ServerControlDisposition::Queued);
+                let pending = execution.read_chat_execution_control(&chat).await.unwrap();
+                assert!(matches!(&pending.control_entries[..], [entry]
+                    if entry.workflow_guard.is_some() && entry.script_guard.is_none()));
+                invocation.cancel();
+                if stop {
+                    stopped.cancel();
+                }
+                if target_changed {
+                    target_current.set(false);
+                }
+                ports.released.notify_one();
+                tokio::time::timeout(Duration::from_secs(3), execution.release_direct_turn(&active))
+                    .await.unwrap().unwrap();
+                let pending = execution.read_chat_execution_control(&chat).await.unwrap();
+                assert!(pending.control_entries.is_empty());
+                let effects = ports.effects.borrow();
+                if stop || target_changed {
+                    assert!(effects.is_empty(), "{effects:?}");
+                } else {
+                    assert!(matches!(&effects[..], [receipt, run]
+                        if receipt[0] == "receipt" && run[0] == "run" && run[1] == "Synthetic check"));
+                }
+            }
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -209,11 +277,25 @@ async fn checked_fanout_preserves_unknown_steer_and_does_not_attempt_remaining_t
                 on_error: None,
                 tasks: Default::default(),
             });
+            let guards: BTreeMap<_, _> = recipients
+                .iter()
+                .map(|chat| {
+                    (
+                        chat.clone(),
+                        WorkflowMessageGuard::new(
+                            chat.clone(),
+                            transcript_view_id(VIEW).unwrap(),
+                            || true,
+                        ),
+                    )
+                })
+                .collect();
             let results = messages
                 .send_checked(
                     CheckedMessage {
                         origin: CheckedMessageOrigin::Workflow {
                             run_id: "run-00000000000000000000000000000001",
+                            guards: &guards,
                         },
                         recipients: &recipients,
                         body: "Synthetic fanout",
@@ -253,7 +335,7 @@ async fn checked_fanout_preserves_unknown_steer_and_does_not_attempt_remaining_t
                 }
                 .accepts(&result)
             );
-            assert_eq!(views.adoptions.get(), 1);
+            assert_eq!(views.adoptions.get(), 0);
             assert_eq!(views.notices.get(), 0);
             assert_eq!(*ports.effects.borrow(), [json!(["steer"])]);
             for id in &recipients {

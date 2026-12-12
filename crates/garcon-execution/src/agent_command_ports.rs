@@ -7,7 +7,9 @@ use garcon_chats::{
     agent_child_turn_replies::{ChildTurnReceipt, ChildTurnTerminals},
     agent_command_replies::{AgentCommandControl, ServerControlDisposition, ServerControlInput},
     chat_id_discovery_controller::{ChatIdDiscoveryExecution, ChatIdDiscoveryRequest},
-    inter_agent_message_controller::{InterAgentControlOffer, InterAgentMessageExecution},
+    inter_agent_message_controller::{
+        CheckedMessageGuards, InterAgentControlOffer, InterAgentMessageExecution,
+    },
 };
 use garcon_ledger::sqlite_operations::LedgerResult;
 use tokio_util::sync::CancellationToken;
@@ -20,6 +22,7 @@ use crate::{
     control_state::{ScriptControlGuard, StoredControlInput, StoredControlReceipt},
     execution_errors::execution_domain_error,
     types::{ServerControlDisposition as Disposition, ServerControlOffer},
+    workflow_control::WorkflowControlGuard,
 };
 
 pub struct AgentCommandQueue(pub Rc<ChatExecutionCoordinator>);
@@ -86,13 +89,29 @@ impl InterAgentMessageExecution for AgentCommandQueue {
         input: ServerControlInput,
         signal: &CancellationToken,
         deadline: f64,
-        check: Rc<dyn Fn() -> bool>,
+        guards: CheckedMessageGuards,
     ) -> LedgerResult<ServerControlDisposition> {
+        let workflow = guards.workflow.map(|guard| {
+            let chat = chat.to_owned();
+            let view = input.transcript_view_id.clone();
+            WorkflowControlGuard::new(move || {
+                if guard.allows(&chat, &view) {
+                    Ok(())
+                } else {
+                    Err(garcon_base::keyed_lock::LockAborted.into())
+                }
+            })
+        });
+        let admission = ScriptControlGuard::new({
+            let workflow = workflow.clone();
+            move || (guards.admission)() && workflow.as_ref().is_none_or(|guard| guard.is_current())
+        });
         self.0
             .offer_checked_message(
                 chat,
                 &control_input(input),
-                &ScriptControlGuard::new(move || check()),
+                &admission,
+                workflow,
                 control_signal(signal),
                 deadline,
             )

@@ -1,4 +1,4 @@
-use std::{cell::RefCell, error::Error, future::Future, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;
 use futures::{FutureExt, future::LocalBoxFuture, future::join_all};
@@ -46,6 +46,36 @@ pub enum InterAgentControlOffer {
     AfterTurn(LocalBoxFuture<'static, LedgerResult<()>>),
 }
 
+#[derive(Clone)]
+pub struct WorkflowMessageGuard {
+    chat_id: ChatId,
+    view_id: TranscriptViewId,
+    check: Rc<dyn Fn() -> bool>,
+}
+
+impl WorkflowMessageGuard {
+    pub fn new(
+        chat_id: ChatId,
+        view_id: TranscriptViewId,
+        check: impl Fn() -> bool + 'static,
+    ) -> Self {
+        Self {
+            chat_id,
+            view_id,
+            check: Rc::new(check),
+        }
+    }
+
+    pub fn allows(&self, chat: &str, view: &TranscriptViewId) -> bool {
+        self.chat_id.as_str() == chat && self.view_id == *view && (self.check)()
+    }
+}
+
+pub struct CheckedMessageGuards {
+    pub admission: Rc<dyn Fn() -> bool>,
+    pub workflow: Option<WorkflowMessageGuard>,
+}
+
 #[async_trait(?Send)]
 pub trait InterAgentMessageExecution {
     async fn offer_server_control_input(
@@ -68,7 +98,7 @@ pub trait InterAgentMessageExecution {
         _input: ServerControlInput,
         _signal: &CancellationToken,
         _deadline: f64,
-        _check: Rc<dyn Fn() -> bool>,
+        _guards: CheckedMessageGuards,
     ) -> LedgerResult<ServerControlDisposition> {
         Err(LockAborted.into())
     }
@@ -142,6 +172,7 @@ pub enum CheckedMessageOrigin<'a> {
     },
     Workflow {
         run_id: &'a str,
+        guards: &'a BTreeMap<ChatId, WorkflowMessageGuard>,
     },
 }
 
@@ -222,7 +253,7 @@ impl InterAgentMessageController {
                     received_message_notice(from, input.body),
                 )
             }
-            CheckedMessageOrigin::Workflow { run_id } => {
+            CheckedMessageOrigin::Workflow { run_id, .. } => {
                 if !garcon_contract::workflows::is_workflow_run_id(run_id) {
                     return Err("Invalid workflow run identity".into());
                 }
@@ -268,6 +299,16 @@ impl InterAgentMessageController {
                 receipts.push(failed(Failure::TargetNotFound));
                 continue;
             };
+            let workflow = match input.origin {
+                CheckedMessageOrigin::Chat { .. } => None,
+                CheckedMessageOrigin::Workflow { guards, .. } => {
+                    let Some(guard) = guards.get(target) else {
+                        receipts.push(failed(Failure::TargetUnavailable));
+                        continue;
+                    };
+                    Some(guard.clone())
+                }
+            };
             let result = self
                 .send_checked_to_target(
                     target,
@@ -276,7 +317,10 @@ impl InterAgentMessageController {
                     input.at,
                     &receipt,
                     signal,
-                    check.clone(),
+                    CheckedMessageGuards {
+                        admission: check.clone(),
+                        workflow,
+                    },
                 )
                 .await;
             receipts.push(match result {
@@ -303,18 +347,22 @@ impl InterAgentMessageController {
         at: &str,
         receipt: &ServerControlReceipt,
         signal: &CancellationToken,
-        check: Rc<dyn Fn() -> bool>,
+        guards: CheckedMessageGuards,
     ) -> LedgerResult<DeliveryResult> {
         let deadline = interactive_deadline();
         self.deliveries
             .run_exclusive(
                 target.as_str(),
                 || async {
-                    let view = self
-                        .options
-                        .adoption
-                        .ensure(target.as_str(), Some(key), signal)
-                        .await?;
+                    let view = match &guards.workflow {
+                        Some(guard) => guard.view_id.clone(),
+                        None => {
+                            self.options
+                                .adoption
+                                .ensure(target.as_str(), Some(key), signal)
+                                .await?
+                        }
+                    };
                     self.options
                         .chat_mutation_lock
                         .run_exclusive(
@@ -332,7 +380,7 @@ impl InterAgentMessageController {
                                     let view = view.clone();
                                     let signal = signal.clone();
                                     let target = target.clone();
-                                    let check = check.clone();
+                                    let check = guards.admission.clone();
                                     let notices = self.options.notices.clone();
                                     move || {
                                         !signal.is_cancelled()
@@ -368,7 +416,10 @@ impl InterAgentMessageController {
                                         message,
                                         signal,
                                         deadline,
-                                        guard,
+                                        CheckedMessageGuards {
+                                            admission: guard,
+                                            workflow: guards.workflow,
+                                        },
                                     )
                                     .await?;
                                 if disposition == ServerControlDisposition::Delivered {

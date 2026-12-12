@@ -51,6 +51,7 @@ fn script_control_admission_preserves_unattended_managed_provenance() {
                 chain.clone(),
                 || true,
             )),
+            workflow_guard: None,
         },
     };
     let options = options_for_turn(
@@ -68,6 +69,45 @@ fn script_control_admission_preserves_unattended_managed_provenance() {
     assert!(Rc::ptr_eq(&chain, &transferred));
     chain.lifetime().cancel();
     assert!(transferred.lifetime().is_cancelled());
+}
+
+#[test]
+fn workflow_message_guard_reaches_provider_admission_without_script_reply_handling() {
+    use crate::workflow_control::WorkflowControlGuard;
+
+    let current = Rc::new(Cell::new(true));
+    let guard = WorkflowControlGuard::new({
+        let current = current.clone();
+        move || {
+            if current.get() {
+                Ok(())
+            } else {
+                Err("Synthetic recipient authority changed".into())
+            }
+        }
+    });
+    let input = DequeuedTurnInput::Control {
+        entry: StoredControlInputEntry {
+            id: "synthetic-workflow-message".into(),
+            input: StoredControlInput {
+                content: "Synthetic workflow message".into(),
+                transcript_view_id: VIEW.into(),
+                created_at: AT.into(),
+                receipt: None,
+            },
+            script_guard: None,
+            workflow_guard: Some(guard),
+        },
+    };
+    let options = options_for_turn(RunAgentTurnOptions::default(), &input, &|| {
+        "synthetic-identity".into()
+    });
+    assert!(!options.literal_script_reply);
+    assert!(options.script_control_guard.is_none());
+    let guard = options.workflow_control_guard.unwrap();
+    guard.check().unwrap();
+    current.set(false);
+    assert!(guard.check().is_err());
 }
 
 struct Harness {
@@ -432,6 +472,7 @@ async fn managed_drain(input: Input, rotate: bool, duplicate: bool) -> Rc<Harnes
         Input::Control { receipt, view } => control.control_entries.push(StoredControlInputEntry {
             id: "control-entry".into(),
             script_guard: None,
+            workflow_guard: None,
             input: StoredControlInput {
                 content: "Synthetic control input".into(),
                 transcript_view_id: view.into(),

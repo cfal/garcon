@@ -394,6 +394,7 @@ impl ChatExecutionCoordinator {
         chat: &str,
         input: &ServerControlInput,
         guard: &crate::control_state::ScriptControlGuard,
+        workflow: Option<crate::workflow_control::WorkflowControlGuard>,
         signal: ControlInputSignal<'_>,
         deadline: f64,
     ) -> ExecutionOperationResult<ServerControlDisposition> {
@@ -429,7 +430,7 @@ impl ChatExecutionCoordinator {
                 }
             }
         }
-        self.enqueue_checked_message(chat, input, guard.clone(), signal)
+        self.enqueue_checked_message(chat, input, guard.clone(), workflow, signal)
             .await?;
         Ok(ServerControlDisposition::Queued)
     }
@@ -439,6 +440,7 @@ impl ChatExecutionCoordinator {
         chat: &str,
         input: &ServerControlInput,
         guard: crate::control_state::ScriptControlGuard,
+        workflow: Option<crate::workflow_control::WorkflowControlGuard>,
         signal: ControlInputSignal<'_>,
     ) -> ExecutionOperationResult<()> {
         self.check_server_control(chat, signal)?;
@@ -446,7 +448,10 @@ impl ChatExecutionCoordinator {
             .enqueue_control_guarded(
                 chat,
                 input,
-                crate::chat_execution_control_operations::ControlAdmission::Checked(guard),
+                crate::chat_execution_control_operations::ControlAdmission::Checked {
+                    admission: guard,
+                    workflow,
+                },
             )
             .await?;
         self.request_drain(chat, "checked message")?;

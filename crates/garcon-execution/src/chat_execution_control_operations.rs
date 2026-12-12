@@ -110,7 +110,10 @@ type Control = StoredChatExecutionControlState;
 
 pub(crate) enum ControlAdmission {
     Ordinary,
-    Checked(crate::control_state::ScriptControlGuard),
+    Checked {
+        admission: crate::control_state::ScriptControlGuard,
+        workflow: Option<crate::workflow_control::WorkflowControlGuard>,
+    },
     ScriptReply(crate::control_state::ScriptControlGuard),
 }
 type EntryTransition = fn(&Control, &str, &TransitionContext<'_>) -> ControlTransition<()>;
@@ -509,8 +512,10 @@ impl ChatExecutionControlOperations {
     ) -> ExecutionOperationResult<EnqueuedControl> {
         self.exclusive(chat_id, || async {
             self.assert_chat_exists(chat_id)?;
-            if let ControlAdmission::Checked(guard) | ControlAdmission::ScriptReply(guard) =
-                &admission
+            if let ControlAdmission::Checked {
+                admission: guard, ..
+            }
+            | ControlAdmission::ScriptReply(guard) = &admission
             {
                 guard.check()?;
             }
@@ -518,12 +523,20 @@ impl ChatExecutionControlOperations {
             let mut transition = self.transition(None, |context| {
                 enqueue_control_input(&current, input, context)
             })?;
-            if let ControlAdmission::ScriptReply(guard) = admission
-                && let TransitionOutcome::Ok { value } = &mut transition.outcome
+            if let TransitionOutcome::Ok { value } = &mut transition.outcome
                 && let Some(entry) = transition.next.control_entries.last_mut()
             {
-                value.script_guard = Some(guard.clone());
-                entry.script_guard = Some(guard);
+                match admission {
+                    ControlAdmission::ScriptReply(guard) => {
+                        value.script_guard = Some(guard.clone());
+                        entry.script_guard = Some(guard);
+                    }
+                    ControlAdmission::Checked { workflow, .. } => {
+                        value.workflow_guard = workflow.clone();
+                        entry.workflow_guard = workflow;
+                    }
+                    ControlAdmission::Ordinary => {}
+                }
             }
             let Committed { value, control, .. } =
                 self.commit_transition(chat_id, &current, transition)?;

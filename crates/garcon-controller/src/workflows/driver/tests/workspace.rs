@@ -109,6 +109,53 @@ return workflow { name = "Send", run = function()
 end }"#;
 
 #[test]
+fn queued_send_keeps_its_fence_after_success_but_stop_revokes_it() {
+    on_local(async {
+        let active = Harness::open().await;
+        active
+            .start_version(SEND, 0, WorkflowSemanticsVersion::V2)
+            .await;
+        active.driver.wake(RUN);
+        active
+            .until_operations("decision after send", |ops| {
+                pending_decisions(ops).len() == 1
+            })
+            .await;
+        let dispatch = active.workspace.send_fence.borrow().clone().unwrap();
+        assert!(dispatch());
+        let fence = active.driver.fence(RUN);
+        assert!(active.stop().await.is_empty());
+        active.driver.cancel_workspace_call(RUN);
+        drop(fence);
+        assert!(!dispatch());
+        active.close().await;
+
+        let completed = Harness::open().await;
+        completed
+            .start_version(
+                r#"return workflow { name = "Send", run = function()
+  local delivery = send_message({"1700000000000001"}, "Synthetic message.")
+  return delivery.recipients[1].status
+end }"#,
+                0,
+                WorkflowSemanticsVersion::V2,
+            )
+            .await;
+        completed.driver.wake(RUN);
+        completed
+            .until_run("completed send", |run| {
+                run.summary.status == RunStatus::Completed
+            })
+            .await;
+        let dispatch = completed.workspace.send_fence.borrow().clone().unwrap();
+        assert!(dispatch());
+        completed.driver.seal();
+        assert!(!dispatch());
+        completed.close().await;
+    });
+}
+
+#[test]
 fn a_partial_send_replays_ordered_receipts_without_sending_again() {
     on_local(async {
         let harness = Harness::open().await;

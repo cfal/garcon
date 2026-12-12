@@ -201,6 +201,8 @@ pub struct StoredControlInputEntry {
     pub id: String,
     #[serde(skip)]
     pub script_guard: Option<ScriptControlGuard>,
+    #[serde(skip)]
+    pub workflow_guard: Option<crate::workflow_control::WorkflowControlGuard>,
     #[serde(flatten)]
     pub input: StoredControlInput,
 }

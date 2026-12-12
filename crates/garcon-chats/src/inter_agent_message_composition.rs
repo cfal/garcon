@@ -1,4 +1,4 @@
-use std::{cell::OnceCell, rc::Rc};
+use std::{cell::OnceCell, collections::BTreeMap, rc::Rc};
 
 use garcon_base::{
     errors::diagnostic_error_code,
@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 use crate::diagnostics::chat_error_input;
 use crate::inter_agent_message_controller::{
     CheckedMessage, CheckedMessageOrigin, InterAgentMessageController,
-    InterAgentMessageControllerOptions, InterAgentMessageRequest,
+    InterAgentMessageControllerOptions, InterAgentMessageRequest, WorkflowMessageGuard,
 };
 
 #[derive(Clone, Default)]
@@ -20,6 +20,10 @@ pub struct InterAgentMessageComposition {
 }
 
 impl InterAgentMessageComposition {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a workflow batch carries exact recipient guards and operation admission"
+    )]
     pub async fn send_from_workflow(
         &self,
         run_id: &str,
@@ -28,10 +32,11 @@ impl InterAgentMessageComposition {
         at: String,
         signal: &CancellationToken,
         check: Rc<dyn Fn() -> bool>,
+        guards: &BTreeMap<ChatId, WorkflowMessageGuard>,
     ) -> LedgerResult<Vec<InterAgentMessageResult>> {
         self.send_checked(
             CheckedMessage {
-                origin: CheckedMessageOrigin::Workflow { run_id },
+                origin: CheckedMessageOrigin::Workflow { run_id, guards },
                 recipients: &recipients,
                 body: &body,
                 at: &at,
