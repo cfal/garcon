@@ -142,7 +142,7 @@ Options:
   --endpoint <id>              Endpoint ID within --provider
   --model <id>                 Model value or raw model; required for a new chat
   --permissions <mode>         Permission mode: default, acceptEdits, manualBypass, bypassPermissions, plan
-  --reasoning-effort <mode>    Reasoning effort: none, low, medium, high, xhigh, max, ultra
+  --reasoning-effort <mode>    Reasoning effort: none, low, medium, high, xhigh, max, ultra, persistent
   --title <title>              Set a new-chat title or add-row heading
   --message-title <title>      Add a heading to this conversational CLI user message
   --message-style <style>      Style this CLI user message: info, notice, error, or custom

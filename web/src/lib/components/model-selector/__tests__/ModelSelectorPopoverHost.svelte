@@ -160,7 +160,8 @@
 		getAgentLabel: (agentId: string) =>
 			agentLabelFor(agentId, agentId === 'amp' ? 'Amp' : 'Claude'),
 		getModels: (agentId: string) => modelsFor(agentId),
-		getThinkingModes: (agentId: string) => (agentId === 'amp' ? [] : [...THINKING_MODE_VALUES]),
+		getThinkingModes: (agentId: string, model?: string) => agentId === 'amp' ? [] :
+			THINKING_MODE_VALUES.filter((mode) => mode !== 'persistent' || model === 'model-0'),
 		getDefaultModel: (agentId: string) => modelsFor(agentId)[0]?.value ?? '',
 		getModelForSelection: modelForSelection,
 		selectionFor: (agentId: string, model: string, endpointId?: string | null) =>

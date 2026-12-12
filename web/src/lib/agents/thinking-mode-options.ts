@@ -36,6 +36,10 @@ const presentation = {
 		label: m.thinking_mode_ultra_label,
 		description: m.thinking_mode_ultra_description,
 	},
+	persistent: {
+		label: m.thinking_mode_persistent_label,
+		description: m.thinking_mode_persistent_description,
+	},
 } satisfies Record<ThinkingMode, { label: () => string; description: () => string }>;
 
 export function buildThinkingModeOptions(): ThinkingModeOption[] {

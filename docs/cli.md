@@ -580,6 +580,13 @@ garcon-cli \
 
 The CLI supports write-capable delegation and does not force plan mode. Permission and reasoning values use the selected agent's live catalog. A single `-` prompt reads UTF-8 stdin. Use `--` before prompt text that begins with an option-like token. Prompts beginning with command words are unambiguous after `start`, `start-async`, or `resume`.
 
+For long tasks, select **Persistent** in the Codex effort menu or use
+`--agent codex --model gpt-6.3-astra --reasoning-effort persistent`.
+This gives Codex more time for a turn and can use more tokens. It does not
+schedule new turns or restart interrupted work. Choose **Default**
+(`--reasoning-effort none`) or another effort before switching an existing
+chat to a different model.
+
 Interrupting the terminal detaches the CLI without stopping work in Garcon.
 
 ## Fork Chats

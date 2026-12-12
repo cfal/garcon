@@ -17,6 +17,7 @@ export const THINKING_MODE_VALUES = [
   'xhigh',
   'max',
   'ultra',
+  'persistent',
 ] as const;
 
 export type ThinkingMode = typeof THINKING_MODE_VALUES[number];

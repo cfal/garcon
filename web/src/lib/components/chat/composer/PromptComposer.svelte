@@ -631,7 +631,7 @@
 		buildPermissionOptions(modelCatalog.getPermissionModes(agentState.agentId)),
 	);
 	const thinkingOptions = $derived(
-		buildThinkingOptions(modelCatalog.getThinkingModes(agentState.agentId), agentState.model),
+		buildThinkingOptions(modelCatalog.getThinkingModes(agentState.agentId, agentState.model), agentState.model),
 	);
 	const canAttachImages = $derived(
 		modelCatalog.supportsImages(agentState.agentId, agentState.model),

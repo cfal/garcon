@@ -27,7 +27,7 @@ use garcon_contract::{
         DOCUMENT_FILE_ATTACHMENT_MIME_TYPES, FileAttachmentMimeTypes,
         VIDEO_FILE_ATTACHMENT_MIME_TYPES,
     },
-    chat_modes::{PERMISSION_MODE_VALUES, PermissionMode, THINKING_MODE_VALUES, ThinkingMode},
+    chat_modes::{PERMISSION_MODE_VALUES, PermissionMode, ThinkingMode, standard_thinking_modes},
 };
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::{
@@ -89,9 +89,8 @@ fn descriptor() -> AgentDescriptor {
             .copied()
             .filter(|mode| *mode != PermissionMode::Plan)
             .collect(),
-        supported_thinking_modes: THINKING_MODE_VALUES
-            .iter()
-            .copied()
+        supported_thinking_modes: standard_thinking_modes()
+            .into_iter()
             .filter(|mode| *mode != ThinkingMode::Ultra)
             .collect(),
         supports_images: true,

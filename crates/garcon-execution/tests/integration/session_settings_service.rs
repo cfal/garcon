@@ -29,6 +29,7 @@ use garcon_execution::{
         AgentConfigurationInput, AgentSessionSettingsService, AgentSessionSettingsServiceOptions,
         SettingsChatRegistry, SettingsControlOperation, SettingsEndpointResolver,
         SettingsExecutionPort, SettingsIntegration, SettingsIntegrationDirectory,
+        validate_selection_effort,
     },
     session_types::AgentSessionSettingsPatch,
     types::{ExecutionOperationResult, LocalExecutionFuture, TranscriptSnapshotReservation},
@@ -258,6 +259,20 @@ impl SettingsIntegrationDirectory for Directory {
                 .then(|| host.clone() as Rc<dyn AgentSessionConfigurationUpdates>),
             settings: Rc::new(Settings),
         })
+    }
+}
+
+#[test]
+fn persistent_requires_an_exact_model_after_resolving_the_selected_endpoint() {
+    for (model, endpoint, allowed) in [
+        ("gpt-6.3-astra", None, true),
+        ("route:gpt-6.3-astra", Some("route"), true),
+        ("other:gpt-6.3-astra", None, false),
+        ("other:gpt-6.3-astra", Some("route"), false),
+        ("route:other:gpt-6.3-astra", Some("route"), false),
+    ] {
+        let result = validate_selection_effort(model, endpoint, ThinkingMode::Persistent);
+        assert_eq!(result.is_ok(), allowed, "{model} {endpoint:?}");
     }
 }
 

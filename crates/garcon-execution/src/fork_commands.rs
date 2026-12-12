@@ -227,6 +227,13 @@ impl ForkCommands {
             if !input.routing.model_endpoint_id.is_absent() {
                 attachments.model_endpoint_id = input.routing.model_endpoint_id.as_deref();
             }
+            crate::session_settings_service::validate_selection_effort(
+                input.model.as_deref().unwrap_or(&selection.source.model),
+                attachments.model_endpoint_id,
+                input
+                    .thinking_mode
+                    .unwrap_or(selection.source.thinking_mode),
+            )?;
             assert_attachments_supported(
                 &CatalogCapabilities::new(session.directory.clone(), session.catalog.clone()),
                 attachments,

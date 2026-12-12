@@ -6,6 +6,7 @@ import { PendingAgentLogins } from './pending-agent-logins.js';
 import { LOCAL_STORAGE_KEYS, removeLocalStorageItem } from '$lib/utils/local-persistence';
 import type { SessionAgentId } from '$lib/chat/sessions/chat-session-types';
 import { CATALOG_INSTANCE_HEADER } from '$shared/model-catalog';
+import { supportsPersistentReasoning } from '$shared/models';
 import type { ResolvedModelSelection } from '$shared/start-selection';
 import type { AgentSettingDescriptor, AgentSettingsEnvelope } from '$shared/agent-integration';
 import { createEmptyAgentSettings } from '$shared/agent-settings';
@@ -226,8 +227,11 @@ export class ModelCatalogStore {
 		return this.agentMetadata[agentId]?.supportedPermissionModes ?? [];
 	}
 
-	getThinkingModes(agentId: SessionAgentId): readonly ThinkingMode[] {
-		return this.agentMetadata[agentId]?.supportedThinkingModes ?? [];
+	getThinkingModes(agentId: SessionAgentId, model?: string): readonly ThinkingMode[] {
+		const modes = this.agentMetadata[agentId]?.supportedThinkingModes ?? [];
+		if (!modes.includes('persistent')) return modes;
+		const rawModel = model && (this.getModelForSelection(agentId, model)?.rawModel ?? model);
+		return supportsPersistentReasoning(rawModel) ? modes : modes.filter((mode) => mode !== 'persistent');
 	}
 
 	getModelForSelection(

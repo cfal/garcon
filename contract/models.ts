@@ -27,6 +27,10 @@ function matchesModelValue(model: string | undefined, value: string): boolean {
   return model === value || model?.endsWith(`:${value}`) === true;
 }
 
+export function supportsPersistentReasoning(model: string | undefined): boolean {
+  return model === GPT_6_3_ASTRA_MODEL;
+}
+
 export function isCodexSolModel(model: string | undefined): boolean {
   return matchesModelValue(model, GPT_6_2_SOL_MODEL)
     || matchesModelValue(model, GPT_6_1_SOL_MODEL)
