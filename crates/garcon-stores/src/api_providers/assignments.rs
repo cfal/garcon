@@ -132,11 +132,11 @@ impl ApiProviderAssignmentStore {
     }
 
     pub async fn migrate(
-        workspace: &str,
+        workspace: impl AsRef<Path>,
         executors: &[String],
         providers: &[String],
     ) -> Result<()> {
-        let path = Path::new(workspace).join(ASSIGNMENT_FILE);
+        let path = workspace.as_ref().join(ASSIGNMENT_FILE);
         let disk = JsonFileStore::default();
         let prior = disk
             .read_json_state_file(&path, || None, |raw| Ok(parse_assignments(&raw).map(Some)?))
@@ -157,15 +157,15 @@ impl ApiProviderAssignmentStore {
             .map_err(|error| error.cause.into())
     }
 
-    pub async fn open(workspace: &str) -> Result<Rc<Self>> {
+    pub async fn open(workspace: impl AsRef<Path>) -> Result<Rc<Self>> {
         Self::open_with_writer(workspace, Rc::new(JsonFileStore::default())).await
     }
 
     pub(super) async fn open_with_writer(
-        workspace: &str,
+        workspace: impl AsRef<Path>,
         writer: Rc<dyn AtomicJsonWriter<AssignmentFile>>,
     ) -> Result<Rc<Self>> {
-        let path = Path::new(workspace).join(ASSIGNMENT_FILE);
+        let path = workspace.as_ref().join(ASSIGNMENT_FILE);
         let state = JsonFileStore::default()
             .read_json_state_file(&path, || None, |raw| Ok(parse_assignments(&raw).map(Some)?))
             .await?

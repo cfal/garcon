@@ -40,7 +40,7 @@ impl ProviderConfiguration {
         workspace: &Path,
         executors: &Rc<ExecutorConfigStore>,
     ) -> Result<Self, Box<dyn Error>> {
-        let assignments = ApiProviderAssignmentStore::open(&workspace.to_string_lossy()).await?;
+        let assignments = ApiProviderAssignmentStore::open(workspace).await?;
         assignments
             .prune(
                 executors

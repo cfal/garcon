@@ -172,15 +172,15 @@ impl SnippetStore {
         self.catalog.persistence()
     }
 
-    pub async fn open(workspace_dir: &str) -> Result<Rc<Self>> {
+    pub async fn open(workspace_dir: impl AsRef<Path>) -> Result<Rc<Self>> {
         Self::open_with_writer(workspace_dir, Rc::new(JsonFileStore::default())).await
     }
 
     async fn open_with_writer(
-        workspace_dir: &str,
+        workspace_dir: impl AsRef<Path>,
         writer: Rc<dyn AtomicBytesWriter>,
     ) -> Result<Rc<Self>> {
-        let path = Path::new(workspace_dir).join("snippets.json");
+        let path = workspace_dir.as_ref().join("snippets.json");
         let file = match fs::read(&path).await {
             Ok(raw) => {
                 let value = parse_stored_json(&String::from_utf8_lossy(&raw), "snippets.json")?;

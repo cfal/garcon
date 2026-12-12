@@ -134,7 +134,7 @@ pub(super) async fn bind_read_surface(
         terminals.clone(),
     )?;
     let boards = initialize_chat_board_service(
-        &workspace.to_string_lossy(),
+        workspace,
         Some(Rc::new({
             let sockets = Rc::downgrade(&sockets);
             move |event| {

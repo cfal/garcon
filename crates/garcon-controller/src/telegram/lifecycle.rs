@@ -116,16 +116,12 @@ impl Fixture {
         let config = root.path().join("config");
         let gate = Rc::new(WriteGate::default());
         let telegram = Rc::new(
-            open_gated(
-                &config.to_string_lossy(),
-                Rc::new(SystemClock),
-                Rc::clone(&gate),
-            )
-            .await
-            .unwrap(),
+            open_gated(&config, Rc::new(SystemClock), Rc::clone(&gate))
+                .await
+                .unwrap(),
         );
         let settings = SettingsStore::open(
-            &root.path().join("workspace").to_string_lossy(),
+            root.path().join("workspace"),
             SettingsStoreOptions::default(),
         )
         .await

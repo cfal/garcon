@@ -233,16 +233,13 @@ async fn fixture(config: &Path, workspace: &Path, delivery: Delivery) -> Fixture
     std::fs::create_dir_all(config).unwrap();
     std::fs::create_dir_all(workspace).unwrap();
     let telegram = Rc::new(
-        TelegramSettingsStore::open(&config.to_string_lossy(), Rc::new(SystemClock))
+        TelegramSettingsStore::open(&config, Rc::new(SystemClock))
             .await
             .unwrap(),
     );
-    let settings = SettingsStore::open(
-        &workspace.to_string_lossy(),
-        SettingsStoreOptions::default(),
-    )
-    .await
-    .unwrap();
+    let settings = SettingsStore::open(&workspace, SettingsStoreOptions::default())
+        .await
+        .unwrap();
     let delivery = Rc::new(delivery);
     let requests = TrackedTasks::default();
     let routes = create_telegram_routes(TelegramRouteServices {

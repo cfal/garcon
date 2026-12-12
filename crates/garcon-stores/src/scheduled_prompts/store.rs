@@ -1,15 +1,18 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
     collections::HashSet,
+    ffi::OsString,
     io,
     rc::Rc,
 };
 
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, js_string},
-    json_file_store::{AtomicJsonWriter, JsonFileStore, sync_directory},
+    json_file_store::{
+        AtomicJsonWriter, JsonFileStore, containing_dir, file_name_text, sync_directory,
+    },
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
     persistence::Persistence,
@@ -29,7 +32,6 @@ use garcon_contract::{
 use garcon_js::{
     clock::{Clock, InvalidTimeValue, SystemClock, parse_iso_timestamp, to_iso_string},
     json::{as_number, parse_replacing_lone_surrogates_with},
-    path::native,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -47,6 +49,8 @@ const MINUTE_MS: i64 = 60_000;
 const LONE_SURROGATE_PROBE: &[u8; 6] = b"\\uFFFF";
 
 mod writer {
+    use std::path::Path;
+
     use serde::Serialize;
 
     use super::{ScheduledPrompt, ScheduledPromptWriteError};
@@ -80,7 +84,7 @@ mod writer {
     pub trait ScheduledPromptWriter {
         async fn write(
             &self,
-            path: &str,
+            path: &Path,
             file: &ScheduledPromptsFile,
         ) -> std::result::Result<(), ScheduledPromptWriteError>;
     }
@@ -272,7 +276,7 @@ fn normalize_file(
     })
 }
 
-async fn read_file(file_path: &str) -> Result<(NormalizedScheduledPromptsFile, Option<Vec<u8>>)> {
+async fn read_file(file_path: &Path) -> Result<(NormalizedScheduledPromptsFile, Option<Vec<u8>>)> {
     let source = match fs::read(file_path).await {
         Ok(source) => source,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -281,7 +285,7 @@ async fn read_file(file_path: &str) -> Result<(NormalizedScheduledPromptsFile, O
         Err(error) => return Err(error.into()),
     };
     let text = String::from_utf8_lossy(&source);
-    let subject = native::basename(file_path);
+    let subject = file_name_text(file_path);
     let value = parse_stored_json(&text, &subject)?;
     let probe = if any_prompt_holds_a_replacement_character(&value) {
         let probe_text = match text {
@@ -318,13 +322,12 @@ fn any_prompt_holds_a_replacement_character(value: &Value) -> bool {
 }
 
 async fn find_existing_backup(
-    file_path: &str,
+    file_path: &Path,
     source: &[u8],
     version: u64,
-) -> io::Result<Option<String>> {
-    let directory = native::dirname(file_path);
-    let prefix = format!("{}.v{version}-backup-", native::basename(file_path));
-    let mut entries = fs::read_dir(&directory).await?;
+) -> io::Result<Option<PathBuf>> {
+    let prefix = format!("{}.v{version}-backup-", file_name_text(file_path));
+    let mut entries = fs::read_dir(containing_dir(file_path)).await?;
     let mut names = Vec::new();
     while let Some(entry) = entries.next_entry().await? {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -334,7 +337,7 @@ async fn find_existing_backup(
     }
     names.sort_by(|left, right| right.encode_utf16().cmp(left.encode_utf16()));
     for name in names {
-        let path = native::join(&[&directory, &name]);
+        let path = file_path.with_file_name(&name);
         if let Ok(metadata) = fs::symlink_metadata(&path).await
             && metadata.is_file()
             && metadata.len() == source.len() as u64
@@ -361,20 +364,22 @@ fn private_backup(metadata: &std::fs::Metadata) -> bool {
 }
 
 async fn backup_file(
-    file_path: &str,
+    file_path: &Path,
     source: &[u8],
     version: u64,
     now_ms: i64,
     uuid: Uuid,
-) -> Result<String> {
+) -> Result<PathBuf> {
     if let Some(path) = find_existing_backup(file_path, source, version).await? {
         return Ok(path);
     }
     let timestamp = to_iso_string(now_ms)?.replace(['-', ':', '.'], "");
-    let path = format!(
-        "{file_path}.v{version}-backup-{timestamp}-{}",
+    let mut path = OsString::from(file_path.as_os_str());
+    path.push(format!(
+        ".v{version}-backup-{timestamp}-{}",
         &uuid.simple().to_string()[..8]
-    );
+    ));
+    let path = PathBuf::from(path);
     let mut candidate = private_file::async_file_options()
         .write(true)
         .create_new(true)
@@ -385,7 +390,7 @@ async fn backup_file(
         candidate.flush().await?;
         candidate.sync_all().await?;
         drop(candidate);
-        sync_directory(native::dirname(file_path)).await
+        sync_directory(containing_dir(file_path)).await
     }
     .await;
     if let Err(error) = written {
@@ -427,15 +432,15 @@ pub use garcon_base::json_file_store::AtomicWriteFailure as ScheduledPromptWrite
 impl<C: Clock, G: Fn() -> Uuid> writer::ScheduledPromptWriter for JsonFileStore<C, G> {
     async fn write(
         &self,
-        path: &str,
+        path: &Path,
         file: &writer::ScheduledPromptsFile,
     ) -> std::result::Result<(), ScheduledPromptWriteError> {
-        self.write_json(Path::new(path), file).await
+        self.write_json(path, file).await
     }
 }
 
 pub struct ScheduledPromptStore {
-    file_path: String,
+    file_path: PathBuf,
     lock: KeyedLock,
     persistence: Persistence,
     file: RefCell<writer::ScheduledPromptsFile>,
@@ -453,7 +458,7 @@ impl ScheduledPromptStore {
     }
 
     pub fn new(
-        workspace: &str,
+        workspace: impl AsRef<Path>,
         options: ScheduledPromptStoreOptions,
         clock: Rc<dyn Clock>,
     ) -> Self {
@@ -462,7 +467,7 @@ impl ScheduledPromptStore {
 
     #[cfg(feature = "test-support")]
     pub fn with_writer(
-        workspace: &str,
+        workspace: impl AsRef<Path>,
         options: ScheduledPromptStoreOptions,
         clock: Rc<dyn Clock>,
         writer: Rc<dyn writer::ScheduledPromptWriter>,
@@ -471,13 +476,13 @@ impl ScheduledPromptStore {
     }
 
     fn build(
-        workspace: &str,
+        workspace: impl AsRef<Path>,
         options: ScheduledPromptStoreOptions,
         clock: Rc<dyn Clock>,
         writer: Rc<dyn writer::ScheduledPromptWriter>,
     ) -> Self {
         Self {
-            file_path: native::join(&[workspace, FILE_NAME]),
+            file_path: workspace.as_ref().join(FILE_NAME),
             lock: KeyedLock::new(),
             persistence: Persistence::default(),
             file: RefCell::default(),
@@ -507,7 +512,7 @@ impl ScheduledPromptStore {
                     Uuid::new_v4(),
                 )
                 .await?;
-                format!(" Original file backed up to {path}.")
+                format!(" Original file backed up to {}.", path.display())
             } else {
                 String::new()
             };
