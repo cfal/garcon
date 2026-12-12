@@ -55,6 +55,7 @@ const OFFLINE_LOCAL_WIRE: &str = concat!(
     r#""directoryCreation":false,"browser":false}}"#,
 );
 
+mod disposal;
 mod durability;
 mod managed_local;
 
