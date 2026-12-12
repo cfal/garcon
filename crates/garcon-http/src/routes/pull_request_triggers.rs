@@ -85,7 +85,7 @@ pub fn create_pull_request_trigger_routes(
                     ));
                 };
                 match handle(service.as_ref(), &access, action, request, &url).await {
-                    Ok(response) => Ok(Some(response)),
+                    Ok(response) => Ok(response),
                     Err(error) => unknown_error_response(error.as_ref()),
                 }
             }

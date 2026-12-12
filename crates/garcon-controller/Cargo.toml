@@ -33,6 +33,7 @@ garcon-workflows.workspace = true
 indexmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
@@ -60,7 +61,6 @@ garcon-pull-request-reviews = { workspace = true, features = ["test-support"] }
 garcon-remote-client = { workspace = true, features = ["test-support"] }
 garcon-stores = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true
-sha2.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
