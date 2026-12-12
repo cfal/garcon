@@ -342,7 +342,7 @@ impl ChatRegistry {
         }
         let entry = &stored.entry;
         Some(ScriptChatAuthority {
-            revision: state.chat_revisions.get(id).copied().unwrap_or_default(),
+            revision: stored.script_policy_generation,
             executor_id: entry
                 .executor_id
                 .as_deref()

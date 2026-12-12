@@ -149,6 +149,7 @@ const ADDED_ORDER: &[EntryField] = {
 pub(crate) struct StoredEntry {
     pub(crate) entry: ChatRegistryEntry,
     pub(crate) incarnation: Rc<()>,
+    pub(crate) script_policy_generation: u64,
     order: Vec<EntryField>,
 }
 
@@ -170,6 +171,7 @@ impl StoredEntry {
             entry,
             order,
             incarnation: Rc::new(()),
+            script_policy_generation: 0,
         }
     }
 

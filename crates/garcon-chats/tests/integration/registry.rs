@@ -442,6 +442,11 @@ async fn script_policy_waits_for_durability_and_refuses_a_stale_revision() {
         registry.flush().await.unwrap();
         let old = registry.script_policy(LOCAL).unwrap();
         assert_eq!(old.script_permissions.mode(), ScriptPermissionMode::Global);
+        registry.update_chat(LOCAL, ChatRegistryPatch {
+            last_read_at: Some(OptionalNullable::some("2026-12-12T12:00:00.000Z".into())),
+            ..Default::default()
+        }).unwrap();
+        assert_eq!(registry.script_policy(LOCAL).unwrap().revision, old.revision);
         let published = Rc::new(Cell::new(0));
         let _subscription = registry.subscribe(Rc::new({
             let published = published.clone();

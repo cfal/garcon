@@ -178,6 +178,20 @@ struct LiveUpdate {
 
 impl Update {
     fn apply(&self, entry: &mut StoredEntry) {
+        entry.script_policy_generation += u64::from(
+            self.patch
+                .agent_ownership_epoch
+                .as_ref()
+                .is_some_and(|owner| *owner != entry.entry.agent_ownership_epoch)
+                || self
+                    .executor_id
+                    .as_ref()
+                    .is_some_and(|executor| *executor != entry.entry.executor_id)
+                || self
+                    .script_policy
+                    .as_ref()
+                    .is_some_and(|policy| policy.permissions != entry.entry.script_permissions),
+        );
         self.patch.apply(entry);
         if let Some(path) = &self.project_path {
             entry.entry.project_path.clone_from(path);
@@ -1000,8 +1014,7 @@ impl ChatRegistry {
                 return Err(RegistryError::DurabilityUnknown(id.clone()));
             }
             if let Some(policy) = &update.script_policy
-                && state.chat_revisions.get(id).copied().unwrap_or_default()
-                    != policy.expected_revision
+                && existing.script_policy_generation != policy.expected_revision
             {
                 return Err(DomainError::new(
                     ErrorCode::SCRIPT_POLICY_CHANGED,
