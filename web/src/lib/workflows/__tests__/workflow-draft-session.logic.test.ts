@@ -26,7 +26,7 @@ function memoryStorage(): WorkflowDraftStorage & { records: Map<string, string> 
 		read: (draftId) => parsePersistedWorkflowDraft(draftId, records.get(draftId) ?? null),
 		write: (draft) => {
 			records.set(draft.draftId, JSON.stringify(draft));
-			return true;
+			return 'saved';
 		},
 		remove: (draftId) => records.delete(draftId),
 		removeAll: () => records.clear(),
@@ -394,7 +394,7 @@ describe('capture-gated actions and persistence', () => {
 
 	it('reports a draft that could not be persisted', () => {
 		const { deps } = harness();
-		const session = create({ ...deps, storage: { ...deps.storage, write: () => false } });
+		const session = create({ ...deps, storage: { ...deps.storage, write: () => 'failed' } });
 		session.persistNow();
 		expect(session.persistFailed).toBe(true);
 	});

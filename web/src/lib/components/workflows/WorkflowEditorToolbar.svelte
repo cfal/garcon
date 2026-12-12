@@ -89,7 +89,7 @@
 	{/if}
 	{#if session.persistFailed}
 		<span role="alert" class="text-xs text-destructive" data-workflow-persist-failed>
-			{m.workflow_persist_failed()}
+			{session.persistResult === 'conflict' ? m.workflow_persist_conflict() : m.workflow_persist_failed()}
 		</span>
 	{/if}
 	<div class="ml-auto flex items-center gap-1.5">

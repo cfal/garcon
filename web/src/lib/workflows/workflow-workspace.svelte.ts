@@ -96,7 +96,7 @@ export class WorkflowWorkspace {
 		if (existing) return existing;
 		const record = this.ownerReady ? this.deps.draftStorage.read(draftId) : null;
 		if (!record || record.ownerKey !== this.#owner) return null;
-		return this.#createDraftSession(record);
+		return this.#createDraftSession(record, record);
 	}
 
 	duplicateDraft(draftId: string): WorkflowDraftSession | null {
@@ -224,7 +224,7 @@ export class WorkflowWorkspace {
 			if (surface.type === 'workflow-editor' && !drafts[surface.draftId]) {
 				const record = this.deps.draftStorage.read(surface.draftId);
 				if (record && record.ownerKey === this.#owner) {
-					drafts[surface.draftId] = this.#newDraftSession(record);
+					drafts[surface.draftId] = this.#newDraftSession(record, record);
 				} else if (record) {
 					this.deps.draftStorage.remove(surface.draftId);
 				}
@@ -392,18 +392,18 @@ export class WorkflowWorkspace {
 		this.runs = {};
 	}
 
-	#createDraftSession(record: PersistedWorkflowDraft): WorkflowDraftSession {
-		const session = this.#newDraftSession(record);
+	#createDraftSession(record: PersistedWorkflowDraft, lastSaved: PersistedWorkflowDraft | null = null): WorkflowDraftSession {
+		const session = this.#newDraftSession(record, lastSaved);
 		this.drafts = { ...this.drafts, [session.id]: session };
 		return session;
 	}
 
-	#newDraftSession(record: PersistedWorkflowDraft): WorkflowDraftSession {
+	#newDraftSession(record: PersistedWorkflowDraft, lastSaved: PersistedWorkflowDraft | null): WorkflowDraftSession {
 		return new WorkflowDraftSession(record, {
 			...this.deps,
 			storage: this.deps.draftStorage,
 			editorSettings: () => this.#editorSettings(),
-		});
+		}, lastSaved);
 	}
 
 	#newRunSession(runId: string): WorkflowRunSession {

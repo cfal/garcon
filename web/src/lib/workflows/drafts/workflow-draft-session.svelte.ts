@@ -40,11 +40,14 @@ import { WorkflowSourceBuffer } from '../source/workflow-source-buffer.svelte.js
 import { canonicalLfText, columnOf, sourceRefRange } from '../source/workflow-source-offsets.js';
 import { WorkflowTraceViewState } from '../trace/workflow-trace-view-state.svelte.js';
 import { WorkflowValidationState } from '../validation/workflow-validation.svelte.js';
-import type {
-	PersistedWorkflowDraft,
-	WorkflowDraftStorage,
-	WorkflowEditorPane,
-	WorkflowPublishedLink,
+import {
+	boundedDraft,
+	sameDraftSnapshot,
+	type PersistedWorkflowDraft,
+	type WorkflowDraftStorage,
+	type WorkflowDraftWriteResult,
+	type WorkflowEditorPane,
+	type WorkflowPublishedLink,
 } from './workflow-draft-storage.js';
 
 export const WORKFLOW_DRAFT_PERSIST_DELAY_MS = 300;
@@ -124,7 +127,7 @@ export class WorkflowDraftSession {
 	pane = $state<WorkflowEditorPane>('source');
 	sourceRatio = $state(0.5);
 	published = $state.raw<WorkflowPublishedLink | null>(null);
-	persistFailed = $state(false);
+	persistResult = $state<WorkflowDraftWriteResult>('saved');
 	publishing = $state(false);
 	readonly startReceipt: WorkflowStartReceipt;
 	readonly publishReceipt: WorkflowIntentReceipt<WorkflowPublishIntent>;
@@ -136,12 +139,15 @@ export class WorkflowDraftSession {
 	readonly simulation: WorkflowSimulationState;
 	readonly traceView: WorkflowTraceViewState;
 	#persistTimer: ReturnType<typeof setTimeout> | null = null;
+	#lastSaved: PersistedWorkflowDraft | null;
+	#lastLocalSnapshot: PersistedWorkflowDraft | null;
 	#disposed = false;
 	readonly #unsubscribeSource: () => void;
 
 	constructor(
 		record: PersistedWorkflowDraft,
 		private readonly deps: WorkflowDraftSessionDeps,
+		lastSaved: PersistedWorkflowDraft | null = null,
 	) {
 		this.id = record.draftId;
 		this.ownerKey = record.ownerKey;
@@ -203,6 +209,8 @@ export class WorkflowDraftSession {
 			this.validation.schedule();
 			this.schedulePersist();
 		});
+		this.#lastSaved = lastSaved;
+		this.#lastLocalSnapshot = lastSaved ? boundedDraft(this.record()) : null;
 		if (this.hasBundle) this.validation.schedule();
 	}
 
@@ -400,7 +408,17 @@ export class WorkflowDraftSession {
 		if (this.#disposed) return;
 		if (this.#persistTimer) clearTimeout(this.#persistTimer);
 		this.#persistTimer = null;
-		this.persistFailed = !this.deps.storage.write(this.record());
+		const snapshot = boundedDraft(this.record());
+		if (sameDraftSnapshot(snapshot, this.#lastLocalSnapshot)) {
+			this.persistResult = 'saved';
+			return;
+		}
+		this.persistResult = this.deps.storage.write(snapshot, this.#lastSaved);
+		if (this.persistResult === 'saved') this.#lastSaved = this.#lastLocalSnapshot = snapshot;
+	}
+
+	get persistFailed(): boolean {
+		return this.persistResult !== 'saved';
 	}
 
 	record(): PersistedWorkflowDraft {

@@ -13,10 +13,13 @@ vi.mock('$lib/workspace/workspace-scroll-region.js', () => ({
 import { CompositeRendererProvider } from '$lib/workspace/composite-renderer-provider.js';
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import { SurfaceFrameBridge } from '$lib/workspace/surface-frame-context.js';
-import { parsePersistedWorkflowDraft, type WorkflowDraftStorage } from '$lib/workflows/drafts/workflow-draft-storage.js';
+import { WORKFLOW_MAX_BUNDLE_BYTES } from '$shared/workflow-types';
+import { workflowDraftStorageKey } from '$lib/utils/local-persistence.js';
+import { browserWorkflowDraftStorage, parsePersistedWorkflowDraft, type WorkflowDraftStorage } from '$lib/workflows/drafts/workflow-draft-storage.js';
 import { memoryRunReceiptStorage } from '$lib/workflows/runs/workflow-run-receipts.js';
 import { MemoryIntentReceiptStorage } from '$lib/workflows/__tests__/workflow-receipt-storage.js';
 import { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
+import { workflowEditorSurface } from '$lib/workspace/surface-types.js';
 import WorkflowEditorSurfaceTestHost from './WorkflowEditorSurfaceTestHost.svelte';
 
 afterEach(cleanup);
@@ -24,13 +27,14 @@ afterEach(cleanup);
 function workspace(
 	loadEditorRuntime: () => Promise<typeof import('$lib/workflows/source/workflow-editor-runtime.js')> = () =>
 		import('$lib/workflows/source/workflow-editor-runtime.js'),
+	storage?: WorkflowDraftStorage,
 ): WorkflowWorkspace {
 	const drafts = new Map<string, string>();
-	const storage: WorkflowDraftStorage = {
+	const draftStorage: WorkflowDraftStorage = storage ?? {
 		read: (id) => parsePersistedWorkflowDraft(id, drafts.get(id) ?? null),
 		write: (draft) => {
 			drafts.set(draft.draftId, JSON.stringify(draft));
-			return true;
+			return 'saved';
 		},
 		remove: (id) => drafts.delete(id),
 		removeAll: () => drafts.clear(),
@@ -40,7 +44,7 @@ function workspace(
 		validate: never,
 		simulate: never,
 		loadEditorRuntime,
-		draftStorage: storage,
+		draftStorage,
 		runViewStorage: { read: () => null, write: () => undefined, remove: () => undefined, removeAll: () => undefined },
 		receiptStorage: new MemoryIntentReceiptStorage(),
 		runReceiptStorage: memoryRunReceiptStorage(),
@@ -91,6 +95,73 @@ describe('WorkflowEditorSurface', () => {
 		expect(detach).toHaveBeenCalledTimes(1);
 		detach.mockRestore();
 		expect(draft.editor?.isAttached).toBe(false);
+		workflows.destroy();
+	});
+});
+
+describe('workflow draft browser storage', () => {
+	afterEach(() => localStorage.clear());
+
+	it('does not write from a stale unedited tab on close', () => {
+		const first = workspace(undefined, browserWorkflowDraftStorage);
+		const second = workspace(undefined, browserWorkflowDraftStorage);
+		const draft = first.createDraft();
+		const surface = workflowEditorSurface(draft.id);
+		second.restoreSurfaces([surface]);
+		expect(second.draft(draft.id)?.source.content).toBe(draft.source.content);
+		draft.source.replaceContent('return { latest = true }');
+		first.persistAll();
+		const key = workflowDraftStorageKey(draft.id);
+		const latest = localStorage.getItem(key);
+		const write = vi.spyOn(Storage.prototype, 'setItem');
+		try {
+			expect(second.needsCloseConfirmation(surface)).toBe(false);
+			second.disposeSurface(surface);
+			expect(write).not.toHaveBeenCalled();
+		} finally {
+			write.mockRestore();
+		}
+		expect(localStorage.getItem(key)).toBe(latest);
+		expect(browserWorkflowDraftStorage.read(draft.id)?.content).toBe('return { latest = true }');
+		first.destroy();
+		second.destroy();
+	});
+
+	it('keeps conflicting edits in both tabs and permits an explicit independent copy', () => {
+		const first = workspace(undefined, browserWorkflowDraftStorage);
+		const second = workspace(undefined, browserWorkflowDraftStorage);
+		const draft = first.createDraft();
+		const surface = workflowEditorSurface(draft.id);
+		const stale = second.openDraft(draft.id)!;
+		draft.scenario.setInput('topic', 'first tab');
+		first.persistAll();
+		stale.source.replaceContent('return { other = true }');
+		expect(second.needsCloseConfirmation(surface)).toBe(true);
+		expect(stale.persistResult).toBe('conflict');
+		expect(stale.source.content).toBe('return { other = true }');
+		const copy = second.duplicateDraft(draft.id)!;
+		expect(browserWorkflowDraftStorage.read(copy.id)?.content).toBe(stale.source.content);
+		second.disposeSurface(surface);
+		expect(browserWorkflowDraftStorage.read(draft.id)?.scenario.inputs.topic).toBe('first tab');
+		expect(browserWorkflowDraftStorage.read(draft.id)?.content).toBe(draft.source.content);
+		first.destroy();
+		second.destroy();
+	});
+
+	it('preserves the last restorable draft and asks before closing a MAX+1 edit', () => {
+		const workflows = workspace(undefined, browserWorkflowDraftStorage);
+		const draft = workflows.createDraft();
+		const latest = 'x'.repeat(WORKFLOW_MAX_BUNDLE_BYTES);
+		draft.source.replaceContent(latest);
+		workflows.persistAll();
+		expect(draft.persistFailed).toBe(false);
+		expect(browserWorkflowDraftStorage.read(draft.id)?.content.length).toBe(WORKFLOW_MAX_BUNDLE_BYTES);
+		draft.source.replaceContent(`${latest}x`);
+		const surface = workflowEditorSurface(draft.id);
+		expect(workflows.needsCloseConfirmation(surface)).toBe(true);
+		expect(draft.persistResult).toBe('failed');
+		workflows.disposeSurface(surface);
+		expect(browserWorkflowDraftStorage.read(draft.id)?.content).toBe(latest);
 		workflows.destroy();
 	});
 });

@@ -30,7 +30,7 @@ function harness() {
 		read: (draftId) => parsePersistedWorkflowDraft(draftId, drafts.get(draftId) ?? null),
 		write: (draft) => {
 			drafts.set(draft.draftId, JSON.stringify(draft));
-			return true;
+			return 'saved';
 		},
 		remove: (draftId) => drafts.delete(draftId),
 		removeAll: () => drafts.clear(),

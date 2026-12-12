@@ -1,3 +1,4 @@
+import { stableJsonStringify } from '$shared/json';
 import { WORKFLOW_MAX_BUNDLE_BYTES, type WorkflowSemanticsVersion } from '$shared/workflow-types';
 import { isWorkflowSemanticsVersion } from '../source/workflow-semantics.js';
 import { WORKFLOW_UNTITLED_ENTRY } from '../simulation/workflow-presets.js';
@@ -52,10 +53,12 @@ export interface PersistedWorkflowDraft {
 
 export const WORKFLOW_PERSISTED_CAPTURE_BYTES = 256 * 1024;
 
+export type WorkflowDraftWriteResult = 'saved' | 'conflict' | 'failed';
+
 export interface WorkflowDraftStorage {
 	listIds?(): readonly string[];
 	read(draftId: string): PersistedWorkflowDraft | null;
-	write(draft: PersistedWorkflowDraft): boolean;
+	write(draft: PersistedWorkflowDraft, expected: PersistedWorkflowDraft | null): WorkflowDraftWriteResult;
 	remove(draftId: string): void;
 	removeAll(): void;
 }
@@ -136,24 +139,34 @@ export function boundedDraft(draft: PersistedWorkflowDraft): PersistedWorkflowDr
 	return { ...draft, manifest: { ...draft.manifest, captured: null } };
 }
 
+export function sameDraftSnapshot(left: PersistedWorkflowDraft | null, right: PersistedWorkflowDraft | null): boolean {
+	if (left === right) return true;
+	if (!left || !right || left.content !== right.content || left.baseline !== right.baseline) return false;
+	return JSON.stringify(left) === JSON.stringify(right) || stableJsonStringify(left) === stableJsonStringify(right);
+}
+
 export const browserWorkflowDraftStorage: WorkflowDraftStorage = {
 	listIds: () => localStorageKeysWithPrefix(LOCAL_STORAGE_PREFIXES.workflowDraft),
 	read(draftId) {
 		return parsePersistedWorkflowDraft(draftId, getLocalStorageItem(workflowDraftStorageKey(draftId)));
 	},
-	write(draft) {
-		if (!canPersistBrowserData()) return true;
+	write(draft, expected) {
+		if (!canPersistBrowserData()) return 'failed';
 		try {
 			const storage = globalThis.localStorage;
-			if (!storage) return false;
-			setLocalStorageWithCacheRecovery(
-				storage,
-				workflowDraftStorageKey(draft.draftId),
-				JSON.stringify(boundedDraft(draft)),
-			);
-			return true;
+			if (!storage) return 'failed';
+			const snapshot = boundedDraft(draft);
+			const serialized = JSON.stringify(snapshot);
+			if (!sameDraftSnapshot(snapshot, parsePersistedWorkflowDraft(draft.draftId, serialized))) return 'failed';
+			const key = workflowDraftStorageKey(draft.draftId);
+			const previous = storage.getItem(key);
+			if (previous === serialized) return 'saved';
+			const stored = parsePersistedWorkflowDraft(draft.draftId, previous);
+			if ((previous !== null && !stored) || !sameDraftSnapshot(stored, expected)) return 'conflict';
+			setLocalStorageWithCacheRecovery(storage, key, serialized);
+			return storage.getItem(key) === serialized ? 'saved' : 'failed';
 		} catch {
-			return false;
+			return 'failed';
 		}
 	},
 	remove(draftId) {
