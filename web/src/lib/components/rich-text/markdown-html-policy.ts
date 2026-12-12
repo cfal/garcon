@@ -24,6 +24,9 @@ export function createLiteralHtmlMarkdownExtension(): MarkedExtension {
 	return {
 		extensions: [literalHtmlTextTokenizer],
 		tokenizer: {
+			autolink() {
+				return this.lexer.state.inLink ? undefined : false;
+			},
 			html(source) {
 				const comment = HTML_COMMENT.exec(source);
 				if (comment) {

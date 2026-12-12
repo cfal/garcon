@@ -262,6 +262,35 @@ describe('Markdown', () => {
 	});
 
 	describe('file link interception', () => {
+		it('treats an autolink in a file label as text, not a second action', async () => {
+			const onLinkNavigate = vi.fn();
+			render(Markdown, {
+				source: '[<file:///workspace/one.md>](file:///workspace/two.md)',
+				fileLinkBasePath: '/workspace',
+				onLinkNavigate,
+			});
+			await fireEvent.click(screen.getByText(/file:\/\/\/workspace\/one\.md/));
+			expect(onLinkNavigate).toHaveBeenCalledExactlyOnceWith({
+				kind: 'file',
+				rawHref: '/workspace/two.md',
+			});
+			expect(screen.getAllByRole('button')).toHaveLength(1);
+		});
+
+		it('opens a standalone file autolink', async () => {
+			const onLinkNavigate = vi.fn();
+			render(Markdown, {
+				source: '<file:///workspace/one.md>',
+				fileLinkBasePath: '/workspace',
+				onLinkNavigate,
+			});
+			await fireEvent.click(screen.getByRole('button'));
+			expect(onLinkNavigate).toHaveBeenCalledExactlyOnceWith({
+				kind: 'file',
+				rawHref: '/workspace/one.md',
+			});
+		});
+
 		it.each([
 			'file://host/share/preview.png',
 			'file://localhost/share/preview.png',
