@@ -18,6 +18,7 @@ pub mod rpc_journal;
 pub mod rpc_lane;
 pub mod rpc_protocol;
 pub mod rpc_routing;
+pub mod script_protocol;
 pub mod session_socket;
 pub mod session_transport;
 pub mod socket_admission;

@@ -123,6 +123,18 @@ mod tests {
     use crate::rpc_protocol::RpcContinuity;
 
     #[test]
+    fn script_steps_belong_only_to_their_bulk_session() {
+        let method = RpcMethod::ScriptStep;
+        assert_eq!(method.as_str(), "script.step");
+        assert_eq!(
+            method.policy(),
+            (RpcContinuity::Session, RpcLanePolicy::Fixed(RpcLane::Bulk))
+        );
+        assert!(assert_rpc_lane(method, &Value::Null, RpcLane::Primary).is_err());
+        assert!(assert_rpc_lane(method, &Value::Null, RpcLane::Bulk).is_ok());
+    }
+
+    #[test]
     fn every_method_parses_from_its_unique_wire_name_and_routes_by_its_policy() {
         let stop = json!({
             "expectedServerInstanceId": "synthetic",

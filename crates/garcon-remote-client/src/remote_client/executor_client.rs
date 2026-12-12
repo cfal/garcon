@@ -10,6 +10,7 @@ use garcon_base::{errors::abort_error, log::Logger, panic_containment::test_faul
 use garcon_contract::{
     api_providers::ApiProviderModelDiscoveryResponse,
     executors::{ExecutorBulkAvailability, ExecutorBulkStatus, ExecutorError},
+    script::{ScriptStepReply, ScriptStepRequest},
     ticket_responses::parse_ticket_project_default,
     tickets::TicketProjectDefault,
 };
@@ -19,7 +20,7 @@ use garcon_interface::{
     execution_runtime::{
         ApiProviderDiscoveryRequest, ExecutionProjectInspectRequest,
         ExecutionProjectInspectResponse, ExecutionProjectService, ExecutionRuntimeApi,
-        ExecutorAvailability, ExecutorInfo, ResolveFileMentionsRequest,
+        ExecutorAvailability, ExecutorInfo, ResolveFileMentionsRequest, SCRIPT_STEP_TIMEOUT_MS,
         TicketProjectDefaultRequest,
     },
     files::ExecutionFilesService,
@@ -28,7 +29,7 @@ use garcon_interface::{
     resources::{ExecutorCallOptions, ExecutorResult},
     terminals::ExecutionTerminalService,
 };
-use garcon_js::json::Opaque;
+use garcon_js::{json::Opaque, performance_now_ms};
 use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::{
     bulk_connection::{BulkConnectionStatus, BulkPhase},
@@ -41,6 +42,7 @@ use garcon_link::{
     },
     rpc_lane::RpcLane,
     rpc_protocol::{ExecutorDescription, IntegrationManifest},
+    script_protocol::{ScriptReplyShape, encode_request as encode_script_request},
     session_transport::SessionTransport,
     websocket_link::WebSocketLink,
 };
@@ -61,7 +63,7 @@ use super::{
     remote_files::RemoteFilesService,
     remote_git::RemoteGitServices,
     remote_terminals::RemoteTerminalService,
-    sessions::{RemoteSessionBacking, RemoteSessions},
+    sessions::{HeldCallOptions, RemoteSessionBacking, RemoteSessions, not_dispatched},
     wire::{decode, encode, own_rpc_error},
 };
 
@@ -678,6 +680,97 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
     async fn get_info(&self, options: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo> {
         check_cancelled(options)?;
         Ok((*self.sessions.latest()?.info).clone())
+    }
+
+    async fn step_script(
+        &self,
+        request: ScriptStepRequest,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<ScriptStepReply> {
+        let started = performance_now_ms();
+        let options = options.unwrap_or_default();
+        let timeout_ms = options.timeout_ms.unwrap_or(SCRIPT_STEP_TIMEOUT_MS as f64);
+        if !timeout_ms.is_finite()
+            || timeout_ms <= 0.0
+            || options
+                .dispatch_deadline
+                .is_some_and(|deadline| !deadline.is_finite())
+        {
+            return Err(not_dispatched("Invalid script step deadline").into());
+        }
+        let deadline = started + timeout_ms.min(SCRIPT_STEP_TIMEOUT_MS as f64);
+        let dispatch_deadline = options
+            .dispatch_deadline
+            .map_or(deadline, |limit| limit.min(deadline));
+        let primary = self
+            .sessions
+            .current(RpcLane::Primary)
+            .borrow()
+            .as_ref()
+            .filter(|session| session.rpc.active())
+            .cloned()
+            .ok_or_else(|| not_dispatched("Script step requires an active primary session"))?;
+        let signal = options
+            .signal
+            .as_ref()
+            .map_or_else(CancellationToken::new, CancellationToken::child_token);
+        let _cancel_on_drop = signal.clone().drop_guard();
+        let shape = ScriptReplyShape::for_request(&request);
+        let payload = encode_script_request(&request)
+            .map_err(|_| not_dispatched("Invalid script step request"))?;
+        let held_options = HeldCallOptions {
+            signal: Some(signal),
+            timeout_ms: Some((deadline - performance_now_ms()).ceil().max(1.0)),
+            dispatch_deadline: Some(dispatch_deadline),
+            instance_id: Some(primary.info.instance_id.clone()),
+        };
+        let mut bulk = self.sessions.acquire(RpcLane::Bulk, &held_options).await?;
+        if !self.sessions.owns_script_sessions(&primary, &bulk.backing) {
+            return Err(not_dispatched("Script step session retired before dispatch").into());
+        }
+        let now = performance_now_ms();
+        if now >= dispatch_deadline {
+            return Err(not_dispatched("Script step deadline expired before dispatch").into());
+        }
+        bulk.timeout_ms = Some((deadline - now).ceil());
+        let reply = bulk
+            .backing
+            .rpc
+            .call(
+                "",
+                RpcMethod::ScriptStep,
+                payload,
+                bulk.rpc_options(&held_options),
+            )
+            .await
+            .map_err(own_rpc_error)?;
+        if !self.sessions.owns_script_sessions(&primary, &bulk.backing)
+            || held_options
+                .signal
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled)
+        {
+            return Err(AgentCallError::new(
+                AgentDeliveryOutcome::Unknown,
+                "Script step session retired or request cancelled",
+            )
+            .into());
+        }
+        if performance_now_ms() >= deadline {
+            return Err(AgentCallError::with_code(
+                AgentDeliveryOutcome::Unknown,
+                "Script step timed out",
+                AgentIntegrationErrorCode::TIMEOUT,
+            )
+            .into());
+        }
+        reply
+            .as_ref()
+            .and_then(|reply| shape.decode(reply).ok())
+            .ok_or_else(|| {
+                AgentCallError::new(AgentDeliveryOutcome::Unknown, "Invalid script step reply")
+                    .into()
+            })
     }
 
     async fn get_agent_integration(

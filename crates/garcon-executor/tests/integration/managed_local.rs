@@ -14,6 +14,9 @@ use garcon_base::workspace_lease::{
 #[cfg(unix)]
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
+use garcon_contract::script::{
+    SCRIPT_VERSION, ScriptCall, ScriptProfile, ScriptStepReply, ScriptStepRequest,
+};
 #[cfg(unix)]
 use garcon_interface::execution_v5::{
     AgentExecutionContextV5, AgentExecutionSubmission, AgentStartRequestV5, WorkflowInputJson,
@@ -28,6 +31,7 @@ use garcon_link::{
     rpc::{ExecutorRpc, RpcResult},
     rpc_connection::ExecutorRpcConnection,
     rpc_protocol::{ExecutorDescription, RpcMethod},
+    script_protocol::{ScriptReplyShape, encode_request},
     websocket_link::{WebSocketLink, WebSocketLinkOptions},
 };
 use serde_json::{Value, json};
@@ -374,6 +378,72 @@ fn assert_quiet_stdout(stdout: &str) {
             "lifecycle frame on stdout: {line}"
         );
     }
+}
+
+#[tokio::test]
+async fn managed_local_runs_the_same_bulk_script_step_without_a_provider() {
+    LocalSet::new()
+        .run_until(async {
+            let paths = Paths::new();
+            let mut controller = Controller::listen().await;
+            let (child, stdin) = spawn_attached(&paths, &controller).await;
+            let connection = controller.connected().await;
+            let bulk = connection.bulk.wait(None, Some(5_000)).await.unwrap();
+            let request = ScriptStepRequest {
+                version: SCRIPT_VERSION,
+                source: "return chat_id()".into(),
+                profile: ScriptProfile::Interactive {
+                    persist: None,
+                    args: None,
+                },
+                answers: Vec::new(),
+            };
+            let payload = encode_request(&request).unwrap();
+            assert!(
+                connection
+                    .primary
+                    .call(
+                        "",
+                        RpcMethod::ScriptStep,
+                        payload.clone(),
+                        Default::default()
+                    )
+                    .await
+                    .is_err()
+            );
+            assert!(
+                bulk.call(
+                    "shell",
+                    RpcMethod::ScriptStep,
+                    payload.clone(),
+                    Default::default()
+                )
+                .await
+                .is_err()
+            );
+            let received = timeout(
+                DEADLINE,
+                bulk.call("", RpcMethod::ScriptStep, payload, Default::default()),
+            )
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+            assert_eq!(
+                ScriptReplyShape::for_request(&request)
+                    .decode(&received)
+                    .unwrap(),
+                ScriptStepReply::Need {
+                    index: 0,
+                    call: ScriptCall::ChatId
+                },
+            );
+            drop(stdin);
+            let exited = exited(child, PARENT_EXIT_BUDGET).await;
+            assert!(exited.status.success(), "{}", exited.stderr);
+            controller.link.dispose().await;
+        })
+        .await;
 }
 
 #[tokio::test]

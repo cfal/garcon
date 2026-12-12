@@ -52,7 +52,7 @@ async fn dispatches_every_declared_method() {
             for method in RpcMethod::DECLARED.iter().copied().chain(git).chain(gh) {
                 let name = method.as_str();
                 let service = ["files.", "git.", "gh.", "terminals.", "controllerCli.", "projects.",
-                    "apiProviders.", "executor."]
+                    "apiProviders.", "executor.", "script."]
                     .iter().any(|prefix| name.starts_with(prefix));
                 let request = if name.starts_with("files.") {
                     json!({"projectPath": path, "filePath": "missing", "parentPath": path, "name": ""})

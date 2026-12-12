@@ -17,6 +17,7 @@ use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
 use garcon_contract::cli_runtime_paths::executor_data_directory;
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
 use garcon_contract::git_execution::GitExecutorScope;
+use garcon_contract::script::{ScriptStepReply, ScriptStepRequest};
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use garcon_interface::execution_runtime::{
     ApiProviderDiscoveryRequest, ExecutionProjectService, ExecutionRuntimeApi,
@@ -52,6 +53,7 @@ use garcon_runtime::git::review_document_registry::GitReviewDocumentRegistry;
 use garcon_runtime::git::runtime::{GitRuntime, GitRuntimeOptions};
 use garcon_runtime::projects::project_service::ProjectService;
 use garcon_runtime::providers::discovery::discover_api_provider_models;
+use garcon_runtime::scripts::ScriptWorker;
 use garcon_runtime::terminals::runtime::{TerminalRuntime, TerminalService};
 use garcon_runtime::terminals::terminal_manager::TerminalManagerOptions;
 use serde::Serialize;
@@ -140,6 +142,7 @@ pub(crate) struct ExecutorApi {
     git: Rc<GitRuntime>,
     terminals: Rc<TerminalService>,
     terminal_runtime: TerminalRuntime,
+    scripts: ScriptWorker,
     lifetime: Rc<ExecutorLifetime>,
     #[cfg(test)]
     stop_logger: Option<Rc<dyn Logger>>,
@@ -170,6 +173,7 @@ impl ExecutorApi {
         if self.lifetime.disposed.replace(true) {
             return false;
         }
+        self.scripts.close();
         self.git.dispose();
         self.terminals.dispose();
         self.terminal_runtime.shutdown();
@@ -204,6 +208,15 @@ impl ExecutionRuntimeApi for ExecutorApi {
     async fn get_info(&self, options: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo> {
         self.lifetime.available(options.as_ref())?;
         Ok(self.info.clone())
+    }
+
+    async fn step_script(
+        &self,
+        request: ScriptStepRequest,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<ScriptStepReply> {
+        self.lifetime.available(options.as_ref())?;
+        self.scripts.step(request, options).await
     }
 
     async fn get_agent_integration(
@@ -273,6 +286,7 @@ impl ExecutionRuntimeApi for ExecutorApi {
 
     async fn dispose(&self) -> ExecutorResult<()> {
         if self.dispose_services() {
+            self.scripts.close_and_join().await;
             let log = create_logger("executor");
             let log: &dyn Logger = &log;
             #[cfg(test)]
@@ -408,6 +422,7 @@ impl Executor {
             git,
             terminals,
             terminal_runtime,
+            scripts: ScriptWorker::default(),
             lifetime,
             #[cfg(test)]
             stop_logger: None,

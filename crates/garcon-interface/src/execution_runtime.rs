@@ -20,6 +20,8 @@ use crate::{
     terminals::ExecutionTerminalService,
 };
 
+pub const SCRIPT_STEP_TIMEOUT_MS: u64 = 10_000;
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiProviderDiscoveryRequest {
