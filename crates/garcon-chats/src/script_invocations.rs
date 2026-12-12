@@ -529,6 +529,7 @@ impl ScriptInvocations {
                 ScriptStepReply::Need { index, call } => {
                     if index as usize != request.answers.len()
                         || (index as usize) >= SCRIPT_MAX_CALLS
+                        || !call.is_valid()
                     {
                         return Err(invalid_reply());
                     }

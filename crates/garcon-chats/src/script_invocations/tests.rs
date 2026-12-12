@@ -229,7 +229,7 @@ async fn two_pass_chat_id_preserves_origin_and_fifo_order() {
 }
 
 #[tokio::test]
-async fn invalid_index_profile_and_unrequested_state_fail_without_another_step() {
+async fn invalid_index_call_profile_and_unrequested_state_fail_without_another_step() {
     LocalSet::new()
         .run_until(async {
             let ports = Rc::new(Fake::default());
@@ -238,6 +238,13 @@ async fn invalid_index_profile_and_unrequested_state_fail_without_another_step()
                     index: 1,
                     call: ScriptCall::ChatId,
                 },
+                ScriptStepReply::Need {
+                    index: 0,
+                    call: ScriptCall::Children {
+                        limit: 0,
+                        offset: 0,
+                    },
+                },
                 ScriptStepReply::Emitted { items: Vec::new() },
                 ScriptStepReply::Done {
                     result: ScriptReturn::Silent,
@@ -245,11 +252,11 @@ async fn invalid_index_profile_and_unrequested_state_fail_without_another_step()
                 },
             ]);
             let scripts = ScriptInvocations::new(ports.clone());
-            for ordinal in 1..=3 {
+            for ordinal in 1..=4 {
                 assert!(scripts.enqueue(&origin("run"), ordinal, "", Ok("return chat_id()")));
             }
-            wait_for(&ports, || ports.results.borrow().len() == 3).await;
-            assert_eq!(ports.requests.borrow().len(), 3);
+            wait_for(&ports, || ports.results.borrow().len() == 4).await;
+            assert_eq!(ports.requests.borrow().len(), 4);
             for (_, result) in ports.results.borrow().iter() {
                 assert_eq!(result.status, ScriptResultStatus::Error);
                 assert_eq!(result.error.as_ref().unwrap().code, "INVALID_STEP_REPLY");
