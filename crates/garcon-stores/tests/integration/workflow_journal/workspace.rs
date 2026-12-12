@@ -18,6 +18,99 @@ fn host(sequence: u32, action: &str, data: serde_json::Value) -> NewOperation {
 }
 
 #[test]
+fn agent_admission_only_requires_v2_and_an_exact_confirmed_turn() {
+    let admission = operation(&[], 0, "write", WorkflowOperationKind::StartAgent);
+    let dir = tempfile::tempdir().unwrap();
+    let old = Harness::open(dir.path());
+    old.start(1);
+    assert_eq!(
+        kind(old.block(old.journal.commit(
+            RUN.into(),
+            JournalCommit {
+                expected_version: old.version(),
+                operations: vec![admission.clone()],
+                subscriptions: vec![],
+                deliveries: vec![],
+                terminal: None,
+            }
+        ))),
+        WorkflowStoreErrorKind::Invalid
+    );
+    old.close();
+
+    let dir = tempfile::tempdir().unwrap();
+    let harness = Harness::open(dir.path());
+    harness.start_v2(1);
+    harness.commit(vec![admission.clone()]);
+    let mut reserved = reservation("admitted");
+    reserved.chat_id = Some(CHAT.into());
+    harness
+        .block(harness.journal.claim(ClaimRequest {
+            run_id: RUN.into(),
+            operation_id: admission.id.clone(),
+            reservation: reserved.clone(),
+        }))
+        .unwrap();
+    let settle = |turn: &str, checkpoint| {
+        harness.block(harness.journal.settle(SettleRequest {
+            run_id: RUN.into(),
+            operation_id: admission.id.clone(),
+            attempt: 1,
+            outcome: AttemptOutcome::Settled {
+                settlement: Settlement::Succeeded {
+                    result: json!({"chatId":CHAT,"turnId":turn}),
+                    checkpoint,
+                },
+            },
+        }))
+    };
+    assert_eq!(
+        kind(settle(&reserved.turn_id, None)),
+        WorkflowStoreErrorKind::Invalid
+    );
+    harness
+        .block(harness.journal.confirm_link(ConfirmLinkRequest {
+            run_id: RUN.into(),
+            operation_id: admission.id.clone(),
+            attempt: 1,
+            chat_id: CHAT.into(),
+        }))
+        .unwrap();
+    assert_eq!(
+        kind(settle("another-turn", None)),
+        WorkflowStoreErrorKind::Invalid
+    );
+    assert_eq!(
+        kind(settle(&reserved.turn_id, Some(capture(CHAT)))),
+        WorkflowStoreErrorKind::Invalid
+    );
+    assert!(matches!(
+        settle(&reserved.turn_id, None).unwrap(),
+        SettleOutcome::Recorded {
+            checkpoint_id: None,
+            ..
+        }
+    ));
+    let version = harness.version();
+    harness.close();
+
+    let reopened = Harness::open(dir.path());
+    assert!(reopened.opened.recovered.is_empty());
+    assert_eq!(reopened.version(), version);
+    assert!(reopened.journal.references_chat(CHAT));
+    let result = reopened
+        .block(reopened.journal.operation(RUN.into(), admission.id))
+        .unwrap()
+        .unwrap()
+        .result
+        .unwrap();
+    assert!(
+        matches!(result.event, JournalEventKind::Succeeded { result, .. } if result["turnId"] == reserved.turn_id)
+    );
+    reopened.close();
+}
+
+#[test]
 fn workspace_read_claims_are_typed_and_do_not_create_native_reservations() {
     let dir = tempfile::tempdir().unwrap();
     let harness = Harness::open(dir.path());
