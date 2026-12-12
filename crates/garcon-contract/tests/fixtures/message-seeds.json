@@ -67,6 +67,7 @@
     {"type": "codex-subagent-tool-use", "action": "wait_agent", "details": {"agentStates": {"__proto__": {"status": "errored"}}}}
   ],
   "serverWsMessages": [
+    {"type": "chat-script-permissions-invalidated", "chatId": "1783725900000200"},
     {"type": "client-request-error", "clientRequestId": "req-1", "requestType": "chat-log", "code": "SESSION_NOT_FOUND", "message": "Session not found", "retryable": false, "chatId": "chat-1"},
     {"type": "ws-fault", "error": "disconnected"},
     {"type": "reconnect-state", "clientRequestId": "req-reconnect", "serverInstanceId": "server-instance-test", "processing": {"outcome": "snapshot", "chats": [{"chatId": "chat-b", "phase": "stopping"}, {"chatId": " chat-a ", "phase": "running"}]}, "controlResults": []},

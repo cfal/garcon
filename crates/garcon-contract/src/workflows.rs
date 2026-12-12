@@ -1055,6 +1055,7 @@ mod tests {
     fn run_additions_are_optional_on_run_detail() {
         let detail = json!({
             "run": {"runId": "run", "name": "Synthetic", "status": "running", "archived": false,
+                "origin": {"kind": "manual"},
                 "bundleDigest": "sha256:synthetic", "journalVersion": 3, "isDraftTest": true,
                 "createdAt": "2026-12-11T00:00:00.000Z", "updatedAt": "2026-12-11T00:00:00.000Z"},
             "budget": {"launchesUsed": 1, "maxLaunches": 3},
