@@ -27,6 +27,34 @@ fn syncs_the_parent_directory_after_the_atomic_rename() {
     assert!(sync.contains("directory.sync_all().await"));
 }
 
+#[tokio::test]
+async fn atomic_write_to_existing_directory_does_not_recreate_a_retired_parent() {
+    use super::*;
+
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("chat");
+    fs::create_dir(&directory).await.unwrap();
+    let path = directory.join("state.json");
+    let store = JsonFileStore::default();
+    store
+        .write_file_atomic_in_existing_directory(
+            path.to_str().unwrap(),
+            b"old",
+            FileAccess::OwnerOnly,
+        )
+        .await
+        .unwrap();
+    let retired = root.path().join("retired");
+    fs::rename(&directory, &retired).await.unwrap();
+
+    assert!(matches!(
+        store.write_file_atomic_in_existing_directory(path.to_str().unwrap(), b"new", FileAccess::OwnerOnly).await,
+        Err(WriteFileError::Io(error)) if error.kind() == io::ErrorKind::NotFound
+    ));
+    assert!(!fs::try_exists(&directory).await.unwrap());
+    assert_eq!(fs::read(retired.join("state.json")).await.unwrap(), b"old");
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn failed_candidate_write_preserves_the_target_and_discards_the_candidate() {
