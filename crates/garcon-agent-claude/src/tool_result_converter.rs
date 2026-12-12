@@ -121,22 +121,20 @@ fn base64_image_data(item: &Value) -> Option<&str> {
 }
 
 fn carries_file_text(raw: &str, text: &str) -> bool {
-    match listed_lines(raw) {
-        Some(lines) => lines.into_iter().eq(text.split('\n')),
-        None => raw == text,
-    }
-}
-
-fn listed_lines(raw: &str) -> Option<Vec<&str>> {
+    let mut text_lines = text.split('\n');
+    let mut text_matches = true;
     let mut last_number: Option<u64> = None;
-    raw.split('\n')
-        .map(|listed| {
-            let (number, line) = numbered_line(listed)?;
-            let consecutive = last_number.is_none_or(|last| last.checked_add(1) == Some(number));
-            last_number = Some(number);
-            consecutive.then_some(line)
-        })
-        .collect()
+    for listed in raw.split('\n') {
+        let Some((number, line)) = numbered_line(listed) else {
+            return raw == text;
+        };
+        if last_number.is_some_and(|last| last.checked_add(1) != Some(number)) {
+            return raw == text;
+        }
+        last_number = Some(number);
+        text_matches = text_matches && text_lines.next() == Some(line);
+    }
+    text_matches && text_lines.next().is_none()
 }
 
 fn numbered_line(listed: &str) -> Option<(u64, &str)> {
@@ -193,51 +191,108 @@ mod tests {
                 part["content"] = content.into_owned();
             }
             let metadata = round_tripped(function, args.get(1))?.map(|value| value.into_owned());
-            let mut contents: Vec<Value> = convert(part, metadata)
-                .iter()
-                .filter_map(|row| match &row.value {
-                    ChatMessage::ToolResult(result) => Some(encoded(&result.content)),
-                    _ => None,
-                })
-                .collect();
-            if contents.len() == 1 {
-                return Ok(contents.remove(0));
-            }
-            Ok(Value::Array(contents))
+            Ok(encoded_tool_results(&convert(part, metadata)))
         });
+    }
+
+    fn encoded_tool_results(rows: &[NativeSourced<ChatMessage>]) -> Value {
+        let mut contents: Vec<Value> = rows
+            .iter()
+            .filter_map(|row| match &row.value {
+                ChatMessage::ToolResult(result) => Some(encoded(&result.content)),
+                _ => None,
+            })
+            .collect();
+        if contents.len() == 1 {
+            return contents.remove(0);
+        }
+        Value::Array(contents)
     }
 
     fn encoded(content: &Opaque) -> Value {
         garcon_js::json::from_slice(&serde_json::to_vec(content).unwrap()).unwrap()
     }
 
+    fn live_tool_result(part: Value, metadata: Option<Value>) -> Vec<NativeSourced<ChatMessage>> {
+        let mut frame = json!({
+            "type": "user", "uuid": "synthetic-result",
+            "message": {"role": "user", "content": [part]},
+        });
+        if let Some(metadata) = metadata {
+            frame["tool_use_result"] = metadata;
+        }
+        convert_cli_message_to_chat_messages(&frame, AT)
+    }
+
+    fn history_tool_result(
+        part: Value,
+        metadata: Option<Value>,
+    ) -> Vec<NativeSourced<ChatMessage>> {
+        let mut entry = json!({
+            "type": "user", "uuid": "synthetic-result", "sessionId": "synthetic-session",
+            "timestamp": AT, "message": {"role": "user", "content": [part]},
+        });
+        if let Some(metadata) = metadata {
+            entry["toolUseResult"] = metadata;
+        }
+        let entries = vec![NativeSourced::new(Opaque::from_value(entry))];
+        convert_claude_entries(&sort_claude_entries(entries)).unwrap()
+    }
+
     #[test]
     fn recorded_tool_results_match_through_the_live_stream() {
-        replay_tool_results_through(|part, metadata| {
-            let mut frame = json!({
-                "type": "user", "uuid": "synthetic-result",
-                "message": {"role": "user", "content": [part]},
-            });
-            if let Some(metadata) = metadata {
-                frame["tool_use_result"] = metadata;
-            }
-            convert_cli_message_to_chat_messages(&frame, AT)
-        });
+        replay_tool_results_through(live_tool_result);
     }
 
     #[test]
     fn recorded_tool_results_match_through_native_history() {
-        replay_tool_results_through(|part, metadata| {
-            let mut entry = json!({
-                "type": "user", "uuid": "synthetic-result", "sessionId": "synthetic-session",
-                "timestamp": AT, "message": {"role": "user", "content": [part]},
-            });
-            if let Some(metadata) = metadata {
-                entry["toolUseResult"] = metadata;
-            }
-            let entries = vec![NativeSourced::new(Opaque::from_value(entry))];
-            convert_claude_entries(&sort_claude_entries(entries)).unwrap()
+        replay_tool_results_through(history_tool_result);
+    }
+
+    #[test]
+    fn summary_only_edits_discard_the_patch_in_live_and_history_results() {
+        let raw = "The file /workspace/synthetic.txt has been updated.";
+        let part = json!({"type": "tool_result", "tool_use_id": "synthetic-edit", "content": raw});
+        let metadata = json!({
+            "filePath": "/workspace/synthetic.txt",
+            "structuredPatch": [{
+                "oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1,
+                "lines": ["-before", "+synthetic-patch-only-marker"],
+            }],
         });
+        let expected =
+            json!({"raw": raw, "toolUseResult": {"filePath": "/workspace/synthetic.txt"}});
+        assert_eq!(
+            encoded_tool_results(&live_tool_result(part.clone(), Some(metadata.clone()))),
+            expected,
+        );
+        assert_eq!(
+            encoded_tool_results(&history_tool_result(part, Some(metadata))),
+            expected,
+        );
+    }
+
+    #[test]
+    fn late_listing_errors_allow_verbatim_fallback() {
+        for raw in [
+            "1\talpha\n2\tbeta\nnot numbered",
+            "1\talpha\n2\tbeta\n4\tgamma",
+            "18446744073709551615\talpha\n18446744073709551616\tbeta",
+            "18446744073709551615\talpha\n0\tbeta",
+        ] {
+            assert!(carries_file_text(raw, raw), "{raw:?}");
+        }
+        let valid = "18446744073709551614\talpha\n18446744073709551615\tbeta";
+        assert!(carries_file_text(valid, "alpha\nbeta"));
+        assert!(!carries_file_text(valid, valid));
+    }
+
+    #[test]
+    fn numbered_file_text_preserves_trailing_empty_lines() {
+        assert!(carries_file_text("1\talpha\n2\t", "alpha\n"));
+        assert!(!carries_file_text("1\talpha\n2\t", "alpha"));
+        assert!(!carries_file_text("1\talpha", "alpha\n"));
+        assert!(carries_file_text("1\talpha\n", "1\talpha\n"));
     }
 
     #[test]
