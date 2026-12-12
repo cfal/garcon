@@ -87,6 +87,10 @@ pub type DecideHandoffWork<'a> =
 
 #[async_trait(?Send)]
 pub trait HandoffDecisionGuard {
+    fn cli_authority(&self) -> Option<garcon_base::domain_error::AssertAuthority> {
+        None
+    }
+
     async fn decide(
         &self,
         work: DecideHandoffWork<'_>,

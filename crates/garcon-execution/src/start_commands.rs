@@ -7,7 +7,11 @@ use std::{cell::Cell, rc::Rc};
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::{domain_error::DomainError, interactive_deadline::read_before, log::Logger};
+use garcon_base::{
+    domain_error::{AssertAuthority, DomainError},
+    interactive_deadline::read_before,
+    log::Logger,
+};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     chat_list_projector::ProjectedChatListEntry,
@@ -187,6 +191,14 @@ impl StartCommands {
         self: &Rc<Self>,
         input: ChatStartInput,
     ) -> ExecutionOperationResult<StartChatResponse> {
+        self.submit_start_with_authority(input, None).await
+    }
+
+    pub async fn submit_start_with_authority(
+        self: &Rc<Self>,
+        input: ChatStartInput,
+        authority: Option<AssertAuthority>,
+    ) -> ExecutionOperationResult<StartChatResponse> {
         if input.origin == ChatStartOrigin::AgentCommand {
             return Err(validation(
                 ErrorCode::VALIDATION_FAILED,
@@ -198,7 +210,9 @@ impl StartCommands {
         let owner = self.clone();
         self.support
             .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
-                owner.submit_start_locked(input, deadline, None).await
+                owner
+                    .submit_start_locked(input, deadline, None, authority)
+                    .await
             })
             .await
     }
@@ -237,6 +251,7 @@ impl StartCommands {
                             kind,
                             fence,
                         }),
+                        None,
                     )
                     .await
             })
@@ -248,9 +263,16 @@ impl StartCommands {
         input: ChatStartInput,
         deadline: f64,
         managed: Option<ManagedStartAttempt>,
+        authority: Option<AssertAuthority>,
     ) -> ExecutionOperationResult<StartChatResponse> {
+        if let Some(check) = &authority {
+            check()?;
+        }
         let id = input.chat_id.clone();
         if let Some(record) = self.replay_start(&input, None, managed.as_ref()).await? {
+            if let Some(check) = &authority {
+                check()?;
+            }
             if managed
                 .as_ref()
                 .is_some_and(|managed| record.turn_id.as_ref() != Some(&managed.turn_id))
@@ -265,7 +287,9 @@ impl StartCommands {
         let input = self
             .normalize_start(input, deadline, None, managed.as_ref())
             .await?;
-        let record = self.admit_start(input, deadline, None, managed).await?;
+        let record = self
+            .admit_start(input, deadline, None, managed, authority)
+            .await?;
         self.response(id, record, CommandStatus::Accepted).await
     }
 
@@ -480,6 +504,7 @@ impl StartCommands {
         deadline: f64,
         delegated: Option<delegated::DelegatedLaunch>,
         managed: Option<ManagedStartAttempt>,
+        authority: Option<AssertAuthority>,
     ) -> ExecutionOperationResult<CommandLedgerRecord> {
         let input = &start.input;
         let chat_id = &input.chat_id;
@@ -502,6 +527,9 @@ impl StartCommands {
             assert_snapshot_target_empty(&self.transcript_store, target.key()).await?;
         } else {
             assert_plain_target_absent(&self.transcript_store, target.key()).await?;
+        }
+        if let Some(check) = &authority {
+            check()?;
         }
         let turn_id = managed
             .as_ref()
@@ -624,6 +652,7 @@ impl StartCommands {
             script_guard,
             fence,
             project_check,
+            authority,
             registered: Cell::new(false),
             ledger_custody: Cell::new(StartLedgerCustody::Unowned),
             title_owned: Cell::new(false),
@@ -807,6 +836,7 @@ struct StartPreparation {
     script_guard: Option<crate::control_state::ScriptControlGuard>,
     fence: Option<ManagedAttemptFence>,
     project_check: Option<ManagedStartProjectCheck>,
+    authority: Option<AssertAuthority>,
     registered: Cell<bool>,
     ledger_custody: Cell<StartLedgerCustody>,
     title_owned: Cell<bool>,
@@ -878,6 +908,9 @@ impl StartPreparation {
         self.check_script_guard()?;
         (context.assert_admission_active)()?;
         let id = &self.entry.id;
+        if let Some(check) = &self.authority {
+            check()?;
+        }
         if self.chats.has_chat(id) {
             return Err(validation(
                 ErrorCode::CHAT_ID_COLLISION,
@@ -916,6 +949,9 @@ impl DirectInputPreparation for StartPreparation {
             fence.check()?;
         }
         self.check_script_guard()?;
+        if let Some(check) = &self.authority {
+            check()?;
+        }
         delegated::check_signal(self.signal.as_ref())?;
         if let Some(snapshot) = &self.snapshot {
             if self.chats.has_chat(id) {
@@ -962,6 +998,9 @@ impl DirectInputPreparation for StartPreparation {
             delegated::check_signal(self.signal.as_ref())?;
             delegated::check_signal(Some(context.signal))?;
             self.check_script_guard()?;
+            if let Some(check) = &self.authority {
+                check()?;
+            }
             (context.assert_admission_active)()?;
             if self.chats.has_chat(id) {
                 return Err(validation(
@@ -990,6 +1029,9 @@ impl DirectInputPreparation for StartPreparation {
         self.settings.ensure_in_normal(id).await?;
         self.chats.flush().await?;
         self.check_script_guard()?;
+        if let Some(check) = &self.authority {
+            check()?;
+        }
         delegated::check_signal(self.signal.as_ref())?;
         (context.assert_admission_active)()?;
         if self.origin == ChatStartOrigin::AgentCommand

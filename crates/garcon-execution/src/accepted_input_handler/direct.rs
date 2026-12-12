@@ -178,6 +178,9 @@ impl AcceptedInputHandler {
         });
         let result = contain_future("execution.direct.prepare", async {
             self.coordinator.checkpoint(&reservation)?;
+            if let Some(check) = &input.options.cli_authority {
+                check()?;
+            }
             let admission = UserInputAdmissionOptions::from_run_options(
                 &input.options,
                 input.user_message_presentation.clone(),
@@ -229,6 +232,9 @@ impl AcceptedInputHandler {
             .await?;
             if let Some(guard) = &input.options.workflow_control_guard {
                 guard.check()?;
+            }
+            if let Some(check) = &input.options.cli_authority {
+                check()?;
             }
             let inserted = self
                 .checkpoint_after(

@@ -106,6 +106,9 @@ impl AcceptedInputTranscriptPort for RegisteredInputTranscript {
                     if let Some(guard) = &identified.options.workflow_control_guard {
                         guard.check()?;
                     }
+                    if let Some(guard) = &identified.options.cli_authority {
+                        (guard.0)()?;
+                    }
                     self.validate(chat_id, identified.options)?;
                     self.commit(chat_id, message, identified.options, view.view_id, false)
                         .map(|result| AcceptedInputTranscriptResult {

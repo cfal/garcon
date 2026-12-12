@@ -146,7 +146,18 @@ impl ExecutorManagementRoutes {
         let principal = context.principal.as_ref();
         let own_executor = matches!(principal, Some(ServerPrincipal::Executor { executor_id, .. }) if executor_id == id);
         match operation {
-            ExecutorManagementOperation::List => {}
+            ExecutorManagementOperation::List => {
+                if let Some(origin) = context.forwarded_cli_origin()
+                    && !context.cli_has_workspace_read()
+                {
+                    return Ok(json_response(
+                        StatusCode::OK,
+                        &ExecutorList {
+                            executors: self.manager.list_wire_for_executor(origin),
+                        },
+                    )?);
+                }
+            }
             ExecutorManagementOperation::Create => {
                 let request = parse_create_executor_request(&body)
                     .ok_or_else(|| DomainError::new_validation("Invalid executor configuration"))?;

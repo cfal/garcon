@@ -79,14 +79,27 @@ pub fn create_chat_stop_routes(
                     return command_error(&error);
                 }
                 let chat = input.chat_id.clone();
-                match commands.submit_stop(input, cancel_handoff.as_ref()).await {
-                    Ok(result) => Ok(json_response(
-                        StatusCode::OK,
-                        &StopReply {
-                            result,
-                            relationships: relationships(&registry, chat.as_str()),
-                        },
-                    )?),
+                match commands
+                    .submit_stop_with_authority(
+                        input,
+                        cancel_handoff.as_ref(),
+                        context.executor_authority(),
+                    )
+                    .await
+                {
+                    Ok(mut result) => {
+                        if !context.chat_list_access().transcript_previews {
+                            result.control.0.queue =
+                                garcon_contract::queue_state::empty_chat_queue_state();
+                        }
+                        Ok(json_response(
+                            StatusCode::OK,
+                            &StopReply {
+                                result,
+                                relationships: relationships(&registry, chat.as_str()),
+                            },
+                        )?)
+                    }
                     Err(error) => command_error(error.as_ref()),
                 }
             }
@@ -137,7 +150,12 @@ pub fn create_chat_permission_routes(
                 return command_error(&error);
             }
             match commands
-                .submit_permission_decision(input, agents, transient)
+                .submit_permission_decision_with_authority(
+                    input,
+                    agents,
+                    transient,
+                    context.executor_authority(),
+                )
                 .await
             {
                 Ok(result) => Ok(json_response(StatusCode::OK, &result)?),

@@ -249,6 +249,22 @@ pub struct UserInputAdmissionOptions {
     pub user_message_presentation: Option<UserMessagePresentation>,
     pub managed_script_origin: bool,
     pub workflow_control_guard: Option<crate::workflow_control::WorkflowControlGuard>,
+    pub cli_authority: Option<CliInputAuthority>,
+}
+
+#[derive(Clone)]
+pub struct CliInputAuthority(pub garcon_base::domain_error::AssertAuthority);
+
+impl std::fmt::Debug for CliInputAuthority {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CliInputAuthority").finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for CliInputAuthority {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl UserInputAdmissionOptions {
@@ -270,6 +286,7 @@ impl UserInputAdmissionOptions {
             user_message_presentation,
             managed_script_origin: options.managed_script_origin,
             workflow_control_guard: options.workflow_control_guard.clone(),
+            cli_authority: options.cli_authority.clone().map(CliInputAuthority),
         }
     }
 }

@@ -5,7 +5,7 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::DomainError,
+    domain_error::{AssertAuthority, DomainError},
     reference_retention::{ReferenceLease, ReferenceWrites, RetainReferences},
 };
 use garcon_chats::registry_contracts::ChatRegistryEntry;
@@ -170,11 +170,23 @@ impl ForkCommands {
         input: ForkChatCommandRequest,
         cancel: CancellationToken,
     ) -> ExecutionOperationResult<ForkChatResponse> {
+        self.fork_chat_with_authority(input, cancel, None).await
+    }
+
+    pub async fn fork_chat_with_authority(
+        self: &Rc<Self>,
+        input: ForkChatCommandRequest,
+        cancel: CancellationToken,
+        authority: Option<AssertAuthority>,
+    ) -> ExecutionOperationResult<ForkChatResponse> {
         let keys = [input.source_chat_id.clone(), input.chat_id.clone()];
         let this = self.clone();
         self.session
             .support
             .with_chat_mutation_locks(&keys, move |_| async move {
+                if let Some(check) = &authority {
+                    check()?;
+                }
                 let signal = TranscriptReadSignal::new(&cancel);
                 let ledger = &this.session.ledger;
                 let ownership_pending = this.fork.ownership.has_pending(&input.chat_id);
@@ -198,6 +210,9 @@ impl ForkCommands {
                         };
                         let (record, duplicate) = accepted_record(accepted)?;
                         if duplicate && record.status == CommandLedgerStatus::Finished {
+                            if let Some(check) = &authority {
+                                check()?;
+                            }
                             return Ok(ForkChatResponse {
                                 success: true,
                                 chat: this.projector.require_chat(&input.chat_id).await?.0,
@@ -214,7 +229,12 @@ impl ForkCommands {
                     let selection = this
                         .validate_fork(&input, false, None, Some(signal))
                         .await?;
-                    selection.create(&this.fork, signal, None).await
+                    if let Some(check) = &authority {
+                        check()?;
+                    }
+                    selection
+                        .create(&this.fork, signal, None, authority.as_ref())
+                        .await
                 }
                 .await;
                 if let Some(key) = key {
@@ -257,13 +277,22 @@ impl ForkCommands {
         self: &Rc<Self>,
         input: ForkRunCommandRequest,
     ) -> ExecutionOperationResult<ForkRunCommandResponse> {
+        self.submit_fork_run_with_authority(input, None).await
+    }
+
+    pub async fn submit_fork_run_with_authority(
+        self: &Rc<Self>,
+        input: ForkRunCommandRequest,
+        authority: Option<AssertAuthority>,
+    ) -> ExecutionOperationResult<ForkRunCommandResponse> {
         assert_content(&input.command, input.images.as_deref())?;
         let keys = [input.source_chat_id.clone(), input.chat_id.clone()];
         let this = self.clone();
         self.session
             .support
             .with_chat_mutation_locks(&keys, move |deadline| async move {
-                this.submit_fork_run_locked(input, deadline, None).await
+                this.submit_fork_run_locked(input, deadline, None, authority)
+                    .await
             })
             .await
     }
@@ -332,6 +361,7 @@ impl ForkCommands {
                         turn_id,
                         fence,
                     }),
+                    None,
                 )
                 .await
             })
@@ -343,7 +373,11 @@ impl ForkCommands {
         input: ForkRunCommandRequest,
         deadline: f64,
         managed: Option<ManagedForkRun>,
+        authority: Option<AssertAuthority>,
     ) -> ExecutionOperationResult<ForkRunCommandResponse> {
+        if let Some(check) = &authority {
+            check()?;
+        }
         if let Some(managed) = &managed {
             managed.fence.check()?;
         }
@@ -440,6 +474,7 @@ impl ForkCommands {
                 selection,
                 already_created,
                 fence: managed.as_ref().map(|managed| managed.fence.clone()),
+                authority: authority.clone(),
                 project: managed.as_ref().map(|managed| ManagedForkProject {
                     permission_policy: managed.permission_policy,
                     inspector: self.project_inspector.clone(),
@@ -463,7 +498,13 @@ impl ForkCommands {
                 ),
             }));
         }
+        if let Some(check) = &authority {
+            check()?;
+        }
         let accepted = session.ledger.accept(&ledger_input).await?;
+        if let Some(check) = &authority {
+            check()?;
+        }
         if let LedgerAcceptResult::Duplicate { record } = &accepted
             && record.status != CommandLedgerStatus::Accepted
         {
@@ -480,6 +521,7 @@ impl ForkCommands {
             model_protocol: input.routing.model_protocol,
             command_type: Some(TurnCommandType::ForkRun),
             managed_script_origin: managed.is_some(),
+            cli_authority: authority,
             ..Default::default()
         };
         let accepted = session
@@ -743,6 +785,7 @@ impl ForkSelection {
         fork: &ForkChatService,
         signal: TranscriptReadSignal<'_>,
         project: Option<&ManagedForkProject>,
+        authority: Option<&AssertAuthority>,
     ) -> ExecutionOperationResult<ForkedChat> {
         let input = ForkChatInput {
             source: &self.source,
@@ -756,7 +799,7 @@ impl ForkSelection {
             fork.create_with_project_approval(input, Some(project))
                 .await
         } else {
-            fork.create(input).await
+            fork.create_with_authority(input, authority).await
         }
     }
 }
@@ -768,6 +811,7 @@ struct ForkRunPreparation {
     selection: ForkSelection,
     already_created: bool,
     fence: Option<ManagedAttemptFence>,
+    authority: Option<AssertAuthority>,
     project: Option<ManagedForkProject>,
     materialization_unknown: Cell<bool>,
     result: RefCell<Option<ForkedChat>>,
@@ -806,6 +850,9 @@ impl DirectInputPreparation for ForkRunPreparation {
         &self,
         input: DirectInputPreparationContext<'_>,
     ) -> ExecutionOperationResult<()> {
+        if let Some(check) = &self.authority {
+            check()?;
+        }
         if self.already_created {
             return Ok(());
         }
@@ -823,6 +870,7 @@ impl DirectInputPreparation for ForkRunPreparation {
                 &self.fork,
                 TranscriptReadSignal::new(input.signal),
                 self.project.as_ref(),
+                self.authority.as_ref(),
             )
             .await
         {

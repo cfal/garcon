@@ -273,6 +273,7 @@ pub fn create_chat_run_routes(
             url.set_path(request.uri().path());
             let (parts, mut body) = request.into_parts();
             let value = read_json_body(Request::from_parts(parts, &mut body)).await?;
+            let include_transcripts = context.chat_list_access().transcript_previews;
             let result = async {
                 let mut input = parse_agent_run_command_request(&value).map_err(validation)?;
                 if context.is_forwarded_cli() {
@@ -289,6 +290,7 @@ pub fn create_chat_run_routes(
             .await;
             match result {
                 Ok(reply) => Ok(reply),
+                Err(error) if !include_transcripts => command_error(error.as_ref()),
                 Err(error) => command_error_with_control(error.as_ref()),
             }
         }
@@ -306,9 +308,12 @@ async fn run_chat(
     context: HttpRouteContext,
 ) -> RouteResult {
     let chat_id = input.chat_id.clone();
+    let include_transcripts = context.chat_list_access().transcript_previews;
     let result = if input.handoff.is_some() {
         context.assert_current()?;
-        handoffs.submit_run(input).await?
+        handoffs
+            .submit_run_with_authority(input, context.executor_authority())
+            .await?
     } else {
         commands
             .support
@@ -316,10 +321,16 @@ async fn run_chat(
                 let commands = commands.clone();
                 move |deadline| async move {
                     context.assert_current()?;
-                    if context.browser_principal().is_some() {
-                        commands.submit_browser_run_locked(input, deadline).await
-                    } else {
-                        commands.submit_direct_run_locked(input, deadline).await
+                    match context.executor_authority() {
+                        Some(authority) => {
+                            commands
+                                .submit_cli_run_locked(input, deadline, &authority)
+                                .await
+                        }
+                        None if context.browser_principal().is_some() => {
+                            commands.submit_browser_run_locked(input, deadline).await
+                        }
+                        None => commands.submit_direct_run_locked(input, deadline).await,
                     }
                 }
             })
@@ -342,7 +353,7 @@ async fn run_chat(
         #[serde(flatten)]
         relationships: PartialChatRelationships,
     }
-    let chat = if result.chat.is_absent() {
+    let chat = if !include_transcripts || result.chat.is_absent() {
         OptionalNullable::ABSENT
     } else {
         result

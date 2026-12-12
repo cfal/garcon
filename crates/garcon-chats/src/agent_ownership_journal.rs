@@ -309,6 +309,14 @@ impl AgentOwnershipJournal {
         self: &Rc<Self>,
         options: DecideHandoff,
     ) -> Result<AgentHandoffIntent, BoxError> {
+        self.decide_handoff_with_authority(options, None).await
+    }
+
+    pub async fn decide_handoff_with_authority(
+        self: &Rc<Self>,
+        options: DecideHandoff,
+        authority: Option<garcon_base::domain_error::AssertAuthority>,
+    ) -> Result<AgentHandoffIntent, BoxError> {
         let inherited = options.source.executor_id.as_deref().map(str::to_owned);
         let stored = Rc::new(StoredIntent::handoff(AgentHandoffIntent {
             version: 5,
@@ -334,6 +342,9 @@ impl AgentOwnershipJournal {
             let id = stored.value.operation_id();
             journal
                 .mutate(inherited.as_deref(), |current| {
+                    if let Some(check) = &authority {
+                        check()?;
+                    }
                     if let Some(existing) = current
                         .intents
                         .iter()

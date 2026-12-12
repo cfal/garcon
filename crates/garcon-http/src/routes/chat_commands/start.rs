@@ -38,7 +38,9 @@ pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> 
                 }
                 validate_attachments(&mut input.images)?;
                 context.assert_current()?;
-                let mut result = commands.submit_start(input.into()).await?;
+                let mut result = commands
+                    .submit_start_with_authority(input.into(), context.executor_authority())
+                    .await?;
                 let relationships = PartialChatRelationships {
                     parent_chat_id: result
                         .chat

@@ -177,20 +177,26 @@ struct LiveUpdate {
 
 impl Update {
     fn apply(&self, entry: &mut StoredEntry) {
-        let ownership_changed = self
-            .patch
-            .agent_ownership_epoch
-            .as_ref()
-            .is_some_and(|owner| *owner != entry.entry.agent_ownership_epoch)
-            || self
-                .executor_id
-                .as_ref()
-                .is_some_and(|executor| *executor != entry.entry.executor_id);
-        if ownership_changed {
+        let executor_changed = self.executor_id.as_ref().is_some_and(|executor| {
+            executor.as_deref().unwrap_or(LOCAL_EXECUTOR_ID)
+                != entry
+                    .entry
+                    .executor_id
+                    .as_deref()
+                    .unwrap_or(LOCAL_EXECUTOR_ID)
+        });
+        if executor_changed {
             entry.ownership = Rc::new(());
         }
         entry.script_policy_generation += u64::from(
-            ownership_changed
+            self.patch
+                .agent_ownership_epoch
+                .as_ref()
+                .is_some_and(|owner| *owner != entry.entry.agent_ownership_epoch)
+                || self
+                    .executor_id
+                    .as_ref()
+                    .is_some_and(|executor| *executor != entry.entry.executor_id)
                 || self
                     .script_policy
                     .as_ref()

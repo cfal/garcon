@@ -52,7 +52,7 @@ pub fn create_chat_steer_routes(
     queries: Rc<dyn ChatExecutionQueries>,
 ) -> RouteMap<Route> {
     let inline = commands.clone();
-    let steer = Route::new(Default::default(), move |request, _, _| {
+    let steer = Route::new(Default::default(), move |request, _, context| {
         let registry = registry.clone();
         let commands = inline.clone();
         async move {
@@ -62,7 +62,10 @@ pub fn create_chat_steer_routes(
                 Err(error) => return command_error(&validation(error)),
             };
             let chat_id = input.chat_id.clone();
-            let response = match commands.submit(input).await {
+            let response = match commands
+                .submit_with_authority(input, context.executor_authority())
+                .await
+            {
                 Ok(response) => response,
                 Err(error) => return inline_steer_error(error.as_ref()),
             };
@@ -72,13 +75,19 @@ pub fn create_chat_steer_routes(
                     response.relationships = relationships;
                     json_response(StatusCode::ACCEPTED, &response)?
                 }
-                SteerResponse::Queued(response) => json_response(
-                    StatusCode::ACCEPTED,
-                    &QueuedSteer {
-                        response,
-                        relationships,
-                    },
-                )?,
+                SteerResponse::Queued(mut response) => {
+                    if !context.chat_list_access().transcript_previews {
+                        response.control.0.queue =
+                            garcon_contract::queue_state::empty_chat_queue_state();
+                    }
+                    json_response(
+                        StatusCode::ACCEPTED,
+                        &QueuedSteer {
+                            response,
+                            relationships,
+                        },
+                    )?
+                }
             })
         }
     })

@@ -64,7 +64,7 @@ async fn returns_a_non_cacheable_lazy_target_without_using_a_history_reader() {
                 transcript_view_id: "view-1".into(),
             })
         },
-        async |_, _| panic!("a target read must not append"),
+        async |_, _, _| panic!("a target read must not append"),
     );
     assert_eq!(
         call(
@@ -85,7 +85,7 @@ async fn returns_a_non_cacheable_lazy_target_without_using_a_history_reader() {
 async fn validates_target_chat_ids_and_mutation_bodies_at_the_route_boundary() {
     let routes = chat_row_routes(
         async |_, _| panic!("invalid chat dispatched"),
-        async |_, _| panic!("invalid mutation dispatched"),
+        async |_, _, _| panic!("invalid mutation dispatched"),
     );
     for (method, query, input) in [
         (Method::GET, "", Value::Null),
@@ -118,10 +118,11 @@ async fn passes_the_exact_typed_mutation_to_the_service_and_returns_its_durable_
     let dispatches = calls.clone();
     let routes = chat_row_routes(
         async |_, _| panic!("append must not call route target"),
-        async move |input, signal| {
+        async move |input, signal, authority| {
             dispatches.set(dispatches.get() + 1);
             assert_eq!(serde_json::to_value(&input).unwrap(), expected);
             assert!(!signal.is_cancelled());
+            assert!(authority.is_none());
             Ok(AddChatRowResponse {
                 success: true,
                 command_type: ChatRowCommandType::ChatRowAdd,

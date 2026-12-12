@@ -121,6 +121,15 @@ impl HttpRouteContext {
         })
     }
 
+    pub(crate) fn forwarded_cli_origin(&self) -> Option<&str> {
+        match &self.principal {
+            Some(ServerPrincipal::Executor { executor_id, .. }) if self.is_forwarded_cli() => {
+                Some(executor_id)
+            }
+            _ => None,
+        }
+    }
+
     pub fn assert_current(&self) -> Result<(), DomainError> {
         self.assert_executor_authority
             .as_ref()

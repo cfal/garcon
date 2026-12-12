@@ -8,7 +8,7 @@ use std::{
 use async_trait::async_trait;
 use futures::TryStreamExt;
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
+    domain_error::{AssertAuthority, DomainError, as_domain_error},
     event_loop::EventLoopSteps,
     executor_disconnect::as_agent_integration_error,
     interactive_deadline::read_before,
@@ -352,11 +352,31 @@ impl ForkChatService {
         self.create_with_project_approval(input, None).await
     }
 
+    pub(crate) async fn create_with_authority(
+        &self,
+        input: ForkChatInput<'_>,
+        authority: Option<&AssertAuthority>,
+    ) -> ExecutionOperationResult<ForkedChat> {
+        self.create_checked(input, None, authority).await
+    }
+
     pub(crate) async fn create_with_project_approval(
         &self,
         input: ForkChatInput<'_>,
         approval: Option<&ManagedForkProject>,
     ) -> ExecutionOperationResult<ForkedChat> {
+        self.create_checked(input, approval, None).await
+    }
+
+    async fn create_checked(
+        &self,
+        input: ForkChatInput<'_>,
+        approval: Option<&ManagedForkProject>,
+        authority: Option<&AssertAuthority>,
+    ) -> ExecutionOperationResult<ForkedChat> {
+        if let Some(check) = authority {
+            check()?;
+        }
         let ForkChatInput {
             source,
             source_chat_id,
@@ -491,6 +511,9 @@ impl ForkChatService {
                 point,
                 signal,
             };
+            if let Some(check) = authority {
+                check()?;
+            }
             match self.sessions.fork(request).await {
                 Ok(Some(ForkedAgentSessionOutcome::Materialized {
                     session,
@@ -691,6 +714,7 @@ impl ForkChatService {
                 entry,
                 signal,
                 locked_project.as_ref(),
+                authority,
             )
             .await;
         if let Err(failure) = registered {
@@ -762,6 +786,7 @@ impl ForkChatService {
         entry: NewChatRegistryEntry,
         signal: TranscriptReadSignal<'_>,
         project: Option<&LockedForkProject<'_>>,
+        authority: Option<&AssertAuthority>,
     ) -> ExecutionOperationResult<()> {
         let chat = entry.id.clone();
         let collision = || -> Box<dyn Error> { format!("Chat ID collision: {chat}").into() };
@@ -777,6 +802,9 @@ impl ForkChatService {
                     .await?;
             }
             signal.check()?;
+            if let Some(check) = authority {
+                check()?;
+            }
             if self.registry.has_chat(&chat) {
                 return Err(collision());
             }

@@ -142,6 +142,18 @@ impl ChatTagMutationService {
         &self,
         input: ApplyChatTagDeltaRequest,
     ) -> Result<ChatTagsMutationResponse, BoxError> {
+        self.apply_delta_while_chat_locked_with_authority(input, None)
+            .await
+    }
+
+    pub async fn apply_delta_while_chat_locked_with_authority(
+        &self,
+        input: ApplyChatTagDeltaRequest,
+        authority: Option<AssertAuthority>,
+    ) -> Result<ChatTagsMutationResponse, BoxError> {
+        if let Some(check) = &authority {
+            check()?;
+        }
         let current = self.require_chat(&input.chat_id)?;
         let removed: HashSet<_> = normalize(input.remove_tags.as_deref().unwrap_or_default())
             .into_iter()
@@ -154,7 +166,8 @@ impl ChatTagMutationService {
             .cloned()
             .chain(added)
             .collect();
-        self.persist(&input.chat_id, &current.tags, &tags).await
+        self.persist_with_authority(&input.chat_id, &current.tags, &tags, authority)
+            .await
     }
 
     pub async fn transition(

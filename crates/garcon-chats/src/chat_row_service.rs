@@ -2,7 +2,7 @@ use std::{error::Error, rc::Rc};
 
 use garcon_base::{
     KeyedLock,
-    domain_error::{DomainError, TRANSCRIPT_UNAVAILABLE_MESSAGE},
+    domain_error::{AssertAuthority, DomainError, TRANSCRIPT_UNAVAILABLE_MESSAGE},
     keyed_lock::LockAborted,
     log::Logger,
 };
@@ -54,14 +54,32 @@ impl ChatRowService {
         input: AddChatRowRequest,
         signal: &CancellationToken,
     ) -> ExecutorResult<AddChatRowResponse> {
+        self.add_with_authority(input, signal, None).await
+    }
+
+    pub async fn add_with_authority(
+        &self,
+        input: AddChatRowRequest,
+        signal: &CancellationToken,
+        authority: Option<AssertAuthority>,
+    ) -> ExecutorResult<AddChatRowResponse> {
+        if let Some(check) = &authority {
+            check()?;
+        }
         let chat_id = input.chat_id.as_str();
         let (key, _) = self.adopt_view(chat_id, signal).await?;
         self.chat_mutation_lock
             .run_exclusive(
                 &format!("chat:{chat_id}"),
                 || async {
+                    if let Some(check) = &authority {
+                        check()?;
+                    }
                     self.check_mutation(chat_id, signal)?;
                     let pin = self.ledger.probe_existing_pinned(&key).await;
+                    if let Some(check) = &authority {
+                        check()?;
+                    }
                     self.check_mutation(chat_id, signal)?;
                     let _pin = pin
                         .map_err(|error| self.map_transcript_error(error))?
@@ -585,6 +603,54 @@ mod tests {
     async fn managed_add_rechecks_cancellation_after_probing() {
         LocalSet::new()
             .run_until(managed_add_guard_wins_over_missing_database(false, true))
+            .await;
+    }
+
+    #[tokio::test]
+    async fn delegated_row_rechecks_authority_after_waiting_for_the_mutation_lock() {
+        LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let (service, store, _) = managed_without_database(directory.path()).await;
+                let signal = CancellationToken::new();
+                let revoked = Rc::new(std::cell::Cell::new(false));
+                let authority: AssertAuthority = Rc::new({
+                    let revoked = revoked.clone();
+                    move || {
+                        if revoked.get() {
+                            Err(DomainError::new(
+                                ErrorCode::CLI_ACCESS_DENIED,
+                                "Synthetic revoked grant",
+                                403,
+                                false,
+                            ))
+                        } else {
+                            Ok(())
+                        }
+                    }
+                });
+                let mut append =
+                    pin!(service.add_with_authority(row_input(), &signal, Some(authority)));
+                service
+                    .chat_mutation_lock
+                    .run_exclusive(
+                        &format!("chat:{CHAT}"),
+                        || async {
+                            assert!(poll!(append.as_mut()).is_pending());
+                            revoked.set(true);
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                let error = append.await.unwrap_err();
+                assert_eq!(
+                    as_domain_error(error.as_ref()).unwrap().code,
+                    ErrorCode::CLI_ACCESS_DENIED
+                );
+                assert_unprobed(&store);
+                service.ledger.drain_managed_for_shutdown().await.unwrap();
+            })
             .await;
     }
 

@@ -251,6 +251,7 @@ pub struct RunAgentTurnOptions {
     pub managed_script_origin: bool,
     pub script_control_guard: Option<crate::control_state::ScriptControlGuard>,
     pub workflow_control_guard: Option<crate::workflow_control::WorkflowControlGuard>,
+    pub cli_authority: Option<garcon_base::domain_error::AssertAuthority>,
     pub literal_script_reply: bool,
     pub script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
 }
@@ -279,6 +280,7 @@ impl Default for RunAgentTurnOptions {
             managed_script_origin: false,
             script_control_guard: None,
             workflow_control_guard: None,
+            cli_authority: None,
             literal_script_reply: false,
             script_profile: garcon_contract::script_permissions::ScriptTurnProfile::Unattended,
         }

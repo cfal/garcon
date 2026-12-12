@@ -1,7 +1,7 @@
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
+    domain_error::{AssertAuthority, DomainError, as_domain_error},
     http_body::{fetch_header_value, parse_request_json},
 };
 use garcon_chats::chat_row_service::ChatRowService;
@@ -32,13 +32,19 @@ pub fn create_chat_row_routes(service: &Rc<ChatRowService>) -> RouteMap<Route> {
     let rows = service.clone();
     chat_row_routes(
         async move |chat, signal| targets.target(chat, signal).await,
-        async move |input, signal| rows.add(input, signal).await,
+        async move |input, signal, authority| {
+            rows.add_with_authority(input, signal, authority).await
+        },
     )
 }
 
 fn chat_row_routes(
     target: impl AsyncFn(&str, &CancellationToken) -> ExecutorResult<ChatRowTargetResponse> + 'static,
-    add: impl AsyncFn(AddChatRowRequest, &CancellationToken) -> ExecutorResult<AddChatRowResponse>
+    add: impl AsyncFn(
+        AddChatRowRequest,
+        &CancellationToken,
+        Option<AssertAuthority>,
+    ) -> ExecutorResult<AddChatRowResponse>
     + 'static,
 ) -> RouteMap<Route> {
     let target = Rc::new(target);
@@ -81,7 +87,7 @@ fn chat_row_routes(
             garcon_ledger::storage_gate::admitted(&input.client_message_id, admission);
             let result = async {
                 context.assert_workspace_write()?;
-                let response = add(input, &signal).await?;
+                let response = add(input, &signal, context.executor_authority()).await?;
                 Ok(json_response(StatusCode::OK, &response)?)
             }
             .await;

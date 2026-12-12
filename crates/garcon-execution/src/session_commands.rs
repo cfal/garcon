@@ -11,7 +11,7 @@ pub use stop::StopCommandResponse;
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
+    domain_error::{AssertAuthority, DomainError, as_domain_error},
     errors::{DiagnosticError, ErrorMetadata},
 };
 use garcon_chats::{
@@ -100,6 +100,7 @@ pub type ChatDeletionGuard = dyn Fn(&str) -> Result<(), DomainError>;
 
 enum DirectRunOrigin<'a> {
     Interactive,
+    Cli(&'a AssertAuthority),
     Unattended,
     Workflow(
         (&'a WorkflowControlIdentity, &'a WorkflowControlTarget),
@@ -154,6 +155,17 @@ impl SessionCommands {
         deadline: f64,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
         self.submit_direct_run_locked_with(input, deadline, DirectRunOrigin::Interactive)
+            .await
+    }
+
+    pub async fn submit_cli_run_locked(
+        &self,
+        input: AgentRunCommandRequest,
+        deadline: f64,
+        authority: &AssertAuthority,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        authority()?;
+        self.submit_direct_run_locked_with(input, deadline, DirectRunOrigin::Cli(authority))
             .await
     }
 
@@ -228,6 +240,7 @@ impl SessionCommands {
             .get_record(&command_ledger_key("agent-run", chat_id, request))
             .await;
         match &origin {
+            DirectRunOrigin::Cli(check) => check()?,
             DirectRunOrigin::Workflow(_, guard) => guard.check()?,
             DirectRunOrigin::Script(guard, _) => guard.check()?,
             DirectRunOrigin::Interactive | DirectRunOrigin::Unattended => {}
@@ -239,12 +252,18 @@ impl SessionCommands {
             self.accept_http_run(&input, request, payload).await?
         };
         let mut run = direct_http_run(&input, message, Some(deadline));
+        let cli_authority = match &origin {
+            DirectRunOrigin::Cli(check) => Some((*check).clone()),
+            _ => None,
+        };
+        run.options.cli_authority = cli_authority.clone();
         match origin {
             DirectRunOrigin::Unattended => {}
             DirectRunOrigin::Interactive => {
                 run.options.script_profile =
                     garcon_contract::script_permissions::ScriptTurnProfile::Interactive;
             }
+            DirectRunOrigin::Cli(check) => check()?,
             DirectRunOrigin::Workflow(_, guard) => {
                 run.options.managed_script_origin = true;
                 run.options.workflow_control_guard = Some(guard);
@@ -275,7 +294,9 @@ impl SessionCommands {
             relationships: Default::default(),
             chat: OptionalNullable::ABSENT,
         };
-        Ok(self.apply_post_admission_tags(response, &input).await)
+        Ok(self
+            .apply_post_admission_tags(response, &input, cli_authority)
+            .await)
     }
 
     pub async fn submit_http_run_locked(
@@ -541,17 +562,21 @@ impl SessionCommands {
         &self,
         mut response: AgentTurnCommandResponse,
         input: &AgentRunCommandRequest,
+        authority: Option<AssertAuthority>,
     ) -> AgentTurnCommandResponse {
         let Some(tags) = input.tags_to_add.as_ref().filter(|tags| !tags.is_empty()) else {
             return response;
         };
         let outcome = self
             .tags
-            .apply_delta_while_chat_locked(ApplyChatTagDeltaRequest {
-                chat_id: input.chat_id.to_string(),
-                add_tags: Some(tags.clone()),
-                remove_tags: None,
-            })
+            .apply_delta_while_chat_locked_with_authority(
+                ApplyChatTagDeltaRequest {
+                    chat_id: input.chat_id.to_string(),
+                    add_tags: Some(tags.clone()),
+                    remove_tags: None,
+                },
+                authority,
+            )
             .await;
         response.accepted.tag_mutation = Some(match outcome {
             Ok(outcome) => CommandTagMutationOutcome::Applied {
