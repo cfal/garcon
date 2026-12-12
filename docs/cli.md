@@ -514,7 +514,7 @@ garcon-cli browser release <tab-id>
 | `type <tab-id> <ref> <text\|-> [--submit]` | Replaces the field's value; `--submit` presses Enter afterwards. |
 | `press <tab-id> <key>` | Presses a key such as `Enter`, `Tab` or `Control+A`. |
 | `select <tab-id> <ref> <value>...` | Selects options by value or visible label. A single-choice select takes exactly one value. |
-| `scroll <tab-id> [--ref <ref>] [--dx <px>] [--dy <px>]` | Scrolls at the element or the viewport centre and returns once the scroll has settled. |
+| `scroll <tab-id> [--ref <ref>] [--dx <px>] [--dy <px>]` | A reference alone brings the element into view. Deltas scroll at the element or the viewport centre and return once scrolling settles. |
 | `upload <tab-id> <ref> <path>...` | Sets up to 32 files on a file input. |
 | `evaluate <tab-id> <expression\|->` | Evaluates JavaScript in the page and prints the JSON result. `undefined` prints as `undefined` and has a null `valueJson` with `--json`; functions, symbols and `NaN` print as a JSON string of their description. |
 | `wait <tab-id> [--text <text>] [--url <fragment>] [--timeout-ms <ms>]` | Waits for page text or a URL fragment, polling every 250 ms for 1 to 30,000 ms (default 10,000). |

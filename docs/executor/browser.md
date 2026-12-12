@@ -38,7 +38,11 @@ streaming, input arbitration between people and agents, agent automation through
   control explicitly, which preempts the agent, and an agent can never preempt
   a person.
 - The controller owns the agent site policy and attaches the current policy to
-  every agent request. The executor enforces it at execution time against the
+  every agent request after service resolution and the final authority check.
+  For remote calls the browser client rechecks the originating grant and
+  cancellation and refreshes the policy after lane acquisition, including
+  each retry known not to have reached the executor.
+  The executor enforces it at execution time against the
   page's current origin, so a navigation between a controller check and the
   action cannot bypass it. The policy is not reachable through the CLI.
 
@@ -52,7 +56,7 @@ JavaScript, wait for text, and upload executor files.
 
 Out of scope: persistent or imported profiles, audio, clipboard
 synchronization with the viewer, picking elements into the composer,
-recordings, out-of-process iframe automation, tunnelling a remote executor's
+recordings, out-of-process iframe snapshot references, tunnelling a remote executor's
 pages into the viewer's own network, and moving a tab between executors.
 
 ## Boundary
@@ -84,6 +88,10 @@ Executable discovery: `GARCON_BROWSER_EXECUTABLE`, then on `PATH`
 macOS application bundles. The Chromium sandbox stays on unless
 `GARCON_BROWSER_NO_SANDBOX=1` or the executor runs as root; a sandbox failure is
 reported, never retried unsandboxed.
+
+When the default executor cannot create a browser tab or terminal, the inline
+action and add menu offer an explicit host choice if another executor can.
+Even when Local is the only available host, creation requires selecting it.
 
 ## Setup
 
@@ -133,6 +141,8 @@ capacity; the runtime keeps the newest undelivered frame per tab and offers it
 again after 100 ms, so a static page cannot be left showing a stale image.
 
 A watch belongs to the bulk session that carried it and ends with that session.
+Each viewer counts toward demand only after service resolution. Removing a
+pending watch invalidates its attempt even if the viewer immediately rewatches.
 The controller records the tabs it watches and, when a replacement bulk session
 becomes ready, sends each watch again; a tab that closed meanwhile is
 forgotten. While bulk is unavailable, tabs stay controllable over primary and
@@ -151,7 +161,9 @@ another renderer refuses to start a screencast; the watch stays registered and
 the main frame's next navigation or stop of loading starts it. The controller keeps one in-flight frame per socket and tab and replaces
 any newer pending frame until the browser acknowledges it with
 `browser-frame-ack`. Input is applied in arrival order through one queue per
-tab; mouse moves are never retried.
+tab. Viewer input and resize each use the active primary session once. An
+unavailable or retired primary reports an error rather than replaying the
+event on a replacement session.
 
 The executor link loses watches and the event sink with its session; tabs,
 holders and pages survive. The replacement session subscribes again, lists
@@ -182,15 +194,22 @@ page under an agent's coordinates; the viewer letterboxes instead.
 
 `browser.automate` actions: `snapshot`, `click`, `hover`, `type`, `press`,
 `select`, `scroll`, `upload`, `evaluate`, `wait`, and `screenshot`.
+Every automation request can claim control. The CLI treats even a snapshot,
+wait or screenshot as a mutation on reply loss, without retrying. Screenshot
+output checks precede submission.
 
 A snapshot walks the accessibility tree of the main frame and its in-process
 frames and renders it as indented lines such as
-`- button "Sign in" [ref=e12]`. References belong to the tab's latest snapshot
+`- button "Sign in" [ref=e12]`. Reference numbers never repeat within a tab.
+A frame commit or detach during capture invalidates the snapshot before it can
+publish references. References belong to the tab's latest snapshot
 and are cleared by a newer snapshot or a main-frame navigation; a cleared
 reference fails with `BROWSER_STALE_REF`, telling the agent to take a new
 snapshot. The text is capped at 20,000 characters and evaluation results at
 64 KiB.
 
+`scroll --ref` alone brings the referenced element into view. Snapshots follow
+document order, not the viewport; use `evaluate` to inspect omitted content.
 Clicks scroll the element into view and dispatch real mouse events at the
 centre of its first content quad. `type` replaces the field's value and
 inserts the text; `--submit` presses Enter afterwards. Waits poll every 250 ms
@@ -213,27 +232,111 @@ throttles its timers or animation frames.
 `evaluate` result of `undefined` has a null `valueJson`, so it cannot be
 mistaken for the string `"undefined"`; values JSON cannot represent, such as
 functions, symbols and `NaN`, come back as a JSON string of their JavaScript
-description. Accepting a `prompt()` without text submits the dialog's
-default text, as the browser's OK button does; text is refused for every other
+description. The page serializes evaluation results and sends only a bounded
+prefix to the executor, which clips to 64 KiB on a UTF-8 boundary. The CDP
+reader skips messages over 64 MiB through their delimiter, failing the
+identified call or dropping the event without disconnecting other tabs.
+Accepting a `prompt()` without text submits the dialog's
+full default text, independent of the 2000-character preview. Explicit answers
+over 65536 characters are rejected; text is refused for every other
 dialog kind. An upload path that is relative, missing or not a regular file is
-reported as such.
+reported as such. Typing empty text clears the field before submission. A select
+with any unmatched choice rejects the whole request and keeps its previous selection. Typing requires an editable
+target and verifies focus before insertion, deletion and submission.
+If Chromium moves focus out of the editor during insertion, `type --submit`
+fails without pressing Enter even if the text was inserted.
+Pointer checks bound the depth of the hit frame chain, not the number of siblings.
+Click reports the pressed button's mask on press and zero on release.
 
-Popups count against the eight-tab limit. A popup that would exceed it is
+Chromium pauses new pages until interception is installed and a popup has
+inherited the opener's policy and initiating frame origin captured at attachment.
+A control hand-off during attachment discards the popup. Popups count against the eight-tab limit. A popup that would exceed it is
 closed as soon as it attaches, while the page's `window.open` still returns a
 window object, so the page cannot tell that the popup was refused.
 
+Open reserves capacity until creation settles. Cancellation or initial navigation
+timeout does not abandon an outstanding target creation: a late reply closes
+the target. Upload paths and centre scroll hits are checked before claiming
+and at dispatch. Upload checks follow the target's live ancestor chain without
+counting unrelated siblings. Wait polls and sleeps share one deadline.
+Snapshot refs count only emitted lines; omitted frames mark truncation.
+An unreadable child accessibility tree is labeled as unavailable and marks
+the snapshot incomplete.
+Initial navigation
+failure closes that target unless control has changed hands. Explicit close
+retains the tab until Chromium confirms closure or the target is lost.
+Queued viewer input expires on control hand-off.
+On an existing tab, a failed navigation can commit Chromium's main-frame
+error document. Agents can inspect it, take control and navigate away, but
+cannot upload or download from it. Reload checks the attempted URL and
+history navigation checks the selected entry. Child errors remain restricted.
+
 ## Viewer
+
+To watch beside a chat, keep the chat on the left and use the right pane's
+**Browser tab actions** (globe) → **Open browser tabs** → the agent's tab.
+If the globe is hidden, use the pane's **+** menu. On mobile, choose
+**Browser** in the bottom navigation to open a listed tab or create one
+on a chosen executor.
+
+While the agent holds the tab, the live page stays visible below a status
+bar. Watching neither sends input nor resizes the page. Choose **Take
+control** to interact, then **Let agent continue** to release the tab.
+In a narrow pane, **Let agent continue** is under **View actions**.
 
 The Browser surface lists each executor's tabs, including ones agents opened,
 and draws the newest frame on a canvas, acknowledging each one. It sizes the
 tab's viewport to the surface while the user or nobody holds the tab, and
 letterboxes instead while an agent holds it, so the page does not reflow
-under the agent. Closing the surface only stops watching; the toolbar's Close
+under the agent. Scale rounds down to stay within 3840×2160 physical pixels.
+Viewers resize on local size changes and gaining resize authority, not on
+another viewer's resize. Only the reported tab viewport confirms a resize.
+Closing the surface only stops watching; the toolbar's Close
 closes the tab on the executor. Browser surfaces are not saved in the
 workspace layout. Every `/ws` socket receives tab events; a
 `browser-error` whose message named no valid executor carries a null
 `executorId`. Integers on the wire are JavaScript numbers, so both sides read
 `1` and `1.0` alike.
+
+An accepted inventory supersedes older pending tab replies, so a relist
+cannot let an earlier navigation resurrect a closed tab.
+An address submission clears only its own draft, never a newer edit.
+Reconnect invalidates pending inventories and mutation replies before a fresh
+list. Mutation versions are retained only while an older request needs them.
+Authentication expiry ends viewer demand even without incoming traffic.
+Frame and browser topic delivery stop at the claims deadline.
+Shift+Escape returns focus to the address bar without sending Escape to the
+page. Tab, Shift+Tab and plain Escape still go to the page.
+On blur the viewer releases each held key using the original keyboard event.
+Unsent surface resizes retry when frames resume. Touch gestures must start
+inside the page, not in the letterbox margins.
+The viewer forwards committed soft-keyboard text from input events unless a
+key, composition or paste already supplied it. Accepting an untouched prompt
+sends null to use the full default; clearing the field sends an empty string.
+Viewer demand survives a primary replacement even when bulk is not yet ready.
+Only known executors get input queues. Input queues per tab before
+subscription and does not wait for bulk watch
+restoration. Each tab queues at most 64 pending events, combining consecutive
+pointer moves or compatible wheel deltas from the same viewer without crossing
+discrete events. Overflow reports `EXECUTOR_BUSY`. Release, agent takeover,
+tab closure and executor disconnect invalidate queued input. Metadata-only
+updates with an unchanged holder leave the queue intact. Socket closure
+removes all local demand immediately; each last-viewer unwatch independently
+rechecks demand before contacting its executor. The executor also
+checks its control epoch before dispatching received input to Chromium.
+Transient subscription failures retry while the same executor generation is
+ready, with backoff from 100 ms to two seconds. A first watch retains its
+uncounted viewer slot across transient subscription failures. Bulk recovery
+checks the active lane before replacing each watch's retry token.
+Busy watch and unwatch requests retry on the same bulk session
+with backoff capped at two seconds while the request is still current.
+An initial bulk timeout reports the interruption but retains demand until
+bulk recovers, the viewer leaves, or the tab closes. Close notifications
+retire the corresponding runtime's watch before the next bulk replacement.
+Rewatch uses the original runtime and checks demand across awaits. A stale
+viewer cannot replace a shared watch. Only the latest watch request can
+confirm or retire its subscription. Each viewer
+tab has at most one retry deadline for the outstanding frame.
 
 ## Agent Site Policy
 
@@ -253,15 +356,44 @@ the defaults. The default policy allows access and downloads and denies
 uploads.
 
 Agents may only open `http`, `https` and `about:blank` URLs. While an agent
-holds a tab, every document request, top-level or in a frame and including each
+holds a tab and after release until a user takes control, every document request, top-level or in a frame and including each
 redirect hop, is intercepted and fails when its site is denied, so a permitted
 page cannot reach a denied one by embedding or redirecting to it, including
 another port on the same host. Access is also checked against the destination
-before navigation, the current page before every action and every `wait`
+before navigation, the committed page before agent Take or any navigation
+(including Stop), the current page before every action and every `wait`
 poll, and the landing page after an action. Snapshot refs remember their
 frame; a denied frame is listed without content, and actions and uploads are
-authorized against the ref's frame. Downloads are checked against both the page
-that started them and the download's own URL. JavaScript dialogs on a denied
+authorized against the ref's frame. Uploads check the live target frame and
+its ancestors before claiming control and again before dispatch.
+Screenshots require every frame to be authorized before and after
+capture, with no intervening document replacement. The same check runs before
+claiming control. Chromium exposes isolated iframes through separate sessions.
+Each isolated session starts paused until document interception and recursive
+attachment are active. Session-local committed origins identify download
+initiators. Frame owners do not receive snapshot refs. Pointer actions check
+the receiving frame chain at the dispatch point. Visible ref centers are
+hit-tested without scrolling before claiming control. If frames change during
+a hit test, a second hit must resolve to the same sessions, frames and document
+loaders. Unrelated frame commits do not interrupt a click. Keyboard input fails closed
+when a closed shadow root obscures the focused descendant.
+Press checks the focused frame chain before claiming control and again before
+dispatch. Only changes to that chain matter, not commits in unrelated frames.
+Key release completes the authorized stroke even if keydown triggers navigation.
+Only chain depth is limited, not the number of siblings. Snapshot
+labels and policy errors use redacted URLs. Screenshots start at the visual
+viewport's current scroll offset, including when captured at reduced scale.
+Screenshots check each session's committed frame tree, including nested
+isolated children, with a shared limit of 20 frames. Keyboard input follows
+the focused frame chain across sessions, including the Enter key for submission.
+Isolation alone does not deny access; unresolved or denied origins do. Dialog answers
+check the initiating frame's recorded origin and the current top document.
+URL waits include the fragment without using it for authorization. Actions and wait polls
+check the committed document, including a blank popup's inherited origin.
+Agent release retains the policy supplied at release. Blank and srcdoc children inherit their
+parent's origin. Top-level opaque blank pages use the transfer defaults;
+unknown origins fail closed. Downloads check the top page, initiating frame
+and download URL. JavaScript dialogs on a denied
 page cannot be answered by an agent. The policy does not apply to the user, who
 may visit any `http` or `https` URL.
 
@@ -270,7 +402,15 @@ a pre-existing base directory that is a symlink, belongs to another user or is
 open to others is refused. Completed downloads move into a per-tab directory
 under a name reserved atomically, so equal names never overwrite each other,
 and are listed on the tab with their executor path. They are removed when the
-tab closes, including a move that was still in progress.
+tab closes, including a move that was still in progress. Failed moves discard
+the staged download and any reserved destination.
+Each Chromium generation owns its staging directory. Browser loss retires
+that directory off-loop, including partial downloads, independently of the next launch.
+
+Tab and download URLs in listings and events are limited to 8192 bytes each.
+Data and blob URLs show only scheme, size and, for data, media type. Policy
+checks use the original URL. With eight tabs and ten downloads per tab, the
+combined URL fields occupy at most 704 KiB before JSON escaping.
 
 ## Security
 
@@ -279,6 +419,11 @@ network address that user can, including the executor's loopback services, so
 a remote executor's tabs are as powerful as a shell there. The site policy
 limits what agents do; it is not a sandbox. Page content, frames, keystrokes
 and screenshots are never logged.
+
+Large CDP replies decode off the executor loop. Evaluation results are encoded
+and released off-loop with a 64 KiB output buffer. Snapshot rendering also runs
+off-loop and visits at most 8192 accessibility nodes across 20 frames. The CDP
+transport retains headroom for screenshots before scale retries.
 
 ## Verification
 
