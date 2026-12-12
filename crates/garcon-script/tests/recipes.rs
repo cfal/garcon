@@ -448,7 +448,7 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
         .skip(1)
         .map(|fence| fence.split_once("\n~~~").unwrap().0)
         .collect();
-    assert_eq!(examples.len(), ScriptFunction::all().count() + 2);
+    assert_eq!(examples.len(), ScriptFunction::all().count() + 3);
     run_examples(examples);
 }
 

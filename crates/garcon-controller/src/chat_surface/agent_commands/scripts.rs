@@ -50,6 +50,7 @@ use crate::script_permissions::broker::ScriptApprovalBroker;
 mod children;
 mod legacy;
 mod operations;
+mod preamble;
 use operations::Operations;
 
 const MAX_REPLY_CHAINS: usize = 1024;

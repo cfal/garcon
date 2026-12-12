@@ -32,14 +32,7 @@ use garcon_chats::{
     native_activity::OperationalNotice,
     store::{ChatRegistry, ChatRegistryOptions},
 };
-use garcon_contract::{
-    chat_id::ChatId,
-    executors::LOCAL_EXECUTOR_ID,
-    script::preamble::render_script_preamble,
-    script_permissions::{
-        ExecutorScriptLimits, ScriptPermissionKey, ScriptTurnProfile, resolve_script_policy,
-    },
-};
+use garcon_contract::{chat_id::ChatId, executors::LOCAL_EXECUTOR_ID};
 use garcon_execution::{
     chat_selection_service::{ChatPreambleSelectionService, ChatPreambleSelectionServiceDeps},
     command_chat_projection::CommandChatProjection,
@@ -280,28 +273,8 @@ pub(crate) async fn start_chat_surface(
     }
     let preambles = Rc::new(
         StoredPreambleSelection::new(preambles).with_script_guidance({
-            let chats = opened.storage.registry.clone();
-            let executors = foundation.manager.clone();
-            move |chat_id| {
-                let chat = chats.script_policy(chat_id)?;
-                if !executors.is_ready(&chat.executor_id) {
-                    return None;
-                }
-                let workspace = settings.script_policy()?;
-                let profile = ScriptTurnProfile::Interactive;
-                let policy = resolve_script_policy(
-                    workspace.master_enabled && workspace.scripts_enabled,
-                    &workspace.script_defaults,
-                    &chat.script_permissions,
-                    ExecutorScriptLimits::default(),
-                    profile,
-                );
-                render_script_preamble(
-                    &policy,
-                    profile,
-                    &[ScriptPermissionKey::ChatId, ScriptPermissionKey::Persist],
-                )
-            }
+            let commands = Rc::downgrade(&agent_commands);
+            move |chat_id, profile| commands.upgrade()?.script_guidance(chat_id, profile)
         }),
     );
     let (runtime, compaction) = runtime_bindings(

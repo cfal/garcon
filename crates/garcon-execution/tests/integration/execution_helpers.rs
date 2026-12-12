@@ -179,6 +179,7 @@ fn input_options(input: &Value) -> UserInputAdmissionOptions {
         created_at: typed(&input["createdAt"]),
         user_message_presentation: presentation(input.get("userMessagePresentation")),
         managed_script_origin: false,
+        script_profile: Default::default(),
         workflow_control_guard: None,
         cli_authority: None,
     }

@@ -266,12 +266,11 @@ impl RegisteredInputTranscript {
             return Ok(AcceptedInputTranscriptResult { inserted: false }.into());
         }
         let preambles = if boundary.is_some() {
-            let profile = if options.managed_script_origin {
-                ScriptTurnProfile::Unattended
-            } else {
-                ScriptTurnProfile::Interactive
-            };
-            let eligible = self.preambles.resolve_for_input(chat_id, &session, profile);
+            let eligible = self.preambles.resolve_for_input(
+                chat_id,
+                &session,
+                options.script_preamble_profile(),
+            );
             if !eligible.is_empty() && trim_start(&detail.message.content).starts_with('/') {
                 return Err(DomainError::new(ErrorCode::PREAMBLE_SLASH_COMMAND_BLOCKED, "Matching preambles haven\u{2019}t been sent yet. Start with a regular message before using provider slash commands.", 422, false).into());
             }

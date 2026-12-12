@@ -12,6 +12,7 @@ use async_trait::async_trait;
 use garcon_contract::{
     async_user_questions::AsyncQuestionReply,
     chat_command_contracts::{QueueEntryPlacement, SteerDeliveryOutcome},
+    script_permissions::ScriptTurnProfile,
     user_message_presentation::UserMessagePresentation,
     ws_requests::AgentCommandImage,
 };
@@ -248,6 +249,7 @@ pub struct UserInputAdmissionOptions {
     pub created_at: Option<String>,
     pub user_message_presentation: Option<UserMessagePresentation>,
     pub managed_script_origin: bool,
+    pub script_profile: ScriptTurnProfile,
     pub workflow_control_guard: Option<crate::workflow_control::WorkflowControlGuard>,
     pub cli_authority: Option<CliInputAuthority>,
 }
@@ -285,9 +287,53 @@ impl UserInputAdmissionOptions {
             created_at: options.created_at.clone(),
             user_message_presentation,
             managed_script_origin: options.managed_script_origin,
+            script_profile: if options.literal_script_reply
+                || options.script_control_guard.is_some()
+            {
+                ScriptTurnProfile::Unattended
+            } else {
+                options.script_profile
+            },
             workflow_control_guard: options.workflow_control_guard.clone(),
             cli_authority: options.cli_authority.clone().map(CliInputAuthority),
         }
+    }
+
+    pub(crate) fn script_preamble_profile(&self) -> ScriptTurnProfile {
+        if self.managed_script_origin
+            || self.cli_authority.is_some()
+            || self.workflow_control_guard.is_some()
+        {
+            ScriptTurnProfile::Unattended
+        } else {
+            self.script_profile
+        }
+    }
+}
+
+#[cfg(test)]
+mod script_preamble_tests {
+    use super::*;
+
+    #[test]
+    fn synthetic_controls_cannot_inherit_interactive_script_guidance() {
+        let mut options = RunAgentTurnOptions {
+            script_profile: ScriptTurnProfile::Interactive,
+            ..Default::default()
+        };
+        let profile = |options| {
+            UserInputAdmissionOptions::from_run_options(options, None).script_preamble_profile()
+        };
+        assert_eq!(profile(&options), ScriptTurnProfile::Interactive);
+        options.literal_script_reply = true;
+        assert_eq!(profile(&options), ScriptTurnProfile::Unattended);
+        options.literal_script_reply = false;
+        options.script_control_guard = Some(crate::control_state::ScriptControlGuard::from_turn(
+            ScriptTurnProfile::Interactive,
+            false,
+            || true,
+        ));
+        assert_eq!(profile(&options), ScriptTurnProfile::Unattended);
     }
 }
 

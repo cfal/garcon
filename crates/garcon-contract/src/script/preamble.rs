@@ -60,6 +60,21 @@ pub fn render_script_preamble(
             .ok()?;
         }
     }
+    if available(Key::StopAgent) && available(Key::RemoveAgent) {
+        let approval = if [Key::StopAgent, Key::RemoveAgent].into_iter().any(|key| {
+            policy
+                .get(&key)
+                .is_some_and(|rule| rule.value == ScriptPermissionValue::Ask)
+        }) {
+            " Garcon asks for approval for the exact deletion."
+        } else {
+            ""
+        };
+        writeln!(
+            &mut examples,
+            "Delete a direct child, its transcript and queued work only on explicit request.{approval}\n\n~~~lua\nreturn stop_agent('1700000000000001', {{ remove = true }})\n~~~\n"
+        ).ok()?;
+    }
     let persist = available(Key::Persist);
     if examples.is_empty() && !persist {
         return None;
@@ -70,8 +85,17 @@ pub fn render_script_preamble(
     if persist {
         result.push_str(PERSIST);
     }
+    if available(Key::StartAgent) && available(Key::CopyHistory) {
+        result.push_str("Set fork = true in start_agent only to copy the parent's transcript through this request. Copying history is separately checked.\n");
+    }
+    if (available(Key::StartAgent) || available(Key::ResumeAgent)) && available(Key::ChangeTarget) {
+        result.push_str("Changes of target or escalation when resuming a child are separately checked; do not guess a target or broaden the user's authority.\n");
+    }
     if available(Key::WriteTickets) {
         result.push_str(TICKET_WRITE);
+    }
+    if available(Key::StartAgent) || available(Key::ResumeAgent) {
+        result.push_str("For an admitted child turn, notify = true requests a separate garcon-child-result. Match its request view, ordinal, call index, child ID and turn ID. Admission is not completion. A missing callback does not mean the turn never ran.\n");
     }
     Some(result)
 }

@@ -4,6 +4,7 @@ use garcon_contract::{
     agent_execution::AgentAuthSource,
     error_codes::ErrorCode,
     preambles::{PREAMBLE_FILE_CONTEXT_SEPARATOR, PreamblesSnapshot},
+    script_permissions::ScriptTurnProfile,
 };
 use garcon_execution::{
     catalog_service::AgentCatalogService, generation_config_source::AgentGenerationSource,
@@ -129,7 +130,18 @@ impl Fixture {
     }
 
     async fn admit(&self, id: &str, content: &str, queued: bool) -> ExecutionOperationResult<bool> {
-        let (message, options) = input(id, content);
+        self.admit_with(id, content, queued, |_| {}).await
+    }
+
+    async fn admit_with(
+        &self,
+        id: &str,
+        content: &str,
+        queued: bool,
+        update: impl FnOnce(&mut UserInputAdmissionOptions),
+    ) -> ExecutionOperationResult<bool> {
+        let (message, mut options) = input(id, content);
+        update(&mut options);
         let identified = IdentifiedUserInput {
             client_request_id: id,
             options: &options,
@@ -180,6 +192,7 @@ fn input(id: &str, content: &str) -> (UserMessage, UserInputAdmissionOptions) {
             client_message_id: Some(id.into()),
             turn_id: Some(id.into()),
             command_type: Some(UserInputCommandType::AgentRun),
+            script_profile: ScriptTurnProfile::Interactive,
             ..Default::default()
         },
     )
@@ -247,8 +260,9 @@ async fn explicit_script_selection_renders_only_for_enabled_interactive_input() 
             f.adapter.preambles =
                 Rc::new(StoredPreambleSelection::new(store).with_script_guidance({
                     let allow = allow.clone();
-                    move |chat_id| {
+                    move |chat_id, profile| {
                         assert_eq!(chat_id, CHAT);
+                        assert_eq!(profile, ScriptTurnProfile::Interactive);
                         allow.get().then(|| "return chat_id()".to_owned())
                     }
                 }));
@@ -261,24 +275,47 @@ async fn explicit_script_selection_renders_only_for_enabled_interactive_input() 
             assert!(f.prefix("disabled").is_empty());
 
             allow.set(true);
-            f.arm(selection(3), 3, &[&marker.id]);
-            let (message, mut options) = input("managed", "Synthetic input");
-            options.managed_script_origin = true;
-            assert!(
-                f.adapter
-                    .admit_input(
-                        CHAT,
-                        message,
-                        IdentifiedUserInput {
-                            client_request_id: "managed",
-                            options: &options,
+            for (index, (name, profile)) in [
+                ("managed", ScriptTurnProfile::Interactive),
+                ("cli", ScriptTurnProfile::Interactive),
+                ("unattended", ScriptTurnProfile::Unattended),
+                ("emit-only", ScriptTurnProfile::EmitOnly),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let revision = 3 + index as u64;
+                f.arm(selection(revision), revision, &[&marker.id]);
+                assert!(
+                    f.admit_with(name, "Synthetic input", false, |options| {
+                        options.script_profile = profile;
+                        options.managed_script_origin = name == "managed";
+                        if name == "cli" {
+                            options.cli_authority =
+                                Some(garcon_execution::types::CliInputAuthority(Rc::new(|| {
+                                    Ok(())
+                                })));
                         }
-                    )
+                    })
                     .await
                     .unwrap()
-                    .inserted
+                );
+                assert!(f.prefix(name).is_empty(), "{name}");
+            }
+            f.arm(selection(7), 7, &[]);
+            assert!(
+                f.admit("not-selected", "Synthetic input", true)
+                    .await
+                    .unwrap()
             );
-            assert!(f.prefix("managed").is_empty());
+            assert!(f.prefix("not-selected").is_empty());
+            f.arm(selection(8), 8, &[&marker.id]);
+            assert!(
+                f.admit("selected-again", "Synthetic input", false)
+                    .await
+                    .unwrap()
+            );
+            assert!(f.prefix("selected-again").contains("return chat_id()"));
             assert_eq!(
                 f.adapter
                     .chats

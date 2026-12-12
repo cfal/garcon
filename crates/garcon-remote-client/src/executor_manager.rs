@@ -308,6 +308,21 @@ impl ExecutorManager {
             .map(String::as_str)
     }
 
+    pub fn is_bulk_ready(&self, executor_id: &str) -> bool {
+        if self.quiescing.get() || !self.is_ready(executor_id) {
+            return false;
+        }
+        if executor_id == LOCAL_EXECUTOR_ID {
+            self.local.has_ready_bulk()
+        } else {
+            self.entry(executor_id).is_some_and(|entry| {
+                entry.executor.borrow().as_ref().is_some_and(|executor| {
+                    executor.bulk_status().availability == ExecutorBulkAvailability::Ready
+                })
+            })
+        }
+    }
+
     pub fn is_reconnecting(&self, executor_id: &str) -> bool {
         let availability = if executor_id == LOCAL_EXECUTOR_ID {
             self.local.availability()

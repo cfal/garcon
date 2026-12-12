@@ -16,7 +16,7 @@ use garcon_stores::preambles::{
 
 use crate::{registered_input::InputPreambleSelection, types::ExecutionOperationResult};
 
-type ScriptGuidance = dyn Fn(&str) -> Option<String>;
+type ScriptGuidance = dyn Fn(&str, ScriptTurnProfile) -> Option<String>;
 
 pub struct StoredPreambleSelection {
     pub store: Rc<PreambleStore>,
@@ -33,7 +33,7 @@ impl StoredPreambleSelection {
 
     pub fn with_script_guidance(
         mut self,
-        render: impl Fn(&str) -> Option<String> + 'static,
+        render: impl Fn(&str, ScriptTurnProfile) -> Option<String> + 'static,
     ) -> Self {
         self.script_guidance = Some(Rc::new(render));
         self
@@ -75,7 +75,7 @@ impl InputPreambleSelection for StoredPreambleSelection {
             if profile != ScriptTurnProfile::Interactive {
                 return None;
             }
-            self.script_guidance.as_ref()?.as_ref()(chat_id)
+            self.script_guidance.as_ref()?.as_ref()(chat_id, profile)
         })
     }
 

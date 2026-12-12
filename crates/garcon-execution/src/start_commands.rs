@@ -675,6 +675,8 @@ impl StartCommands {
                 turn_id: Some(turn_id.clone()),
                 command_type: Some(TurnCommandType::ChatStart),
                 agent_settings: Some(start.agent_settings.clone()),
+                managed_script_origin: start_options.managed_script_origin,
+                script_profile: start_options.script_profile,
                 ..Default::default()
             },
             user_message_presentation: input.user_message_presentation.clone(),

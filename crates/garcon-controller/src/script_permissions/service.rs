@@ -8,7 +8,6 @@ use garcon_chats::store::{
 use garcon_contract::{
     chat_id::ChatId,
     error_codes::ErrorCode,
-    executors::LOCAL_EXECUTOR_ID,
     script_permissions::{
         ChatScriptPolicySnapshot, DecideScriptApprovalRequest, ExecutorScriptLimits,
         ExecutorScriptPolicySnapshot, RevokeScriptGrantRequest, ScriptTurnProfile,
@@ -273,18 +272,12 @@ impl Authority {
         for_execution: bool,
     ) -> Option<CurrentScriptPolicy> {
         let instance = self.executors.ready_instance_id(&chat.executor_id);
-        let (limits, executor_generation) = if chat.executor_id == LOCAL_EXECUTOR_ID {
-            (workspace.local_script_limits, String::new())
-        } else {
-            let config = self.executors.config.require(&chat.executor_id);
-            match config {
-                Ok(config) if config.enabled => {
-                    (config.script_limits, config.script_policy_revision)
-                }
-                _ if !for_execution => (ExecutorScriptLimits::default(), String::new()),
-                _ => return None,
-            }
-        };
+        let (limits, executor_generation) =
+            match super::executor_policy(&self.executors, &workspace, &chat.executor_id) {
+                Some(policy) => policy,
+                None if !for_execution => (ExecutorScriptLimits::default(), String::new()),
+                None => return None,
+            };
         if for_execution && instance.is_err() {
             return None;
         }

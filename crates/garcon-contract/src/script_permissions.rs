@@ -225,9 +225,10 @@ pub struct ExecutorScriptLimits {
     pub allow_workspace_reads: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ScriptTurnProfile {
     Interactive,
+    #[default]
     Unattended,
     EmitOnly,
 }
