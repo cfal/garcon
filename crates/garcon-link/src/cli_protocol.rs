@@ -116,7 +116,7 @@ pub fn cli_target_check(operation: CliOperation) -> CliTargetCheck {
         "POST /api/v1/chats/catalog" | "POST /api/v1/chats/search-page" => ScopedPage,
         "GET /api/v1/models"
         | "GET /api/v1/chats/messages"
-        | "POST /api/v1/chats/read"
+        | "POST /api/v1/chats/read-window"
         | "GET /api/v1/chats/snapshot"
         | "GET /api/v1/chats/turn-receipt"
         | "GET /api/v1/chats/export"
@@ -164,7 +164,7 @@ pub fn assert_cli_grants(
         "GET /api/v1/chats/snapshot" => &[ChatMetadata, Transcripts],
         "GET /api/v1/chats/rows"
         | "GET /api/v1/chats/messages"
-        | "POST /api/v1/chats/read"
+        | "POST /api/v1/chats/read-window"
         | "GET /api/v1/chats/export"
         | "GET /api/v1/chats/handoff-artifact" => &[Transcripts],
         "POST /api/v1/chats/search" | "GET /api/v1/chats/search/status" => {
@@ -320,7 +320,7 @@ mod grants_tests {
             "GET /api/v1/chats",
             "GET /api/v1/chats/snapshot",
             "POST /api/v1/chats/search-page",
-            "POST /api/v1/chats/read",
+            "POST /api/v1/chats/read-window",
         ] {
             let body = if operation.starts_with("POST ") {
                 json!({})
@@ -391,7 +391,7 @@ pub const CLI_OPERATIONS: &[(&str, CliPolicy)] = &[
     ("GET /api/v1/chats", READ),
     ("POST /api/v1/chats/catalog", READ),
     ("GET /api/v1/chats/messages", READ),
-    ("POST /api/v1/chats/read", READ),
+    ("POST /api/v1/chats/read-window", READ),
     ("GET /api/v1/chats/snapshot", READ),
     ("GET /api/v1/chats/turn-receipt", READ_PRIMARY),
     ("GET /api/v1/chats/export", DOCUMENT),
@@ -707,7 +707,9 @@ fn validate_operation(
 ) -> Result<(), DomainError> {
     if matches!(
         method,
-        "POST /api/v1/chats/catalog" | "POST /api/v1/chats/read" | "POST /api/v1/chats/search-page"
+        "POST /api/v1/chats/catalog"
+            | "POST /api/v1/chats/read-window"
+            | "POST /api/v1/chats/search-page"
     ) && (!query.is_empty() || !body.is_object())
     {
         return Err(invalid());

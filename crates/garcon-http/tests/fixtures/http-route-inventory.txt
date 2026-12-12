@@ -154,8 +154,8 @@ POST /api/v1/chats/queue/pause
 POST /api/v1/chats/queue/resume
 POST /api/v1/chats/catalog
 POST /api/v1/chats/read
+POST /api/v1/chats/read-window
 POST /api/v1/chats/reorder
-POST /api/v1/chats/read
 POST /api/v1/chats/rows
 POST /api/v1/chats/run
 POST /api/v1/chats/search

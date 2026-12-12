@@ -141,7 +141,7 @@ pub struct SearchTranscriptsPage {
 }
 
 pub const READ_CHAT_MAX_CONTEXT: u32 = 100;
-pub const READ_CHAT_PATH: &str = "/api/v1/chats/read";
+pub const READ_CHAT_PATH: &str = "/api/v1/chats/read-window";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

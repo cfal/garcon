@@ -43,7 +43,7 @@ impl Transcript {
     }
 
     fn page(&self, request: &Recorded) -> Reply {
-        assert_eq!(request.path(), "/api/v1/chats/read");
+        assert_eq!(request.path(), "/api/v1/chats/read-window");
         let request: ReadChatRequest = serde_json::from_value(request.body.clone()).unwrap();
         assert_eq!(request.chat_id.as_str(), CHAT_ID);
         if request
@@ -171,7 +171,7 @@ async fn reads_the_anchor_with_its_conversation_context_in_one_view() {
     let (ordinals, requests) = read(&mixed(), &command(4, 2, 2)).await;
     assert_eq!(ordinals.unwrap(), [1, 2, 4, 6, 8]);
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].target, "/api/v1/chats/read");
+    assert_eq!(requests[0].target, "/api/v1/chats/read-window");
     assert_eq!(
         requests[0].body,
         json!({"chatId": CHAT_ID, "ordinal": 4, "before": 2, "after": 2, "includedCategories": []})

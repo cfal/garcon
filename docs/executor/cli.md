@@ -311,7 +311,7 @@ require explicit contract and authorization tests; a route prefix never grants
 access to all routes beneath it.
 
 `POST /api/v1/chats/catalog`, `POST /api/v1/chats/search-page`, and
-`POST /api/v1/chats/read` carry one typed request for a bounded catalog page,
+`POST /api/v1/chats/read-window` carry one typed request for a bounded catalog page,
 filtered search page, or view-fenced transcript window. Each uses the Bulk lane
 and short pool, with a 30-second deadline and a 64 KiB application body limit
 inside the normal transport bounds. These calls do not evaluate scripts. The
