@@ -335,7 +335,8 @@ pub(crate) fn search_transcript_index_with(
     }
     let allowed = prepare_allowed(options.allowed_chats)?;
     stage_allowed(db, &allowed)?;
-    let mut index = index_status(db, allowed.len() as u64)?;
+    let snapshot = db.unchecked_transaction()?;
+    let mut index = index_status(&snapshot, allowed.len() as u64)?;
     let terms = compile_structured_terms(options.query)?;
     let maximum_limit = if options.mode == ChatSearchResultMode::Prefix {
         CHAT_SEARCH_MAX_PREFIX_SIZE
@@ -360,7 +361,7 @@ pub(crate) fn search_transcript_index_with(
     } else {
         let matches = terms
             .iter()
-            .map(|term| term_matches(db, term, decoder))
+            .map(|term| term_matches(&snapshot, term, decoder))
             .collect::<Result<Vec<_>, _>>()?;
         let ordered = coverage(&matches, &allowed, options.order);
         page.total = ordered.len() as u64;
@@ -371,7 +372,7 @@ pub(crate) fn search_transcript_index_with(
         page.next_offset = page.has_more.then_some(next);
         index.results_truncated = matches.iter().any(|matches| matches.truncated);
         hydrate(
-            db,
+            &snapshot,
             &ordered[start..end],
             &terms,
             &matches,
@@ -379,6 +380,7 @@ pub(crate) fn search_transcript_index_with(
             decoder,
         )?
     };
+    snapshot.commit()?;
     Ok(SearchIndexResult {
         mode: options.mode,
         snippet_limit,

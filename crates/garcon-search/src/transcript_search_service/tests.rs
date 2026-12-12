@@ -461,6 +461,56 @@ async fn finalizes_only_after_the_target_frontier_is_acknowledged() {
 }
 
 #[tokio::test]
+async fn deletion_and_replacement_erase_live_index_bytes_after_readers_release() {
+    LocalSet::new().run_until(async {
+        for replace in [true, false] {
+            let dir = directory();
+            let logs = Rc::new(RecordingLogger::default());
+            let service = service(dir.path(), logs.clone());
+            service.enable(&CancellationToken::new()).await.unwrap();
+            let marker = "oldpostingmarker";
+            let kept = "retainedcontrolmarker";
+            for (chat, body) in [(OTHER, kept), (CHAT, marker)] {
+                service.sync_chat(sync_request(chat, 1, vec![TranscriptSearchSyncFrame {
+                    rows: vec![row(1, body)], advance_to: 1,
+                }])).await.unwrap();
+            }
+            let path = &service.db_path;
+            let db = open_search_database(path).unwrap().db;
+            assert_eq!(crate::schema::observe_wal_truncate(&db).unwrap().busy, 0);
+            let pinned = db.unchecked_transaction().unwrap();
+            let blob: Vec<u8> = pinned.query_row(
+                "SELECT body_zstd FROM search_chunks WHERE chat_id = ?", [CHAT], |row| row.get(0),
+            ).unwrap();
+            let contains = |bytes: &[u8], needle: &[u8]| bytes.windows(needle.len()).any(|window| window == needle);
+            let old = std::fs::read(path).unwrap();
+            assert!(contains(&old, &blob) && contains(&old, marker.as_bytes()));
+            if replace {
+                let mut sync = sync_request(CHAT, 1, vec![TranscriptSearchSyncFrame {
+                    rows: vec![row(1, "newbody")], advance_to: 1,
+                }]);
+                sync.transcript_view_id = "replacement".into();
+                service.sync_chat(sync).await.unwrap();
+            } else {
+                service.delete_chat(CHAT.into()).await.unwrap();
+                assert!(logs.codes().iter().any(|code| code == "SEARCH_WAL_TRUNCATE_DEFERRED"));
+            }
+            assert!(contains(&std::fs::read(path).unwrap(), &blob));
+            pinned.commit().unwrap();
+            assert_eq!(db.query_row("SELECT COUNT(*) FROM search_chunks WHERE chat_id = ? AND transcript_view_id = ?", [CHAT, VIEW], |row| row.get::<_, i64>(0)).unwrap(), 0);
+            let clean = |bytes: &[u8]| !contains(bytes, &blob) && !contains(bytes, marker.as_bytes());
+            eventually(|| {
+                let main = std::fs::read(path).unwrap();
+                let wal = std::fs::read(path.with_extension("sqlite-wal")).unwrap();
+                contains(&main, kept.as_bytes()) && clean(&main) && clean(&wal)
+            }).await;
+            drop(db);
+            service.close().await.unwrap();
+        }
+    }).await;
+}
+
+#[tokio::test]
 async fn stale_replacement_rows_are_cleaned_before_new_frames() {
     LocalSet::new()
         .run_until(async {

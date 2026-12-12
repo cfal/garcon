@@ -4,6 +4,7 @@ use std::{
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use garcon_base::private_file::{self, OwnerOnly};
@@ -107,14 +108,16 @@ pub fn require_exact_shadow_set(shadows: &HashSet<String>) -> SearchSchemaResult
     Ok(())
 }
 
+const WRITER_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub fn configure_connection(db: &Connection) -> SearchSchemaResult<()> {
     db.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
          PRAGMA foreign_keys = ON;
-         PRAGMA secure_delete = ON;
-         PRAGMA busy_timeout = 5000;",
+         PRAGMA secure_delete = ON;",
     )?;
+    db.busy_timeout(WRITER_BUSY_TIMEOUT)?;
     register_chunk_body_function(db)
 }
 
@@ -356,6 +359,13 @@ pub fn run_idle_maintenance(db: &Connection) -> SearchSchemaResult<()> {
 pub struct WalTruncateObservation {
     pub busy: i64,
     pub log_frames: i64,
+}
+
+pub(crate) fn try_wal_truncate(db: &Connection) -> SearchSchemaResult<WalTruncateObservation> {
+    db.busy_timeout(Duration::ZERO)?;
+    let checkpoint = observe_wal_truncate(db);
+    db.busy_timeout(WRITER_BUSY_TIMEOUT)?;
+    checkpoint
 }
 
 pub fn observe_wal_truncate(db: &Connection) -> SearchSchemaResult<WalTruncateObservation> {

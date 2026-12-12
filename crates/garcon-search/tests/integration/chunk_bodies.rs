@@ -157,11 +157,18 @@ fn assert_postings_match_rows(db: &Connection) {
 }
 
 fn file_contains(path: &Path, marker: &str) -> bool {
-    std::fs::read(path).is_ok_and(|bytes| {
-        bytes
+    match std::fs::read(path) {
+        Ok(bytes) => bytes
             .windows(marker.len())
-            .any(|window| window == marker.as_bytes())
-    })
+            .any(|window| window == marker.as_bytes()),
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && path.ends_with("index.sqlite-wal") =>
+        {
+            false
+        }
+        Err(error) => panic!("Cannot read {path:?}: {error}"),
+    }
 }
 
 #[test]
@@ -531,6 +538,60 @@ fn a_corrupt_or_oversized_body_is_a_typed_error_and_its_delete_rolls_back() {
     while !delete_chat_batch(&db, "corrupt", None).unwrap().done {}
     assert_eq!(index_postings(&db, "corruptmarker"), 0);
     assert_postings_match_rows(&db);
+}
+
+#[test]
+fn matching_and_hydration_share_a_snapshot_when_a_deleted_id_is_reused() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
+    let directory = directory();
+    let path = directory.path().join("index.sqlite");
+    let writer = open_search_database(&path).unwrap().db;
+    let clock = ManualClock::new(CLOCK_MS);
+    index_chat(
+        &writer,
+        &clock,
+        "original",
+        "view",
+        &["shared originalbody"],
+    );
+    let id = count(&writer, "SELECT id FROM search_chunks");
+    let mut reader = open_search_read_database(&path).unwrap();
+    let mut replaced = false;
+    reader
+        .authorizer(Some(move |context: AuthContext<'_>| {
+            if !replaced
+                && matches!(
+                    context.action,
+                    AuthAction::Read {
+                        table_name: "search_chunks",
+                        column_name: "body_zstd"
+                    }
+                )
+            {
+                replaced = true;
+                while !delete_chat_batch(&writer, "original", None).unwrap().done {}
+                index_chat(&writer, &clock, "other", "view", &["shared privatebody"]);
+            }
+            Authorization::Allow
+        }))
+        .unwrap();
+    let only_original = [allowed("original", "view", 1)];
+    let result = search(&reader, "shared", &only_original).unwrap();
+    assert_eq!(snippets(&result), [(1, "shared originalbody")]);
+    assert_eq!(
+        count(
+            &reader,
+            "SELECT id FROM search_chunks WHERE chat_id = 'other'"
+        ),
+        id
+    );
+    assert!(
+        search(&reader, "shared", &only_original)
+            .unwrap()
+            .results
+            .is_empty()
+    );
 }
 
 #[test]

@@ -16,8 +16,8 @@ use crate::{
         SEARCH_INGEST_TXN_MAX_BYTES, SEARCH_INGEST_TXN_MAX_ROWS, SearchSchemaError,
         SearchSchemaResult, SearchSyncPlan, close_search_database, delete_chat_batch,
         delete_stale_rows_batch, finish_chat_sync, insert_rows_batch_with, is_search_error_code,
-        list_chat_states, mark_chat_failed, observe_wal_truncate, open_or_create_search_database,
-        plan_chat_sync, run_idle_maintenance, status_counts,
+        list_chat_states, mark_chat_failed, open_or_create_search_database, plan_chat_sync,
+        run_idle_maintenance, status_counts, try_wal_truncate,
     },
     worker_protocol::{
         IndexerEvent, IndexerRequest, WorkerFailure, valid_indexer_event, valid_indexer_request,
@@ -26,7 +26,6 @@ use crate::{
 };
 
 const CLEANUP_BATCHES: usize = 8;
-const CHECKPOINT_ATTEMPTS: usize = 5;
 const CHECKPOINT_DELAY: Duration = Duration::from_secs(1);
 
 #[cfg(test)]
@@ -77,6 +76,7 @@ struct Indexer {
     open_generation: u64,
     syncs: HashMap<u64, ActiveSync>,
     duty_debt: Duration,
+    checkpoint_due: Option<Instant>,
     closing: bool,
     encoder: ChunkBodyEncoder,
 }
@@ -90,10 +90,15 @@ async fn run(
     let closed = CancellationToken::new();
     let mut calls: JoinSet<()> = JoinSet::new();
     loop {
+        let due = state.borrow().checkpoint_due;
         let command = tokio::select! {
             biased;
             () = retired.cancelled() => break,
             () = closed.cancelled() => break,
+            () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+                let _ = state.borrow_mut().checkpoint();
+                continue;
+            }
             done = calls.join_next(), if !calls.is_empty() => {
                 if let Some(Err(error)) = done {
                     if error.is_panic() { std::panic::resume_unwind(error.into_panic()); }
@@ -171,6 +176,12 @@ async fn handle(
 }
 
 impl Indexer {
+    fn checkpoint(&mut self) -> IndexerResult<i64> {
+        let result = try_wal_truncate(self.db()?).map(|observation| observation.busy);
+        self.checkpoint_due = (!matches!(result, Ok(0))).then(|| Instant::now() + CHECKPOINT_DELAY);
+        result.map_err(schema_failure)
+    }
+
     fn db(&self) -> IndexerResult<&Connection> {
         if self.closing {
             return Err(unavailable());
@@ -293,6 +304,7 @@ async fn process(
         Open(path) => {
             let mut state = state.borrow_mut();
             state.closing = false;
+            state.checkpoint_due = None;
             state.open_generation = state.open_generation.wrapping_add(1);
             state.syncs.clear();
             if let Some(db) = state.db.take() {
@@ -385,6 +397,9 @@ async fn process(
                 state.borrow().db_in(generation)?;
             }
             let remaining = sync.stale_rows_remaining;
+            if !remaining {
+                let _ = state.borrow_mut().checkpoint();
+            }
             state.borrow_mut().syncs.insert(request_id, sync);
             Ok(IndexerEvent::CleanupProgress {
                 deleted_rows,
@@ -468,22 +483,13 @@ async fn process(
             let counts = status_counts(state.borrow().db()?).map_err(schema_failure)?;
             Ok(IndexerEvent::Status { counts })
         }
-        Checkpoint => {
-            for _ in 0..CHECKPOINT_ATTEMPTS {
-                if observe_wal_truncate(state.borrow().db_in(generation)?)
-                    .map_err(schema_failure)?
-                    .busy
-                    == 0
-                {
-                    return Ok(IndexerEvent::CheckpointComplete { busy: 0 });
-                }
-                sleep(CHECKPOINT_DELAY).await;
-            }
-            Ok(IndexerEvent::CheckpointComplete { busy: 1 })
-        }
+        Checkpoint => Ok(IndexerEvent::CheckpointComplete {
+            busy: state.borrow_mut().checkpoint()?,
+        }),
         Close => {
             let mut state = state.borrow_mut();
             state.closing = true;
+            state.checkpoint_due = None;
             state.syncs.clear();
             if let Some(db) = state.db.take() {
                 close_search_database(db).map_err(schema_failure)?;

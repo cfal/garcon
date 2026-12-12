@@ -65,7 +65,7 @@ pub(super) fn stage_allowed(
 }
 
 pub(super) fn index_status(
-    db: &Connection,
+    snapshot: &rusqlite::Transaction<'_>,
     allowed_count: u64,
 ) -> Result<ChatSearchIndexStatus, SearchError> {
     let mut status = ChatSearchIndexStatus {
@@ -82,7 +82,6 @@ pub(super) fn index_status(
         return Ok(status);
     }
 
-    let snapshot = db.unchecked_transaction()?;
     (status.indexed_chat_count, status.failed_chat_count) = snapshot
         .prepare_cached(
             "SELECT
@@ -121,7 +120,6 @@ pub(super) fn index_status(
             })
         })?
         .collect::<Result<_, _>>()?;
-    snapshot.commit()?;
     status.failed_chats_omitted_count = status
         .failed_chat_count
         .saturating_sub(status.failed_chats.len() as u64);
