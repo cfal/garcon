@@ -12,6 +12,7 @@ vi.mock('$lib/api/script-permissions', () => ({
 
 const snapshot = {
 	masterEnabled: true,
+	scriptPolicyConfigured: false,
 	scriptsEnabled: false,
 	scriptDefaults: { read_chat: 'deny' },
 	localScriptLimits: { allowWorkspaceReads: false },
@@ -22,9 +23,10 @@ const snapshot = {
 beforeEach(() => {
 	vi.clearAllMocks();
 	vi.mocked(getWorkspaceScriptPolicy).mockResolvedValue(snapshot);
-	vi.mocked(setWorkspaceScriptPermissions).mockImplementation(async (policy) => ({
+	vi.mocked(setWorkspaceScriptPermissions).mockImplementation(async ({ configureScriptPolicy, ...policy }) => ({
 		...policy,
 		masterEnabled: true,
+		scriptPolicyConfigured: configureScriptPolicy === true,
 		policyRevision: 'workspace-two',
 	}));
 });
@@ -35,16 +37,40 @@ it('enables scripts through dedicated CAS without changing unrelated CLI default
 		kind: 'scripts',
 		settings: { refreshLatest } as unknown as RemoteSettingsStore,
 	});
+	await screen.findByText('Legacy categories');
+	await fireEvent.click(screen.getByText('Script defaults'));
 	const enabled = await screen.findByRole('switch', { name: 'Enable scripts' });
 	await fireEvent.click(enabled);
 	expect(setWorkspaceScriptPermissions).not.toHaveBeenCalled();
-	await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Apply command rules' }));
 	await waitFor(() => expect(refreshLatest).toHaveBeenCalledOnce());
-	const { masterEnabled: _, ...saved } = snapshot;
+	const { masterEnabled: _, scriptPolicyConfigured: _configured, ...saved } = snapshot;
 	expect(setWorkspaceScriptPermissions).toHaveBeenCalledExactlyOnceWith(
-		{ ...saved, scriptsEnabled: true },
+		{ ...saved, configureScriptPolicy: true, scriptsEnabled: true },
 		expect.any(AbortSignal),
 	);
+	await fireEvent.click(screen.getByText('Script defaults'));
+	await waitFor(() => expect(screen.queryByRole('switch', { name: 'Enable scripts' })).toBeNull());
+	expect(screen.queryByText('Legacy categories')).toBeNull();
+});
+
+it('can adopt unchanged defaults while scripts stay off and retains legacy settings after a failed save', async () => {
+	vi.mocked(setWorkspaceScriptPermissions).mockRejectedValueOnce(new Error('Not saved'));
+	const refreshLatest = vi.fn().mockResolvedValue(undefined);
+	render(WorkspaceScriptPermissionSettingsTestHost, {
+		kind: 'scripts',
+		settings: { refreshLatest } as unknown as RemoteSettingsStore,
+	});
+	await fireEvent.click(await screen.findByText('Script defaults'));
+	await fireEvent.click(await screen.findByRole('button', { name: 'Apply command rules' }));
+	await screen.findByText('Not saved');
+	expect(setWorkspaceScriptPermissions).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({ configureScriptPolicy: true, scriptsEnabled: false }),
+		expect.any(AbortSignal),
+	);
+	expect(refreshLatest).not.toHaveBeenCalled();
+	await fireEvent.click(screen.getByText('Script defaults'));
+	await screen.findByText('Legacy categories');
 });
 
 it('keeps script enablement and limits while changing CLI defaults', async () => {
@@ -58,7 +84,7 @@ it('keeps script enablement and limits while changing CLI defaults', async () =>
 	});
 	await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 	await waitFor(() => expect(refreshLatest).toHaveBeenCalledOnce());
-	const { masterEnabled: _, ...saved } = snapshot;
+	const { masterEnabled: _, scriptPolicyConfigured: _configured, ...saved } = snapshot;
 	expect(setWorkspaceScriptPermissions).toHaveBeenCalledExactlyOnceWith(
 		{ ...saved, cliDefaults: { ...saved.cliDefaults, scope: 'this-executor' } },
 		expect.any(AbortSignal),

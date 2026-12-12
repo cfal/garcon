@@ -8,4 +8,6 @@
 	setRemoteSettings(untrack(() => settings));
 </script>
 
-<WorkspaceScriptPermissionSettings {kind} />
+<WorkspaceScriptPermissionSettings {kind}>
+	{#snippet legacyCategories()}<span>Legacy categories</span>{/snippet}
+</WorkspaceScriptPermissionSettings>

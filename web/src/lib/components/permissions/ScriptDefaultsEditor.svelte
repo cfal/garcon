@@ -6,10 +6,11 @@
 	import PermissionEditor from './PermissionEditor.svelte';
 	import { scriptDefaultGroups } from './script-permission-editor';
 
-	let { rules, limits, enabled, onSave }: {
+	let { rules, limits, enabled, migrating = false, onSave }: {
 		rules: ScriptDefaults;
 		limits: ExecutorScriptLimits;
 		enabled: boolean;
+		migrating?: boolean;
 		onSave: (rules: ScriptDefaults, limits: ExecutorScriptLimits, enabled: boolean) => Promise<void>;
 	} = $props();
 
@@ -32,7 +33,7 @@
 
 	async function save(event: SubmitEvent): Promise<void> {
 		event.preventDefault();
-		if (!changed || saving) return;
+		if ((!changed && !migrating) || saving) return;
 		saving = true;
 		error = null;
 		try {
@@ -49,6 +50,9 @@
 </script>
 
 <form class="min-w-0 space-y-3 border-t border-border pt-3" onsubmit={save}>
+	{#if migrating}
+		<p class="text-sm">{m.script_permissions_migrate_categories()}</p>
+	{/if}
 	<div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
 		<label class="min-w-0 text-sm" for={`${id}-enabled`}>{m.script_permissions_enable()}</label>
 		<Switch
@@ -81,6 +85,8 @@
 				{m.common_cancel()}
 			</Button>
 		{/if}
-		<Button type="submit" disabled={!changed || saving}>{saving ? m.common_saving() : m.common_save()}</Button>
+		<Button type="submit" disabled={(!changed && !migrating) || saving}>
+			{saving ? m.common_saving() : migrating ? m.script_permissions_apply_defaults() : m.common_save()}
+		</Button>
 	</div>
 </form>

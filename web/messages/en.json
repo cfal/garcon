@@ -3778,6 +3778,8 @@
 	"cli_permissions_rule_maintenance": "Workspace maintenance",
 	"script_permissions_title": "Script permissions",
 	"script_permissions_global_defaults": "Script defaults",
+	"script_permissions_migrate_categories": "These rules will permanently replace the category switches for legacy agent commands, even when scripts are off.",
+	"script_permissions_apply_defaults": "Apply command rules",
 	"script_permissions_enable": "Enable scripts",
 	"script_permissions_local_reads": "Allow workspace reads on Local",
 	"script_permissions_executor_reads": "Allow workspace reads for scripts on this executor",
