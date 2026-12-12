@@ -534,8 +534,8 @@
 						canForkAtMessageNow={canUseForkAtMessage}
 						onToggleToolGroup={toggleToolGroup}
 					>
-						{#snippet scriptApproval()}
-							{#if scriptPolicy && currentScriptApproval}
+						{#snippet scriptApproval(approvalId)}
+							{#if scriptPolicy && currentScriptApproval?.approvalId === approvalId}
 								<ScriptApprovalRequest session={scriptPolicy} approval={currentScriptApproval} />
 							{/if}
 						{/snippet}

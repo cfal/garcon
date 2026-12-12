@@ -59,6 +59,9 @@ function hasOnly(value: object, keys: readonly string[]): boolean {
 
 const ruleKeys = new Set<string>(SCRIPT_PERMISSION_KEYS);
 const cliKeys = new Set<string>(CLI_PERMISSION_KEYS);
+const maxOperationBytes = 12 * 1024;
+const maxOperationDetails = 32;
+const maxSessionGrants = 16;
 
 function isRuleKey(key: string): key is ScriptPermissionKey {
 	return ruleKeys.has(key);
@@ -215,7 +218,16 @@ function nonemptyString(value: unknown): value is string {
 function parseOperation(value: unknown): ScriptApprovalPresentation | null {
 	if (!isRecord(value) || !hasOnly(value, ['summary', 'details'])) return null;
 	const { summary, details } = value;
-	if (!nonemptyString(summary) || !Array.isArray(details) || !details.every(nonemptyString)) return null;
+	if (!nonemptyString(summary) || summary.length > maxOperationBytes || !Array.isArray(details) ||
+		details.length > maxOperationDetails) return null;
+	const encoder = new TextEncoder();
+	let bytes = encoder.encode(summary).length;
+	for (const line of details) {
+		if (typeof line !== 'string' || line.length > maxOperationBytes) return null;
+		bytes += encoder.encode(line).length;
+		if (bytes > maxOperationBytes) return null;
+	}
+	if (bytes > maxOperationBytes) return null;
 	return { summary, details: [...details] };
 }
 
@@ -223,13 +235,15 @@ function parseApproval(value: unknown): PendingScriptApproval | null {
 	if (!isRecord(value) || !hasOnly(value, ['approvalId', 'allowsSession', 'expiresAt', 'operation'])) return null;
 	const { approvalId, allowsSession, expiresAt } = value;
 	if (!nonemptyString(approvalId) || typeof allowsSession !== 'boolean' ||
-		typeof expiresAt !== 'string' || !Number.isFinite(Date.parse(expiresAt))) return null;
+		typeof expiresAt !== 'string') return null;
+	const expiry = Date.parse(expiresAt);
+	if (!Number.isFinite(expiry) || new Date(expiry).toISOString() !== expiresAt) return null;
 	const operation = parseOperation(value.operation);
 	return operation ? { approvalId, allowsSession, expiresAt, operation } : null;
 }
 
 function parseGrants(value: unknown): ScriptSessionGrant[] | null {
-	if (!Array.isArray(value)) return null;
+	if (!Array.isArray(value) || value.length > maxSessionGrants) return null;
 	const ids = new Set<string>();
 	const grants: ScriptSessionGrant[] = [];
 	for (const candidate of value) {

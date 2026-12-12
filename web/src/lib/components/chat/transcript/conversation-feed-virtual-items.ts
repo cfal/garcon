@@ -38,7 +38,7 @@ export type ConversationVirtualFeedItem =
 	| TranscriptVirtualFeedItem
 	| ToolGroupVirtualFeedItem
 	| { kind: 'later-boundary'; key: string; spacingAfter: 'none' }
-	| { kind: 'script-approval'; key: string; spacingAfter: 'none' }
+	| { kind: 'script-approval'; key: string; approvalId: string; spacingAfter: 'none' }
 	| {
 			kind: 'permission';
 			key: string;
@@ -276,6 +276,7 @@ export function buildConversationVirtualFeedModel(
 		items.push({
 			kind: 'script-approval',
 			key: key(`script-approval:${input.scriptApprovalId}`),
+			approvalId: input.scriptApprovalId,
 			spacingAfter: 'none',
 		});
 	}

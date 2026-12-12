@@ -45,7 +45,7 @@
 		canForkAtMessageNow: boolean;
 		itemState: ConversationFeedItemState;
 		onToggleToolGroup?: (memberIds: readonly string[], expanded: boolean) => void;
-		scriptApproval?: Snippet;
+		scriptApproval?: Snippet<[approvalId: string]>;
 	}
 
 	let {
@@ -106,7 +106,7 @@
 >
 	<svelte:boundary>
 		{#if item.kind === 'script-approval'}
-			{@render scriptApproval?.()}
+			{@render scriptApproval?.(item.approvalId)}
 		{:else}
 			<ConversationFeedVirtualItem
 				{isVisible}

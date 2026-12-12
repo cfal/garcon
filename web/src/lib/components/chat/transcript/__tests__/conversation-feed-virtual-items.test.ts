@@ -76,7 +76,7 @@ describe('conversation virtual feed model', () => {
 		const first = userItem(1);
 		const model = build([first], { scriptApprovalId: 'script-request-one' });
 		const approval = model.items.at(-2);
-		expect(approval).toMatchObject({ kind: 'script-approval' });
+		expect(approval).toMatchObject({ kind: 'script-approval', approvalId: 'script-request-one' });
 		expect(model.items.at(-1)?.kind).toBe('viewport-end-spacer');
 		expect(model.indexByRowId.size).toBe(1);
 		const appended = appendConversationVirtualTranscriptTail(model, 'chat-1:generation-1', [userItem(2)]);
