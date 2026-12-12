@@ -1,6 +1,7 @@
 import type {
 	WorkflowFixture,
 	WorkflowObservation,
+	WorkflowObservationKind,
 	WorkflowSchema,
 } from '$shared/workflow-types';
 import { convertFields, type WorkflowFieldsResult } from '../fields/workflow-field-values.js';
@@ -18,6 +19,8 @@ const OBSERVATION_KEYS = new Set([
 	'decision',
 	'signal',
 	'close',
+	'timerFired',
+	'workspace',
 	'failure',
 	'unknown',
 	'stopped',
@@ -75,8 +78,8 @@ export function fixtureKey(fixture: Pick<WorkflowFixture, 'branchPath' | 'action
 	return JSON.stringify([fixture.branchPath, fixture.actionId, fixture.occurrence]);
 }
 
-export function observationKind(observation: WorkflowObservation): keyof WorkflowObservation & string {
-	return Object.keys(observation)[0] as keyof WorkflowObservation & string;
+export function observationKind(observation: WorkflowObservation): WorkflowObservationKind {
+	return ('timerFired' in observation ? 'timer-fired' : Object.keys(observation)[0]) as WorkflowObservationKind;
 }
 
 export class WorkflowScenarioState {

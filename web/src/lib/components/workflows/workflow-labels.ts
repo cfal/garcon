@@ -55,6 +55,10 @@ export function operationKindLabel(kind: WorkflowOperationKind): string {
 			return m.workflow_kind_shell();
 		case 'user_decision':
 			return m.workflow_kind_decision();
+		case 'timer':
+			return m.workflow_kind_timer();
+		case 'workspace':
+			return m.workflow_kind_workspace();
 	}
 }
 

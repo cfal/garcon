@@ -42,6 +42,7 @@ import type {
 	WorkflowSourceRef,
 	WorkflowTraceOperation,
 	WorkflowValidateResponse,
+	WorkflowWorkspaceResult,
 } from '$shared/workflow-types';
 
 export class WorkflowDecodeError extends Error {
@@ -123,7 +124,7 @@ const fieldType = oneOf<WorkflowFieldType>(['text', 'number', 'boolean', 'json']
 const permissionMode = oneOf<PermissionMode>(PERMISSION_MODE_VALUES);
 const thinkingMode = oneOf<ThinkingMode>(THINKING_MODE_VALUES);
 const actionKind = oneOf<WorkflowActionKind>(['agent', 'shell', 'user_decision']);
-const operationKind = oneOf<WorkflowOperationKind>(['agent', 'shell', 'user_decision', 'fork']);
+const operationKind = oneOf<WorkflowOperationKind>(['agent', 'shell', 'user_decision', 'fork', 'timer', 'workspace']);
 const operationStatus = oneOf<WorkflowOperationStatus>([
 	'pending',
 	'running',
@@ -159,6 +160,8 @@ const observationKind = oneOf<WorkflowObservationKind>([
 	'decision',
 	'signal',
 	'close',
+	'timer-fired',
+	'workspace',
 	'failure',
 	'unknown',
 	'stopped',
@@ -345,6 +348,35 @@ function bundle(value: unknown, path: string): WorkflowBundle {
 		entry: text(source.entry, `${path}.entry`),
 		files: stringRecord(source.files, `${path}.files`),
 		...(semanticsVersion === undefined ? {} : { semanticsVersion }),
+	};
+}
+
+export function decodeWorkflowWorkspaceResult(value: unknown, path = 'workspace.result'): WorkflowWorkspaceResult {
+	const source = record(value, path);
+	const kind = oneOf(['listChats'] as const)(source.kind, `${path}.kind`);
+	const page = record(source.page, `${path}.page`);
+	const nextOffset = optional(page.nextOffset, `${path}.page.nextOffset`, integer);
+	return {
+		kind,
+		items: list(source.items, `${path}.items`, (value, itemPath) => {
+			const item = record(value, itemPath);
+			const phase = optional(item.processingPhase, `${itemPath}.processingPhase`,
+				oneOf(['running', 'stopping', 'reconnecting'] as const));
+			return {
+				chatId: text(item.chatId, `${itemPath}.chatId`),
+				executorId: text(item.executorId, `${itemPath}.executorId`),
+				title: text(item.title, `${itemPath}.title`),
+				agentId: text(item.agentId, `${itemPath}.agentId`),
+				...(phase === undefined ? {} : { processingPhase: phase }),
+			};
+		}),
+		page: {
+			offset: integer(page.offset, `${path}.page.offset`),
+			limit: integer(page.limit, `${path}.page.limit`),
+			total: integer(page.total, `${path}.page.total`),
+			hasMore: flag(page.hasMore, `${path}.page.hasMore`),
+			...(nextOffset === undefined ? {} : { nextOffset }),
+		},
 	};
 }
 

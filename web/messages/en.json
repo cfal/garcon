@@ -3792,5 +3792,12 @@
 	"workflow_template_release_note": "Release note review",
 	"workflow_template_auto_review": "Auto-review",
 	"workflow_template_use": "Use template",
-	"workflow_template_use_named": "Use {name} template"
+	"workflow_template_use_named": "Use {name} template",
+	"workflow_kind_timer": "Timer",
+	"workflow_kind_workspace": "Workspace operation",
+	"workflow_fixture_timer_ms": "Timer deadline (UTC milliseconds)",
+	"workflow_fixture_invalid_timer": "Enter a whole UTC millisecond timestamp.",
+	"workflow_fixture_timer_summary": "Timer reached {deadline}",
+	"workflow_fixture_workspace_result": "Workspace result (JSON)",
+	"workflow_fixture_invalid_workspace": "Enter a workspace result with the expected kind, items and page."
 }

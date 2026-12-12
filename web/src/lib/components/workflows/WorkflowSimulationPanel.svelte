@@ -54,6 +54,8 @@
 	}
 
 	function observationSummary(fixture: WorkflowFixture): string {
+		if ('timerFired' in fixture.observation) return m.workflow_fixture_timer_summary({ deadline: fixture.observation.timerFired.dueAtMs });
+		if ('workspace' in fixture.observation) return m.workflow_kind_workspace();
 		const observation = fixture.observation as Record<string, Record<string, unknown>>;
 		const kind = observationKind(fixture.observation);
 		const body = observation[kind];
@@ -243,6 +245,7 @@
 			<div class="space-y-2 border-t border-border px-3 py-2 text-xs" data-workflow-pending>
 				<h4 class="font-semibold">{m.workflow_pending_title()}</h4>
 				{#each response.pending as pending (pending.operationId)}
+					{@const deadline = simulation.model.byId.get(pending.operationId)?.operation.data.dueAtMs}
 					<div class="rounded border border-border p-2">
 						<p class="mb-1">
 							{m.workflow_pending_needs({
@@ -255,6 +258,7 @@
 							accepts={pending.accepts}
 							choices={pending.choices}
 							signals={signalsFor(pending.actionId)}
+							timerDeadline={pending.kind === 'timer' && typeof deadline === 'number' ? deadline : undefined}
 							submitLabel={m.workflow_pending_continue()}
 							onsubmit={(observation) => {
 								scenario.appendFixture({

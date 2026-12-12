@@ -15,6 +15,21 @@ import {
 } from '$lib/workflows/__tests__/workflow-fixtures.js';
 
 describe('workflow boundary decoders', () => {
+	it('decodes timer and workspace operations and their pending observation selectors', () => {
+		const response = simulateResponse();
+		const trace = [
+			{ ...response.trace[0], id: 'timer', kind: 'timer', data: { dueAtMs: 1_800_000_000_000 } },
+			{ ...response.trace[0], id: 'workspace', kind: 'workspace', data: { kind: 'listChats', limit: 1 } },
+		];
+		const pending = [
+			{ ...pendingDecision('timer', 1), kind: 'timer', choices: [], accepts: ['timer-fired'] },
+			{ ...pendingDecision('workspace', 1), kind: 'workspace', choices: [], accepts: ['workspace'] },
+		];
+		const decoded = decodeSimulateResponse({ ...response, trace, pending });
+		expect(decoded.trace).toEqual(trace);
+		expect(decoded.pending).toEqual(pending);
+	});
+
 	it('preserves pinned semantics in bundle and capture responses without defaulting legacy bundles', () => {
 		const legacy = { entry: 'main.lua', files: { 'main.lua': 'return {}' } };
 		const pinned = { ...legacy, semanticsVersion: 'garcon-workflows/2 lua-5.4' };

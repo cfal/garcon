@@ -9,6 +9,8 @@
 	} from '$shared/workflow-types';
 	import type { WorkflowDecisionDraft } from '$lib/workflows/runs/workflow-run-session.svelte.js';
 	import { convertFields, isWorkflowData } from '$lib/workflows/fields/workflow-field-values.js';
+	import { decodeWorkflowWorkspaceResult } from '$lib/api/workflow-decoders.js';
+	import { observationKind } from '$lib/workflows/simulation/workflow-scenario.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 
 	let {
@@ -17,6 +19,7 @@
 		choices,
 		signals = {},
 		initial,
+		timerDeadline,
 		submitLabel,
 		disabled = false,
 		onsubmit,
@@ -28,6 +31,7 @@
 		choices: readonly WorkflowChoice[];
 		signals?: Readonly<Record<string, WorkflowSchema>>;
 		initial?: WorkflowObservation;
+		timerDeadline?: number;
 		submitLabel: string;
 		disabled?: boolean;
 		onsubmit: (observation: WorkflowObservation) => void;
@@ -35,10 +39,8 @@
 		oncancel?: () => void;
 	} = $props();
 
-	const seed = untrack(() => ({ initial, accepts, choices, signals }));
-	const initialKind = (seed.initial ? Object.keys(seed.initial)[0] : undefined) as
-		| WorkflowObservationKind
-		| undefined;
+	const seed = untrack(() => ({ initial, accepts, choices, signals, timerDeadline }));
+	const initialKind = seed.initial ? observationKind(seed.initial) : undefined;
 	const start = seed.initial as
 		| Partial<Record<WorkflowObservationKind, Record<string, unknown>>>
 		| undefined;
@@ -61,6 +63,8 @@
 	);
 	let signalKey = $state(String(start?.signal?.key ?? ''));
 	let signalData = $state(start?.signal?.data ? JSON.stringify(start.signal.data) : '{}');
+	let timerMs = $state(String(seed.initial && 'timerFired' in seed.initial ? seed.initial.timerFired.dueAtMs : seed.timerDeadline ?? ''));
+	let workspaceResult = $state(start?.workspace?.result ? JSON.stringify(start.workspace.result, null, 2) : '');
 	let message = $state(
 		String(start?.failure?.message ?? start?.unknown?.message ?? start?.stopped?.message ?? ''),
 	);
@@ -80,6 +84,10 @@
 				return m.workflow_observation_signal();
 			case 'close':
 				return m.workflow_observation_close();
+			case 'timer-fired':
+				return m.workflow_kind_timer();
+			case 'workspace':
+				return m.workflow_kind_workspace();
 			case 'failure':
 				return m.workflow_observation_failure();
 			case 'unknown':
@@ -123,6 +131,18 @@
 			case 'close':
 				if (!signalId) return m.workflow_fixture_signal_required();
 				return { close: { signalId } };
+			case 'timer-fired': {
+				const dueAtMs = timerDeadline ?? Number(timerMs);
+				if (!timerMs.trim() || !Number.isSafeInteger(dueAtMs)) return m.workflow_fixture_invalid_timer();
+				return { timerFired: { dueAtMs } };
+			}
+			case 'workspace': {
+				try {
+					return { workspace: { result: decodeWorkflowWorkspaceResult(JSON.parse(workspaceResult)) } };
+				} catch {
+					return m.workflow_fixture_invalid_workspace();
+				}
+			}
 			case 'failure':
 				return { failure: { message } };
 			case 'unknown':
@@ -217,6 +237,16 @@
 				<textarea class="workflow-input mt-1 block min-h-12 w-full font-mono" bind:value={signalData}></textarea>
 			</label>
 		{/if}
+	{:else if kind === 'timer-fired'}
+		<label class="block">
+			<span class="text-muted-foreground">{m.workflow_fixture_timer_ms()}</span>
+			<input class="workflow-input mt-1 block w-full" inputmode="numeric" bind:value={timerMs} readonly={timerDeadline !== undefined} />
+		</label>
+	{:else if kind === 'workspace'}
+		<label class="block">
+			<span class="text-muted-foreground">{m.workflow_fixture_workspace_result()}</span>
+			<textarea class="workflow-input mt-1 block min-h-12 w-full font-mono" bind:value={workspaceResult}></textarea>
+		</label>
 	{:else}
 		<label class="block">
 			<span class="text-muted-foreground">{m.workflow_fixture_message()}</span>

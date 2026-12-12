@@ -13,6 +13,36 @@ function nested(levels: number): JsonValue {
 }
 
 describe('WorkflowFixtureForm', () => {
+	it('uses the simulated deadline without consulting the clock', async () => {
+		const onsubmit = vi.fn();
+		render(WorkflowFixtureForm, {
+			formId: 'timer-form', accepts: ['timer-fired'], choices: [],
+			timerDeadline: 1_800_000_000_000, submitLabel: 'Continue', onsubmit,
+		});
+		const deadline = screen.getByRole<HTMLInputElement>('textbox', { name: 'Timer deadline (UTC milliseconds)' });
+		expect(deadline.readOnly).toBe(true);
+		expect(deadline.value).toBe('1800000000000');
+		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+		expect(onsubmit).toHaveBeenCalledWith({ timerFired: { dueAtMs: 1_800_000_000_000 } });
+	});
+
+	it('requires a typed synthetic workspace response', async () => {
+		const onsubmit = vi.fn();
+		render(WorkflowFixtureForm, {
+			formId: 'workspace-form', accepts: ['workspace'], choices: [], submitLabel: 'Continue', onsubmit,
+		});
+		const input = screen.getByRole('textbox', { name: 'Workspace result (JSON)' });
+		const submit = screen.getByRole('button', { name: 'Continue' });
+		await fireEvent.input(input, { target: { value: '{"kind":"listChats","items":[]}' } });
+		await fireEvent.click(submit);
+		expect(screen.getByRole('alert')).toBeTruthy();
+		expect(onsubmit).not.toHaveBeenCalled();
+		const result = { kind: 'listChats', items: [], page: { offset: 0, limit: 1, total: 0, hasMore: false } };
+		await fireEvent.input(input, { target: { value: JSON.stringify(result) } });
+		await fireEvent.click(submit);
+		expect(onsubmit).toHaveBeenCalledWith({ workspace: { result } });
+	});
+
 	it('names a decision field whose JSON contains null and submits once it is valid', async () => {
 		const onsubmit = vi.fn();
 		render(WorkflowFixtureForm, {
