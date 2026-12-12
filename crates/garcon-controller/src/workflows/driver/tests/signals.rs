@@ -1,5 +1,122 @@
 use super::*;
 
+const V2_FAN_OUT: &str = r#"
+local producer = agent { name = "producer", prompt = "Find.", signals = { finding = { claim = "text" } } }
+local check = user_decision { name = "check", prompt = "Check.", choices = {{id="ok"}} }
+return workflow { name = "Signal script", run = function()
+  return producer:each_signal("finding", {}, function(item) return check:ask(item.data).choice end)
+end }"#;
+
+fn queue_signal_script(harness: &Harness, turn: &ManagedTurnKey) {
+    harness.managed.emit(
+        turn,
+        ManagedTurnEvent::SignalScript {
+            occurrence: ManagedSignalScript {
+                turn: turn.clone(),
+                transcript_view_id: "view-a".into(),
+                request_ordinal: 4,
+                executor_id: EXECUTOR.into(),
+                agent_ownership_epoch: "epoch-a".into(),
+                source: Ok("emit_signal('finding', 'A', {claim='one'})".into()),
+            },
+        },
+    );
+}
+
+async fn v2_producer(harness: &Harness) -> ManagedTurnKey {
+    harness.managed.signal_scripts.enabled.set(true);
+    harness
+        .start_version(V2_FAN_OUT, 1, WorkflowSemanticsVersion::V2)
+        .await;
+    harness.driver.wake(RUN);
+    harness.until_dispatched(1).await;
+    harness.managed.dispatched(0).turn
+}
+
+#[test]
+fn a_final_signal_script_commits_one_batch_before_producer_close() {
+    on_local(async {
+        let harness = Harness::open().await;
+        let producer = v2_producer(&harness).await;
+        let (release, held) = oneshot::channel();
+        let steps = &harness.managed.signal_scripts;
+        steps.hold.replace(Some(held));
+        steps.replies.borrow_mut().push_back(
+            serde_json::from_value(json!({
+                "kind": "emitted",
+                "items": [
+                    {"name":"finding","key":"A","data":{"claim":"one"}},
+                    {"name":"finding","key":"B","data":{"claim":"two"}},
+                ]
+            }))
+            .unwrap(),
+        );
+        queue_signal_script(&harness, &producer);
+        until("one evaluation", || steps.calls.borrow().len() == 1).await;
+        harness.managed.succeed(&producer, "Final answer");
+        assert!(events(&harness).await.is_empty());
+        release.send(()).unwrap();
+        let operations = harness
+            .until_operations("both decisions", |ops| pending_decisions(ops).len() == 2)
+            .await;
+        for operation in pending_decisions(&operations) {
+            harness
+                .decide(&operation.id, "ok", WorkflowData::new())
+                .await;
+        }
+        harness
+            .until_run("completion", |run| {
+                run.summary.status == RunStatus::Completed
+            })
+            .await;
+        let evidence = events(&harness).await;
+        assert!(
+            matches!(&evidence[0].event, JournalEventKind::Signal { item_key, .. } if item_key == "A")
+        );
+        assert!(
+            matches!(&evidence[1].event, JournalEventKind::Signal { item_key, .. } if item_key == "B")
+        );
+        assert!(
+            matches!(&evidence[2].event, JournalEventKind::Succeeded { result, .. } if result["chat_id"] == producer.chat_id.as_str())
+        );
+        assert_eq!(steps.calls.borrow().len(), 1);
+        assert_eq!(
+            steps.calls.borrow()[0].profile,
+            garcon_contract::script::ScriptProfile::EmitOnly
+        );
+        assert_eq!(harness.managed.count(), 1);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn stop_cancels_a_held_signal_script_without_waiting_for_the_executor() {
+    on_local(async {
+        let harness = Harness::open().await;
+        let producer = v2_producer(&harness).await;
+        let (_release, held) = oneshot::channel();
+        let steps = &harness.managed.signal_scripts;
+        steps.hold.replace(Some(held));
+        queue_signal_script(&harness, &producer);
+        until("the held script", || steps.calls.borrow().len() == 1).await;
+        let fence = harness.driver.fence(RUN);
+        let claimed = harness.stop().await;
+        harness.driver.cancel_claimed(claimed).await;
+        drop(fence);
+        harness.managed.succeed(&producer, "Late answer");
+        until("the exact turn watch to drop", || {
+            harness.managed.watches.borrow().is_empty()
+        })
+        .await;
+        assert!(!events(&harness).await.iter().any(|entry| matches!(
+            entry.event,
+            JournalEventKind::Signal { .. } | JournalEventKind::IntakeClosed { .. }
+        )));
+        assert_eq!(harness.run().await.summary.status, RunStatus::Stopped);
+        harness.close().await;
+    });
+}
+
 fn intake_closed(events: &[garcon_stores::workflows::records::JournalEvent]) -> bool {
     events
         .iter()

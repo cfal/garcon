@@ -6,7 +6,7 @@ use std::{
 use garcon_base::log::Logger;
 use garcon_contract::workflows::{
     WorkflowAction, WorkflowData, WorkflowDiagnostic, WorkflowOperationKind,
-    WorkflowOperationStatus,
+    WorkflowOperationStatus, WorkflowSemanticsVersion,
 };
 use garcon_stores::workflows::records::{
     AttemptRecord, AttemptStatus, Checkpoint, CloseIntakeRequest, CommitOutcome, NewOperation,
@@ -31,6 +31,7 @@ pub(super) struct RunContext {
     pub(super) run_id: String,
     pub(super) snapshot: RunSnapshot,
     pub(super) version: u64,
+    pub(super) semantics: WorkflowSemanticsVersion,
     attempts: Vec<AttemptRecord>,
 }
 
@@ -222,10 +223,16 @@ impl WorkflowDriver {
         if self.sealed.get() {
             return PassEnd::Done;
         }
+        let Some(semantics) =
+            WorkflowSemanticsVersion::from_tag(&detail.snapshot.evaluator_version)
+        else {
+            return PassEnd::Done;
+        };
         let run = Rc::new(RunContext {
             run_id: run_id.to_owned(),
             snapshot: detail.snapshot,
             version,
+            semantics,
             attempts,
         });
         let candidates: Vec<Candidate> = pending

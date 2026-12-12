@@ -1,4 +1,7 @@
-use garcon_contract::{command_output::CommandCapture, workflows::WorkflowOperationKind};
+use garcon_contract::{
+    command_output::CommandCapture,
+    workflows::{WorkflowOperationKind, WorkflowSemanticsVersion},
+};
 use garcon_execution::managed_operation::{
     ManagedTurnEvidence, ManagedTurnKey, ManagedUnknownReason,
 };
@@ -12,6 +15,7 @@ pub(super) fn attempt_outcome(
     executor_id: &str,
     key: &ManagedTurnKey,
     kind: WorkflowOperationKind,
+    semantics: WorkflowSemanticsVersion,
     evidence: ManagedTurnEvidence,
 ) -> AttemptOutcome {
     match evidence {
@@ -37,7 +41,15 @@ pub(super) fn attempt_outcome(
                 anchor_ordinal: checkpoint.anchor_ordinal,
                 agent_ownership_epoch: checkpoint.agent_ownership_epoch,
             };
-            success(SuccessfulOutput::Agent(&text), Some(capture))
+            let output = if semantics.is_v1() {
+                SuccessfulOutput::Agent(&text)
+            } else {
+                SuccessfulOutput::AgentWithChat {
+                    text: &text,
+                    chat_id: key.chat_id.as_str(),
+                }
+            };
+            success(output, Some(capture))
         }
         ManagedTurnEvidence::CommandSettled { outcome } if kind == WorkflowOperationKind::Shell => {
             if outcome.signal.is_some() || outcome.exit_code.is_some_and(|code| code != 0) {
@@ -147,6 +159,7 @@ mod tests {
                 "worker",
                 &key,
                 WorkflowOperationKind::Agent,
+                WorkflowSemanticsVersion::V2,
                 ManagedTurnEvidence::AgentSucceeded {
                     text: "complete".into(),
                     checkpoint,
@@ -157,12 +170,13 @@ mod tests {
             settlement:
                 Settlement::Succeeded {
                     checkpoint: Some(capture),
-                    ..
+                    result,
                 },
         } = outcome(point.clone())
         else {
             panic!("expected a settled point");
         };
+        assert_eq!(result["chat_id"], key.chat_id.as_str());
         assert_eq!(capture.source_turn_id, "current");
         assert_eq!((capture.ordinal, capture.anchor_ordinal), (5, 4));
         point.source = turn("previous");
@@ -176,6 +190,7 @@ mod tests {
                 "worker",
                 &turn("turn"),
                 WorkflowOperationKind::Shell,
+                WorkflowSemanticsVersion::V1,
                 ManagedTurnEvidence::CommandSettled {
                     outcome: ManagedCommandOutcome {
                         exit_code,

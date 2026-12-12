@@ -12,6 +12,7 @@ use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     chat_types::{ChatMessage, CommandOutputChannel},
     command_output::{CommandCapture, CommandOutcome, CommandOutcomeKind},
+    executors::effective_executor_id,
     transcript_notice_details::is_publication_gap_notice_detail,
 };
 use garcon_interface::producer::{AgentFinalResponse, AgentRunFailureDetail};
@@ -394,11 +395,17 @@ impl ManagedTurnObserver {
                     },
                 }
             } else if let Some(script) = script {
+                let Some(chat) = self.chats.get_chat(watch.key.chat_id.as_str()) else {
+                    state.gap = Some(ManagedUnknownReason::PublicationGap);
+                    break;
+                };
                 ManagedTurnEvent::SignalScript {
                     occurrence: ManagedSignalScript {
                         turn: watch.key.clone(),
                         transcript_view_id: view_id,
                         request_ordinal: ordinal,
+                        agent_ownership_epoch: chat.agent_ownership_epoch,
+                        executor_id: effective_executor_id(chat.executor_id.as_deref()),
                         source: script.source.map(str::to_owned),
                     },
                 }

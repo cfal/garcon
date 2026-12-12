@@ -16,6 +16,7 @@ use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     command_output::CommandCapture,
     error_codes::ErrorCode,
+    script::{ScriptStepReply, ScriptStepRequest},
     start_selection::{ResolvedModelSelection, ResolvedStartSelection},
     workflows::{
         WorkflowBundle, WorkflowCause, WorkflowData, WorkflowOperationKind,
@@ -25,8 +26,9 @@ use garcon_contract::{
 use garcon_execution::managed_operation::{
     ManagedAttemptFence, ManagedAttemptFenced, ManagedChatStart, ManagedCheckpoint,
     ManagedCommandOutcome, ManagedDispatch, ManagedDispatchError, ManagedPointFork,
-    ManagedSignalOccurrence, ManagedStartKind, ManagedStopOutcome, ManagedTurnEvent,
-    ManagedTurnEvidence, ManagedTurnKey, ManagedUnknownReason, observer::ManagedWatchError,
+    ManagedSignalOccurrence, ManagedSignalScript, ManagedStartKind, ManagedStopOutcome,
+    ManagedTurnEvent, ManagedTurnEvidence, ManagedTurnKey, ManagedUnknownReason,
+    observer::ManagedWatchError,
 };
 use garcon_js::clock::ManualClock;
 use garcon_remote_client::operation_result::ExecutionOperationResult;
@@ -48,13 +50,14 @@ use tokio::{
     sync::{mpsc, oneshot},
     task::LocalSet,
 };
+use tokio_util::sync::CancellationToken;
 
 use super::{
     super::evaluation_worker::EvaluationBudget,
     DriverDeps, WorkflowDriver,
     ports::{
         AdmissionGeneration, ApprovedLaunch, LaunchAdmission, LaunchCheck, ManagedExecution,
-        TurnEvents,
+        SignalScriptExecutor, TurnEvents,
     },
 };
 
@@ -292,6 +295,39 @@ pub(super) struct FakeManaged {
     fenced_stops: RefCell<Vec<bool>>,
     watches: Rc<RefCell<HashMap<String, mpsc::UnboundedSender<ManagedTurnEvent>>>>,
     watch_limit: Cell<Option<usize>>,
+    signal_scripts: Rc<TestSignalScripts>,
+}
+
+#[derive(Default)]
+struct TestSignalScripts {
+    enabled: Cell<bool>,
+    calls: RefCell<Vec<ScriptStepRequest>>,
+    replies: RefCell<VecDeque<ScriptStepReply>>,
+    hold: RefCell<Option<oneshot::Receiver<()>>>,
+}
+
+#[async_trait(?Send)]
+impl SignalScriptExecutor for Rc<TestSignalScripts> {
+    fn is_current(&self, _: &ManagedSignalScript) -> bool {
+        self.enabled.get()
+    }
+
+    async fn step(
+        &self,
+        request: ScriptStepRequest,
+        _: &CancellationToken,
+    ) -> ExecutionOperationResult<ScriptStepReply> {
+        self.calls.borrow_mut().push(request);
+        let held = self.hold.borrow_mut().take();
+        if let Some(held) = held {
+            let _ = held.await;
+        }
+        Ok(self
+            .replies
+            .borrow_mut()
+            .pop_front()
+            .expect("a scripted reply"))
+    }
 }
 
 impl FakeManaged {
@@ -455,7 +491,18 @@ impl TurnEvents for FakeEvents {
 
 #[async_trait(?Send)]
 impl ManagedExecution for FakeManaged {
-    fn watch(&self, turn: ManagedTurnKey) -> Result<Box<dyn TurnEvents>, ManagedWatchError> {
+    fn signal_script_executor(&self, _: &str) -> Option<Box<dyn SignalScriptExecutor>> {
+        self.signal_scripts
+            .enabled
+            .get()
+            .then(|| Box::new(self.signal_scripts.clone()) as Box<dyn SignalScriptExecutor>)
+    }
+
+    fn watch(
+        &self,
+        turn: ManagedTurnKey,
+        _: garcon_execution::managed_operation::ManagedSignalIntake,
+    ) -> Result<Box<dyn TurnEvents>, ManagedWatchError> {
         let mut watches = self.watches.borrow_mut();
         if watches.contains_key(turn.chat_id.as_str()) {
             return Err(ManagedWatchError::AlreadyWatched {
@@ -601,6 +648,7 @@ fn compose(
         fenced_stops: RefCell::default(),
         watches: Rc::default(),
         watch_limit: Cell::new(None),
+        signal_scripts: Rc::default(),
     });
     let admission = Rc::new(FakeAdmission::default());
     let allocation_fails = Rc::new(Cell::new(false));

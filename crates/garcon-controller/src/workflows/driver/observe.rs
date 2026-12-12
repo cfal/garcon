@@ -1,7 +1,9 @@
 use std::rc::Rc;
 
 use garcon_base::log::Logger;
-use garcon_contract::workflows::{WorkflowData, WorkflowOperationKind, workflow_data_digest};
+use garcon_contract::workflows::{
+    WorkflowData, WorkflowOperationKind, WorkflowSemanticsVersion, workflow_data_digest,
+};
 use garcon_execution::managed_operation::{
     ManagedSignalOccurrence, ManagedTurnEvent, ManagedTurnEvidence, ManagedTurnKey,
 };
@@ -17,7 +19,7 @@ use super::{
     attempt::LiveAttempt,
     bounded,
     pass::RunContext,
-    ports::TurnEvents,
+    ports::{SignalScriptExecutor, TurnEvents},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,6 +43,8 @@ pub(super) struct Watched {
     pub(super) turn: ManagedTurnKey,
     pub(super) intake: Option<SignalIntake>,
     pub(super) live: Option<Rc<LiveAttempt>>,
+    pub(super) semantics: WorkflowSemanticsVersion,
+    pub(super) script_executor: Option<Box<dyn SignalScriptExecutor>>,
 }
 
 impl Watched {
@@ -50,10 +54,15 @@ impl Watched {
 }
 
 #[derive(Default)]
-struct Intake {
-    invalid: bool,
-    gap: bool,
+pub(super) struct Intake {
+    pub(super) invalid: Option<&'static str>,
+    pub(super) gap: bool,
+    pub(super) items: usize,
+    pub(super) bytes: usize,
 }
+
+const INVALID_SIGNAL: &str =
+    "The producer emitted a workflow signal that does not match its declaration.";
 
 impl WorkflowDriver {
     pub(super) async fn observe(
@@ -75,8 +84,9 @@ impl WorkflowDriver {
                     self.accept_signal(watched, recorded, &mut intake, occurrence)
                         .await;
                 }
-                Some(ManagedTurnEvent::SignalScript { .. }) => {
-                    intake.gap = true;
+                Some(ManagedTurnEvent::SignalScript { occurrence }) => {
+                    self.accept_signal_script(watched, recorded, &mut intake, occurrence)
+                        .await;
                 }
                 Some(ManagedTurnEvent::Uncertain { reason }) => {
                     if recorded == Recorded::Claimed {
@@ -98,7 +108,7 @@ impl WorkflowDriver {
         intake: &mut Intake,
         occurrence: ManagedSignalOccurrence,
     ) {
-        if occurrence.turn != watched.turn || intake.invalid || intake.gap {
+        if occurrence.turn != watched.turn || intake.invalid.is_some() || intake.gap {
             return;
         }
         if recorded == Recorded::Unknown {
@@ -109,14 +119,14 @@ impl WorkflowDriver {
             return;
         };
         let Some(action) = spec.run.action(spec.action_index) else {
-            intake.invalid = true;
+            intake.invalid = Some(INVALID_SIGNAL);
             return;
         };
         if spec.signal != occurrence.signal {
             return;
         }
         let Some(data) = signal_data(&occurrence.payload_json) else {
-            intake.invalid = true;
+            intake.invalid = Some(INVALID_SIGNAL);
             return;
         };
         if garcon_workflows::check_signal(
@@ -128,7 +138,17 @@ impl WorkflowDriver {
         )
         .is_err()
         {
-            intake.invalid = true;
+            intake.invalid = Some(INVALID_SIGNAL);
+            return;
+        }
+        let bytes = occurrence.payload_json.len() + occurrence.signal.len() + occurrence.key.len();
+        intake.items += 1;
+        intake.bytes += bytes;
+        if intake.items > garcon_execution::managed_operation::observer::MAX_SIGNALS_PER_TURN
+            || intake.bytes
+                > garcon_execution::managed_operation::observer::MAX_SIGNAL_BYTES_PER_TURN
+        {
+            intake.gap = true;
             return;
         }
         let digest = workflow_data_digest(&data);
@@ -167,20 +187,23 @@ impl WorkflowDriver {
         intake: &Intake,
         evidence: ManagedTurnEvidence,
     ) {
-        let outcome =
-            match attempt_outcome(&watched.executor_id, &watched.turn, watched.kind, evidence) {
-                AttemptOutcome::Settled {
-                    settlement: Settlement::Succeeded { .. },
-                } if intake.gap && !watched.cancelled() => {
-                    unknown("Some workflow signals from this turn could not be recorded.")
-                }
-                AttemptOutcome::Settled {
-                    settlement: Settlement::Succeeded { .. },
-                } if intake.invalid => failed(
-                    "The producer emitted a workflow signal that does not match its declaration.",
-                ),
-                outcome => outcome,
-            };
+        let outcome = match attempt_outcome(
+            &watched.executor_id,
+            &watched.turn,
+            watched.kind,
+            watched.semantics,
+            evidence,
+        ) {
+            AttemptOutcome::Settled {
+                settlement: Settlement::Succeeded { .. },
+            } if intake.gap && !watched.cancelled() => {
+                unknown("Some workflow signals from this turn could not be recorded.")
+            }
+            AttemptOutcome::Settled {
+                settlement: Settlement::Succeeded { .. },
+            } if let Some(reason) = intake.invalid => failed(reason),
+            outcome => outcome,
+        };
         match (recorded, outcome) {
             (Recorded::Claimed, outcome) => {
                 self.settle(watched, outcome).await;

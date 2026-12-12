@@ -99,7 +99,7 @@ impl WorkflowDriver {
                     progressed = true;
                     wake.insert(timer.run_id);
                 }
-                Ok(TimerFireOutcome::NotPending) => progressed = true,
+                Ok(TimerFireOutcome::NotPending) => {}
                 Ok(TimerFireOutcome::NotDue) => break,
                 Err(error) => {
                     failure = Some(error);

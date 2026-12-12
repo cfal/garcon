@@ -1,0 +1,186 @@
+use std::time::Duration;
+
+use garcon_contract::{
+    script::{
+        SCRIPT_MAX_CALLS, SCRIPT_MAX_VALUE_BYTES, SCRIPT_VERSION, ScriptErrorCode, ScriptProfile,
+        ScriptStepReply, ScriptStepRequest, script_fits_encoded,
+    },
+    workflows::WorkflowData,
+};
+use garcon_execution::managed_operation::{
+    ManagedSignalScript,
+    observer::{MAX_SIGNAL_BYTES_PER_TURN, MAX_SIGNALS_PER_TURN},
+};
+use garcon_stores::workflows::{
+    errors::WorkflowStoreErrorKind,
+    records::{SignalBatchItem, SignalBatchRequest, SignalOutcome},
+};
+
+use super::{
+    WorkflowDriver,
+    observe::{Intake, Recorded, Watched},
+};
+
+const SIGNAL_SCRIPT_DEADLINE: Duration = Duration::from_secs(3);
+
+impl WorkflowDriver {
+    pub(super) async fn accept_signal_script(
+        &self,
+        watched: &Watched,
+        recorded: Recorded,
+        intake: &mut Intake,
+        occurrence: ManagedSignalScript,
+    ) {
+        if occurrence.turn != watched.turn || intake.invalid.is_some() || intake.gap {
+            return;
+        }
+        let (Some(executor), Some(spec), Some(live)) =
+            (&watched.script_executor, &watched.intake, &watched.live)
+        else {
+            intake.gap = true;
+            return;
+        };
+        if recorded == Recorded::Unknown
+            || occurrence.executor_id != watched.executor_id
+            || self.is_fenced(&watched.run_id)
+            || watched.cancelled()
+            || self.sealed.get()
+            || !executor.is_current(&occurrence)
+        {
+            intake.gap = true;
+            return;
+        }
+        let source = match &occurrence.source {
+            Ok(source) => source.clone(),
+            Err(error) => {
+                intake.invalid = Some(error.message());
+                return;
+            }
+        };
+        let cancel = live.cancelling.child_token();
+        let reply = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => None,
+            () = cancel.cancelled() => None,
+            () = tokio::time::sleep(SIGNAL_SCRIPT_DEADLINE) => None,
+            reply = executor.step(ScriptStepRequest {
+                version: SCRIPT_VERSION,
+                source,
+                profile: ScriptProfile::EmitOnly,
+                answers: Vec::new(),
+            }, &cancel) => reply.ok(),
+        };
+        cancel.cancel();
+        if watched.cancelled()
+            || self.sealed.get()
+            || self.is_fenced(&watched.run_id)
+            || !executor.is_current(&occurrence)
+        {
+            intake.gap = true;
+            return;
+        }
+        let items = match reply {
+            Some(ScriptStepReply::Emitted { items }) if items.len() <= SCRIPT_MAX_CALLS => items,
+            Some(ScriptStepReply::Failed { code, .. })
+                if !matches!(
+                    code,
+                    ScriptErrorCode::DeadlineExceeded | ScriptErrorCode::Cancelled
+                ) =>
+            {
+                intake.invalid =
+                    Some("The producer's signal script did not evaluate successfully.");
+                return;
+            }
+            _ => {
+                intake.gap = true;
+                return;
+            }
+        };
+        if items.is_empty() {
+            return;
+        }
+        let Some(action) = spec.run.action(spec.action_index) else {
+            intake.gap = true;
+            return;
+        };
+        let mut batch = Vec::with_capacity(items.len());
+        let mut bytes = 0;
+        for item in items {
+            let Ok(value) = serde_json::to_value(item.data) else {
+                intake.invalid = Some("The producer emitted invalid signal data.");
+                return;
+            };
+            let serde_json::Value::Object(data) = value else {
+                intake.invalid = Some("The producer emitted invalid signal data.");
+                return;
+            };
+            let data: WorkflowData = data.into_iter().collect();
+            if item.name != spec.signal
+                || !script_fits_encoded(&data, SCRIPT_MAX_VALUE_BYTES)
+                || garcon_workflows::check_signal(
+                    &spec.run.snapshot.program,
+                    &action.id,
+                    &item.name,
+                    &item.key,
+                    &data,
+                )
+                .is_err()
+            {
+                intake.invalid = Some(
+                    "The producer emitted a workflow signal that does not match its declaration.",
+                );
+                return;
+            }
+            bytes += serde_json::to_vec(&data).map_or(SCRIPT_MAX_VALUE_BYTES, |data| data.len())
+                + item.name.len()
+                + item.key.len();
+            batch.push(SignalBatchItem {
+                signal_id: item.name,
+                item_key: item.key,
+                data,
+            });
+        }
+        if intake.items + batch.len() > MAX_SIGNALS_PER_TURN
+            || intake.bytes + bytes > MAX_SIGNAL_BYTES_PER_TURN
+        {
+            intake.gap = true;
+            return;
+        }
+        intake.items += batch.len();
+        intake.bytes += bytes;
+        match self
+            .deps
+            .journal
+            .record_signal_batch(SignalBatchRequest {
+                run_id: watched.run_id.clone(),
+                producer_operation_id: watched.operation_id.clone(),
+                attempt: watched.number,
+                items: batch,
+            })
+            .await
+        {
+            Ok(outcomes)
+                if outcomes
+                    .iter()
+                    .any(|outcome| matches!(outcome, SignalOutcome::Recorded { .. })) =>
+            {
+                self.wake(&watched.run_id);
+            }
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.kind,
+                    WorkflowStoreErrorKind::Invalid
+                        | WorkflowStoreErrorKind::Conflict
+                        | WorkflowStoreErrorKind::LimitReached
+                ) && !watched.cancelled()
+                    && !self.is_fenced(&watched.run_id) =>
+            {
+                intake.invalid = Some(
+                    "The producer's signal batch conflicts with its declared intake or an accepted key.",
+                );
+            }
+            Err(_) => intake.gap = true,
+        }
+    }
+}

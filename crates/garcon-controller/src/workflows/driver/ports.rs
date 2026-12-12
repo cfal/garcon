@@ -1,12 +1,29 @@
 use async_trait::async_trait;
 use garcon_base::domain_error::DomainError;
-use garcon_contract::{start_selection::ResolvedStartSelection, workflows::WorkflowAction};
+use garcon_contract::{
+    script::{ScriptStepReply, ScriptStepRequest},
+    start_selection::ResolvedStartSelection,
+    workflows::WorkflowAction,
+};
 use garcon_execution::managed_operation::{
-    ManagedChatStart, ManagedDispatch, ManagedDispatchError, ManagedPointFork, ManagedStopOutcome,
-    ManagedTurnEvent, ManagedTurnKey, observer::ManagedWatchError,
+    ManagedChatStart, ManagedDispatch, ManagedDispatchError, ManagedPointFork, ManagedSignalIntake,
+    ManagedSignalScript, ManagedStopOutcome, ManagedTurnEvent, ManagedTurnKey,
+    observer::ManagedWatchError,
 };
 use garcon_remote_client::operation_result::ExecutionOperationResult;
 use garcon_stores::workflows::records::{CheckpointCapture, RunSnapshot};
+use tokio_util::sync::CancellationToken;
+
+#[async_trait(?Send)]
+pub(crate) trait SignalScriptExecutor {
+    fn is_current(&self, occurrence: &ManagedSignalScript) -> bool;
+
+    async fn step(
+        &self,
+        request: ScriptStepRequest,
+        cancel: &CancellationToken,
+    ) -> ExecutionOperationResult<ScriptStepReply>;
+}
 
 pub(crate) struct LaunchCheck<'a> {
     pub(crate) run_id: &'a str,
@@ -61,7 +78,15 @@ pub(crate) trait TurnEvents {
 
 #[async_trait(?Send)]
 pub(crate) trait ManagedExecution {
-    fn watch(&self, turn: ManagedTurnKey) -> Result<Box<dyn TurnEvents>, ManagedWatchError>;
+    fn watch(
+        &self,
+        turn: ManagedTurnKey,
+        intake: ManagedSignalIntake,
+    ) -> Result<Box<dyn TurnEvents>, ManagedWatchError>;
+
+    fn signal_script_executor(&self, _executor_id: &str) -> Option<Box<dyn SignalScriptExecutor>> {
+        None
+    }
 
     async fn start(
         &self,

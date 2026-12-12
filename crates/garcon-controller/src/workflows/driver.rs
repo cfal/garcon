@@ -6,6 +6,7 @@ mod observe;
 mod pass;
 pub(crate) mod ports;
 mod recovery;
+mod signal_scripts;
 mod snapshot;
 mod timers;
 
@@ -182,6 +183,7 @@ impl WorkflowDriver {
             fences.remove(run_id);
             drop(fences);
             fence.released.notify_waiters();
+            self.timer_changed.notify_one();
         }
     }
 

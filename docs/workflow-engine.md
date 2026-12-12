@@ -8,7 +8,33 @@ Open **Workflows** from the workbench's add-tab menu or the mobile navigation. T
 
 Run a second simulation to compare it with the previous trace in the same editor. **Inspect first change** selects the operation in the current trace; expand **Compare inputs and result** to see both records. Editing source or scenario inputs marks existing evidence stale. If the scenario changed while an answer was pending, simulate again before answering it.
 
-## An example
+## Workflow versions
+
+A bundle without `semanticsVersion` uses `garcon-workflows/1 lua-5.4`.
+The version is part of a v2 bundle's identity. Publishing a new revision
+does not change a run's pinned version or journal.
+
+`garcon-workflows/2 lua-5.4` uses `name` rather than `id` for declared steps.
+The name still keys fixtures, budgets and trace nodes. `workflow.name` remains
+the display title. V1 keeps the original syntax and fork source lists.
+
+In v2, `wf.run_id` identifies the entire run. A successful agent result has
+`text`, `chat_id` and an opaque `checkpoint`. Use that checkpoint, never the
+chat ID, to fork an exact result. Simulation produces distinct synthetic
+addresses for different operations; these are not live chat links.
+
+On a declared producer, `agent:each_signal(signal, data, callback)` starts
+one callback per accepted item and returns ordered `{key, value}` results.
+`agent:collect_signals(signal, data)` instead returns ordered `{key, data}`
+after the producer succeeds and intake closes. Use `wf:each` for multiple
+named subscribers of one producer.
+
+`wf:sleep_until(instant)` accepts an ISO timestamp with a timezone and
+up to millisecond precision. The deadline is normalized before it becomes
+part of the operation. Simulation advances past the wait only when a matching
+`timerFired` fixture is supplied. Timers do not use launch budget.
+
+## A V1 example
 
 The following complete entry uses ordinary Lua control flow and Garcon's action constructors. Loading a declaration performs no work. Defaults, including executor and permission mode, are resolved and shown before launch.
 

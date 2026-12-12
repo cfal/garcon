@@ -293,6 +293,7 @@ fn compose_live(
             execution: chats.execution.runtime.coordinator.clone(),
         }),
         observer.clone(),
+        Rc::new(|| false),
     ));
     let registry = chats.registry();
     let driver = WorkflowDriver::new(DriverDeps {

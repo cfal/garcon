@@ -104,6 +104,8 @@ pub struct ManagedSignalScript {
     pub turn: ManagedTurnKey,
     pub transcript_view_id: String,
     pub request_ordinal: u64,
+    pub agent_ownership_epoch: String,
+    pub executor_id: ExecutorId,
     #[serde(skip)]
     pub source: Result<String, garcon_contract::script_frame::ScriptFrameError>,
 }

@@ -6,7 +6,7 @@ use std::{
 use garcon_base::log::Logger;
 use garcon_contract::workflows::{WorkflowData, WorkflowOperationKind};
 use garcon_execution::managed_operation::{
-    ManagedAttemptFence, ManagedDispatch, ManagedDispatchError, ManagedTurnKey,
+    ManagedAttemptFence, ManagedDispatch, ManagedDispatchError, ManagedSignalIntake, ManagedTurnKey,
 };
 use garcon_stores::workflows::{
     errors::WorkflowStoreErrorKind,
@@ -14,6 +14,7 @@ use garcon_stores::workflows::{
         AttemptRef, AttemptReservation, BudgetProbe, CheckpointCapture, ClaimOutcome, ClaimRequest,
     },
 };
+use tokio_util::sync::CancellationToken;
 
 use super::{
     DISPATCH_DRAIN_GRACE, PassEnd, WorkflowDriver,
@@ -33,6 +34,7 @@ pub(super) struct LiveAttempt {
     dispatching: Cell<bool>,
     cancelled: Cell<bool>,
     fence: ManagedAttemptFence,
+    pub(super) cancelling: CancellationToken,
 }
 
 impl LiveAttempt {
@@ -43,6 +45,7 @@ impl LiveAttempt {
     pub(super) fn cancel(&self) {
         self.cancelled.set(true);
         self.fence.close();
+        self.cancelling.cancel();
     }
 
     pub(super) fn close_fence(&self) {
@@ -195,7 +198,7 @@ impl WorkflowDriver {
             return;
         };
         live.number.set(Some(attempt.number));
-        let watched = Watched {
+        let mut watched = Watched {
             run_id: run.run_id.clone(),
             operation_id: prepared.operation_id.clone(),
             number: attempt.number,
@@ -208,9 +211,11 @@ impl WorkflowDriver {
                 signal,
             }),
             live: Some(live.clone()),
+            semantics: run.semantics,
+            script_executor: None,
         };
         let Some((events, request)) = self
-            .ready_to_dispatch(&run, &prepared, &watched, &reservation, live)
+            .ready_to_dispatch(&run, &prepared, &mut watched, &reservation, live)
             .await
         else {
             return;
@@ -256,7 +261,7 @@ impl WorkflowDriver {
         &self,
         run: &RunContext,
         prepared: &Prepared,
-        watched: &Watched,
+        watched: &mut Watched,
         reservation: &Reservation,
         live: &LiveAttempt,
     ) -> Option<(Box<dyn TurnEvents>, ManagedRequest)> {
@@ -313,7 +318,26 @@ impl WorkflowDriver {
                 Ok(request) => request,
                 Err(message) => return self.refuse_dispatch(watched, &message).await,
             };
-            return match self.deps.managed.watch(watched.turn.clone()) {
+            let intake = if watched.intake.is_none() {
+                ManagedSignalIntake::None
+            } else if watched.semantics.is_v1() {
+                ManagedSignalIntake::Legacy
+            } else {
+                watched.script_executor = self
+                    .deps
+                    .managed
+                    .signal_script_executor(&launch.executor_id);
+                if watched.script_executor.is_none() {
+                    return self
+                        .refuse_dispatch(
+                            watched,
+                            "The approved executor cannot evaluate managed signal scripts.",
+                        )
+                        .await;
+                }
+                ManagedSignalIntake::EmitOnly
+            };
+            return match self.deps.managed.watch(watched.turn.clone(), intake) {
                 Ok(events) => Some((events, request)),
                 Err(error) => self.refuse_dispatch(watched, &error.to_string()).await,
             };
