@@ -1,7 +1,9 @@
 use garcon_contract::{
     chat_filter_query::parse_chat_search,
     chat_order_sort::{ChatOrderSortKey, compare_chat_order_newest_first},
-    chat_search::{ChatSearchResult, parse_transcript_search_status_response},
+    chat_search::{
+        ChatSearchResult, compile_chat_search_query, parse_transcript_search_status_response,
+    },
 };
 use http::Request;
 use tokio::{sync::Notify, time::timeout};
