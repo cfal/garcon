@@ -14,6 +14,7 @@ use garcon_contract::{
         ChatSearchIndexStatus, ChatSearchPage, ChatSearchResult, ChatSearchResultMode,
         ChatSearchSort, TranscriptSearchQueryStatsV1, TranscriptSearchStatusV1,
     },
+    preambles::ChatPreambleSelection,
     script_permissions::{EffectiveScriptRule, ScriptPermissionValue, ScriptTurnProfile},
 };
 use garcon_js::clock::ManualClock;
@@ -163,7 +164,10 @@ fn add_chat(registry: &Rc<ChatRegistry>, id: &str, parent: Option<&str>) {
         "claude".into(),
         "synthetic-model".into(),
         "/synthetic".into(),
-        Default::default(),
+        ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: Vec::new(),
+        },
     );
     entry.entry.parent_chat_id = parent.map(|parent| ChatId::parse_str(parent).unwrap());
     assert!(registry.add_chat(entry).unwrap());
