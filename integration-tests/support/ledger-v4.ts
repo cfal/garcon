@@ -7,19 +7,22 @@ import { isRecord, type JsonObject } from '../../contract/json.js';
 export const LEGACY_LEDGER_FILE = 'ledger.sqlite';
 export const V4_LEDGER_FILE = 'ledger-v4.sqlite';
 export const V4_SCHEMA_VERSION = 4;
-export const V4_SCHEMA = readFileSync(
+const V4_SCHEMA = readFileSync(
   new URL('../../crates/garcon-ledger/src/ledger_v4/schema.sql', import.meta.url), 'utf8');
 
 const ORDINAL_SPAN = 2 ** 32;
 const BLOCK_LAYOUT_VERSION = 1;
 
-export interface StoredRow {
-  view_id: string;
-  ordinal: number;
+interface TailRow {
   kind: string;
   at: string;
   client_message_id: string | null;
   payload_json: string;
+}
+
+export interface StoredRow extends TailRow {
+  view_id: string;
+  ordinal: number;
 }
 
 export function ledgerFile(chatDirectory: string): string {
@@ -38,7 +41,7 @@ export function isV4Ledger(db: Database): boolean {
   return db.query("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'transcript_blocks'").get() !== null;
 }
 
-export function viewSeq(db: Database, viewId: string): number | null {
+function viewSeq(db: Database, viewId: string): number | null {
   return db.query<{ seq: number }, [string]>('SELECT view_seq AS seq FROM transcript_views WHERE view_id = ?')
     .get(viewId)?.seq ?? null;
 }
@@ -107,11 +110,11 @@ function readViewRows(db: Database, viewId: string): StoredRow[] {
     assert.equal(decoded.length, block.end_ordinal - start + 1, 'Transcript block range mismatch');
     rows.push(...decoded);
   }
-  const tail = db.query<{ id: number } & Omit<StoredRow, 'view_id' | 'ordinal'>, [number, number]>(
+  const tail = db.query<{ id: number } & TailRow, [number, number]>(
     'SELECT id, kind, at, client_message_id, payload_json FROM transcript_rows WHERE id BETWEEN ? AND ? ORDER BY id',
   ).all(first, last);
   for (const { id, ...row } of tail) {
-    const ordinal = id - seq * ORDINAL_SPAN;
+    const ordinal: number = id - seq * ORDINAL_SPAN;
     assert.equal(ordinal, rows.length + 1, 'Noncontiguous transcript tail');
     rows.push({ view_id: viewId, ordinal, ...row });
   }
@@ -138,7 +141,7 @@ export function lastOrdinal(db: Database, viewId: string): number {
   }
   const seq = viewSeq(db, viewId);
   if (seq === null) return 0;
-  const range = [rowId(seq, 1), rowId(seq, ORDINAL_SPAN - 1)] as [number, number];
+  const range: [number, number] = [rowId(seq, 1), rowId(seq, ORDINAL_SPAN - 1)];
   const tail = db.query<{ id: number }, [number, number]>(
     'SELECT id FROM transcript_rows WHERE id BETWEEN ? AND ? ORDER BY id DESC LIMIT 1').get(...range);
   if (tail) return tail.id - seq * ORDINAL_SPAN;
@@ -168,7 +171,7 @@ const NATIVE_RESULT_OUTCOME_NOTICES = new Set([
   'agent-start-outcome', 'agent-resume-outcome', 'agent-schedule-outcome', 'ticket-command-outcome',
 ]);
 
-export interface FactRow {
+interface FactRow {
   kind: string;
   at: string;
   clientMessageId: string | null;
@@ -199,11 +202,17 @@ function providerActivity({ kind, clientMessageId, value }: FactRow): boolean {
   }
 }
 
+function insertTailRow(db: Database, id: number, { kind, at, client_message_id, payload_json }: TailRow): void {
+  db.run('INSERT INTO transcript_rows (id, kind, at, client_message_id, payload_bytes, payload_json) VALUES (?, ?, ?, ?, ?, ?)',
+    [id, kind, at, client_message_id, Buffer.byteLength(payload_json), payload_json]);
+}
+
 export function insertV4Row(db: Database, viewId: string, ordinal: number, row: FactRow, payloadJson: string) {
   const seq = viewSeq(db, viewId);
   assert(seq !== null, `Missing transcript view ${viewId}`);
-  db.run('INSERT INTO transcript_rows (id, kind, at, client_message_id, payload_bytes, payload_json) VALUES (?, ?, ?, ?, ?, ?)',
-    [rowId(seq, ordinal), row.kind, row.at, row.clientMessageId, Buffer.byteLength(payloadJson), payloadJson]);
+  insertTailRow(db, rowId(seq, ordinal), {
+    kind: row.kind, at: row.at, client_message_id: row.clientMessageId, payload_json: payloadJson,
+  });
   const { kind, value } = row;
   if (row.clientMessageId !== null) {
     db.run('INSERT INTO transcript_submissions (view_seq, ordinal, client_message_id) VALUES (?, ?, ?)',
@@ -261,8 +270,7 @@ export function deleteRowsAfter(db: Database, viewId: string, keepThrough: numbe
         .filter(row => row.ordinal <= keepThrough);
       db.run('DELETE FROM transcript_blocks WHERE id = ?', [spanning.id]);
       for (const row of kept) {
-        db.run('INSERT INTO transcript_rows (id, kind, at, client_message_id, payload_bytes, payload_json) VALUES (?, ?, ?, ?, ?, ?)',
-          [rowId(seq, row.ordinal), row.kind, row.at, row.client_message_id, Buffer.byteLength(row.payload_json), row.payload_json]);
+        insertTailRow(db, rowId(seq, row.ordinal), row);
       }
     }
     db.run('DELETE FROM transcript_blocks WHERE id > ? AND id <= ?', [keepId, last]);

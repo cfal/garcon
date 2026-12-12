@@ -2,34 +2,17 @@ import { Database } from 'bun:sqlite';
 import { appendFileSync, existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { readCurrentLedgerFile, workspaceLedgerFile } from './ledger-v4.js';
+import { readStoredProbeRows as readCodexLedger, type StoredProbeRow as CodexStoredRow } from './transcript-ledger-probe.js';
 
-export interface CodexStoredRow {
-  ordinal: number;
-  kind: string;
-  clientMessageId: string | null;
-  payloadJson: string;
-}
+export { readCodexLedger };
+export type { CodexStoredRow };
+export { storedProbeValue as codexRowValue, transcriptLedgerPath as codexLedgerPath } from './transcript-ledger-probe.js';
 
 export interface CodexLedgerObservation {
   method: string;
   pid: number;
   threadId: string | null;
   rows: CodexStoredRow[];
-}
-
-export function codexLedgerPath(workspace: string, chatId: string): string {
-  return workspaceLedgerFile(workspace, chatId);
-}
-
-export function codexRowValue(row: CodexStoredRow): Record<string, unknown> {
-  return (JSON.parse(row.payloadJson) as { value: Record<string, unknown> }).value;
-}
-
-export function readCodexLedger(path: string): CodexStoredRow[] {
-  return readCurrentLedgerFile(path).map(row => ({
-    ordinal: row.ordinal, kind: row.kind, clientMessageId: row.client_message_id, payloadJson: row.payload_json,
-  }));
 }
 
 export function readCodexLedgerViewId(path: string): string {

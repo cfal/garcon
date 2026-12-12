@@ -106,24 +106,38 @@ describe('diskSnapshot', () => {
     const db = new Database(path);
     createV4Ledger(db);
     db.run("INSERT INTO transcript_views (view_id, status, created_at, content_start_ordinal) VALUES ('view', 'current', 'at', 1)");
-    const payload = '{"providerMeta":null,"value":{"detail":{},"message":"synthetic"}}';
-    for (const ordinal of [1, 2]) {
-      insertV4Row(db, 'view', ordinal, { kind: 'notice', at: 'at', clientMessageId: null, value: {} }, payload);
+    const payloads = ['First sealed row', 'Second sealed row \u03b1', 'Tail row'].map(message =>
+      JSON.stringify({ providerMeta: null, value: { detail: {}, message } }));
+    for (const [index, payload] of payloads.entries()) {
+      insertV4Row(db, 'view', index + 1, { kind: 'notice', at: 'at', clientMessageId: null, value: {} }, payload);
     }
     db.close();
     const before = await diskSnapshot(dirs, identity);
+    expect(before).toMatchObject({
+      files: {
+        [`workspace/${V4_LEDGER_FILE}`]: {
+          tables: { transcript_rows: payloads.map((payload, index) => ['view', index + 1, 'notice', 'at', null, payload]) },
+        },
+      },
+    });
     const packed = new Database(path);
+    const text = (value: string) => {
+      const bytes = Buffer.from(value);
+      const length = Buffer.alloc(4);
+      length.writeUInt32LE(bytes.length);
+      return [length, bytes];
+    };
+    const sealed = payloads.slice(0, 2);
     const raw = Buffer.concat([
-      Buffer.from([1, 1, 0, 0, 0, 6, 0, 0, 0]), Buffer.from('notice'),
-      Buffer.from([2, 0, 0, 0]), Buffer.from('at'),
-      Buffer.from([0, payload.length, 0, 0, 0]), Buffer.from(payload),
+      Buffer.from([1, 2, 0, 0, 0]),
+      ...sealed.flatMap(payload => [...text('notice'), ...text('at'), Buffer.from([0]), ...text(payload)]),
     ]);
-    packed.run('DELETE FROM transcript_rows WHERE id = ?', [rowId(1, 1)]);
-    packed.run('INSERT INTO transcript_blocks (id, end_ordinal, raw_bytes, max_row_bytes, payload_zstd) VALUES (?, 1, ?, ?, ?)',
-      [rowId(1, 1), raw.length, payload.length, Bun.zstdCompressSync(raw)]);
+    packed.run('DELETE FROM transcript_rows WHERE id BETWEEN ? AND ?', [rowId(1, 1), rowId(1, 2)]);
+    packed.run('INSERT INTO transcript_blocks (id, end_ordinal, raw_bytes, max_row_bytes, payload_zstd) VALUES (?, 2, ?, ?, ?)',
+      [rowId(1, 1), raw.length, Math.max(...sealed.map(payload => Buffer.byteLength(payload))), Bun.zstdCompressSync(raw)]);
     packed.close();
     expect(await diskSnapshot(dirs, identity)).toEqual(before);
-    for (const ordinal of [1, 3]) {
+    for (const ordinal of [2, 4]) {
       const damaged = new Database(path);
       damaged.run('UPDATE transcript_rows SET id = ?', [rowId(1, ordinal)]);
       damaged.close();

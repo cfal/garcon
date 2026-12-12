@@ -8,37 +8,24 @@ import type { IntegrationDirectories, IntegrationFixture, IntegrationFixtureOpti
 import { completeJsonLines } from './json-lines.js';
 import type { ScriptedAntigravityTestEnvironment } from './scripted-antigravity.js';
 import { superviseProbePipeline } from './supervised-probe-pipeline.js';
-import { readCurrentLedgerFile, workspaceLedgerFile } from './ledger-v4.js';
+import { readStoredProbeRows as readScriptedLedgerRows, transcriptLedgerPath,
+  type StoredProbeRow } from './transcript-ledger-probe.js';
 
-interface StoredRow {
-  ordinal: number;
-  kind: string;
-  clientMessageId: string | null;
-  payloadJson: string;
-}
+export { readScriptedLedgerRows };
+export { storedProbeValue as storedValue } from './transcript-ledger-probe.js';
 
 interface Observation {
   method: 'source-start' | 'initialize' | 'session/new' | 'session/resume' | 'session/prompt' | 'prompt-writing' | 'cancel-suppressed';
   source: string;
   texts: string[];
-  rows: StoredRow[];
+  rows: StoredProbeRow[];
 }
 
 export interface AcpFrame {
   kind: 'update' | 'reply';
   update?: string;
   stopReason?: string;
-  rows: StoredRow[];
-}
-
-export function readScriptedLedgerRows(path: string): StoredRow[] {
-  return readCurrentLedgerFile(path).map(row => ({
-    ordinal: row.ordinal, kind: row.kind, clientMessageId: row.client_message_id, payloadJson: row.payload_json,
-  }));
-}
-
-export function storedValue(row: StoredRow): Record<string, unknown> {
-  return (JSON.parse(row.payloadJson) as { value: Record<string, unknown> }).value;
+  rows: StoredProbeRow[];
 }
 
 export function antigravityLedgerProbeOptions(
@@ -76,7 +63,7 @@ export async function writeAntigravityLedgerProbe(home: string): Promise<string>
 }
 
 export function scriptedLedgerPath(fixture: IntegrationFixture, chatId: string): string {
-  return workspaceLedgerFile(fixture.dirs.workspace, chatId);
+  return transcriptLedgerPath(fixture.dirs.workspace, chatId);
 }
 
 export async function watchAntigravityLedger(fixture: IntegrationFixture, chatId: string): Promise<string> {
@@ -119,7 +106,7 @@ export async function antigravityAcpFrames(
 
 export const HELD_PROMPT_BYTES = 32_000;
 
-function committedRows(address: string): StoredRow[] {
+function committedRows(address: string): StoredProbeRow[] {
   return existsSync(address) ? readScriptedLedgerRows(address) : [];
 }
 

@@ -144,7 +144,6 @@ test('migrates untouched legacy ledgers in the background without changing their
       expect(migratedRows(chatDirectory(fixture, chatId))).toEqual(legacy.get(chatId)!);
     }
     expectHealthyMigrationLogs(fixture);
-    await captureFixtureSettingsBeforeRestart(fixture.client);
     await fixture.restartGarcon();
     const page = await fixture.client.getMessages(large, {
       transcriptViewId: sealed.view_id, beforeOrdinal: boundary + 2, limit: 3,
