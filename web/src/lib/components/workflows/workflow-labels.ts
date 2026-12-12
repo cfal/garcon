@@ -8,7 +8,7 @@ import type {
 import type { WorkflowRunActionError } from '$lib/workflows/runs/workflow-run-session.svelte.js';
 import type { WorkflowSimulationActivity } from '$lib/workflows/simulation/workflow-simulation.svelte.js';
 import type { WorkflowTraceNode } from '$lib/workflows/trace/workflow-trace-model.js';
-import { branchLabel } from '$lib/workflows/trace/workflow-trace-model.js';
+import { branchLabel, WORKFLOW_STOP_ACTION_ID } from '$lib/workflows/trace/workflow-trace-model.js';
 import * as m from '$lib/paraglide/messages.js';
 
 export function runActionErrorText(error: WorkflowRunActionError): string {
@@ -77,7 +77,7 @@ const workspaceActions = new Map<string, () => string>([
 	['workspace:read_chat', m.workflow_workspace_read_chat],
 	['workspace:send_message', m.workflow_workspace_send_message],
 	['workspace:resume_agent', m.workflow_workspace_resume_agent],
-	['workspace:stop_agent', m.workflow_workspace_stop_agent],
+	[WORKFLOW_STOP_ACTION_ID, m.workflow_workspace_stop_agent],
 	['workspace:tickets.list', m.workflow_workspace_ticket_list],
 	['workspace:tickets.read', m.workflow_workspace_ticket_read],
 	['workspace:tickets.history', m.workflow_workspace_ticket_history],

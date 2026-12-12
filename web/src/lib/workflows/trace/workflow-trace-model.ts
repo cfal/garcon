@@ -12,6 +12,7 @@ import { liveWorkflowChatId } from './workflow-live-chat-id.js';
 export const WORKFLOW_GRAPH_NODE_BUDGET = 400;
 export const WORKFLOW_GRAPH_LAYER_SPACING = 128;
 export const WORKFLOW_GRAPH_LANE_SPACING = 240;
+export const WORKFLOW_STOP_ACTION_ID = 'workspace:stop_agent';
 
 export type WorkflowTraceOrigin = 'simulation' | 'live';
 
@@ -146,7 +147,10 @@ function liveCapabilities(
 		chatId: confirmedChat,
 		canDecide: context.runActive && awaiting && operation.kind === 'user_decision',
 		retryAttempt:
-			context.runActive && operation.status === 'failed' && latest?.status === 'failed'
+			context.runActive &&
+			operation.status === 'failed' &&
+			latest?.status === 'failed' &&
+			!(operation.kind === 'workspace' && operation.actionId === WORKFLOW_STOP_ACTION_ID)
 				? latest.number
 				: null,
 		abandonAttempt:

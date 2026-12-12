@@ -394,6 +394,10 @@ export class WorkflowRunSession {
 	}
 
 	retry(operationId: string, attempt: number): Promise<boolean> {
+		const capabilities = this.model.byId.get(operationId)?.capabilities;
+		if (this.actionsLocked || capabilities?.kind !== 'live' || capabilities.retryAttempt !== attempt) {
+			return Promise.resolve(false);
+		}
 		return this.#mutate('retry', ['retry', operationId, attempt], (requestId) =>
 			this.api.retry({ requestId, runId: this.runId, operationId, attempt }),
 		);

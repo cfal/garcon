@@ -202,6 +202,45 @@ describe('WorkflowRunSurface', () => {
 		session.dispose();
 	});
 
+	it('offers Retry for a failed workspace read but never for an exact workspace Stop', async () => {
+		const operation = { ...reviewLoopTrace()[0], kind: 'workspace' as const, status: 'failed' as const, result: undefined };
+		const trace: WorkflowRunDetail['trace'] = [
+			{
+				...operation,
+				id: 'op-stop',
+				actionId: 'workspace:stop_agent',
+				attempts: [{ number: 1, status: 'failed', reason: 'The turn could not be stopped.' }],
+			},
+			{
+				...operation,
+				id: 'op-read',
+				actionId: 'workspace:read_chat',
+				attempts: [{ number: 1, status: 'failed' }, { number: 2, status: 'failed' }],
+			},
+		];
+		const retry = vi.fn<WorkflowRunApi['retry']>(async () => ({ run: detail().run }));
+		const session = mount(detail({ trace }), { retry });
+		try {
+			session.traceView.select('op-stop');
+			await screen.findByText('The turn could not be stopped.');
+			expect(screen.queryByRole('button', { name: 'Retry', exact: true })).toBeNull();
+			expect(await session.retry('op-stop', 1)).toBe(false);
+			expect(await session.retry('op-read', 1)).toBe(false);
+			expect(retry).not.toHaveBeenCalled();
+
+			session.traceView.select('op-read');
+			await fireEvent.click(await screen.findByRole('button', { name: 'Retry', exact: true }));
+			expect(retry).toHaveBeenCalledExactlyOnceWith({
+				runId: 'run-synthetic',
+				operationId: 'op-read',
+				attempt: 2,
+				requestId: expect.any(String),
+			});
+		} finally {
+			session.dispose();
+		}
+	});
+
 	it('keeps typed decision feedback per operation and submits only the selected operation', async () => {
 		const decide = vi.fn<WorkflowRunApi['decide']>(() => new Promise(() => undefined));
 		const session = mount(parallelDecisions(), { decide });
