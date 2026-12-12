@@ -149,7 +149,7 @@
 		</Dialog.Header>
 		<div class="grid gap-3 text-xs">
 			<label class="block"><span>{m.workflow_pr_trigger_repository()}</span>
-				<select class="workflow-input mt-1 block w-full" value={connectionId} disabled={pending || unknown}
+				<select class="workflow-input text-base mt-1 block w-full" value={connectionId} disabled={pending || unknown}
 					onchange={(event) => selectConnection(event.currentTarget.value)}>
 					{#each connections as item (item.id)}<option value={item.id}>{item.repository.host}/{item.repository.nameWithOwner} · {item.executorId}</option>{/each}
 				</select>
@@ -176,18 +176,18 @@
 					<label><input type="checkbox" bind:checked={trustedAuthorsOnly} /> {m.workflow_pr_trigger_trusted()}</label>
 					<label><input type="checkbox" bind:checked={onlyWhenReviewRequested} /> {m.workflow_pr_trigger_requested()}</label>
 					<label><input type="checkbox" bind:checked={postToGithub} data-workflow-pr-post-option /> {m.workflow_pr_trigger_post_option()}</label>
-					<label class="block"><span>{m.workflow_pr_trigger_debounce()}</span><input class="workflow-input mt-1 w-full" type="number" min="0" max="120" bind:value={debounceMinutes} /></label>
-					<label class="block"><span>{m.workflow_pr_trigger_daily()}</span><input class="workflow-input mt-1 w-full" type="number" min="1" max="100" bind:value={dailyLimit} /></label>
-					<label class="block"><span>{m.workflow_trigger_max_firings()}</span><input class="workflow-input mt-1 w-full" type="number" min="1" max="1000" bind:value={maxFirings} /></label>
+					<label class="block"><span>{m.workflow_pr_trigger_debounce()}</span><input class="workflow-input text-base mt-1 w-full" type="number" min="0" max="120" bind:value={debounceMinutes} /></label>
+					<label class="block"><span>{m.workflow_pr_trigger_daily()}</span><input class="workflow-input text-base mt-1 w-full" type="number" min="1" max="100" bind:value={dailyLimit} /></label>
+					<label class="block"><span>{m.workflow_trigger_max_firings()}</span><input class="workflow-input text-base mt-1 w-full" type="number" min="1" max="1000" bind:value={maxFirings} /></label>
 					{#each Object.entries(schema) as [field, type] (field)}
 						<div class="min-w-0">
 							<label class="block"><span>{m.workflow_pr_trigger_map_input({ field })}</span>
-								<select class="workflow-input mt-1 w-full" bind:value={mapping[field]}>
+								<select class="workflow-input text-base mt-1 w-full" bind:value={mapping[field]}>
 									<option value={undefined}>{m.workflow_pr_trigger_fixed_input()}</option>
 									{#each compatiblePullRequestInputs(type) as event (event)}<option value={event}>{event}</option>{/each}
 								</select>
 							</label>
-							{#if !mapping[field]}<label class="block"><span>{m.workflow_fixture_field({ name: field, type })}</span><input class="workflow-input mt-1 w-full" bind:value={fixed[field]} /></label>{/if}
+							{#if !mapping[field]}<label class="block"><span>{m.workflow_fixture_field({ name: field, type })}</span><input class="workflow-input text-base mt-1 w-full" bind:value={fixed[field]} /></label>{/if}
 						</div>
 					{/each}
 				</fieldset>

@@ -24,7 +24,7 @@
 <fieldset {disabled} class="grid min-w-0 gap-2 sm:grid-cols-2">
 	<label class="block min-w-0">
 		<span>{m.workflow_launch_executor()}</span>
-		<select class="workflow-input mt-1 w-full" value={target.executorId} disabled={fixedCheckout} onchange={(event) => selectExecutor(event.currentTarget.value)}>
+		<select class="workflow-input text-base mt-1 w-full" value={target.executorId} disabled={fixedCheckout} onchange={(event) => selectExecutor(event.currentTarget.value)}>
 			{#if !executors.executors.some((executor) => executor.id === target.executorId)}
 				<option value={target.executorId} disabled>{target.executorId}</option>
 			{/if}
@@ -33,7 +33,7 @@
 	</label>
 	<label class="block min-w-0">
 		<span>{m.workflow_launch_agent()}</span>
-		<select class="workflow-input mt-1 w-full" value={target.agentId}
+		<select class="workflow-input text-base mt-1 w-full" value={target.agentId}
 			onchange={(event) => ontarget({ ...target, agentId: event.currentTarget.value })}>
 			{#if !agents.some((agent) => agent === target.agentId)}
 				<option value={target.agentId} disabled>{target.agentId || m.workflow_trigger_agent_choose()}</option>
@@ -43,12 +43,12 @@
 	</label>
 	<label class="block min-w-0">
 		<span>{m.workflow_launch_folder()}</span>
-		<input class="workflow-input mt-1 w-full" value={target.projectPath} readonly={fixedCheckout}
+		<input class="workflow-input text-base mt-1 w-full" value={target.projectPath} readonly={fixedCheckout}
 			oninput={(event) => ontarget({ ...target, projectPath: event.currentTarget.value })} />
 	</label>
 	<label class="block min-w-0">
 		<span>{m.workflow_launch_budget()}</span>
-		<input class="workflow-input mt-1 w-full" type="number" min="1" step="1" value={maxLaunches ?? ''}
+		<input class="workflow-input text-base mt-1 w-full" type="number" min="1" step="1" value={maxLaunches ?? ''}
 			oninput={(event) => onbudget(Number.isNaN(event.currentTarget.valueAsNumber) ? undefined : event.currentTarget.valueAsNumber)} />
 	</label>
 </fieldset>
