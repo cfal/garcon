@@ -78,6 +78,10 @@ const workspaceActions = new Map<string, () => string>([
 	['workspace:send_message', m.workflow_workspace_send_message],
 	['workspace:resume_agent', m.workflow_workspace_resume_agent],
 	['workspace:stop_agent', m.workflow_workspace_stop_agent],
+	['workspace:tickets.list', m.workflow_workspace_ticket_list],
+	['workspace:tickets.read', m.workflow_workspace_ticket_read],
+	['workspace:tickets.history', m.workflow_workspace_ticket_history],
+	['workspace:tickets.write', m.workflow_workspace_ticket_write],
 ]);
 
 export function operationBranchLabel(branchPath: readonly string[]): string {

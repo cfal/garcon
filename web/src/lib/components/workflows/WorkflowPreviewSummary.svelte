@@ -124,9 +124,19 @@
 							{/if}
 							{#if action.scriptPermissions}
 								<span class="block" data-workflow-preview-script-permissions>{m.workflow_preview_script_permissions({ mode: action.scriptPermissions.mode })}</span>
-								{#each Object.entries(action.scriptPermissions.rules ?? {}) as [rule, value] (rule)}
-									<span class="block text-muted-foreground">{rule}: {value}</span>
-								{/each}
+								{#if action.scriptPermissions.mode === 'custom'}
+									{@const rules = Object.entries(action.scriptPermissions.rules ?? {})}
+									{@const denied = rules.filter(([, value]) => value === 'deny')}
+									{#each rules.filter(([, value]) => value !== 'deny') as [rule, value] (rule)}
+										<span class="block text-muted-foreground">{rule}: {value}</span>
+									{/each}
+									{#if denied.length}
+										<details class="text-muted-foreground">
+											<summary class="cursor-pointer">{m.workflow_preview_script_denied({ count: denied.length })}</summary>
+											<ul>{#each denied as [rule] (rule)}<li>{m.workflow_preview_script_rule_denied({ rule })}</li>{/each}</ul>
+										</details>
+									{/if}
+								{/if}
 							{/if}
 						</td>
 						<td class="py-1 tabular-nums">{action.maxActivations}</td>

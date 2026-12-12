@@ -7,6 +7,8 @@ import {
 import type { JsonObject, JsonValue } from '$shared/json';
 import { CHAT_SEARCH_RESULT_MODES, parseChatSearchResponse } from '$shared/chat-search';
 import { parseChatMessage } from '$shared/chat-types';
+import { parseTicketMutationReceipt } from '$shared/garcon-ticket-result';
+import { parseTicketDetail, parseTicketHistoryPage, parseTicketPage } from '$shared/ticket-responses';
 import type { PullRequestTriggerConfig, PullRequestTriggerPreviewResponse, PullRequestTriggerResponse, PullRequestWorkflowPostResponse } from '$shared/pull-request-trigger';
 import type { GhActorIdentity } from '$shared/gh';
 import { SCRIPT_PERMISSION_KEYS, type ScriptPermissions } from '$shared/script-permissions';
@@ -380,7 +382,21 @@ function bundle(value: unknown, path: string): WorkflowBundle {
 
 export function decodeWorkflowWorkspaceResult(value: unknown, path = 'workspace.result'): WorkflowWorkspaceResult {
 	const source = record(value, path);
-	const kind = oneOf(['listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'sendMessage', 'resumeAgent', 'stopAgent'] as const)(source.kind, `${path}.kind`);
+	const kind = oneOf(['listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'sendMessage', 'resumeAgent', 'stopAgent', 'ticketRead', 'ticketWrite'] as const)(source.kind, `${path}.kind`);
+	if (kind === 'ticketWrite') {
+		return { kind, receipt: ticketProjection(parseTicketMutationReceipt, source.receipt, `${path}.receipt`) };
+	}
+	if (kind === 'ticketRead') {
+		const replyPath = `${path}.reply`;
+		const reply = record(source.reply, replyPath);
+		const replyKind = oneOf(['list', 'read', 'history'] as const)(reply.kind, `${replyPath}.kind`);
+		const dataPath = `${replyPath}.data`;
+		switch (replyKind) {
+			case 'list': return { kind, reply: { kind: replyKind, data: ticketProjection(parseTicketPage, reply.data, dataPath) } };
+			case 'read': return { kind, reply: { kind: replyKind, data: ticketProjection(parseTicketDetail, reply.data, dataPath) } };
+			case 'history': return { kind, reply: { kind: replyKind, data: ticketProjection(parseTicketHistoryPage, reply.data, dataPath) } };
+		}
+	}
 	if (kind === 'resumeAgent' || kind === 'stopAgent') {
 		const chatId = text(source.chatId, `${path}.chatId`);
 		const turnId = optional(source.turnId, `${path}.turnId`, text);
@@ -453,6 +469,14 @@ export function decodeWorkflowWorkspaceResult(value: unknown, path = 'workspace.
 			...(nextOffset === undefined ? {} : { nextOffset }),
 		},
 	};
+}
+
+function ticketProjection<T>(parser: (value: unknown) => T, value: unknown, path: string): T {
+	try {
+		return parser(value);
+	} catch {
+		throw new WorkflowDecodeError(path);
+	}
 }
 
 function definition(value: unknown, path: string): WorkflowDefinition {

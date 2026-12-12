@@ -18,6 +18,16 @@ import {
 } from '$lib/workflows/__tests__/workflow-fixtures.js';
 
 describe('workflow boundary decoders', () => {
+	it('decodes native ticket projections and rejects malformed ticket results at their workflow path', () => {
+		const version = { storeId: '11111111-1111-4111-8111-111111111111', collectionRevision: 3 };
+		const list = { kind: 'ticketRead', reply: { kind: 'list', data: { ...version, items: [], nextBeforeNumber: null } } };
+		const history = { kind: 'ticketRead', reply: { kind: 'history', data: { ...version, items: [], nextBeforeSequence: null } } };
+		const write = { kind: 'ticketWrite', receipt: { ...version, ticketId: 'G-2', revision: 3, status: 'open' } };
+		for (const result of [list, history, write]) expect(decodeWorkflowWorkspaceResult(result)).toEqual(result);
+		expect(() => decodeWorkflowWorkspaceResult({ kind: 'ticketRead', reply: { kind: 'read', data: version } })).toThrow('workspace.result.reply.data');
+		expect(() => decodeWorkflowWorkspaceResult({ ...write, receipt: { ...write.receipt, status: 'invented' } })).toThrow('workspace.result.receipt');
+	});
+
 	it('preserves resume and Stop uncertainty / exact turn evidence', () => {
 		const resume = { kind: 'resumeAgent', chatId: '1700000000000001', uncertain: true };
 		const stop = { kind: 'stopAgent', chatId: resume.chatId, turnId: 'turn-a', outcome: 'interrupt-requested' };

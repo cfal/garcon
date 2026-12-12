@@ -20,6 +20,22 @@ describe('WorkflowFixtureForm', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 		expect(onsubmit).toHaveBeenCalledWith({ agentStarted: {} });
 	});
+
+	it('accepts a synthetic ticket receipt for simulation without calling the ticket API', async () => {
+		const onsubmit = vi.fn();
+		render(WorkflowFixtureForm, { formId: 'ticket', accepts: ['workspace'], choices: [], submitLabel: 'Continue', onsubmit });
+		const receipt = { storeId: '11111111-1111-4111-8111-111111111111', ticketId: 'G-1', revision: 1, status: 'open', collectionRevision: 1 };
+		const result = { kind: 'ticketWrite', receipt };
+		const input = screen.getByRole('textbox', { name: 'Workspace result (JSON)' });
+		const submit = screen.getByRole('button', { name: 'Continue' });
+		await fireEvent.input(input, { target: { value: JSON.stringify({ ...result, receipt: { ...receipt, storeId: 'invalid' } }) } });
+		await fireEvent.click(submit);
+		expect(onsubmit).not.toHaveBeenCalled();
+		expect(screen.getByRole('alert')).toBeTruthy();
+		await fireEvent.input(input, { target: { value: JSON.stringify(result) } });
+		await fireEvent.click(submit);
+		expect(onsubmit).toHaveBeenCalledWith({ workspace: { result } });
+	});
 	it('uses the simulated deadline without consulting the clock', async () => {
 		const onsubmit = vi.fn();
 		render(WorkflowFixtureForm, {

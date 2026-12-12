@@ -141,7 +141,7 @@
 	}
 </script>
 
-<Dialog.Root open onOpenChange={(open) => { if (!open && !pending) onclose(); }}>
+<Dialog.Root open requestClose={() => { if (!pending) onclose(); }}>
 	<Dialog.Content class="max-h-[90dvh] overflow-auto sm:max-w-3xl" data-workflow-pr-trigger>
 		<Dialog.Header>
 			<Dialog.Title>{m.workflow_pr_trigger_title({ name: prepared.revision.name, revision: prepared.revision.revision })}</Dialog.Title>

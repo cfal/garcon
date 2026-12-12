@@ -100,12 +100,21 @@ describe('WorkflowPreviewSummary', () => {
 		expect(rendered.container.textContent).toContain('Source differs from the last simulation');
 	});
 
-	it('shows checkpoint availability and the declared child script profile', () => {
+	it('shows the approved child profile including denied rules and the native fork warning', () => {
 		const response = preview();
-		response.actions[0] = { ...response.actions[0], nativePointFork: false, scriptPermissions: { mode: 'custom', rules: { read_chat: 'deny' } } };
+		response.semanticsVersion = 'garcon-workflows/2 lua-5.4';
+		response.actions[0] = { ...response.actions[0], nativePointFork: false, scriptPermissions: { mode: 'custom', rules: { read_chat: 'deny', stop_agent: 'deny', list_chats: 'allow' } } };
+		response.actions[1] = { ...response.actions[1], nativePointFork: true, scriptPermissions: { mode: 'off' } };
+		const warning = 'A compatible fork may carry history from an agent with fewer tool permissions into the approved destination with more permissions.';
+		response.diagnostics = [{ severity: 'warning', code: 'workflow-mixed-fork-permissions', message: warning }];
 		render(WorkflowPreviewSummary, { preview: response });
 		expect(screen.getByText('Native checkpoint forks unavailable')).toBeTruthy();
+		expect(screen.getByText(warning)).toBeTruthy();
+		expect(screen.getByText('Child script permissions: off')).toBeTruthy();
 		expect(screen.getByText('Child script permissions: custom')).toBeTruthy();
-		expect(screen.getByText('read_chat: deny')).toBeTruthy();
+		expect(screen.getByText('list_chats: allow')).toBeTruthy();
+		const denied = screen.getByText('Denied rules (2)').closest('details');
+		expect(denied?.textContent).toContain('read_chat: deny');
+		expect(denied?.textContent).toContain('stop_agent: deny');
 	});
 });

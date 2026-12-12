@@ -89,7 +89,7 @@
 	}
 </script>
 
-<Dialog.Root open onOpenChange={(open) => { if (!open && !savePending) onclose(); }}>
+<Dialog.Root open requestClose={() => { if (!savePending) onclose(); }}>
 	<Dialog.Content class="max-h-[90dvh] overflow-auto sm:max-w-3xl" data-workflow-schedule-dialog>
 		<Dialog.Header>
 			<Dialog.Title>{m.workflow_schedule_title({ name: prepared.revision.name, revision: prepared.revision.revision })}</Dialog.Title>

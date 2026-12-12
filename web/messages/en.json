@@ -3948,5 +3948,11 @@
 	"workflow_pr_post_open": "Open GitHub comment",
 	"workflow_pr_post_refresh": "Refresh posting status",
 	"workflow_workspace_resume_agent": "Resume agent",
-	"workflow_workspace_stop_agent": "Stop agent"
+	"workflow_workspace_stop_agent": "Stop agent",
+	"workflow_workspace_ticket_list": "List tickets",
+	"workflow_workspace_ticket_read": "Read ticket",
+	"workflow_workspace_ticket_history": "Read ticket history",
+	"workflow_workspace_ticket_write": "Write ticket",
+	"workflow_preview_script_denied": "Denied rules ({count})",
+	"workflow_preview_script_rule_denied": "{rule}: deny"
 }
