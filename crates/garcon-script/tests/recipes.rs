@@ -5,6 +5,7 @@ use garcon_contract::script::{
     SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptCallResult, ScriptErrorCode, ScriptObject,
     ScriptOutcome, ScriptProfile, ScriptReturn, ScriptStepReply, ScriptStepRequest, ScriptValue,
 };
+use garcon_contract::script_frame::extract_script;
 use garcon_script::{Interrupt, step};
 use serde_json::{Value, json};
 
@@ -185,14 +186,20 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
             }),
             json!({"chat_id":CHAT,"removed":request.remove}),
         ),
-        ScriptCall::SendMessage(_) => (
+        ScriptCall::SendMessage(request) => (
             ScriptCallResult::SendMessage {
-                recipients: vec![ScriptMessageReceipt {
-                    chat_id,
-                    status: ScriptMessageStatus::Queued,
-                }],
+                recipients: request
+                    .recipients
+                    .iter()
+                    .map(|chat_id| ScriptMessageReceipt {
+                        chat_id: chat_id.clone(),
+                        status: ScriptMessageStatus::Queued,
+                    })
+                    .collect(),
             },
-            json!([{"chat_id":CHAT,"status":"queued"}]),
+            Value::Array(request.recipients.iter().map(|chat_id| {
+                json!({"chat_id":chat_id,"status":"queued"})
+            }).collect()),
         ),
         ScriptCall::Schedule(c) => (
             ScriptCallResult::Schedule(ScriptScheduledPrompt {
@@ -442,6 +449,99 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
         .map(|fence| fence.split_once("\n~~~").unwrap().0)
         .collect();
     assert_eq!(examples.len(), ScriptFunction::all().count() + 2);
+    run_examples(examples);
+}
+
+#[test]
+fn companion_script_examples_cover_correlated_results_and_explicit_removal() {
+    run_examples([
+        "return chat_id()",
+        "return send_message({ '1700000000000001', '1700000000000002' }, 'The sample check passed.')",
+        "send_message('1700000000000001', 'The sample check passed.')",
+        "return start_agent { prompt = 'Review the example changes.', notify = true, ref = 'sample-review' }",
+        "return resume_agent('1700000000000001', 'Continue the example review.', { notify = true, ref = 'sample-follow-up' })",
+        "return stop_agent('1700000000000001')",
+        "return stop_agent('1700000000000001', { remove = true })",
+        "return schedule { after = '15m', body = 'Check the sample build.' }",
+        "return schedule { every = '1h', busy = 'skip' }",
+        "return schedule { at = '2034-01-01T09:00:00Z', every = '1d', end_at = '2034-01-05T09:00:00Z', body = 'Check the sample status for {{chat_id}}.' }",
+        "return tickets.list { ready = true, limit = 10 }",
+        "return tickets.create { title = 'Preserve example drafts', priority = 1, ref = 'sample-create' }",
+        "return tickets.update { ticket_id = 'G-1', expected_revision = 2, patch = { assignee = tickets.clear }, ref = 'sample-unassign' }",
+    ]);
+}
+
+#[test]
+fn companion_checkout_examples_and_results_match_the_contract() {
+    use garcon_contract::script_result::{
+        ScriptResultEnvelope, ScriptResultStatus, parse_script_child_result_notice,
+        parse_script_result_notice,
+    };
+
+    let Some(root) = std::env::var_os("GARCON_COMPANION_SKILLS_FIXTURES") else {
+        return;
+    };
+    let root = std::path::PathBuf::from(root);
+    let read = |name| std::fs::read_to_string(root.join(name)).unwrap();
+    let protocol = read("script-protocol.md");
+    let task = read("garcon-task/SKILL.md");
+    let sources = [
+        protocol.as_str(),
+        &read("garcon-message/SKILL.md"),
+        task.as_str(),
+        &read("garcon-schedule/SKILL.md"),
+        &read("garcon-ticket/SKILL.md"),
+    ];
+    let examples = sources
+        .iter()
+        .flat_map(|doc| doc.split("```lua\n").skip(1))
+        .map(|doc| doc.split_once("\n```").unwrap().0)
+        .map(|frame| {
+            let message = AssistantMessage {
+                timestamp: String::new(),
+                content: frame.to_owned(),
+                questions: None,
+            };
+            let extracted = extract_script(&message).unwrap();
+            assert!(extracted.remainder.is_empty());
+            extracted.source.unwrap().to_owned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(examples.len(), 13);
+    run_examples(examples.iter().map(String::as_str));
+
+    let json_example = |doc: &str| {
+        let body = doc.split_once("```json\n").unwrap().1;
+        body.split_once("\n```").unwrap().0.to_owned()
+    };
+    let result = json_example(&protocol);
+    let notice = format!("<garcon-script-result>\n{result}\n</garcon-script-result>");
+    assert!(parse_script_result_notice(&notice).is_some());
+    assert!(parse_script_result_notice(&format!("quoted {notice}")).is_none());
+    let parsed = serde_json::from_str::<ScriptResultEnvelope>(&result).unwrap();
+    assert_eq!(parsed.status, ScriptResultStatus::Ok);
+    assert_eq!(
+        parsed.value,
+        ScriptReturn::Value(ScriptValue::String(CHAT.into()))
+    );
+    assert_eq!(
+        parsed.to_control_input().unwrap(),
+        format!(
+            "<garcon-script-result>\n{}\n</garcon-script-result>",
+            serde_json::to_string(&parsed).unwrap(),
+        )
+    );
+
+    let child = json_example(&task);
+    let notice = format!("<garcon-child-result>\n{child}\n</garcon-child-result>");
+    assert!(parse_script_child_result_notice(&notice).is_some());
+    assert!(
+        parse_script_child_result_notice(&notice.replace("\"callIndex\": 0", "\"callIndex\": 16"))
+            .is_none()
+    );
+}
+
+fn run_examples<'a>(examples: impl IntoIterator<Item = &'a str>) {
     for source in examples {
         let mut request = ScriptStepRequest {
             version: SCRIPT_VERSION,
@@ -470,6 +570,7 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
         let ScriptStepReply::Need { index: 0, call } = first else {
             panic!("{source}: {first:?}")
         };
+        assert!(call.is_valid(), "{source}: {call:?}");
         let (answer, value) = fake_host(&call);
         request.answers.push(ScriptAnswer {
             index: 0,
