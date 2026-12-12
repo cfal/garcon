@@ -328,6 +328,12 @@ fn compose_live(
             pages: chats.transcript_reader(),
             search: chats.workflow_search_index(),
             messages: chats.inter_agent_messages().clone(),
+            controls: garcon_execution::workflow_control::WorkflowChatControls::new(
+                chats.execution.session_commands.clone(),
+                chats.execution.runtime.coordinator.clone(),
+                chats.executors().clone(),
+                chats.ownership.clone(),
+            ),
         }),
         managed,
         admission: Rc::new(WorkspaceLaunchAdmission { launch }) as Rc<dyn LaunchAdmission>,

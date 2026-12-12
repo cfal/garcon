@@ -90,7 +90,7 @@ pub(crate) struct WorkflowDriver {
     gate: Semaphore,
     passes: RefCell<HashMap<String, Rc<Cell<bool>>>>,
     attempts: RefCell<HashMap<AttemptKey, Rc<LiveAttempt>>>,
-    workspace_calls: RefCell<HashMap<String, CancellationToken>>,
+    workspace_calls: RefCell<HashMap<AttemptKey, Weak<CancellationToken>>>,
     fences: RefCell<HashMap<String, Rc<Fence>>>,
     timer_changed: Notify,
     timer_started: Cell<bool>,
@@ -240,9 +240,17 @@ impl WorkflowDriver {
     }
 
     pub(crate) fn cancel_workspace_call(&self, run_id: &str) {
-        if let Some(call) = self.workspace_calls.borrow().get(run_id) {
-            call.cancel();
-        }
+        self.workspace_calls
+            .borrow_mut()
+            .retain(|(owner, _), call| {
+                let Some(call) = call.upgrade() else {
+                    return false;
+                };
+                if owner == run_id {
+                    call.cancel();
+                }
+                true
+            });
     }
 
     pub(crate) fn seal(&self) {

@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::domain_error::DomainError;
+use garcon_base::{domain_error::DomainError, interactive_deadline::interactive_deadline};
 use garcon_chats::{
     agent_command_composition::InterAgentMessageComposition,
     chat_list_projector::ChatListProjector,
@@ -14,18 +14,24 @@ use garcon_contract::{
     script::script_fits_encoded,
     workflow_workspace::{
         MAX_WORKFLOW_WORKSPACE_RESULT_BYTES, WorkflowChatSummary, WorkflowPage,
-        WorkflowWorkspaceCall, WorkflowWorkspaceResult,
+        WorkflowStopOutcome, WorkflowWorkspaceCall, WorkflowWorkspaceResult,
     },
     workflows::WorkflowData,
     workspace_reads::{ListChatsPage, ListChatsRequest},
 };
-use garcon_execution::fork_commands::{CapturedNativeCheckpoint, ForkCommands};
+use garcon_execution::{
+    fork_commands::{CapturedNativeCheckpoint, ForkCommands},
+    managed_operation::{ManagedDispatchError, ManagedStopOutcome},
+    workflow_control::{WorkflowChatControls, WorkflowControlFence, WorkflowControlIdentity},
+};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::clock::to_iso_string;
 use garcon_stores::workflows::{
     errors::WorkflowStoreErrorKind,
     identity::checkpoint_id,
-    records::{CheckpointCapture, SettleOutcome, WorkspaceSettlementRequest},
+    records::{
+        CheckpointCapture, SettleOutcome, WorkspaceClaimOutcome, WorkspaceSettlementRequest,
+    },
 };
 use tokio_util::sync::CancellationToken;
 
@@ -45,6 +51,9 @@ pub(crate) trait WorkspaceWorkflowOperations {
 
 pub(crate) struct WorkspaceCallContext<'a> {
     pub(crate) run_id: &'a str,
+    pub(crate) operation_id: &'a str,
+    pub(crate) attempt: u32,
+    pub(crate) approved_by: &'a str,
     pub(crate) checkpoint_id: &'a str,
     pub(crate) at_ms: i64,
     pub(crate) signal: &'a CancellationToken,
@@ -72,6 +81,7 @@ pub(crate) struct WorkspaceWorkflowAdapter {
     pub(crate) pages: Rc<dyn TranscriptPageReader>,
     pub(crate) search: Rc<dyn ChatSearchDep>,
     pub(crate) messages: InterAgentMessageComposition,
+    pub(crate) controls: Rc<WorkflowChatControls>,
 }
 
 const WORKSPACE_READ_LIMIT: usize = MAX_WORKFLOW_WORKSPACE_RESULT_BYTES - 64;
@@ -87,6 +97,7 @@ impl WorkflowDriver {
         version: u64,
         operation_id: &str,
         data: &WorkflowData,
+        approved_by: &str,
     ) -> PassEnd {
         let permit = tokio::select! {
             biased;
@@ -116,15 +127,18 @@ impl WorkflowDriver {
                     .await;
             }
         };
-        let cancel = self.cancel.child_token();
-        self.workspace_calls
-            .borrow_mut()
-            .insert(run_id.into(), cancel.clone());
+        let cancel = Rc::new(self.cancel.child_token());
+        {
+            let mut calls = self.workspace_calls.borrow_mut();
+            calls.retain(|_, current| current.strong_count() != 0);
+            calls.insert((run_id.into(), operation_id.into()), Rc::downgrade(&cancel));
+        }
         let end = self
-            .execute_workspace(run_id, operation_id, &call, &cancel)
+            .execute_workspace(run_id, operation_id, &call, approved_by, &cancel)
             .await;
-        self.workspace_calls.borrow_mut().remove(run_id);
-        cancel.cancel();
+        if !matches!(call, WorkflowWorkspaceCall::ResumeAgent { .. }) {
+            cancel.cancel();
+        }
         end
     }
 
@@ -133,15 +147,24 @@ impl WorkflowDriver {
         run_id: &str,
         operation_id: &str,
         call: &WorkflowWorkspaceCall,
-        cancel: &CancellationToken,
+        approved_by: &str,
+        cancel: &Rc<CancellationToken>,
     ) -> PassEnd {
-        let attempt = match self
-            .deps
-            .journal
-            .claim_workspace(run_id.into(), operation_id.into())
-            .await
-        {
-            Ok(attempt) => attempt,
+        let claimed = if matches!(call, WorkflowWorkspaceCall::ResumeAgent { .. }) {
+            self.deps
+                .journal
+                .claim_workspace_launch(run_id.into(), operation_id.into())
+                .await
+        } else {
+            self.deps
+                .journal
+                .claim_workspace(run_id.into(), operation_id.into())
+                .await
+                .map(WorkspaceClaimOutcome::Claimed)
+        };
+        let attempt = match claimed {
+            Ok(WorkspaceClaimOutcome::Claimed(attempt)) => attempt,
+            Ok(WorkspaceClaimOutcome::BudgetLimited) => return PassEnd::Again,
             Err(error) if error.kind == WorkflowStoreErrorKind::Conflict => return PassEnd::Done,
             Err(error) => return self.store_failure(run_id, &error),
         };
@@ -174,6 +197,9 @@ impl WorkflowDriver {
                 call,
                 WorkspaceCallContext {
                     run_id,
+                    operation_id,
+                    attempt: attempt.number,
+                    approved_by,
                     checkpoint_id: &reference,
                     at_ms: self.deps.clock.now_ms(),
                     signal: cancel,
@@ -213,6 +239,23 @@ impl WorkflowDriver {
             }
             Err(error) => {
                 if call.writes() {
+                    let error = match error.downcast::<ManagedDispatchError>() {
+                        Ok(error) => match *error {
+                            ManagedDispatchError::Refused(error) => {
+                                self.record_settlement(
+                                    run_id,
+                                    operation_id,
+                                    attempt.number,
+                                    failed(&error.to_string()),
+                                )
+                                .await;
+                                return PassEnd::Done;
+                            }
+                            ManagedDispatchError::Uncertain(error)
+                            | ManagedDispatchError::ForkCopyUncertain(error) => error,
+                        },
+                        Err(error) => error,
+                    };
                     self.record_settlement(
                         run_id,
                         operation_id,
@@ -286,6 +329,9 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
     ) -> ExecutorResult<WorkspaceEvidence> {
         let WorkspaceCallContext {
             run_id,
+            operation_id,
+            attempt,
+            approved_by,
             checkpoint_id,
             at_ms,
             signal,
@@ -397,6 +443,106 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                     .await?;
                 Ok(WorkflowWorkspaceResult::SendMessage {
                     recipients: receipts.into_iter().map(Into::into).collect(),
+                }
+                .into())
+            }
+            WorkflowWorkspaceCall::ResumeAgent { chat_id, prompt } => {
+                let identity = WorkflowControlIdentity {
+                    run_id: run_id.into(),
+                    operation_id: operation_id.into(),
+                    attempt,
+                    approved_by: approved_by.into(),
+                };
+                let fence = WorkflowControlFence {
+                    deadline: interactive_deadline(),
+                    signal: signal.clone(),
+                    is_current: dispatch_allowed,
+                };
+                let target = self
+                    .controls
+                    .capture_target(chat_id.clone(), &fence)
+                    .await
+                    .map_err(ManagedDispatchError::Refused)?;
+                let (turn_id, uncertain) = match self
+                    .controls
+                    .resume(identity.clone(), target, prompt.clone(), fence)
+                    .await
+                {
+                    Ok(receipt)
+                        if receipt.workflow == identity
+                            && receipt.accepted.chat_id == *chat_id
+                            && receipt.accepted.success =>
+                    {
+                        (Some(receipt.accepted.turn_id), false)
+                    }
+                    Ok(_)
+                    | Err(
+                        ManagedDispatchError::Uncertain(_)
+                        | ManagedDispatchError::ForkCopyUncertain(_),
+                    ) => (None, true),
+                    Err(error) => return Err(error.into()),
+                };
+                Ok(WorkflowWorkspaceResult::ResumeAgent {
+                    chat_id: chat_id.clone(),
+                    turn_id,
+                    uncertain,
+                }
+                .into())
+            }
+            WorkflowWorkspaceCall::StopAgent { chat_id, turn_id } => {
+                let identity = WorkflowControlIdentity {
+                    run_id: run_id.into(),
+                    operation_id: operation_id.into(),
+                    attempt,
+                    approved_by: approved_by.into(),
+                };
+                let fence = WorkflowControlFence {
+                    deadline: interactive_deadline(),
+                    signal: signal.clone(),
+                    is_current: dispatch_allowed,
+                };
+                let target = self
+                    .controls
+                    .capture_target(chat_id.clone(), &fence)
+                    .await
+                    .map_err(ManagedDispatchError::Refused)?;
+                let turn_id = turn_id
+                    .clone()
+                    .or_else(|| self.controls.capture_stop_turn(&target));
+                let outcome = if let Some(turn) = &turn_id {
+                    match self
+                        .controls
+                        .stop(identity.clone(), target, turn.clone(), fence)
+                        .await
+                    {
+                        Ok(receipt)
+                            if receipt.workflow == identity
+                                && receipt.chat_id == *chat_id
+                                && receipt.turn_id == *turn =>
+                        {
+                            match receipt.outcome {
+                                ManagedStopOutcome::NotCurrent => WorkflowStopOutcome::NotCurrent,
+                                ManagedStopOutcome::AlreadyIdle => WorkflowStopOutcome::AlreadyIdle,
+                                ManagedStopOutcome::InterruptRequested => {
+                                    WorkflowStopOutcome::InterruptRequested
+                                }
+                                ManagedStopOutcome::Failed => WorkflowStopOutcome::Failed,
+                            }
+                        }
+                        Ok(_)
+                        | Err(
+                            ManagedDispatchError::Uncertain(_)
+                            | ManagedDispatchError::ForkCopyUncertain(_),
+                        ) => WorkflowStopOutcome::Failed,
+                        Err(error) => return Err(error.into()),
+                    }
+                } else {
+                    WorkflowStopOutcome::AlreadyIdle
+                };
+                Ok(WorkflowWorkspaceResult::StopAgent {
+                    chat_id: chat_id.clone(),
+                    turn_id,
+                    outcome,
                 }
                 .into())
             }

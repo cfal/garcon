@@ -633,6 +633,7 @@ pub(crate) struct FakeWorkspace {
     hold: RefCell<Option<oneshot::Receiver<()>>>,
     sent: Cell<usize>,
     uncertain_send: Cell<bool>,
+    resume_fence: RefCell<Option<Rc<dyn Fn() -> bool>>>,
 }
 
 #[async_trait(?Send)]
@@ -646,6 +647,18 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
         let hold = self.hold.borrow_mut().take();
         if let Some(hold) = hold {
             let _ = hold.await;
+        }
+        if let WorkflowWorkspaceCall::ResumeAgent { chat_id, .. } = call {
+            if !(context.dispatch_allowed)() {
+                return Err(ManagedDispatchError::Refused(revoked().into()).into());
+            }
+            self.resume_fence.replace(Some(context.dispatch_allowed));
+            return Ok(WorkflowWorkspaceResult::ResumeAgent {
+                chat_id: chat_id.clone(),
+                turn_id: Some("synthetic-turn".into()),
+                uncertain: false,
+            }
+            .into());
         }
         if let WorkflowWorkspaceCall::SendMessage { recipients, .. } = call {
             use garcon_contract::script_result::{

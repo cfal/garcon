@@ -5,6 +5,7 @@ use garcon_contract::{
         WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES, WORKFLOW_SIGNALS_PER_MESSAGE_MAX, is_item_key,
         is_signal_name,
     },
+    workflow_workspace::{WORKFLOW_RESUME_ACTION_ID, WORKFLOW_STOP_ACTION_ID},
     workflows::{
         WorkflowAction, WorkflowActionKind, WorkflowAgentAdmission, WorkflowCause, WorkflowData,
         WorkflowDiagnostic, WorkflowOperationKind, WorkflowOperationStatus, WorkflowSeverity,
@@ -35,7 +36,8 @@ use super::{
         NewDelivery, NewOperation, OperationAdded, OperationOrigin, OperationRecord, Page,
         PendingDecision, ReconcileRequest, RetryAdmitted, RetryRequest, RunPageRecord, RunStatus,
         RunTerminal, SettleOutcome, SettleRequest, Settlement, SignalBatchRequest, SignalOutcome,
-        SignalRequest, SignalSource, WorkspaceAttemptRef, WorkspaceSettlementRequest,
+        SignalRequest, SignalSource, WorkspaceAttemptRef, WorkspaceClaimOutcome,
+        WorkspaceSettlementRequest,
     },
     runs::{OUTSTANDING_UNKNOWN, TOTAL_SCOPE, fence_pending, run_state},
     store::{
@@ -634,6 +636,11 @@ fn is_launch(kind: WorkflowOperationKind) -> bool {
     kind.launches()
 }
 
+fn is_workspace_launch(operation: &OperationState) -> bool {
+    operation.kind == WorkflowOperationKind::Workspace
+        && operation.action_id == WORKFLOW_RESUME_ACTION_ID
+}
+
 fn charge(db: &Connection, run_id: &str, action_id: &str) -> FaultResult<bool> {
     let scopes = budget_scopes(db, run_id, action_id)?;
     if exhausted(&scopes) {
@@ -655,7 +662,7 @@ pub(crate) fn limit_if_exhausted(
 ) -> FaultResult<BudgetProbe> {
     run_state(db, run_id)?.require_admitting()?;
     let operation = operation_state(db, run_id, operation_id)?;
-    if !is_launch(operation.kind) {
+    if !is_launch(operation.kind) && !is_workspace_launch(&operation) {
         return Err(invalid("Only managed launches use the launch budget."));
     }
     if !matches!(
@@ -796,12 +803,18 @@ pub(crate) fn claim_workspace(
     db: &Connection,
     run_id: String,
     operation_id: String,
+    launch: bool,
     now: &str,
-) -> FaultResult<WorkspaceAttemptRef> {
+) -> FaultResult<WorkspaceClaimOutcome> {
     run_state(db, &run_id)?.require_admitting()?;
     let operation = operation_state(db, &run_id, &operation_id)?;
     if operation.kind != WorkflowOperationKind::Workspace {
         return Err(invalid("The operation is not a controller workspace call."));
+    }
+    if launch != is_workspace_launch(&operation) {
+        return Err(invalid(
+            "The workspace claim does not match its launch charge.",
+        ));
     }
     if operation.status != WorkflowOperationStatus::Pending {
         return Err(conflict("The operation is not waiting for dispatch."));
@@ -811,6 +824,15 @@ pub(crate) fn claim_workspace(
             "An operation is limited to {MAX_ATTEMPTS_PER_OPERATION} attempts."
         )));
     }
+    if launch && !charge(db, &run_id, &operation.action_id)? {
+        set_operation_status(
+            db,
+            &run_id,
+            &operation_id,
+            WorkflowOperationStatus::BudgetLimited,
+        )?;
+        return Ok(WorkspaceClaimOutcome::BudgetLimited);
+    }
     let number = operation.attempts + 1;
     db.prepare_cached(
         "INSERT INTO workflow_attempts (run_id, operation_id, number, status, chat_confirmed, claimed_at)
@@ -819,11 +841,11 @@ pub(crate) fn claim_workspace(
     db.prepare_cached(
         "UPDATE workflow_operations SET status = 'running', attempts = ? WHERE run_id = ? AND id = ?",
     )?.execute(params![number, run_id, operation_id])?;
-    Ok(WorkspaceAttemptRef {
+    Ok(WorkspaceClaimOutcome::Claimed(WorkspaceAttemptRef {
         run_id,
         operation_id,
         number,
-    })
+    }))
 }
 
 pub(crate) fn settle_workspace(
@@ -856,7 +878,7 @@ pub(crate) fn settle_workspace(
         if status == AttemptStatus::Unknown {
             return Ok(SettleOutcome::AlreadySettled { status });
         }
-        let reason = "One or more workspace message deliveries are uncertain.";
+        let reason = "The workspace effect is uncertain.";
         finish_attempt(db, key, AttemptStatus::Unknown, Some(reason), now)?;
         let operation_status = if fenced {
             WorkflowOperationStatus::Stopped
@@ -1322,6 +1344,11 @@ pub(crate) fn retry(
     with_receipt(db, &request.receipt, || {
         run_state(db, &request.run_id)?.require_admitting()?;
         let operation = operation_state(db, &request.run_id, &request.operation_id)?;
+        if operation.kind == WorkflowOperationKind::Workspace
+            && operation.action_id == WORKFLOW_STOP_ACTION_ID
+        {
+            return Err(conflict("An exact workspace Stop is not retryable."));
+        }
         if operation.status != WorkflowOperationStatus::Failed
             || operation.attempts != request.attempt
         {

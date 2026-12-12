@@ -377,6 +377,13 @@ fn capture_function(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Function> {
                         source: host.source_ref(lua),
                     }
                 }
+                "resume_agent" | "stop_agent" if !host.bundle.semantics_version().is_v1() => {
+                    host.require_phase(lua, Phase::Run, &method)?;
+                    Request::Workspace {
+                        call: capture_chat_control(lua, &host, &method, &first, &second)?,
+                        source: host.source_ref(lua),
+                    }
+                }
                 "checkpoint" if !host.bundle.semantics_version().is_v1() => {
                     host.require_phase(lua, Phase::Run, "wf:checkpoint")?;
                     run_receiver(lua, &host, &receiver, "checkpoint")?;
@@ -548,6 +555,48 @@ fn capture_send_message(
     let call = WorkflowWorkspaceCall::SendMessage {
         recipients,
         body: body.to_str().map_err(|_| invalid())?.to_string(),
+    };
+    call.is_valid().then_some(call).ok_or_else(invalid)
+}
+
+fn capture_chat_control(
+    lua: &Lua,
+    host: &Host,
+    method: &str,
+    first: &LuaValue,
+    second: &LuaValue,
+) -> mlua::Result<WorkflowWorkspaceCall> {
+    let invalid = || host.located(lua, format!("invalid {method} arguments"));
+    let LuaValue::String(chat) = first else {
+        return Err(invalid());
+    };
+    if chat.as_bytes().len() > 32 {
+        return Err(invalid());
+    }
+    let chat_id =
+        ChatId::parse_str(&chat.to_str().map_err(|_| invalid())?).map_err(|_| invalid())?;
+    let call = if method == "resume_agent" {
+        let LuaValue::String(prompt) = second else {
+            return Err(invalid());
+        };
+        if prompt.as_bytes().len()
+            > garcon_contract::garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES
+        {
+            return Err(invalid());
+        }
+        WorkflowWorkspaceCall::ResumeAgent {
+            chat_id,
+            prompt: prompt.to_str().map_err(|_| invalid())?.to_string(),
+        }
+    } else {
+        let turn_id = match second {
+            LuaValue::Nil => None,
+            LuaValue::String(turn) if turn.as_bytes().len() <= 128 => {
+                Some(turn.to_str().map_err(|_| invalid())?.to_string())
+            }
+            _ => return Err(invalid()),
+        };
+        WorkflowWorkspaceCall::StopAgent { chat_id, turn_id }
     };
     call.is_valid().then_some(call).ok_or_else(invalid)
 }
@@ -867,6 +916,14 @@ if host.workflow_v2 then
   end
   env.send_message = function(recipients, body)
     capture("send_message", nil, recipients, body)
+    return yield()
+  end
+  env.resume_agent = function(chat_id, prompt)
+    capture("resume_agent", nil, chat_id, prompt)
+    return yield()
+  end
+  env.stop_agent = function(chat_id, turn_id)
+    capture("stop_agent", nil, chat_id, turn_id)
     return yield()
   end
 end

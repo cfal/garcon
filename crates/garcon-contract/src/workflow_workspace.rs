@@ -6,6 +6,7 @@ use crate::{
     chat_types::ChatProcessingPhase,
     executors::ExecutorId,
     garcon_commands::{GARCON_MESSAGE_BODY_MAX_BYTES, MAX_GARCON_MESSAGE_RECIPIENTS},
+    garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES,
     script::{accepts_script_read, accepts_script_search},
     script_result::{ScriptMessageEffect, ScriptMessageEffectStatus},
     workspace_reads::{ReadChatRequest, ReadChatWindow, SearchTranscriptsRequest},
@@ -19,6 +20,8 @@ pub const WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID: &str = "wf:checkpoint";
 pub const WORKFLOW_SEARCH_ACTION_ID: &str = "workspace:search_transcripts";
 pub const WORKFLOW_READ_ACTION_ID: &str = "workspace:read_chat";
 pub const WORKFLOW_SEND_ACTION_ID: &str = "workspace:send_message";
+pub const WORKFLOW_RESUME_ACTION_ID: &str = "workspace:resume_agent";
+pub const WORKFLOW_STOP_ACTION_ID: &str = "workspace:stop_agent";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -47,6 +50,15 @@ pub enum WorkflowWorkspaceCall {
         recipients: Vec<ChatId>,
         body: String,
     },
+    ResumeAgent {
+        chat_id: ChatId,
+        prompt: String,
+    },
+    StopAgent {
+        chat_id: ChatId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn_id: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -74,12 +86,39 @@ pub enum WorkflowWorkspaceResult {
     SendMessage {
         recipients: Vec<ScriptMessageEffect>,
     },
+    ResumeAgent {
+        chat_id: ChatId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn_id: Option<String>,
+        uncertain: bool,
+    },
+    StopAgent {
+        chat_id: ChatId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn_id: Option<String>,
+        outcome: WorkflowStopOutcome,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WorkflowStopOutcome {
+    NotCurrent,
+    AlreadyIdle,
+    InterruptRequested,
+    Failed,
 }
 
 impl WorkflowWorkspaceResult {
     pub fn has_uncertain_effect(&self) -> bool {
-        matches!(self, Self::SendMessage { recipients } if recipients.iter()
-            .any(|receipt| receipt.status == ScriptMessageEffectStatus::Unknown))
+        match self {
+            Self::SendMessage { recipients } => recipients
+                .iter()
+                .any(|receipt| receipt.status == ScriptMessageEffectStatus::Unknown),
+            Self::ResumeAgent { uncertain, .. } => *uncertain,
+            Self::StopAgent { outcome, .. } => *outcome == WorkflowStopOutcome::Failed,
+            _ => false,
+        }
     }
 }
 
@@ -113,11 +152,16 @@ impl WorkflowWorkspaceCall {
             Self::SearchTranscripts { .. } => WORKFLOW_SEARCH_ACTION_ID,
             Self::ReadChat { .. } => WORKFLOW_READ_ACTION_ID,
             Self::SendMessage { .. } => WORKFLOW_SEND_ACTION_ID,
+            Self::ResumeAgent { .. } => WORKFLOW_RESUME_ACTION_ID,
+            Self::StopAgent { .. } => WORKFLOW_STOP_ACTION_ID,
         }
     }
 
     pub fn writes(&self) -> bool {
-        matches!(self, Self::SendMessage { .. })
+        matches!(
+            self,
+            Self::SendMessage { .. } | Self::ResumeAgent { .. } | Self::StopAgent { .. }
+        )
     }
 
     pub fn is_valid(&self) -> bool {
@@ -140,6 +184,10 @@ impl WorkflowWorkspaceCall {
                         .enumerate()
                         .all(|(index, chat)| !recipients[..index].contains(chat))
             }
+            Self::ResumeAgent { prompt, .. } => {
+                !prompt.trim().is_empty() && prompt.len() <= GARCON_START_PROMPT_MAX_BYTES
+            }
+            Self::StopAgent { turn_id, .. } => turn_id.as_deref().is_none_or(valid_turn),
         }
     }
 
@@ -213,9 +261,40 @@ impl WorkflowWorkspaceCall {
                             }
                     })
             }
+            (
+                Self::ResumeAgent { chat_id, .. },
+                WorkflowWorkspaceResult::ResumeAgent {
+                    chat_id: actual,
+                    turn_id,
+                    uncertain,
+                },
+            ) => {
+                chat_id == actual
+                    && turn_id.as_deref().is_none_or(valid_turn)
+                    && (*uncertain || turn_id.is_some())
+            }
+            (
+                Self::StopAgent { chat_id, turn_id },
+                WorkflowWorkspaceResult::StopAgent {
+                    chat_id: actual,
+                    turn_id: stopped,
+                    outcome,
+                },
+            ) => {
+                chat_id == actual
+                    && stopped.as_deref().is_none_or(valid_turn)
+                    && turn_id
+                        .as_ref()
+                        .is_none_or(|expected| stopped.as_ref() == Some(expected))
+                    && (stopped.is_some() || *outcome == WorkflowStopOutcome::AlreadyIdle)
+            }
             _ => false,
         }
     }
+}
+
+fn valid_turn(turn_id: &str) -> bool {
+    !turn_id.is_empty() && turn_id.len() <= 128 && !turn_id.chars().any(char::is_control)
 }
 
 #[cfg(test)]

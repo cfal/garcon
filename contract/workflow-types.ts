@@ -103,7 +103,11 @@ export type WorkflowWorkspaceResult = {
       messages: { ordinal: number; message: ChatMessage }[];
       truncated: boolean;
     } }
-  | { kind: 'sendMessage'; recipients: WorkflowMessageReceipt[] };
+  | { kind: 'sendMessage'; recipients: WorkflowMessageReceipt[] }
+  | { kind: 'resumeAgent'; chatId: string; turnId?: string; uncertain: boolean }
+  | { kind: 'stopAgent'; chatId: string; turnId?: string; outcome: WorkflowStopOutcome };
+
+export type WorkflowStopOutcome = 'not-current' | 'already-idle' | 'interrupt-requested' | 'failed';
 
 export interface WorkflowMessageReceipt {
   chatId: string;

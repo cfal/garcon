@@ -62,6 +62,14 @@ workflow run. The result contains one ordered receipt per recipient.
 Definite partial delivery can be inspected by the workflow; uncertain
 delivery pauses it with the receipts retained. Replay does not send again.
 
+`resume_agent(chat_id, prompt)` admits a turn in an existing conversation,
+using its current settings and one launch credit. Its receipt identifies
+the chat and accepted turn, not its eventual answer.
+`stop_agent(chat_id, turn_id)` addresses that exact turn, never a replacement.
+Omitting `turn_id` captures the current attempt once under the existing chat
+control rules. When idle it returns an idle receipt. An uncertain control
+is retained for inspection and is not reissued.
+
 `start_agent(declared_agent, data)` starts the declared agent with its
 approved settings and charges one launch. Unlike `:run`, it returns
 `{chat_id, turn_id}` as soon as the exact admission is recorded, not when

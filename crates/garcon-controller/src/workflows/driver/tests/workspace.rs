@@ -1,6 +1,82 @@
 use super::*;
 
 #[test]
+fn resume_charges_once_and_stop_revokes_the_admitted_late_dispatch() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness
+            .start_version(
+                r#"
+local decision = user_decision { name = "decide", prompt = "Continue?", choices={{id="yes"}} }
+return workflow { name = "Resume", run = function()
+  local accepted = resume_agent("1700000000000001", "Continue the sample.")
+  decision:ask({turn = accepted.turn_id})
+  return accepted.turn_id
+end }"#,
+                1,
+                WorkflowSemanticsVersion::V2,
+            )
+            .await;
+        harness.driver.wake(RUN);
+        harness
+            .until_operations("decision", |ops| pending_decisions(ops).len() == 1)
+            .await;
+        assert_eq!(harness.run().await.summary.budget.launches_used, 1);
+        let attempts = harness.attempts().await;
+        assert_eq!(attempts.len(), 1);
+        assert!(attempts[0].reservation.is_none());
+        assert_eq!(attempts[0].status, AttemptStatus::Succeeded);
+        let dispatch = harness.workspace.resume_fence.borrow().clone().unwrap();
+        assert!(
+            dispatch(),
+            "a recorded receipt is not a closed dispatch fence"
+        );
+        let fence = harness.driver.fence(RUN);
+        assert!(harness.stop().await.is_empty());
+        harness.driver.cancel_workspace_call(RUN);
+        drop(fence);
+        assert!(
+            !dispatch(),
+            "a durable Stop revokes the pending provider dispatch"
+        );
+        assert_eq!(harness.workspace.calls.borrow().len(), 1);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn exhausted_resume_blocks_without_claim_or_admission() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness
+            .start_version(
+                r#"
+return workflow { name = "Resume", run = function()
+  return resume_agent("1700000000000001", "Continue the sample.")
+end }"#,
+                0,
+                WorkflowSemanticsVersion::V2,
+            )
+            .await;
+        harness.driver.wake(RUN);
+        harness
+            .until_operations("budget limited", |ops| {
+                ops.iter()
+                    .any(|op| op.status == WorkflowOperationStatus::BudgetLimited)
+            })
+            .await;
+        until("driver idle after the limit", || {
+            !harness.driver.passes.borrow().contains_key(RUN)
+        })
+        .await;
+        assert!(harness.attempts().await.is_empty());
+        assert!(harness.workspace.calls.borrow().is_empty());
+        assert_eq!(harness.run().await.summary.budget.launches_used, 0);
+        harness.close().await;
+    });
+}
+
+#[test]
 fn only_v2_manual_runs_may_use_the_approved_fork_destination_permissions() {
     use super::super::pass::fork_permissions;
     use garcon_contract::workflows::WorkflowRunOrigin;

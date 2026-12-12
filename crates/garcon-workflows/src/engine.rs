@@ -1302,6 +1302,21 @@ impl Engine {
                         ),
                     ));
                 }
+                if result.has_uncertain_effect() {
+                    if entry.checkpoint.is_some() {
+                        return Err(Rejection::new(
+                            DiagnosticCode::ObservationRejected,
+                            "An uncertain workspace result cannot carry a checkpoint.",
+                        ));
+                    }
+                    self.settle_problem(
+                        index,
+                        attempt,
+                        WorkflowOperationStatus::Unknown,
+                        "The workspace effect is uncertain.",
+                    );
+                    return Ok(());
+                }
                 match result {
                     WorkflowWorkspaceResult::ListChats { items, page } => {
                         if entry.checkpoint.is_some() {
@@ -1354,15 +1369,6 @@ impl Engine {
                                 "A workspace send cannot carry a checkpoint.",
                             ));
                         }
-                        if result.has_uncertain_effect() {
-                            self.settle_problem(
-                                index,
-                                attempt,
-                                WorkflowOperationStatus::Unknown,
-                                "One or more workspace message deliveries are uncertain.",
-                            );
-                            return Ok(());
-                        }
                         let recipients =
                             garcon_script::message_receipt_data(recipients).map_err(|_| {
                                 Rejection::new(
@@ -1375,6 +1381,38 @@ impl Engine {
                             attempt,
                             json!({"recipients": recipients}),
                         )
+                    }
+                    WorkflowWorkspaceResult::ResumeAgent {
+                        chat_id, turn_id, ..
+                    } => {
+                        if entry.checkpoint.is_some() {
+                            return Err(Rejection::new(
+                                DiagnosticCode::ObservationRejected,
+                                "A resumed turn cannot carry a checkpoint.",
+                            ));
+                        }
+                        self.complete_host_operation(
+                            index,
+                            attempt,
+                            json!({"chat_id": chat_id, "turn_id": turn_id}),
+                        )
+                    }
+                    WorkflowWorkspaceResult::StopAgent {
+                        chat_id,
+                        turn_id,
+                        outcome,
+                    } => {
+                        if entry.checkpoint.is_some() {
+                            return Err(Rejection::new(
+                                DiagnosticCode::ObservationRejected,
+                                "A stopped turn cannot carry a checkpoint.",
+                            ));
+                        }
+                        let mut result = json!({"chat_id": chat_id, "outcome": outcome});
+                        if let Some(turn_id) = turn_id {
+                            result["turn_id"] = json!(turn_id);
+                        }
+                        self.complete_host_operation(index, attempt, result)
                     }
                     WorkflowWorkspaceResult::CaptureCheckpoint {
                         chat_id,

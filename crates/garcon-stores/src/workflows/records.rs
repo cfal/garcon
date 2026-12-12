@@ -493,6 +493,12 @@ pub struct WorkspaceAttemptRef {
     pub number: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkspaceClaimOutcome {
+    Claimed(WorkspaceAttemptRef),
+    BudgetLimited,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttemptRecord {
