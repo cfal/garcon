@@ -120,16 +120,20 @@
 	}: Props = $props();
 
 	const chatState = $derived(transcript);
+	const localSettings = getLocalSettings();
+	const remoteSettings = getRemoteSettings();
+	const scriptsEnabled = $derived(
+		remoteSettings.snapshot?.features.agentCommands.enabled === true &&
+		remoteSettings.snapshot.features.agentCommands.scriptsEnabled === true,
+	);
 	let scriptPolicy = $state.raw<ScriptPolicySession | null>(null);
 	const currentScriptApproval = $derived(
-		scriptPolicyTarget &&
+		scriptsEnabled && isVisible && scriptPolicyTarget &&
 		scriptPolicy?.target.chatId === scriptPolicyTarget.chatId &&
 		scriptPolicy.target.transcriptViewId === scriptPolicyTarget.transcriptViewId &&
 		scriptPolicy.target.agentOwnershipEpoch === scriptPolicyTarget.agentOwnershipEpoch
 			? scriptPolicy.snapshot?.approval ?? null : null,
 	);
-	const localSettings = getLocalSettings();
-	const remoteSettings = getRemoteSettings();
 	const hiddenBashCommandMatcherFor = createHiddenBashCommandMatcherCache();
 	const rootModelCatalog = getModelCatalog();
 	const modelCatalog = $derived(rootModelCatalog.forExecutor(chatContext.executorId));
@@ -542,7 +546,7 @@
 	{/if}
 {/snippet}
 
-{#if scriptPolicyTarget}
+{#if scriptsEnabled && scriptPolicyTarget}
 	<ScriptPolicyScope
 		target={scriptPolicyTarget}
 		active={isVisible}
@@ -618,6 +622,13 @@
 	>
 		{#key announcement.sequence}<span>{announcement.text}</span>{/key}
 	</div>
+	{#if scriptsEnabled && scriptPolicyTarget}
+		<div class="sr-only" aria-live={announcementsEnabled ? 'polite' : 'off'} aria-atomic="true">
+			{#if currentScriptApproval}
+				{#key currentScriptApproval.approvalId}<span>{m.script_approval_title()}</span>{/key}
+			{/if}
+		</div>
+	{/if}
 </ScrollAreaPrimitive.Root>
 
 <style>

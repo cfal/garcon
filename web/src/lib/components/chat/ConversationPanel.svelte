@@ -124,6 +124,12 @@
 	);
 	const queue = $derived(conversationUi.getExecutionControl(chatId)?.queue ?? null);
 	const pendingPermissions = $derived(conversationUi.pendingPermissionsFor(chatId));
+	const scriptPolicyTarget = $derived(
+		isCommandOwner && chat.status === 'running' && chat.agentOwnershipEpoch &&
+		panel.transcript.transcriptViewId
+			? { chatId, transcriptViewId: panel.transcript.transcriptViewId, agentOwnershipEpoch: chat.agentOwnershipEpoch }
+			: undefined,
+	);
 	const isProcessing = $derived(sessions.isChatProcessing(chatId));
 	const canInterrupt = $derived(
 		isProcessing && panel.lifecycle.loadingStatus?.can_interrupt !== false,
@@ -347,6 +353,7 @@
 				onExitPlanMode={(permissionOccurrenceId, choice, plan) =>
 					actions?.exitPlanMode(surfaceId, chatId, permissionOccurrenceId, choice, plan)}
 				pendingPermissionRequests={pendingPermissions}
+				{scriptPolicyTarget}
 				onRetry={() => actions?.reload(surfaceId, chatId)}
 				onForkChat={(ordinal) => actions?.fork(surfaceId, chatId, ordinal)}
 				onClearBefore={(ordinal) => actions?.clearBefore(surfaceId, chatId, ordinal)}

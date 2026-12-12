@@ -3,6 +3,9 @@
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
 	import PromptComposer from './composer/PromptComposer.svelte';
+	import ChatScriptPermissionsDialog from '$lib/components/permissions/ChatScriptPermissionsDialog.svelte';
+	import { scriptPermissionModeLabel } from '$lib/components/permissions/script-permission-editor';
+	import type { ScriptPolicyTarget } from '$lib/chat/conversation/script-policy-session.svelte.js';
 	import QueuedInputEditorDialog from './queue/QueuedInputEditorDialog.svelte';
 	import HandoffForkDialog from './HandoffForkDialog.svelte';
 	import ClearChatDialog from './ClearChatDialog.svelte';
@@ -570,6 +573,53 @@
 	}
 
 	let composerHost = $state<HTMLDivElement | null>(null);
+	let scriptDialog = $state.raw<{ target: ScriptPolicyTarget; origin: HTMLElement }>();
+	const scriptPolicyTarget = $derived.by((): ScriptPolicyTarget | undefined => {
+		const commands = remoteSettings.snapshot?.features.agentCommands;
+		const chat = sessions.selectedChat;
+		if (!isVisible || !isPresented || !commands?.enabled || !commands.scriptsEnabled ||
+			chat?.status !== 'running' || !chat.agentOwnershipEpoch ||
+			chatState.activeChatId !== chat.id || !chatState.transcriptViewId) return;
+		return {
+			chatId: chat.id,
+			transcriptViewId: chatState.transcriptViewId,
+			agentOwnershipEpoch: chat.agentOwnershipEpoch,
+		};
+	});
+	const scriptMode = $derived(sessions.selectedChat?.scriptPermissionMode ?? 'global');
+	const scriptPermission = $derived.by(() => {
+		const target = scriptPolicyTarget;
+		if (!target) return;
+		return {
+			modeLabel: scriptPermissionModeLabel(scriptMode),
+			bypass: scriptMode === 'bypass',
+			onOpen(origin: HTMLElement) {
+				if (scriptPolicyTarget === target) scriptDialog = { target, origin };
+			},
+		};
+	});
+	const activeScriptDialog = $derived(
+		scriptDialog?.target.chatId === scriptPolicyTarget?.chatId &&
+		scriptDialog?.target.transcriptViewId === scriptPolicyTarget?.transcriptViewId &&
+		scriptDialog?.target.agentOwnershipEpoch === scriptPolicyTarget?.agentOwnershipEpoch
+			? scriptDialog : undefined,
+	);
+
+	$effect(() => {
+		if (scriptDialog && !activeScriptDialog) scriptDialog = undefined;
+	});
+
+	function scriptFocusTarget(dialog: NonNullable<typeof scriptDialog>): HTMLElement | null {
+		if (!scriptPolicyTarget || scriptPolicyTarget.chatId !== dialog.target.chatId ||
+			scriptPolicyTarget.transcriptViewId !== dialog.target.transcriptViewId ||
+			scriptPolicyTarget.agentOwnershipEpoch !== dialog.target.agentOwnershipEpoch) return null;
+		if (dialog.origin.isConnected && !dialog.origin.hidden && !dialog.origin.matches(':disabled')) {
+			return dialog.origin;
+		}
+		return composerHost?.querySelector<HTMLElement>(
+			'button[data-composer-control="script-permission"]:not(:disabled), button[data-composer-overflow="settings"]:not([hidden])',
+		) ?? null;
+	}
 
 	$effect(() => {
 		const host = composerHost;
@@ -615,6 +665,7 @@
 					modelValue: agentState.model,
 				})}
 			onPermissionModeChange={(m) => controller.handlePermissionModeChange(m)}
+			{scriptPermission}
 			onThinkingModeChange={(m) => controller.handleThinkingModeChange(m)}
 			onAgentSettingChange={(descriptor, value) =>
 				controller.handleAgentSettingChange(descriptor, value)}
@@ -626,6 +677,19 @@
 			onExcludeResendCandidate={(ordinal) => chatState.excludeResendCandidate(ordinal)}
 		/>
 	</div>
+
+	{#if activeScriptDialog}
+		{@const dialog = activeScriptDialog}
+		{#key dialog}
+			<ChatScriptPermissionsDialog
+				target={dialog.target}
+				chatTitle={sessions.byId[dialog.target.chatId]?.title ?? dialog.target.chatId}
+				onClose={() => { if (scriptDialog === dialog) scriptDialog = undefined; }}
+				onSave={() => void sessions.quietRefreshChats()}
+				getFocusReturnTarget={() => scriptFocusTarget(dialog)}
+			/>
+		{/key}
+	{/if}
 
 	{#if userMessageNavigator.open}
 		<UserMessageNavigatorDialog controller={userMessageNavigator} />
