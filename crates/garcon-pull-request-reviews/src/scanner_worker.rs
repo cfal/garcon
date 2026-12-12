@@ -297,11 +297,7 @@ impl PullRequestReviewScanner {
     }
 
     pub(crate) fn refresh_connection(self: &Rc<Self>, id: String) {
-        let mut state = self.state.borrow_mut();
-        if !state.scanning.contains(&id) {
-            state.forced.insert(id);
-        }
-        drop(state);
+        self.state.borrow_mut().forced.insert(id);
         self.scan_due();
     }
 

@@ -4,10 +4,11 @@ import { join } from 'node:path';
 import type { PullRequestBrowserList, PullRequestConnectionResponse } from '../../../contract/pull-request-browser.js';
 import type {
   PullRequestTriggerConfig, PullRequestTriggerPreviewResponse, PullRequestTriggerResponse,
+  PullRequestWorkflowPostResponse,
 } from '../../../contract/pull-request-trigger.js';
 import type { WorkflowDefinition, WorkflowRunsResponse } from '../../../contract/workflow-types.js';
 import { FAKE_GH_CLI, initializeFixtureRepository } from '../../support/git-fixture.js';
-import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { type IntegrationFixtureOptions, withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { waitForRunDetail } from '../../support/workflow-runs.js';
 
@@ -15,6 +16,21 @@ const browser = '/api/v1/pull-requests';
 const triggers = browser + '/triggers';
 const workflows = '/api/v1/workflows';
 const head = 'a'.repeat(40);
+
+const fixtureOptions = {
+  projectRoots: 'separate',
+  resolveServerEnvironment: dirs => ({
+    PATH: `${join(dirs.root, 'gh-bin')}:${process.env.PATH}`,
+    GARCON_TERMINAL_SHELL: '/bin/sh',
+  }),
+  prepareWorkspace: async dirs => {
+    const bin = join(dirs.root, 'gh-bin');
+    await mkdir(bin);
+    await copyFile(FAKE_GH_CLI, join(bin, 'gh'));
+    await chmod(join(bin, 'gh'), 0o755);
+    await symlink(process.execPath, join(bin, 'bun'));
+  },
+} satisfies IntegrationFixtureOptions;
 
 async function waitFor<T>(read: () => Promise<T>, accept: (value: T) => boolean): Promise<T> {
   const deadline = performance.now() + 15_000;
@@ -120,18 +136,84 @@ end }` } },
     expect(await effects()).toEqual([data]);
     expect(await Bun.file(join(dirs.project, 'gh-comments.json')).exists()).toBe(false);
     expect(await Bun.file(join(projectPath, 'gh-comments.json')).exists()).toBe(false);
-  }, {
-    projectRoots: 'separate',
-    resolveServerEnvironment: dirs => ({
-      PATH: `${join(dirs.root, 'gh-bin')}:${process.env.PATH}`,
-      GARCON_TERMINAL_SHELL: '/bin/sh',
-    }),
-    prepareWorkspace: async dirs => {
-      const bin = join(dirs.root, 'gh-bin');
-      await mkdir(bin);
-      await copyFile(FAKE_GH_CLI, join(bin, 'gh'));
-      await chmod(join(bin, 'gh'), 0o755);
-      await symlink(process.execPath, join(bin, 'bun'));
-    },
-  });
+  }, fixtureOptions);
 }, 60_000);
+
+for (const scenario of ['unconfirmed comment', 'moved head'] as const) {
+  test(`posting keeps workflow success separate from a ${scenario}`, async () => {
+    await withIntegrationFixture('pull-request-workflow-post', async fixture => {
+      const { client, executionDirs } = fixture;
+      const projectPath = executionDirs.project;
+      await initializeFixtureRepository(projectPath);
+      const seed = (isDraft: boolean, headRefOid = head) =>
+        writeFile(join(projectPath, 'gh-fixture.json'), JSON.stringify({
+          label: 'synthetic-post', pulls: [{ number: 7, headRefOid, isDraft }],
+          ...(scenario === 'unconfirmed comment' ? { commentFailureAfterWrite: 'HTTP 500: synthetic lost acknowledgement' } : {}),
+        }));
+      await seed(true);
+      const { connection } = await client.post<PullRequestConnectionResponse>(browser + '/connections', {
+        executorId: client.executorId, projectPath,
+      });
+      const review = `Synthetic result.\nReviewed commit: ${head}`;
+      const definition = await client.post<WorkflowDefinition>(workflows + '/definitions/publish', {
+        name: 'Synthetic post consent', requestId: crypto.randomUUID(), definitionId: crypto.randomUUID(),
+        bundle: { entry: 'main.lua', files: { 'main.lua': `
+local prepare = shell { id = "prepare", script = [[printf 'synthetic']] }
+return workflow { name = "Synthetic post consent", inputs = {}, run = function()
+  prepare:run({})
+  return [[${review}]]
+end }` } },
+      });
+      const config: PullRequestTriggerConfig = {
+        connectionId: connection.id,
+        definitionId: definition.definitionId,
+        revision: definition.revision,
+        target: { executorId: client.executorId, projectPath, agentId: 'shell' },
+        budget: { maxLaunches: 1 }, fixedInputs: {}, eventInputs: {},
+        filters: { skipDrafts: true, trustedAuthorsOnly: true, onlyWhenReviewRequested: false },
+        debounceMinutes: 0, dailyLimit: 1, maxFirings: 1, postToGithub: true,
+      };
+      const query = '?connectionId=' + encodeURIComponent(connection.id);
+      const status = () => client.get<PullRequestTriggerResponse>(triggers + query);
+      const list = () => client.get<PullRequestBrowserList>(browser + '/list' + query);
+      const runs = () => client.get<WorkflowRunsResponse>(workflows + '/runs?origin=pullRequest');
+      const scan = async () => {
+        const before = (await list()).connection.scan.scannedAt;
+        await client.post(browser + '/scan', { connectionId: connection.id });
+        await waitFor(list, snapshot => snapshot.connection.scan.scannedAt !== before);
+      };
+      const preview = await client.post<PullRequestTriggerPreviewResponse>(triggers + '/preview', config);
+      expect(preview.postingActor).toMatchObject({ id: 'actor:synthetic-post', login: 'synthetic-post' });
+      const approval = { config, configDigest: preview.configDigest };
+      expect(await rejectionOf(client.post(triggers + '/enable', approval))).toMatchObject({ status: 409 });
+      await client.post(triggers + '/enable', { ...approval, confirmGithubPosting: true });
+      await waitFor(status, value => value.trigger?.baselineEstablished === true);
+      await seed(false);
+      await scan();
+      const { runs: [run] } = await waitFor(runs, value => value.runs.length === 1);
+      if (!run) throw new Error('Missing PR workflow run');
+      expect((await waitForRunDetail(fixture, run.runId, view => view.run.status === 'completed')).result).toBe(review);
+      const post = () => client.get<PullRequestWorkflowPostResponse>(triggers + '/post-status?runId=' + encodeURIComponent(run.runId));
+      const comments = Bun.file(join(projectPath, 'gh-comments.json'));
+      expect(await post()).toEqual({ post: null });
+      if (scenario === 'moved head') {
+        await seed(false, 'b'.repeat(40));
+        await scan();
+        await waitFor(post, value => value.post?.status === 'stale');
+        expect(await comments.exists()).toBe(false);
+      } else {
+        await scan();
+        await waitFor(post, value => value.post?.status === 'unknown');
+        await waitFor(() => comments.exists(), exists => exists);
+        await scan();
+        const settled = await waitFor(post, value => value.post?.status === 'posted');
+        expect(settled.post?.actor).toEqual(preview.postingActor);
+        expect(await comments.json()).toMatchObject([{
+          number: 7, body: `${review}\n\n<!-- garcon-review synthetic-post/repository#7 ${head} -->`,
+        }]);
+        expect(await comments.json()).toHaveLength(1);
+      }
+      expect((await runs()).runs).toMatchObject([{ runId: run.runId, status: 'completed' }]);
+    }, fixtureOptions);
+  }, 60_000);
+}
