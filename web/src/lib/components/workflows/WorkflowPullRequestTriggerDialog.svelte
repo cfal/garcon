@@ -5,6 +5,8 @@
 	import type { PullRequestEventField, PullRequestTriggerConfig, PullRequestTriggerExclusion, PullRequestTriggerView } from '$shared/pull-request-trigger';
 	import type { WorkflowTarget } from '$shared/workflow-types';
 	import { enablePullRequestTrigger, getPullRequestTrigger, pausePullRequestTrigger, previewPullRequestTrigger } from '$lib/api/workflow-pull-request-triggers.js';
+	import { handoverWorkflowRepository } from '$lib/api/workflow-pr-connections.js';
+	import { getPullRequestConnections } from '$lib/api/pull-requests.js';
 	import { isDefiniteWorkflowRejection } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
 	import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 	import { compatiblePullRequestInputs, suggestedPullRequestInputs, workflowPullRequestInputs } from '$lib/workflows/triggers/workflow-pr-inputs.js';
@@ -13,9 +15,10 @@
 	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
 	import WorkflowTriggerTargetFields from './WorkflowTriggerTargetFields.svelte';
 
-	let { prepared, connections, onclose }: {
+	let { prepared, connections, onconnectionchanged, onclose }: {
 		prepared: WorkflowPreparedRevision;
 		connections: readonly PullRequestConnection[];
+		onconnectionchanged?: (connection: PullRequestConnection) => void;
 		onclose: () => void;
 	} = $props();
 	let connectionId = $state(untrack(() => connections[0]?.id ?? ''));
@@ -37,6 +40,8 @@
 	let actionError = $state<string | null>(null);
 	let pending = $state(false);
 	let unknown = $state(false);
+	let confirmHandover = $state(false);
+	let handoverUnknown = $state(false);
 	let reload = $state(0);
 	let disposed = false;
 	onDestroy(() => { disposed = true; });
@@ -51,7 +56,7 @@
 
 	$effect(() => {
 		const id = connectionId;
-		if (!id) return;
+		if (!id || connection?.legacyReview || handoverUnknown) return;
 		const generation = reload;
 		const controller = new AbortController();
 		loadedFor = null;
@@ -74,7 +79,7 @@
 	}
 
 	function buildConfig(): PullRequestTriggerConfig | null {
-		if (loadedFor !== connectionId || !connection?.viewerLogin || connection.scan.status !== 'ok' ||
+		if (loadedFor !== connectionId || !connection?.viewerLogin || connection.legacyReview || connection.scan.status !== 'ok' ||
 			!target?.agentId || !inputs.ok || trigger?.pendingClaim || trigger?.enabled ||
 			!whole(maxLaunches, 1, Number.MAX_SAFE_INTEGER) || !whole(maxFirings, 1, 1000) ||
 			!whole(dailyLimit, 1, Math.min(maxFirings, 100)) || !whole(debounceMinutes, 0, 120)) return null;
@@ -96,8 +101,35 @@
 		invalidate();
 		agentId = '';
 		trigger = null;
+		loadedFor = null;
+		confirmHandover = false;
 		connectionId = id;
 		actionError = null;
+	}
+
+	async function handoverOrRefresh(): Promise<void> {
+		const selected = connection;
+		const readOnly = handoverUnknown;
+		if (!selected || !onconnectionchanged || pending || (!readOnly && (!selected.legacyReview || !confirmHandover))) return;
+		pending = true;
+		actionError = null;
+		confirmHandover = false;
+		invalidate();
+		try {
+			const next = readOnly
+				? (await getPullRequestConnections()).connections.find((entry) => entry.id === selected.id)
+				: await handoverWorkflowRepository(selected);
+			if (disposed || connectionId !== selected.id) return;
+			if (!next) throw new Error(m.workflow_trigger_invalid_response());
+			onconnectionchanged(next);
+			handoverUnknown = false;
+		} catch (error) {
+			if (disposed || connectionId !== selected.id) return;
+			handoverUnknown = readOnly || !isDefiniteWorkflowRejection(error);
+			actionError = handoverUnknown ? m.workflow_pr_handover_unknown() : error instanceof Error ? error.message : String(error);
+		} finally {
+			pending = false;
+		}
 	}
 
 	function selectTarget(value: WorkflowTarget): void {
@@ -149,7 +181,7 @@
 		</Dialog.Header>
 		<div class="grid gap-3 text-xs">
 			<label class="block"><span>{m.workflow_pr_trigger_repository()}</span>
-				<select class="workflow-input text-base mt-1 block w-full" value={connectionId} disabled={pending || unknown}
+				<select class="workflow-input text-base mt-1 block w-full" value={connectionId} disabled={pending || unknown || handoverUnknown}
 					onchange={(event) => selectConnection(event.currentTarget.value)}>
 					{#each connections as item (item.id)}<option value={item.id}>{item.repository.host}/{item.repository.nameWithOwner} · {item.executorId}</option>{/each}
 				</select>
@@ -160,6 +192,12 @@
 				<p>{m.workflow_pr_trigger_viewer({ login: connection.viewerLogin })}</p>
 			{/if}
 			{#if connection && connection.scan.status !== 'ok'}<p role="status">{m.workflow_pr_trigger_scan_required()}</p>{/if}
+			{#if connection?.legacyReview && onconnectionchanged}
+				<p>{m.workflow_pr_handover_description()}</p>
+				{#if !handoverUnknown}
+					<label class="flex items-start gap-2"><input type="checkbox" bind:checked={confirmHandover} disabled={pending} />{m.workflow_pr_handover_confirm()}</label>
+				{/if}
+			{/if}
 			{#if trigger && loadedFor === connectionId}
 				<p role="status" data-workflow-pr-trigger-status>
 					{trigger.enabled ? trigger.baselineEstablished ? m.workflow_pr_trigger_waiting() : m.workflow_pr_trigger_setting_up() : m.workflow_pr_trigger_paused()}
@@ -168,7 +206,7 @@
 				{#if trigger.pendingClaim}<p role="status">{m.workflow_pr_trigger_pending_claim()}</p>{/if}
 				{#if trigger.enabled}<p role="status">{m.workflow_pr_trigger_pause_to_replace()}</p>{/if}
 			{/if}
-			{#if target}
+			{#if target && !connection?.legacyReview}
 				<WorkflowTriggerTargetFields {target} {maxLaunches} fixedCheckout disabled={pending || unknown || trigger?.enabled === true}
 					ontarget={selectTarget} onbudget={(value) => { maxLaunches = value; invalidate(); }} />
 				<fieldset disabled={pending || unknown || trigger?.enabled === true} class="grid gap-2 sm:grid-cols-2" oninput={invalidate} onchange={invalidate}>
@@ -216,6 +254,11 @@
 		</div>
 		<Dialog.Footer>
 			<button type="button" class="workflow-button" disabled={pending} onclick={onclose}>{m.workflow_cancel()}</button>
+			{#if handoverUnknown}
+				<button type="button" class="workflow-button" disabled={pending} onclick={() => void handoverOrRefresh()}>{m.workflow_refresh()}</button>
+			{:else if connection?.legacyReview && onconnectionchanged}
+				<button type="button" class="workflow-button" disabled={!confirmHandover || pending} onclick={() => void handoverOrRefresh()}>{m.workflow_pr_handover_action()}</button>
+			{/if}
 			{#if loadingError || unknown}<button type="button" class="workflow-button" onclick={() => { reload += 1; actionError = null; }}>{m.workflow_refresh()}</button>{/if}
 			{#if trigger?.enabled}<button type="button" class="workflow-button" disabled={pending || unknown} onclick={() => void changeTrigger('pause')}>{m.workflow_pr_trigger_pause()}</button>{/if}
 			<button type="button" class="workflow-button" disabled={!config || pending || unknown || preview.loading}

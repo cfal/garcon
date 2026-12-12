@@ -10,6 +10,9 @@
 	let { prepared, onclose }: { prepared: WorkflowPreparedRevision; onclose: () => void } = $props();
 	let connections = $state.raw<readonly PullRequestConnection[] | null>(null);
 	let error = $state<string | null>(null);
+	const updateConnection = (connection: PullRequestConnection): void => {
+		connections = connections?.map((entry) => entry.id === connection.id ? connection : entry) ?? null;
+	};
 	onMount(() => {
 		const controller = new AbortController();
 		void getPullRequestConnections({ signal: controller.signal }).then((response) => {
@@ -22,7 +25,7 @@
 </script>
 
 {#if connections}
-	<WorkflowPullRequestTriggerDialog {prepared} {connections} {onclose} />
+	<WorkflowPullRequestTriggerDialog {prepared} {connections} onconnectionchanged={updateConnection} {onclose} />
 {:else}
 	<Dialog.Root open onOpenChange={(open) => { if (!open) onclose(); }}>
 		<Dialog.Content>

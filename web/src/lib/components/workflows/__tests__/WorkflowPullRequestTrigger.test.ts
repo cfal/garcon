@@ -5,6 +5,7 @@ import type { EnablePullRequestTriggerRequest, PullRequestTriggerPreviewResponse
 import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 import WorkflowPullRequestTriggerDialog from '../WorkflowPullRequestTriggerDialog.svelte';
 import WorkflowPullRequestPostStatus from '../WorkflowPullRequestPostStatus.svelte';
+import WorkflowPullRequestTriggerSetup from '../WorkflowPullRequestTriggerSetup.svelte';
 
 vi.mock('$lib/context', async (original) => ({
 	...await original<typeof import('$lib/context')>(),
@@ -59,6 +60,31 @@ async function preparePosting(): Promise<HTMLElement> {
 }
 
 describe('workflow pull request consent', () => {
+	it('hands over a legacy connection only on explicit confirmation and uses a read after a lost reply', async () => {
+		const legacy = { ...connection, legacyReview: true };
+		fetcher.mockResolvedValueOnce(Response.json({ connections: [legacy] }))
+			.mockRejectedValueOnce(new TypeError('Lost reply'))
+			.mockResolvedValueOnce(Response.json({ connections: [connection] }))
+			.mockResolvedValueOnce(Response.json({ trigger: null }));
+		render(WorkflowPullRequestTriggerSetup, { prepared, onclose: vi.fn() });
+		const handover = await screen.findByRole('button', { name: 'Hand over connection' });
+		expect(handover).toHaveProperty('disabled', true);
+		expect(enable()).toHaveProperty('disabled', true);
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Hand over this repository connection without enabling a workflow.' }));
+		await fireEvent.click(handover);
+		await screen.findByText(/^The connection may already have been handed over/);
+		expect(screen.queryByRole('button', { name: 'Hand over connection' })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+		await screen.findByRole('combobox', { name: 'Agent' });
+		await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(4));
+		expect(fetcher.mock.calls.map(([url, options]) => [url, options.method ?? 'GET'])).toEqual([
+			['/api/v1/pull-requests', 'GET'], ['/api/v1/pull-requests/connections/handover', 'POST'],
+			['/api/v1/pull-requests', 'GET'], [`${endpoint}?connectionId=${connection.id}`, 'GET'],
+		]);
+		expect(JSON.parse(String(fetcher.mock.calls[1][1].body))).toEqual({ connectionId: connection.id, expectedUpdatedAt: connection.updatedAt, confirm: true });
+		expect(enable()).toHaveProperty('disabled', true);
+	});
+
 	it('sends the exact remote revision and config only after both consents, tied to the newest preview actor', async () => {
 		const second = { ...response, configDigest: 'sha256:grant-b', postingActor: { login: 'test-reviewer', id: 'actor-b' } };
 		fetcher.mockResolvedValueOnce(Response.json({ trigger: null }))
