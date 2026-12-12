@@ -6,8 +6,10 @@ import {
 } from '$shared/chat-modes';
 import type { JsonObject, JsonValue } from '$shared/json';
 import { CHAT_SEARCH_RESULT_MODES, parseChatSearchResponse } from '$shared/chat-search';
+import { parseChatId } from '$shared/chat-id';
 import { parseChatMessage } from '$shared/chat-types';
 import { parseTicketMutationReceipt } from '$shared/garcon-ticket-result';
+import { isMinuteAlignedIso } from '$shared/scheduled-prompts';
 import { parseTicketDetail, parseTicketHistoryPage, parseTicketPage } from '$shared/ticket-responses';
 import type { PullRequestTriggerConfig, PullRequestTriggerPreviewResponse, PullRequestTriggerResponse, PullRequestWorkflowPostResponse } from '$shared/pull-request-trigger';
 import type { GhActorIdentity } from '$shared/gh';
@@ -382,7 +384,14 @@ function bundle(value: unknown, path: string): WorkflowBundle {
 
 export function decodeWorkflowWorkspaceResult(value: unknown, path = 'workspace.result'): WorkflowWorkspaceResult {
 	const source = record(value, path);
-	const kind = oneOf(['listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'sendMessage', 'resumeAgent', 'stopAgent', 'ticketRead', 'ticketWrite'] as const)(source.kind, `${path}.kind`);
+	const kind = oneOf(['listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'sendMessage', 'resumeAgent', 'stopAgent', 'ticketRead', 'ticketWrite', 'schedulePrompt'] as const)(source.kind, `${path}.kind`);
+	if (kind === 'schedulePrompt') {
+		let chatId: string;
+		try { chatId = parseChatId(source.chatId); }
+		catch { throw new WorkflowDecodeError(`${path}.chatId`); }
+		const outcome = scheduleOutcome(source.outcome, `${path}.outcome`);
+		return { kind, chatId, outcome };
+	}
 	if (kind === 'ticketWrite') {
 		return { kind, receipt: ticketProjection(parseTicketMutationReceipt, source.receipt, `${path}.receipt`) };
 	}
@@ -469,6 +478,30 @@ export function decodeWorkflowWorkspaceResult(value: unknown, path = 'workspace.
 			...(nextOffset === undefined ? {} : { nextOffset }),
 		},
 	};
+}
+
+function scheduleOutcome(value: unknown, path: string): Extract<WorkflowWorkspaceResult, { kind: 'schedulePrompt' }>['outcome'] {
+	const outcome = record(value, path);
+	const status = oneOf(['scheduled', 'uncertain'] as const)(outcome.status, `${path}.status`);
+	if (status === 'uncertain') {
+		if (Object.keys(outcome).some((key) => key !== 'status' && key !== 'scheduleId')) throw new WorkflowDecodeError(path);
+		return { status, scheduleId: scheduleId(outcome.scheduleId, `${path}.scheduleId`) };
+	}
+	if (Object.keys(outcome).some((key) => key !== 'status' && key !== 'receipt')) throw new WorkflowDecodeError(path);
+	const receiptPath = `${path}.receipt`;
+	const receipt = record(outcome.receipt, receiptPath);
+	if (!isMinuteAlignedIso(receipt.next_run_at) || !/^\d{4}-/.test(receipt.next_run_at)) throw new WorkflowDecodeError(`${receiptPath}.next_run_at`);
+	if (receipt.busy !== 'skip') throw new WorkflowDecodeError(`${receiptPath}.busy`);
+	if (Object.keys(receipt).some((key) => !['schedule_id', 'next_run_at', 'busy'].includes(key))) throw new WorkflowDecodeError(receiptPath);
+	return { status, receipt: {
+		schedule_id: scheduleId(receipt.schedule_id, `${receiptPath}.schedule_id`), next_run_at: receipt.next_run_at, busy: receipt.busy,
+	} };
+}
+
+function scheduleId(value: unknown, path: string): string {
+	const id = text(value, path);
+	if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) throw new WorkflowDecodeError(path);
+	return id;
 }
 
 function ticketProjection<T>(parser: (value: unknown) => T, value: unknown, path: string): T {

@@ -36,6 +36,20 @@ describe('WorkflowFixtureForm', () => {
 		await fireEvent.click(submit);
 		expect(onsubmit).toHaveBeenCalledWith({ workspace: { result } });
 	});
+
+	it('uses synthetic scheduling evidence without turning uncertainty into a saved schedule', async () => {
+		const onsubmit = vi.fn();
+		render(WorkflowFixtureForm, { formId: 'schedule', accepts: ['workspace'], choices: [], submitLabel: 'Continue', onsubmit });
+		const input = screen.getByRole('textbox', { name: 'Workspace result (JSON)' });
+		const submit = screen.getByRole('button', { name: 'Continue' });
+		const result = { kind: 'schedulePrompt', chatId: '1700000000000001', outcome: {
+			status: 'uncertain', scheduleId: '00000000-0000-4000-8000-000000000001',
+		} };
+		await fireEvent.input(input, { target: { value: JSON.stringify(result) } });
+		await fireEvent.click(submit);
+		expect(onsubmit).toHaveBeenCalledOnce();
+		expect(onsubmit).toHaveBeenCalledWith({ workspace: { result } });
+	});
 	it('uses the simulated deadline without consulting the clock', async () => {
 		const onsubmit = vi.fn();
 		render(WorkflowFixtureForm, {

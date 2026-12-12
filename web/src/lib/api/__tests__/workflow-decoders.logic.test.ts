@@ -18,6 +18,20 @@ import {
 } from '$lib/workflows/__tests__/workflow-fixtures.js';
 
 describe('workflow boundary decoders', () => {
+	it('preserves one-off schedule receipts and uncertainty without accepting recurring or queued outcomes', () => {
+		const id = '00000000-0000-4000-8000-000000000001';
+		const call = { kind: 'schedulePrompt', chatId: '1700000000000001' };
+		const receipt = { schedule_id: id, next_run_at: '2029-02-02T09:15:00.000Z', busy: 'skip' };
+		const scheduled = (value: unknown) => ({ ...call, outcome: { status: 'scheduled', receipt: value } });
+		const uncertain = { ...call, outcome: { status: 'uncertain', scheduleId: id } };
+		expect(decodeWorkflowWorkspaceResult(scheduled(receipt))).toEqual(scheduled(receipt));
+		expect(decodeWorkflowWorkspaceResult(uncertain)).toEqual(uncertain);
+		expect(() => decodeWorkflowWorkspaceResult(scheduled({ ...receipt, busy: 'queue' }))).toThrow('receipt.busy');
+		expect(() => decodeWorkflowWorkspaceResult(scheduled({ ...receipt, next_run_at: '2029-02-02T09:15:01.000Z' }))).toThrow('receipt.next_run_at');
+		expect(() => decodeWorkflowWorkspaceResult(scheduled({ ...receipt, interval_minutes: 5 }))).toThrow('outcome.receipt');
+		expect(() => decodeWorkflowWorkspaceResult({ ...call, outcome: { status: 'uncertain' } })).toThrow('outcome.scheduleId');
+	});
+
 	it('decodes native ticket projections and rejects malformed ticket results at their workflow path', () => {
 		const version = { storeId: '11111111-1111-4111-8111-111111111111', collectionRevision: 3 };
 		const list = { kind: 'ticketRead', reply: { kind: 'list', data: { ...version, items: [], nextBeforeNumber: null } } };

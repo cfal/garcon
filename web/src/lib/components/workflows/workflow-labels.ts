@@ -82,6 +82,7 @@ const workspaceActions = new Map<string, () => string>([
 	['workspace:tickets.read', m.workflow_workspace_ticket_read],
 	['workspace:tickets.history', m.workflow_workspace_ticket_history],
 	['workspace:tickets.write', m.workflow_workspace_ticket_write],
+	['workspace:schedule', m.workflow_workspace_schedule_prompt],
 ]);
 
 export function operationBranchLabel(branchPath: readonly string[]): string {
