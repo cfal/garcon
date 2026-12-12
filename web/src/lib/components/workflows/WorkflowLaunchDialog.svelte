@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
-	import type { WorkflowLaunchSource, WorkflowRun, WorkflowSchema } from '$shared/workflow-types';
+	import type { WorkflowLaunchSource, WorkflowRun, WorkflowSchema, WorkflowTarget } from '$shared/workflow-types';
 	import {
 		convertFields,
 		type WorkflowFieldsResult,
@@ -20,6 +20,8 @@
 		source,
 		inputs,
 		inputSchema,
+		initialTarget,
+		initialBudget,
 		lastSimulationDigest = null,
 		receipt,
 		onstarted,
@@ -29,6 +31,8 @@
 		source: () => WorkflowLaunchSource;
 		inputs?: () => WorkflowFieldsResult;
 		inputSchema?: WorkflowSchema;
+		initialTarget?: WorkflowTarget;
+		initialBudget?: number;
 		lastSimulationDigest?: string | null;
 		receipt: WorkflowStartReceipt;
 		onstarted: (run: WorkflowRun) => void;
@@ -43,7 +47,7 @@
 	const currentInputs = (): WorkflowFieldsResult =>
 		schemaInputs ?? inputs?.() ?? convertFields({}, {});
 	const launch = new WorkflowLaunchState(
-		{
+		untrack(() => initialTarget) ?? {
 			executorId: initial?.executorId ?? 'local',
 			projectPath: initial?.projectPath ?? '',
 			agentId: modelCatalog.forExecutor(initial?.executorId).getSelectableAgents()[0] ?? '',
@@ -58,6 +62,7 @@
 			},
 			receipt: untrack(() => receipt),
 		},
+		untrack(() => initialBudget),
 	);
 	const agents = $derived(modelCatalog.forExecutor(launch.executorId).getSelectableAgents());
 	const preview = $derived(launch.preview?.response ?? null);
@@ -80,8 +85,8 @@
 
 <Dialog.Root
 	open
-	onOpenChange={(open) => {
-		if (!open && !launch.starting) {
+	requestClose={() => {
+		if (!launch.starting) {
 			launch.cancel();
 			onclose();
 		}
@@ -195,7 +200,7 @@
 			{/if}
 		</div>
 		<Dialog.Footer>
-			<button type="button" class="workflow-button" disabled={launch.starting} onclick={onclose}
+			<button type="button" class="workflow-button" disabled={launch.starting} onclick={() => { launch.cancel(); onclose(); }}
 				>{m.workflow_cancel()}</button
 			>
 			{#if launch.outcomeUnknown}

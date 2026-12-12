@@ -4,10 +4,13 @@
 	import type { PullRequestConnection } from '$shared/pull-request-browser';
 	import { getPullRequestConnections } from '$lib/api/pull-requests.js';
 	import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
+	import type { WorkflowRun } from '$shared/workflow-types';
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowPullRequestTriggerDialog from './WorkflowPullRequestTriggerDialog.svelte';
 
-	let { prepared, onclose }: { prepared: WorkflowPreparedRevision; onclose: () => void } = $props();
+	let { prepared, onstarted, onclose }: {
+		prepared: WorkflowPreparedRevision; onstarted?: (run: WorkflowRun) => void; onclose: () => void;
+	} = $props();
 	let connections = $state.raw<readonly PullRequestConnection[] | null>(null);
 	let error = $state<string | null>(null);
 	const updateConnection = (connection: PullRequestConnection): void => {
@@ -25,7 +28,7 @@
 </script>
 
 {#if connections}
-	<WorkflowPullRequestTriggerDialog {prepared} {connections} onconnectionchanged={updateConnection} {onclose} />
+	<WorkflowPullRequestTriggerDialog {prepared} {connections} onconnectionchanged={updateConnection} {onstarted} {onclose} />
 {:else}
 	<Dialog.Root open onOpenChange={(open) => { if (!open) onclose(); }}>
 		<Dialog.Content>

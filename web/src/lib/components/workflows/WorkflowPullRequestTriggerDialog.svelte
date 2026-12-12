@@ -3,22 +3,25 @@
 	import * as Dialog from '$lib/components/ui/dialog';
 	import type { PullRequestConnection } from '$shared/pull-request-browser';
 	import type { PullRequestEventField, PullRequestTriggerConfig, PullRequestTriggerExclusion, PullRequestTriggerView } from '$shared/pull-request-trigger';
-	import type { WorkflowTarget } from '$shared/workflow-types';
+	import type { PullRequestSummary } from '$shared/gh';
+	import type { WorkflowRun, WorkflowTarget } from '$shared/workflow-types';
 	import { enablePullRequestTrigger, getPullRequestTrigger, pausePullRequestTrigger, previewPullRequestTrigger } from '$lib/api/workflow-pull-request-triggers.js';
 	import { handoverWorkflowRepository } from '$lib/api/workflow-pr-connections.js';
-	import { getPullRequestConnections } from '$lib/api/pull-requests.js';
+	import { getPullRequestConnections, listConnectedPullRequests } from '$lib/api/pull-requests.js';
 	import { isDefiniteWorkflowRejection } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
 	import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
-	import { compatiblePullRequestInputs, suggestedPullRequestInputs, workflowPullRequestInputs } from '$lib/workflows/triggers/workflow-pr-inputs.js';
+	import { compatiblePullRequestInputs, pullRequestRunInputs, suggestedPullRequestInputs, workflowPullRequestInputs } from '$lib/workflows/triggers/workflow-pr-inputs.js';
 	import { WorkflowTriggerPreviewState } from '$lib/workflows/triggers/workflow-trigger-preview.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
 	import WorkflowTriggerTargetFields from './WorkflowTriggerTargetFields.svelte';
+	import WorkflowPublishedLaunch, { type WorkflowRunOnce } from './WorkflowPublishedLaunch.svelte';
 
-	let { prepared, connections, onconnectionchanged, onclose }: {
+	let { prepared, connections, onconnectionchanged, onstarted, onclose }: {
 		prepared: WorkflowPreparedRevision;
 		connections: readonly PullRequestConnection[];
 		onconnectionchanged?: (connection: PullRequestConnection) => void;
+		onstarted?: (run: WorkflowRun) => void;
 		onclose: () => void;
 	} = $props();
 	let connectionId = $state(untrack(() => connections[0]?.id ?? ''));
@@ -43,8 +46,13 @@
 	let confirmHandover = $state(false);
 	let handoverUnknown = $state(false);
 	let reload = $state(0);
+	let pulls = $state.raw<PullRequestSummary[] | null>(null);
+	let selectedPull = $state('');
+	let loadingPulls = $state(false);
+	let once = $state.raw<WorkflowRunOnce>();
+	let pullRequest: AbortController | null = null;
 	let disposed = false;
-	onDestroy(() => { disposed = true; });
+	onDestroy(() => { disposed = true; pullRequest?.abort(); });
 	const preview = new WorkflowTriggerPreviewState(previewPullRequestTrigger);
 	const connection = $derived(connections.find((entry) => entry.id === connectionId));
 	const target = $derived(connection ? { executorId: connection.executorId, projectPath: connection.projectPath, agentId } : null);
@@ -53,6 +61,7 @@
 	const config = $derived(buildConfig());
 	const approval = $derived(preview.approval(config));
 	const canEnable = $derived(Boolean(approval && (!postToGithub || (confirmPosting && approval.postingActor))));
+	const manualTarget = $derived(target && target.agentId && inputs.ok && whole(maxLaunches, 1, Number.MAX_SAFE_INTEGER) ? target : null);
 
 	$effect(() => {
 		const id = connectionId;
@@ -103,8 +112,51 @@
 		trigger = null;
 		loadedFor = null;
 		confirmHandover = false;
+		pullRequest?.abort();
+		pullRequest = null;
+		loadingPulls = false;
+		pulls = null;
+		selectedPull = '';
 		connectionId = id;
 		actionError = null;
+	}
+
+	async function loadPulls(): Promise<void> {
+		const selected = connection;
+		if (!selected || selected.legacyReview || loadingPulls || pending || unknown) return;
+		const request = new AbortController();
+		pullRequest = request;
+		loadingPulls = true;
+		pulls = null;
+		selectedPull = '';
+		actionError = null;
+		try {
+			const response = await listConnectedPullRequests(selected.id, { signal: request.signal });
+			if (request.signal.aborted) return;
+			const next = response.connection;
+			if (next.id !== selected.id || next.legacyReview || next.scan.status !== 'ok' ||
+				next.executorId !== selected.executorId || next.projectPath !== selected.projectPath ||
+				next.viewerLogin !== selected.viewerLogin || next.repository.host !== selected.repository.host ||
+				next.repository.nameWithOwner !== selected.repository.nameWithOwner) throw new Error(m.workflow_pr_trigger_scan_required());
+			pulls = response.pulls.filter((pull) => pull.state === 'open' && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(pull.headRefOid));
+		} catch (error) {
+			if (!request.signal.aborted) actionError = error instanceof Error ? error.message : String(error);
+		} finally {
+			if (pullRequest === request) {
+				pullRequest = null;
+				loadingPulls = false;
+			}
+		}
+	}
+
+	function prepareOnce(): void {
+		const pull = pulls?.find((entry) => String(entry.number) === selectedPull);
+		if (!pull || !connection || !manualTarget || !inputs.ok || maxLaunches === undefined || pending || unknown || handoverUnknown) return;
+		invalidate();
+		once = {
+			target: manualTarget, inputs: pullRequestRunInputs(inputs.value, connection, pull), maxLaunches,
+			subject: `${connection.repository.nameWithOwner} #${pull.number} (${pull.headRefOid.slice(0, 12)})`,
+		};
 	}
 
 	async function handoverOrRefresh(): Promise<void> {
@@ -173,6 +225,9 @@
 	}
 </script>
 
+{#if once && onstarted}
+	<WorkflowPublishedLaunch {prepared} {once} {onstarted} onclose={() => (once = undefined)} />
+{:else}
 <Dialog.Root open requestClose={() => { if (!pending) onclose(); }}>
 	<Dialog.Content class="max-h-[90dvh] overflow-auto sm:max-w-3xl" data-workflow-pr-trigger>
 		<Dialog.Header>
@@ -207,9 +262,9 @@
 				{#if trigger.enabled}<p role="status">{m.workflow_pr_trigger_pause_to_replace()}</p>{/if}
 			{/if}
 			{#if target && !connection?.legacyReview}
-				<WorkflowTriggerTargetFields {target} {maxLaunches} fixedCheckout disabled={pending || unknown || trigger?.enabled === true}
+				<WorkflowTriggerTargetFields {target} {maxLaunches} fixedCheckout disabled={pending || unknown}
 					ontarget={selectTarget} onbudget={(value) => { maxLaunches = value; invalidate(); }} />
-				<fieldset disabled={pending || unknown || trigger?.enabled === true} class="grid gap-2 sm:grid-cols-2" oninput={invalidate} onchange={invalidate}>
+				<fieldset disabled={pending || unknown} class="grid gap-2 sm:grid-cols-2" oninput={invalidate} onchange={invalidate}>
 					<label><input type="checkbox" bind:checked={skipDrafts} /> {m.workflow_pr_trigger_skip_drafts()}</label>
 					<label><input type="checkbox" bind:checked={trustedAuthorsOnly} /> {m.workflow_pr_trigger_trusted()}</label>
 					<label><input type="checkbox" bind:checked={onlyWhenReviewRequested} /> {m.workflow_pr_trigger_requested()}</label>
@@ -230,6 +285,20 @@
 					{/each}
 				</fieldset>
 				{#if !inputs.ok}<p role="status">{m.workflow_launch_inputs_invalid({ field: inputs.field })}</p>{/if}
+			{/if}
+			{#if onstarted && connection && !connection.legacyReview}
+				<div class="flex flex-wrap items-end gap-2 border-t border-border pt-3">
+					<button type="button" class="workflow-button" disabled={loadingPulls || pending || unknown} onclick={() => void loadPulls()}>{m.workflow_pr_run_once_load()}</button>
+					{#if loadingPulls}<span role="status">{m.workflow_loading()}</span>{/if}
+					{#if pulls?.length}
+						<label class="min-w-0 flex-1"><span>{m.workflow_pr_run_once_pull()}</span><select class="workflow-input text-base mt-1 block w-full" value={selectedPull}
+							onchange={(event) => { selectedPull = event.currentTarget.value; }}>
+							<option value="" disabled>{m.workflow_pr_run_once_choose()}</option>
+							{#each pulls as pull (pull.number)}<option value={String(pull.number)}>#{pull.number} · {pull.title} · {pull.headRefOid.slice(0, 12)}</option>{/each}
+						</select></label>
+						<button type="button" class="workflow-button" disabled={!selectedPull || !manualTarget || pending || unknown} onclick={prepareOnce}>{m.workflow_pr_run_once()}</button>
+					{:else if pulls}<span role="status">{m.workflow_pr_run_once_empty()}</span>{/if}
+				</div>
 			{/if}
 			{#if preview.result}
 				<WorkflowPreviewSummary preview={preview.result.preview} />
@@ -268,3 +337,4 @@
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>
+{/if}

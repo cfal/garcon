@@ -3958,5 +3958,11 @@
 	"workflow_pr_handover_description": "This connection belongs to legacy reviews. Turn off legacy automation and settle any unfinished reviews or posts before handing it over. Existing review history stays available.",
 	"workflow_pr_handover_confirm": "Hand over this repository connection without enabling a workflow.",
 	"workflow_pr_handover_action": "Hand over connection",
-	"workflow_pr_handover_unknown": "The connection may already have been handed over. Refresh its status before making another change."
+	"workflow_pr_handover_unknown": "The connection may already have been handed over. Refresh its status before making another change.",
+	"workflow_pr_run_once_load": "Load open pull requests",
+	"workflow_pr_run_once_pull": "Pull request",
+	"workflow_pr_run_once_choose": "Choose a pull request",
+	"workflow_pr_run_once_empty": "No open pull requests in the latest scan.",
+	"workflow_pr_run_once": "Run once",
+	"workflow_pr_run_once_title": "Run {name} revision {revision} for {subject}"
 }

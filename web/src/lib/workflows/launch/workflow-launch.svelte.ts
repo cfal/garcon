@@ -82,13 +82,14 @@ export class WorkflowLaunchState {
 	constructor(
 		target: Partial<WorkflowTarget>,
 		private readonly deps: WorkflowLaunchDeps,
+		maxLaunches = WORKFLOW_DEFAULT_LAUNCH_BUDGET,
 	) {
 		deps.receipt.refresh();
 		const original = deps.receipt.pending?.intent;
 		this.executorId = original?.target.executorId ?? target.executorId ?? '';
 		this.projectPath = original?.target.projectPath ?? target.projectPath ?? '';
 		this.agentId = original?.target.agentId ?? target.agentId ?? '';
-		if (original) this.maxLaunches = original.maxLaunches;
+		this.maxLaunches = original?.maxLaunches ?? maxLaunches;
 	}
 
 	get target(): WorkflowTarget {

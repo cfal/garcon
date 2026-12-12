@@ -3,15 +3,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PullRequestConnection } from '$shared/pull-request-browser';
 import type { EnablePullRequestTriggerRequest, PullRequestTriggerPreviewResponse, PullRequestWorkflowPostResponse } from '$shared/pull-request-trigger';
 import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
+import { WorkflowIntentReceipt } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
+import { parseStartIntent } from '$lib/workflows/launch/workflow-launch.svelte.js';
+import { MemoryIntentReceiptStorage } from '$lib/workflows/__tests__/workflow-receipt-storage.js';
 import WorkflowPullRequestTriggerDialog from '../WorkflowPullRequestTriggerDialog.svelte';
 import WorkflowPullRequestPostStatus from '../WorkflowPullRequestPostStatus.svelte';
 import WorkflowPullRequestTriggerSetup from '../WorkflowPullRequestTriggerSetup.svelte';
 
-vi.mock('$lib/context', async (original) => ({
-	...await original<typeof import('$lib/context')>(),
-	getExecutors: () => ({ executors: [{ id: 'remote-test', label: 'Test executor' }] }),
-	getModelCatalog: () => ({ forExecutor: () => ({ getSelectableAgents: () => ['shell'], getAgentLabel: () => 'Shell' }) }),
-}));
+vi.mock('$lib/context', async (original) => {
+	const receipts = new MemoryIntentReceiptStorage();
+	return {
+		...await original<typeof import('$lib/context')>(),
+		getExecutors: () => ({ executors: [{ id: 'remote-test', label: 'Test executor' }] }),
+		getModelCatalog: () => ({ forExecutor: () => ({ getSelectableAgents: () => ['shell'], getAgentLabel: () => 'Shell' }) }),
+		getWorkspaceContext: () => ({ current: null }),
+		getWorkflowWorkspace: () => ({ publishedStartReceipt: () => new WorkflowIntentReceipt(receipts, 'published-test', parseStartIntent) }),
+	};
+});
 
 const endpoint = '/api/v1/pull-requests/triggers';
 const prepared: WorkflowPreparedRevision = {
@@ -60,6 +68,51 @@ async function preparePosting(): Promise<HTMLElement> {
 }
 
 describe('workflow pull request consent', () => {
+	it('previews one manual run with the selected observed head and never enables a trigger or posts', async () => {
+		const head = 'a'.repeat(40);
+		const onstarted = vi.fn();
+		const ready: WorkflowPreparedRevision = { ...prepared, program: {
+			name: 'Test workflow', inputs: { repository: 'text', number: 'number', observed_head: 'text' }, actions: [],
+		} };
+		fetcher.mockResolvedValueOnce(Response.json({ trigger: null }))
+			.mockResolvedValueOnce(Response.json({ connection, pulls: [
+				{ number: 42, title: 'Synthetic change', state: 'open', headRefOid: head },
+				{ number: 43, title: 'Closed change', state: 'closed', headRefOid: head },
+			] }))
+			.mockResolvedValueOnce(Response.json(response.preview))
+			.mockResolvedValueOnce(Response.json({ run: {
+				runId: 'run-test', name: 'Test workflow', origin: { kind: 'manual' }, status: 'running', journalVersion: 1,
+				archived: false, isDraftTest: false, bundleDigest: 'sha256:bundle', createdAt: connection.updatedAt, updatedAt: connection.updatedAt,
+			} }));
+		render(WorkflowPullRequestTriggerDialog, { prepared: ready, connections: [connection], onstarted, onclose: vi.fn() });
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Agent' }), { target: { value: 'shell' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Load open pull requests' }));
+		const picker = await screen.findByRole('combobox', { name: 'Pull request' });
+		expect(screen.queryByRole('option', { name: /Closed change/ })).toBeNull();
+		await fireEvent.change(picker, { target: { value: '42' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Run once' }));
+		await screen.findByRole('dialog', { name: /Run Test workflow revision 2 for example\/project #42/ });
+		const start = screen.getByRole('button', { name: 'Start live run' });
+		expect(start).toHaveProperty('disabled', true);
+		await fireEvent.click(await previewButton());
+		await waitFor(() => expect(start).toHaveProperty('disabled', false));
+		const launch = {
+			source: { published: { definitionId: 'definition-test', revision: 2 } },
+			inputs: { repository: connection.repository.nameWithOwner, number: 42, observed_head: head },
+			target: { executorId: connection.executorId, projectPath: connection.projectPath, agentId: 'shell' },
+			budget: { maxLaunches: 1 },
+		};
+		expect(fetcher.mock.calls[2][0]).toBe('/api/v1/workflows/preview');
+		expect(JSON.parse(String(fetcher.mock.calls[2][1].body))).toEqual(launch);
+		await fireEvent.click(start);
+		await waitFor(() => expect(onstarted).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-test', origin: { kind: 'manual' } })));
+		expect(fetcher.mock.calls[3][0]).toBe('/api/v1/workflows/runs');
+		expect(JSON.parse(String(fetcher.mock.calls[3][1].body))).toEqual({
+			...launch, previewDigest: response.preview.previewDigest, confirmBypass: false, requestId: expect.any(String),
+		});
+		expect(fetcher).toHaveBeenCalledTimes(4);
+	});
+
 	it('hands over a legacy connection only on explicit confirmation and uses a read after a lost reply', async () => {
 		const legacy = { ...connection, legacyReview: true };
 		fetcher.mockResolvedValueOnce(Response.json({ connections: [legacy] }))

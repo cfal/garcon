@@ -282,7 +282,7 @@
 	<WorkflowPublishedLaunch prepared={launching} onstarted={started} onclose={() => (launching = null)} />
 {:else if visible && configuringPr}
 	{#await prTriggerSetup() then Setup}
-		<Setup prepared={configuringPr} onclose={() => (configuringPr = null)} />
+		<Setup prepared={configuringPr} onstarted={(run) => { configuringPr = null; started(run); }} onclose={() => (configuringPr = null)} />
 	{/await}
 {:else if visible && configuringSchedule}
 	{#await scheduleSetup() then Setup}

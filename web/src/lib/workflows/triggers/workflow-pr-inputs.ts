@@ -1,4 +1,7 @@
 import type { PullRequestEventField, PullRequestTriggerConfig } from '$shared/pull-request-trigger';
+import type { PullRequestConnection } from '$shared/pull-request-browser';
+import type { PullRequestSummary } from '$shared/gh';
+import type { JsonObject } from '$shared/json';
 import type { WorkflowFieldType, WorkflowSchema } from '$shared/workflow-types';
 import { convertFields } from '../fields/workflow-field-values.js';
 
@@ -13,6 +16,13 @@ export function compatiblePullRequestInputs(type: WorkflowFieldType): readonly P
 export function suggestedPullRequestInputs(schema: WorkflowSchema): Partial<Record<string, PullRequestEventField>> {
 	if (schema.repository !== 'text' || schema.number !== 'number' || schema.observed_head !== 'text') return {};
 	return { repository: 'repository', number: 'number', observed_head: 'observedHead' };
+}
+
+export function pullRequestRunInputs(
+	inputs: TriggerInputs, connection: PullRequestConnection, pull: Pick<PullRequestSummary, 'number' | 'headRefOid'>,
+): JsonObject {
+	const event = { repository: connection.repository.nameWithOwner, number: pull.number, observedHead: pull.headRefOid } satisfies Record<PullRequestEventField, string | number>;
+	return { ...inputs.fixedInputs, ...Object.fromEntries(Object.entries(inputs.eventInputs).map(([field, name]) => [field, event[name]])) };
 }
 
 export function workflowPullRequestInputs(
