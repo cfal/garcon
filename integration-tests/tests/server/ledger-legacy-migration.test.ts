@@ -83,28 +83,33 @@ function expectHealthyMigrationLogs(fixture: IntegrationFixture): void {
 
 test('serves a legacy ledger at startup and migrates it before an HTTP write', async () => {
   await withIntegrationFixture('ledger-legacy-on-demand', async (fixture) => {
-    const chatId = await seedChat(fixture, 'legacy-seed-on-demand');
-    const before = await fixture.client.getMessages(chatId);
-    const legacy = await restartWithLegacyLedgers(fixture, [chatId]);
-    const directory = chatDirectory(fixture, chatId);
+    const readChat = await seedChat(fixture, 'legacy-seed-read');
+    const writeChat = await seedChat(fixture, 'legacy-seed-write');
+    const beforeRead = await fixture.client.getMessages(readChat);
+    const beforeWrite = await fixture.client.getMessages(writeChat);
+    const legacy = await restartWithLegacyLedgers(fixture, [readChat, writeChat]);
 
-    expectLegacyOnly(directory);
-    const served = await fixture.client.getMessages(chatId);
-    expect(served.messages).toEqual(before.messages);
-    expect(served.transcriptViewId).toBe(before.transcriptViewId);
-    expectLegacyOnly(directory);
+    expectLegacyOnly(chatDirectory(fixture, readChat));
+    const served = await fixture.client.getMessages(readChat);
+    expect(served.messages).toEqual(beforeRead.messages);
+    expect(served.transcriptViewId).toBe(beforeRead.transcriptViewId);
 
-    const turn = await fixture.client.runDirectChat({
-      chatId,
-      content: 'written-after-legacy',
-      agent: fixture.directAgents.openAi,
+    const directory = chatDirectory(fixture, writeChat);
+    expectLegacyOnly(directory);
+    const turn = await fixture.client.runChat({
+      ...fixture.client.directRunRequest({
+        chatId: writeChat,
+        content: 'written-after-legacy',
+        agent: fixture.directAgents.openAi,
+      }),
+      transcriptViewId: beforeWrite.transcriptViewId,
     });
-    expect(await fixture.client.waitForTurnTerminal(chatId, turn.turnId))
+    expect(await fixture.client.waitForTurnTerminal(writeChat, turn.turnId))
       .toMatchObject({ type: 'agent-run-finished', outcome: 'finished' });
-    const original = legacy.get(chatId)!;
+    const original = legacy.get(writeChat)!;
     expect(migratedRows(directory).slice(0, original.length)).toEqual(original);
-    const afterWrite = await fixture.client.getMessages(chatId);
-    expect(afterWrite.messages.slice(0, before.messages.length)).toEqual(before.messages);
+    const afterWrite = await fixture.client.getMessages(writeChat);
+    expect(afterWrite.messages.slice(0, beforeWrite.messages.length)).toEqual(beforeWrite.messages);
     expect(JSON.stringify(afterWrite.messages)).toContain('written-after-legacy');
     expectHealthyMigrationLogs(fixture);
   }, { controllerEnvironment: { GARCON_LEDGER_MIGRATION_DELAY_SECONDS: '3600' } });
