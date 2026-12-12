@@ -164,6 +164,19 @@ async fn revocation_fences_admitted_disclosure_and_approval_cannot_survive_resta
             .await
             .is_ok()
     );
+    next_turn.profile = ScriptTurnProfile::Unattended;
+    let unattended = f.broker.snapshot(&next_turn).unwrap();
+    assert!(matches!(
+        f.broker
+            .authorize(
+                &unattended,
+                Fixture::operation(Key::SendMessage),
+                Instant::now() + APPROVAL_WAIT,
+                &signal
+            )
+            .await,
+        Err(ScriptPolicyError::PermissionDenied)
+    ));
     let grant = f.broker.views(&f.origin, &policy.stamp).1.pop().unwrap();
     f.broker
         .revoke(RevokeScriptGrantRequest {
@@ -184,7 +197,7 @@ async fn revocation_fences_admitted_disclosure_and_approval_cannot_survive_resta
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn deny_cancel_stale_and_expiry_are_distinct_and_never_leave_pending() {
     let f = Fixture::new();
     let policy = f.broker.snapshot(&f.origin).unwrap();
@@ -218,15 +231,15 @@ async fn deny_cancel_stale_and_expiry_are_distinct_and_never_leave_pending() {
     f.broker.invalidate_stale();
     assert!(matches!(wait.await, Err(ScriptPolicyError::Stale)));
     let current = f.broker.snapshot(&f.origin).unwrap();
-    let expired = f
-        .broker
-        .authorize(
-            &current,
-            Fixture::operation(Key::RemoveAgent),
-            Instant::now(),
-            &denied,
-        )
-        .await;
+    let mut expires = Box::pin(f.broker.authorize(
+        &current,
+        Fixture::operation(Key::RemoveAgent),
+        Instant::now() + APPROVAL_WAIT,
+        &denied,
+    ));
+    assert!(futures::poll!(&mut expires).is_pending());
+    tokio::time::advance(APPROVAL_WAIT).await;
+    let expired = expires.await;
     assert!(matches!(expired, Err(ScriptPolicyError::ApprovalExpired)));
     assert!(f.broker.views(&f.origin, &current.stamp).0.is_none());
     f.broker.seal();

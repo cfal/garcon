@@ -109,7 +109,6 @@ impl ScriptPermissionService {
                             broker.invalidate_chat(chat);
                         }
                         if let Some(wiring) = wiring.upgrade() {
-                            wiring.notify_chat_script_permissions_invalidated(chat);
                             wiring.notify_chat_settings_updated(chat, Rc::new(|_| {}));
                         }
                     }

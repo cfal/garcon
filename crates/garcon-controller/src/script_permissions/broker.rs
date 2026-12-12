@@ -91,6 +91,12 @@ impl ScriptOperation {
                     size.saturating_add(item.len())
                 })
                 <= MAX_DETAIL_BYTES
+            && !self.presentation.summary.trim().is_empty()
+            && self
+                .presentation
+                .details
+                .iter()
+                .all(|item| !item.trim().is_empty())
     }
 }
 
@@ -464,15 +470,12 @@ impl ScriptApprovalBroker {
     }
 
     pub(crate) fn invalidate_chat(&self, chat_id: &ChatId) {
-        let changed = {
+        {
             let mut state = self.state.borrow_mut();
-            let pending = state.pending.remove(chat_id);
-            let grants = state.grants.remove(chat_id);
-            pending.is_some() || grants.is_some()
-        };
-        if changed {
-            (self.invalidate)(chat_id);
+            state.pending.remove(chat_id);
+            state.grants.remove(chat_id);
         }
+        (self.invalidate)(chat_id);
     }
 
     pub(crate) fn invalidate_all(&self) {

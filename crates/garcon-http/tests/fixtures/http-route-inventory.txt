@@ -40,9 +40,9 @@ GET /api/v1/chats/messages
 GET /api/v1/chats/preambles
 GET /api/v1/chats/queue
 GET /api/v1/chats/rows
+GET /api/v1/chats/script-permissions
 GET /api/v1/chats/search/status
 GET /api/v1/chats/share/status
-GET /api/v1/chats/script-permissions
 GET /api/v1/chats/snapshot
 GET /api/v1/chats/tags
 GET /api/v1/chats/ticket-source
