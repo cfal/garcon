@@ -29,6 +29,10 @@ use garcon_contract::{
     error_codes::ErrorCode,
     executors::{ExecutorId, effective_executor_id},
     preambles::ChatPreambleSelection,
+    script_permissions::{
+        ExecutorScriptLimits, ScriptPermissionMode, ScriptPermissions, ScriptTurnProfile,
+        is_script_policy_narrower, resolve_script_policy,
+    },
     start_selection::ResolvedModelSelection,
     transcript_notice_details::is_preamble_application_notice_detail,
 };
@@ -116,6 +120,7 @@ pub(crate) struct ManagedForkProject {
     pub(crate) expected_agent_id: String,
     pub(crate) expected_model: ResolvedModelSelection,
     pub(crate) permission_mode: Option<PermissionMode>,
+    pub(crate) script_permissions: ScriptPermissions,
 }
 
 pub(crate) fn require_non_widening_fork_mode(
@@ -171,6 +176,7 @@ impl LockedForkProject<'_> {
     async fn check(
         &self,
         registry: &ChatRegistry,
+        settings: &SettingsStore,
         signal: TranscriptReadSignal<'_>,
         deadline: Option<f64>,
     ) -> ExecutionOperationResult<()> {
@@ -190,6 +196,33 @@ impl LockedForkProject<'_> {
                 &approval.expected_model,
             )?;
             require_non_widening_fork_mode(current.permission_mode, approval.permission_mode)?;
+            if approval.script_permissions.mode() != ScriptPermissionMode::Off {
+                let workspace = settings
+                    .script_policy()
+                    .ok_or_else(stale_managed_fork_project)?;
+                let resolve = |permissions| {
+                    resolve_script_policy(
+                        workspace.master_enabled && workspace.scripts_enabled,
+                        &workspace.script_defaults,
+                        permissions,
+                        ExecutorScriptLimits {
+                            allow_workspace_reads: true,
+                        },
+                        ScriptTurnProfile::Unattended,
+                    )
+                };
+                if !is_script_policy_narrower(
+                    &resolve(&current.script_permissions),
+                    &resolve(&approval.script_permissions),
+                ) {
+                    return Err(validation(
+                        ErrorCode::STALE_CHAT_OWNERSHIP,
+                        "A managed fork cannot widen the current source's script permissions.",
+                        409,
+                    )
+                    .into());
+                }
+            }
             Ok(current.project_path)
         };
         let path = current_path()?;
@@ -424,7 +457,12 @@ impl ForkChatService {
         });
         let approved_source = if let Some(project) = &locked_project {
             project
-                .check(&self.registry, signal, Some(project.approval.deadline))
+                .check(
+                    &self.registry,
+                    &self.settings,
+                    signal,
+                    Some(project.approval.deadline),
+                )
                 .await?;
             let mut approved = source.clone();
             approved.project_path.clone_from(&project.approval.approved);
@@ -637,7 +675,10 @@ impl ForkChatService {
             .new_ownership_epoch
             .as_ref()
             .map_or_else(|| Uuid::new_v4().to_string(), |new| new());
-        let entry = fork_entry(source, source_chat_id, &selected, native.as_ref(), epoch);
+        let mut entry = fork_entry(source, source_chat_id, &selected, native.as_ref(), epoch);
+        if let Some(approval) = approval {
+            entry.script_permissions = approval.script_permissions.clone();
+        }
         let entry = NewChatRegistryEntry {
             id: target_chat_id.clone(),
             entry,
@@ -730,7 +771,9 @@ impl ForkChatService {
                 .await?
                 .ok_or("Seeded fork target is no longer available")?;
             if let Some(project) = project {
-                project.check(&self.registry, signal, None).await?;
+                project
+                    .check(&self.registry, &self.settings, signal, None)
+                    .await?;
             }
             signal.check()?;
             if self.registry.has_chat(&chat) {

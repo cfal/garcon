@@ -443,6 +443,7 @@ async fn harness(root: &Path, scenario: &str) -> Harness {
         capture_fanout: Rc::new(|_| Box::pin(async {})),
     });
     let commands = Rc::new(ForkCommands {
+        current_native_point: Rc::new(|_| None),
         session,
         projector,
         project_inspector: projects.clone(),
@@ -505,6 +506,27 @@ impl Harness {
         assert_eq!(runs(&self.ports), 0);
         assert!(!self.chats.has_chat(CHILD));
     }
+}
+
+#[tokio::test]
+async fn current_checkpoint_does_not_resample_a_successful_transcript_without_live_proof() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let harness = harness(root.path(), "checkpoint-live-proof-required").await;
+            let source = id(SOURCE);
+            let error = harness
+                .commands
+                .capture_current_native_checkpoint(&source)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<CommandValidationError>().unwrap().code,
+                ErrorCode::TRANSCRIPT_NOT_YET_PERSISTED,
+            );
+            assert!(harness.forks.calls.borrow().is_empty());
+        })
+        .await;
 }
 
 #[tokio::test]

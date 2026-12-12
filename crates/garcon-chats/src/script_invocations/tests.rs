@@ -84,6 +84,7 @@ fn origin(run: &str) -> ScriptInvocationOrigin {
         lifetime: CancellationToken::new(),
         profile: ScriptTurnProfile::Interactive,
         policy_revision: "1".into(),
+        permissions: ScriptPermissions::default(),
         scope: AgentResourceScope {
             executor_id: "remote-1".into(),
             instance_id: "worker-1".into(),

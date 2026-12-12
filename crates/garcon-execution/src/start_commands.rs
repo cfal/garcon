@@ -544,6 +544,16 @@ impl StartCommands {
             .map(str::to_owned);
         entry.entry.model_protocol = input.routing.model_protocol.as_option().copied();
         entry.entry.permission_mode = input.permission_mode;
+        if let Some(attempt) = &managed {
+            entry.entry.script_permissions = attempt
+                .script_permissions
+                .clone()
+                .map(garcon_contract::script_permissions::ScriptPermissions::workflow_child)
+                .unwrap_or(garcon_contract::script_permissions::ScriptPermissions::OFF);
+        } else if input.origin == ChatStartOrigin::Scheduled {
+            entry.entry.script_permissions =
+                garcon_contract::script_permissions::ScriptPermissions::OFF;
+        }
         entry.entry.thinking_mode = input.thinking_mode;
         entry
             .entry

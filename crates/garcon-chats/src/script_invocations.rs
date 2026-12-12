@@ -18,7 +18,7 @@ use garcon_contract::{
         ScriptStepRequest, object_depth_is_valid, script_fits_encoded,
     },
     script_frame::ScriptFrameError,
-    script_permissions::ScriptTurnProfile,
+    script_permissions::{ScriptPermissions, ScriptTurnProfile},
     script_result::{
         MAX_SCRIPT_DIAGNOSTIC_BYTES, ScriptErrorPhase, ScriptPersistStatus, ScriptResultEnvelope,
         ScriptResultError,
@@ -46,6 +46,7 @@ pub struct ScriptInvocationOrigin {
     pub lifetime: CancellationToken,
     pub profile: ScriptTurnProfile,
     pub policy_revision: String,
+    pub permissions: ScriptPermissions,
 }
 
 #[derive(Debug, Clone)]

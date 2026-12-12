@@ -14,7 +14,7 @@ use garcon_contract::{
     executors::effective_executor_id,
     script::{ScriptStepReply, ScriptStepRequest},
     script_permissions::{
-        ExecutorScriptLimits, ScriptPermissionKey, ScriptPermissionValue, ScriptPermissions,
+        ExecutorScriptLimits, ScriptPermissionKey, ScriptPermissionMode, ScriptPermissionValue,
         ScriptTurnProfile, WorkspaceScriptPolicySnapshot, resolve_script_policy,
     },
     script_result::ScriptResultEnvelope,
@@ -78,7 +78,7 @@ impl Scope {
         let effective = resolve_script_policy(
             true,
             &policy.script_defaults,
-            &ScriptPermissions::default(),
+            &origin.permissions,
             ExecutorScriptLimits::default(),
             origin.profile,
         );
@@ -107,6 +107,10 @@ impl Scope {
                     && effective_executor_id(entry.executor_id.as_deref())
                         == origin.scope.executor_id
             })
+            && self
+                .chats
+                .script_policy(chat)
+                .is_some_and(|authority| authority.script_permissions == origin.permissions)
             && self
                 .executors
                 .instance_id(&origin.scope.executor_id)
@@ -152,8 +156,8 @@ impl ScriptInvocationPorts for Ports {
         self.scope.allows(origin, ScriptPermissionKey::ChatId)
     }
 
-    fn allows_persist(&self, _origin: &ScriptInvocationOrigin) -> bool {
-        false
+    fn allows_persist(&self, origin: &ScriptInvocationOrigin) -> bool {
+        self.scope.allows(origin, ScriptPermissionKey::Persist)
     }
 
     async fn step(
@@ -273,7 +277,7 @@ impl ChatScripts {
             let driver = driver.clone();
             let registry = registry.clone();
             move |event| {
-                if event.emit_only || event.managed || event.scripts.is_empty() {
+                if event.emit_only || event.scripts.is_empty() {
                     return Ok(());
                 }
                 let Some(policy) = ports.scope.policy() else {
@@ -282,6 +286,15 @@ impl ChatScripts {
                 let Some(run_id) = event.run_id else {
                     return Ok(());
                 };
+                let Some(authority) = ports.scope.chats.script_policy(event.chat_id) else {
+                    return Ok(());
+                };
+                if authority.script_permissions.mode() == ScriptPermissionMode::Off
+                    || (event.managed
+                        && authority.script_permissions.mode() == ScriptPermissionMode::Global)
+                {
+                    return Ok(());
+                }
                 let Some(producer) = registry
                     .runtime_sessions()
                     .script_producer_origin(event.chat_id, run_id)
@@ -296,8 +309,13 @@ impl ChatScripts {
                     ownership_epoch: producer.ownership_epoch.clone(),
                     scope: producer.scope.clone(),
                     lifetime: producer.lifetime.clone(),
-                    profile: ScriptTurnProfile::Interactive,
+                    profile: if event.managed {
+                        ScriptTurnProfile::Unattended
+                    } else {
+                        ScriptTurnProfile::Interactive
+                    },
                     policy_revision: policy.policy_revision,
+                    permissions: authority.script_permissions,
                 };
                 for script in &event.scripts {
                     if !producer.admit()
@@ -318,10 +336,14 @@ impl ChatScripts {
             let ports = ports.clone();
             let driver = driver.clone();
             move |event| {
-                if let RegistryEvent::ChatRemoved(chat, _) = event {
-                    driver.discard_source(chat);
-                    ports.discard_chain(chat);
-                }
+                let chat = match event {
+                    RegistryEvent::ChatRemoved(chat, _)
+                    | RegistryEvent::ChatScriptPermissionsUpdated(chat) => chat.as_str(),
+                    RegistryEvent::ChatProjectPathUpdated(change) => change.chat_id.as_str(),
+                    _ => return Ok(()),
+                };
+                driver.discard_source(chat);
+                ports.discard_chain(chat);
                 Ok(())
             }
         }));
@@ -339,7 +361,10 @@ impl ChatScripts {
         let terminal = ledger.subscribe_run_ended_committed(Rc::new({
             let driver = driver.clone();
             move |run| {
-                if run.terminal != Some((RunOrigin::Provider, RunOutcome::Finished)) {
+                if !run.terminal.as_ref().is_some_and(|terminal| {
+                    terminal.origin == RunOrigin::Provider
+                        && terminal.outcome == RunOutcome::Finished
+                }) {
                     driver.discard_run(&run.chat_id, &run.run_id);
                 }
                 Ok(())

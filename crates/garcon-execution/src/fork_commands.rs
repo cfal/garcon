@@ -43,6 +43,7 @@ use crate::{
     managed_operation::{
         ManagedAttemptFence, ManagedCheckpoint, ManagedPointFork, ManagedStartKind,
     },
+    runtime_router::session_lifecycle::NativeCheckpointProof,
     session_commands::{ScheduleAcceptedHttpRun, SessionCommands},
     session_types::{NativeForkCleanup, RunAgentTurnOptions},
     turn_identity::TurnCommandType,
@@ -60,6 +61,7 @@ pub struct ForkCommands {
     pub fork: Rc<ForkChatService>,
     pub projector: Rc<CommandChatProjection>,
     pub project_inspector: Rc<dyn ManagedProjectInspector>,
+    pub current_native_point: Rc<dyn Fn(&str) -> Option<NativeCheckpointProof>>,
 }
 
 struct ManagedForkRun {
@@ -83,6 +85,56 @@ struct ForkSelection {
 }
 
 impl ForkCommands {
+    pub async fn capture_current_native_checkpoint(
+        self: &Rc<Self>,
+        chat: &ChatId,
+    ) -> ExecutionOperationResult<ManagedCheckpoint> {
+        let chat = chat.clone();
+        let this = self.clone();
+        self.session
+            .support
+            .with_chat_mutation_lock(chat.clone(), move |_| async move {
+                let unavailable = || {
+                    validation(
+                        ErrorCode::TRANSCRIPT_NOT_YET_PERSISTED,
+                        "No exact, settled native checkpoint is available for the current chat.",
+                        409,
+                    )
+                };
+                let key = this.session.transcripts.capture_chat_key(&chat)?;
+                let _pin = this
+                    .session
+                    .transcripts
+                    .probe_existing_pinned(&key)
+                    .await?
+                    .ok_or_else(unavailable)?;
+                if this.session.queue.owns_execution(&chat)
+                    || this.fork.ownership.has_pending(&chat)
+                {
+                    return Err(unavailable().into());
+                }
+                let proof = (this.current_native_point)(&chat).ok_or_else(unavailable)?;
+                let source = source_chat(&this.session, &chat)?;
+                let integration = this
+                    .session
+                    .directory
+                    .require(&source.agent_id, source.executor_id.as_deref())?;
+                let watermark = this.session.transcripts.high_watermark(&chat)?;
+                if proof.ledger_key != key
+                    || proof.checkpoint.transcript_view_id != watermark.view_id.as_str()
+                    || proof.checkpoint.ordinal != watermark.ordinal
+                    || proof.checkpoint.agent_ownership_epoch != source.agent_ownership_epoch
+                    || source.agent_session_id.as_deref() != Some(proof.agent_session_id.as_str())
+                    || integration.forking.is_none()
+                    || integration.producers.scope()? != proof.scope
+                {
+                    return Err(unavailable().into());
+                }
+                Ok(proof.checkpoint)
+            })
+            .await
+    }
+
     pub async fn fork_chat(
         self: &Rc<Self>,
         input: ForkChatCommandRequest,
@@ -363,6 +415,11 @@ impl ForkCommands {
                     expected_agent_id: managed.expected_source_agent_id.clone(),
                     expected_model: managed.expected_source_model.clone(),
                     permission_mode: input.permission_mode,
+                    script_permissions: managed
+                        .script_permissions
+                        .clone()
+                        .map(garcon_contract::script_permissions::ScriptPermissions::workflow_child)
+                        .unwrap_or(garcon_contract::script_permissions::ScriptPermissions::OFF),
                 }),
                 materialization_unknown: Cell::new(false),
                 result: RefCell::default(),

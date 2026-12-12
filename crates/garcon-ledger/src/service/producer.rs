@@ -74,7 +74,15 @@ pub struct TranscriptSessionCommitEvent<'a> {
 pub struct TranscriptRunRef {
     pub chat_id: String,
     pub run_id: String,
-    pub terminal: Option<(RunOrigin, RunOutcome)>,
+    pub terminal: Option<TranscriptRunTerminal>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TranscriptRunTerminal {
+    pub origin: RunOrigin,
+    pub outcome: RunOutcome,
+    pub view_id: TranscriptViewId,
+    pub ordinal: u64,
 }
 
 pub(super) struct ActiveRun {
@@ -742,7 +750,12 @@ impl TranscriptLedgerService {
         let run = TranscriptRunRef {
             chat_id: chat_id.into(),
             run_id: run_id.into(),
-            terminal: Some((fact.origin, fact.outcome)),
+            terminal: Some(TranscriptRunTerminal {
+                origin: fact.origin,
+                outcome: fact.outcome,
+                view_id: view_id.clone(),
+                ordinal: row.ordinal,
+            }),
         };
         for listener in self.producers.run_ended.iter_live() {
             listener(&run)?;

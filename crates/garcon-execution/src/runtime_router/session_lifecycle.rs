@@ -8,18 +8,24 @@ use garcon_base::{
     executor_disconnect::{EXECUTOR_DISCONNECTED_BEFORE_START, EXECUTOR_DISCONNECTED_MID_TURN},
     log::Logger,
 };
-use garcon_contract::executors::effective_executor_id;
+use garcon_contract::{chat_id::ChatId, executors::effective_executor_id};
 use garcon_interface::{
     execution_v5::AgentExecutionHandle,
     producer::{AgentLaunchOutcome, AgentRunFailureDetail},
     resources::AgentResourceScope,
 };
-use garcon_ledger::producer_lease::ProducerLease;
+use garcon_ledger::{
+    contracts::{LedgerRowData, RunOrigin, RunOutcome, is_presentation_only_provider_row},
+    producer_lease::ProducerLease,
+    service::{ProviderRowsCommitEvent, TranscriptRunRef},
+    store::LedgerKey,
+};
 use indexmap::{IndexMap, IndexSet};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     execution_aborts::ExecutionAborts,
+    managed_operation::{ManagedCheckpoint, ManagedTurnKey},
     producer_bindings::{LaunchSettledEvent, ProducerBindings, TranscriptProducerLease},
     runtime_router_errors::{dispatch_failure_detail, is_lost_launch_reply},
     session_types::require_chat_execution_config,
@@ -65,7 +71,28 @@ impl ScriptProducerOrigin {
 struct RunPublication {
     bindings: Rc<ProducerBindings>,
     script: Option<ScriptProducerOrigin>,
+    point: Option<PendingNativePoint>,
 }
+
+pub(super) struct NativePointBinding {
+    pub ledger_key: LedgerKey,
+    pub view_id: String,
+}
+
+struct PendingNativePoint {
+    binding: NativePointBinding,
+    anchor: Option<u64>,
+}
+
+#[derive(Clone)]
+pub struct NativeCheckpointProof {
+    pub ledger_key: LedgerKey,
+    pub scope: AgentResourceScope,
+    pub agent_session_id: String,
+    pub checkpoint: ManagedCheckpoint,
+}
+
+const MAX_NATIVE_CHECKPOINTS: usize = 1024;
 
 pub struct RuntimeSessions {
     chats: Rc<dyn RuntimeRouterChats>,
@@ -77,6 +104,7 @@ pub struct RuntimeSessions {
     executions: RefCell<IndexMap<String, NativeExecution>>,
     setting_up: RefCell<IndexMap<String, String>>,
     publications: RefCell<IndexMap<RunKey, RunPublication>>,
+    native_checkpoints: RefCell<IndexMap<String, NativeCheckpointProof>>,
     pending_aborts: RefCell<IndexSet<RunKey>>,
 }
 
@@ -98,6 +126,7 @@ impl RuntimeSessions {
             executions: RefCell::default(),
             setting_up: RefCell::default(),
             publications: RefCell::default(),
+            native_checkpoints: RefCell::default(),
             pending_aborts: RefCell::default(),
         }
     }
@@ -147,12 +176,14 @@ impl RuntimeSessions {
         on_started: impl FnOnce() -> Option<LocalExecutionFuture<'static>> + 'static,
     ) -> ExecutionOperationResult<String> {
         let run_id = self.ledger.begin_run(chat_id, turn_id)?;
+        self.native_checkpoints.borrow_mut().shift_remove(chat_id);
         bindings.on_started(run_id.clone(), on_started);
         self.publications.borrow_mut().insert(
             run_key(chat_id, &run_id),
             RunPublication {
                 bindings,
                 script: None,
+                point: None,
             },
         );
         self.setting_up
@@ -174,6 +205,7 @@ impl RuntimeSessions {
         run_id: &str,
         scope: &AgentResourceScope,
         ownership_epoch: &str,
+        point: Option<NativePointBinding>,
     ) -> ExecutionOperationResult<()> {
         let mut publications = self.publications.borrow_mut();
         let publication = publications
@@ -185,7 +217,86 @@ impl RuntimeSessions {
             lifetime: CancellationToken::new(),
             admitted: Rc::default(),
         });
+        publication.point = point.map(|binding| PendingNativePoint {
+            binding,
+            anchor: None,
+        });
         Ok(())
+    }
+
+    pub(crate) fn observe_native_checkpoint_rows(&self, event: &ProviderRowsCommitEvent<'_>) {
+        let Some(run) = event.run_id else { return };
+        let mut publications = self.publications.borrow_mut();
+        let Some(point) = publications
+            .get_mut(&run_key(event.chat_id, run))
+            .and_then(|publication| publication.point.as_mut())
+            .filter(|point| point.binding.view_id == event.view_id.as_str())
+        else {
+            return;
+        };
+        for row in event.rows {
+            if matches!(row.data, LedgerRowData::ProviderRow { .. })
+                && !is_presentation_only_provider_row(row)
+            {
+                point.anchor = row.provider_meta.is_some().then_some(row.ordinal);
+            }
+        }
+    }
+
+    pub(crate) fn settle_native_checkpoint(&self, run: &TranscriptRunRef) {
+        let proof = (|| {
+            let terminal = run.terminal.as_ref().filter(|terminal| {
+                terminal.origin == RunOrigin::Provider && terminal.outcome == RunOutcome::Finished
+            })?;
+            let publications = self.publications.borrow();
+            let publication = publications.get(&run_key(&run.chat_id, &run.run_id))?;
+            let origin = publication
+                .script
+                .as_ref()
+                .filter(|origin| !origin.lifetime.is_cancelled())?;
+            let point = publication.point.as_ref()?;
+            let anchor_ordinal = point.anchor.filter(|ordinal| *ordinal < terminal.ordinal)?;
+            if point.binding.view_id != terminal.view_id.as_str() {
+                return None;
+            }
+            let chat_id = ChatId::parse_str(&run.chat_id).ok()?;
+            let agent_session_id = self
+                .chats
+                .get_chat(&run.chat_id)?
+                .agent_session_id
+                .filter(|id| !id.is_empty())?;
+            Some(NativeCheckpointProof {
+                ledger_key: point.binding.ledger_key.clone(),
+                scope: origin.scope.clone(),
+                agent_session_id,
+                checkpoint: ManagedCheckpoint {
+                    source: ManagedTurnKey {
+                        chat_id,
+                        turn_id: run.run_id.clone(),
+                    },
+                    transcript_view_id: terminal.view_id.to_string(),
+                    ordinal: terminal.ordinal,
+                    anchor_ordinal,
+                    agent_ownership_epoch: origin.ownership_epoch.clone(),
+                },
+            })
+        })();
+        let mut completed = self.native_checkpoints.borrow_mut();
+        completed.shift_remove(&run.chat_id);
+        if let Some(proof) = proof {
+            if completed.len() >= MAX_NATIVE_CHECKPOINTS {
+                completed.shift_remove_index(0);
+            }
+            completed.insert(run.chat_id.clone(), proof);
+        }
+    }
+
+    pub fn native_checkpoint(&self, chat: &str) -> Option<NativeCheckpointProof> {
+        self.native_checkpoints.borrow().get(chat).cloned()
+    }
+
+    pub(crate) fn forget_native_checkpoint(&self, chat: &str) {
+        self.native_checkpoints.borrow_mut().shift_remove(chat);
     }
 
     pub fn script_producer_origin(
@@ -354,6 +465,9 @@ impl RuntimeSessions {
     }
 
     pub fn execution_session_lost(&self, executor_id: &str) {
+        self.native_checkpoints
+            .borrow_mut()
+            .retain(|_, proof| proof.scope.executor_id != executor_id);
         let runs: Vec<_> = self
             .ledger
             .active_chat_ids()

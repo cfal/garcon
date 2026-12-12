@@ -38,7 +38,8 @@ pub(crate) use producer::LeaseWriter;
 use producer::ProducerState;
 pub use producer::{
     GarconCommandSink, LedgerSyncListener, ProviderRowsCommitEvent, ProviderRowsCommitListener,
-    RunAbandonedListener, SessionCommitListener, TranscriptRunRef, TranscriptSessionCommitEvent,
+    RunAbandonedListener, SessionCommitListener, TranscriptRunRef, TranscriptRunTerminal,
+    TranscriptSessionCommitEvent,
 };
 
 #[derive(Debug, Clone, PartialEq)]

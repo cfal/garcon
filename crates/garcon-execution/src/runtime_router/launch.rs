@@ -74,6 +74,7 @@ use super::preparation::{
     LaunchTranscript, execution_configuration, require_chat_for_launch,
     resolve_execution_selection, validate_endpoint,
 };
+use super::session_lifecycle::NativePointBinding;
 
 const EXECUTOR_OUTPUT_GAP_NOTICE: &str = "Some agent output could not be delivered from the executor. Reload from native history after this turn finishes to recover it.";
 
@@ -546,6 +547,18 @@ impl RegisteredTurnRunner {
             .as_ref()
             .is_some_and(|literal| literal.runs_commands(&selection.model))
         {
+            let point = if integration.forking.is_some() {
+                let key = self.options.store.capture_chat_key(chat)?;
+                self.options
+                    .store
+                    .existing_current_view(chat)?
+                    .map(|view| NativePointBinding {
+                        ledger_key: key,
+                        view_id: view.view_id.to_string(),
+                    })
+            } else {
+                None
+            };
             self.options
                 .registry
                 .runtime_sessions()
@@ -554,6 +567,7 @@ impl RegisteredTurnRunner {
                     run,
                     &producer_binding.scope,
                     &entry.agent_ownership_epoch,
+                    point,
                 )?;
         }
         Ok(AgentExecutionContextV5 {

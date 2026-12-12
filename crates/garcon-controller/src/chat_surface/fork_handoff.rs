@@ -27,6 +27,10 @@ pub(super) fn bind_fork_handoff(opts: ForkHandoffOptions<'_>) -> ForkHandoffRout
         session: session.clone(),
         projector: projector.clone(),
         project_inspector: opts.execution.runtime.manager.clone(),
+        current_native_point: Rc::new({
+            let registry = opts.execution.runtime.registry.clone();
+            move |chat| registry.runtime_sessions().native_checkpoint(chat)
+        }),
         fork: Rc::new(ForkChatService {
             registry: session.support.chats.clone(),
             settings: opts.settings.clone(),

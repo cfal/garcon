@@ -295,7 +295,10 @@ async fn managed_scripts_and_legacy_dispatch_follow_only_the_marked_turn() {
                 .subscribe_run_ended_committed(Rc::new(move |event| {
                     use crate::contracts::{RunOrigin, RunOutcome};
                     assert_eq!(
-                        event.terminal,
+                        event
+                            .terminal
+                            .as_ref()
+                            .map(|terminal| (terminal.origin, terminal.outcome)),
                         Some((RunOrigin::Core, RunOutcome::Interrupted))
                     );
                     seen_terminal.set(seen_terminal.get() + 1);

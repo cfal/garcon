@@ -63,11 +63,24 @@ impl AgentRegistry {
         command_ledger: Rc<CommandLedger>,
     ) -> Subscription {
         let owner = Rc::downgrade(self);
+        let off_rows = ledger.subscribe_provider_rows_committed(Rc::new({
+            let owner = owner.clone();
+            move |event| {
+                if let Some(registry) = owner.upgrade() {
+                    registry.sessions.observe_native_checkpoint_rows(event);
+                }
+                Ok(())
+            }
+        }));
         let off_committed = ledger.subscribe_run_ended_committed(Rc::new({
             let owner = owner.clone();
             move |run| {
                 if let Some(registry) = owner.upgrade() {
-                    if run.terminal != Some((RunOrigin::Provider, RunOutcome::Finished)) {
+                    registry.sessions.settle_native_checkpoint(run);
+                    if !run.terminal.as_ref().is_some_and(|terminal| {
+                        terminal.origin == RunOrigin::Provider
+                            && terminal.outcome == RunOutcome::Finished
+                    }) {
                         registry
                             .sessions
                             .fence_script_producer(&run.chat_id, &run.run_id);
@@ -99,6 +112,9 @@ impl AgentRegistry {
             let Some(registry) = owner.upgrade() else {
                 return TranscriptCommitWork::Complete(Ok(()));
             };
+            if let TranscriptCommitEvent::ViewReplaced { chat_id, .. } = event.as_ref() {
+                registry.sessions.forget_native_checkpoint(chat_id);
+            }
             let terminal = if let TranscriptCommitEvent::RunEnded {
                 chat_id,
                 run_id,
@@ -199,6 +215,7 @@ impl AgentRegistry {
             }))
         }));
         Subscription::new(move || {
+            drop(off_rows);
             drop(off_transcript);
             drop(off_abandoned);
             drop(off_committed);
