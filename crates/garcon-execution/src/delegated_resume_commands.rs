@@ -65,7 +65,7 @@ impl SessionCommands {
             .await
             .map_err(resume_failure)?;
         let result = self
-            .submit_script_resume_locked(input, deadline, guard, before_dispatch)
+            .submit_direct_script_run_locked(input, deadline, guard, before_dispatch)
             .await
             .map_err(resume_failure)?;
         Ok(result.accepted.turn_id)

@@ -159,7 +159,7 @@ impl SessionCommands {
         .await
     }
 
-    pub(crate) async fn submit_script_resume_locked(
+    pub(crate) async fn submit_direct_script_run_locked(
         &self,
         input: AgentRunCommandRequest,
         deadline: f64,
