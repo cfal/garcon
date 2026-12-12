@@ -1,6 +1,6 @@
 use garcon_contract::{
     preambles::{PreamblesSnapshot, normalize_preambles_snapshot},
-    settings::{RemoteSettingsSnapshot, normalize_remote_settings_snapshot},
+    settings::CliExecutionSettings,
 };
 use http::Method;
 use serde_json::Value;
@@ -14,7 +14,7 @@ impl GarconClient {
     pub async fn get_settings(
         &self,
         signal: Option<&CancellationToken>,
-    ) -> Result<RemoteSettingsSnapshot, GarconClientError> {
+    ) -> Result<CliExecutionSettings, GarconClientError> {
         let phase = CliErrorPhase::CatalogResolution;
         let value = self
             .request(
@@ -26,23 +26,15 @@ impl GarconClient {
                 Some(REQUEST_TIMEOUT),
             )
             .await?;
-        normalize_remote_settings_snapshot(&value)
-            .map_err(|error| {
-                CliError::new(
-                    CliErrorPhase::Submission,
-                    error.to_string(),
-                    CliExitCode::ConnectionFailure,
-                )
-                .with_cause(error)
-            })?
-            .ok_or_else(|| {
-                CliError::new(
-                    phase,
-                    "server returned invalid settings",
-                    CliExitCode::ConnectionFailure,
-                )
-                .into()
-            })
+        serde_json::from_value(value).map_err(|error| {
+            CliError::new(
+                phase,
+                "server returned invalid settings",
+                CliExitCode::ConnectionFailure,
+            )
+            .with_cause(error)
+            .into()
+        })
     }
 
     pub async fn get_preambles(

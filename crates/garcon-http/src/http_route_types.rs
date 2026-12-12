@@ -109,6 +109,18 @@ impl HttpRouteContext {
         self.peer.map(|peer| peer.ip())
     }
 
+    pub(crate) fn is_forwarded_cli(&self) -> bool {
+        self.ingress == RouteIngress::Delegated
+    }
+
+    pub(crate) fn cli_has_workspace_read(&self) -> bool {
+        use garcon_contract::script_permissions::{CliPermissionKey, CliTargetScope};
+        self.cli_permissions.as_ref().is_some_and(|permissions| {
+            permissions.scope == CliTargetScope::AllExecutors
+                && permissions.allows(CliPermissionKey::WorkspaceRead)
+        })
+    }
+
     pub fn assert_current(&self) -> Result<(), DomainError> {
         self.assert_executor_authority
             .as_ref()
@@ -128,13 +140,11 @@ impl HttpRouteContext {
     }
 
     pub(crate) fn chat_list_access(&self) -> garcon_chats::workspace_reads::ChatListAccess<'_> {
-        use garcon_contract::script_permissions::{CliPermissionKey, CliTargetScope};
+        use garcon_contract::script_permissions::CliPermissionKey;
         match (&self.principal, &self.cli_permissions) {
             (Some(ServerPrincipal::Executor { executor_id, .. }), Some(permissions)) => {
-                let workspace = permissions.scope == CliTargetScope::AllExecutors
-                    && permissions.allows(CliPermissionKey::WorkspaceRead);
                 garcon_chats::workspace_reads::ChatListAccess {
-                    executor_id: (!workspace).then_some(executor_id.as_str()),
+                    executor_id: (!self.cli_has_workspace_read()).then_some(executor_id.as_str()),
                     transcript_previews: permissions.allows(CliPermissionKey::Transcripts),
                 }
             }

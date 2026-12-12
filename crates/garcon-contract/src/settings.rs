@@ -359,7 +359,7 @@ pub fn parse_executor_project_preferences(
         .collect()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranscriptSearchFeatureSettings {
     pub enabled: bool,
 }
@@ -445,6 +445,25 @@ pub struct ExecutionDefaultsPatch {
 pub struct RemoteExecutionDefaults {
     pub global: ExecutionDefaults,
     pub by_agent: IndexMap<AgentId, ExecutionDefaultsPatch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliExecutionSettings {
+    pub execution_defaults: RemoteExecutionDefaults,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliSearchSettings {
+    pub version: u64,
+    pub features: CliSearchFeatures,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliSearchFeatures {
+    pub transcript_search: TranscriptSearchFeatureSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

@@ -330,6 +330,15 @@ administration, authentication/account routes, and Files/Git/Terminal APIs remai
 excluded. `PUT app/settings` accepts only the exact transcript-search-enabled
 boolean patch. Broad endpoint allowlisting never replaces nested payload validation.
 
+The delegated settings read returns execution defaults only. A transcript-search
+toggle returns only the resulting search setting and settings version. The full
+preamble catalog requires All Executors and Workspace Read. Turn receipts retain
+their status and correlation IDs without Transcripts, but not agent output.
+Forwarded starts must identify as CLI starts, and resumes must require explicit
+bypass selection. Structured question replies are not forwarded. Adding tags to
+an existing chat during a run requires Chat Metadata and Maintenance in addition
+to the run's grants.
+
 CLI tag replacement uses `GET chats/tags` for durability recovery and
 `PUT chats/tags` for an atomic desired-state write. Browser optimistic PATCH is
 not forwarded. Title writes are bounded to 4 KiB UTF-8 at the common parser and

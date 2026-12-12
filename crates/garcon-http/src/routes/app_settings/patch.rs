@@ -11,11 +11,11 @@ use garcon_contract::{
     },
     settings::{
         AGENT_COMMAND_SETTING_KEYS, APP_TITLE_MAX_LENGTH, AgentCommandsFeatureSettings,
-        GENERATION_UI_SETTING_KEYS, generation_selection_executor_error,
-        normalize_agent_switch_compaction_ui_settings, normalize_chat_title_ui_settings,
-        normalize_commit_message_ui_settings, normalize_prompt_refinement_ui_settings,
-        normalize_remote_feature_settings, normalize_ticket_chat_ui_settings,
-        parse_executor_project_preferences_patch,
+        CliSearchFeatures, CliSearchSettings, GENERATION_UI_SETTING_KEYS,
+        generation_selection_executor_error, normalize_agent_switch_compaction_ui_settings,
+        normalize_chat_title_ui_settings, normalize_commit_message_ui_settings,
+        normalize_prompt_refinement_ui_settings, normalize_remote_feature_settings,
+        normalize_ticket_chat_ui_settings, parse_executor_project_preferences_patch,
     },
     ticket_chat::{TICKET_CHAT_TOKENS, TicketChatPromptError, ticket_chat_prompt_error},
 };
@@ -28,7 +28,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{http_route_types::RouteResponse, json_route::json_response};
 
-use super::{AppSettingsHost, AppSettingsSnapshot, SearchSettingsError};
+use super::{AppSettingsHost, SearchSettingsError};
 
 struct InvalidPatch {
     code: &'static str,
@@ -97,6 +97,7 @@ pub(super) async fn apply(
     }
     context.assert_current()?;
     let mutation_host = host.clone();
+    let reply_settings = settings.clone();
     let rejected = context
         .workspace_write(async move {
             if let Some(enabled) = transcript_search {
@@ -132,9 +133,23 @@ pub(super) async fn apply(
         return Ok(reply);
     }
     #[derive(Serialize)]
-    struct Updated {
+    struct Updated<T> {
         success: bool,
-        settings: AppSettingsSnapshot,
+        settings: T,
+    }
+    if context.is_forwarded_cli() {
+        return Ok(json_response(
+            StatusCode::OK,
+            &Updated {
+                success: true,
+                settings: CliSearchSettings {
+                    version: reply_settings.snapshot().remote_settings_version,
+                    features: CliSearchFeatures {
+                        transcript_search: reply_settings.feature_settings().transcript_search,
+                    },
+                },
+            },
+        )?);
     }
     Ok(json_response(
         StatusCode::OK,

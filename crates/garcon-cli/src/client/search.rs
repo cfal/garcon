@@ -6,7 +6,7 @@ use garcon_contract::{
         parse_transcript_search_rebuild_response, parse_transcript_search_status_response,
     },
     native_session_lookup::{NativeSessionLookupRequest, parse_native_session_lookup_response},
-    settings::{RemoteSettingsSnapshot, normalize_remote_settings_snapshot},
+    settings::CliSearchSettings,
     workspace_reads::{CHAT_SEARCH_PAGE_PATH, SearchTranscriptsPage, SearchTranscriptsRequest},
 };
 use garcon_js::json;
@@ -147,7 +147,7 @@ impl GarconClient {
         &self,
         enabled: bool,
         signal: Option<&CancellationToken>,
-    ) -> Result<RemoteSettingsSnapshot, GarconClientError> {
+    ) -> Result<CliSearchSettings, GarconClientError> {
         let phase = CliErrorPhase::ChatSearch;
         let invalid = || {
             response_error(
@@ -169,16 +169,15 @@ impl GarconClient {
                     None,
                 )
                 .await?;
-            let raw = &value["settings"];
-            if value["success"] != true
-                || raw["features"]["transcriptSearch"]["enabled"].as_bool() != Some(enabled)
-            {
+            if value["success"] != true {
                 return Err(invalid().into());
             }
-            Ok(normalize_remote_settings_snapshot(raw)
-                .map_err(|error| invalid().with_cause(error))?
-                .filter(|value| value.features.transcript_search.enabled == enabled)
-                .ok_or_else(invalid)?)
+            let settings: CliSearchSettings = serde_json::from_value(value["settings"].clone())
+                .map_err(|error| invalid().with_cause(error))?;
+            if settings.features.transcript_search.enabled != enabled {
+                return Err(invalid().into());
+            }
+            Ok(settings)
         })
         .await
     }

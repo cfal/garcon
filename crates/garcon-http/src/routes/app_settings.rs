@@ -2,8 +2,9 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use garcon_contract::settings::{
-    EffectiveGenerationProjection, EffectiveGenerationSettingsWireResponse, RecentAgentSetting,
-    RemoteExecutionDefaults, RemoteFeatureSettings, RemotePathSettings, RemoteTelegramStatus,
+    CliExecutionSettings, EffectiveGenerationProjection, EffectiveGenerationSettingsWireResponse,
+    RecentAgentSetting, RemoteExecutionDefaults, RemoteFeatureSettings, RemotePathSettings,
+    RemoteTelegramStatus,
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_stores::settings::{SettingsFeaturePatch, SettingsStore};
@@ -69,10 +70,20 @@ pub fn create_app_settings_routes(
 ) -> RouteMap<Route> {
     let get = Route::new(RouteMetadata::default(), {
         let host = host.clone();
-        move |_, _, _| {
+        let settings = settings.clone();
+        move |_, _, context| {
             let host = host.clone();
+            let settings = settings.clone();
             async move {
                 async {
+                    if context.is_forwarded_cli() {
+                        return Ok(json_response(
+                            StatusCode::OK,
+                            &CliExecutionSettings {
+                                execution_defaults: settings.snapshot().execution_defaults.clone(),
+                            },
+                        )?);
+                    }
                     Ok(json_response(
                         StatusCode::OK,
                         &host.remote_settings_snapshot().await?,

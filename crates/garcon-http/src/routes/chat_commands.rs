@@ -275,6 +275,11 @@ pub fn create_chat_run_routes(
             let value = read_json_body(Request::from_parts(parts, &mut body)).await?;
             let result = async {
                 let mut input = parse_agent_run_command_request(&value).map_err(validation)?;
+                if context.is_forwarded_cli() {
+                    input.permission_fallback_policy = Some(
+                        garcon_contract::chat_command_contracts::PermissionFallbackPolicy::RequireExplicitBypass,
+                    );
+                }
                 validate_attachments(&mut input.images)?;
                 if input.handoff.is_some() {
                     body.disable_idle_timeout();

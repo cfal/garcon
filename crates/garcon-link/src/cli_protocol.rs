@@ -5,6 +5,7 @@ use garcon_contract::executors::{is_executor_id, is_remote_executor_id};
 use garcon_contract::script_permissions::{
     CliPermissionKey, CliTargetScope, EffectiveCliPermissions,
 };
+use garcon_contract::tags::normalize_tags;
 use garcon_js::json::{Opaque, as_number, is_truthy, stringify};
 use garcon_js::{sort_object_keys, utf16};
 use indexmap::IndexMap;
@@ -141,6 +142,7 @@ pub fn cli_target_check(operation: CliOperation) -> CliTargetCheck {
         "GET /api/v1/chats"
         | "POST /api/v1/chats/search"
         | "GET /api/v1/chats/search/status"
+        | "GET /api/v1/preambles"
         | "GET /api/v1/scheduled-prompts"
         | "POST /api/v1/scheduled-prompts"
         | "PUT /api/v1/scheduled-prompts"
@@ -173,8 +175,8 @@ pub fn assert_cli_grants(
         "GET /api/v1/executors"
         | "GET /api/v1/models"
         | "GET /api/v1/app/settings"
-        | "GET /api/v1/preambles"
         | "POST /api/v1/chats/lookup-native-session" => &[ChatMetadata],
+        "GET /api/v1/preambles" => &[ChatMetadata, WorkspaceRead],
         "PUT /api/v1/app/session-name"
         | "PUT /api/v1/chats/pin"
         | "PUT /api/v1/chats/archive"
@@ -233,6 +235,29 @@ pub fn assert_cli_grants(
             "The executor's CLI grants do not allow this operation",
         ));
     }
+    if operation == "POST /api/v1/chats/start" && body["origin"] != "cli" {
+        return Err(denied("Forwarded chat starts must have CLI origin"));
+    }
+    if operation == "POST /api/v1/chats/run" {
+        if body["tagsToAdd"]
+            .as_array()
+            .is_some_and(|tags| !normalize_tags(tags).is_empty())
+            && !(permissions.allows(ChatMetadata) && permissions.allows(Maintenance))
+        {
+            return Err(denied(
+                "Changing chat tags requires chat metadata and maintenance grants",
+            ));
+        }
+    }
+    if matches!(
+        operation,
+        "POST /api/v1/chats/run" | "POST /api/v1/chats/steer"
+    ) && !body["questionReply"].is_null()
+    {
+        return Err(denied(
+            "Structured question replies are not available through forwarded CLI",
+        ));
+    }
     match cli_target_check(request.operation) {
         CliTargetCheck::Workspace
             if permissions.scope != CliTargetScope::AllExecutors
@@ -283,8 +308,11 @@ mod grants_tests {
                 "PUT /api/v1/app/settings" => {
                     json!({"features":{"transcriptSearch":{"enabled":true}}})
                 }
-                "POST /api/v1/chats/start"
-                | "POST /api/v1/chats/lookup-native-session"
+                "POST /api/v1/chats/start" => json!({"executorId":"local","origin":"cli"}),
+                "POST /api/v1/chats/run" => {
+                    json!({"permissionFallbackPolicy":"require-explicit-bypass"})
+                }
+                "POST /api/v1/chats/lookup-native-session"
                 | "POST /api/v1/tickets/project-default" => json!({"executorId":"local"}),
                 operation if operation.starts_with("POST /api/v1/chats/") => json!({}),
                 _ => Value::Null,
@@ -343,13 +371,23 @@ mod grants_tests {
         })).unwrap();
         let effective = permissions.resolve(&CliDefaults::default(), false);
         assert!(
-            assert_cli_grants(&request("POST /api/v1/chats/run", json!({})), &effective).is_ok()
+            assert_cli_grants(
+                &request(
+                    "POST /api/v1/chats/run",
+                    json!({
+                        "permissionFallbackPolicy":"require-explicit-bypass"
+                    })
+                ),
+                &effective
+            )
+            .is_ok()
         );
         assert!(
             assert_cli_grants(
                 &request(
                     "POST /api/v1/chats/run",
-                    json!({"handoff":{"target":{"executorId":"local"}}})
+                    json!({"handoff":{"target":{"executorId":"local"}},
+                        "permissionFallbackPolicy":"require-explicit-bypass"})
                 ),
                 &effective
             )
@@ -364,6 +402,65 @@ mod grants_tests {
                 &effective
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn forwarded_chat_commands_enforce_nested_effects() {
+        let policy: CliPermissions = serde_json::from_value(json!({
+            "mode":"custom", "rules":{"execution":"allow", "control":"allow", "chat_metadata":"allow"}
+        })).unwrap();
+        let partial = policy.resolve(&CliDefaults::default(), false);
+        let full = CliPermissions::from_legacy(true).resolve(&CliDefaults::default(), false);
+        let start = "POST /api/v1/chats/start";
+        let run = "POST /api/v1/chats/run";
+        for (operation, body) in [
+            (start, json!({"executorId":"local","origin":"interactive"})),
+            (
+                run,
+                json!({"permissionFallbackPolicy":"require-explicit-bypass","questionReply":{}}),
+            ),
+            ("POST /api/v1/chats/steer", json!({"questionReply":{}})),
+        ] {
+            assert_eq!(
+                assert_cli_grants(&request(operation, body), &full)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::CLI_ACCESS_DENIED,
+                "{operation}"
+            );
+        }
+        let tagged = request(
+            run,
+            json!({"permissionFallbackPolicy":"require-explicit-bypass","tagsToAdd":["Review"]}),
+        );
+        assert_eq!(
+            assert_cli_grants(&tagged, &partial).unwrap_err().code,
+            ErrorCode::CLI_ACCESS_DENIED
+        );
+        assert!(assert_cli_grants(&tagged, &full).is_ok());
+        assert!(
+            assert_cli_grants(
+                &request(
+                    run,
+                    json!({"permissionFallbackPolicy":"require-explicit-bypass","tagsToAdd":[""]})
+                ),
+                &partial
+            )
+            .is_ok()
+        );
+        assert!(
+            assert_cli_grants(
+                &request(start, json!({"executorId":"local","origin":"cli"})),
+                &partial
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            assert_cli_grants(&request("GET /api/v1/preambles", Value::Null), &partial)
+                .unwrap_err()
+                .code,
+            ErrorCode::CLI_ACCESS_DENIED
         );
     }
 
