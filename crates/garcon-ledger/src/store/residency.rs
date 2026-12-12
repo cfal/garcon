@@ -1,4 +1,4 @@
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 use indexmap::IndexMap;
 use tokio::sync::Notify;
@@ -587,6 +587,34 @@ impl TranscriptLedgerStore {
             return Err(failure);
         }
         slot.existing_view()
+    }
+
+    pub fn directory_for_pin(&self, key: &LedgerKey, pin: &LedgerPin) -> LedgerResult<PathBuf> {
+        self.require_open()?;
+        let state = self.state.borrow();
+        let cache = &state.connections;
+        let residency = &cache.residency;
+        residency.require_admitting()?;
+        let chat_id = key.chat_id();
+        let slot = residency.live_chat(chat_id)?;
+        if &slot.key != key
+            || !slot
+                .pins
+                .as_ref()
+                .is_some_and(|pins| Rc::ptr_eq(pins, &pin.0))
+        {
+            return Err(Admission::Retired.into());
+        }
+        if let Some(failure) = state
+            .fences
+            .read_failure(chat_id)
+            .or_else(|| state.fences.write_failure(chat_id))
+            .or_else(|| cache.open_failure(chat_id))
+        {
+            return Err(failure);
+        }
+        let entry = cache.entries.get(chat_id).ok_or(Admission::NotInstalled)?;
+        Ok(PathBuf::from(&entry.directory))
     }
 }
 

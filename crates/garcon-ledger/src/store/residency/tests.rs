@@ -70,6 +70,31 @@ fn error<T>(result: LedgerResult<T>) -> Box<dyn std::error::Error> {
 }
 
 #[tokio::test]
+async fn sidecar_directory_requires_the_matching_installed_live_pin() {
+    managed(async |root, store| {
+        let key = store.register_chat_key("one").unwrap();
+        let other = store.register_chat_key("two").unwrap();
+        let pin = store.ensure_open_pinned(&key).await.unwrap();
+        let other_pin = store.ensure_open_pinned(&other).await.unwrap();
+        assert_eq!(
+            store.directory_for_pin(&key, &pin).unwrap(),
+            root.join("one")
+        );
+        assert_eq!(
+            error(store.directory_for_pin(&key, &other_pin)).downcast_ref(),
+            Some(&Admission::Retired)
+        );
+        let deleting = store.begin_checkout(&key, CheckoutReason::Delete).unwrap();
+        assert_eq!(
+            error(store.directory_for_pin(&key, &pin)).downcast_ref(),
+            Some(&Admission::Retired)
+        );
+        store.cancel_checkout(deleting).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn one_writer_survives_idle_pressure_and_preserves_the_full_mirror_after_rehydration() {
     managed(async |root, store| {
         let active = store.register_chat_key("active").unwrap();
