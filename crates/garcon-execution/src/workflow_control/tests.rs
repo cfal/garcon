@@ -55,7 +55,7 @@ fn workflow_attempt_identity_is_deterministic_and_contributes_to_existing_comman
     let payload = payload.as_value();
     assert_eq!(payload["workflow"]["runId"], identity.run_id);
     assert_eq!(payload["workflow"]["operationId"], identity.operation_id);
-    assert_eq!(payload["workflow"]["attempt"], 1);
+    assert_eq!(payload["workflow"]["attempt"], 1.0);
     assert_eq!(
         payload["workflow"]["approvedBy"],
         "account:synthetic-operator"

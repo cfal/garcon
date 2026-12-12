@@ -50,14 +50,14 @@ async fn checked_schedule_mutations_refuse_revoked_authority_before_persisting()
         Ok(())
     };
     assert_eq!(
-        code(
-            f.scheduler
-                .create_checked(0, &definition, revoke_before_write)
-                .await
-                .unwrap_err()
-                .as_ref()
-        ),
-        "CLI_ACCESS_DENIED"
+        f.scheduler
+            .create_checked(0, &definition, revoke_before_write)
+            .await
+            .unwrap_err()
+            .downcast_ref::<DomainError>()
+            .unwrap()
+            .code,
+        ErrorCode::CLI_ACCESS_DENIED
     );
     assert_eq!(f.store.revision(), 0);
     let id = f

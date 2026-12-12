@@ -437,7 +437,7 @@ async fn imported_script_child_completion_preserves_correlation_without_the_outp
     assert_eq!(detail["nativeResultInput"], true);
     assert_eq!(detail["type"], "script-outcome");
     assert_eq!(detail["requestViewId"], VIEW);
-    assert_eq!(detail["requestOrdinal"], 72);
+    assert_eq!(detail["requestOrdinal"], 72.0);
     assert!(!detail.to_string().contains("synthetic-private-output"));
 }
 
