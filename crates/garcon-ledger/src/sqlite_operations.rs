@@ -206,6 +206,12 @@ impl SqliteError {
     pub fn new(error: rusqlite::Error) -> Self {
         Self(Rc::new(error))
     }
+
+    pub(crate) fn needs_rollback(&self) -> bool {
+        self.0
+            .sqlite_error()
+            .is_some_and(|error| error.extended_code == ffi::SQLITE_READONLY_ROLLBACK)
+    }
 }
 
 impl fmt::Display for SqliteError {

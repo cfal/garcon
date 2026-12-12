@@ -1,9 +1,7 @@
-use std::collections::HashSet;
-
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 
 use crate::{
-    errors::LedgerError,
+    connection_setup::check_schema_tables,
     sqlite_operations::{LedgerResult, as_error, run_transaction},
 };
 
@@ -35,29 +33,11 @@ pub fn create_schema(db: &Connection) -> LedgerResult<()> {
 }
 
 pub fn check_schema(db: &Connection) -> LedgerResult<()> {
-    let version = db
-        .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-        .optional()
-        .map_err(as_error)?
-        .unwrap_or(0);
-    if version != LEDGER_V4_SCHEMA_VERSION {
-        return Err(LedgerError::Schema(format!(
-            "Unsupported transcript ledger schema version {version}"
-        ))
-        .into());
-    }
-    let mut required: HashSet<&str> = REQUIRED_TABLES.into_iter().collect();
-    let mut statement = db
-        .prepare_cached("SELECT name FROM sqlite_master WHERE type = 'table'")
-        .map_err(as_error)?;
-    let names = statement
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(as_error)?;
-    for name in names {
-        required.remove(name.map_err(as_error)?.as_str());
-    }
-    if !required.is_empty() {
-        return Err(LedgerError::Schema("Transcript ledger schema is incomplete".into()).into());
-    }
-    Ok(())
+    check_schema_tables(
+        db,
+        LEDGER_V4_SCHEMA_VERSION..=LEDGER_V4_SCHEMA_VERSION,
+        REQUIRED_TABLES,
+        "SELECT name FROM sqlite_master WHERE type = 'table'",
+    )
+    .map(drop)
 }

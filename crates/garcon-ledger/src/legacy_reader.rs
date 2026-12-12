@@ -61,32 +61,36 @@ impl LegacyLedgerReader {
         if self.after >= self.through {
             return Ok(None);
         }
-        let page = read_bounded_stored_page(
-            legacy(&self.db),
-            &self.view.view_id,
-            self.after,
-            self.through,
-        )?;
-        for row in &page.rows {
-            self.after += 1;
-            if row.ordinal.0 != self.after as f64 {
-                return Err(LedgerError::Schema(
-                    "Legacy transcript rows are not contiguous".into(),
-                )
-                .into());
-            }
-        }
-        if page.rows.is_empty() {
-            return Err(
-                LedgerError::Schema("Legacy transcript rows end before their head".into()).into(),
-            );
-        }
-        Ok(Some(page.rows))
+        let rows = read_contiguous_page(&self.db, &self.view, self.after, self.through)?;
+        self.after += rows.len() as u64;
+        Ok(Some(rows))
     }
 
     pub fn close(self) -> LedgerResult<()> {
         self.db.close().map_err(|(_, error)| as_error(error))
     }
+}
+
+pub(crate) fn read_contiguous_page(
+    db: &Connection,
+    view: &TranscriptView,
+    after: u64,
+    through: u64,
+) -> LedgerResult<Vec<StoredLedgerRow>> {
+    let page = read_bounded_stored_page(legacy(db), &view.view_id, after, through)?;
+    if page.rows.is_empty() {
+        return Err(
+            LedgerError::Schema("Legacy transcript rows end before their head".into()).into(),
+        );
+    }
+    for (ordinal, row) in (after + 1..).zip(&page.rows) {
+        if row.ordinal.0 != ordinal as f64 {
+            return Err(
+                LedgerError::Schema("Legacy transcript rows are not contiguous".into()).into(),
+            );
+        }
+    }
+    Ok(page.rows)
 }
 
 fn legacy(db: &Connection) -> LedgerDatabase<'_> {

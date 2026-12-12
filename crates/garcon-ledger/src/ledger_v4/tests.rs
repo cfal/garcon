@@ -5,10 +5,10 @@ use garcon_contract::{
     preambles::PendingPreambleBoundary,
     transcript_anchor_page::TranscriptAnchorDirection,
 };
-use garcon_interface::producer::AgentEstablishedSession;
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
+use super::test_support::{AT, ended, insert_legacy_rows, notice, session, ticket};
 use super::*;
 use crate::{
     anchor_page::{AnchorBatchStop, AnchorScanInput, AnchorScanProgress, read_anchor_batch},
@@ -17,8 +17,8 @@ use crate::{
     connection_entry::LedgerDatabase,
     connection_setup::create_legacy_schema,
     contracts::{
-        LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, TranscriptView,
-        TranscriptViewId, TranscriptViewStatus, transcript_view_id,
+        LedgerRowData, LedgerRowDraft, NativeActivityProviderWatermark, RunOrigin, RunOutcome,
+        TranscriptView, TranscriptViewId, TranscriptViewStatus, transcript_view_id,
     },
     directories::LedgerFormat,
     input_composition::ResendCache,
@@ -28,27 +28,15 @@ use crate::{
     projection::read_preview_edges,
     raw_page::read_raw_page,
     session_query::find_current_session,
-    sqlite_operations::{bind_ordinal, next_ordinal, run_transaction},
+    sqlite_operations::{next_ordinal, run_transaction},
     staging_views::{BoundedPage, encode_drafts, insert_encoded_rows, read_bounded_stored_page},
     ticket_outcome_query::find_ticket_outcome_ordinal,
 };
 
-const AT: &str = "2026-12-01T00:00:00.000Z";
 const VIEW: &str = "parity-view";
 
 fn view_id() -> TranscriptViewId {
     transcript_view_id(VIEW).unwrap()
-}
-
-fn notice(detail: Value) -> LedgerRowDraft {
-    LedgerRowDraft {
-        at: AT.into(),
-        provider_meta: None,
-        data: LedgerRowData::Notice {
-            message: "synthetic".into(),
-            detail: LedgerNoticeDetail::Other(detail.into()),
-        },
-    }
 }
 
 fn provider(message: Value) -> LedgerRowDraft {
@@ -63,32 +51,6 @@ fn provider(message: Value) -> LedgerRowDraft {
 
 fn assistant(content: &str) -> LedgerRowDraft {
     provider(json!({"type": "assistant-message", "timestamp": AT, "content": content}))
-}
-
-fn session(id: &str) -> LedgerRowDraft {
-    LedgerRowDraft {
-        at: AT.into(),
-        provider_meta: None,
-        data: LedgerRowData::Session {
-            detail: AgentEstablishedSession {
-                agent_session_id: id.into(),
-                native_session: None,
-                native_seed_receipt: None,
-            },
-        },
-    }
-}
-
-fn ended(outcome: RunOutcome, origin: RunOrigin) -> LedgerRowDraft {
-    LedgerRowDraft {
-        at: AT.into(),
-        provider_meta: None,
-        data: LedgerRowData::RunEnded {
-            outcome,
-            origin,
-            error: None,
-        },
-    }
 }
 
 fn input(
@@ -130,14 +92,6 @@ fn selection(ownership_epoch: &str, selection_revision: u64) -> PendingPreambleB
         ownership_epoch: ownership_epoch.into(),
         selection_revision,
     }
-}
-
-fn ticket(request_view_id: &str, request_ordinal: Value) -> LedgerRowDraft {
-    notice(json!({
-        "type": "ticket-command-outcome", "command": "create", "ref": "synthetic", "status": "ok",
-        "ticketId": "G-1", "revision": 1, "requestViewId": request_view_id,
-        "requestOrdinal": request_ordinal,
-    }))
 }
 
 fn transcript() -> Vec<LedgerRowDraft> {
@@ -185,21 +139,7 @@ fn legacy_ledger(rows: &[LedgerRowDraft]) -> Connection {
         params![VIEW, AT],
     )
     .unwrap();
-    for (index, row) in encode_drafts(rows).unwrap().iter().enumerate() {
-        db.execute(
-            "INSERT INTO transcript_rows(view_id, ordinal, kind, at, client_message_id, payload_json)
-             VALUES (?, ?, ?, ?, ?, ?)",
-            params![
-                VIEW,
-                bind_ordinal(index as u64 + 1),
-                row.draft.data.kind(),
-                row.draft.at,
-                row.encoded.client_message_id,
-                row.encoded.payload_json,
-            ],
-        )
-        .unwrap();
-    }
+    insert_legacy_rows(&db, VIEW, 1, rows);
     db
 }
 
@@ -503,6 +443,79 @@ fn lookup_tables_answer_the_legacy_json_queries() {
             has_preamble_boundary_proof(legacy(legacy_db), &view_id(), &boundary).unwrap(),
             "{boundary:?}"
         );
+    }
+}
+
+#[test]
+fn provider_activity_watermarks_match_legacy_at_each_append_prefix() {
+    let legacy_db = legacy_ledger(&[]);
+    let v4_db = v4_ledger();
+    let view = view_id();
+    let assert_prefix = |head, watermark: Option<&NativeActivityProviderWatermark>| {
+        for content_start in 1..=head + 1 {
+            let expected = watermark.filter(|mark| mark.ordinal >= content_start);
+            for database in [legacy(&legacy_db), v4(&v4_db)] {
+                let actual =
+                    read_provider_activity_watermark(database, &view, content_start).unwrap();
+                assert_eq!(
+                    actual.as_ref(),
+                    expected,
+                    "{:?} prefix {head}, content start {content_start}",
+                    database.format
+                );
+            }
+        }
+    };
+    let cases = [
+        (notice(json!({})), false),
+        (input(Some("submitted"), None), false),
+        (session("native"), true),
+        (assistant("reply"), true),
+        (ended(RunOutcome::Finished, RunOrigin::Core), false),
+        (ended(RunOutcome::Finished, RunOrigin::Provider), true),
+        (input(None, None), true),
+        (notice(json!({"type": "chat-id-request"})), true),
+        (
+            notice(json!({"type": "agent-start-outcome", "nativeResultInput": true})),
+            true,
+        ),
+        (
+            notice(json!({"type": "agent-start-outcome", "nativeResultInput": false})),
+            false,
+        ),
+        (
+            notice(json!({"type": "agent-start-outcome", "nativeResultInput": 1})),
+            false,
+        ),
+        (
+            notice(json!({"type": "chat-id-discovery-failure", "reason": "disabled"})),
+            true,
+        ),
+        (
+            notice(json!({"type": "chat-id-discovery-failure", "reason": "other"})),
+            false,
+        ),
+        (
+            notice(json!({"type": "garcon-command-rejection-input"})),
+            true,
+        ),
+    ];
+    assert_prefix(0, None);
+    let mut watermark = None;
+    let count = cases.len();
+    for (index, (mut draft, advances)) in cases.into_iter().enumerate() {
+        let ordinal = index as u64 + 1;
+        draft.at = format!("2026-12-01T00:00:{:02}.000Z", count - index);
+        let rows = std::slice::from_ref(&draft);
+        insert_legacy_rows(&legacy_db, VIEW, ordinal, rows);
+        append(&v4_db, rows, ordinal);
+        if advances {
+            watermark = Some(NativeActivityProviderWatermark {
+                ordinal,
+                at: draft.at,
+            });
+        }
+        assert_prefix(ordinal, watermark.as_ref());
     }
 }
 
@@ -1164,6 +1177,52 @@ fn insert_block(db: &Connection, start: u64, rows: &[LedgerRowDraft]) {
 }
 
 #[test]
+fn bounded_pages_defer_singletons_before_reading_their_payloads() {
+    for (size, resumed_ordinals, exhausted) in [
+        (4 * 1024 * 1024 - 16 * 1024, &[2, 3][..], true),
+        (4 * 1024 * 1024, &[2][..], false),
+    ] {
+        let db = v4_ledger();
+        insert_block(&db, 1, &[assistant(&"s".repeat(32 * 1024))]);
+        insert_block(&db, 2, &[assistant(&"x".repeat(size))]);
+        append(&db, &[assistant("tail")], 3);
+        let frame: Vec<u8> = db
+            .query_row(
+                "SELECT payload_zstd FROM transcript_blocks WHERE id & 4294967295 = 2",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let mut corrupt = frame.clone();
+        *corrupt.last_mut().unwrap() ^= 1;
+        let update = "UPDATE transcript_blocks SET payload_zstd = ? WHERE id & 4294967295 = 2";
+        assert_eq!(db.execute(update, [corrupt]).unwrap(), 1);
+
+        let ordinals = |page: &BoundedPage<StoredLedgerRow>| {
+            page.rows
+                .iter()
+                .map(|row| row.ordinal.0 as u64)
+                .collect::<Vec<_>>()
+        };
+        let first = page(v4(&db), 0, 3);
+        assert_eq!(ordinals(&first), [1]);
+        assert!(!first.exhausted);
+        let error = read_bounded_stored_page(v4(&db), &view_id(), 1, 3).unwrap_err();
+        assert!(undecodable(error.as_ref()), "{error}");
+
+        assert_eq!(db.execute(update, [frame]).unwrap(), 1);
+        let resumed = page(v4(&db), 1, 3);
+        assert_eq!(ordinals(&resumed).as_slice(), resumed_ordinals);
+        assert_eq!(resumed.exhausted, exhausted);
+        if !exhausted {
+            let tail = page(v4(&db), 2, 3);
+            assert_eq!(ordinals(&tail), [3]);
+            assert!(tail.exhausted);
+        }
+    }
+}
+
+#[test]
 fn a_bounded_ascending_read_fails_when_its_range_stops_short_of_later_rows() {
     let db = v4_ledger();
     append(&db, &notices(132), 1);
@@ -1258,12 +1317,74 @@ fn a_tail_row_inside_the_sealed_range_never_becomes_the_head() {
     assert!(next_ordinal(v4(&db), VIEW).is_err());
 }
 
-#[cfg(target_os = "linux")]
+#[test]
+fn a_kind_scan_loads_notices_and_checks_gaps_without_reading_unrelated_large_payloads() {
+    let db = v4_ledger();
+    let large = crate::blocks::BLOCK_MAX_PAYLOAD_BYTES + 1;
+    append(
+        &db,
+        &[
+            assistant(&incompressible(large)),
+            notice(json!({"body": "n".repeat(large)})),
+        ],
+        1,
+    );
+    assert_eq!(seal(&db), 2);
+    assert_eq!(block_count(&db), 2);
+    append(
+        &db,
+        &[
+            assistant(&"x".repeat(large)),
+            notice(json!({"type": "tail"})),
+        ],
+        3,
+    );
+
+    let view = ViewRows::open(&db, VIEW).unwrap().unwrap();
+    let expected = [view.row(2).unwrap().unwrap(), view.row(4).unwrap().unwrap()];
+    let mut frame = db
+        .query_row(
+            "SELECT payload_zstd FROM transcript_blocks WHERE id & 4294967295 = 1",
+            [],
+            |row| row.get::<_, Vec<u8>>(0),
+        )
+        .unwrap();
+    *frame.last_mut().unwrap() ^= 1;
+    db.execute(
+        "UPDATE transcript_blocks SET payload_zstd = ? WHERE id & 4294967295 = 1",
+        [frame],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE transcript_rows SET payload_json = CAST(x'ff' AS TEXT) WHERE id & 4294967295 = 3",
+        [],
+    )
+    .unwrap();
+    assert!(view.row(1).is_err());
+    assert!(view.row(3).is_err());
+
+    let collect_notices = || {
+        let mut found = Vec::new();
+        view.ascending_kind(0, 4, "notice", &mut |row| {
+            found.push(row);
+            Ok(())
+        })
+        .map(|()| found)
+    };
+    assert_eq!(collect_notices().unwrap(), expected);
+    assert_eq!(
+        db.execute("DELETE FROM transcript_rows WHERE id & 4294967295 = 3", [])
+            .unwrap(),
+        1
+    );
+    let error = collect_notices().unwrap_err();
+    assert!(undecodable(error.as_ref()), "{error}");
+}
+
 fn incompressible(length: usize) -> String {
     incompressible_from(0x2545_f491_4f6c_dd1d, length)
 }
 
-#[cfg(target_os = "linux")]
 fn incompressible_from(seed: u64, length: usize) -> String {
     let mut state = seed | 1;
     (0..length)

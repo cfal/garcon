@@ -7,13 +7,14 @@ use garcon_js::{InvalidTimeValue, parse_iso_timestamp};
 use rusqlite::{OptionalExtension, params};
 
 use crate::{
+    codec::decode_stored_ledger_row,
     connection_entry::LedgerDatabase,
     contracts::{
         LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, LedgerUserInputDetail, TranscriptViewId,
     },
     directories::LedgerFormat,
     errors::LedgerCodecError,
-    ledger_v4::{has_preamble_boundary, preamble_boundary_key, view_seq},
+    ledger_v4::{corrupt_storage, lookup_row, preamble_boundary_key, preamble_boundary_ordinal},
     sqlite_operations::{LedgerResult, as_error, bind_ordinal},
 };
 
@@ -32,9 +33,21 @@ pub(crate) fn has_preamble_boundary_proof(
     let db = database.db;
     let key = preamble_boundary_key(boundary);
     if database.format == LedgerFormat::V4 {
-        return match view_seq(db, view_id.as_str())? {
-            Some(seq) => has_preamble_boundary(db, seq, key),
-            None => Ok(false),
+        let Some(row) = lookup_row(db, view_id.as_str(), |seq| {
+            preamble_boundary_ordinal(db, seq, key)
+        })?
+        else {
+            return Ok(false);
+        };
+        return match decode_stored_ledger_row(&row)?.data {
+            LedgerRowData::UserInput { detail }
+                if detail.preamble_boundary.as_ref() == Some(boundary) =>
+            {
+                Ok(true)
+            }
+            _ => Err(corrupt_storage(
+                "Transcript preamble proof does not match its input",
+            )),
         };
     }
     if let Some(selection_revision) = key.selection_revision {

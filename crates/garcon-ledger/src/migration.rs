@@ -28,6 +28,7 @@ pub use coordinator::LedgerMigration;
 pub use failure::{FailureKind, MigrationFailure};
 pub use files::{ChatFiles, FileIdentity, SourceGeneration};
 pub use progress::MigrationProgress;
+pub(crate) use recovery::validate_pending_migration;
 pub use verifier::{IndependentVerifier, MigrationVerifier};
 pub use worker::{FREE_SPACE_HEADROOM_BYTES, FreeSpaceProbe};
 

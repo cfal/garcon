@@ -12,7 +12,6 @@ use garcon_contract::{
     chat_types::{UserMessage, parse_chat_message},
     preambles::PendingPreambleBoundary,
 };
-use garcon_interface::producer::AgentEstablishedSession;
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
@@ -28,18 +27,18 @@ use super::{
 use crate::{
     codec::StoredLedgerRow,
     connection_setup::create_legacy_schema,
-    contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome},
+    contracts::{LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome},
     directories::{LEGACY_LEDGER_FILENAME, LedgerFormat, V4_LEDGER_FILENAME},
     errors::LedgerError,
     input_submission::input_detail,
-    ledger_v4::ViewRows,
+    ledger_v4::{
+        ViewRows,
+        test_support::{AT, ended, insert_legacy_rows as insert_rows, notice, session, ticket},
+    },
     legacy_reader::LegacyLedgerReader,
-    sqlite_operations::bind_ordinal,
-    staging_views::encode_drafts,
     store::{TranscriptLedgerStore, TranscriptLedgerStoreOptions},
 };
 
-pub(super) const AT: &str = "2026-12-01T00:00:00.000Z";
 pub(super) const WAIT: Duration = Duration::from_secs(20);
 
 #[test]
@@ -96,17 +95,6 @@ impl CutoverGate {
     }
 }
 
-pub(super) fn notice(detail: Value) -> LedgerRowDraft {
-    LedgerRowDraft {
-        at: AT.into(),
-        provider_meta: None,
-        data: LedgerRowData::Notice {
-            message: "synthetic".into(),
-            detail: LedgerNoticeDetail::Other(detail.into()),
-        },
-    }
-}
-
 pub(super) fn provider(message: Value) -> LedgerRowDraft {
     LedgerRowDraft {
         at: AT.into(),
@@ -119,32 +107,6 @@ pub(super) fn provider(message: Value) -> LedgerRowDraft {
 
 pub(super) fn assistant(content: &str) -> LedgerRowDraft {
     provider(json!({"type": "assistant-message", "timestamp": AT, "content": content}))
-}
-
-pub(super) fn session(id: &str) -> LedgerRowDraft {
-    LedgerRowDraft {
-        at: AT.into(),
-        provider_meta: None,
-        data: LedgerRowData::Session {
-            detail: AgentEstablishedSession {
-                agent_session_id: id.into(),
-                native_session: None,
-                native_seed_receipt: None,
-            },
-        },
-    }
-}
-
-pub(super) fn ended(outcome: RunOutcome, origin: RunOrigin) -> LedgerRowDraft {
-    LedgerRowDraft {
-        at: AT.into(),
-        provider_meta: None,
-        data: LedgerRowData::RunEnded {
-            outcome,
-            origin,
-            error: None,
-        },
-    }
 }
 
 pub(super) fn input(
@@ -169,14 +131,6 @@ pub(super) fn input(
         provider_meta: None,
         data: LedgerRowData::UserInput { detail },
     }
-}
-
-pub(super) fn ticket(request_view_id: &str, request_ordinal: Value) -> LedgerRowDraft {
-    notice(json!({
-        "type": "ticket-command-outcome", "command": "create", "ref": "synthetic", "status": "ok",
-        "ticketId": "G-1", "revision": 1, "requestViewId": request_view_id,
-        "requestOrdinal": request_ordinal,
-    }))
 }
 
 pub(super) fn transcript(view: &str, tail: usize) -> Vec<LedgerRowDraft> {
@@ -244,25 +198,6 @@ pub(super) fn write_legacy(
     path
 }
 
-pub(super) fn insert_rows(db: &Connection, view: &str, first: u64, rows: &[LedgerRowDraft]) {
-    for (index, row) in encode_drafts(rows).unwrap().iter().enumerate() {
-        db.execute(
-            "INSERT INTO transcript_rows(
-               view_id, ordinal, kind, at, client_message_id, payload_json
-             ) VALUES (?, ?, ?, ?, ?, ?)",
-            params![
-                view,
-                bind_ordinal(first + index as u64),
-                row.draft.data.kind(),
-                row.draft.at,
-                row.encoded.client_message_id,
-                row.encoded.payload_json,
-            ],
-        )
-        .unwrap();
-    }
-}
-
 pub(super) fn legacy_rows(path: &Path) -> Vec<StoredLedgerRow> {
     let mut reader = LegacyLedgerReader::open(path).unwrap().unwrap();
     let mut rows = Vec::new();
@@ -308,6 +243,19 @@ pub(super) fn ledger_files(directory: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+fn assert_only_ledger_and_sidecars(directory: &Path, ledger: &str) {
+    let allowed = [
+        ledger.to_owned(),
+        format!("{ledger}-wal"),
+        format!("{ledger}-shm"),
+    ];
+    assert!(directory.join(ledger).is_file());
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        assert!(allowed.contains(&name), "unexpected ledger entry: {name}");
+    }
 }
 
 pub(super) fn new_store(root: &Path) -> Rc<TranscriptLedgerStore> {
@@ -482,6 +430,7 @@ async fn uncheckpointed_wal_frames_are_recovered_before_migration() {
         let migration = LedgerMigration::start(&store, Default::default(), quick_options());
         until("migration", || migration.is_idle()).await;
         assert_eq!(migration.progress().migrated, 1);
+        assert_only_ledger_and_sidecars(&directory, V4_LEDGER_FILENAME);
         let rows = v4_rows(&directory.join(V4_LEDGER_FILENAME));
         assert_eq!(rows.len() as u64, base + 2);
         assert_eq!(rows, legacy_rows(&source));
@@ -531,6 +480,7 @@ async fn prepare_upgrades_both_legacy_schemas_with_commits_in_the_wal() {
             let migration = LedgerMigration::start(&store, Default::default(), quick_options());
             until("migration", || migration.is_idle()).await;
             assert_eq!(migration.progress().migrated, 1);
+            assert_only_ledger_and_sidecars(&root.path().join("older"), V4_LEDGER_FILENAME);
             assert_eq!(
                 v4_rows(&root.path().join("older").join(V4_LEDGER_FILENAME)),
                 rows
@@ -565,27 +515,123 @@ async fn a_held_legacy_reader_prevents_migration_until_all_wal_frames_can_be_che
         let pin = reader.unchecked_transaction().unwrap();
         assert_eq!(
             pin.query_row("SELECT COUNT(*) FROM transcript_rows", [], |row| row
-                .get::<_, u64>(0))
+                .get::<_, i64>(0))
                 .unwrap(),
             1
         );
         let writer = Connection::open(&path).unwrap();
+        writer
+            .set_db_config(
+                rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+                true,
+            )
+            .unwrap();
         insert_rows(&writer, "view", 2, &[assistant("committed after reader")]);
+        let wal = files::wal(&path);
+        let committed_wal = std::fs::read(&wal).unwrap();
+        assert!(!committed_wal.is_empty());
         let expected = legacy_rows(&path);
         assert_eq!(expected.len(), 2);
         let failure =
             prepare_source(&files, &BuildControl::new(100), &files::fsync_directory).unwrap_err();
         assert_eq!(failure.kind, FailureKind::Transient);
-        assert!(failure.message.contains("checkpoint"), "{failure}");
-        assert!(!files.v4().exists());
+        assert_eq!(
+            failure.message,
+            "Transcript ledger checkpoint did not complete"
+        );
+        assert_only_ledger_and_sidecars(&files.directory, LEGACY_LEDGER_FILENAME);
+        assert_eq!(std::fs::read(&wal).unwrap(), committed_wal);
         assert_eq!(legacy_rows(&path), expected);
         pin.commit().unwrap();
         drop(reader);
-        drop(writer);
+        writer.close().unwrap();
+        assert_eq!(std::fs::read(&wal).unwrap(), committed_wal);
         let (store, migration) = restart_and_migrate(root.path(), "held").await;
+        assert_eq!(migration.progress().migrated, 1);
+        assert_only_ledger_and_sidecars(&files.directory, V4_LEDGER_FILENAME);
         assert_eq!(v4_rows(&files.v4()), expected);
         migration.close().await;
         store.close_for_test().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_hot_legacy_journal_recovers_before_the_first_read_and_on_demand_write() {
+    run_local(async {
+        let source = tempfile::tempdir().unwrap();
+        let path = write_legacy(source.path(), "source", "view", &[assistant("committed")]);
+        let expected = legacy_rows(&path);
+        let writer = Connection::open(&path).unwrap();
+        writer
+            .execute_batch(
+                "PRAGMA journal_mode = DELETE;
+             DROP INDEX transcript_session_rows;
+             PRAGMA user_version = 2;
+             BEGIN IMMEDIATE;
+             DELETE FROM transcript_rows;",
+            )
+            .unwrap();
+        writer.cache_flush().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let files = ChatFiles::new(root.path().join("hot"));
+        std::fs::create_dir(&files.directory).unwrap();
+        for suffix in ["", "-journal"] {
+            std::fs::copy(
+                files::sidecar(&path, suffix),
+                files::sidecar(&files.legacy(), suffix),
+            )
+            .unwrap();
+        }
+        writer.execute_batch("ROLLBACK").unwrap();
+        let probe = crate::connection_setup::open_read_only(&files.legacy()).unwrap();
+        let error = probe
+            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+            .unwrap_err();
+        assert_eq!(
+            error.sqlite_error().unwrap().extended_code,
+            rusqlite::ffi::SQLITE_READONLY_ROLLBACK
+        );
+        probe.close().unwrap();
+        let store = new_store(root.path());
+        registered(&store, &["hot"]);
+        let migration = LedgerMigration::start(
+            &store,
+            Default::default(),
+            LedgerMigrationOptions {
+                startup_delay: Duration::from_secs(3600),
+                ..quick_options()
+            },
+        );
+        let key = store.capture_chat_key("hot").unwrap();
+        let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+        let view = store.current_view("hot").unwrap().unwrap();
+        assert_eq!(
+            store
+                .page("hot", &view.view_id, 10, None)
+                .unwrap()
+                .rows
+                .len(),
+            1
+        );
+        assert!(!files.v4().exists());
+        drop(pin);
+        let pin = store
+            .probe_existing_writable_pinned(&key)
+            .await
+            .unwrap()
+            .unwrap();
+        store
+            .append("hot", &view.view_id, &[assistant("next")])
+            .unwrap();
+        drop(pin);
+        migration.close().await;
+        store.close_for_test().await.unwrap();
+        assert_only_ledger_and_sidecars(&files.directory, V4_LEDGER_FILENAME);
+        let rows = v4_rows(&files.v4());
+        assert_eq!(&rows[..1], &expected);
+        assert_eq!(rows.len(), 2);
+        assert!(rows[1].payload_json.contains("next"));
     })
     .await;
 }

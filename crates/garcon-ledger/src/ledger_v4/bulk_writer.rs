@@ -1,12 +1,12 @@
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
 use rusqlite::{Connection, params};
 
 use crate::{
     blocks::BlockEncoder,
     codec::{StoredLedgerRow, decode_stored_ledger_row},
-    connection_setup::LedgerSynchronous,
-    contracts::{TranscriptView, TranscriptViewId, TranscriptViewStatus},
+    connection_setup::{LedgerSynchronous, OFF_LOOP_BUSY_TIMEOUT, truncate_checkpoint_frames},
+    contracts::{LedgerRow, TranscriptView, TranscriptViewId, TranscriptViewStatus},
     directories::prepare_v4_file,
     errors::LedgerError,
     file_stat::{RegularFileProbe, not_a_regular_file, probe_regular_file},
@@ -14,8 +14,6 @@ use crate::{
 };
 
 use super::{NewRow, TailInserter, ViewSeq, require_view_seq, schema, seal::seal_complete_blocks};
-
-const BULK_BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 
 pub struct LedgerV4BulkWriter {
     db: Connection,
@@ -43,7 +41,7 @@ impl LedgerV4BulkWriter {
         }
         prepare_v4_file(path, true)?;
         let db = Connection::open(path).map_err(as_error)?;
-        db.busy_timeout(BULK_BUSY_TIMEOUT).map_err(as_error)?;
+        db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT).map_err(as_error)?;
         schema::prepare_new_file(&db).map_err(as_error)?;
         db.execute_batch(match synchronous {
             LedgerSynchronous::Normal => {
@@ -96,20 +94,35 @@ impl LedgerV4BulkWriter {
     }
 
     pub fn append(&mut self, rows: &[StoredLedgerRow]) -> LedgerResult<()> {
+        self.append_with(
+            rows,
+            |row| Ok(decode_stored_ledger_row(row)?),
+            std::convert::identity,
+        )
+    }
+
+    pub(crate) fn append_with<E>(
+        &mut self,
+        rows: &[StoredLedgerRow],
+        mut decode: impl FnMut(&StoredLedgerRow) -> Result<LedgerRow, E>,
+        target: impl Fn(Box<dyn std::error::Error>) -> E,
+    ) -> Result<(), E> {
         let Self { db, encoder, view } = self;
         let view = view
             .as_mut()
-            .ok_or_else(|| LedgerError::Schema("Bulk ledger has no view".into()))?;
+            .ok_or_else(|| target(LedgerError::Schema("Bulk ledger has no view".into()).into()))?;
         let mut decoded = Vec::with_capacity(rows.len());
         for (index, row) in rows.iter().enumerate() {
             let ordinal = view.next_ordinal + index as u64;
             if row.view_id != view.view_id.as_str() || row.ordinal.0 != ordinal as f64 {
-                return Err(LedgerError::Schema(
-                    "Bulk ledger rows must continue their view contiguously".into(),
-                )
-                .into());
+                return Err(target(
+                    LedgerError::Schema(
+                        "Bulk ledger rows must continue their view contiguously".into(),
+                    )
+                    .into(),
+                ));
             }
-            decoded.push(decode_stored_ledger_row(row)?);
+            decoded.push(decode(row)?);
         }
         run_transaction(db, || {
             let mut inserter = TailInserter::open(db, view.view_id.as_str())?;
@@ -128,7 +141,8 @@ impl LedgerV4BulkWriter {
             inserter.finish()?;
             seal_complete_blocks(db, view.seq, encoder, usize::MAX)?;
             Ok(())
-        })?;
+        })
+        .map_err(target)?;
         view.next_ordinal += rows.len() as u64;
         Ok(())
     }
@@ -142,16 +156,7 @@ impl LedgerV4BulkWriter {
     }
 
     pub fn finish(self) -> LedgerResult<()> {
-        let frames = self
-            .db
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, i64>(2)?,
-                ))
-            })
-            .map_err(as_error);
+        let frames = truncate_checkpoint_frames(&self.db);
         let closed = self.db.close().map_err(|(_, error)| as_error(error));
         let (busy_frames, log_frames, checkpointed_frames) = frames?;
         closed?;

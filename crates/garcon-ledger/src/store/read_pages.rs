@@ -59,7 +59,7 @@ impl TranscriptLedgerStore {
                     after,
                     u64::MAX,
                     kind,
-                    RowBudget::unbounded(),
+                    RowBudget::default(),
                 );
             }
             let sql = format!(
@@ -222,7 +222,7 @@ impl TranscriptLedgerStore {
                     RowBudget {
                         limit: Some(limit),
                         payload_bytes,
-                        ..RowBudget::unbounded()
+                        ..RowBudget::default()
                     },
                 );
             }
@@ -257,14 +257,14 @@ impl TranscriptLedgerStore {
         self.read(chat_id, |entry| {
             assert_current(entry, view_id)?;
             if entry.format == LedgerFormat::V4 {
-                return read_v4_rows(
-                    &entry.db,
-                    view_id,
-                    after,
-                    through,
-                    Some("notice"),
-                    RowBudget::unbounded(),
-                );
+                let mut notices = Vec::new();
+                if let Some(view) = ViewRows::open(&entry.db, view_id.as_str())? {
+                    view.ascending_kind(after, through, "notice", &mut |row| {
+                        notices.push(decode_stored_ledger_row(&row)?);
+                        Ok(())
+                    })?;
+                }
+                return Ok(notices);
             }
             let sql = format!(
                 "SELECT {STORED_COLUMNS} FROM transcript_rows
@@ -417,7 +417,7 @@ fn read_rows_with_budget(
     let mut statement = db.prepare_cached(sql).map_err(as_error)?;
     let mut budget = RowBudget {
         payload_bytes,
-        ..RowBudget::unbounded()
+        ..RowBudget::default()
     };
     for row in statement
         .query_map(args, read_stored_row)
@@ -449,6 +449,7 @@ pub(super) fn read_v4_rows(
     Ok(budget.rows)
 }
 
+#[derive(Default)]
 pub(super) struct RowBudget {
     rows: Vec<LedgerRow>,
     bytes: usize,
@@ -457,15 +458,6 @@ pub(super) struct RowBudget {
 }
 
 impl RowBudget {
-    pub(super) fn unbounded() -> Self {
-        Self {
-            rows: Vec::new(),
-            bytes: 0,
-            limit: None,
-            payload_bytes: None,
-        }
-    }
-
     fn accept(&mut self, row: StoredLedgerRow) -> LedgerResult<ControlFlow<()>> {
         self.bytes = self.bytes.saturating_add(row.payload_json.len());
         if !self.rows.is_empty() && self.payload_bytes.is_some_and(|limit| self.bytes > limit) {

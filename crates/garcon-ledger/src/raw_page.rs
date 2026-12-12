@@ -63,41 +63,34 @@ fn read_legacy_page(
     limit: u64,
     before: Option<u64>,
 ) -> LedgerResult<Vec<StoredLedgerRow>> {
-    let stored = if let Some(before) = before {
-        db.prepare_cached(
-            "
+    let query = if before.is_some() {
+        "
         SELECT view_id, ordinal, kind, at, client_message_id, payload_json
         FROM transcript_rows
         WHERE view_id = ? AND ordinal < ?
         ORDER BY ordinal DESC
         LIMIT ?
-      ",
-        )
-        .map_err(as_error)?
-        .query_map(
-            params![view_id.as_str(), bind_ordinal(before), bind_ordinal(limit)],
-            read_stored_row,
-        )
-        .map_err(as_error)?
-        .collect::<rusqlite::Result<Vec<_>>>()
+      "
     } else {
-        db.prepare_cached(
-            "
+        "
         SELECT view_id, ordinal, kind, at, client_message_id, payload_json
         FROM transcript_rows
         WHERE view_id = ?
         ORDER BY ordinal DESC
         LIMIT ?
-      ",
-        )
-        .map_err(as_error)?
-        .query_map(
+      "
+    };
+    let mut statement = db.prepare_cached(query).map_err(as_error)?;
+    let rows = match before {
+        Some(before) => statement.query_map(
+            params![view_id.as_str(), bind_ordinal(before), bind_ordinal(limit)],
+            read_stored_row,
+        ),
+        None => statement.query_map(
             params![view_id.as_str(), bind_ordinal(limit)],
             read_stored_row,
-        )
-        .map_err(as_error)?
-        .collect::<rusqlite::Result<Vec<_>>>()
+        ),
     }
     .map_err(as_error)?;
-    Ok(stored)
+    rows.collect::<rusqlite::Result<_>>().map_err(as_error)
 }

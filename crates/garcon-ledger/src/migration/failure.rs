@@ -121,11 +121,7 @@ impl MigrationFailure {
 
     pub fn from_target(error: &(dyn Error + 'static)) -> Self {
         let diagnosis = Diagnosis::of(error);
-        let kind = if diagnosis.disk_full {
-            FailureKind::LowDisk
-        } else {
-            FailureKind::Transient
-        };
+        let kind = diagnosis.target_kind();
         Self::new(kind, diagnosis.code, error.to_string())
     }
 
@@ -134,11 +130,7 @@ impl MigrationFailure {
         if diagnosis.unreadable_row {
             return Self::parity("Migrated rows could not be read back as written");
         }
-        let kind = if diagnosis.disk_full {
-            FailureKind::LowDisk
-        } else {
-            FailureKind::Transient
-        };
+        let kind = diagnosis.target_kind();
         Self::new(
             kind,
             diagnosis.code,
@@ -178,6 +170,23 @@ struct Diagnosis {
 }
 
 impl Diagnosis {
+    fn corrupt(code: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            corrupt: true,
+            unreadable_row: false,
+            disk_full: false,
+        }
+    }
+
+    fn target_kind(&self) -> FailureKind {
+        if self.disk_full {
+            FailureKind::LowDisk
+        } else {
+            FailureKind::Transient
+        }
+    }
+
     fn of(error: &(dyn Error + 'static)) -> Self {
         let mut first_code = None;
         let mut disk_full = false;
@@ -185,10 +194,8 @@ impl Diagnosis {
         while let Some(current) = cause {
             if current.is::<UndecodableLedgerRowError>() {
                 return Self {
-                    code: UNDECODABLE_LEDGER_ROW.into(),
-                    corrupt: true,
                     unreadable_row: true,
-                    disk_full: false,
+                    ..Self::corrupt(UNDECODABLE_LEDGER_ROW)
                 };
             }
             if matches!(
@@ -198,23 +205,13 @@ impl Diagnosis {
                 current.downcast_ref::<rusqlite::Error>(),
                 Some(rusqlite::Error::IntegralValueOutOfRange(..))
             ) {
-                return Self {
-                    code: LEDGER_SCHEMA.into(),
-                    corrupt: true,
-                    unreadable_row: false,
-                    disk_full: false,
-                };
+                return Self::corrupt(LEDGER_SCHEMA);
             }
             if let Some(sqlite) = current.downcast_ref::<SqliteError>()
                 && let Some(code) = sqlite.diagnostic_metadata().code
             {
                 if is_corrupt_sqlite_code(code) {
-                    return Self {
-                        code: code.into(),
-                        corrupt: true,
-                        unreadable_row: false,
-                        disk_full: false,
-                    };
+                    return Self::corrupt(code);
                 }
                 disk_full |= code == "SQLITE_FULL";
                 first_code.get_or_insert_with(|| code.to_owned());
@@ -227,12 +224,7 @@ impl Diagnosis {
                     .and_then(sqlite_code_name);
                 let code_name = || name.map_or_else(|| format!("{code:?}"), str::to_owned);
                 if is_structural_sqlite_error(sqlite) {
-                    return Self {
-                        code: code_name(),
-                        corrupt: true,
-                        unreadable_row: false,
-                        disk_full: false,
-                    };
+                    return Self::corrupt(code_name());
                 }
                 disk_full |= code == rusqlite::ErrorCode::DiskFull;
                 first_code.get_or_insert_with(code_name);

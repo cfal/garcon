@@ -10,6 +10,7 @@ use crate::{
         TranscriptLedgerStoreOptions,
     },
 };
+use futures::TryStreamExt;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
@@ -118,7 +119,13 @@ async fn check_utf8_batches() {
     let key = store.capture_chat_key("ledger").unwrap();
     let current = transcript_view_id("current").unwrap();
     let staging = transcript_view_id("staged").unwrap();
-    let rows = vec![notice(&"\u{754c}".repeat(400_000)); 8];
+    let mut rows = vec![notice(&"\u{754c}".repeat(400_000)); 4];
+    rows.extend([
+        notice(&"x".repeat(2_200_000)),
+        notice(&"y".repeat(2_200_000)),
+        notice(&"z".repeat(4_200_000)),
+        notice("last"),
+    ]);
     let mut stage = std::pin::pin!(store.stage_view_for_test(
         "ledger",
         StageViewInput {
@@ -158,9 +165,18 @@ async fn check_utf8_batches() {
         .replace_managed_current_view(&mut staged, &pin)
         .unwrap();
     assert_eq!(promoted.status, TranscriptViewStatus::Current);
+    let watermark = store.high_watermark("ledger").unwrap();
+    assert_eq!(watermark.view_id, staging);
+    assert_eq!(watermark.ordinal, rows.len() as u64);
+    let pages = store
+        .row_pages_through("ledger", &watermark, 1, None)
+        .map_ok(|page| page.into_iter().map(|row| row.ordinal).collect::<Vec<_>>())
+        .try_collect::<Vec<_>>()
+        .await
+        .unwrap();
     assert_eq!(
-        store.page("ledger", &staging, 10, None).unwrap().rows.len(),
-        8
+        pages,
+        [vec![1, 2, 3], vec![4, 5], vec![6], vec![7], vec![8]]
     );
     assert!(matches!(
         store

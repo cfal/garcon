@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::{
     contracts::{LedgerNoticeDetail, LedgerRowData, RunOrigin, RunOutcome},
-    sqlite_operations::{LedgerResult, as_error},
+    sqlite_operations::LedgerResult,
 };
 
 use super::ViewSeq;
@@ -89,63 +89,52 @@ impl<'a> RowFacts<'a> {
         let view_seq = seq.value();
         let ordinal = ordinal as i64;
         if let Some(client_message_id) = self.submission {
-            db.prepare_cached(
+            super::execute_cached(
+                db,
                 "INSERT INTO transcript_submissions(view_seq, client_message_id, ordinal)
                  VALUES (?, ?, ?)",
-            )
-            .and_then(|mut statement| {
-                statement.execute(params![view_seq, client_message_id, ordinal])
-            })
-            .map_err(as_error)?;
+                params![view_seq, client_message_id, ordinal],
+            )?;
         }
         if self.session {
-            db.prepare_cached("INSERT INTO transcript_sessions(view_seq, ordinal) VALUES (?, ?)")
-                .and_then(|mut statement| statement.execute(params![view_seq, ordinal]))
-                .map_err(as_error)?;
+            super::execute_cached(
+                db,
+                "INSERT INTO transcript_sessions(view_seq, ordinal) VALUES (?, ?)",
+                params![view_seq, ordinal],
+            )?;
         }
         if let Some(key) = self.ticket_outcome {
-            db.prepare_cached(
+            super::execute_cached(
+                db,
                 "INSERT INTO transcript_ticket_outcomes(
                    view_seq, request_view_id, request_ordinal, ordinal
                  ) VALUES (?, ?, ?, ?)",
-            )
-            .and_then(|mut statement| {
-                statement.execute(params![
-                    view_seq,
-                    key.request_view_id,
-                    key.request_ordinal,
-                    ordinal
-                ])
-            })
-            .map_err(as_error)?;
+                params![view_seq, key.request_view_id, key.request_ordinal, ordinal],
+            )?;
         }
         if let Some(key) = self.preamble_boundary {
-            db.prepare_cached(
+            super::execute_cached(
+                db,
                 "INSERT INTO transcript_preamble_boundaries(
                    view_seq, boundary_kind, ownership_epoch, ordinal, selection_revision
                  ) VALUES (?, ?, ?, ?, ?)",
-            )
-            .and_then(|mut statement| {
-                statement.execute(params![
+                params![
                     view_seq,
                     key.kind,
                     key.ownership_epoch,
                     ordinal,
                     key.selection_revision
                         .and_then(|revision| i64::try_from(revision).ok())
-                ])
-            })
-            .map_err(as_error)?;
+                ],
+            )?;
         }
         if let Some(marker) = self.activity_marker {
-            db.prepare_cached(
+            super::execute_cached(
+                db,
                 "INSERT INTO transcript_activity_markers(view_seq, ordinal, outcome)
                  VALUES (?, ?, ?)",
-            )
-            .and_then(|mut statement| {
-                statement.execute(params![view_seq, ordinal, marker.outcome()])
-            })
-            .map_err(as_error)?;
+                params![view_seq, ordinal, marker.outcome()],
+            )?;
         }
         Ok(())
     }
@@ -157,14 +146,14 @@ pub(crate) fn record_provider_activity(
     ordinal: u64,
     at: &str,
 ) -> LedgerResult<()> {
-    db.prepare_cached(
+    super::execute_cached(
+        db,
         "UPDATE transcript_views
          SET last_provider_activity_ordinal = ?1, last_provider_activity_at = ?2
          WHERE view_seq = ?3
            AND (last_provider_activity_ordinal IS NULL OR last_provider_activity_ordinal < ?1)",
-    )
-    .and_then(|mut statement| statement.execute(params![ordinal as i64, at, seq.value()]))
-    .map_err(as_error)?;
+        params![ordinal as i64, at, seq.value()],
+    )?;
     Ok(())
 }
 
@@ -243,7 +232,7 @@ fn activity_marker(data: &LedgerRowData) -> Option<ActivityMarker> {
     }
 }
 
-fn is_provider_activity(data: &LedgerRowData, client_message_id: Option<&str>) -> bool {
+pub(crate) fn is_provider_activity(data: &LedgerRowData, client_message_id: Option<&str>) -> bool {
     match data {
         LedgerRowData::ProviderRow { .. }
         | LedgerRowData::Session { .. }

@@ -14,7 +14,7 @@ use rusqlite::{Connection, params};
 
 use super::*;
 use crate::{
-    contracts::{LedgerRowData, LedgerRowDraft},
+    contracts::{AppendInputRequest, LedgerRowData, LedgerRowDraft, LedgerUserInputDetail},
     migration::{
         CustodyGate, CustodyPhase, LedgerMigration, LedgerMigrationOptions,
         builder::{BuiltLedger, LegacyLedgerBuilder, MigrationBuilder},
@@ -134,7 +134,17 @@ async fn recovery_after_post_cutover_writes_retires_only_the_legacy_ledger() {
         registered(&store, &["dual"]);
         let key = store.capture_chat_key("dual").unwrap();
         let pin = store.ensure_open_pinned(&key).await.unwrap();
-        appended(&store, "dual", 3);
+        let view = store.current_view("dual").unwrap().unwrap();
+        store
+            .append(
+                "dual",
+                &view.view_id,
+                &[
+                    assistant("new provider activity"),
+                    input(Some("after-cutover"), None),
+                ],
+            )
+            .unwrap();
         drop(pin);
         let migration = LedgerMigration::start(&store, Default::default(), quick_options());
         until("recovery", || migration.is_idle()).await;
@@ -143,7 +153,109 @@ async fn recovery_after_post_cutover_writes_retires_only_the_legacy_ledger() {
         store.close_for_test().await.unwrap();
         let migrated = v4_rows(&files.v4());
         assert_eq!(&migrated[..rows.len()], &rows[..]);
-        assert_eq!(migrated.len(), rows.len() + 3);
+        assert_eq!(migrated.len(), rows.len() + 2);
+        assert_eq!(
+            migrated.last().unwrap().client_message_id.as_deref(),
+            Some("after-cutover")
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn recovery_retains_the_source_and_fences_inconsistent_migrated_facts() {
+    run_local(async {
+        for damage in [
+            "DELETE FROM transcript_submissions WHERE client_message_id = 'c1'",
+            "UPDATE transcript_views SET last_provider_activity_ordinal = NULL,
+                 last_provider_activity_at = NULL WHERE status = 'current'",
+            "UPDATE transcript_views SET last_provider_activity_at = '2024-02-01T00:00:00.000Z'
+                 WHERE status = 'current'",
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let path = write_dual_source(root.path());
+            let rows = legacy_rows(&path);
+            let files = publish_dual_file(&root.path().join("dual"));
+            let target = Connection::open(files.v4()).unwrap();
+            assert_eq!(target.execute(damage, []).unwrap(), 1);
+            target.close().unwrap();
+            assert_eq!(v4_rows(&files.v4()), rows);
+            let early = new_store(root.path());
+            registered(&early, &["dual"]);
+            let key = early.capture_chat_key("dual").unwrap();
+            let error = early
+                .probe_existing_writable_pinned(&key)
+                .await
+                .err()
+                .unwrap();
+            assert!(
+                matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })),
+                "{error}"
+            );
+            early.close_for_test().await.unwrap();
+            let (store, migration) = restart_and_migrate(root.path(), "dual").await;
+            assert!(files.legacy().is_file());
+            assert_eq!(legacy_rows(&path), rows);
+            assert_eq!(v4_rows(&files.v4()), rows);
+            let key = store.capture_chat_key("dual").unwrap();
+            let error = store.ensure_open_pinned(&key).await.err().unwrap();
+            assert!(
+                matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })),
+                "{error}"
+            );
+            assert!(!migration.is_halted());
+            migration.close().await;
+            store.close_for_test().await.unwrap();
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_missing_receipted_view_fences_admission_before_staging_cleanup() {
+    run_local(async {
+        for dual in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let legacy = write_dual_source(root.path());
+            let files = publish_dual_file(&root.path().join("dual"));
+            let store = new_store(root.path());
+            registered(&store, &["dual"]);
+            let key = store.capture_chat_key("dual").unwrap();
+            let pin = store.ensure_open_pinned(&key).await.unwrap();
+            appended(&store, "dual", 1);
+            drop(pin);
+            store.close_for_test().await.unwrap();
+            let expected = v4_rows(&files.v4());
+            if !dual {
+                files::remove_database(&legacy).unwrap();
+            }
+            let db = Connection::open(files.v4()).unwrap();
+            db.execute(
+                "UPDATE transcript_views SET status = 'staging' WHERE status = 'current'",
+                [],
+            )
+            .unwrap();
+            db.close().unwrap();
+            let store = new_store(root.path());
+            registered(&store, &["dual"]);
+            let key = store.capture_chat_key("dual").unwrap();
+            let error = store.probe_existing_pinned(&key).await.err().unwrap();
+            assert!(
+                matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })),
+                "{error}"
+            );
+            assert!(store.ensure_open_pinned(&key).await.is_err());
+            let migration = LedgerMigration::start(&store, Default::default(), quick_options());
+            until("recovery", || migration.is_idle()).await;
+            migration.close().await;
+            store.close_for_test().await.unwrap();
+            assert_eq!(legacy.exists(), dual);
+            let db = crate::connection_setup::open_read_only(&files.v4()).unwrap();
+            assert_eq!(
+                crate::ledger_v4::test_support::stored_rows(&db, "dual-view"),
+                expected
+            );
+        }
     })
     .await;
 }
@@ -807,7 +919,9 @@ async fn inline_attachments_and_a_late_content_start_migrate_byte_for_byte() {
         let draft = LedgerRowDraft {
             at: AT.into(),
             provider_meta: None,
-            data: LedgerRowData::UserInput { detail },
+            data: LedgerRowData::UserInput {
+                detail: detail.clone(),
+            },
         };
         let mut drafts = transcript("late-view", 2);
         drafts.push(draft);
@@ -841,6 +955,7 @@ async fn inline_attachments_and_a_late_content_start_migrate_byte_for_byte() {
         let rows = legacy_rows(&path);
         let (store, migration) = restart_and_migrate(root.path(), "late").await;
         let directory = root.path().join("late");
+        assert_only_ledger_and_sidecars(&directory, V4_LEDGER_FILENAME);
         assert_eq!(ledger_files(&directory), [V4_LEDGER_FILENAME]);
         let migrated = v4_rows(&directory.join(V4_LEDGER_FILENAME));
         assert_eq!(migrated, rows);
@@ -855,8 +970,65 @@ async fn inline_attachments_and_a_late_content_start_migrate_byte_for_byte() {
             .unwrap();
         assert_eq!(views, [("late-view".into(), "current".into(), 3)]);
         drop(db);
+
+        let mut compact = detail.clone();
+        compact.client_message_id = Some("new-attachment".into());
+        let mut changed = detail.clone();
+        let changed_image = "data:image/png;base64,Yg==";
+        changed.message.images.as_mut().unwrap()[0].data = changed_image.into();
+        changed.attachments[0].data = changed_image.into();
+        let key = store.capture_chat_key("late").unwrap();
+        let pin = store.ensure_open_pinned(&key).await.unwrap();
+        let view = store.current_view("late").unwrap().unwrap();
+        let submit = |detail: &LedgerUserInputDetail| {
+            store.append_input_and_compose(
+                "late",
+                AppendInputRequest {
+                    view_id: &view.view_id,
+                    at: AT,
+                    detail,
+                    excluded_ordinals: None,
+                    preamble_boundary: None,
+                    preambles: &[],
+                },
+            )
+        };
+        let inserted = submit(&compact).unwrap();
+        assert!(inserted.inserted);
+        assert_eq!(inserted.input.ordinal, rows.len() as u64 + 1);
+        drop(pin);
+        store.close_managed_chat(&key).await.unwrap();
+
+        let pin = store.ensure_open_pinned(&key).await.unwrap();
+        for (input, expected_ordinal) in [(&detail, rows.len()), (&compact, rows.len() + 1)] {
+            let retry = submit(input).unwrap();
+            assert!(!retry.inserted);
+            assert!(retry.committed_rows.is_empty());
+            assert!(retry.prompt.is_empty());
+            assert_eq!(retry.input.ordinal, expected_ordinal as u64);
+            assert_eq!(
+                retry.input.data,
+                LedgerRowData::UserInput {
+                    detail: input.clone(),
+                }
+            );
+        }
+        assert!(matches!(
+            submit(&changed).unwrap_err().downcast_ref::<LedgerError>(),
+            Some(LedgerError::SubmissionConflict { client_message_id }) if client_message_id == "attached"
+        ));
+        drop(pin);
         migration.close().await;
         store.close_for_test().await.unwrap();
+
+        let stored = v4_rows(&directory.join(V4_LEDGER_FILENAME));
+        assert_eq!(stored.len(), rows.len() + 1);
+        assert_eq!(stored[..rows.len()], rows);
+        let compact_row = stored.last().unwrap();
+        assert_eq!(compact_row.client_message_id.as_deref(), Some("new-attachment"));
+        assert_eq!(compact_row.payload_json.matches(image).count(), 1);
+        let payload: Value = garcon_js::json::from_str(&compact_row.payload_json).unwrap();
+        assert!(payload["value"].get("attachments").is_none());
     })
     .await;
 }
@@ -942,8 +1114,11 @@ async fn verification_rechecks_the_source_before_halting_or_skipping() {
                 let _pin = store.ensure_open_pinned(&key).await.unwrap();
                 appended(&store, "moving", 1);
             } else {
+                let error = migration.ensure_migrated("moving").await.unwrap_err();
+                let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
+                assert_eq!((domain.status, domain.retryable), (422, false));
                 assert_eq!(verifier.attempts.load(Ordering::Acquire), 1);
-                assert_eq!(migration.progress().skipped, 1);
+                assert_eq!(migration.progress().failed, 1);
                 assert_eq!(legacy_rows(&path).len(), before);
                 assert!(!directory.join(V4_LEDGER_FILENAME).exists());
             }

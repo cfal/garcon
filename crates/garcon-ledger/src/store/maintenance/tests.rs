@@ -473,7 +473,8 @@ async fn a_held_reader_leaves_the_wal_in_place_and_the_seal_completes() {
                     .expect("maintenance waited on a held reader");
             assert!(maintained.unwrap());
             assert!(started.elapsed() < Duration::from_secs(2));
-            assert!(layout(root.path()).1 > 0);
+            let (tail, blocks) = layout(root.path());
+            assert!(tail > 0 && blocks > 0);
             assert!(wal_bytes(root.path()) >= held);
             let after = {
                 let _pin = store.pin_installed(&key).unwrap();
@@ -482,7 +483,12 @@ async fn a_held_reader_leaves_the_wal_in_place_and_the_seal_completes() {
             assert_eq!(after, before);
             assert_eq!((after.0, after.1), (0, 0));
             reader.execute_batch("COMMIT").unwrap();
-            drop(reader);
+            reader.close().unwrap();
+            settle(&store).await;
+            assert!(wal_bytes(root.path()) > crate::ledger_v4::WAL_TRUNCATE_BYTES);
+            assert!(store.maintain_if_idle(&key).await.unwrap());
+            assert!(layout(root.path()).1 > blocks);
+            assert_eq!(wal_bytes(root.path()), 0);
             store.close_for_test().await.unwrap();
         })
         .await;
@@ -970,6 +976,7 @@ async fn handoff_preserves_the_maintenance_delay_with_a_pending_open_waiter() {
 #[tokio::test]
 async fn damaged_interior_blocks_and_misdirected_lookups_fence_only_the_affected_chat() {
     use crate::errors::LedgerError;
+    use garcon_contract::preambles::PendingPreambleBoundary;
 
     tokio::task::LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
@@ -982,9 +989,9 @@ async fn damaged_interior_blocks_and_misdirected_lookups_fence_only_the_affected
             detail.client_message_id = Some(id.to_owned());
         }
         let LedgerRowData::UserInput { detail } = &drafts[0].data else { unreachable!() };
-        for chat in ["block", "session", "hot", "sealed"] {
+        for chat in ["block", "session", "hot", "sealed", "proof-hot", "proof-sealed"] {
             let view = seed_chat(&store, chat, &drafts).await;
-            if chat != "hot" {
+            if !chat.ends_with("hot") {
                 let key = store.capture_chat_key(chat).unwrap();
                 assert!(store.maintain_if_idle(&key).await.unwrap());
             }
@@ -1004,6 +1011,17 @@ async fn damaged_interior_blocks_and_misdirected_lookups_fence_only_the_affected
                 "session" => {
                     db.execute("INSERT INTO transcript_sessions(view_seq, ordinal) SELECT view_seq, 1 FROM transcript_views", []).unwrap();
                     store.current_session(chat).unwrap_err()
+                }
+                "proof-hot" | "proof-sealed" => {
+                    db.execute(
+                        "INSERT INTO transcript_preamble_boundaries(view_seq, boundary_kind, ownership_epoch, ordinal, selection_revision)
+                         SELECT view_seq, 'selection-change', 'epoch', 1, 5 FROM transcript_views", []
+                    ).unwrap();
+                    let boundary = PendingPreambleBoundary::SelectionChange {
+                        ownership_epoch: "epoch".into(),
+                        selection_revision: 5,
+                    };
+                    store.has_preamble_boundary_proof(chat, &boundary).unwrap_err()
                 }
                 _ => {
                     db.execute_batch(

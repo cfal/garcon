@@ -4,27 +4,30 @@ use garcon_base::log::Logger;
 use rusqlite::Connection;
 
 use crate::{
-    connection_entry::LedgerDatabase,
+    codec::decode_stored_ledger_row,
     connection_setup::{check_legacy_schema, load_views, open_read_only, validated_current_view},
-    contracts::TranscriptView,
-    directories::LedgerFormat,
+    contracts::{NativeActivityProviderWatermark, TranscriptView},
+    directories::LEGACY_LEDGER_FILENAME,
     errors::LedgerError,
-    ledger_v4::{ViewRows, schema::check_schema},
+    file_stat::{RegularFileProbe, probe_regular_file},
+    ledger_v4::{
+        ViewRows, is_provider_activity, provider_activity_watermark, schema::check_schema,
+    },
+    legacy_reader::read_contiguous_page,
     sqlite_operations::{LedgerResult, as_error},
-    staging_views::read_bounded_stored_page,
 };
 
 use super::{
     LOGGER,
     builder::{ReceiptRecord, check_legacy_rows},
     control::BuildControl,
-    digest::RowDigest,
+    digest::{LookupFacts, RowDigest},
     failure::{FailureKind, MigrationFailure},
     files::{
         ChatFiles, directory_barrier, fingerprint, is_published, non_empty_size, remove_database,
     },
     prepare::{FinalName, claim_final_name},
-    verifier::read_receipt,
+    verifier::{read_receipt, read_target_facts},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,25 +228,10 @@ fn legacy_digest(db: &Connection, control: &BuildControl) -> LedgerResult<Legacy
             digest: RowDigest::new().finish(),
         });
     };
-    let legacy = LedgerDatabase {
-        db,
-        format: LedgerFormat::Legacy,
-    };
     let mut digest = RowDigest::new();
-    let mut after = 0;
-    while after < through {
-        control
-            .check()
-            .map_err(|failure| Box::new(failure) as Box<dyn std::error::Error>)?;
-        let page = read_bounded_stored_page(legacy, &view.view_id, after, through)?;
-        if page.rows.is_empty() {
-            return Err(structural("legacy rows end before their head"));
-        }
-        for row in &page.rows {
-            after += 1;
-            if row.ordinal.0 != after as f64 {
-                return Err(structural("legacy rows are not contiguous"));
-            }
+    while digest.rows() < through {
+        control.check()?;
+        for row in &read_contiguous_page(db, &view, digest.rows(), through)? {
             digest.add(row, None)?;
         }
     }
@@ -257,6 +245,36 @@ fn legacy_digest(db: &Connection, control: &BuildControl) -> LedgerResult<Legacy
     })
 }
 
+pub(crate) fn validate_pending_migration(
+    db: &Connection,
+    directory: &Path,
+    current: Option<&TranscriptView>,
+    head: u64,
+) -> LedgerResult<()> {
+    let receipt = if db.table_exists(None, "ledger_migration_receipt")? {
+        read_receipt(db)?
+    } else {
+        None
+    };
+    let Some(view) = current else {
+        if receipt.is_some_and(|receipt| !receipt.view_id.is_empty()) {
+            return Err(structural("ledger-v4.sqlite lost its current view"));
+        }
+        return Ok(());
+    };
+    if let Some(receipt) = receipt_for_view(view, head, receipt.as_ref())?
+        && matches!(
+            probe_regular_file(&directory.join(LEGACY_LEDGER_FILENAME))?,
+            RegularFileProbe::Regular(1..)
+        )
+    {
+        let reader = ViewRows::open(db, view.view_id.as_str())?
+            .ok_or_else(|| structural("ledger-v4.sqlite lost its current view"))?;
+        verify_migrated_view(db, &reader, head, receipt, &BuildControl::new(100))?;
+    }
+    Ok(())
+}
+
 fn verify_target_view(
     db: &Connection,
     view: &TranscriptView,
@@ -266,42 +284,82 @@ fn verify_target_view(
     let reader = ViewRows::open(db, view.view_id.as_str())?
         .ok_or_else(|| structural("ledger-v4.sqlite lost its current view"))?;
     let head = reader.validated_last_ordinal()?;
-    let same_view = view.view_id.as_str() == receipt.view_id;
+    if let Some(receipt) = receipt_for_view(view, head, Some(receipt))? {
+        verify_migrated_view(db, &reader, head, receipt, control)?;
+    }
+    Ok(())
+}
+
+fn receipt_for_view<'a>(
+    view: &TranscriptView,
+    head: u64,
+    receipt: Option<&'a ReceiptRecord>,
+) -> LedgerResult<Option<&'a ReceiptRecord>> {
+    let receipt = receipt.filter(|receipt| view.view_id.as_str() == receipt.view_id);
     let start = view.content_start_ordinal;
-    if start == 0 || start > head + 1 || (same_view && start < receipt.content_start_ordinal) {
+    if start == 0
+        || start > head + 1
+        || receipt.is_some_and(|receipt| start < receipt.content_start_ordinal)
+    {
         return Err(structural(
             "ledger-v4.sqlite has an invalid content boundary",
         ));
     }
-    if !same_view {
-        return Ok(());
+    if receipt.is_some_and(|receipt| head < receipt.row_count) {
+        return Err(structural(
+            "ledger-v4.sqlite is shorter than its migration receipt",
+        ));
     }
+    Ok(receipt)
+}
+
+fn verify_migrated_view(
+    db: &Connection,
+    reader: &ViewRows<'_>,
+    head: u64,
+    receipt: &ReceiptRecord,
+    control: &BuildControl,
+) -> LedgerResult<()> {
     let rows = receipt.row_count;
     let mut digest = RowDigest::new();
-    if rows > 0 {
-        let mut expected = 1;
-        let mut failure = None;
-        reader.ascending(0, rows, &mut |row| {
-            if control.is_cancelled() || row.ordinal.0 != expected as f64 {
-                failure = Some(());
-                return Ok(ControlFlow::Break(()));
-            }
-            digest.add(&row, None)?;
-            expected += 1;
-            Ok(ControlFlow::Continue(()))
-        })?;
-        control
-            .check()
-            .map_err(|failure| Box::new(failure) as Box<dyn std::error::Error>)?;
-        if failure.is_some() || digest.rows() != rows {
-            return Err(structural(
-                "ledger-v4.sqlite is missing rows covered by its receipt",
-            ));
+    let mut expected = LookupFacts::default();
+    let mut watermark = None;
+    reader.ascending(0, head, &mut |row| {
+        control.check()?;
+        let decoded = if row.ordinal.0 <= rows as f64 {
+            digest.add(&row, Some(&mut expected))?
+        } else {
+            decode_stored_ledger_row(&row)?
+        };
+        if is_provider_activity(&decoded.data, row.client_message_id.as_deref()) {
+            watermark = Some(NativeActivityProviderWatermark {
+                ordinal: decoded.ordinal,
+                at: decoded.at,
+            });
         }
+        Ok(ControlFlow::Continue(()))
+    })?;
+    control.check()?;
+    if digest.rows() != rows {
+        return Err(structural(
+            "ledger-v4.sqlite is missing rows covered by its receipt",
+        ));
     }
     if digest.finish() != receipt.rows_sha256 {
         return Err(structural(
             "ledger-v4.sqlite rows differ from its migration receipt",
+        ));
+    }
+    let (actual, _) = read_target_facts(db, Some((reader.seq(), rows))).map_err(as_error)?;
+    control.check()?;
+    if actual != expected {
+        return Err(structural(
+            "Transcript lookup facts differ from the migrated rows",
+        ));
+    }
+    if provider_activity_watermark(db, reader.seq(), 1)? != watermark {
+        return Err(structural(
+            "Provider activity watermark differs from the current transcript",
         ));
     }
     Ok(())

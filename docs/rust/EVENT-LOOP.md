@@ -122,7 +122,7 @@ assumes managed residency.
 | Legacy ledger migration build and verification | `LedgerMigration` (`crates/garcon-ledger/src/migration.rs`) | One `ledger-migration` thread, started only when a legacy ledger needs it and joined when its queue drains; its prepare and cutover file steps run on the blocking pool under the chat's `Migrate` checkout |
 | Background checkpoints | `PassiveCheckpoints` (`crates/garcon-ledger/src/store/passive_checkpoint.rs`) | Blocking pool, on a separate connection, at most two at once |
 | Idle maintenance of a ledger-v4 chat: sealing tail rows into zstd blocks, `incremental_vacuum`, and a best-effort WAL `TRUNCATE` | `maintain_if_idle` (`crates/garcon-ledger/src/store/maintenance.rs`), started by the idle-trim loop under a `Maintain` checkout | Blocking pool, on the checked-out writer, at most 8 blocks and 1,024 freed pages per step |
-| `last_run_outcome` | Read-only activity worker (`crates/garcon-ledger/src/store/activity.rs`) | Blocking pool, read-only connection, pages of 256 rows |
+| `last_run_outcome` | Read-only activity worker (`crates/garcon-ledger/src/store/activity.rs`) | Blocking pool, indexed marker lookup on v4, 256-row pages on legacy |
 | Handoff `rows_after` | `scan_rows_after` on the pinned warm connection | Loop, in bounded pages with a yield between pages |
 | Resend candidates and input composition | Connection-local resend cache (`crates/garcon-ledger/src/input_composition.rs`) | Loop on a cache hit; the exact SQL scan on a miss |
 | `tickets.sqlite` and pull-request reviews | Private SQLite worker (`crates/garcon-stores/src/private_sqlite/worker.rs`) on `OwnedWorker` (`crates/garcon-base/src/owned_worker.rs`) | One FIFO thread per database |
@@ -173,12 +173,14 @@ file handle across teardown or rename.
 There is one `ConnectionEntry` per chat incarnation: the store epoch, the chat
 ID and the chat's lifetime. A checkout takes it. The slot is marked exclusive
 before the loop yields, with a `CheckoutReason` of `EvictIdle`, `Close`,
-`Delete`, `HandoffFull`, `StageBatch` or `Maintain`
+`Delete`, `HandoffFull`, `StageBatch`, `Maintain` or `Migrate`
 (`crates/garcon-ledger/src/store/residency/checkout.rs`). Admitted uses drain,
 then the writer itself moves to the blocking job, so no loop write and no second
 open runs on that chat while it is checked out. `HandoffFull`, `StageBatch` and
-`Maintain` return the writer; `EvictIdle`, `Close` and `Delete` retire it. The
-off-loop job is never a second serving writer on a chat.
+`Maintain` return the writer; `EvictIdle`, `Close` and `Delete` retire it.
+`Migrate` retires the cached connection, activity readers and passive
+checkpoints before preparation, cutover or dual-file recovery. The off-loop
+job is never a second serving writer on a chat.
 
 A `Maintain` checkout starts only for an idle ledger-v4 chat, with no pin and
 none pending, once both its last use and the drop of its last pin are at least
@@ -202,6 +204,13 @@ chat or retrying.
   (`crates/garcon-ledger/src/connection_setup.rs`). The read-only activity
   connection keeps that wait; the background checkpoint connection uses
   `busy_timeout = 0`.
+- Before staging cleanup, a v4 cold open validates block coverage, the last
+  block's extent, hot-tail continuity and the current view's content boundary.
+  The tail count and byte sum also seed maintenance. If a legacy file remains
+  alongside its receipted current view, cold open checks the migrated prefix
+  and its lookup facts, plus provider activity through the current head,
+  before admitting reads or writes. This exceptional path can read the whole
+  view; it does not wait for the background scan or for legacy deletion.
 - `configure_warm_writer` switches the installed warm writer to
   `busy_timeout = 0` and `wal_autocheckpoint = 0`. Automatic checkpoints, which
   measured 5 to 28 ms about every 168 rows, no longer run on the loop.
@@ -210,13 +219,15 @@ chat or retrying.
   it around the seal and vacuum, then returns it to 0 for its WAL `TRUNCATE`.
   `HandoffFull`, `StageBatch` and `Maintain` all call
   `restore_checked_out_writer` before the writer returns, whatever the outcome.
-- A legacy `ledger.sqlite` opens read-only, without the journal-mode, warm-writer
-  or staging-cleanup steps, without creating or changing the permissions of its
-  directory or file, and its close runs no checkpoint; only schema versions 1
-  and 2 open a short writable connection for the index upgrade. A handoff pins
-  its chat through the same upgrade admission as other writers, so a legacy
-  ledger is refused with `LegacyLedgerReadOnly` before its producer closes or
-  any checkpoint runs.
+- Serving a legacy `ledger.sqlite` uses a read-only connection with the same
+  connection-local warm settings, no journal-mode change, no staging cleanup
+  and no checkpoint on close. Recovering a hot rollback journal or upgrading
+  version 1 or 2 indexes requires a short writable connection before serving
+  reads. Migration preparation can repair write
+  permissions and must checkpoint the legacy WAL before copying rows.
+  Handoff requests writable admission before closing its producer. This
+  migrates a legacy ledger first or, without an upgrade service, returns
+  `422 TRANSCRIPT_UNAVAILABLE` with cause `LegacyLedgerReadOnly`.
 
 Never raise the warm `busy_timeout` and never re-enable `wal_autocheckpoint` on
 an installed writer. Zero busy timeout bounds lock waits only, not disk I/O.
@@ -225,12 +236,15 @@ an installed writer. Zero busy timeout bounds lock waits only, not disk I/O.
 
 No transcript scan may walk the whole history on the serving loop.
 
-- `last_run_outcome` pages newest first in 256-row pages on the read-only
-  worker, against a fixed view and high watermark, and rechecks the incarnation
-  before returning. At most nine reads are admitted at once: one running and
-  eight queued.
+- `last_run_outcome` looks up the last indexed v4 activity marker or scans a
+  legacy ledger newest first in 256-row pages. Both use the read-only worker,
+  a fixed view and high watermark, and recheck the incarnation before returning.
+  At most nine reads are admitted at once: one running and eight queued.
+- Managed staging batches hold up to 500 rows or 2 MiB of UTF-8 payload.
+  Both staging and whole-view read pages admit a single over-budget row
+  alone so the next batch can make progress.
 - The handoff boundary's `rows_after` runs on the pinned warm connection in
-  pages bounded by 1,000 rows or 4 MiB of payload
+  pages bounded by 1,000 rows or 4 MiB of UTF-8 payload
   (`crates/garcon-ledger/src/store/read_pages.rs`). Every row is decoded, the
   loop gets a turn between pages, and the incarnation and head are rechecked
   afterwards. A corrupt row still fails closed.

@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     codec::{StoredLedgerRow, decode_stored_ledger_row},
-    contracts::{LedgerNoticeDetail, LedgerRowData, RunOutcome},
+    contracts::{LedgerNoticeDetail, LedgerRow, LedgerRowData, RunOutcome},
     sqlite_operations::LedgerResult,
 };
 
@@ -27,7 +27,7 @@ impl RowDigest {
         &mut self,
         row: &StoredLedgerRow,
         facts: Option<&mut LookupFacts>,
-    ) -> LedgerResult<()> {
+    ) -> LedgerResult<LedgerRow> {
         let decoded = decode_stored_ledger_row(row)?;
         let ordinal = row.ordinal.0 as u64;
         self.hasher.update(ordinal.to_le_bytes());
@@ -46,7 +46,7 @@ impl RowDigest {
         if let Some(facts) = facts {
             facts.observe(row, &decoded.data);
         }
-        Ok(())
+        Ok(decoded)
     }
 
     fn field(&mut self, bytes: &[u8]) {

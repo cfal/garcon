@@ -2,14 +2,14 @@ use std::collections::HashSet;
 
 use crate::{
     blocks::BlockEncoder,
-    codec::{EncodedLedgerDraft, materialize_staged_row},
+    codec::EncodedLedgerDraft,
     connection_entry::LedgerDatabase,
     connection_setup::view_record,
     contracts::{LedgerRow, LedgerRowDraft, TranscriptViewId},
     errors::LedgerError,
     input_composition::ResendCache,
     ledger_v4::{NewRow, delete_view_storage_batch, require_view_seq, seal_complete_blocks},
-    sqlite_operations::{LedgerResult, as_error, run_transaction},
+    sqlite_operations::{LedgerResult, run_transaction},
 };
 
 use super::{
@@ -60,15 +60,7 @@ impl<'a> Batches<'a> {
                 self.pending = Some(row);
                 break;
             }
-            let materialized_row = materialize_staged_row(
-                view,
-                self.cursor as u64 + 1,
-                row.draft,
-                &row.encoded,
-                row.user_input.as_ref(),
-            )
-            .map_err(as_error)?;
-            materialized.push(materialized_row);
+            materialized.push(row.materialize(view, self.cursor as u64 + 1)?);
             bytes += size;
             rows.push(row.encoded);
             self.cursor += 1;

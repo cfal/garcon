@@ -65,15 +65,15 @@ pub(crate) fn ticket_outcome_ordinal(
     )
 }
 
-pub(crate) fn has_preamble_boundary(
+pub(crate) fn preamble_boundary_ordinal(
     db: &Connection,
     seq: ViewSeq,
     key: PreambleBoundaryKey<'_>,
-) -> LedgerResult<bool> {
-    let found = match key.selection_revision {
+) -> LedgerResult<Option<u64>> {
+    match key.selection_revision {
         Some(revision) => {
             let Ok(revision) = i64::try_from(revision) else {
-                return Ok(false);
+                return Ok(None);
             };
             optional_ordinal(
                 db,
@@ -82,7 +82,7 @@ pub(crate) fn has_preamble_boundary(
                    AND selection_revision = ?
                  LIMIT 1",
                 params![seq.value(), key.kind, key.ownership_epoch, revision],
-            )?
+            )
         }
         None => optional_ordinal(
             db,
@@ -90,9 +90,8 @@ pub(crate) fn has_preamble_boundary(
              WHERE view_seq = ? AND boundary_kind = ? AND ownership_epoch = ?
              LIMIT 1",
             params![seq.value(), key.kind, key.ownership_epoch],
-        )?,
-    };
-    Ok(found.is_some())
+        ),
+    }
 }
 
 pub(crate) fn provider_activity_watermark(

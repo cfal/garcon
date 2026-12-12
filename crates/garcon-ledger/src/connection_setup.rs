@@ -36,7 +36,7 @@ use crate::{
     ticket_outcome_query::TICKET_OUTCOME_INDEX_SQL,
 };
 
-const LEGACY_LEDGER_SCHEMA_VERSION: i64 = 3;
+pub(crate) const LEGACY_LEDGER_SCHEMA_VERSION: i64 = 3;
 static LOGGER: LazyLock<ScopedLogger> = LazyLock::new(|| create_logger("ledger:open"));
 
 const CREATE_SCHEMA_SQL: &str = "
@@ -221,21 +221,31 @@ fn open_connection_timed(
         (LedgerFormat::Legacy, _) => {
             timings
                 .measure("busyTimeout", || {
-                    observer.around_open_io(&db, || configure_read_only(&db))
+                    observer.around_open_io(&db, || configure_preserving_wal(&db))
                 })
                 .map_err(as_error)?;
-            let version = timings.measure("schema", || check_legacy_schema(&db))?;
-            if version < LEGACY_LEDGER_SCHEMA_VERSION {
+            let needs_writer = match timings.measure("schema", || check_legacy_schema(&db)) {
+                Ok(version) => version < LEGACY_LEDGER_SCHEMA_VERSION,
+                Err(error)
+                    if error
+                        .downcast_ref::<SqliteError>()
+                        .is_some_and(SqliteError::needs_rollback) =>
+                {
+                    true
+                }
+                Err(error) => return Err(error),
+            };
+            if needs_writer {
                 timings.measure("legacyProbeClose", || {
                     close_tracked_database(db).map_err(|failure| as_error(failure.1))
                 })?;
                 timings.measure("indexMigration", || {
-                    upgrade_legacy_indexes(database_path, version)
+                    recover_and_upgrade_legacy(database_path)
                 })?;
                 db = timings
                     .measure("sqliteOpen", || open_tracked_database(database_path, flags))?;
                 timings
-                    .measure("busyTimeout", || configure_read_only(&db))
+                    .measure("busyTimeout", || configure_preserving_wal(&db))
                     .map_err(as_error)?;
                 if timings.measure("schema", || check_legacy_schema(&db))?
                     != LEGACY_LEDGER_SCHEMA_VERSION
@@ -264,31 +274,42 @@ fn open_connection_timed(
         let current = validated_current_view(&views)?;
         Ok::<_, Box<dyn std::error::Error>>((views, current))
     })?;
-    if file.format == LedgerFormat::V4 {
-        timings.measure("stagingCleanup", || {
-            clean_staging_views(&db, views, retained_staging_views)
-        })?;
-    }
     let database = LedgerDatabase {
         db: &db,
         format: file.format,
     };
+    let mut memory = Box::<ConnectionMemory>::default();
     let ordinal = match &current {
         Some(view) => timings.measure("nextOrdinal", || match file.format {
-            LedgerFormat::V4 => ledger_v4::validated_next_ordinal(&db, view.view_id.as_str()),
+            LedgerFormat::V4 => run_query(&db, |db| -> LedgerResult<u64> {
+                let layout = ledger_v4::ViewRows::open(db, view.view_id.as_str())?
+                    .ok_or_else(|| LedgerError::Schema("Transcript view is missing".into()))?
+                    .validated_layout()?;
+                memory.maintenance.tail_rows = layout.tail_rows;
+                memory.maintenance.tail_bytes = layout.tail_bytes;
+                Ok(layout.head + 1)
+            }),
             LedgerFormat::Legacy => next_ordinal(database, view.view_id.as_str()),
         })?,
         None => 1,
     };
-    let mut memory = Box::<ConnectionMemory>::default();
     if file.format == LedgerFormat::V4 {
-        memory.maintenance = timings.measure("maintenance", || {
+        crate::migration::validate_pending_migration(
+            &db,
+            Path::new(&directory),
+            current.as_ref(),
+            ordinal - 1,
+        )?;
+        timings.measure("stagingCleanup", || {
+            clean_staging_views(&db, views, retained_staging_views)
+        })?;
+        memory.maintenance.freelist_pages = timings.measure("maintenance", || {
             if !ledger_v4::reclaims_free_pages(&db)? {
                 LOGGER.warn(&format!(
                     "Transcript ledger for {chat_id} is not in incremental auto-vacuum mode; idle maintenance cannot reclaim its free pages"
                 ));
             }
-            ledger_v4::maintenance_snapshot(&db, current.as_ref().map(|view| &view.view_id))
+            ledger_v4::freelist_pages(&db)
         })?;
     }
     Ok(ConnectionEntry {
@@ -386,26 +407,34 @@ pub fn create_legacy_schema(db: &Connection) -> LedgerResult<()> {
 }
 
 pub(crate) fn check_legacy_schema(db: &Connection) -> LedgerResult<i64> {
+    check_schema_tables(
+        db,
+        1..=LEGACY_LEDGER_SCHEMA_VERSION,
+        ["transcript_views", "transcript_rows"],
+        "SELECT name FROM sqlite_master
+         WHERE type = 'table' AND name IN ('transcript_views', 'transcript_rows')",
+    )
+}
+
+pub(crate) fn check_schema_tables<const N: usize>(
+    db: &Connection,
+    supported: std::ops::RangeInclusive<i64>,
+    tables: [&str; N],
+    sql: &str,
+) -> LedgerResult<i64> {
     let version = db
         .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
         .optional()
         .map_err(as_error)?
         .unwrap_or(0);
-    if !(1..=LEGACY_LEDGER_SCHEMA_VERSION).contains(&version) {
+    if !supported.contains(&version) {
         return Err(LedgerError::Schema(format!(
             "Unsupported transcript ledger schema version {version}"
         ))
         .into());
     }
-    let mut required = HashSet::from(["transcript_views", "transcript_rows"]);
-    let mut statement = db
-        .prepare_cached(
-            "
-    SELECT name FROM sqlite_master
-    WHERE type = 'table' AND name IN ('transcript_views', 'transcript_rows')
-  ",
-        )
-        .map_err(as_error)?;
+    let mut required = HashSet::from(tables);
+    let mut statement = db.prepare_cached(sql).map_err(as_error)?;
     let names = statement
         .query_map([], |row| row.get::<_, String>(0))
         .map_err(as_error)?;
@@ -424,14 +453,14 @@ pub(crate) fn open_read_only(path: &std::path::Path) -> LedgerResult<Connection>
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(as_error)?;
-    if let Err(error) = configure_read_only(&db) {
+    if let Err(error) = configure_preserving_wal(&db) {
         let _ = db.close();
         return Err(as_error(error));
     }
     Ok(db)
 }
 
-fn configure_read_only(db: &Connection) -> rusqlite::Result<()> {
+fn configure_preserving_wal(db: &Connection) -> rusqlite::Result<()> {
     db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT)?;
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
         .map(|_| ())
@@ -446,13 +475,15 @@ pub(crate) fn open_legacy_writer(path: &Path) -> LedgerResult<Connection> {
     )
 }
 
-fn upgrade_legacy_indexes(path: &Path, version: i64) -> LedgerResult<()> {
+fn recover_and_upgrade_legacy(path: &Path) -> LedgerResult<()> {
     let db = open_legacy_writer(path)?;
     let upgraded = (|| {
-        db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT).map_err(as_error)?;
-        db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
-            .map_err(as_error)?;
-        migrate_schema(&db, version)
+        configure_preserving_wal(&db).map_err(as_error)?;
+        let version = check_legacy_schema(&db)?;
+        if version < LEGACY_LEDGER_SCHEMA_VERSION {
+            migrate_schema(&db, version)?;
+        }
+        Ok(())
     })();
     let closed = close_tracked_database(db).map_err(|failure| as_error(failure.1));
     upgraded.and(closed)
@@ -701,6 +732,13 @@ pub(crate) fn close_connection_with_staging(
             failure: SqliteError::new(failure),
         },
     }
+}
+
+pub(crate) fn truncate_checkpoint_frames(db: &Connection) -> LedgerResult<(i64, i64, i64)> {
+    db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    })
+    .map_err(as_error)
 }
 
 pub(crate) fn try_truncate_wal(db: &Connection) -> rusqlite::Result<bool> {

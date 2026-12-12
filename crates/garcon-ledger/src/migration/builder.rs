@@ -91,7 +91,7 @@ impl MigrationBuilder for LegacyLedgerBuilder {
         let expected = inspect_source(request, control)?;
         let reader = LegacyLedgerReader::open(&request.files.legacy())
             .map_err(|error| MigrationFailure::from_source(error.as_ref()))?;
-        let built = match (reader, expected) {
+        let (receipt, facts) = match (reader, expected) {
             (Some(mut reader), Some((view, rows)))
                 if reader.view() == &view && reader.last_ordinal() == rows =>
             {
@@ -112,8 +112,9 @@ impl MigrationBuilder for LegacyLedgerBuilder {
         };
         let target_bytes = non_empty_size(&request.temporary)?;
         Ok(BuiltLedger {
+            receipt,
+            facts,
             target_bytes,
-            ..built
         })
     }
 }
@@ -219,7 +220,7 @@ fn write_ledger(
     request: &BuildRequest,
     control: &BuildControl,
     source_view: Option<(&mut LegacyLedgerReader, u64)>,
-) -> Result<BuiltLedger, MigrationFailure> {
+) -> Result<(MigrationReceipt, LookupFacts), MigrationFailure> {
     let target = |error: Box<dyn std::error::Error>| {
         control.interrupted(MigrationFailure::from_target(error.as_ref()))
     };
@@ -240,10 +241,11 @@ fn write_ledger(
             let Some(rows) = reader.next_page().map_err(source)? else {
                 break;
             };
-            for row in &rows {
-                digest.add(row, Some(&mut facts)).map_err(source)?;
-            }
-            writer.append(&rows).map_err(target)?;
+            writer.append_with(
+                &rows,
+                |row| digest.add(row, Some(&mut facts)).map_err(source),
+                target,
+            )?;
             control.pace(started.elapsed());
         }
         if writer.last_ordinal() != expected_rows || digest.rows() != expected_rows {
@@ -262,11 +264,7 @@ fn write_ledger(
         migrated_at: request.migrated_at.clone(),
     };
     finish(writer, request, &receipt, control)?;
-    Ok(BuiltLedger {
-        receipt,
-        facts,
-        target_bytes: 0,
-    })
+    Ok((receipt, facts))
 }
 
 fn finish(

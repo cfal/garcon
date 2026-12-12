@@ -7,7 +7,7 @@ use crate::{
     file_stat::{RegularFileProbe, probe_regular_file},
 };
 
-use super::files::{ChatFiles, non_empty_size, sidecar};
+use super::files::{ChatFiles, non_empty_size, wal};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ItemKind {
@@ -69,6 +69,6 @@ fn scan_entry(entry: io::Result<fs::DirEntry>) -> io::Result<Option<ScannedChat>
     Ok(Some(ScannedChat {
         chat_id,
         kind,
-        source_bytes: legacy_bytes + non_empty_size(&sidecar(&legacy, "-wal"))?,
+        source_bytes: legacy_bytes + non_empty_size(&wal(&legacy))?,
     }))
 }

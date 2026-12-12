@@ -25,7 +25,7 @@ pub(crate) struct ResendCache {
     history: VecDeque<ResendWindow>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct ResendWindow {
     floor: u64,
     through: u64,
@@ -34,15 +34,7 @@ struct ResendWindow {
 
 impl ResendCache {
     pub(crate) fn new_view(view: &TranscriptViewId) -> Self {
-        Self {
-            view: Some(view.clone()),
-            active: Some(ResendWindow {
-                floor: 0,
-                through: 0,
-                rows: Vec::new(),
-            }),
-            history: VecDeque::new(),
-        }
+        Self::from_window(view, ResendWindow::default())
     }
 
     pub(crate) fn load(
@@ -217,7 +209,7 @@ fn scan(
     view: &TranscriptViewId,
     through: Option<u64>,
 ) -> LedgerResult<ResendWindow> {
-    let mut window = ScanWindow::default();
+    let mut window = ResendWindow::default();
     match database.format {
         LedgerFormat::Legacy => scan_legacy(database.db, view, through, &mut window)?,
         LedgerFormat::V4 => {
@@ -229,16 +221,15 @@ fn scan(
             }
         }
     }
-    let mut result = window.0;
-    result.rows.reverse();
-    Ok(result)
+    window.rows.reverse();
+    Ok(window)
 }
 
 fn scan_legacy(
     db: &Connection,
     view: &TranscriptViewId,
     through: Option<u64>,
-    window: &mut ScanWindow,
+    window: &mut ResendWindow,
 ) -> LedgerResult<()> {
     let mut statement = db
         .prepare(if through.is_some() {
@@ -265,30 +256,17 @@ fn scan_legacy(
     Ok(())
 }
 
-struct ScanWindow(ResendWindow);
-
-impl Default for ScanWindow {
-    fn default() -> Self {
-        Self(ResendWindow {
-            floor: 0,
-            through: 0,
-            rows: Vec::new(),
-        })
-    }
-}
-
-impl ScanWindow {
+impl ResendWindow {
     fn visit(&mut self, stored: StoredLedgerRow) -> LedgerResult<ControlFlow<()>> {
         #[cfg(test)]
         ROWS_VISITED.with(|count| count.set(count.get() + 1));
         let row = decode_stored_ledger_row(&stored)?;
-        let result = &mut self.0;
-        result.through = result.through.max(row.ordinal);
+        self.through = self.through.max(row.ordinal);
         match classify(&row) {
-            ResendRow::Input => result.rows.push(row),
+            ResendRow::Input => self.rows.push(row),
             ResendRow::Skip => {}
             ResendRow::Stop => {
-                result.floor = row.ordinal;
+                self.floor = row.ordinal;
                 return Ok(ControlFlow::Break(()));
             }
         }

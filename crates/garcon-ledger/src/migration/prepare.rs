@@ -1,10 +1,11 @@
-use std::{io, time::Duration};
+use std::io;
 
 use rusqlite::Connection;
 
 use crate::{
     connection_setup::{
-        check_legacy_schema, close_tracked_database, migrate_schema, open_legacy_writer,
+        LEGACY_LEDGER_SCHEMA_VERSION, OFF_LOOP_BUSY_TIMEOUT, check_legacy_schema,
+        close_tracked_database, migrate_schema, open_legacy_writer, truncate_checkpoint_frames,
     },
     errors::LedgerError,
     file_stat::{RegularFileProbe, probe_regular_file},
@@ -20,9 +21,6 @@ use super::{
         sqlite_sidecars, wal,
     },
 };
-
-const PREPARE_BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
-const LEGACY_SCHEMA_VERSION: i64 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FinalName {
@@ -133,21 +131,13 @@ fn exists(path: &std::path::Path) -> io::Result<bool> {
 
 fn recover_source(db: &Connection) -> Result<(), MigrationFailure> {
     let source = |error: Box<dyn std::error::Error>| MigrationFailure::from_source(error.as_ref());
-    db.busy_timeout(PREPARE_BUSY_TIMEOUT)
+    db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT)
         .map_err(|error| source(as_error(error)))?;
     let version = check_legacy_schema(db).map_err(source)?;
-    if version < LEGACY_SCHEMA_VERSION {
+    if version < LEGACY_LEDGER_SCHEMA_VERSION {
         migrate_schema(db, version).map_err(source)?;
     }
-    let (busy, log, checkpointed) = db
-        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, i64>(2)?,
-            ))
-        })
-        .map_err(|error| source(as_error(error)))?;
+    let (busy, log, checkpointed) = truncate_checkpoint_frames(db).map_err(source)?;
     if busy != 0 || (log >= 0 && log != checkpointed) {
         return Err(source(Box::new(LedgerError::IncompleteCheckpoint {
             busy_frames: busy,

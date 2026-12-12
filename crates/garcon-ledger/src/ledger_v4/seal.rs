@@ -94,9 +94,8 @@ pub(crate) fn seal_complete_blocks(
     let sizes: Vec<usize> = tail.iter().map(|row| row.encoded_bytes).collect();
     let plan = plan_blocks(&sizes);
     let mut summary = SealSummary::default();
-    let mut start = 0;
     for rows in plan.block_rows.into_iter().take(max_blocks) {
-        let Some(sealing) = tail.get(start..start + rows) else {
+        let Some(sealing) = tail.get(summary.rows..summary.rows + rows) else {
             break;
         };
         let (Some(first), Some(last)) = (sealing.first(), sealing.last()) else {
@@ -132,52 +131,45 @@ pub(crate) fn seal_complete_blocks(
             .map_err(|error| {
                 LedgerError::Ledger(format!("Transcript block was not sealed: {error}"))
             })?;
-        db.prepare_cached(
+        super::execute_cached(
+            db,
             "INSERT INTO transcript_blocks(id, end_ordinal, raw_bytes, max_row_bytes, payload_zstd)
              VALUES (?, ?, ?, ?, ?)",
-        )
-        .and_then(|mut statement| {
-            statement.execute(params![
+            params![
                 first_id,
                 sealed.extent.end_ordinal as i64,
                 sealed.extent.raw_bytes as i64,
                 sealed.max_row_bytes as i64,
                 sealed.payload_zstd,
-            ])
-        })
-        .map_err(as_error)?;
-        db.prepare_cached("DELETE FROM transcript_rows WHERE id BETWEEN ? AND ?")
-            .and_then(|mut statement| statement.execute(params![first_id, last_id]))
-            .map_err(as_error)?;
+            ],
+        )?;
+        super::execute_cached(
+            db,
+            "DELETE FROM transcript_rows WHERE id BETWEEN ? AND ?",
+            params![first_id, last_id],
+        )?;
         summary.blocks += 1;
         summary.rows += rows;
         summary.payload_bytes += sealing.iter().map(|row| row.payload_bytes).sum::<usize>();
-        start += rows;
     }
     Ok(summary)
 }
 
 pub(crate) fn delete_view_storage_batch(db: &Connection, seq: ViewSeq) -> LedgerResult<bool> {
-    let rows = db
-        .prepare_cached(
-            "DELETE FROM transcript_rows WHERE id IN (
+    let rows = super::execute_cached(
+        db,
+        "DELETE FROM transcript_rows WHERE id IN (
                SELECT id FROM transcript_rows WHERE id BETWEEN ? AND ? ORDER BY id LIMIT ?
              )",
-        )
-        .and_then(|mut statement| {
-            statement.execute(params![seq.first_id(), seq.last_id(), DELETE_TAIL_ROWS])
-        })
-        .map_err(as_error)?;
-    let blocks = db
-        .prepare_cached(
-            "DELETE FROM transcript_blocks WHERE id IN (
+        params![seq.first_id(), seq.last_id(), DELETE_TAIL_ROWS],
+    )?;
+    let blocks = super::execute_cached(
+        db,
+        "DELETE FROM transcript_blocks WHERE id IN (
                SELECT id FROM transcript_blocks WHERE id BETWEEN ? AND ? ORDER BY id LIMIT ?
              )",
-        )
-        .and_then(|mut statement| {
-            statement.execute(params![seq.first_id(), seq.last_id(), DELETE_BLOCKS])
-        })
-        .map_err(as_error)?;
+        params![seq.first_id(), seq.last_id(), DELETE_BLOCKS],
+    )?;
     let mut facts_budget = DELETE_FACTS;
     for sql in DELETE_FACTS_SQL {
         if facts_budget == 0 {

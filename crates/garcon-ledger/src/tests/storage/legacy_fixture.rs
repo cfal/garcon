@@ -8,8 +8,7 @@ use crate::{
     directories::{
         LEGACY_LEDGER_FILENAME, ensure_ledger_chat_directory, ensure_ledger_root_directory,
     },
-    sqlite_operations::bind_ordinal,
-    staging_views::encode_drafts,
+    ledger_v4::test_support::insert_legacy_rows,
     store::{LedgerPin, TranscriptLedgerStore},
 };
 
@@ -32,22 +31,7 @@ pub(super) fn write_legacy_ledger(
         params![view_id, LEGACY_AT],
     )
     .unwrap();
-    for (index, row) in encode_drafts(rows).unwrap().iter().enumerate() {
-        db.execute(
-            "INSERT INTO transcript_rows(
-               view_id, ordinal, kind, at, client_message_id, payload_json
-             ) VALUES (?, ?, ?, ?, ?, ?)",
-            params![
-                view_id,
-                bind_ordinal(index as u64 + 1),
-                row.draft.data.kind(),
-                row.draft.at,
-                row.encoded.client_message_id,
-                row.encoded.payload_json,
-            ],
-        )
-        .unwrap();
-    }
+    insert_legacy_rows(&db, view_id, 1, rows);
     db
 }
 

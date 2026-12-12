@@ -19,6 +19,9 @@ const TAIL_ROW_SQL: &str = "SELECT id, kind, at, client_message_id, payload_json
 const TAIL_LIMITED_ASCENDING_SQL: &str = "SELECT id, kind, at, client_message_id,
        CASE WHEN payload_bytes <= ? THEN payload_json END
      FROM transcript_rows WHERE id BETWEEN ? AND ? ORDER BY id";
+const TAIL_KIND_ASCENDING_SQL: &str = "SELECT id, kind, at, client_message_id,
+       CASE WHEN kind = ? THEN payload_json END
+     FROM transcript_rows WHERE id BETWEEN ? AND ? ORDER BY id";
 const TAIL_DESCENDING_SQL: &str = "SELECT id, kind, at, client_message_id, payload_json
      FROM transcript_rows WHERE id BETWEEN ? AND ? ORDER BY id DESC";
 const BLOCK_AT_OR_BEFORE_SQL: &str = "SELECT id, end_ordinal, raw_bytes, max_row_bytes
@@ -34,15 +37,17 @@ const TAIL_LAST_SQL: &str =
     "SELECT id FROM transcript_rows WHERE id BETWEEN ? AND ? ORDER BY id DESC LIMIT 1";
 
 const NONCONTIGUOUS_ROWS: &str = "Transcript rows do not cover a contiguous ordinal range";
+const KIND_PEEK_BYTES: u64 = 8 * 1024;
 
 pub(crate) enum EdgeRow {
     Stored(StoredLedgerRow),
     Oversized { ordinal: u64, kind: String },
 }
 
-enum ScannedRow {
-    Full(BlockRow),
-    Oversized { kind: String },
+enum AscendingPayload<'a> {
+    All,
+    Preview(u64),
+    Kind(&'a str),
 }
 
 #[derive(Clone, Copy)]
@@ -75,6 +80,12 @@ pub(crate) struct ViewRows<'a> {
     seq: ViewSeq,
 }
 
+pub(crate) struct ValidatedLayout {
+    pub head: u64,
+    pub tail_rows: u64,
+    pub tail_bytes: u64,
+}
+
 impl<'a> ViewRows<'a> {
     pub(crate) fn open(db: &'a Connection, view_id: &'a str) -> LedgerResult<Option<Self>> {
         Ok(view_seq(db, view_id)?.map(|seq| Self { db, view_id, seq }))
@@ -89,6 +100,10 @@ impl<'a> ViewRows<'a> {
     }
 
     pub(crate) fn validated_last_ordinal(&self) -> LedgerResult<u64> {
+        Ok(self.validated_layout()?.head)
+    }
+
+    pub(crate) fn validated_layout(&self) -> LedgerResult<ValidatedLayout> {
         let mut sealed = 0;
         let mut last_block = None;
         {
@@ -112,7 +127,16 @@ impl<'a> ViewRows<'a> {
         if let Some(block) = last_block {
             self.open_block_kind(block)?;
         }
-        self.last_ordinal_after(sealed)
+        let head = self.last_ordinal_after(sealed)?;
+        let (tail_rows, tail_bytes) = super::tail_stats(self.db, self.seq)?;
+        if head.checked_sub(sealed) != Some(tail_rows) {
+            return Err(corrupt_storage(NONCONTIGUOUS_ROWS));
+        }
+        Ok(ValidatedLayout {
+            head,
+            tail_rows,
+            tail_bytes,
+        })
     }
 
     fn last_ordinal_after(&self, sealed: u64) -> LedgerResult<u64> {
@@ -186,10 +210,51 @@ impl<'a> ViewRows<'a> {
         through: u64,
         visit: &mut dyn FnMut(StoredLedgerRow) -> LedgerResult<ControlFlow<()>>,
     ) -> LedgerResult<()> {
-        self.scan_ascending(after, through, None, &mut |ordinal, row| match row {
-            ScannedRow::Full(row) => visit(self.stored(row, ordinal)),
-            ScannedRow::Oversized { .. } => Ok(ControlFlow::Continue(())),
+        self.scan_ascending(
+            after,
+            through,
+            AscendingPayload::All,
+            &mut |row| match row {
+                EdgeRow::Stored(row) => visit(row).map(|flow| flow.map_continue(|()| None)),
+                EdgeRow::Oversized { .. } => Ok(ControlFlow::Continue(None)),
+            },
+        )
+        .map(|_| ())
+    }
+
+    pub(crate) fn ascending_page_rows(
+        &self,
+        after: u64,
+        through: u64,
+        visit: &mut dyn FnMut(StoredLedgerRow) -> ControlFlow<(), usize>,
+    ) -> LedgerResult<bool> {
+        self.scan_ascending(
+            after,
+            through,
+            AscendingPayload::All,
+            &mut |row| match row {
+                EdgeRow::Stored(row) => Ok(visit(row).map_continue(Some)),
+                EdgeRow::Oversized { .. } => Ok(ControlFlow::Continue(None)),
+            },
+        )
+    }
+
+    pub(crate) fn ascending_kind(
+        &self,
+        after: u64,
+        through: u64,
+        kind: &str,
+        visit: &mut dyn FnMut(StoredLedgerRow) -> LedgerResult<()>,
+    ) -> LedgerResult<()> {
+        self.scan_ascending(after, through, AscendingPayload::Kind(kind), &mut |row| {
+            if let EdgeRow::Stored(row) = row
+                && row.kind == kind
+            {
+                visit(row)?;
+            }
+            Ok(ControlFlow::Continue(None))
         })
+        .map(|_| ())
     }
 
     pub(crate) fn edge_rows(
@@ -199,27 +264,37 @@ impl<'a> ViewRows<'a> {
         payload_limit: u64,
         visit: &mut dyn FnMut(EdgeRow) -> LedgerResult<()>,
     ) -> LedgerResult<()> {
-        self.scan_ascending(after, through, Some(payload_limit), &mut |ordinal, row| {
-            visit(match row {
-                ScannedRow::Full(row) => EdgeRow::Stored(self.stored(row, ordinal)),
-                ScannedRow::Oversized { kind } => EdgeRow::Oversized { ordinal, kind },
-            })?;
-            Ok(ControlFlow::Continue(()))
-        })
+        self.scan_ascending(
+            after,
+            through,
+            AscendingPayload::Preview(payload_limit),
+            &mut |row| {
+                visit(row)?;
+                Ok(ControlFlow::Continue(None))
+            },
+        )
+        .map(|_| ())
     }
 
     fn scan_ascending(
         &self,
         after: u64,
         through: u64,
-        payload_limit: Option<u64>,
-        visit: &mut dyn FnMut(u64, ScannedRow) -> LedgerResult<ControlFlow<()>>,
-    ) -> LedgerResult<()> {
+        payload: AscendingPayload<'_>,
+        visit: &mut dyn FnMut(EdgeRow) -> LedgerResult<ControlFlow<(), Option<usize>>>,
+    ) -> LedgerResult<bool> {
+        let (payload_limit, kind_filter) = match payload {
+            AscendingPayload::All => (None, None),
+            AscendingPayload::Preview(limit) => (Some(limit), None),
+            AscendingPayload::Kind(kind) => (None, Some(kind)),
+        };
+        let peek_limit = payload_limit.or(kind_filter.map(|_| KIND_PEEK_BYTES));
         let through = through.min(MAX_V4_ORDINAL);
         let Some(first) = after.checked_add(1).filter(|&first| first <= through) else {
-            return Ok(());
+            return Ok(true);
         };
         let mut expected = first;
+        let mut remaining_bytes = None;
         let start_id = self
             .db
             .prepare_cached(
@@ -257,16 +332,29 @@ impl<'a> ViewRows<'a> {
                 if !continues || extent.end_ordinal < expected {
                     return Err(corrupt_storage(NONCONTIGUOUS_ROWS));
                 }
-                let oversized = match payload_limit {
-                    Some(limit) => {
-                        extent.start_ordinal == extent.end_ordinal && block.max_row_bytes > limit
-                    }
-                    None => false,
-                };
-                if oversized {
+                if extent.start_ordinal == extent.end_ordinal
+                    && remaining_bytes.is_some_and(|bytes| block.max_row_bytes > bytes as u64)
+                {
+                    return Ok(false);
+                }
+                let omitted_kind = if extent.start_ordinal == extent.end_ordinal
+                    && peek_limit.is_some_and(|limit| block.max_row_bytes > limit)
+                {
                     let kind = self.open_block_kind(block)?;
-                    if visit(extent.start_ordinal, ScannedRow::Oversized { kind })?.is_break() {
-                        return Ok(());
+                    kind_filter
+                        .is_none_or(|wanted| kind != wanted)
+                        .then_some(kind)
+                } else {
+                    None
+                };
+                if let Some(kind) = omitted_kind {
+                    if visit(EdgeRow::Oversized {
+                        ordinal: extent.start_ordinal,
+                        kind,
+                    })?
+                    .is_break()
+                    {
+                        return Ok(false);
                     }
                     expected = extent.end_ordinal + 1;
                 } else {
@@ -276,61 +364,77 @@ impl<'a> ViewRows<'a> {
                             continue;
                         }
                         if ordinal > through {
-                            return Ok(());
+                            return Ok(true);
                         }
                         let row = match payload_limit {
                             Some(limit) if row.payload_json.len() as u64 > limit => {
-                                ScannedRow::Oversized { kind: row.kind }
+                                EdgeRow::Oversized {
+                                    ordinal,
+                                    kind: row.kind,
+                                }
                             }
-                            _ => ScannedRow::Full(row),
+                            _ => EdgeRow::Stored(self.stored(row, ordinal)),
                         };
-                        if visit(ordinal, row)?.is_break() {
-                            return Ok(());
-                        }
+                        let ControlFlow::Continue(remaining) = visit(row)? else {
+                            return Ok(false);
+                        };
+                        remaining_bytes = remaining;
                         expected = ordinal + 1;
                     }
                 }
                 if expected > through {
-                    return Ok(());
+                    return Ok(true);
                 }
             }
         }
         let mut statement = self
             .db
-            .prepare_cached(TAIL_LIMITED_ASCENDING_SQL)
+            .prepare_cached(if kind_filter.is_some() {
+                TAIL_KIND_ASCENDING_SQL
+            } else {
+                TAIL_LIMITED_ASCENDING_SQL
+            })
             .map_err(as_error)?;
-        let mut rows = statement
-            .query(params![
+        let first_id = self.seq.bounded_id(first);
+        let last_id = self.seq.bounded_id(through);
+        let mut rows = match kind_filter {
+            Some(kind) => statement.query(params![kind, first_id, last_id]),
+            None => statement.query(params![
                 payload_limit.map_or(i64::MAX, |limit| limit.min(i64::MAX as u64) as i64),
-                self.seq.bounded_id(first),
-                self.seq.bounded_id(through)
-            ])
-            .map_err(as_error)?;
+                first_id,
+                last_id
+            ]),
+        }
+        .map_err(as_error)?;
         while let Some(row) = rows.next().map_err(as_error)? {
             let ordinal = ordinal_of_id(row.get(0).map_err(as_error)?);
             if ordinal != expected {
                 return Err(corrupt_storage(NONCONTIGUOUS_ROWS));
             }
             let scanned = match row.get::<_, Option<String>>(4).map_err(as_error)? {
-                Some(payload_json) => ScannedRow::Full(BlockRow {
-                    kind: row.get(1).map_err(as_error)?,
-                    at: row.get(2).map_err(as_error)?,
-                    client_message_id: row.get(3).map_err(as_error)?,
-                    payload_json,
-                }),
-                None => ScannedRow::Oversized {
+                Some(payload_json) => EdgeRow::Stored(self.stored(
+                    BlockRow {
+                        kind: row.get(1).map_err(as_error)?,
+                        at: row.get(2).map_err(as_error)?,
+                        client_message_id: row.get(3).map_err(as_error)?,
+                        payload_json,
+                    },
+                    ordinal,
+                )),
+                None => EdgeRow::Oversized {
+                    ordinal,
                     kind: row.get(1).map_err(as_error)?,
                 },
             };
-            if visit(ordinal, scanned)?.is_break() {
-                return Ok(());
+            if visit(scanned)?.is_break() {
+                return Ok(false);
             }
             expected = ordinal + 1;
         }
         if expected <= through && expected <= self.last_ordinal()? {
             return Err(corrupt_storage(NONCONTIGUOUS_ROWS));
         }
-        Ok(())
+        Ok(true)
     }
 
     pub(crate) fn descending(
@@ -342,10 +446,10 @@ impl<'a> ViewRows<'a> {
             return Ok(());
         };
         let top = last.min(MAX_V4_ORDINAL).min(self.last_ordinal()?);
-        let Some(mut expected) = Some(top).filter(|&top| top >= 1) else {
+        if top == 0 {
             return Ok(());
-        };
-        let mut emitted = false;
+        }
+        let mut expected = top;
         {
             let mut statement = self
                 .db
@@ -362,7 +466,6 @@ impl<'a> ViewRows<'a> {
                 if visit(self.stored(tail_row(row).map_err(as_error)?, ordinal))?.is_break() {
                     return Ok(());
                 }
-                emitted = true;
                 expected -= 1;
                 if expected == 0 {
                     return Ok(());
@@ -379,7 +482,7 @@ impl<'a> ViewRows<'a> {
         while let Some(block) = blocks.next().map_err(as_error)? {
             let block = block_meta(block)?;
             let extent = block.extent;
-            let continues = if emitted {
+            let continues = if expected != top {
                 extent.end_ordinal == expected
             } else {
                 extent.end_ordinal >= expected
@@ -395,7 +498,6 @@ impl<'a> ViewRows<'a> {
                 if visit(self.stored(row, ordinal))?.is_break() {
                     return Ok(());
                 }
-                emitted = true;
                 expected -= 1;
                 if expected == 0 {
                     return Ok(());

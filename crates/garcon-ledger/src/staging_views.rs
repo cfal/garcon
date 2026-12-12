@@ -30,6 +30,19 @@ pub struct EncodedDraft<'a> {
     user_input: Option<Value>,
 }
 
+impl EncodedDraft<'_> {
+    fn materialize(&self, view: &TranscriptViewId, ordinal: u64) -> LedgerResult<LedgerRow> {
+        materialize_staged_row(
+            view,
+            ordinal,
+            self.draft,
+            &self.encoded,
+            self.user_input.as_ref(),
+        )
+        .map_err(as_error)
+    }
+}
+
 pub(crate) fn encoded_payload_bytes(rows: &[EncodedDraft<'_>]) -> usize {
     rows.iter().map(|row| row.encoded.payload_json.len()).sum()
 }
@@ -70,16 +83,7 @@ pub fn materialize_rows(
 ) -> LedgerResult<Vec<LedgerRow>> {
     rows.iter()
         .enumerate()
-        .map(|(index, row)| {
-            materialize_staged_row(
-                view_id,
-                first_ordinal + index as u64,
-                row.draft,
-                &row.encoded,
-                row.user_input.as_ref(),
-            )
-            .map_err(as_error)
-        })
+        .map(|(index, row)| row.materialize(view_id, first_ordinal + index as u64))
         .collect()
 }
 
@@ -192,11 +196,12 @@ pub(crate) fn read_bounded_stored_page(
         )?,
         LedgerFormat::V4 => {
             if let Some(view) = ViewRows::open(database.db, view_id.as_str())? {
-                view.ascending(
-                    after_ordinal,
-                    through_ordinal,
-                    &mut |row| Ok(page.push(row)),
-                )?;
+                let exhausted =
+                    view.ascending_page_rows(after_ordinal, through_ordinal, &mut |row| {
+                        page.push(row)
+                            .map_continue(|()| BULK_READ_BYTES - page.bytes)
+                    })?;
+                page.full = !exhausted;
             }
         }
     }
@@ -238,33 +243,24 @@ fn read_legacy_stored_page(
     Ok(())
 }
 
+#[derive(Default)]
 struct BoundedPageBuilder {
     rows: Vec<StoredLedgerRow>,
     bytes: usize,
-    exhausted: bool,
-}
-
-impl Default for BoundedPageBuilder {
-    fn default() -> Self {
-        Self {
-            rows: Vec::new(),
-            bytes: 0,
-            exhausted: true,
-        }
-    }
+    full: bool,
 }
 
 impl BoundedPageBuilder {
     fn push(&mut self, row: StoredLedgerRow) -> ControlFlow<()> {
         let size = row.payload_json.len();
         if !self.rows.is_empty() && self.bytes + size > BULK_READ_BYTES {
-            self.exhausted = false;
+            self.full = true;
             return ControlFlow::Break(());
         }
         self.bytes += size;
         self.rows.push(row);
         if self.rows.len() >= BULK_READ_ROWS || self.bytes >= BULK_READ_BYTES {
-            self.exhausted = false;
+            self.full = true;
             return ControlFlow::Break(());
         }
         ControlFlow::Continue(())
@@ -273,7 +269,7 @@ impl BoundedPageBuilder {
     fn finish(self) -> BoundedPage<StoredLedgerRow> {
         BoundedPage {
             rows: self.rows,
-            exhausted: self.exhausted,
+            exhausted: !self.full,
         }
     }
 }

@@ -19,9 +19,9 @@ mod seal;
 
 pub(crate) use append::{NewRow, TailInserter};
 pub use bulk_writer::LedgerV4BulkWriter;
-pub(crate) use facts::{PreambleBoundaryKey, preamble_boundary_key};
+pub(crate) use facts::{PreambleBoundaryKey, is_provider_activity, preamble_boundary_key};
 pub(crate) use queries::{
-    current_session_ordinal, has_preamble_boundary, provider_activity_watermark,
+    current_session_ordinal, preamble_boundary_ordinal, provider_activity_watermark,
     submission_ordinal, ticket_outcome_ordinal,
 };
 pub(crate) use rows::{EdgeRow, ViewRows};
@@ -200,6 +200,12 @@ pub(crate) fn maintenance_step(
 pub(crate) fn reclaims_free_pages(db: &Connection) -> LedgerResult<bool> {
     db.query_row("PRAGMA auto_vacuum", [], |row| row.get::<_, i64>(0))
         .map(|mode| mode == AUTO_VACUUM_INCREMENTAL)
+        .map_err(as_error)
+}
+
+fn execute_cached(db: &Connection, sql: &str, args: impl rusqlite::Params) -> LedgerResult<usize> {
+    db.prepare_cached(sql)
+        .and_then(|mut statement| statement.execute(args))
         .map_err(as_error)
 }
 

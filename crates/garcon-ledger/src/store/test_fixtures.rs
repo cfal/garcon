@@ -295,7 +295,7 @@ fn read_view_rows(
             after,
             through,
             None,
-            RowBudget::unbounded(),
+            RowBudget::default(),
         );
     }
     let sql = format!(

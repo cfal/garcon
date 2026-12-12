@@ -62,13 +62,9 @@ impl BlockExtent {
         let span = self
             .end_ordinal
             .checked_sub(self.start_ordinal)
-            .filter(|_| self.start_ordinal >= 1)
+            .filter(|&span| self.start_ordinal >= 1 && span < BLOCK_MAX_ROWS as u64)
             .ok_or(BlockError::InvalidRange)?;
-        usize::try_from(span)
-            .ok()
-            .and_then(|span| span.checked_add(1))
-            .filter(|&count| count <= BLOCK_MAX_ROWS)
-            .ok_or(BlockError::InvalidRange)
+        Ok(span as usize + 1)
     }
 }
 

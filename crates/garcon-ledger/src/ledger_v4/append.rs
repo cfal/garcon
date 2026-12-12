@@ -1,9 +1,6 @@
 use rusqlite::{Connection, params};
 
-use crate::{
-    contracts::LedgerRowData,
-    sqlite_operations::{LedgerResult, as_error},
-};
+use crate::{contracts::LedgerRowData, sqlite_operations::LedgerResult};
 
 use super::{
     ViewSeq,
@@ -37,23 +34,20 @@ impl<'db> TailInserter<'db> {
 
     pub(crate) fn insert(&mut self, ordinal: u64, row: NewRow<'_>) -> LedgerResult<()> {
         let id = self.seq.row_id(ordinal)?;
-        self.db
-            .prepare_cached(
-                "INSERT INTO transcript_rows(
+        super::execute_cached(
+            self.db,
+            "INSERT INTO transcript_rows(
                    id, kind, at, client_message_id, payload_bytes, payload_json
                  ) VALUES (?, ?, ?, ?, ?, ?)",
-            )
-            .and_then(|mut statement| {
-                statement.execute(params![
-                    id,
-                    row.kind,
-                    row.at,
-                    row.client_message_id,
-                    row.payload_json.len() as i64,
-                    row.payload_json,
-                ])
-            })
-            .map_err(as_error)?;
+            params![
+                id,
+                row.kind,
+                row.at,
+                row.client_message_id,
+                row.payload_json.len() as i64,
+                row.payload_json,
+            ],
+        )?;
         let facts = RowFacts::of(row.data, row.client_message_id);
         facts.record(self.db, self.seq, ordinal)?;
         if facts.provider_activity {
