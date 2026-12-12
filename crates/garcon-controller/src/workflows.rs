@@ -60,6 +60,7 @@ use launch::{
     AdmissionGenerations, LaunchContext, WorkspaceLaunchAdmission, WorkspaceLaunchContext,
 };
 use program::ProgramValidator;
+pub(crate) use runs::{TriggeredWorkflowPreview, TriggeredWorkflowStart};
 use runs::{UnavailableRuns, WorkflowRunService};
 
 pub(crate) struct OpenedWorkflowJournal {
@@ -151,6 +152,7 @@ pub(crate) struct WorkflowFeatures {
     programs: Rc<ProgramValidator>,
     codec: Rc<JsonCodec>,
     live: Option<Rc<LiveWorkflows>>,
+    run_service: Option<Rc<WorkflowRunService>>,
     recovery: TaskTracker,
     routes: RouteMap<Route>,
 }
@@ -199,17 +201,17 @@ impl WorkflowFeatures {
             )
         });
         guard_executor_removal(chats, live.clone());
-        let runs = match &live {
-            Some(live) => create_workflow_run_routes(
-                Rc::new(WorkflowRunService {
-                    journal: live.journal.clone(),
-                    driver: live.driver.clone(),
-                    programs: programs.clone(),
-                    launch,
-                    clock,
-                }),
-                codec.clone(),
-            ),
+        let run_service = live.as_ref().map(|live| {
+            Rc::new(WorkflowRunService {
+                journal: live.journal.clone(),
+                driver: live.driver.clone(),
+                programs: programs.clone(),
+                launch,
+                clock,
+            })
+        });
+        let runs = match &run_service {
+            Some(service) => create_workflow_run_routes(service.clone(), codec.clone()),
             None => create_workflow_run_routes(Rc::new(UnavailableRuns), codec.clone()),
         };
         let routes = compose_routes([
@@ -222,6 +224,7 @@ impl WorkflowFeatures {
             programs,
             codec,
             live,
+            run_service,
             recovery: TaskTracker::new(),
             routes,
         })
@@ -229,6 +232,10 @@ impl WorkflowFeatures {
 
     pub(crate) fn routes(&self) -> &RouteMap<Route> {
         &self.routes
+    }
+
+    pub(crate) fn run_service(&self) -> Option<Rc<WorkflowRunService>> {
+        self.run_service.clone()
     }
 
     pub(crate) fn provider_references(&self) -> Rc<dyn Fn(&str) -> bool> {
@@ -293,7 +300,13 @@ fn compose_live(
             execution: chats.execution.runtime.coordinator.clone(),
         }),
         observer.clone(),
-        Rc::new(|| false),
+        Rc::new({
+            let settings = chats.settings.clone();
+            move || {
+                let commands = settings.feature_settings().agent_commands;
+                commands.enabled && commands.scripts_enabled
+            }
+        }),
     ));
     let registry = chats.registry();
     let driver = WorkflowDriver::new(DriverDeps {

@@ -67,6 +67,14 @@ pub(crate) struct TriggeredWorkflowStart {
     pub(crate) receipt: Receipt,
 }
 
+pub(crate) struct TriggeredWorkflowPreview {
+    pub(crate) definition_id: String,
+    pub(crate) revision: u32,
+    pub(crate) target: WorkflowTarget,
+    pub(crate) inputs: WorkflowData,
+    pub(crate) budget: WorkflowBudget,
+}
+
 struct PreparedStart {
     source: RunSource,
     program: WorkflowProgram,
@@ -349,6 +357,39 @@ impl WorkflowRunService {
             .map_err(store_error)?;
         self.driver.wake(&started.result.run_id);
         Ok(run_view(&started.run))
+    }
+
+    pub(crate) async fn preview_triggered(
+        &self,
+        request: TriggeredWorkflowPreview,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<WorkflowPreviewResponse> {
+        let prepared = self
+            .prepare_start(
+                WorkflowLaunchSource::Published {
+                    definition_id: request.definition_id.clone(),
+                    revision: request.revision,
+                },
+                &request.target,
+                &request.inputs,
+                &workflow_data_digest(&request.inputs),
+                &request.budget,
+                signal,
+            )
+            .await?;
+        if signal.is_cancelled() || !prepared.plan.is_trigger_safe() {
+            return Err(conflict("An unattended workflow must use approved non-bypass settings and cannot widen agent permissions.").into());
+        }
+        let digest = prepared.plan.trigger_preview_digest(
+            &request.definition_id,
+            request.revision,
+            &prepared.bundle_digest,
+            &request.target,
+            &request.budget,
+        )?;
+        Ok(prepared
+            .plan
+            .response(digest, &prepared.bundle_digest, &request.budget))
     }
 
     async fn published_revision(
