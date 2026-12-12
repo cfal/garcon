@@ -43,6 +43,7 @@ pub enum ThinkingMode {
     Xhigh,
     Max,
     Ultra,
+    Persistent,
 }
 
 impl ThinkingMode {
@@ -55,6 +56,7 @@ impl ThinkingMode {
             ThinkingMode::Xhigh => "xhigh",
             ThinkingMode::Max => "max",
             ThinkingMode::Ultra => "ultra",
+            ThinkingMode::Persistent => "persistent",
         }
     }
 }
@@ -67,7 +69,16 @@ pub const THINKING_MODE_VALUES: &[ThinkingMode] = &[
     ThinkingMode::Xhigh,
     ThinkingMode::Max,
     ThinkingMode::Ultra,
+    ThinkingMode::Persistent,
 ];
+
+pub fn standard_thinking_modes() -> Vec<ThinkingMode> {
+    THINKING_MODE_VALUES
+        .iter()
+        .copied()
+        .filter(|mode| *mode != ThinkingMode::Persistent)
+        .collect()
+}
 
 pub const DEFAULT_THINKING_MODE: ThinkingMode = ThinkingMode::None;
 
@@ -139,7 +150,16 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["none", "low", "medium", "high", "xhigh", "max", "ultra"]
+            [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                "ultra",
+                "persistent"
+            ]
         );
         for (mode, name) in [
             (PermissionMode::Default, "default"),

@@ -42,6 +42,7 @@ pub(crate) fn map_thinking_mode(mode: Option<ThinkingMode>) -> Option<PiThinking
         ThinkingMode::Medium => PiThinkingLevel::Medium,
         ThinkingMode::High => PiThinkingLevel::High,
         ThinkingMode::Xhigh | ThinkingMode::Max | ThinkingMode::Ultra => PiThinkingLevel::Xhigh,
+        ThinkingMode::Persistent => return None,
     })
 }
 

@@ -250,7 +250,13 @@ impl ScheduledPromptValidation for Validation {
             Some(message) => {
                 Err(DomainError::new(ErrorCode::VALIDATION_FAILED, message, 422, false).into())
             }
-            None => Ok(()),
+            None => Ok(
+                garcon_execution::session_settings_service::validate_selection_effort(
+                    &target.model,
+                    target.model_endpoint_id.as_deref(),
+                    target.thinking_mode,
+                )?,
+            ),
         }
     }
 

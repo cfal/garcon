@@ -1507,6 +1507,8 @@
 	"thinking_mode_max_description": "Maximum reasoning depth",
 	"thinking_mode_ultra_label": "Ultra",
 	"thinking_mode_ultra_description": "Highest available reasoning effort",
+	"thinking_mode_persistent_label": "Persistent",
+	"thinking_mode_persistent_description": "Keep working on long tasks. May use more tokens.",
 	"notifications_archive_chat_failed": "Failed to update archive status: {detail}",
 	"notifications_bulk_archive_failed": "Failed to archive selected chats.",
 	"notifications_bulk_delete_failed": "Failed to delete selected chats.",

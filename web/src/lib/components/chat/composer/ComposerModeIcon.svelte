@@ -71,6 +71,9 @@
 		<path d="M16.5 6.5l.8 1.6 1.8.2-1.3 1.3.3 1.8-1.6-.8-1.6.8.3-1.8-1.3-1.3 1.8-.2z" />
 	{:else if iconId === 'thinking-xhigh'}
 		<path d="M12 3l2.4 4.8L20 10l-4 4 .9 6-4.9-2.5L7 20l1-6-4-4 5.6-2.2z" />
+	{:else if iconId === 'thinking-persistent'}
+		<circle cx="12" cy="12" r="9" />
+		<path d="M12 6v6l4 2" />
 	{:else if rainbow && iconId === 'thinking-ultra'}
 		<path
 			d="M12 3l2.4 4.8L20 10l-4 4 .9 6-4.9-2.5L7 20l1-6-4-4 5.6-2.2z"

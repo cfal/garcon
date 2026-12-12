@@ -17,6 +17,7 @@ describe('thinking mode normalization', () => {
       'xhigh',
       'max',
       'ultra',
+      'persistent',
     ]);
   });
 

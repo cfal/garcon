@@ -202,7 +202,7 @@ export class NewChatFormState {
 	}
 
 	get thinkingModes(): ThinkingMode[] {
-		return [...this.#modelCatalog.getThinkingModes(this.agentId)];
+		return [...this.#modelCatalog.getThinkingModes(this.agentId, this.modelValue)];
 	}
 
 	get canSubmit(): boolean {
@@ -347,7 +347,7 @@ export class NewChatFormState {
 			);
 			this.thinkingMode = normalizeSupportedThinkingMode(
 				this.thinkingMode,
-				this.#modelCatalog.getThinkingModes(next),
+				this.thinkingModes,
 			);
 		}
 		this.#agentSettings.ensure(next, this.#modelCatalog);
@@ -391,6 +391,7 @@ export class NewChatFormState {
 			value,
 			selection ?? this.#modelCatalog.selectionFor(this.agentId, value),
 		);
+		this.thinkingMode = normalizeSupportedThinkingMode(this.thinkingMode, this.thinkingModes);
 	}
 
 	restoreSelection(agentId: SessionAgentId, selection: ResolvedModelSelection): void {
@@ -823,7 +824,7 @@ export class NewChatFormState {
 		if (!this.#thinkingModeTouched) {
 			this.thinkingMode = normalizeSupportedThinkingMode(
 				modes.thinkingMode,
-				this.#modelCatalog.getThinkingModes(agentId),
+				this.#modelCatalog.getThinkingModes(agentId, this.modelValue),
 			);
 		}
 		this.#agentSettings.applyDefault(agentId, modes.agentSettingsById[agentId], this.#modelCatalog);

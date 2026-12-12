@@ -376,7 +376,16 @@ impl SessionCommands {
             )
             .into());
         }
-        self.assert_execution_modes(&chat, input)
+        self.assert_execution_modes(&chat, input)?;
+        crate::session_settings_service::validate_selection_effort(
+            effective_model,
+            requested(
+                &input.routing.model_endpoint_id,
+                chat.model_endpoint_id.as_deref(),
+            ),
+            input.thinking_mode.unwrap_or(chat.thinking_mode),
+        )?;
+        Ok(())
     }
 
     fn assert_execution_modes(
