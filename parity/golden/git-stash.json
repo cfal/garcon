@@ -822,6 +822,84 @@
                 "type": "index"
               },
               {
+                "name": "pr_connections",
+                "sql": "CREATE TABLE pr_connections (\n  id TEXT PRIMARY KEY,\n  payload_json TEXT NOT NULL,\n  pulls_json TEXT NOT NULL,\n  executor_id TEXT NOT NULL,\n  repository_host TEXT NOT NULL,\n  repository_name TEXT NOT NULL\n) STRICT",
+                "table": "pr_connections",
+                "type": "table"
+              },
+              {
+                "name": "sqlite_autoindex_pr_connections_1",
+                "sql": null,
+                "table": "pr_connections",
+                "type": "index"
+              },
+              {
+                "name": "pr_connections_identity",
+                "sql": "CREATE UNIQUE INDEX pr_connections_identity ON pr_connections(executor_id, repository_host, repository_name)",
+                "table": "pr_connections",
+                "type": "index"
+              },
+              {
+                "name": "pr_workflow_triggers",
+                "sql": "CREATE TABLE pr_workflow_triggers (\n  id TEXT PRIMARY KEY,\n  connection_id TEXT NOT NULL REFERENCES pr_connections(id) UNIQUE,\n  generation INTEGER NOT NULL CHECK (generation > 0),\n  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),\n  grant_json TEXT NOT NULL,\n  baseline_json TEXT,\n  observations_json TEXT NOT NULL\n) STRICT",
+                "table": "pr_workflow_triggers",
+                "type": "table"
+              },
+              {
+                "name": "sqlite_autoindex_pr_workflow_triggers_1",
+                "sql": null,
+                "table": "pr_workflow_triggers",
+                "type": "index"
+              },
+              {
+                "name": "sqlite_autoindex_pr_workflow_triggers_2",
+                "sql": null,
+                "table": "pr_workflow_triggers",
+                "type": "index"
+              },
+              {
+                "name": "pr_workflow_claims",
+                "sql": "CREATE TABLE pr_workflow_claims (\n  id TEXT PRIMARY KEY,\n  trigger_id TEXT NOT NULL REFERENCES pr_workflow_triggers(id),\n  generation INTEGER NOT NULL,\n  number INTEGER NOT NULL CHECK (number > 0),\n  head_sha TEXT NOT NULL,\n  claimed_at_ms INTEGER NOT NULL,\n  state TEXT NOT NULL CHECK (state IN ('claimed', 'started', 'refused', 'unknown')),\n  run_id TEXT,\n  UNIQUE (trigger_id, number, head_sha),\n  CHECK ((state = 'started') = (run_id IS NOT NULL))\n) STRICT",
+                "table": "pr_workflow_claims",
+                "type": "table"
+              },
+              {
+                "name": "sqlite_autoindex_pr_workflow_claims_1",
+                "sql": null,
+                "table": "pr_workflow_claims",
+                "type": "index"
+              },
+              {
+                "name": "sqlite_autoindex_pr_workflow_claims_2",
+                "sql": null,
+                "table": "pr_workflow_claims",
+                "type": "index"
+              },
+              {
+                "name": "pr_workflow_claims_quota",
+                "sql": "CREATE INDEX pr_workflow_claims_quota ON pr_workflow_claims(trigger_id, claimed_at_ms)",
+                "table": "pr_workflow_claims",
+                "type": "index"
+              },
+              {
+                "name": "pr_workflow_claims_run",
+                "sql": "CREATE UNIQUE INDEX pr_workflow_claims_run ON pr_workflow_claims(run_id) WHERE run_id IS NOT NULL",
+                "table": "pr_workflow_claims",
+                "type": "index"
+              },
+              {
+                "name": "pr_workflow_posts",
+                "sql": "CREATE TABLE pr_workflow_posts (\n  claim_id TEXT PRIMARY KEY REFERENCES pr_workflow_claims(id),\n  payload_json TEXT NOT NULL\n) STRICT",
+                "table": "pr_workflow_posts",
+                "type": "table"
+              },
+              {
+                "name": "sqlite_autoindex_pr_workflow_posts_1",
+                "sql": null,
+                "table": "pr_workflow_posts",
+                "type": "index"
+              },
+              {
                 "name": "review_pulls",
                 "sql": "CREATE TABLE review_pulls (\n  repository_id TEXT NOT NULL REFERENCES review_repositories(id) ON DELETE CASCADE,\n  number INTEGER NOT NULL,\n  revision INTEGER NOT NULL DEFAULT 0,\n  closed_at TEXT,\n  PRIMARY KEY (repository_id, number)\n) STRICT",
                 "table": "review_pulls",
@@ -961,6 +1039,10 @@
               }
             ],
             "tables": {
+              "pr_connections": [],
+              "pr_workflow_claims": [],
+              "pr_workflow_posts": [],
+              "pr_workflow_triggers": [],
               "review_meta": [
                 [
                   1,
@@ -1176,7 +1258,7 @@
               },
               {
                 "name": "workflow_runs",
-                "sql": "CREATE TABLE workflow_runs (\n  sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n  id TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('active','completed','failed','blocked','stopped','abandoned')),\n  definition_id TEXT,\n  revision INTEGER,\n  bundle_digest TEXT NOT NULL REFERENCES workflow_bundles(digest),\n  snapshot_version INTEGER NOT NULL,\n  evaluator_version TEXT NOT NULL,\n  snapshot_json TEXT NOT NULL,\n  journal_version INTEGER NOT NULL CHECK (journal_version >= 0),\n  journal_bytes INTEGER NOT NULL CHECK (journal_bytes >= 0),\n  last_event INTEGER NOT NULL CHECK (last_event >= 0),\n  terminal_json TEXT,\n  stopped_json TEXT,\n  abandoned_json TEXT,\n  archived_json TEXT,\n  archived INTEGER NOT NULL CHECK (archived IN (0, 1)),\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL,\n  FOREIGN KEY (definition_id, revision) REFERENCES workflow_revisions(definition_id, revision),\n  CHECK ((definition_id IS NULL) = (revision IS NULL)),\n  CHECK ((archived = 1) = (archived_json IS NOT NULL))\n) STRICT",
+                "sql": "CREATE TABLE workflow_runs (\n  sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n  id TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('active','completed','failed','blocked','stopped','abandoned')),\n  definition_id TEXT,\n  revision INTEGER,\n  bundle_digest TEXT NOT NULL REFERENCES workflow_bundles(digest),\n  snapshot_version INTEGER NOT NULL,\n  evaluator_version TEXT NOT NULL,\n  snapshot_json TEXT NOT NULL,\n  journal_version INTEGER NOT NULL CHECK (journal_version >= 0),\n  journal_bytes INTEGER NOT NULL CHECK (journal_bytes >= 0),\n  last_event INTEGER NOT NULL CHECK (last_event >= 0),\n  terminal_json TEXT,\n  stopped_json TEXT,\n  abandoned_json TEXT,\n  archived_json TEXT,\n  archived INTEGER NOT NULL CHECK (archived IN (0, 1)),\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL, origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule','pullRequest')), origin_json TEXT CHECK ((origin_kind = 'manual') = (origin_json IS NULL)),\n  FOREIGN KEY (definition_id, revision) REFERENCES workflow_revisions(definition_id, revision),\n  CHECK ((definition_id IS NULL) = (revision IS NULL)),\n  CHECK ((archived = 1) = (archived_json IS NOT NULL))\n) STRICT",
                 "table": "workflow_runs",
                 "type": "table"
               },
@@ -1209,60 +1291,6 @@
                 "sql": "CREATE TABLE workflow_budgets (\n  run_id TEXT NOT NULL REFERENCES workflow_runs(id),\n  scope TEXT NOT NULL,\n  launch_limit INTEGER NOT NULL CHECK (launch_limit >= 0),\n  used INTEGER NOT NULL CHECK (used >= 0 AND used <= launch_limit),\n  PRIMARY KEY (run_id, scope)\n) WITHOUT ROWID, STRICT",
                 "table": "workflow_budgets",
                 "type": "table"
-              },
-              {
-                "name": "workflow_operations",
-                "sql": "CREATE TABLE workflow_operations (\n  run_id TEXT NOT NULL REFERENCES workflow_runs(id),\n  id TEXT NOT NULL,\n  ordinal INTEGER NOT NULL,\n  branch_key TEXT NOT NULL,\n  sequence INTEGER NOT NULL CHECK (sequence >= 0),\n  action_id TEXT NOT NULL,\n  occurrence INTEGER NOT NULL,\n  kind TEXT NOT NULL CHECK (kind IN ('agent','shell','user_decision','fork')),\n  origin TEXT NOT NULL CHECK (origin IN ('program','run-only')),\n  status TEXT NOT NULL CHECK (status IN ('pending','running','completed','failed','unknown','stopped','budget-limited')),\n  intent_digest TEXT NOT NULL,\n  data_json TEXT NOT NULL,\n  fork_source TEXT,\n  causes_json TEXT NOT NULL,\n  source_json TEXT,\n  attempts INTEGER NOT NULL CHECK (attempts >= 0),\n  result_sequence INTEGER,\n  created_version INTEGER NOT NULL,\n  PRIMARY KEY (run_id, id),\n  UNIQUE (run_id, ordinal),\n  UNIQUE (run_id, branch_key, sequence),\n  FOREIGN KEY (run_id, fork_source) REFERENCES workflow_checkpoints(run_id, id),\n  CHECK ((kind = 'fork') = (fork_source IS NOT NULL))\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_operations",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_workflow_operations_2",
-                "sql": null,
-                "table": "workflow_operations",
-                "type": "index"
-              },
-              {
-                "name": "sqlite_autoindex_workflow_operations_3",
-                "sql": null,
-                "table": "workflow_operations",
-                "type": "index"
-              },
-              {
-                "name": "workflow_operations_status",
-                "sql": "CREATE INDEX workflow_operations_status ON workflow_operations(run_id, status)",
-                "table": "workflow_operations",
-                "type": "index"
-              },
-              {
-                "name": "workflow_attempts",
-                "sql": "CREATE TABLE workflow_attempts (\n  sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n  run_id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  number INTEGER NOT NULL CHECK (number >= 1),\n  status TEXT NOT NULL CHECK (status IN ('claimed','succeeded','failed','unknown')),\n  executor_id TEXT NOT NULL,\n  chat_id TEXT,\n  request_id TEXT NOT NULL,\n  turn_id TEXT NOT NULL,\n  client_message_id TEXT NOT NULL,\n  chat_confirmed INTEGER NOT NULL CHECK (chat_confirmed IN (0, 1)),\n  claimed_at TEXT NOT NULL,\n  settled_at TEXT,\n  reason TEXT,\n  late_outcome_json TEXT,\n  UNIQUE (run_id, operation_id, number),\n  FOREIGN KEY (run_id, operation_id) REFERENCES workflow_operations(run_id, id),\n  CHECK ((status = 'claimed') = (settled_at IS NULL))\n) STRICT",
-                "table": "workflow_attempts",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_workflow_attempts_1",
-                "sql": null,
-                "table": "workflow_attempts",
-                "type": "index"
-              },
-              {
-                "name": "workflow_attempts_run",
-                "sql": "CREATE INDEX workflow_attempts_run ON workflow_attempts(run_id, sequence)",
-                "table": "workflow_attempts",
-                "type": "index"
-              },
-              {
-                "name": "workflow_attempts_claimed",
-                "sql": "CREATE INDEX workflow_attempts_claimed ON workflow_attempts(run_id) WHERE status = 'claimed'",
-                "table": "workflow_attempts",
-                "type": "index"
-              },
-              {
-                "name": "workflow_attempts_unknown",
-                "sql": "CREATE INDEX workflow_attempts_unknown ON workflow_attempts(sequence) WHERE status = 'unknown' AND late_outcome_json IS NULL",
-                "table": "workflow_attempts",
-                "type": "index"
               },
               {
                 "name": "workflow_checkpoints",
@@ -1299,10 +1327,112 @@
                 "sql": "CREATE TABLE workflow_deliveries (\n  run_id TEXT NOT NULL,\n  producer_operation_id TEXT NOT NULL,\n  signal_id TEXT NOT NULL,\n  item_key TEXT NOT NULL,\n  subscription_id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  PRIMARY KEY (run_id, producer_operation_id, signal_id, item_key, subscription_id),\n  FOREIGN KEY (run_id, producer_operation_id, signal_id, item_key) REFERENCES workflow_signals(run_id, producer_operation_id, signal_id, item_key),\n  FOREIGN KEY (run_id, producer_operation_id, signal_id, subscription_id) REFERENCES workflow_subscriptions(run_id, producer_operation_id, signal_id, subscription_id),\n  FOREIGN KEY (run_id, operation_id) REFERENCES workflow_operations(run_id, id)\n) WITHOUT ROWID, STRICT",
                 "table": "workflow_deliveries",
                 "type": "table"
+              },
+              {
+                "name": "workflow_operations",
+                "sql": "CREATE TABLE \"workflow_operations\" (\n  run_id TEXT NOT NULL REFERENCES workflow_runs(id),\n  id TEXT NOT NULL,\n  ordinal INTEGER NOT NULL,\n  branch_key TEXT NOT NULL,\n  sequence INTEGER NOT NULL CHECK (sequence >= 0),\n  action_id TEXT NOT NULL,\n  occurrence INTEGER NOT NULL,\n  kind TEXT NOT NULL CHECK (kind IN ('agent','shell','user_decision','fork','timer','workspace','start-agent')),\n  origin TEXT NOT NULL CHECK (origin IN ('program','run-only')),\n  status TEXT NOT NULL CHECK (status IN ('pending','running','completed','failed','unknown','stopped','budget-limited')),\n  intent_digest TEXT NOT NULL,\n  data_json TEXT NOT NULL,\n  fork_source TEXT,\n  causes_json TEXT NOT NULL,\n  source_json TEXT,\n  attempts INTEGER NOT NULL CHECK (attempts >= 0),\n  result_sequence INTEGER,\n  created_version INTEGER NOT NULL,\n  PRIMARY KEY (run_id, id),\n  UNIQUE (run_id, ordinal),\n  UNIQUE (run_id, branch_key, sequence),\n  FOREIGN KEY (run_id, fork_source) REFERENCES workflow_checkpoints(run_id, id),\n  CHECK ((kind = 'fork') = (fork_source IS NOT NULL))\n) WITHOUT ROWID, STRICT",
+                "table": "workflow_operations",
+                "type": "table"
+              },
+              {
+                "name": "sqlite_autoindex_workflow_operations_2",
+                "sql": null,
+                "table": "workflow_operations",
+                "type": "index"
+              },
+              {
+                "name": "sqlite_autoindex_workflow_operations_3",
+                "sql": null,
+                "table": "workflow_operations",
+                "type": "index"
+              },
+              {
+                "name": "workflow_operations_status",
+                "sql": "CREATE INDEX workflow_operations_status ON workflow_operations(run_id, status)",
+                "table": "workflow_operations",
+                "type": "index"
+              },
+              {
+                "name": "workflow_attempts",
+                "sql": "CREATE TABLE \"workflow_attempts\" (\n  sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n  run_id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  number INTEGER NOT NULL CHECK (number >= 1),\n  status TEXT NOT NULL CHECK (status IN ('claimed','succeeded','failed','unknown')),\n  executor_id TEXT,\n  chat_id TEXT,\n  request_id TEXT,\n  turn_id TEXT,\n  client_message_id TEXT,\n  chat_confirmed INTEGER NOT NULL CHECK (chat_confirmed IN (0, 1)),\n  claimed_at TEXT NOT NULL,\n  settled_at TEXT,\n  reason TEXT,\n  late_outcome_json TEXT,\n  UNIQUE (run_id, operation_id, number),\n  FOREIGN KEY (run_id, operation_id) REFERENCES workflow_operations(run_id, id),\n  CHECK ((status = 'claimed') = (settled_at IS NULL)),\n  CHECK ((executor_id IS NULL AND chat_id IS NULL AND request_id IS NULL AND turn_id IS NULL\n          AND client_message_id IS NULL AND chat_confirmed = 0)\n         OR (executor_id IS NOT NULL AND request_id IS NOT NULL AND turn_id IS NOT NULL\n             AND client_message_id IS NOT NULL))\n) STRICT",
+                "table": "workflow_attempts",
+                "type": "table"
+              },
+              {
+                "name": "sqlite_autoindex_workflow_attempts_1",
+                "sql": null,
+                "table": "workflow_attempts",
+                "type": "index"
+              },
+              {
+                "name": "workflow_attempts_run",
+                "sql": "CREATE INDEX workflow_attempts_run ON workflow_attempts(run_id, sequence)",
+                "table": "workflow_attempts",
+                "type": "index"
+              },
+              {
+                "name": "workflow_attempts_claimed",
+                "sql": "CREATE INDEX workflow_attempts_claimed ON workflow_attempts(run_id) WHERE status = 'claimed'",
+                "table": "workflow_attempts",
+                "type": "index"
+              },
+              {
+                "name": "workflow_attempts_unknown",
+                "sql": "CREATE INDEX workflow_attempts_unknown ON workflow_attempts(sequence) WHERE status = 'unknown' AND late_outcome_json IS NULL",
+                "table": "workflow_attempts",
+                "type": "index"
+              },
+              {
+                "name": "workflow_attempts_native_unknown",
+                "sql": "CREATE INDEX workflow_attempts_native_unknown ON workflow_attempts(sequence)\n       WHERE status = 'unknown' AND late_outcome_json IS NULL AND executor_id IS NOT NULL",
+                "table": "workflow_attempts",
+                "type": "index"
+              },
+              {
+                "name": "workflow_runs_origin_listing",
+                "sql": "CREATE INDEX workflow_runs_origin_listing ON workflow_runs(archived, origin_kind, sequence DESC)",
+                "table": "workflow_runs",
+                "type": "index"
+              },
+              {
+                "name": "workflow_triggered_starts",
+                "sql": "CREATE TABLE workflow_triggered_starts (\n  start_key TEXT PRIMARY KEY,\n  run_id TEXT NOT NULL UNIQUE REFERENCES workflow_runs(id),\n  intent_digest TEXT NOT NULL,\n  result_json TEXT NOT NULL\n) WITHOUT ROWID, STRICT",
+                "table": "workflow_triggered_starts",
+                "type": "table"
+              },
+              {
+                "name": "sqlite_autoindex_workflow_triggered_starts_2",
+                "sql": null,
+                "table": "workflow_triggered_starts",
+                "type": "index"
+              },
+              {
+                "name": "workflow_pending_timers",
+                "sql": "CREATE TABLE workflow_pending_timers (\n  run_id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  due_at_ms INTEGER NOT NULL,\n  PRIMARY KEY (run_id, operation_id),\n  FOREIGN KEY (run_id, operation_id) REFERENCES workflow_operations(run_id, id)\n) WITHOUT ROWID, STRICT",
+                "table": "workflow_pending_timers",
+                "type": "table"
+              },
+              {
+                "name": "workflow_timers_due",
+                "sql": "CREATE INDEX workflow_timers_due ON workflow_pending_timers(due_at_ms, run_id, operation_id)",
+                "table": "workflow_pending_timers",
+                "type": "index"
+              },
+              {
+                "name": "workflow_attempt_signal_usage",
+                "sql": "CREATE TABLE workflow_attempt_signal_usage (\n  run_id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  attempt INTEGER NOT NULL,\n  items INTEGER NOT NULL CHECK (items > 0),\n  bytes INTEGER NOT NULL CHECK (bytes > 0),\n  PRIMARY KEY (run_id, operation_id, attempt),\n  FOREIGN KEY (run_id, operation_id, attempt) REFERENCES workflow_attempts(run_id, operation_id, number)\n) WITHOUT ROWID, STRICT",
+                "table": "workflow_attempt_signal_usage",
+                "type": "table"
               }
             ],
             "tables": {
-              "sqlite_sequence": [],
+              "sqlite_sequence": [
+                [
+                  "workflow_attempts",
+                  0
+                ]
+              ],
+              "workflow_attempt_signal_usage": [],
               "workflow_attempts": [],
               "workflow_budgets": [],
               "workflow_bundles": [],
@@ -1319,14 +1449,16 @@
                 ]
               ],
               "workflow_operations": [],
+              "workflow_pending_timers": [],
               "workflow_receipts": [],
               "workflow_revisions": [],
               "workflow_run_targets": [],
               "workflow_runs": [],
               "workflow_signals": [],
-              "workflow_subscriptions": []
+              "workflow_subscriptions": [],
+              "workflow_triggered_starts": []
             },
-            "userVersion": 1
+            "userVersion": 2
           },
           "workspace/workspace-version.json": {
             "kind": "json",
