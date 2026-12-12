@@ -217,6 +217,7 @@ fn decision() -> WorkflowAction {
         ],
         fork_sources: Vec::new(),
         signals: BTreeMap::new(),
+        source: None,
     }
 }
 
