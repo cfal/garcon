@@ -1,9 +1,12 @@
 import { expect, test } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type {
   WorkflowItemRequest, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunDetail, WorkflowRunResponse,
   WorkflowTraceOperation,
 } from '../../../contract/workflow-types.js';
 import { withTimeout } from '../../support/deferred.js';
+import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
@@ -65,6 +68,87 @@ test('a managed producer delivers each distinct live signal to both subscribers'
       expect(env.model.requests()).toHaveLength(1);
       env.model.assertSettled();
     }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
+  } finally {
+    env.dispose();
+  }
+}, 75_000);
+
+const v2Source = `
+local research = agent { name = "research", prompt = "Return findings.", signals = { finding = { claim = "text" } } }
+local review = user_decision { name = "check", prompt = "Check finding.", choices = {{id="ok"}} }
+return workflow { name = "V2 producer", run = function(wf)
+  local checks = research:each_signal("finding", {}, function(item)
+    return review:ask({claim=item.data.claim}).choice
+  end)
+  return {run_id=wf.run_id, checks=checks}
+end }`;
+
+test.each([
+  { label: 'commits both emissions before settlement', valid: true, second: '{claim="second"}' },
+  { label: 'rejects the whole block when the second item breaks the schema', valid: false, second: '{claim=42}' },
+])('a final v2 emit-only block $label without a follow-up turn', async ({ valid, second }) => {
+  const env = await startScriptedClaudeTestEnvironment();
+  const block = [
+    'Completed.',
+    '<garcon-script>',
+    'emit_signal("finding", "F-1", {claim="first"})',
+    `emit_signal("finding", "F-2", ${second})`,
+    '</garcon-script>',
+  ].join('\n');
+  env.model.scriptTurn([claudeText(block)]);
+  try {
+    await withIntegrationFixture('workflow-v2-final-block', async fixture => {
+      const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
+      const intent: WorkflowPreviewRequest = {
+        source: { draft: { bundle: {
+          entry: 'main.lua', files: { 'main.lua': v2Source }, semanticsVersion: 'garcon-workflows/2 lua-5.4',
+        } } },
+        inputs: {}, budget: { maxLaunches: 1 },
+        target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
+      };
+      const preview = await post<WorkflowPreviewResponse>('/preview', intent);
+      expect(preview.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+      const { run } = await post<WorkflowRunResponse>('/runs', {
+        ...intent, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation, requestId: crypto.randomUUID(),
+      });
+      const detail = await waitForRunDetail(fixture, run.runId, d =>
+        d.trace.some(op => op.actionId === 'research' && op.status === (valid ? 'completed' : 'failed'))
+        && (!valid || d.pending.length === 2));
+      if (valid) {
+        const research = detail.trace.find(op => op.actionId === 'research');
+        const chatId = research?.attempts[0]?.chatId;
+        if (!chatId) throw new Error('Missing confirmed producer chat ID');
+        expect(research?.result).toMatchObject({ chat_id: chatId });
+        expect(detail.trace.filter(op => op.actionId === 'check').map(signalCause).map(c => c.itemKey)).toEqual(['F-1', 'F-2']);
+        for (const decision of detail.pending.toReversed()) {
+          await post('/runs/decide', {
+            runId: run.runId, operationId: decision.operationId, requestId: crypto.randomUUID(), choice: 'ok', fields: {},
+          });
+        }
+        const done = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'completed');
+        expect(done.result).toEqual({ run_id: run.runId, checks: [{ key: 'F-1', value: 'ok' }, { key: 'F-2', value: 'ok' }] });
+      } else {
+        expect(detail.pending).toEqual([]);
+        expect(detail.trace).toHaveLength(1);
+      }
+      expect(detail.budget.launchesUsed).toBe(1);
+      expect(env.model.requests()).toHaveLength(1);
+      env.model.assertSettled();
+    }, {
+      projectRoots: 'separate',
+      serverEnvironment: { ...env.serverEnvironment, GARCON_WORKFLOW_V2_LIVE: '1' },
+      prepareControllerWorkspace: async ({ workspace }) => {
+        await seedCurrentWorkspace(workspace);
+        await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
+          scriptPermissions: {
+            scriptsEnabled: true,
+            scriptDefaults: {},
+            localScriptLimits: { allowWorkspaceReads: false },
+            cliDefaults: { rules: {}, scope: 'this-executor' },
+          },
+        }));
+      },
+    });
   } finally {
     env.dispose();
   }
