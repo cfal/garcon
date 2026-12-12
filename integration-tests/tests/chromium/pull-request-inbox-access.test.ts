@@ -6,6 +6,7 @@ import type { GhStatusResponse } from '../../../contract/gh.js';
 import type { ConnectPullRequestRepository } from '../../../contract/pull-request-browser.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { FAKE_GH_CLI, initializeFixtureRepository } from '../../support/git-fixture.js';
+import { expectServedWebBuild } from '../../support/workflow-browser.js';
 
 test('mobile opens the global PR inbox despite a cached failed GitHub check', async () => {
   await withChromiumFixture('pull-request-inbox-access', async ({ page, integration, assertNoBrowserErrors }) => {
@@ -45,6 +46,9 @@ test('mobile opens the global PR inbox despite a cached failed GitHub check', as
     await capture('inbox-access-desktop');
 
     const { client, executionDirs } = integration;
+    await expectServedWebBuild(integration.garcon.baseUrl);
+    await page.reload();
+    await browserExpect(inbox.locator('[data-pr-inbox-connect]')).toBeVisible();
     const requests: string[] = [];
     page.on('request', request => requests.push(new URL(request.url()).pathname));
     await inbox.locator('[data-pr-inbox-connect]').click();

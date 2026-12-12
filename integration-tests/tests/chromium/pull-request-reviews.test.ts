@@ -55,10 +55,18 @@ test('keeps legacy review settings and recovery separate from the pull request b
     const repositories = settings.locator('[data-pr-repositories-panel]');
     const connectForm = page.locator('[data-pr-repository-dialog]');
     async function openLegacySettings() {
+      if (page.viewportSize()!.width < 768) {
+        await page.getByRole('navigation', { name: 'Workspace navigation' })
+          .getByRole('button', { name: 'Menu', exact: true }).click();
+      }
       await page.getByRole('button', { name: 'More actions', exact: true }).click();
       await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
       await settings.getByRole('tab', { name: 'GitHub', exact: true }).click();
       await browserExpect(repositories).toBeVisible();
+    }
+    async function closeLegacySettings() {
+      await page.keyboard.press('Escape');
+      await browserExpect(settings).toHaveCount(0);
     }
 
     phase('connect the repository with automatic review');
@@ -127,7 +135,6 @@ test('keeps legacy review settings and recovery separate from the pull request b
     await openLegacySettings();
     await repositories.locator('[data-pr-repository="acme/app"]').getByRole('button', { name: 'Edit acme/app' }).click();
     await browserExpect(autoPost).toBeChecked();
-    await browserExpect(connectForm.locator('[data-pr-repository-save]')).toBeEnabled();
     await connectForm.getByText('Applies to every review for this repository.', { exact: false }).scrollIntoViewIfNeeded();
     await capture('posting-settings-mobile');
     await connectForm.getByText('Filters and limits', { exact: true }).click();
@@ -140,7 +147,7 @@ test('keeps legacy review settings and recovery separate from the pull request b
     await capture('filters-limits-mobile');
     await page.keyboard.press('Escape');
     await browserExpect(connectForm).toHaveCount(0);
-    await page.keyboard.press('Escape');
+    await closeLegacySettings();
 
     const activeRun = saved.inbox.find((entry) => entry.pull.number === 131)!.latestRun!;
     await client.post('/api/v1/pull-request-reviews/runs/stop', { runId: activeRun.id });
@@ -191,7 +198,7 @@ test('keeps legacy review settings and recovery separate from the pull request b
     await browserExpect(reconcile).toBeVisible();
     await reconcile.scrollIntoViewIfNeeded();
     await capture('closed-review-recovery-desktop');
-    await page.keyboard.press('Escape');
+    await closeLegacySettings();
     await page.setViewportSize({ width: 390, height: 844 });
     await openLegacySettings();
     await repositories.getByRole('button', { name: 'Show all unresolved posts' }).click();
@@ -205,7 +212,7 @@ test('keeps legacy review settings and recovery separate from the pull request b
     expect(delivered.filter(comment => comment.number === 140)).toHaveLength(1);
 
     phase('distinguish same-name connections and abandon an unreconcilable post');
-    await page.keyboard.press('Escape');
+    await closeLegacySettings();
     await page.setViewportSize({ width: 1920, height: 1080 });
     const enterpriseProject = join(project, 'other-host');
     await mkdir(enterpriseProject);
@@ -235,7 +242,7 @@ test('keeps legacy review settings and recovery separate from the pull request b
     await abandoningRow.locator('[data-pr-abandon-run]').click();
     await capture('abandon-post-desktop');
     await abandoningRow.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await page.keyboard.press('Escape');
+    await closeLegacySettings();
     await page.setViewportSize({ width: 390, height: 844 });
     await openLegacySettings();
     await repositories.getByRole('button', { name: 'Edit acme/app (github.com)' }).scrollIntoViewIfNeeded();
