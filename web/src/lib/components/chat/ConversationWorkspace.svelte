@@ -5,7 +5,7 @@
 	import PromptComposer from './composer/PromptComposer.svelte';
 	import ChatScriptPermissionsDialog from '$lib/components/permissions/ChatScriptPermissionsDialog.svelte';
 	import { scriptPermissionModeLabel } from '$lib/components/permissions/script-permission-editor';
-	import type { ScriptPolicyTarget } from '$lib/chat/conversation/script-policy-session.svelte.js';
+	import { usesScriptPolicy, type ScriptPolicyTarget } from '$lib/chat/conversation/script-policy-session.svelte.js';
 	import QueuedInputEditorDialog from './queue/QueuedInputEditorDialog.svelte';
 	import HandoffForkDialog from './HandoffForkDialog.svelte';
 	import ClearChatDialog from './ClearChatDialog.svelte';
@@ -577,7 +577,7 @@
 	const scriptPolicyTarget = $derived.by((): ScriptPolicyTarget | undefined => {
 		const commands = remoteSettings.snapshot?.features.agentCommands;
 		const chat = sessions.selectedChat;
-		if (!isVisible || !isPresented || !commands?.enabled || !commands.scriptsEnabled ||
+		if (!isVisible || !isPresented || !usesScriptPolicy(commands, chat?.scriptPermissionMode) ||
 			chat?.status !== 'running' || !chat.agentOwnershipEpoch ||
 			chatState.activeChatId !== chat.id) return;
 		return {

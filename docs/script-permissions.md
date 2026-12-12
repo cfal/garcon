@@ -9,8 +9,11 @@ and is not an OS sandbox.
 
 Open **Script permissions** next to the provider permission control in a saved
 chat. The Garcon mark is separate from the provider shield. The button remains
-available when the chat's saved mode is Off. The workspace must enable both
-agent commands and scripts for the control to appear.
+available when the chat's saved mode is Off. Enable agent commands in
+**Settings > General** and open **Script defaults**. Applying the rules
+replaces the old category switches, even if you leave Lua disabled. Chats
+with their own saved mode also use these rules. The control and approval
+cards remain available for legacy commands while Lua is disabled.
 
 The dialog previews the effective rules. Only Save changes the chat policy;
 Cancel and Escape discard the draft. A failed save keeps the draft open.

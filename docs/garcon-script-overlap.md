@@ -1,7 +1,8 @@
 # Garcon Script overlap
 
-During overlap, existing Garcon command preambles and live handlers remain
-unchanged. The workspace's agent-command master switch and Scripts setting
+During overlap, existing Garcon command preambles and reply formats remain
+available. [Script permissions](script-permissions.md) replace category
+switches for legacy commands once configured. The master switch and Scripts setting
 must both be enabled for scripts to run. After first enabling Scripts, restart
 the controller to make the disabled `Garcon: Script (overlap)` preamble
 available. Select it explicitly for a chat. It is never applied as a default

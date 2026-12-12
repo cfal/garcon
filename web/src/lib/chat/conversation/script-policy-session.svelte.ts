@@ -2,7 +2,9 @@ import type {
 	ChatScriptPolicySnapshot,
 	DecideScriptApprovalRequest,
 	ScriptApprovalDecision,
+	ScriptPermissions,
 } from '$shared/script-permissions';
+import type { AgentCommandsFeatureSettings } from '$shared/settings';
 import * as m from '$lib/paraglide/messages.js';
 
 export type ScriptPolicyTarget = Pick<
@@ -10,6 +12,15 @@ export type ScriptPolicyTarget = Pick<
 	'chatId' | 'transcriptViewId' | 'agentOwnershipEpoch'
 >;
 export type LiveScriptPolicyTarget = ScriptPolicyTarget & { transcriptViewId: string };
+
+export function usesScriptPolicy(
+	commands: AgentCommandsFeatureSettings | undefined,
+	mode: ScriptPermissions['mode'] = 'global',
+): boolean {
+	return commands?.enabled === true && (
+		commands.scriptPolicyConfigured === true || commands.scriptsEnabled === true || mode !== 'global'
+	);
+}
 
 type ReadPolicy = (chatId: string, signal: AbortSignal) => Promise<ChatScriptPolicySnapshot>;
 type WritePolicy = (

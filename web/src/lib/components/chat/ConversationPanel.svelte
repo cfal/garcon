@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { usesScriptPolicy } from '$lib/chat/conversation/script-policy-session.svelte.js';
 	import { getAsyncQuestionController, setAsyncQuestionPanel } from '$lib/chat/conversation/async-question-context.js';
 	import ConversationFeed from './transcript/ConversationFeed.svelte';
 	import ConversationPanelScrollControls from './ConversationPanelScrollControls.svelte';
@@ -25,6 +26,7 @@
 		getGitQuickSummary,
 		getExecutors,
 		getLocalSettings,
+		getRemoteSettings,
 		getModelCatalog,
 	} from '$lib/context';
 	import {
@@ -69,6 +71,7 @@
 	const sessions = getChatSessions();
 	const conversationUi = getConversationUi();
 	const localSettings = getLocalSettings();
+	const remoteSettings = getRemoteSettings();
 	const rootModelCatalog = getModelCatalog();
 	const modelCatalog = $derived(rootModelCatalog.forExecutor(chat.executorId));
 	const conversationActions = $derived.by(() => {
@@ -126,7 +129,8 @@
 	const pendingPermissions = $derived(conversationUi.pendingPermissionsFor(chatId));
 	const scriptPolicyTarget = $derived(
 		isCommandOwner && chat.status === 'running' && chat.agentOwnershipEpoch &&
-		panel.transcript.transcriptViewId
+		panel.transcript.transcriptViewId &&
+		usesScriptPolicy(remoteSettings.snapshot?.features.agentCommands, chat.scriptPermissionMode)
 			? { chatId, transcriptViewId: panel.transcript.transcriptViewId, agentOwnershipEpoch: chat.agentOwnershipEpoch }
 			: undefined,
 	);

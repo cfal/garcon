@@ -122,13 +122,9 @@
 	const chatState = $derived(transcript);
 	const localSettings = getLocalSettings();
 	const remoteSettings = getRemoteSettings();
-	const scriptsEnabled = $derived(
-		remoteSettings.snapshot?.features.agentCommands.enabled === true &&
-		remoteSettings.snapshot.features.agentCommands.scriptsEnabled === true,
-	);
 	let scriptPolicy = $state.raw<ScriptPolicySession | null>(null);
 	const currentScriptApproval = $derived(
-		scriptsEnabled && isVisible && scriptPolicyTarget &&
+		isVisible && scriptPolicyTarget &&
 		scriptPolicy?.target.chatId === scriptPolicyTarget.chatId &&
 		scriptPolicy.target.transcriptViewId === scriptPolicyTarget.transcriptViewId &&
 		scriptPolicy.target.agentOwnershipEpoch === scriptPolicyTarget.agentOwnershipEpoch
@@ -546,7 +542,7 @@
 	{/if}
 {/snippet}
 
-{#if scriptsEnabled && scriptPolicyTarget}
+{#if scriptPolicyTarget}
 	<ScriptPolicyScope
 		target={scriptPolicyTarget}
 		active={isVisible}
@@ -622,7 +618,7 @@
 	>
 		{#key announcement.sequence}<span>{announcement.text}</span>{/key}
 	</div>
-	{#if scriptsEnabled && scriptPolicyTarget}
+	{#if scriptPolicyTarget}
 		<div class="sr-only" aria-live={announcementsEnabled ? 'polite' : 'off'} aria-atomic="true">
 			{#if currentScriptApproval}
 				{#key currentScriptApproval.approvalId}<span>{m.script_approval_title()}</span>{/key}

@@ -102,6 +102,56 @@ test('script permissions preview without saving and persist only on their owning
   });
 }, 120_000);
 
+test('migrating the default rules keeps legacy approvals reachable with Lua off', async () => {
+  await withChromiumFixture('legacy-approval', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    const { client, directAgents, executionDirs, fakeProviders } = integration;
+    const chatId = integration.newChatId();
+    const started = await client.startDirectChat({
+      chatId, content: 'Synthetic command migration', projectPath: executionDirs.project, agent: directAgents.openAi,
+    });
+    await client.waitForTurnTerminal(chatId, started.turnId);
+    await page.setViewportSize({ width: 1680, height: 900 });
+    await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+    const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+    await settings.getByRole('button', { name: 'General', exact: true }).click();
+    phase('applying unchanged rules without enabling Lua');
+    await expect(settings.locator('#schedule-enabled')).toBeVisible();
+    const summary = settings.getByText('Script defaults', { exact: true });
+    await summary.click();
+    await expect(settings.getByRole('switch', { name: 'Enable scripts' })).not.toBeChecked();
+    const apply = settings.getByRole('button', { name: 'Apply command rules' });
+    await apply.click();
+    await expect(apply).toHaveCount(0);
+    await summary.click();
+    await expect(settings.locator('#schedule-enabled')).toHaveCount(0);
+    const policy = await client.get<WorkspaceScriptPolicySnapshot>('/api/v1/script-permissions/workspace');
+    expect(policy.scriptPolicyConfigured).toBe(true);
+    expect(policy.scriptsEnabled).toBe(false);
+    await page.keyboard.press('Escape');
+    await expect(settings).toHaveCount(0);
+    await expect(page.locator('[data-composer-control="script-permission"]:visible')).toBeVisible();
+
+    phase('denying a legacy schedule from the chat feed');
+    const prompt = 'Synthetic legacy request';
+    const held = fakeProviders.openAi.holdNext({ lastUserText: prompt });
+    const turn = await client.runDirectChat({ chatId, content: prompt, agent: directAgents.openAi });
+    if (!turn.turnId) throw new Error('Expected the legacy request turn');
+    await held.received;
+    expect(held.releaseText('<garcon-schedule in="60m">Synthetic future prompt.</garcon-schedule>')).toBe(true);
+    await client.waitForTurnTerminal(chatId, turn.turnId);
+    const deny = page.locator('[data-chat-feed-content]').getByRole('button', { name: 'Deny', exact: true });
+    await deny.click();
+    await expect(deny).toHaveCount(0);
+    await expect.poll(async () => (await client.get<ChatScriptPolicySnapshot>(
+      `/api/v1/chats/script-permissions?chatId=${chatId}`,
+    )).approval).toBeNull();
+    expect((await client.getScheduledPrompts()).prompts).toHaveLength(0);
+    assertNoBrowserErrors();
+  }, undefined, { executionBackend: 'local' });
+}, 120_000);
+
 test('a live script approval remains in its chat feed and denial renders a typed outcome', async () => {
   await withChromiumFixture('script-approval-feed', async ({ page, integration, assertNoBrowserErrors }, phase) => {
     const { client, directAgents, executionDirs, fakeProviders } = integration;
