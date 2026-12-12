@@ -549,6 +549,76 @@ return workflow {
 }
 
 #[test]
+fn v2_timers_and_workspace_reads_only_consume_replayed_evidence() {
+    let source = r#"
+return workflow {
+  name = "Read after wait",
+  run = function(wf)
+    wf:sleep_until("2025-01-02T02:00:00+02:00")
+    local chats = list_chats { filter = "synthetic", limit = 1 }
+    return { title = chats.items[1].title, chat_id = chats.items[1].chat_id, more = chats.page.has_more }
+  end
+}"#;
+    let mut scenario = request(source, json!({}), json!([]));
+    scenario.bundle.semantics_version = WorkflowSemanticsVersion::V2;
+    let waiting = simulate(&scenario);
+    assert_status(&waiting.response, WorkflowSimulationStatus::AwaitingFixture);
+    assert_eq!(waiting.response.pending[0].action_id, "wf:sleep_until");
+    assert_eq!(
+        waiting.response.trace[0].data["dueAtMs"],
+        1_735_776_000_000_i64
+    );
+
+    let timer = fixture(
+        &[],
+        "wf:sleep_until",
+        1,
+        json!({"timerFired": {"dueAtMs": 1_735_776_000_000_i64}}),
+    );
+    let listing = fixture(
+        &[],
+        "workspace:list_chats",
+        1,
+        json!({"workspace":{"result":{
+            "kind":"listChats",
+            "items":[{"chatId":"1700000000000001","executorId":"local","title":"Synthetic","agentId":"claude"}],
+            "page":{"offset":0,"limit":1,"total":1,"hasMore":false}
+        }}}),
+    );
+    scenario.scenario = serde_json::from_value(json!([timer, listing])).unwrap();
+    let done = simulate(&scenario);
+    assert_status(&done.response, WorkflowSimulationStatus::Completed);
+    assert_eq!(
+        done.response.result,
+        Some(json!({"title":"Synthetic","chat_id":"1700000000000001","more":false}))
+    );
+    assert!(done.response.trace[0].attempts.is_empty());
+    assert_same_history(
+        &done.evaluation,
+        &replay(&scenario, Domain::Simulation, &done.prefix),
+    );
+
+    let mut wrong_timer = done.prefix.clone();
+    wrong_timer.journal[0].observation = WorkflowObservation::TimerFired { due_at_ms: 0 };
+    assert_eq!(
+        replay(&scenario, Domain::Simulation, &wrong_timer).status,
+        EvaluationStatus::Invalid
+    );
+    let mut wrong_page = done.prefix.clone();
+    let WorkflowObservation::Workspace {
+        result: garcon_contract::workflow_workspace::WorkflowWorkspaceResult::ListChats { page, .. },
+    } = &mut wrong_page.journal[1].observation
+    else {
+        panic!("expected workspace evidence");
+    };
+    page.offset = 1;
+    assert_eq!(
+        replay(&scenario, Domain::Simulation, &wrong_page).status,
+        EvaluationStatus::Invalid
+    );
+}
+
+#[test]
 fn live_replay_and_simulation_use_the_exact_journal_result_byte_limit() {
     let limit = Limits::SERVER.max_value_bytes;
     for (is_agent, declaration, empty_result) in [

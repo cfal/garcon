@@ -2,11 +2,16 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use garcon_contract::garcon_workflow_signal::{WORKFLOW_SIGNAL_KEY_MAX_BYTES, is_item_key};
+use garcon_contract::script::script_fits_encoded;
+use garcon_contract::workflow_workspace::{
+    MAX_WORKFLOW_WORKSPACE_RESULT_BYTES, WORKFLOW_LIST_CHATS_ACTION_ID, WorkflowWorkspaceCall,
+    WorkflowWorkspaceResult,
+};
 use garcon_contract::workflows::{
-    WorkflowActionKind, WorkflowCause, WorkflowData, WorkflowDiagnostic, WorkflowObservation,
-    WorkflowObservationKind, WorkflowOperationKind, WorkflowOperationStatus, WorkflowProgram,
-    WorkflowSourceRef, WorkflowTraceAttempt, WorkflowTraceOperation, check_workflow_record,
-    workflow_decision_choice,
+    WORKFLOW_TIMER_ACTION_ID, WorkflowActionKind, WorkflowCause, WorkflowData, WorkflowDiagnostic,
+    WorkflowObservation, WorkflowObservationKind, WorkflowOperationKind, WorkflowOperationStatus,
+    WorkflowProgram, WorkflowSourceRef, WorkflowTraceAttempt, WorkflowTraceOperation,
+    check_workflow_record, workflow_decision_choice,
 };
 use mlua::chunk::ChunkMode;
 use mlua::thread::ThreadStatus;
@@ -263,6 +268,35 @@ fn observation_kind(observation: &WorkflowObservation) -> WorkflowObservationKin
         WorkflowObservation::Unknown { .. } => WorkflowObservationKind::Unknown,
         WorkflowObservation::Stopped { .. } => WorkflowObservationKind::Stopped,
     }
+}
+
+fn workspace_lua_value(result: &WorkflowWorkspaceResult) -> Value {
+    let WorkflowWorkspaceResult::ListChats { items, page } = result;
+    let items: Vec<_> = items
+        .iter()
+        .map(|item| {
+            let mut value = json!({
+                "chat_id": item.chat_id,
+                "executor_id": item.executor_id,
+                "title": item.title,
+                "agent_id": item.agent_id,
+            });
+            if let Some(phase) = item.processing_phase {
+                value["processing_phase"] = json!(phase);
+            }
+            value
+        })
+        .collect();
+    let mut pagination = json!({
+        "offset": page.offset,
+        "limit": page.limit,
+        "total": page.total,
+        "has_more": page.has_more,
+    });
+    if let Some(next) = page.next_offset {
+        pagination["next_offset"] = json!(next);
+    }
+    json!({ "items": items, "page": pagination })
 }
 
 pub(crate) fn observation_kind_name(kind: WorkflowObservationKind) -> &'static str {
@@ -684,7 +718,7 @@ impl Engine {
                     fork_source: checkpoint,
                     subscription: None,
                 };
-                self.emit(branch, key, action, request, source, None);
+                self.emit(branch, key, Some(action), request, source, None);
             }
             Request::Parallel { members } => {
                 let sequence = self.next_sequence(branch);
@@ -773,26 +807,92 @@ impl Engine {
                         subscribers,
                     }),
                 };
-                self.emit(branch, key, producer, request, source, Some(group));
+                self.emit(branch, key, Some(producer), request, source, Some(group));
+            }
+            Request::Timer { due_at_ms, source } => {
+                self.emit_host_operation(
+                    branch,
+                    WorkflowOperationKind::Timer,
+                    WORKFLOW_TIMER_ACTION_ID,
+                    WorkflowData::from([("dueAtMs".into(), json!(due_at_ms))]),
+                    source,
+                );
+            }
+            Request::Workspace { call, source } => {
+                let data = match serde_json::to_value(call) {
+                    Ok(Value::Object(data)) => data.into_iter().collect(),
+                    _ => {
+                        self.halt(
+                            EvaluationStatus::Error,
+                            error(
+                                DiagnosticCode::InvalidResult,
+                                "Could not encode the workspace call.",
+                                source,
+                            ),
+                        );
+                        return;
+                    }
+                };
+                self.emit_host_operation(
+                    branch,
+                    WorkflowOperationKind::Workspace,
+                    WORKFLOW_LIST_CHATS_ACTION_ID,
+                    data,
+                    source,
+                );
             }
         }
+    }
+
+    fn emit_host_operation(
+        &mut self,
+        branch: usize,
+        kind: WorkflowOperationKind,
+        action_id: &'static str,
+        data: WorkflowData,
+        source: Option<WorkflowSourceRef>,
+    ) {
+        let sequence = self.next_sequence(branch);
+        let branch_path = self.branches[branch].path.clone();
+        let occurrence = self.next_occurrence(&branch_path, action_id);
+        let request = OperationRequest {
+            kind,
+            action_id: action_id.into(),
+            occurrence,
+            data,
+            fork_source: None,
+            subscription: None,
+        };
+        self.emit(
+            branch,
+            OperationKey {
+                branch_path,
+                sequence,
+            },
+            None,
+            request,
+            source,
+            None,
+        );
     }
 
     fn emit(
         &mut self,
         branch: usize,
         key: OperationKey,
-        action: usize,
+        action: Option<usize>,
         request: OperationRequest,
         source: Option<WorkflowSourceRef>,
         group: Option<usize>,
     ) {
-        let declaration = {
+        let declaration = if let Some(action) = action {
             let declarations = self.sandbox.host.declarations.borrow();
             match declarations.actions.get(action) {
                 Some(declaration) => declaration.digest.clone(),
                 None => return,
             }
+        } else {
+            request.action_id.clone()
         };
         let id = self.domain.operation_id(&key);
         let cause_bytes = serde_json::to_string(&*self.branches[branch].cause)
@@ -1159,11 +1259,42 @@ impl Engine {
             ));
         }
         match &entry.observation {
-            WorkflowObservation::TimerFired { .. } | WorkflowObservation::Workspace { .. } => {
-                Err(Rejection::new(
-                    DiagnosticCode::ObservationRejected,
-                    format!("{id} has no such pending observation."),
+            WorkflowObservation::TimerFired { due_at_ms } => {
+                if self.ops[index]
+                    .request
+                    .data
+                    .get("dueAtMs")
+                    .and_then(Value::as_i64)
+                    != Some(*due_at_ms)
+                {
+                    return Err(Rejection::new(
+                        DiagnosticCode::ObservationRejected,
+                        format!("The timer evidence for {id} names a different deadline."),
+                    ));
+                }
+                self.complete_host_operation(index, attempt, Value::Null)
+            }
+            WorkflowObservation::Workspace { result } => {
+                let call: WorkflowWorkspaceCall = serde_json::from_value(record_value(
+                    &self.ops[index].request.data,
                 ))
+                .map_err(|_| {
+                    Rejection::new(
+                        DiagnosticCode::ObservationRejected,
+                        format!("The workspace intent for {id} is invalid."),
+                    )
+                })?;
+                if !call.accepts(result)
+                    || !script_fits_encoded(result, MAX_WORKFLOW_WORKSPACE_RESULT_BYTES)
+                {
+                    return Err(Rejection::new(
+                        DiagnosticCode::ObservationRejected,
+                        format!(
+                            "The workspace result for {id} is out of bounds or does not match the call."
+                        ),
+                    ));
+                }
+                self.complete_host_operation(index, attempt, workspace_lua_value(result))
             }
             WorkflowObservation::Agent { text } => {
                 let simulated;
@@ -1370,6 +1501,26 @@ impl Engine {
         )
     }
 
+    fn complete_host_operation(
+        &mut self,
+        index: usize,
+        attempt: u32,
+        result: Value,
+    ) -> Result<(), Rejection> {
+        let operation_id = self.ops[index].id.clone();
+        if self.ops[index].request.kind == WorkflowOperationKind::Timer {
+            self.ops[index].status = WorkflowOperationStatus::Completed;
+        } else {
+            self.settle_attempt(index, attempt, WorkflowOperationStatus::Completed, None);
+        }
+        self.complete(
+            index,
+            result,
+            None,
+            WorkflowCause::Completion { operation_id },
+        )
+    }
+
     fn complete(
         &mut self,
         index: usize,
@@ -1386,7 +1537,11 @@ impl Engine {
             return Ok(());
         }
         let value = (|| -> mlua::Result<LuaValue> {
-            let value = to_lua(&self.sandbox.lua, &result)?;
+            let value = if self.ops[index].request.kind == WorkflowOperationKind::Timer {
+                LuaValue::Nil
+            } else {
+                to_lua(&self.sandbox.lua, &result)?
+            };
             if let (Some(checkpoint), LuaValue::Table(table)) = (checkpoint, &value) {
                 table.raw_set(
                     "checkpoint",

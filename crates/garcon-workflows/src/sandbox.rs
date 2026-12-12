@@ -2,9 +2,12 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use garcon_contract::workflows::{
-    WORKFLOW_INPUT_JSON_MAX_BYTES, WorkflowActionKind, WorkflowData, WorkflowSourceRef,
-    workflow_data_json,
+use garcon_contract::{
+    workflow_workspace::{MAX_WORKFLOW_CHAT_PAGE, WorkflowWorkspaceCall},
+    workflows::{
+        WORKFLOW_INPUT_JSON_MAX_BYTES, WorkflowActionKind, WorkflowData, WorkflowSourceRef,
+        workflow_data_json, workflow_due_at_ms,
+    },
 };
 use garcon_script::budget::{Budget, VmLimits};
 use garcon_script::keys::{EntriesError, sorted_entries};
@@ -76,6 +79,14 @@ pub(crate) enum Request {
         data: WorkflowData,
         signal: String,
         consumers: Vec<(String, Function)>,
+        source: Option<WorkflowSourceRef>,
+    },
+    Timer {
+        due_at_ms: i64,
+        source: Option<WorkflowSourceRef>,
+    },
+    Workspace {
+        call: WorkflowWorkspaceCall,
         source: Option<WorkflowSourceRef>,
     },
 }
@@ -324,12 +335,66 @@ fn capture_function(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Function> {
                     host.require_phase(lua, Phase::Run, "agent:each_signal")?;
                     capture_each(lua, &host, &first)?
                 }
+                "sleep_until" if !host.bundle.semantics_version().is_v1() => {
+                    host.require_phase(lua, Phase::Run, "wf:sleep_until")?;
+                    run_receiver(lua, &host, &receiver, "sleep_until")?;
+                    let due_at_ms = if let LuaValue::String(instant) = &first {
+                        instant.to_str().ok().and_then(|text| workflow_due_at_ms(&text))
+                    } else {
+                        None
+                    }.ok_or_else(|| host.located(lua, "sleep_until needs an ISO timestamp with a timezone and at most millisecond precision"))?;
+                    Request::Timer { due_at_ms, source: host.source_ref(lua) }
+                }
+                "list_chats" if !host.bundle.semantics_version().is_v1() => {
+                    host.require_phase(lua, Phase::Run, "list_chats")?;
+                    Request::Workspace {
+                        call: capture_list_chats(lua, &host, &first)?,
+                        source: host.source_ref(lua),
+                    }
+                }
                 _ => return Err(host.located(lua, format!("unknown workflow method {method}"))),
             };
             *host.request.borrow_mut() = Some(request);
             Ok(())
         },
     )
+}
+
+fn capture_list_chats(
+    lua: &Lua,
+    host: &Host,
+    value: &LuaValue,
+) -> mlua::Result<WorkflowWorkspaceCall> {
+    let mut options = host.convert_record(lua, value, "list_chats options")?;
+    let argument = |field: &str| host.located(lua, format!("invalid list_chats {field}"));
+    let filter = options
+        .remove("filter")
+        .map(|value| match value {
+            serde_json::Value::String(value) if value.len() <= 1024 => Ok(value),
+            _ => Err(argument("filter")),
+        })
+        .transpose()?;
+    let mut number = |field: &str, default: u32| {
+        options.remove(field).map_or(Ok(default), |value| {
+            value
+                .as_u64()
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or_else(|| argument(field))
+        })
+    };
+    let limit = number("limit", 25)?;
+    let offset = number("offset", 0)?;
+    if !(1..=MAX_WORKFLOW_CHAT_PAGE).contains(&limit) {
+        return Err(argument("limit"));
+    }
+    if !options.is_empty() {
+        return Err(host.located(lua, "list_chats accepts only filter, limit and offset"));
+    }
+    Ok(WorkflowWorkspaceCall::ListChats {
+        filter,
+        limit,
+        offset,
+    })
 }
 
 fn run_receiver(lua: &Lua, host: &Host, receiver: &LuaValue, method: &str) -> mlua::Result<()> {
@@ -615,6 +680,17 @@ local run_methods = {
     return yield()
   end,
 }
+
+if host.workflow_v2 then
+  run_methods.sleep_until = function(self, instant)
+    capture("sleep_until", self, instant, nil)
+    yield()
+  end
+  env.list_chats = function(options)
+    capture("list_chats", nil, options, nil)
+    return yield()
+  end
+end
 
 return {
   env = env,

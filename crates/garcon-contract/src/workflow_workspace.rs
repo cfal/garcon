@@ -4,6 +4,7 @@ use crate::{chat_id::ChatId, chat_types::ChatProcessingPhase, executors::Executo
 
 pub const MAX_WORKFLOW_CHAT_PAGE: u32 = 100;
 pub const MAX_WORKFLOW_WORKSPACE_RESULT_BYTES: usize = 64 * 1024;
+pub const WORKFLOW_LIST_CHATS_ACTION_ID: &str = "workspace:list_chats";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -58,15 +59,19 @@ impl WorkflowWorkspaceCall {
                     return false;
                 };
                 let end = offset.saturating_add(count);
-                let has_more = end < page.total;
+                let page_end = offset.saturating_add(*limit);
                 (1..=MAX_WORKFLOW_CHAT_PAGE).contains(limit)
                     && page.limit == *limit
                     && page.offset == *offset
                     && count <= *limit
                     && count <= page.total.saturating_sub(*offset)
-                    && (!has_more || count > 0)
-                    && page.has_more == has_more
-                    && page.next_offset == has_more.then_some(end)
+                    && match (page.has_more, page.next_offset) {
+                        (true, Some(next)) => {
+                            next > *offset && next >= end && next <= page_end && next < page.total
+                        }
+                        (false, None) => page.total <= page_end,
+                        _ => false,
+                    }
             }
         }
     }

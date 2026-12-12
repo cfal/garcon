@@ -22,6 +22,18 @@ pub const WORKFLOW_MAX_BUNDLE_FILES: usize = 64;
 pub const WORKFLOW_MAX_BUNDLE_PATH_BYTES: usize = 512;
 pub const WORKFLOW_MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 pub const WORKFLOW_INPUT_JSON_MAX_BYTES: usize = 16 * 1024;
+pub const WORKFLOW_TIMER_ACTION_ID: &str = "wf:sleep_until";
+
+pub fn workflow_due_at_ms(instant: &str) -> Option<i64> {
+    if instant.len() > 40
+        || instant
+            .split_once('.')
+            .is_some_and(|(_, tail)| tail.bytes().take_while(u8::is_ascii_digit).count() > 3)
+    {
+        return None;
+    }
+    garcon_js::clock::parse_iso_timestamp(instant)
+}
 
 pub fn workflow_json_digest(mut value: Value) -> String {
     value.sort_all_objects();
