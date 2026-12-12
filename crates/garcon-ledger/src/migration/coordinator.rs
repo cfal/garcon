@@ -795,7 +795,10 @@ impl LedgerMigration {
         match failure.kind {
             FailureKind::ParityMismatch => {
                 state.halted = true;
-                state.progress.halted(&chat_id, &failure.message, left);
+                let counted = state.counted.remove(&chat_id);
+                state
+                    .progress
+                    .halted(&chat_id, &failure.message, counted, left);
                 state.queue.clear();
                 state.resolve_all(FailureKind::ParityMismatch);
             }

@@ -92,10 +92,12 @@ impl MigrationProgress {
         ));
     }
 
-    pub(crate) fn halted(&mut self, chat_id: &str, message: &str, left: u64) {
-        self.failed += 1;
+    pub(crate) fn halted(&mut self, chat_id: &str, message: &str, counted: bool, abandoned: u64) {
+        self.announced = false;
+        self.failed += u64::from(counted);
+        self.skipped += abandoned;
         LOGGER.error(&format!(
-            "HALTED: parity mismatch on chat {chat_id}; left legacy file untouched ({left} left)"
+            "HALTED: parity mismatch on chat {chat_id}; left legacy file untouched ({abandoned} queued migrations skipped)"
         ));
         LOGGER.error(&format!(
             "Parity mismatch detail for chat {chat_id}: {message}"

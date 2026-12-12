@@ -957,20 +957,40 @@ async fn a_parity_mismatch_halts_all_migration_and_leaves_every_legacy_file_unto
             );
             before.push((chat, std::fs::read(&path).unwrap()));
         }
+        let recovery = write_legacy(
+            root.path(),
+            "recovery",
+            "recovery-view",
+            &[assistant("retained")],
+        );
+        let recovery_files = publish_dual_file(&root.path().join("recovery"));
+        let recovery_before = std::fs::read(&recovery).unwrap();
+        let published_before = std::fs::read(recovery_files.v4()).unwrap();
         let store = new_store(root.path());
-        registered(&store, &["first", "second"]);
+        registered(&store, &["first", "second", "recovery"]);
+        let recovery_waited = Rc::new(std::cell::Cell::new(false));
         let migration = LedgerMigration::start(
             &store,
-            Default::default(),
+            LedgerMigrationPorts {
+                chat_busy: Rc::new({
+                    let recovery_waited = recovery_waited.clone();
+                    move |chat| {
+                        if chat == "recovery" {
+                            recovery_waited.set(true);
+                            return true;
+                        }
+                        false
+                    }
+                }),
+                ..Default::default()
+            },
             LedgerMigrationOptions {
                 builder: Arc::new(Tampering),
                 ..quick_options()
             },
         );
-        until("the halt", || {
-            migration.is_halted() && !migration.is_worker_running()
-        })
-        .await;
+        until("the halt", || migration.is_halted() && migration.is_idle()).await;
+        assert!(recovery_waited.get());
         for (chat, bytes) in before {
             let directory = root.path().join(chat);
             assert_eq!(ledger_files(&directory), [LEGACY_LEDGER_FILENAME], "{chat}");
@@ -979,10 +999,26 @@ async fn a_parity_mismatch_halts_all_migration_and_leaves_every_legacy_file_unto
                 bytes
             );
         }
-        assert_eq!(migration.progress().migrated, 0);
+        assert_eq!(std::fs::read(&recovery).unwrap(), recovery_before);
+        assert_eq!(
+            std::fs::read(recovery_files.v4()).unwrap(),
+            published_before
+        );
+        let progress = migration.progress();
+        assert_eq!(
+            (
+                progress.total,
+                progress.migrated,
+                progress.skipped,
+                progress.failed
+            ),
+            (2, 0, 1, 1)
+        );
+        assert!(!progress.announced);
         let key = store.capture_chat_key("second").unwrap();
         let refused = store.ensure_open_pinned(&key).await.err().unwrap();
         let domain = garcon_base::domain_error::as_domain_error(refused.as_ref()).unwrap();
+        assert_eq!((domain.status, domain.retryable), (422, false));
         assert_eq!(
             domain.code,
             garcon_contract::error_codes::ErrorCode::TRANSCRIPT_UNAVAILABLE
