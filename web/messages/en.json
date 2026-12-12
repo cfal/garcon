@@ -3716,5 +3716,7 @@
 	"workflow_open_as_draft": "Open as draft",
 	"workflow_start_revision": "Start revision {revision}",
 	"workflow_start_revision_none": "Start revision",
-	"workflow_start_published_title": "Start {name} revision {revision}"
+	"workflow_start_published_title": "Start {name} revision {revision}",
+	"permission_editor_mode": "Mode",
+	"permission_editor_effective": "Effective: {value}"
 }
