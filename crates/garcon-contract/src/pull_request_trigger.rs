@@ -111,3 +111,10 @@ pub struct PullRequestTriggerResponse {
 pub struct PullRequestWorkflowPostResponse {
     pub post: Option<PullRequestReviewPost>,
 }
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AbandonPullRequestWorkflowPostRequest {
+    pub run_id: String,
+    pub confirm: bool,
+}

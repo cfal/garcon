@@ -69,3 +69,8 @@ export interface PullRequestTriggerResponse {
 export interface PullRequestWorkflowPostResponse {
   post: PullRequestReviewPost | null;
 }
+
+export interface AbandonPullRequestWorkflowPostRequest {
+  runId: string;
+  confirm: true;
+}
