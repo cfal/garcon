@@ -1,0 +1,155 @@
+import { test } from 'bun:test';
+import { expect } from 'playwright/test';
+import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import type { ChatScriptPolicySnapshot, WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+
+test('script permissions preview without saving and persist only on their owning chat', async () => {
+  await withChromiumFixture('script-permissions', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    const policyPath = '/api/v1/script-permissions/workspace';
+    const { masterEnabled, ...policy } = await integration.client.get<WorkspaceScriptPolicySnapshot>(policyPath);
+    expect(masterEnabled).toBe(true);
+    expect(policy.scriptsEnabled).toBe(false);
+    const ids = [integration.newChatId(), integration.newChatId()];
+    for (const chatId of ids) {
+      const turn = await integration.client.startDirectChat({
+        chatId,
+        content: 'Synthetic permission settings conversation',
+        projectPath: integration.executionDirs.project,
+        agent: integration.directAgents.openAi,
+      });
+      await integration.client.waitForTurnTerminal(chatId, turn.turnId);
+    }
+
+    await page.setViewportSize({ width: 1680, height: 900 });
+    await page.goto(`${integration.garcon.baseUrl}/chat/${ids[0]}`);
+    const toolbar = page.locator('[data-composer-toolbar]:visible');
+    const script = toolbar.locator('button[data-composer-control="script-permission"]');
+    const more = toolbar.locator('[data-composer-overflow="settings"]');
+    const dialog = page.getByRole('dialog', { name: 'Script permissions', exact: true });
+    const mode = dialog.getByRole('combobox', { name: 'Mode', exact: true });
+    const save = dialog.getByRole('button', { name: 'Save', exact: true });
+
+    await expect(toolbar.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
+    await expect(script).toHaveCount(0);
+    await integration.client.put(policyPath, { ...policy, scriptsEnabled: true });
+
+    phase('previewing presets with keyboard dismissal');
+    await expect(script).toHaveAccessibleName('Script permissions: Global');
+    await script.press('Enter');
+    await expect(mode).toHaveValue('global');
+    await expect(dialog.getByRole('combobox')).toHaveCount(1);
+    await mode.selectOption('custom');
+    await expect.poll(() => dialog.getByRole('combobox').count()).toBeGreaterThan(1);
+    await mode.selectOption('off');
+    await expect(dialog.getByRole('combobox')).toHaveCount(1);
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(script).toBeFocused();
+    await expect(script).toHaveAccessibleName('Script permissions: Global');
+
+    phase('saving only the owning chat');
+    await script.click();
+    await mode.selectOption('off');
+    await page.route('**/api/v1/chats/script-permissions', async (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      await route.fulfill({
+        status: 503,
+        json: { success: false, error: 'Synthetic save failure', errorCode: 'SAVE_FAILED', retryable: true },
+      });
+    }, { times: 1 });
+    await save.click();
+    await expect(dialog.getByRole('alert')).toContainText('Synthetic save failure');
+    await expect(mode).toHaveValue('off');
+    await expect(script).toHaveAccessibleName('Script permissions: Global');
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(script).toHaveAccessibleName('Script permissions: Off');
+    const editor = page.getByPlaceholder('Reply...', { exact: true });
+    const originalEditor = await editor.elementHandle();
+    await editor.fill('Synthetic unsent draft');
+    const toolbarTop = (await toolbar.boundingBox())!.y;
+    await page.locator(`[data-sidebar-virtual-row="${ids[1]}"] button`).first().click();
+    await page.waitForURL(`**/chat/${ids[1]}`);
+    await expect(script).toHaveAccessibleName('Script permissions: Global');
+    await script.click();
+    await mode.selectOption('custom');
+    await page.goBack();
+    await expect(dialog).toHaveCount(0);
+    await expect(script).toHaveAccessibleName('Script permissions: Off');
+    for (const id of [ids[1], ids[0], ids[1], ids[0]]) {
+      await page.locator(`[data-sidebar-virtual-row="${id}"] button`).first().click();
+      await page.waitForURL(`**/chat/${id}`);
+      await expect(editor).toHaveValue(id === ids[0] ? 'Synthetic unsent draft' : '');
+      expect(await editor.evaluate((element, original) => element === original, originalEditor)).toBe(true);
+      expect((await toolbar.boundingBox())!.y).toBeCloseTo(toolbarTop, 0);
+    }
+
+    phase('reloading at narrow width');
+    await page.setViewportSize({ width: 390, height: 740 });
+    await page.reload();
+    await expect.poll(async () => (await script.isVisible()) || (await more.isVisible())).toBe(true);
+    if (await script.isVisible()) {
+      await script.click();
+    } else {
+      await more.click();
+      await page.getByRole('menuitem', { name: 'Script permissions: Off', exact: true }).click();
+    }
+    await expect(mode).toHaveValue('off');
+    await expect.poll(() => dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await expect.poll(() => toolbar.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    assertNoBrowserErrors();
+  });
+}, 120_000);
+
+test('a live script approval remains in its chat feed and denial renders a typed outcome', async () => {
+  await withChromiumFixture('script-approval-feed', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    const { client, directAgents, executionDirs, fakeProviders } = integration;
+    const policyPath = '/api/v1/script-permissions/workspace';
+    const { masterEnabled, ...policy } = await client.get<WorkspaceScriptPolicySnapshot>(policyPath);
+    expect(masterEnabled).toBe(true);
+    await client.put(policyPath, {
+      ...policy,
+      scriptsEnabled: true,
+      scriptDefaults: { ...policy.scriptDefaults, read_chat: 'ask' },
+      localScriptLimits: { allowWorkspaceReads: true },
+    });
+
+    const prompt = 'Synthetic approval probe';
+    const source = integration.newChatId();
+    const target = integration.newChatId();
+    for (const chatId of [source, target]) {
+      const turn = await client.startDirectChat({
+        chatId, content: 'Synthetic approval context', projectPath: executionDirs.project, agent: directAgents.openAi,
+      });
+      await client.waitForTurnTerminal(chatId, turn.turnId);
+    }
+    await page.goto(`${integration.garcon.baseUrl}/chat/${source}`);
+    const request = page.locator('[data-chat-feed-content]').getByText('Script approval required', { exact: true });
+    const decisions = page.locator('[data-chat-feed-content]').getByRole('button', { name: 'Deny', exact: true });
+    const chatPolicyUrl = `/api/v1/chats/script-permissions?chatId=${source}`;
+    await expect(page.locator('[data-conversation-panel-chat-id]').first()).toBeVisible();
+    const held = fakeProviders.openAi.holdNext({ lastUserText: prompt });
+    const turn = await client.runDirectChat({ chatId: source, content: prompt, agent: directAgents.openAi });
+    if (!turn.turnId) throw new Error('Expected originating turn');
+    await held.received;
+    expect(held.releaseText(`<garcon-script>return read_chat("${target}")</garcon-script>`)).toBe(true);
+
+    phase('observing the real invalidation and returning to the pending operation');
+    await expect(request).toBeVisible();
+    const pending = (await client.get<ChatScriptPolicySnapshot>(chatPolicyUrl)).approval;
+    expect(pending).not.toBeNull();
+    await page.locator(`[data-sidebar-virtual-row="${target}"] button`).first().click();
+    await expect(request).toHaveCount(0);
+    await page.locator(`[data-sidebar-virtual-row="${source}"] button`).first().click();
+    await expect(request).toBeVisible();
+
+    phase('denying only the current request');
+    await decisions.click();
+    await expect(request).toHaveCount(0);
+    const outcome = page.locator('[data-script-outcome="error"]');
+    await expect(outcome).toContainText('USER_DENIED');
+    await expect.poll(async () => (await client.get<ChatScriptPolicySnapshot>(chatPolicyUrl)).approval).toBeNull();
+    await client.waitForTurnTerminal(source, turn.turnId);
+    assertNoBrowserErrors();
+  }, undefined, { executionBackend: 'local' });
+}, 120_000);

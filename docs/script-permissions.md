@@ -7,6 +7,14 @@ and is not an OS sandbox.
 
 ## Chat Policy
 
+Open **Script permissions** next to the provider permission control in a saved
+chat. The Garcon mark is separate from the provider shield. The button remains
+available when the chat's saved mode is Off. The workspace must enable both
+agent commands and scripts for the control to appear.
+
+The dialog previews the effective rules. Only Save changes the chat policy;
+Cancel and Escape discard the draft. A failed save keeps the draft open.
+
 | Mode | Effective rules |
 | --- | --- |
 | Global | Follow workspace defaults. This is the initial policy for ordinary chats. |
@@ -47,7 +55,20 @@ approval without performing its operation. Revocation also prevents disclosure
 under a revoked session approval. Temporary grants and pending decisions are
 not stored in the transcript and do not survive controller restart.
 
+You can revoke session approvals in **Script permissions**.
+
+Script results show bounded summaries rather than the snippet's source or
+returned private data. The underlying request is not a public transcript row.
+An **unknown** outcome means a write or delivery may have
+happened. Inspect the reported effects before attempting the operation again.
+
 ## Forwarded CLI
+
+Open **CLI permissions** for a remote executor in **Settings > Executors**.
+The Custom read-only preset leaves writes and workspace-wide reads denied.
+A shell running on a remote worker can exercise that account's grants even
+when the chat's own scripts are Off. Managed Local uses the controller's
+account-private CLI listener and does not have a remote CLI policy.
 
 Remote executor CLI policy applies to the authenticated worker account, not
 the chat a CLI request names. CLI Global follows CLI defaults, which deny
