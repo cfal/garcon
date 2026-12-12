@@ -192,6 +192,14 @@ impl WorkflowFeatures {
             .executor_references
             .set(chats.retain_executor_references().clone());
         let tickets = Rc::new(OnceCell::new());
+        let emit_enabled: Rc<dyn Fn() -> bool> = Rc::new({
+            let settings = chats.settings.clone();
+            move || {
+                settings
+                    .script_policy()
+                    .is_some_and(|policy| policy.master_enabled && policy.scripts_enabled)
+            }
+        });
         let live = journal.opened.map(|(journal, opened)| {
             compose_live(
                 chats,
@@ -201,6 +209,7 @@ impl WorkflowFeatures {
                 launch.clone(),
                 clock.clone(),
                 tickets.clone(),
+                emit_enabled.clone(),
             )
         });
         let run_service = live.as_ref().map(|live| {
@@ -213,6 +222,9 @@ impl WorkflowFeatures {
                 tickets: tickets.clone(),
                 manual_v2_live: std::env::var_os("GARCON_WORKFLOW_V2_LIVE")
                     .is_some_and(|value| value == "1"),
+                automatic_v2_live: std::env::var_os("GARCON_WORKFLOW_V2_AUTOMATIC")
+                    .is_some_and(|value| value == "1"),
+                emit_enabled,
             })
         });
         let runs = match &run_service {
@@ -308,6 +320,7 @@ fn compose_live(
     launch: Rc<dyn LaunchContext>,
     clock: Rc<dyn Clock>,
     tickets: Rc<OnceCell<Rc<TicketRuntime>>>,
+    emit_enabled: Rc<dyn Fn() -> bool>,
 ) -> Rc<LiveWorkflows> {
     let observer = ManagedTurnObserver::new(
         chats.registry(),
@@ -322,14 +335,7 @@ fn compose_live(
             execution: chats.execution.runtime.coordinator.clone(),
         }),
         observer.clone(),
-        Rc::new({
-            let settings = chats.settings.clone();
-            move || {
-                settings
-                    .script_policy()
-                    .is_some_and(|policy| policy.master_enabled && policy.scripts_enabled)
-            }
-        }),
+        emit_enabled,
     ));
     let registry = chats.registry();
     let driver = WorkflowDriver::new(DriverDeps {

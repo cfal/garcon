@@ -54,10 +54,21 @@ pub(crate) struct WorkflowRunService {
     pub(crate) launch: Rc<dyn LaunchContext>,
     pub(crate) clock: Rc<dyn Clock>,
     pub(crate) manual_v2_live: bool,
+    pub(crate) automatic_v2_live: bool,
+    pub(crate) emit_enabled: Rc<dyn Fn() -> bool>,
     pub(crate) tickets: Rc<std::cell::OnceCell<Rc<garcon_stores::tickets::setup::TicketRuntime>>>,
 }
 
 const MANUAL_V2_DISABLED: &str = "Live workflow semantics v2 is not enabled on this controller.";
+const AUTOMATIC_V2_DISABLED: &str =
+    "Automatic workflow semantics v2 is not enabled on this controller.";
+const EMIT_DISABLED: &str = "This workflow declares producer signals. Enable Garcon Script in the workspace before starting it.";
+
+#[derive(Clone, Copy)]
+enum LaunchMode {
+    Manual,
+    Automatic,
+}
 
 pub(crate) struct TriggeredWorkflowStart {
     pub(crate) definition_id: String,
@@ -218,6 +229,62 @@ fn decode(cursor: Option<String>) -> Result<Option<Cursor>, DomainError> {
 }
 
 impl WorkflowRunService {
+    fn rollout_refusal(
+        &self,
+        mode: LaunchMode,
+        semantics: WorkflowSemanticsVersion,
+        program: &WorkflowProgram,
+    ) -> Option<(&'static str, &'static str)> {
+        if semantics.is_v1() {
+            return None;
+        }
+        let (enabled, disabled) = match mode {
+            LaunchMode::Manual => (self.manual_v2_live, MANUAL_V2_DISABLED),
+            LaunchMode::Automatic => (self.automatic_v2_live, AUTOMATIC_V2_DISABLED),
+        };
+        if !enabled {
+            return Some(("workflow-live-v2-disabled", disabled));
+        }
+        if program
+            .actions
+            .iter()
+            .any(|action| !action.signals.is_empty())
+            && !(self.emit_enabled)()
+        {
+            return Some(("workflow-live-emit-disabled", EMIT_DISABLED));
+        }
+        None
+    }
+
+    fn check_automatic(
+        &self,
+        prepared: &PreparedStart,
+        signal: &CancellationToken,
+    ) -> Result<(), DomainError> {
+        if signal.is_cancelled() {
+            return Err(conflict("Workflow trigger admission was cancelled."));
+        }
+        if let Some((_, reason)) =
+            self.rollout_refusal(LaunchMode::Automatic, prepared.semantics, &prepared.program)
+        {
+            return Err(conflict(reason));
+        }
+        if !prepared.plan.is_trigger_safe() {
+            return Err(conflict(
+                "An unattended workflow must use approved non-bypass settings and cannot widen agent permissions.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn ticket_store_id(&self, semantics: WorkflowSemanticsVersion) -> Option<String> {
+        if semantics.is_v1() {
+            return None;
+        }
+        let service = self.tickets.get()?.service().ok()?;
+        Some(service.store_id().to_owned())
+    }
+
     fn now(&self) -> ExecutorResult<String> {
         Ok(to_iso_string(self.clock.now_ms())?)
     }
@@ -323,26 +390,18 @@ impl WorkflowRunService {
                 signal,
             )
             .await?;
-        if !prepared.plan.is_trigger_safe()
-            || prepared.plan.trigger_preview_digest(
-                &request.definition_id,
-                request.revision,
-                &prepared.bundle_digest,
-                &request.target,
-                &request.budget,
-            )? != request.preview_digest
+        self.check_automatic(&prepared, signal)?;
+        if prepared.plan.trigger_preview_digest(
+            &request.definition_id,
+            request.revision,
+            &prepared.bundle_digest,
+            &request.target,
+            &request.budget,
+        )? != request.preview_digest
         {
             return Err(preview_changed().into());
         }
-        if !prepared.semantics.is_v1() {
-            return Err(conflict(
-                "This workflow semantics version is not enabled for automatic starts.",
-            )
-            .into());
-        }
-        if signal.is_cancelled() {
-            return Err(conflict("Workflow trigger admission was cancelled.").into());
-        }
+        let ticket_store_id = self.ticket_store_id(prepared.semantics);
         let consent = RunConsent {
             preview_digest: prepared.plan.preview_digest(&request.budget),
             bypass_confirmed: false,
@@ -359,7 +418,7 @@ impl WorkflowRunService {
                     request.inputs,
                     request.budget,
                     consent,
-                    None,
+                    ticket_store_id,
                 ),
                 request.origin,
                 signal,
@@ -388,15 +447,7 @@ impl WorkflowRunService {
                 signal,
             )
             .await?;
-        if !prepared.semantics.is_v1() {
-            return Err(conflict(
-                "This workflow semantics version is not enabled for automatic starts.",
-            )
-            .into());
-        }
-        if signal.is_cancelled() || !prepared.plan.is_trigger_safe() {
-            return Err(conflict("An unattended workflow must use approved non-bypass settings and cannot widen agent permissions.").into());
-        }
+        self.check_automatic(&prepared, signal)?;
         let digest = prepared.plan.trigger_preview_digest(
             &request.definition_id,
             request.revision,
@@ -638,12 +689,14 @@ impl WorkflowRuns for WorkflowRunService {
             &program.bundle_digest,
             &body.budget,
         );
-        if !semantics.is_v1() && !self.manual_v2_live {
+        if let Some((code, reason)) =
+            self.rollout_refusal(LaunchMode::Manual, semantics, source_program)
+        {
             response.preview_digest.clear();
             response.diagnostics.push(WorkflowDiagnostic {
                 severity: WorkflowSeverity::Error,
-                code: "workflow-live-v2-disabled".into(),
-                message: MANUAL_V2_DISABLED.into(),
+                code: code.into(),
+                message: reason.into(),
                 source: None,
             });
         }
@@ -680,8 +733,10 @@ impl WorkflowRuns for WorkflowRunService {
                 request.signal(),
             )
             .await?;
-        if !prepared.semantics.is_v1() && !self.manual_v2_live {
-            return Err(conflict(MANUAL_V2_DISABLED).into());
+        if let Some((_, reason)) =
+            self.rollout_refusal(LaunchMode::Manual, prepared.semantics, &prepared.program)
+        {
+            return Err(conflict(reason).into());
         }
         if prepared.plan.preview_digest(&body.budget) != body.preview_digest {
             return Err(preview_changed().into());
@@ -694,15 +749,7 @@ impl WorkflowRuns for WorkflowRunService {
             body.preview_digest.clone(),
             prepared.plan.preview.requires_bypass_confirmation,
         )?;
-        let ticket_store_id = (!prepared.semantics.is_v1())
-            .then(|| {
-                self.tickets
-                    .get()?
-                    .service()
-                    .ok()
-                    .map(|service| service.store_id().to_owned())
-            })
-            .flatten();
+        let ticket_store_id = self.ticket_store_id(prepared.semantics);
         let started = self
             .journal
             .start_run(prepared.request(

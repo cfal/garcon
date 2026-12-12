@@ -14,6 +14,8 @@ use garcon_chats::{
     workspace_reads::{ChatListAccess, ChatSearchDep, list_chats, read_chat, search_transcripts},
 };
 use garcon_contract::{
+    chat_id::ChatId,
+    chat_modes::PermissionMode,
     executors::effective_executor_id,
     script::script_fits_encoded,
     workflow_workspace::{
@@ -444,6 +446,7 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 .into())
             }
             WorkflowWorkspaceCall::SendMessage { recipients, body } => {
+                let check = self.non_bypass_targets(recipients, dispatch_allowed)?;
                 let receipts = self
                     .messages
                     .send_from_workflow(
@@ -452,7 +455,7 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                         body.clone(),
                         to_iso_string(at_ms)?,
                         signal,
-                        dispatch_allowed,
+                        check,
                     )
                     .await?;
                 Ok(WorkflowWorkspaceResult::SendMessage {
@@ -461,6 +464,8 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 .into())
             }
             WorkflowWorkspaceCall::ResumeAgent { chat_id, prompt } => {
+                let check =
+                    self.non_bypass_targets(std::slice::from_ref(chat_id), dispatch_allowed)?;
                 let identity = WorkflowControlIdentity {
                     run_id: run_id.into(),
                     operation_id: operation_id.into(),
@@ -470,7 +475,7 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 let fence = WorkflowControlFence {
                     deadline: interactive_deadline(),
                     signal: signal.clone(),
-                    is_current: dispatch_allowed,
+                    is_current: check,
                 };
                 let target = self
                     .controls
@@ -612,6 +617,32 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
 }
 
 impl WorkspaceWorkflowAdapter {
+    fn non_bypass_targets(
+        &self,
+        recipients: &[ChatId],
+        current: Rc<dyn Fn() -> bool>,
+    ) -> Result<Rc<dyn Fn() -> bool>, ManagedDispatchError> {
+        let registry = self.registry.clone();
+        let recipients = recipients.to_vec();
+        let check = Rc::new(move || {
+            current()
+                && recipients.iter().all(|chat| {
+                    registry.get_chat(chat.as_str()).is_none_or(|entry| {
+                        !matches!(
+                            entry.permission_mode,
+                            PermissionMode::ManualBypass | PermissionMode::BypassPermissions
+                        )
+                    })
+                })
+        });
+        if !check() {
+            return Err(ManagedDispatchError::Refused(
+                DomainError::new_validation("The operation is no longer admitted or would use an existing chat's bypass mode.").into()
+            ));
+        }
+        Ok(check)
+    }
+
     fn ticket_service(
         &self,
         expected: Option<&str>,

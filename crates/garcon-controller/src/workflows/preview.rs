@@ -131,6 +131,17 @@ pub(crate) fn resolve_launch_preview(context: &PreviewContext<'_>) -> LaunchPrev
                 message: "A compatible fork may carry history from an agent with fewer tool permissions into the approved destination with more permissions.".into(),
                 source: None,
             });
+        } else if preview
+            .actions
+            .iter()
+            .any(|action| action.native_point_fork == Some(true))
+        {
+            preview.diagnostics.push(WorkflowDiagnostic {
+                severity: WorkflowSeverity::Warning,
+                code: "workflow-fork-inherits-history".into(),
+                message: "A native point fork includes the captured source conversation, possibly from an existing chat with different permissions. It runs with the approved destination settings shown here.".into(),
+                source: None,
+            });
         }
     }
     preview

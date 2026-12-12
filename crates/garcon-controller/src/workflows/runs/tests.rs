@@ -81,6 +81,8 @@ impl Harness {
                 launch: launch.clone(),
                 clock,
                 manual_v2_live: false,
+                automatic_v2_live: false,
+                emit_enabled: Rc::new(|| false),
                 tickets: Rc::default(),
             },
             launch,
@@ -241,6 +243,100 @@ async fn manual_v2_requires_explicit_rollout_but_can_replay_a_recorded_start_rec
                 .await
                 .unwrap();
             assert_eq!(known.run_id, run.run_id);
+            assert_eq!(run_count(&harness.service).await, 1);
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn automatic_v2_is_separately_opted_in_and_receipts_survive_disabling_it() {
+    LocalSet::new()
+        .run_until(async {
+            let mut harness = Harness::open().await;
+            harness.service.manual_v2_live = true;
+            let mut bundle = revision_bundle(1);
+            bundle.semantics_version = WorkflowSemanticsVersion::V2;
+            let signal = CancellationToken::new();
+            harness
+                .service
+                .publish(
+                    &browser(),
+                    intent(WorkflowPublishRequest {
+                        request_id: "publish-v2".into(),
+                        definition_id: "definition-a".into(),
+                        expected_revision: None,
+                        name: "Synthetic".into(),
+                        bundle,
+                    }),
+                )
+                .await
+                .unwrap();
+            let preview = || TriggeredWorkflowPreview {
+                definition_id: "definition-a".into(),
+                revision: 1,
+                target: target(),
+                inputs: inputs("preview sample"),
+                budget: WorkflowBudget { max_launches: 1 },
+            };
+            assert!(
+                harness
+                    .service
+                    .preview_triggered(preview(), &signal)
+                    .await
+                    .is_err()
+            );
+            harness.service.automatic_v2_live = true;
+            let approved = harness
+                .service
+                .preview_triggered(preview(), &signal)
+                .await
+                .unwrap();
+            let start = || TriggeredWorkflowStart {
+                definition_id: "definition-a".into(),
+                revision: 1,
+                target: target(),
+                inputs: inputs("captured sample"),
+                budget: WorkflowBudget { max_launches: 1 },
+                preview_digest: approved.preview_digest.clone(),
+                actor: "browser:local".into(),
+                actor_username: None,
+                origin: WorkflowRunOrigin::Schedule {
+                    schedule_id: "schedule-a".into(),
+                    slot_utc: "2026-12-12T17:00:00.000Z".into(),
+                },
+                receipt: Receipt {
+                    actor: "browser:local".into(),
+                    operation_id: "slot-a".into(),
+                    intent_digest: "sha256:synthetic-slot".into(),
+                },
+            };
+            let run = harness
+                .service
+                .start_triggered(start(), &signal)
+                .await
+                .unwrap();
+            assert_eq!(run.origin, start().origin);
+            harness.service.automatic_v2_live = false;
+            let original = harness
+                .service
+                .start_triggered(start(), &signal)
+                .await
+                .unwrap();
+            assert_eq!(original.run_id, run.run_id);
+            let mut next = start();
+            next.origin = WorkflowRunOrigin::Schedule {
+                schedule_id: "schedule-a".into(),
+                slot_utc: "2026-12-12T17:01:00.000Z".into(),
+            };
+            next.receipt.operation_id = "slot-b".into();
+            assert!(
+                harness
+                    .service
+                    .start_triggered(next, &signal)
+                    .await
+                    .is_err()
+            );
             assert_eq!(run_count(&harness.service).await, 1);
             harness.close().await;
         })

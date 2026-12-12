@@ -209,25 +209,26 @@ test.each([
         inputs: {}, budget: { maxLaunches: 1 },
         target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
       };
-      const preview = await post<WorkflowPreviewResponse>('/preview', intent);
-      expect(preview.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
-      const start = () => post<WorkflowRunResponse>('/runs', {
-        ...intent, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation, requestId: crypto.randomUUID(),
-      });
       const policyPath = '/api/v1/script-permissions/workspace';
       const { masterEnabled, ...policy } = await fixture.client.get<WorkspaceScriptPolicySnapshot>(policyPath);
       expect(masterEnabled).toBe(true);
       expect(policy.scriptsEnabled).toBe(false);
       if (valid) {
-        const { run: denied } = await start();
-        const failed = await waitForRunDetail(fixture, denied.runId, d =>
-          d.trace.some(op => op.actionId === 'research' && op.status === 'failed'));
-        expect(failed.trace[0]?.attempts[0]?.reason).toContain('cannot evaluate managed signal scripts');
+        const disabled = await post<WorkflowPreviewResponse>('/preview', intent);
+        expect(disabled.previewDigest).toBe('');
+        expect(disabled.diagnostics).toContainEqual(expect.objectContaining({ code: 'workflow-live-emit-disabled' }));
+        expect(await rejectionOf(post('/runs', {
+          ...intent, previewDigest: 'sha256:unavailable', confirmBypass: false, requestId: crypto.randomUUID(),
+        }))).toMatchObject({ status: 409, body: { errorCode: 'WORKFLOW_CONFLICT' } });
         expect(env.model.requests()).toHaveLength(0);
       }
       const enabled = await fixture.client.put<WorkspaceScriptPolicySnapshot>(policyPath, { ...policy, scriptsEnabled: true });
       expect(enabled.scriptsEnabled).toBe(true);
-      const { run } = await start();
+      const preview = await post<WorkflowPreviewResponse>('/preview', intent);
+      expect(preview.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+      const { run } = await post<WorkflowRunResponse>('/runs', {
+        ...intent, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation, requestId: crypto.randomUUID(),
+      });
       const detail = await waitForRunDetail(fixture, run.runId, d =>
         d.trace.some(op => op.actionId === 'research' && op.status === (valid ? 'completed' : 'failed'))
         && (!valid || d.pending.length === 2));
