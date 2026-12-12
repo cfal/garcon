@@ -26,6 +26,9 @@ pub const WORKFLOW_DATABASE_FILE: &str = "workflow-journal.sqlite";
 pub(super) const RESTART_REASON: &str =
     "The controller restarted before this attempt settled; its outcome is unknown.";
 
+#[cfg(test)]
+mod tests;
+
 type BeforeCommit = Box<dyn Fn() -> StoreResult<()> + Send>;
 type BeforeRead = Box<dyn Fn() -> StoreResult<()> + Send>;
 
