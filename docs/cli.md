@@ -210,7 +210,7 @@ garcon-cli executor create --label 'Build executor' --direction executor-connect
 garcon-cli executor connection <executor-id> --output ./worker-connection.txt
 garcon-cli executor create --label 'Listening worker' --direction controller-connects \
   --connection-url - < ./listener-connection.txt
-garcon-cli executor update <executor-id> --allow-controller-cli true --allow-executor-management true
+garcon-cli executor update <executor-id> --label 'Build worker'
 garcon-cli executor wait <executor-id> --ready --timeout 60 --json
 garcon-cli executor providers --json
 garcon-cli executor assign-provider <executor-id> --provider existing-profile
@@ -246,7 +246,7 @@ bounded readiness wait separately. That wait retries transient read failures
 within its original timeout, but stops on lost authority, a changed controller,
 malformed replies, or a missing or disabled executor.
 
-`update` accepts a label or either access grant. Connection edits require a full
+`update` accepts a label or connection change. Connection edits require a full
 `--connection-url`, `--direction`, and explicit `--no-tls
 true|false`. `--allow-unverified-tls true|false` applies only to outbound TLS.
 Neither TLS opt-out disables Noise authentication. Changing an active executor's
@@ -262,8 +262,10 @@ to subsequent execution on the target; removing it does not recall disclosed key
 
 Remote callers need ordinary workspace CLI access for redacted executor listing,
 and the separate management grant for administrative operations and the global
-provider assignment list. A caller may rename its own executor, but must use the
-controller or another authorized executor to change its own grants/connection,
+provider assignment list. Change CLI grants and management in Settings >
+Executors > CLI permissions. The legacy grant flags only apply on the private
+controller listener before an explicit policy is saved. A caller may rename its
+own executor, but must use the controller or another authorized executor to change its connection,
 disable it, or delete it. New workers cannot bootstrap their own grants.
 
 Mutation requests are not retried automatically. A timeout, interrupted CLI,

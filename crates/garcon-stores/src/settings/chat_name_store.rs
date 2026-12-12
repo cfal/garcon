@@ -1,5 +1,6 @@
 use std::{collections::HashSet, rc::Rc};
 
+use garcon_base::domain_error::AssertAuthority;
 use garcon_contract::{
     chat_id::ChatId,
     chat_title_contracts::{
@@ -35,8 +36,23 @@ impl SettingsStore {
         chat_id: &str,
         title: &str,
     ) -> StoreResult<SessionNameUpdate> {
-        self.mutate(|settings| name_mutation(settings, chat_id, title))
+        self.set_session_name_with_authority(chat_id, title, None)
             .await
+    }
+
+    pub async fn set_session_name_with_authority(
+        &self,
+        chat_id: &str,
+        title: &str,
+        authority: Option<AssertAuthority>,
+    ) -> StoreResult<SessionNameUpdate> {
+        self.mutate(|settings| {
+            if let Some(check) = authority {
+                check()?;
+            }
+            name_mutation(settings, chat_id, title)
+        })
+        .await
     }
 
     pub async fn set_session_name_detached(

@@ -49,7 +49,7 @@ pub struct HttpRouteContext {
     pub principal: Option<ServerPrincipal>,
     ingress: RouteIngress,
     peer: Option<SocketAddr>,
-    assert_executor_authority: Option<Rc<dyn Fn() -> Result<(), DomainError>>>,
+    assert_executor_authority: Option<garcon_base::domain_error::AssertAuthority>,
     cli_permissions: Option<garcon_contract::script_permissions::EffectiveCliPermissions>,
     workspace_writes: Option<WorkspaceWriteFence>,
 }
@@ -115,9 +115,7 @@ impl HttpRouteContext {
             .map_or(Ok(()), |assert| assert())
     }
 
-    pub(crate) fn executor_authority(
-        &self,
-    ) -> Option<garcon_chats::chat_parent_mutation_service::ChatParentAuthority> {
+    pub(crate) fn executor_authority(&self) -> Option<garcon_base::domain_error::AssertAuthority> {
         self.assert_executor_authority.clone()
     }
 

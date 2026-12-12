@@ -1,6 +1,7 @@
 use std::{error::Error, rc::Rc};
 
 use garcon_base::chat_board_error::as_chat_board_error;
+use garcon_base::domain_error::AssertAuthority;
 use garcon_chats::chat_tag_mutation_service::ChatTagMutationService;
 use garcon_contract::{
     chat_boards::{ChatBoardCatalog, ChatBoardColumnId, ChatBoardId, ChatBoardUuid},
@@ -54,8 +55,11 @@ pub fn create_chat_tag_routes(service: &Rc<ChatTagMutationService>) -> RouteMap<
                     return Ok(validation_error("chatId is required"));
                 }
                 let id = id.to_owned();
+                let authority = context.executor_authority();
                 context
-                    .workspace_write(async move { reply(service.recover(&id).await) })
+                    .workspace_write(async move {
+                        reply(service.recover_with_authority(&id, authority).await)
+                    })
                     .await
             }
         })
@@ -63,8 +67,8 @@ pub fn create_chat_tag_routes(service: &Rc<ChatTagMutationService>) -> RouteMap<
     };
     let mutation = |kind| {
         let service = service.clone();
-        mutation_route(kind, async move |mutation| match mutation {
-            TagWrite::Set(input) => reply(service.set(input).await),
+        mutation_route(kind, async move |mutation, authority| match mutation {
+            TagWrite::Set(input) => reply(service.set_with_authority(input, authority).await),
             TagWrite::Replace(input) => reply(service.replace(input).await),
             TagWrite::Delta(input) => reply(service.apply_delta(input).await),
             TagWrite::Transition(input) => reply(service.transition(input).await),
@@ -100,7 +104,7 @@ enum TagWrite {
 
 fn mutation_route(
     kind: Mutation,
-    mutate: impl AsyncFn(TagWrite) -> RouteResult + 'static,
+    mutate: impl AsyncFn(TagWrite, Option<AssertAuthority>) -> RouteResult + 'static,
 ) -> Route {
     let mutate = Rc::new(mutate);
     Route::new(Default::default(), move |request, _, context| {
@@ -108,8 +112,9 @@ fn mutation_route(
         async move {
             match TagWrite::read(kind, request).await? {
                 Ok(input) => {
+                    let authority = context.executor_authority();
                     context
-                        .workspace_write(async move { mutate(input).await })
+                        .workspace_write(async move { mutate(input, authority).await })
                         .await
                 }
                 Err(message) => Ok(validation_error(message)),

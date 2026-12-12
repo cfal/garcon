@@ -1,6 +1,6 @@
 use std::{future::Future, rc::Rc};
 
-use garcon_base::domain_error::DomainError;
+use garcon_base::domain_error::{AssertAuthority, DomainError};
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
@@ -26,7 +26,6 @@ use super::{
     RegistryError, RegistryEvent, State, provider_ids,
 };
 use crate::{
-    chat_parent_mutation_service::ChatParentAuthority,
     debounced_save::DebouncedSave,
     registry_contracts::{
         CarryOverMigrationQuarantine, CarryOverSegmentRef, ChatRegistryEntry, EntryField,
@@ -878,12 +877,23 @@ impl ChatRegistry {
         id: &str,
         patch: ChatRegistryPatch,
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
-        self.update_phased(
+        self.update_chat_phased_with_authority(id, patch, None)
+            .await
+    }
+
+    pub(crate) async fn update_chat_phased_with_authority(
+        self: &Rc<Self>,
+        id: &str,
+        patch: ChatRegistryPatch,
+        authority: Option<AssertAuthority>,
+    ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
+        self.track_phased_update(
             id,
             Update {
                 patch,
                 ..Default::default()
             },
+            authority,
         )
         .await
     }
@@ -948,7 +958,7 @@ impl ChatRegistry {
         self: &Rc<Self>,
         id: &str,
         parent: Option<ChatId>,
-        authority: Option<ChatParentAuthority>,
+        authority: Option<AssertAuthority>,
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
         ChatId::parse_str(id).map_err(crate::registry_entry_codec::RegistryCodecError::from)?;
         let update = Update {
@@ -970,7 +980,7 @@ impl ChatRegistry {
         self: &Rc<Self>,
         id: &str,
         update: Update,
-        authority: Option<ChatParentAuthority>,
+        authority: Option<AssertAuthority>,
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
         let owner = self.clone();
         let id = id.to_owned();
@@ -983,7 +993,7 @@ impl ChatRegistry {
         &self,
         id: &str,
         update: Update,
-        authority: Option<ChatParentAuthority>,
+        authority: Option<AssertAuthority>,
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
         let _lock = self.persistence.lock(&self.write_lock).await?;
         if let Some(check) = authority {

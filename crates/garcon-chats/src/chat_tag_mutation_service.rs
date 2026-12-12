@@ -2,7 +2,11 @@ use std::{collections::HashSet, error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;
 pub use garcon_base::chat_board_error::ChatBoardDomainError;
-use garcon_base::{event_loop::spawn_started, keyed_lock::KeyedLock};
+use garcon_base::{
+    domain_error::{AssertAuthority, as_domain_error},
+    event_loop::spawn_started,
+    keyed_lock::KeyedLock,
+};
 use garcon_contract::{
     chat_boards::{
         ChatBoardCatalog, ChatBoardColumn, ChatBoardColumnId, ChatBoardMatchMode,
@@ -81,11 +85,22 @@ impl ChatTagMutationService {
         self: &Rc<Self>,
         input: SetChatTagsRequest,
     ) -> Result<SetChatTagsResponse, BoxError> {
+        self.set_with_authority(input, None).await
+    }
+
+    pub async fn set_with_authority(
+        self: &Rc<Self>,
+        input: SetChatTagsRequest,
+        authority: Option<AssertAuthority>,
+    ) -> Result<SetChatTagsResponse, BoxError> {
         let service = self.clone();
         self.run_locked(format!("chat:{}", input.chat_id), async move {
+            if let Some(check) = &authority {
+                check()?;
+            }
             let current = service.require_chat(&input.chat_id)?;
             let result = service
-                .persist(&input.chat_id, &current.tags, &input.tags)
+                .persist_with_authority(&input.chat_id, &current.tags, &input.tags, authority)
                 .await?;
             Ok(SetChatTagsResponse {
                 success: true,
@@ -167,9 +182,20 @@ impl ChatTagMutationService {
         self: &Rc<Self>,
         chat_id: &str,
     ) -> Result<RecoverChatTagsResponse, BoxError> {
+        self.recover_with_authority(chat_id, None).await
+    }
+
+    pub async fn recover_with_authority(
+        self: &Rc<Self>,
+        chat_id: &str,
+        authority: Option<AssertAuthority>,
+    ) -> Result<RecoverChatTagsResponse, BoxError> {
         let service = self.clone();
         let id = chat_id.to_owned();
         self.run_locked(format!("chat:{chat_id}"), async move {
+            if let Some(check) = &authority {
+                check()?;
+            }
             let durability = service.registry.reconcile_unknown_durability(&id).await;
             match durability {
                 ReconciledDurability::Unavailable => return Err(not_found().into()),
@@ -292,6 +318,17 @@ impl ChatTagMutationService {
         previous: &[String],
         next: &[String],
     ) -> Result<ChatTagsMutationResponse, BoxError> {
+        self.persist_with_authority(chat_id, previous, next, None)
+            .await
+    }
+
+    async fn persist_with_authority(
+        &self,
+        chat_id: &str,
+        previous: &[String],
+        next: &[String],
+        authority: Option<AssertAuthority>,
+    ) -> Result<ChatTagsMutationResponse, BoxError> {
         let tags = normalize(next);
         let before: HashSet<_> = previous.iter().collect();
         let after: HashSet<_> = tags.iter().collect();
@@ -310,12 +347,13 @@ impl ChatTagMutationService {
         } else {
             let result = self
                 .registry
-                .update_chat_phased(
+                .update_chat_phased_with_authority(
                     chat_id,
                     ChatRegistryPatch {
                         tags: Some(tags),
                         ..Default::default()
                     },
+                    authority,
                 )
                 .await
                 .map_err(registry_failure)?
@@ -340,7 +378,7 @@ fn registry_failure(error: RegistryError) -> BoxError {
         return save_unknown(false).into();
     }
     let error = error.into_cause();
-    if error.is::<ChatBoardDomainError>() {
+    if error.is::<ChatBoardDomainError>() || as_domain_error(error.as_ref()).is_some() {
         error
     } else {
         ChatBoardDomainError::new(

@@ -79,6 +79,52 @@ async fn set_session_name_writes_and_get_chat_name_reads() {
 }
 
 #[tokio::test]
+async fn refused_delegated_metadata_writes_leave_saved_settings_unchanged() {
+    use garcon_base::domain_error::DomainError;
+    use garcon_contract::error_codes::ErrorCode;
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let id = "1700000000000002";
+            write_raw(
+                root.path(),
+                json!({"normalChatIds":[id],"chatNames":{(id):"Original"}}),
+            );
+            let store = open(root.path()).await;
+            let revoked: AssertAuthority = Rc::new(|| {
+                Err(DomainError::new(
+                    ErrorCode::CLI_ACCESS_DENIED,
+                    "Synthetic revoked authority",
+                    403,
+                    false,
+                ))
+            });
+            let rename = store
+                .set_session_name_with_authority(id, "Replacement", Some(revoked.clone()))
+                .await;
+            let pin = store
+                .set_pinned_with_authority(id.into(), true, |_| true, Some(revoked.clone()))
+                .await;
+            let archive = store
+                .set_archived_with_authority(id.into(), true, |_| true, Some(revoked))
+                .await;
+            for error in [rename.unwrap_err(), pin.unwrap_err(), archive.unwrap_err()] {
+                assert_eq!(
+                    error.domain_error().unwrap().code,
+                    ErrorCode::CLI_ACCESS_DENIED
+                );
+            }
+            let reopened = open(root.path()).await;
+            assert_eq!(reopened.chat_name(id).as_deref(), Some("Original"));
+            assert_eq!(reopened.snapshot().normal_chat_ids, [id]);
+            assert!(reopened.snapshot().pinned_chat_ids.is_empty());
+            assert!(reopened.snapshot().archived_chat_ids.is_empty());
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn rejects_oversized_new_titles_without_changing_stored_legacy_titles() {
     let root = tempfile::tempdir().unwrap();
     let legacy = "x".repeat(4097);

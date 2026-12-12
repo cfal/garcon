@@ -1,6 +1,6 @@
 use std::{future::Future, rc::Rc};
 
-use garcon_base::{KeyedLock, event_loop::spawn_started};
+use garcon_base::{KeyedLock, domain_error::AssertAuthority, event_loop::spawn_started};
 use garcon_chats::{
     chat_order_ranking::build_chat_order_comparator, metadata_store::MetadataIndex,
     store::ChatRegistry,
@@ -49,13 +49,13 @@ enum OrderGroup {
 impl ChatOrderRoutes {
     pub fn routes(self: Rc<Self>) -> RouteMap<Route> {
         let toggle = |group| {
-            json_order_route(self.clone(), move |routes, body, url| async move {
+            json_order_route(self.clone(), move |routes, body, url, _| async move {
                 routes.toggle(group, &body, &url).await
             })
         };
         let set = |group| {
-            json_order_route(self.clone(), move |routes, body, _| async move {
-                routes.set_state(group, &body).await
+            json_order_route(self.clone(), move |routes, body, _, authority| async move {
+                routes.set_state(group, &body, authority).await
             })
         };
         RouteMap::from([
@@ -79,7 +79,7 @@ impl ChatOrderRoutes {
                 "/api/v1/chats/reorder".into(),
                 [(
                     Method::POST,
-                    json_order_route(self.clone(), |routes, body, _| async move {
+                    json_order_route(self.clone(), |routes, body, _, _| async move {
                         routes.reorder(&body).await
                     }),
                 )]
@@ -89,10 +89,9 @@ impl ChatOrderRoutes {
                 "/api/v1/chats/sort".into(),
                 [(
                     Method::POST,
-                    json_order_route(
-                        self,
-                        |routes, body, _| async move { routes.sort(&body).await },
-                    ),
+                    json_order_route(self, |routes, body, _, _| async move {
+                        routes.sort(&body).await
+                    }),
                 )]
                 .into(),
             ),
@@ -148,7 +147,12 @@ impl ChatOrderRoutes {
             .await?
     }
 
-    async fn set_state(&self, group: OrderGroup, body: &Value) -> RouteResult {
+    async fn set_state(
+        &self,
+        group: OrderGroup,
+        body: &Value,
+        authority: Option<AssertAuthority>,
+    ) -> RouteResult {
         let registry = self.registry.clone();
         let result = match group {
             OrderGroup::Pinned => {
@@ -156,9 +160,12 @@ impl ChatOrderRoutes {
                     return Ok(validation("Invalid desired pinned state"));
                 };
                 self.settings
-                    .set_pinned(input.chat_id, input.is_pinned, move |id| {
-                        registry.has_chat(id)
-                    })
+                    .set_pinned_with_authority(
+                        input.chat_id,
+                        input.is_pinned,
+                        move |id| registry.has_chat(id),
+                        authority,
+                    )
                     .await?
             }
             OrderGroup::Archived => {
@@ -166,9 +173,12 @@ impl ChatOrderRoutes {
                     return Ok(validation("Invalid desired archived state"));
                 };
                 self.settings
-                    .set_archived(input.chat_id, input.is_archived, move |id| {
-                        registry.has_chat(id)
-                    })
+                    .set_archived_with_authority(
+                        input.chat_id,
+                        input.is_archived,
+                        move |id| registry.has_chat(id),
+                        authority,
+                    )
                     .await?
             }
         };
@@ -281,7 +291,7 @@ fn refused(failure: FailedChatReorder) -> RouteResult {
 
 fn json_order_route<F>(
     routes: Rc<ChatOrderRoutes>,
-    handler: impl Fn(Rc<ChatOrderRoutes>, Value, Url) -> F + Copy + 'static,
+    handler: impl Fn(Rc<ChatOrderRoutes>, Value, Url, Option<AssertAuthority>) -> F + Copy + 'static,
 ) -> Route
 where
     F: Future<Output = RouteResult> + 'static,
@@ -290,9 +300,10 @@ where
         let routes = routes.clone();
         async move {
             let body = read_json_body(request).await?;
+            let authority = context.executor_authority();
             context
                 .workspace_write(async move {
-                    match handler(routes, body, url).await {
+                    match handler(routes, body, url, authority).await {
                         Ok(reply) => Ok(reply),
                         Err(error) => unknown_error_response(error.as_ref()),
                     }

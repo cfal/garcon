@@ -1,7 +1,7 @@
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
+    domain_error::{AssertAuthority, DomainError, as_domain_error},
     event_loop::spawn_started,
     keyed_lock::KeyedLock,
 };
@@ -19,8 +19,6 @@ pub struct ChatParentMutationService {
     mutation_lock: Rc<KeyedLock>,
     writes: TaskTracker,
 }
-
-pub type ChatParentAuthority = Rc<dyn Fn() -> Result<(), DomainError>>;
 
 impl ChatParentMutationService {
     pub fn new(registry: Rc<ChatRegistry>, mutation_lock: Rc<KeyedLock>) -> Self {
@@ -46,7 +44,7 @@ impl ChatParentMutationService {
     pub async fn set_with_authority(
         &self,
         input: SetChatParentRequest,
-        authority: Option<ChatParentAuthority>,
+        authority: Option<AssertAuthority>,
     ) -> Result<SetChatParentResponse, Box<dyn Error>> {
         let registry = self.registry.clone();
         let lock = self.mutation_lock.clone();
@@ -68,7 +66,7 @@ impl ChatParentMutationService {
 async fn set_locked(
     registry: Rc<ChatRegistry>,
     input: SetChatParentRequest,
-    authority: Option<ChatParentAuthority>,
+    authority: Option<AssertAuthority>,
 ) -> Result<SetChatParentResponse, Box<dyn Error>> {
     if let Some(check) = &authority {
         check()?;
