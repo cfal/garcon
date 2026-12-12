@@ -22,7 +22,8 @@ use garcon_contract::{
     ws_events::{
         ChatActivityUpdatedMessage, ChatExecutionControlUpdatedMessage, ChatListInvalidationReason,
         ChatListRefreshRequestedMessage, ChatMessagesMessage, ChatPreamblesInvalidatedMessage,
-        ChatTranscriptReplacedMessage, ChatTransientFeedMutationMessage, ServerWsMessage,
+        ChatScriptPermissionsInvalidatedMessage, ChatTranscriptReplacedMessage,
+        ChatTransientFeedMutationMessage, ServerWsMessage,
     },
 };
 use garcon_execution::{
@@ -155,6 +156,16 @@ impl ServerEventWiring {
                 chat_id.to_string(),
                 revision,
             )),
+        );
+    }
+
+    pub fn notify_chat_script_permissions_invalidated(self: &Rc<Self>, chat_id: &ChatId) {
+        self.schedule_chat_event(
+            chat_id,
+            "chat script permissions invalidation",
+            ServerWsMessage::ChatScriptPermissionsInvalidated(
+                ChatScriptPermissionsInvalidatedMessage::new(chat_id.to_string()),
+            ),
         );
     }
 

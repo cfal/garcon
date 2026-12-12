@@ -430,6 +430,7 @@ fn server_ws_record(message: garcon_contract::ws_events::ServerWsMessage) -> Val
         SnippetsInvalidated => "SnippetsInvalidatedMessage",
         PreamblesInvalidated => "PreamblesInvalidatedMessage",
         ChatPreamblesInvalidated => "ChatPreamblesInvalidatedMessage",
+        ChatScriptPermissionsInvalidated => "ChatScriptPermissionsInvalidatedMessage",
         ClientRequestError => "ClientRequestErrorMessage",
     };
     let mut fields = serialized_record(message);
