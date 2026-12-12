@@ -227,12 +227,13 @@ fn open_connection_timed(
             let version = timings.measure("schema", || check_legacy_schema(&db))?;
             if version < LEGACY_LEDGER_SCHEMA_VERSION {
                 timings.measure("legacyProbeClose", || {
-                    close_tracked_database(db).map_err(|(_, error)| as_error(error))
+                    close_tracked_database(db).map_err(|failure| as_error(failure.1))
                 })?;
                 timings.measure("indexMigration", || {
                     upgrade_legacy_indexes(database_path, version)
                 })?;
-                db = timings.measure("sqliteOpen", || open_tracked_database(database_path, flags))?;
+                db = timings
+                    .measure("sqliteOpen", || open_tracked_database(database_path, flags))?;
                 timings
                     .measure("busyTimeout", || configure_read_only(&db))
                     .map_err(as_error)?;
@@ -453,7 +454,7 @@ fn upgrade_legacy_indexes(path: &Path, version: i64) -> LedgerResult<()> {
             .map_err(as_error)?;
         migrate_schema(&db, version)
     })();
-    let closed = close_tracked_database(db).map_err(|(_, error)| as_error(error));
+    let closed = close_tracked_database(db).map_err(|failure| as_error(failure.1));
     upgraded.and(closed)
 }
 
@@ -693,7 +694,7 @@ pub(crate) fn close_connection_with_staging(
         None
     }
     .map(as_error);
-    match close_tracked_database(entry.db) {
+    match close_tracked_database(entry.db).map_err(|failure| *failure) {
         Ok(()) => ConnectionCloseAttempt::Closed { checkpoint_failure },
         Err((db, failure)) => ConnectionCloseAttempt::Failed {
             entry: Box::new(ConnectionEntry { db, ..entry }),
@@ -712,12 +713,14 @@ pub(crate) fn try_truncate_wal(db: &Connection) -> rusqlite::Result<bool> {
     .map(|busy| busy == 0)
 }
 
-pub(crate) fn close_tracked_database(db: Connection) -> Result<(), (Connection, rusqlite::Error)> {
+pub(crate) fn close_tracked_database(
+    db: Connection,
+) -> Result<(), Box<(Connection, rusqlite::Error)>> {
     #[cfg(feature = "test-support")]
     {
         crate::storage_gate::sqlite_close_started();
-        crate::storage_gate::close_handle(db).map_err(|failure| *failure)
+        crate::storage_gate::close_handle(db)
     }
     #[cfg(not(feature = "test-support"))]
-    db.close()
+    db.close().map_err(Box::new)
 }

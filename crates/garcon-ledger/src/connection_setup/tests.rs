@@ -155,8 +155,8 @@ fn legacy_index_upgrade_records_each_open_and_close_in_its_chat_scope() {
     let recorder = crate::storage_gate::Recorder::install(&directory);
     let _controller_loop = recorder.mark_controller_loop();
     thread::spawn(move || {
-        let entry = open_connection(&root_path, chat, LedgerSynchronous::Normal, &HashSet::new())
-            .unwrap();
+        let entry =
+            open_connection(&root_path, chat, LedgerSynchronous::Normal, &HashSet::new()).unwrap();
         assert_eq!(entry.format, LedgerFormat::Legacy);
         assert_eq!(check_legacy_schema(&entry.db).unwrap(), 3);
         assert!(matches!(
@@ -170,7 +170,10 @@ fn legacy_index_upgrade_records_each_open_and_close_in_its_chat_scope() {
     .unwrap();
     let counts = serde_json::to_value(recorder.sqlite_threads()).unwrap();
     for point in ["open", "closeHandle"] {
-        assert_eq!(counts[point], serde_json::json!({"onLoop": 0, "offLoop": 3}));
+        assert_eq!(
+            counts[point],
+            serde_json::json!({"onLoop": 0, "offLoop": 3})
+        );
     }
     assert!(counts.get("passiveCheckpoint").is_none());
 }

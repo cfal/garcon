@@ -449,7 +449,9 @@ async fn a_measured_row_is_stamped_at_sql_commit_before_an_after_commit_hold_rel
             let chat = "measured";
             let view = transcript_view_id(ROW_VIEW).unwrap();
             let _pin = initialize(&store, chat, ROW_VIEW, &[]).await;
-            let database = store.ledger_directory_for_test(chat).join(V4_LEDGER_FILENAME);
+            let database = store
+                .ledger_directory_for_test(chat)
+                .join(V4_LEDGER_FILENAME);
             let service = TranscriptLedgerService::new(store, Default::default());
             let mut hold = test_fault::hold(fault_points::AFTER_COMMIT, &database);
             let releaser = std::thread::spawn(move || {

@@ -230,7 +230,10 @@ async fn a_transient_ledger_probe_logs_the_sqlite_code_without_fencing_search() 
             )
             .await;
             f.store.close_chat_for_test(chat).await.unwrap();
-            let database = f.store.ledger_directory_for_test(chat).join(V4_LEDGER_FILENAME);
+            let database = f
+                .store
+                .ledger_directory_for_test(chat)
+                .join(V4_LEDGER_FILENAME);
             let mut fault = test_fault::fail(BLOCK_BLOB_READ, &database);
             f.controller.initialize(true).await.unwrap();
             tokio::time::timeout(CLOSE_TIMEOUT, fault.entered())

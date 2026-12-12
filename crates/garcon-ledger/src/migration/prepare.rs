@@ -68,7 +68,7 @@ pub fn prepare_source(
         .and_then(|()| recover_source(&db))
         .map_err(|failure| control.interrupted(failure));
     let closed = close_tracked_database(db)
-        .map_err(|(_, error)| MigrationFailure::from_source(as_error(error).as_ref()));
+        .map_err(|failure| MigrationFailure::from_source(as_error(failure.1).as_ref()));
     recovered?;
     closed?;
     let generation = files

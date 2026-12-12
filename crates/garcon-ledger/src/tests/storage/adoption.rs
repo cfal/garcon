@@ -445,9 +445,6 @@ async fn until_held(
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn concurrent_first_opens_seed_one_view_and_notify_once() {
-    if !in_held_storage_child("concurrent_first_opens_seed_one_view_and_notify_once").await {
-        return;
-    }
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();

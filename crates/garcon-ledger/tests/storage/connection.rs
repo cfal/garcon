@@ -1,6 +1,6 @@
 use std::{
     collections::HashSet,
-    path::Path,
+    path::{Path, PathBuf},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -13,8 +13,7 @@ use garcon_ledger::{
         LedgerSynchronous, close_connection, create_legacy_schema, open_connection,
     },
     directories::{
-        LEGACY_LEDGER_FILENAME, LedgerFormat, V4_LEDGER_FILENAME, ensure_ledger_chat_directory,
-        ensure_ledger_root_directory,
+        LEGACY_LEDGER_FILENAME, LedgerFormat, V4_LEDGER_FILENAME, ensure_ledger_root_directory,
     },
 };
 use rusqlite::Connection;
@@ -51,6 +50,14 @@ fn native(root: &str, chat: &str) -> ConnectionEntry {
     open_connection(root, chat, LedgerSynchronous::Full, &HashSet::new()).unwrap()
 }
 
+fn fixture_directory(root: &str, chat: &str) -> PathBuf {
+    let path = Path::new(root).join(chat);
+    garcon_base::private_file::directory_builder()
+        .create(&path)
+        .unwrap();
+    path
+}
+
 #[cfg(unix)]
 #[test]
 fn a_ledger_root_name_may_contain_a_backslash() {
@@ -68,8 +75,8 @@ fn a_directory_at_the_v4_path_is_rejected_without_changing_its_mode() {
 
     let root = tempfile::tempdir().unwrap();
     let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
-    let chat = ensure_ledger_chat_directory(&root_path, "directory").unwrap();
-    let path = Path::new(&chat).join(V4_LEDGER_FILENAME);
+    let chat = fixture_directory(&root_path, "directory");
+    let path = chat.join(V4_LEDGER_FILENAME);
     fs::create_dir(&path).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
 
@@ -83,7 +90,7 @@ fn a_directory_at_the_v4_path_is_rejected_without_changing_its_mode() {
         .is_err()
     );
     assert!(path.is_dir());
-    assert_eq!(modes(Path::new(&chat), V4_LEDGER_FILENAME), (0o700, 0o700));
+    assert_eq!(modes(&chat, V4_LEDGER_FILENAME), (0o700, 0o700));
 }
 
 #[cfg(unix)]
@@ -96,8 +103,8 @@ fn a_symlink_at_the_v4_path_is_rejected_without_changing_its_target() {
 
     let root = tempfile::tempdir().unwrap();
     let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
-    let chat = ensure_ledger_chat_directory(&root_path, "symlink").unwrap();
-    let path = Path::new(&chat).join(V4_LEDGER_FILENAME);
+    let chat = fixture_directory(&root_path, "symlink");
+    let path = chat.join(V4_LEDGER_FILENAME);
     let target = root.path().join("outside-chat");
     fs::write(&target, b"synthetic outside file").unwrap();
     fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
@@ -116,7 +123,7 @@ fn a_symlink_at_the_v4_path_is_rejected_without_changing_its_target() {
     );
     assert_eq!(fs::read_link(&path).unwrap(), target);
     assert_eq!(link_mode(&path), before);
-    assert_eq!(modes(Path::new(&chat), V4_LEDGER_FILENAME), (0o700, 0o640));
+    assert_eq!(modes(&chat, V4_LEDGER_FILENAME), (0o700, 0o640));
     assert_eq!(fs::read(target).unwrap(), b"synthetic outside file");
 }
 
@@ -218,8 +225,8 @@ fn schemas_pragmas_and_lazy_migrations_match_bun_in_both_directions() {
         untouched
     );
 
-    let legacy_dir = ensure_ledger_chat_directory(&root_path, "legacy-created").unwrap();
-    let legacy = Connection::open(Path::new(&legacy_dir).join(LEGACY_LEDGER_FILENAME)).unwrap();
+    let legacy_dir = fixture_directory(&root_path, "legacy-created");
+    let legacy = Connection::open(legacy_dir.join(LEGACY_LEDGER_FILENAME)).unwrap();
     legacy.execute_batch("PRAGMA journal_mode = WAL").unwrap();
     create_legacy_schema(&legacy).unwrap();
     legacy
@@ -232,13 +239,11 @@ fn schemas_pragmas_and_lazy_migrations_match_bun_in_both_directions() {
         )
         .unwrap();
     legacy.close().unwrap();
-    legacy_modes.push((
-        "legacy-created",
-        modes(Path::new(&legacy_dir), LEGACY_LEDGER_FILENAME),
-    ));
+    let original_modes = modes(&legacy_dir, LEGACY_LEDGER_FILENAME);
+    legacy_modes.push(("legacy-created", original_modes));
     assert_eq!(snapshot(&native(&root_path, "legacy-created")), ts);
 
-    let downgrade = Connection::open(Path::new(&legacy_dir).join(LEGACY_LEDGER_FILENAME)).unwrap();
+    let downgrade = Connection::open(legacy_dir.join(LEGACY_LEDGER_FILENAME)).unwrap();
     downgrade
         .execute_batch(
             "
