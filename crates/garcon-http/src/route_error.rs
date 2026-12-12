@@ -7,6 +7,7 @@ use garcon_base::{
     http_error::{json_error, status_code},
 };
 use garcon_contract::{error_codes::ErrorCode, git_error::GitServiceError};
+use garcon_stores::error::StoreError;
 use http::StatusCode;
 
 use crate::{
@@ -25,7 +26,7 @@ pub(crate) struct Envelope {
     message: String,
     status: StatusCode,
     code: &'static str,
-    retryable: bool,
+    retryable: Option<bool>,
 }
 
 impl RouteError {
@@ -35,7 +36,7 @@ impl RouteError {
                 message: error.message.clone(),
                 status: status_code(error.status),
                 code: error.code.as_str(),
-                retryable: false,
+                retryable: Some(false),
             });
         }
         if as_agent_call_error(error.as_ref()).is_some()
@@ -47,7 +48,20 @@ impl RouteError {
             message: "Internal server error".into(),
             status: StatusCode::INTERNAL_SERVER_ERROR,
             code: "INTERNAL_ERROR",
-            retryable: false,
+            retryable: Some(false),
+        })
+    }
+
+    pub(crate) fn canvas(error: StoreError) -> Self {
+        let Some(canvas) = error.canvas_error() else {
+            return Self::Reported(error.into());
+        };
+        let status = status_code(canvas.status);
+        Self::Envelope(Envelope {
+            message: canvas.message.clone(),
+            status,
+            code: canvas.code,
+            retryable: None,
         })
     }
 
@@ -57,7 +71,7 @@ impl RouteError {
                 envelope.message,
                 envelope.status,
                 Some(envelope.code),
-                Some(envelope.retryable),
+                envelope.retryable,
                 None,
             )
             .map(Some)),

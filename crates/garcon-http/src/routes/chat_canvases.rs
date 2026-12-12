@@ -1,19 +1,19 @@
-use std::{error::Error, rc::Rc};
+use std::rc::Rc;
 
-use garcon_base::http_error::{json_error, status_code};
 use garcon_contract::chat_canvas::{
     CANVAS_INVALID, CreateCanvasRequest, DeleteCanvasRequest, DeleteCanvasResponse,
     UpdateCanvasRequest,
 };
-use garcon_stores::chat_canvas::store::{CanvasError, CanvasStore};
+use garcon_stores::{chat_canvas::store::CanvasStore, error::StoreResult};
 use http::{HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
 use serde::Serialize;
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_request, unknown_error_response},
+    json_route::{json_response, read_json_request},
     listener::HttpRequest,
+    route_error::RouteError,
 };
 
 #[derive(Clone, Copy)]
@@ -94,11 +94,8 @@ async fn mutate(store: &Rc<CanvasStore>, request: HttpRequest, operation: Mutati
     }
 }
 
-fn respond<T: Serialize>(
-    result: std::result::Result<T, impl Into<Box<dyn Error>>>,
-    status: StatusCode,
-) -> RouteResult {
-    match result.map_err(Into::<Box<dyn Error>>::into) {
+fn respond<T: Serialize>(result: StoreResult<T>, status: StatusCode) -> RouteResult {
+    match result {
         Ok(value) => {
             let mut response = json_response(status, &value)?;
             response
@@ -106,20 +103,7 @@ fn respond<T: Serialize>(
                 .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
             Ok(response)
         }
-        Err(error) => {
-            if let Some(error) = error.downcast_ref::<CanvasError>() {
-                Ok(json_error(
-                    &error.message,
-                    status_code(error.status),
-                    Some(error.code),
-                    None,
-                    None,
-                )
-                .map(Some))
-            } else {
-                unknown_error_response(error.as_ref())
-            }
-        }
+        Err(error) => RouteError::canvas(error).into_response(),
     }
 }
 
