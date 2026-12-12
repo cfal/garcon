@@ -332,6 +332,32 @@ pub struct NewOperation {
     pub source: Option<WorkflowSourceRef>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TimerIntent {
+    pub due_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingTimer {
+    pub run_id: String,
+    pub operation_id: String,
+    pub due_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimerPage {
+    pub items: Vec<PendingTimer>,
+    pub next_cursor: Option<PendingTimer>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimerFireOutcome {
+    Fired { version: u64 },
+    NotPending,
+    NotDue,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewSubscription {
@@ -819,6 +845,10 @@ pub enum JournalEventKind {
         choice_id: String,
         fields: WorkflowData,
         actor: String,
+    },
+    TimerFired {
+        operation_id: String,
+        due_at_ms: i64,
     },
     Signal {
         occurrence_id: String,

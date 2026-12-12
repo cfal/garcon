@@ -35,7 +35,7 @@ use super::{
         Changes, Int, RESERVATION_COLUMNS, append_event, json_column, optional_json_column,
         optional_uint, reservation, rows, uint,
     },
-    validation,
+    timers, validation,
 };
 
 struct OperationState {
@@ -102,10 +102,12 @@ fn recorded_operation(
     db: &Connection,
     run_id: &str,
     operation: &NewOperation,
+    encoded: &EncodedOperation,
 ) -> FaultResult<Recorded> {
-    let existing: Option<(String, String, u32, String, String)> = db
+    let existing: Option<(String, String, u32, String, String, Option<String>)> = db
         .prepare_cached(
-            "SELECT id, action_id, occurrence, kind, intent_digest FROM workflow_operations
+            "SELECT id, action_id, occurrence, kind, intent_digest,
+               CASE WHEN kind IN ('timer','workspace') THEN data_json END FROM workflow_operations
              WHERE run_id = ? AND branch_key = ? AND sequence = ?",
         )?
         .query_row(
@@ -121,18 +123,20 @@ fn recorded_operation(
                     row.get(2)?,
                     row.get(3)?,
                     row.get(4)?,
+                    row.get(5)?,
                 ))
             },
         )
         .optional()?;
     Ok(match existing {
         None => Recorded::Absent,
-        Some((id, action, occurrence, kind, digest))
+        Some((id, action, occurrence, kind, digest, data))
             if id == operation.id
                 && action == operation.action_id
                 && occurrence == operation.occurrence
                 && kind == operation_kind(operation.kind)
-                && digest == operation.intent_digest =>
+                && digest == operation.intent_digest
+                && data.is_none_or(|data| data == encoded.data) =>
         {
             Recorded::Same
         }
@@ -206,11 +210,17 @@ pub(crate) fn commit(
     let mut positions = HashSet::new();
     let mut fresh = Vec::new();
     for operation in &commit.operations {
+        if operation.kind == WorkflowOperationKind::Timer && !state.v2 {
+            return Err(invalid("Timers require workflow semantics v2."));
+        }
+        if operation.kind == WorkflowOperationKind::Workspace {
+            return Err(invalid("Workspace operations are not accepted yet."));
+        }
         let encoded = validate_operation(run_id, operation)?;
         if !positions.insert((branch_key(&operation.branch_path), operation.sequence)) {
             return Err(invalid("A commit names the same replay position twice."));
         }
-        match recorded_operation(db, run_id, operation)? {
+        match recorded_operation(db, run_id, operation, &encoded)? {
             Recorded::Same => {}
             Recorded::Differs => return block_on_mismatch(db, run_id, &operation.id, now),
             Recorded::Absent => fresh.push((operation, encoded)),
@@ -290,6 +300,14 @@ pub(crate) fn commit(
             continue;
         }
         let producer = operation_state(db, run_id, &subscription.producer_operation_id)?;
+        if matches!(
+            producer.kind,
+            WorkflowOperationKind::Timer | WorkflowOperationKind::Workspace
+        ) {
+            return Err(invalid(
+                "Only managed producers can have signal subscriptions.",
+            ));
+        }
         if producer.attempts != 0 || producer.status != WorkflowOperationStatus::Pending {
             return Err(conflict(
                 "Subscriptions must be registered before their producer is dispatched.",
@@ -460,6 +478,9 @@ fn insert_operation(
         encoded.source,
         Int(version)
     ])?;
+    if operation.kind == WorkflowOperationKind::Timer {
+        timers::register(db, run_id, &operation.id, timers::intent(&operation.data)?)?;
+    }
     Ok(())
 }
 
@@ -478,6 +499,14 @@ pub(crate) fn add_operation(
             ));
         }
         let operation = &request.operation;
+        if matches!(
+            operation.kind,
+            WorkflowOperationKind::Timer | WorkflowOperationKind::Workspace
+        ) {
+            return Err(invalid(
+                "Timers and workspace operations must come from the pinned program.",
+            ));
+        }
         let cited = WorkflowCause::Completion {
             operation_id: request.cause_operation_id.clone(),
         };
@@ -488,7 +517,7 @@ pub(crate) fn add_operation(
         }
         let encoded = validate_operation(&request.run_id, operation)?;
         if !matches!(
-            recorded_operation(db, &request.run_id, operation)?,
+            recorded_operation(db, &request.run_id, operation, &encoded)?,
             Recorded::Absent
         ) {
             return Err(conflict("This replay position is already recorded."));
@@ -586,6 +615,13 @@ fn exhausted(scopes: &[(String, u32, u32)]) -> bool {
     scopes.iter().any(|(_, limit, used)| used >= limit)
 }
 
+fn is_launch(kind: WorkflowOperationKind) -> bool {
+    matches!(
+        kind,
+        WorkflowOperationKind::Agent | WorkflowOperationKind::Fork | WorkflowOperationKind::Shell
+    )
+}
+
 fn charge(db: &Connection, run_id: &str, action_id: &str) -> FaultResult<bool> {
     let scopes = budget_scopes(db, run_id, action_id)?;
     if exhausted(&scopes) {
@@ -607,8 +643,8 @@ pub(crate) fn limit_if_exhausted(
 ) -> FaultResult<BudgetProbe> {
     run_state(db, run_id)?.require_admitting()?;
     let operation = operation_state(db, run_id, operation_id)?;
-    if operation.kind == WorkflowOperationKind::UserDecision {
-        return Err(invalid("A user decision is not dispatched."));
+    if !is_launch(operation.kind) {
+        return Err(invalid("Only managed launches use the launch budget."));
     }
     if !matches!(
         operation.status,
@@ -651,8 +687,8 @@ pub(crate) fn claim(
         validation::id("chatId", chat)?;
     }
     let operation = operation_state(db, &request.run_id, &request.operation_id)?;
-    if operation.kind == WorkflowOperationKind::UserDecision {
-        return Err(invalid("A user decision is not dispatched."));
+    if !is_launch(operation.kind) {
+        return Err(invalid("The operation does not dispatch a managed launch."));
     }
     if operation.status != WorkflowOperationStatus::Pending {
         return Err(conflict("The operation is not waiting for dispatch."));

@@ -16,7 +16,8 @@ use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use garcon_contract::workflows::{
     WorkflowAction, WorkflowActionKind, WorkflowBundle, WorkflowCause, WorkflowChoice,
     WorkflowFieldType, WorkflowOperationKind, WorkflowOperationStatus, WorkflowProgram,
-    WorkflowSourceRef, WorkflowTarget, workflow_data_digest, workflow_json_digest,
+    WorkflowSemanticsVersion, WorkflowSourceRef, WorkflowTarget, workflow_data_digest,
+    workflow_json_digest,
 };
 use garcon_js::clock::ManualClock;
 use garcon_stores::workflows::{
@@ -33,7 +34,7 @@ use garcon_stores::workflows::{
         PublishRequest, Receipt, ReconcileRequest, RetryRequest, RunAttention, RunBudget,
         RunConsent, RunFilter, RunSnapshot, RunSource, RunStatus, RunTargets, RunTerminal,
         SettleOutcome, SettleRequest, Settlement, SignalOutcome, SignalRequest, SignalSource,
-        StartRunRequest, StartedRun, StopRequest,
+        StartRunRequest, StartedRun, StopRequest, TimerFireOutcome,
     },
     store::{WORKFLOW_DATABASE_FILE, WorkflowStoreOptions},
 };
@@ -100,6 +101,22 @@ impl Harness {
                 bundle: bundle("return 1"),
             },
             snapshot: snapshot(launches),
+        }))
+        .unwrap();
+    }
+
+    fn start_v2(&self, launches: u32) {
+        let mut source = bundle("return 1");
+        source.bundle.semantics_version = WorkflowSemanticsVersion::V2;
+        source.digest = source.bundle.digest();
+        let mut snapshot = snapshot(launches);
+        snapshot.evaluator_version = WorkflowSemanticsVersion::V2.as_str().into();
+        snapshot.bundle_digest = source.digest.clone();
+        self.block(self.journal.start_run(StartRunRequest {
+            receipt: receipt("start"),
+            run_id: RUN.into(),
+            source: RunSource::Draft { bundle: source },
+            snapshot,
         }))
         .unwrap();
     }
@@ -1354,6 +1371,144 @@ fn checkpoint_keys_resolve_to_their_exact_source_operation() {
     ] {
         assert_eq!(checkpoint_source(junk), None, "{junk}");
     }
+}
+
+fn timer(sequence: u32, due_at_ms: i64) -> NewOperation {
+    let mut next = operation(&[], sequence, "sleep_until", WorkflowOperationKind::Timer);
+    next.data = BTreeMap::from([("dueAtMs".into(), json!(due_at_ms))]);
+    next
+}
+
+#[test]
+fn overdue_timers_survive_restart_and_settle_once_without_an_attempt() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start_v2(0);
+    let due = 1_735_776_000_000;
+    let first = timer(0, due);
+    let second = timer(1, due + 1);
+    harness.commit(vec![second.clone(), first.clone()]);
+    assert_eq!(
+        harness.block(harness.journal.next_timer_due()).unwrap(),
+        Some(due)
+    );
+    assert_eq!(
+        kind(
+            harness.block(
+                harness
+                    .journal
+                    .limit_if_exhausted(RUN.into(), first.id.clone())
+            )
+        ),
+        WorkflowStoreErrorKind::Invalid
+    );
+    let version = harness.version();
+    harness.close();
+
+    let harness = Harness::open(workspace.path());
+    assert!(harness.opened.recovered.is_empty());
+    let page = harness
+        .block(harness.journal.due_timers(due, None))
+        .unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].operation_id, first.id);
+    assert!(page.next_cursor.is_none());
+    let fire = |operation: &str, expected, now| {
+        harness
+            .block(
+                harness
+                    .journal
+                    .fire_timer(RUN.into(), operation.into(), expected, now),
+            )
+            .unwrap()
+    };
+    assert_eq!(fire(&first.id, due, due - 1), TimerFireOutcome::NotDue);
+    assert_eq!(
+        fire(&first.id, due + 1, due + 1),
+        TimerFireOutcome::NotPending
+    );
+    assert_eq!(harness.version(), version);
+    assert_eq!(
+        fire(&first.id, due, due),
+        TimerFireOutcome::Fired {
+            version: version + 1
+        }
+    );
+    assert_eq!(fire(&first.id, due, due), TimerFireOutcome::NotPending);
+    let linked = harness
+        .block(harness.journal.operation(RUN.into(), first.id.clone()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(linked.record.status, WorkflowOperationStatus::Completed);
+    assert!(linked.attempts.is_empty());
+    assert_eq!(
+        linked.result.unwrap().event,
+        JournalEventKind::TimerFired {
+            operation_id: first.id,
+            due_at_ms: due
+        }
+    );
+    harness
+        .block(harness.journal.stop(StopRequest {
+            receipt: receipt("stop"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    assert_eq!(
+        fire(&second.id, due + 1, due + 1),
+        TimerFireOutcome::NotPending
+    );
+    assert_eq!(
+        harness.block(harness.journal.next_timer_due()).unwrap(),
+        None
+    );
+    assert_eq!(
+        harness
+            .block(harness.journal.run_summary(RUN.into()))
+            .unwrap()
+            .budget
+            .launches_used,
+        0
+    );
+    harness.close();
+}
+
+#[test]
+fn timers_page_by_due_identity_and_reject_changed_deadline_on_replay() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start_v2(0);
+    let due = 1_735_776_000_000;
+    let timers: Vec<_> = (0..101).map(|sequence| timer(sequence, due)).collect();
+    harness.commit(timers.clone());
+    let page = harness
+        .block(harness.journal.due_timers(due, None))
+        .unwrap();
+    assert_eq!(page.items.len(), 100);
+    let next = harness
+        .block(harness.journal.due_timers(due, page.next_cursor))
+        .unwrap();
+    assert_eq!(next.items.len(), 1);
+    assert!(next.next_cursor.is_none());
+    let mut ids: Vec<_> = timers.iter().map(|timer| &timer.id).collect();
+    ids.sort();
+    assert!(
+        page.items
+            .iter()
+            .chain(&next.items)
+            .map(|item| &item.operation_id)
+            .eq(ids)
+    );
+    let changed = timer(0, due + 1);
+    assert!(matches!(
+        harness.commit(vec![changed]),
+        CommitOutcome::Mismatch { .. }
+    ));
+    assert_eq!(
+        harness.block(harness.journal.next_timer_due()).unwrap(),
+        None
+    );
+    harness.close();
 }
 
 #[test]

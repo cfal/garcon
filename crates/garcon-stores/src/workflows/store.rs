@@ -368,6 +368,7 @@ fn event_kind_name(event: &JournalEventKind) -> &'static str {
         JournalEventKind::Failed { .. } => "failed",
         JournalEventKind::Unknown { .. } => "unknown",
         JournalEventKind::Decided { .. } => "decided",
+        JournalEventKind::TimerFired { .. } => "timer-fired",
         JournalEventKind::Signal { .. } => "signal",
         JournalEventKind::IntakeClosed { .. } => "intake-closed",
         JournalEventKind::RetryAdmitted { .. } => "retry-admitted",

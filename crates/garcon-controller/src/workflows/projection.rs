@@ -237,6 +237,10 @@ fn operation_result(
                 result,
                 ..
             } if *operation_id == operation.id => Some(result.clone()),
+            JournalEventKind::TimerFired {
+                operation_id,
+                due_at_ms,
+            } if *operation_id == operation.id => Some(json!({ "dueAtMs": due_at_ms })),
             JournalEventKind::Decided {
                 operation_id,
                 choice_id,

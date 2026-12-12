@@ -1,4 +1,6 @@
-use garcon_contract::workflows::{WorkflowOperationKind, WorkflowOperationStatus};
+use garcon_contract::workflows::{
+    WorkflowOperationKind, WorkflowOperationStatus, WorkflowSemanticsVersion,
+};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::{
@@ -29,6 +31,7 @@ pub(crate) struct RunState {
     pub(crate) status: RunStatus,
     pub(crate) archived: bool,
     pub(crate) journal_version: u64,
+    pub(crate) v2: bool,
 }
 
 impl RunState {
@@ -41,12 +44,15 @@ impl RunState {
 }
 
 pub(crate) fn run_state(db: &Connection, run_id: &str) -> FaultResult<RunState> {
-    db.prepare_cached("SELECT status, archived, journal_version FROM workflow_runs WHERE id = ?")?
-        .query_row([run_id], |row| {
+    db.prepare_cached(
+        "SELECT status, archived, journal_version, evaluator_version = ? FROM workflow_runs WHERE id = ?",
+    )?
+        .query_row([WorkflowSemanticsVersion::V2.as_str(), run_id], |row| {
             Ok(RunState {
                 status: read_run_status(row, 0)?,
                 archived: row.get(1)?,
                 journal_version: uint(row, 2)?,
+                v2: row.get(3)?,
             })
         })
         .optional()?
@@ -390,6 +396,8 @@ pub(crate) fn fence_pending(db: &Connection, run_id: &str) -> FaultResult<()> {
          WHERE run_id = ? AND status IN ('pending','budget-limited')",
     )?
     .execute([run_id])?;
+    db.prepare_cached("DELETE FROM workflow_pending_timers WHERE run_id = ?")?
+        .execute([run_id])?;
     Ok(())
 }
 

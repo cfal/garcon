@@ -24,13 +24,15 @@ use super::{
         ConfirmLinkRequest, Cursor, DecideRequest, Decided, DefinitionSummary,
         DeleteDefinitionRequest, DeletedDefinition, ExtendBudgetRequest, IntakeClosed,
         JournalCommit, JournalPage, LinkedOperation, OpenedJournal, OperationAdded,
-        OperationRecord, Page, PublishRequest, PublishedRevision, Receipt, Receipted,
+        OperationRecord, Page, PendingTimer, PublishRequest, PublishedRevision, Receipt, Receipted,
         ReconcileRequest, RetryAdmitted, RetryRequest, RunDetail, RunFilter, RunPageRecord,
         RunReferences, RunSummary, SettleOutcome, SettleRequest, Settlement, SignalOutcome,
         SignalRequest, StartRunRequest, StartedRun, StopRequest, StoppedRun, StoredBundle,
+        TimerFireOutcome, TimerPage,
     },
     runs,
     store::{Changes, WorkflowCommit, WorkflowStore, WorkflowStoreOptions},
+    timers,
 };
 
 const NORMAL_CAPACITY: usize = 32;
@@ -288,6 +290,32 @@ impl WorkflowJournal {
 
     pub async fn run(&self, run_id: String) -> WorkflowResult<Option<RunDetail>> {
         self.read(move |db| runs::run_detail(db, &run_id)).await
+    }
+
+    pub async fn due_timers(
+        &self,
+        through_ms: i64,
+        after: Option<PendingTimer>,
+    ) -> WorkflowResult<TimerPage> {
+        self.read(move |db| timers::due(db, through_ms, after.as_ref()))
+            .await
+    }
+
+    pub async fn next_timer_due(&self) -> WorkflowResult<Option<i64>> {
+        self.read(timers::next_due).await
+    }
+
+    pub async fn fire_timer(
+        &self,
+        run_id: String,
+        operation_id: String,
+        expected_due_at_ms: i64,
+        now_ms: i64,
+    ) -> WorkflowResult<TimerFireOutcome> {
+        self.write(Class::Lifecycle, move |db, _, _| {
+            timers::fire(db, &run_id, &operation_id, expected_due_at_ms, now_ms)
+        })
+        .await
     }
 
     pub async fn runs(
