@@ -114,6 +114,7 @@ pub mod safe_id;
 pub mod schedule_duration;
 pub mod scheduled_prompt_render;
 pub mod scheduled_prompts;
+pub mod script;
 pub mod self_handoff_contracts;
 pub mod server_runtime;
 pub mod settings;

@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+garcon-contract.workspace = true
 memchr.workspace = true
 mlua.workspace = true
 serde_json.workspace = true

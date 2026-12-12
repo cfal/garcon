@@ -1811,6 +1811,7 @@ dependencies = [
 name = "garcon-script"
 version = "0.4.2"
 dependencies = [
+ "garcon-contract",
  "memchr",
  "mlua",
  "serde_json",
