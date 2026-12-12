@@ -223,13 +223,13 @@ pub struct ScheduledPromptsSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OneOffScheduleInput {
     pub run_at_utc: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RecurringScheduleInput {
     pub first_run_at_utc: String,
     pub interval_minutes: u64,
@@ -593,7 +593,8 @@ pub fn normalize_scheduled_prompt_target(value: &Value) -> Option<ScheduledPromp
             let mut fields = raw.clone();
             fields.remove("type");
             let target: PublishedWorkflowScheduledPromptTarget =
-                serde_json::from_value(Value::Object(fields)).ok()?;
+                garcon_js::json::from_str(&garcon_js::json::stringify(&Value::Object(fields)))
+                    .ok()?;
             if target.definition_id.is_empty()
                 || target.revision == 0
                 || target.remaining_firings > MAX_WORKFLOW_SCHEDULE_FIRINGS
@@ -854,6 +855,28 @@ pub fn normalize_scheduled_prompt_run_log_entry(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn workflow_projection_reads_javascript_numbers_and_requires_exhausted_rows_to_be_disabled() {
+        let mut row = garcon_js::json::parse(
+            r#"{
+            "id":"synthetic-schedule","enabled":false,"prompt":"Published workflow",
+            "target":{"type":"published-workflow","definitionId":"synthetic","revision":1,
+                "target":{"executorId":"local","agentId":"shell","projectPath":"/synthetic"},
+                "inputs":{"number":1},"budget":{"maxLaunches":1},"remainingFirings":0},
+            "schedule":{"type":"once","nextRunAt":"2030-01-01T09:00:00.000Z"},
+            "createdAt":"2030-01-01T08:00:00.000Z","updatedAt":"2030-01-01T08:00:00.000Z"
+        }"#,
+        )
+        .unwrap();
+        let prompt = normalize_scheduled_prompt(&row).unwrap();
+        assert!(!prompt.enabled);
+        assert!(
+            matches!(prompt.target, ScheduledPromptTarget::PublishedWorkflow(target) if target.remaining_firings == 0 && target.inputs["number"].as_f64() == Some(1.0))
+        );
+        row["enabled"] = json!(true);
+        assert!(normalize_scheduled_prompt(&row).is_none());
+    }
 
     #[test]
     fn workflow_schedule_requests_do_not_accept_hidden_grant_fields() {

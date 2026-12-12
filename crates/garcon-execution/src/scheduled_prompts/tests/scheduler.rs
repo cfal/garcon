@@ -24,6 +24,7 @@ const SECOND: &str = "2030-01-01T10:00:00.000Z";
 const REMOTE: &str = "a2b34567-0123-4567-8abc-0123456789ab";
 
 mod definitions;
+mod workflows;
 
 #[derive(Default)]
 struct FakeCron {

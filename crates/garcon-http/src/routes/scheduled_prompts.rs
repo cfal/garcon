@@ -1,7 +1,11 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::http_error::{json_error, status_code};
+use garcon_base::{
+    domain_error::DomainError,
+    http_error::{json_error, status_code},
+};
 use garcon_contract::{
+    error_codes::ErrorCode,
     js_safe_u64::JsSafeU64,
     request_json::RequestJson,
     scheduled_prompt_render::{RenderScheduledPromptRequest, RenderScheduledPromptResponse},
@@ -20,7 +24,7 @@ use garcon_execution::scheduled_prompts::scheduler::{
 use garcon_js::Clock;
 use garcon_stores::scheduled_prompts::store::ScheduledPromptDomainError;
 use http::{Method, StatusCode};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use tokio_util::sync::CancellationToken;
 
@@ -38,6 +42,23 @@ const WORKFLOW_SCHEDULE_BODY: ByteLimit = ByteLimit {
     bytes: 32 * 1024,
     exceeded: request_too_large,
 };
+
+async fn read_workflow_schedule<T: DeserializeOwned>(
+    request: HttpRequest,
+) -> Result<T, Box<dyn Error>> {
+    let body = read_bounded_body(request, WORKFLOW_SCHEDULE_BODY, WORKFLOW_BODIES).await?;
+    let raw: RequestJson = decode_json_body(&body, SCHEDULED_PROMPT_VALIDATION_FAILED)
+        .map_err(|error| -> Box<dyn Error> { error })?;
+    garcon_js::json::from_str(&garcon_js::json::stringify(raw.as_value())).map_err(|_| {
+        DomainError::new(
+            ErrorCode::WORKFLOW_VALIDATION_FAILED,
+            "Invalid workflow schedule request.",
+            400,
+            false,
+        )
+        .into()
+    })
+}
 
 fn scheduled_prompt_error(error: &(dyn Error + 'static)) -> RouteResult {
     if let Some(error) = error.downcast_ref::<ScheduledPromptDomainError>() {
@@ -176,12 +197,7 @@ pub fn create_scheduled_prompt_routes(
         browser_route(move |request, _, access, _| {
             let scheduler = Rc::clone(&scheduler);
             async move {
-                let body =
-                    read_bounded_body(request, WORKFLOW_SCHEDULE_BODY, WORKFLOW_BODIES).await?;
-                let config: WorkflowScheduleConfig =
-                    decode_json_body(&body, SCHEDULED_PROMPT_VALIDATION_FAILED)
-                        .map_err(|error| -> Box<dyn Error> { error })?;
-                drop(body);
+                let config: WorkflowScheduleConfig = read_workflow_schedule(request).await?;
                 let preview = match scheduler
                     .preview_workflow_schedule(config, access.signal())
                     .await
@@ -198,12 +214,8 @@ pub fn create_scheduled_prompt_routes(
         browser_route(move |request, _, access, _| {
             let scheduler = Rc::clone(&scheduler);
             async move {
-                let body =
-                    read_bounded_body(request, WORKFLOW_SCHEDULE_BODY, WORKFLOW_BODIES).await?;
                 let request: CreateWorkflowScheduleRequest =
-                    decode_json_body(&body, SCHEDULED_PROMPT_VALIDATION_FAILED)
-                        .map_err(|error| -> Box<dyn Error> { error })?;
-                drop(body);
+                    read_workflow_schedule(request).await?;
                 let approver = match access.principal() {
                     WorkflowPrincipal::LocalBrowser => WorkflowScheduleApprover {
                         actor: "browser:local".into(),

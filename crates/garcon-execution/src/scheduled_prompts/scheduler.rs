@@ -605,11 +605,14 @@ impl ScheduledPromptScheduler {
         request: RemoveScheduledPromptRequest,
     ) -> ExecutorResult<ScheduledPromptsSnapshot> {
         self.with_schedule_lock(|| async {
-            self.reconcile_missed(self.deps.clock.now_ms(), false)
-                .await?;
             let id = trim(&request.id);
-            if request.expected_revision == self.deps.store.revision() {
-                self.workflows.cancel(id);
+            if self.deps.store.workflow_grant(id).is_some() {
+                if request.expected_revision == self.deps.store.revision() {
+                    self.workflows.cancel(id);
+                }
+            } else {
+                self.reconcile_missed(self.deps.clock.now_ms(), false)
+                    .await?;
             }
             self.deps
                 .store

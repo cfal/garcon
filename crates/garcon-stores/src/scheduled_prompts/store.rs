@@ -269,7 +269,7 @@ fn normalize_file(
     }
     let workflow_grants: BTreeMap<String, WorkflowScheduleGrant> = raw
         .get("workflowGrants")
-        .map(|value| serde_json::from_value(value.clone()))
+        .map(|value| garcon_js::json::from_str(&garcon_js::json::stringify(value)))
         .transpose()?
         .unwrap_or_default();
     if workflow_grants.len() > MAX_WORKFLOW_SCHEDULES
