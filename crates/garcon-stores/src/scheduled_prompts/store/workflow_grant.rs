@@ -22,6 +22,8 @@ pub struct WorkflowScheduleGrant {
     pub actor: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_revision: Option<u64>,
     pub executors: BTreeSet<String>,
     pub providers: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -92,7 +94,8 @@ impl WorkflowScheduleGrant {
                     .actor
                     .strip_prefix("account:")
                     .is_some_and(|key| !key.is_empty()))
-            && (self.actor != "browser:local" || self.username.is_none())
+            && (self.actor != "browser:local"
+                || (self.username.is_none() && self.credential_revision.is_none()))
             && target.definition_id == config.definition_id
             && target.revision == config.revision
             && target.target == config.target

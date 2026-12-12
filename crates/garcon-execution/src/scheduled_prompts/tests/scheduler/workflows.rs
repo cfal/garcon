@@ -9,6 +9,7 @@ const PROVIDER: &str = "synthetic-provider";
 
 #[derive(Default)]
 struct WorkflowDispatch {
+    revoked: Cell<bool>,
     plan: Cell<u8>,
     calls: RefCell<Vec<(WorkflowScheduleGrant, String, String)>>,
     unknown: Cell<bool>,
@@ -21,6 +22,18 @@ struct WorkflowDispatch {
 
 #[async_trait::async_trait(?Send)]
 impl ScheduledWorkflowDispatch for WorkflowDispatch {
+    fn assert_approver(&self, _: &str, _: Option<u64>) -> ExecutorResult<()> {
+        if self.revoked.get() {
+            return Err(DomainError::new(
+                ErrorCode::WORKFLOW_CONFLICT,
+                "Synthetic approver revoked",
+                409,
+                false,
+            )
+            .into());
+        }
+        Ok(())
+    }
     async fn preview(
         &self,
         config: &WorkflowScheduleConfig,
@@ -102,6 +115,7 @@ fn approver() -> WorkflowScheduleApprover {
     WorkflowScheduleApprover {
         actor: "account:synthetic-owner".into(),
         username: Some("synthetic-user".into()),
+        credential_revision: Some(7),
     }
 }
 
@@ -525,6 +539,44 @@ async fn preview_binds_the_exact_config_and_resume_needs_browser_revalidation() 
         .await
         .unwrap();
     assert!(f.store.get(&id).unwrap().enabled);
+}
+
+#[tokio::test]
+async fn revoked_approver_cannot_fire_or_resume_an_enrolled_workflow() {
+    let f = Fixture::new().await;
+    let dispatch = bind(&f);
+    let id = enroll(&f, 2).await;
+    assert_eq!(
+        f.store.workflow_grant(&id).unwrap().credential_revision,
+        Some(7)
+    );
+    dispatch.revoked.set(true);
+    f.time(FIRST);
+    (f.cron.at(FIRST).callback)().await;
+    assert!(dispatch.calls.borrow().is_empty());
+    assert!(!f.store.get(&id).unwrap().enabled);
+    assert!(
+        f.scheduler
+            .snapshot()
+            .run_log
+            .last()
+            .unwrap()
+            .message
+            .contains("approver revoked")
+    );
+    assert!(
+        f.scheduler
+            .set_enabled_from_browser(
+                SetScheduledPromptEnabledRequest {
+                    id,
+                    enabled: true,
+                    expected_revision: f.store.revision(),
+                },
+                &CancellationToken::new()
+            )
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

@@ -32,6 +32,10 @@ test('a browser-enrolled schedule starts its exact published revision and retain
     expect(await rejectionOf(client.post(path, { ...request, config: { ...config, inputs: { text: 'changed' } } })))
       .toMatchObject({ status: 400 });
     const { scheduledPrompt } = await client.post<CreateScheduledPromptResponse>(path, request);
+    expect(await rejectionOf(client.post('/api/v1/scheduled-prompts', {
+      expectedRevision: initial.revision + 1,
+      scheduledPrompt: { schedule: config.schedule, target: scheduledPrompt.target, prompt: 'Synthetic generic grant' },
+    }))).toMatchObject({ status: 400 });
     const fired = await waitForStableState('the scheduled workflow start', () => client.getScheduledPrompts(), snapshot =>
       snapshot.runLog.some(entry => entry.scheduledPromptId === scheduledPrompt.id && entry.outcome === 'started-workflow'),
     { timeoutMs: 105_000, intervalMs: 750 });

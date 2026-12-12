@@ -34,10 +34,13 @@ use super::{
 pub struct WorkflowScheduleApprover {
     pub actor: String,
     pub username: Option<String>,
+    pub credential_revision: Option<u64>,
 }
 
 #[async_trait(?Send)]
 pub trait ScheduledWorkflowDispatch {
+    fn assert_approver(&self, actor: &str, credential_revision: Option<u64>) -> ExecutorResult<()>;
+
     async fn preview(
         &self,
         config: &WorkflowScheduleConfig,
@@ -81,6 +84,10 @@ impl Drop for Admission<'_> {
 }
 
 impl Workflows {
+    pub(super) fn assert_approver(&self, grant: &WorkflowScheduleGrant) -> ExecutorResult<()> {
+        self.dispatch()?
+            .assert_approver(&grant.actor, grant.credential_revision)
+    }
     pub(super) async fn close_interrupted(
         &self,
         grant: &WorkflowScheduleGrant,
@@ -114,6 +121,8 @@ impl Workflows {
         grant: &WorkflowScheduleGrant,
         signal: &CancellationToken,
     ) -> ExecutorResult<()> {
+        self.dispatch()?
+            .assert_approver(&grant.actor, grant.credential_revision)?;
         let preview = self.dispatch()?.preview(&grant.config, signal).await?;
         if preview.preview_digest != grant.plan_digest {
             return Err(validation_error(
@@ -157,6 +166,7 @@ impl Workflows {
         slot: &str,
         signal: &CancellationToken,
     ) -> ExecutorResult<String> {
+        self.assert_approver(&grant)?;
         self.dispatch()?
             .start(grant, id.to_owned(), slot.to_owned(), signal)
             .await
@@ -164,6 +174,13 @@ impl Workflows {
 }
 
 impl ScheduledPromptScheduler {
+    pub fn is_published_workflow_schedule(&self, id: &str) -> bool {
+        self.deps.store.workflow_grant(id).is_some()
+    }
+    pub fn revoke_workflow_admissions(&self) {
+        self.workflows.cancel_all();
+    }
+
     pub fn bind_workflow_dispatch(&self, dispatch: Rc<dyn ScheduledWorkflowDispatch>) -> bool {
         self.workflows.dispatch.set(dispatch).is_ok()
     }
@@ -196,6 +213,20 @@ impl ScheduledPromptScheduler {
         approver: WorkflowScheduleApprover,
         signal: &CancellationToken,
     ) -> ExecutorResult<ScheduledPromptCreationResult> {
+        self.create_workflow_schedule_checked(request, approver, signal, || Ok(()))
+            .await
+    }
+
+    pub async fn create_workflow_schedule_checked(
+        self: &Rc<Self>,
+        request: CreateWorkflowScheduleRequest,
+        approver: WorkflowScheduleApprover,
+        signal: &CancellationToken,
+        admit: impl FnOnce() -> ExecutorResult<()>,
+    ) -> ExecutorResult<ScheduledPromptCreationResult> {
+        self.workflows
+            .dispatch()?
+            .assert_approver(&approver.actor, approver.credential_revision)?;
         let config = validate_config(request.config, self.deps.clock.now_ms())?;
         let preview = self.preview_workflow_plan(&config, signal).await?;
         if preview.config_digest != request.config_digest {
@@ -216,6 +247,7 @@ impl ScheduledPromptScheduler {
                 providers: Default::default(),
                 actor: approver.actor,
                 username: approver.username,
+                credential_revision: approver.credential_revision,
                 plan_digest: preview.preview.preview_digest,
                 config_digest: preview.config_digest,
                 config,
@@ -250,6 +282,8 @@ impl ScheduledPromptScheduler {
                 now,
                 None,
             )?;
+            let actor = grant.actor.clone();
+            let credential_revision = grant.credential_revision;
             if let Err(error) = self
                 .deps
                 .store
@@ -264,7 +298,13 @@ impl ScheduledPromptScheduler {
                             )
                             .into());
                         }
-                        Ok(())
+                        let check = || -> ExecutorResult<()> {
+                            self.workflows
+                                .dispatch()?
+                                .assert_approver(&actor, credential_revision)?;
+                            admit()
+                        };
+                        check().map_err(Into::into)
                     },
                 )
                 .await

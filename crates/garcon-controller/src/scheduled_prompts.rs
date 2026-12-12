@@ -43,7 +43,9 @@ use garcon_execution::{
 use garcon_http::{
     compose_routes::RouteMap,
     http_route_types::Route,
-    routes::scheduled_prompts::create_scheduled_prompt_routes,
+    routes::{
+        scheduled_prompts::create_scheduled_prompt_routes, workflow_approval::TriggerAuthority,
+    },
     ws::{BrowserSockets, CHAT_TOPIC},
 };
 use garcon_interface::resources::ExecutorResult;
@@ -81,6 +83,7 @@ pub struct ScheduledPrompts {
     clock: Rc<dyn Clock>,
     subscriptions: RefCell<Vec<Subscription>>,
     trusted_commands: OnceCell<Rc<RegisteredScheduledPromptCommands>>,
+    trigger_authority: OnceCell<TriggerAuthority>,
 }
 
 impl ScheduledPrompts {
@@ -120,6 +123,7 @@ impl ScheduledPrompts {
             clock: deps.clock,
             subscriptions: RefCell::default(),
             trusted_commands: OnceCell::new(),
+            trigger_authority: OnceCell::new(),
         }
     }
 
@@ -149,7 +153,7 @@ impl ScheduledPrompts {
     }
 
     pub fn routes(&self) -> RouteMap<Route> {
-        create_scheduled_prompt_routes(&self.scheduler)
+        create_scheduled_prompt_routes(&self.scheduler, self.trigger_authority.get().cloned())
     }
 
     pub fn references_api_provider(&self, id: &str) -> bool {
@@ -160,10 +164,25 @@ impl ScheduledPrompts {
         self.store.references_workflow_executor(id)
     }
 
-    pub(crate) fn bind_workflows(&self, workflows: &crate::workflows::WorkflowFeatures) {
-        let dispatch: Rc<dyn ScheduledWorkflowDispatch> =
-            Rc::new(workflow::WorkflowDispatch::new(workflows));
+    pub(crate) fn bind_workflows(
+        &self,
+        workflows: &crate::workflows::WorkflowFeatures,
+        authority: TriggerAuthority,
+    ) {
+        let scheduler = Rc::downgrade(&self.scheduler);
+        if let Some(subscription) = authority.on_revocation(move || {
+            if let Some(scheduler) = scheduler.upgrade() {
+                scheduler.revoke_workflow_admissions();
+            }
+        }) {
+            self.subscriptions.borrow_mut().push(subscription);
+        }
+        let dispatch: Rc<dyn ScheduledWorkflowDispatch> = Rc::new(workflow::WorkflowDispatch::new(
+            workflows,
+            authority.clone(),
+        ));
         assert!(self.scheduler.bind_workflow_dispatch(dispatch));
+        assert!(self.trigger_authority.set(authority).is_ok());
     }
 
     pub(crate) fn bind_trusted_commands(&self, commands: Rc<RegisteredScheduledPromptCommands>) {

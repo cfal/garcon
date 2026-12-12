@@ -538,6 +538,16 @@ impl ScheduledPromptScheduler {
         request: SetScheduledPromptEnabledRequest,
         signal: &tokio_util::sync::CancellationToken,
     ) -> ExecutorResult<ScheduledPromptsSnapshot> {
+        self.set_enabled_from_browser_checked(request, signal, || Ok(()))
+            .await
+    }
+
+    pub async fn set_enabled_from_browser_checked(
+        self: &Rc<Self>,
+        request: SetScheduledPromptEnabledRequest,
+        signal: &CancellationToken,
+        check: impl Fn() -> ExecutorResult<()>,
+    ) -> ExecutorResult<ScheduledPromptsSnapshot> {
         let preview = if request.enabled {
             match self.deps.store.workflow_grant(&request.id) {
                 Some(grant) => {
@@ -551,7 +561,7 @@ impl ScheduledPromptScheduler {
                         return Err(validation_error("This workflow schedule has no remaining firings. Preview a new schedule.").into());
                     }
                     self.workflows.revalidate(&grant, signal).await?;
-                    Some((grant.config_digest, signal.clone()))
+                    Some(grant.config_digest)
                 }
                 None => None,
             }
@@ -559,6 +569,7 @@ impl ScheduledPromptScheduler {
             None
         };
         self.set_enabled_with_preview(request, preview, || {
+            check()?;
             if signal.is_cancelled() {
                 Err(validation_error("Schedule update was cancelled.").into())
             } else {
@@ -571,7 +582,7 @@ impl ScheduledPromptScheduler {
     async fn set_enabled_with_preview(
         self: &Rc<Self>,
         request: SetScheduledPromptEnabledRequest,
-        preview: Option<(String, tokio_util::sync::CancellationToken)>,
+        preview: Option<String>,
         check: impl Fn() -> ExecutorResult<()>,
     ) -> ExecutorResult<ScheduledPromptsSnapshot> {
         self.with_schedule_lock(|| async {
@@ -585,7 +596,7 @@ impl ScheduledPromptScheduler {
                 return Err(validation_error("A paused workflow-created chat prompt cannot be re-enabled. Schedule a new one from the workflow.").into());
             }
             if let Some(grant) = self.deps.store.workflow_grant(&request.id) {
-                if request.enabled && preview.as_ref().is_none_or(|(digest, signal)| *digest != grant.config_digest || signal.is_cancelled()) {
+                if request.enabled && preview.as_deref() != Some(grant.config_digest.as_str()) {
                     return Err(validation_error("Enabling a workflow schedule requires browser revalidation of its original consent.").into());
                 }
             }
@@ -623,6 +634,9 @@ impl ScheduledPromptScheduler {
             self.replace_and_register(previous, replacement, request.expected_revision, || {
                 check()?;
                 if !request.enabled { self.workflows.cancel(&request.id); }
+                if request.enabled && let Some(grant) = self.deps.store.workflow_grant(&request.id) {
+                    self.workflows.assert_approver(&grant)?;
+                }
                 Ok(())
             })
                 .await?;

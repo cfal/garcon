@@ -8,6 +8,7 @@ use garcon_contract::{
     workflows::{WorkflowPreviewResponse, WorkflowRunOrigin, workflow_json_digest},
 };
 use garcon_execution::scheduled_prompts::scheduler::ScheduledWorkflowDispatch;
+use garcon_http::routes::workflow_approval::TriggerAuthority;
 use garcon_interface::resources::ExecutorResult;
 use garcon_stores::{scheduled_prompts::store::WorkflowScheduleGrant, workflows::records::Receipt};
 use serde_json::json;
@@ -17,19 +18,23 @@ use crate::workflows::{
     TriggeredWorkflowPreview, TriggeredWorkflowStart, WorkflowFeatures, WorkflowRunService,
 };
 
-pub(super) struct WorkflowDispatch(Weak<WorkflowRunService>);
+pub(super) struct WorkflowDispatch {
+    runs: Weak<WorkflowRunService>,
+    authority: TriggerAuthority,
+}
 
 impl WorkflowDispatch {
-    pub(super) fn new(workflows: &WorkflowFeatures) -> Self {
-        Self(
-            workflows
+    pub(super) fn new(workflows: &WorkflowFeatures, authority: TriggerAuthority) -> Self {
+        Self {
+            runs: workflows
                 .run_service()
                 .map_or_else(Weak::new, |runs| Rc::downgrade(&runs)),
-        )
+            authority,
+        }
     }
 
     fn service(&self) -> ExecutorResult<Rc<WorkflowRunService>> {
-        self.0.upgrade().ok_or_else(|| {
+        self.runs.upgrade().ok_or_else(|| {
             DomainError::new(
                 ErrorCode::WORKFLOW_CONFLICT,
                 "The workflow run service is unavailable.",
@@ -73,6 +78,18 @@ fn start_identity(
 
 #[async_trait(?Send)]
 impl ScheduledWorkflowDispatch for WorkflowDispatch {
+    fn assert_approver(&self, actor: &str, credential_revision: Option<u64>) -> ExecutorResult<()> {
+        if !self.authority.is_current(actor, credential_revision) {
+            return Err(DomainError::new(
+                ErrorCode::WORKFLOW_CONFLICT,
+                "The schedule approver is no longer authorized. Preview and enroll a new schedule.",
+                409,
+                false,
+            )
+            .into());
+        }
+        Ok(())
+    }
     async fn preview(
         &self,
         config: &WorkflowScheduleConfig,
