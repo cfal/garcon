@@ -200,12 +200,12 @@ impl TranscriptLedgerStore {
                     .slots
                     .get(id.as_str())
                     .filter(|slot| cache.is_idle(slot))
-                    .map(|slot| (slot, maintainable(&state, id, entry)))
+                    .map(|slot| (slot, id, entry))
             })
         };
         idle().nth(cache.cache_size)?;
-        let (slot, _) = idle()
-            .find(|(_, maintainable)| !maintainable)
+        let (slot, _, _) = idle()
+            .find(|(_, id, entry)| !maintainable(&state, id, entry))
             .or_else(|| idle().next())?;
         Some(slot.key.clone())
     }
@@ -542,11 +542,11 @@ impl TranscriptLedgerStore {
         outcome
     }
 
-    pub(in crate::store) fn finish_return_lost(
+    pub(in crate::store) fn finish_return_lost<T>(
         &self,
         ticket: CheckoutTicket,
         failure: tokio::task::JoinError,
-    ) -> LedgerResult<()> {
+    ) -> LedgerResult<T> {
         let mut state = self.state.borrow_mut();
         let cache = &mut state.connections;
         let residency = &mut cache.residency;
@@ -691,7 +691,7 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<()> {
         use crate::store::MigrationCustodyEffect as Effect;
         let result = self.finish_close(ticket, outcome);
-        if effect != Effect::Unchanged {
+        if effect == Effect::Replaced {
             let mut state = self.state.borrow_mut();
             let cache = &mut state.connections;
             cache.open_failures.shift_remove(ticket.key.chat_id());
@@ -700,7 +700,7 @@ impl TranscriptLedgerStore {
         result
     }
 
-    pub(in crate::store) fn is_free_for_migration(&self, key: &LedgerKey) -> bool {
+    pub(crate) fn has_migration_checkout_slot(&self, key: &LedgerKey) -> bool {
         let state = self.state.borrow();
         let residency = &state.connections.residency;
         residency
@@ -708,7 +708,7 @@ impl TranscriptLedgerStore {
             .map_or(true, |slot| slot.checkout.is_none())
     }
 
-    pub(in crate::store) fn is_idle_for_migration(&self, key: &LedgerKey) -> bool {
+    pub(crate) fn is_chat_idle_for_migration(&self, key: &LedgerKey) -> bool {
         let state = self.state.borrow();
         let residency = &state.connections.residency;
         residency.require_admitting().is_ok()
@@ -717,10 +717,7 @@ impl TranscriptLedgerStore {
                     && slot.checkout.is_none()
                     && slot.opening.is_none()
                     && slot.pending_rejected_open().is_none()
-                    && slot
-                        .pins
-                        .as_ref()
-                        .is_none_or(|pins| pins.count.get() == 0 && pins.pending.get() == 0)
+                    && slot.pins.as_ref().is_none_or(|pins| pins.idle())
             })
     }
 

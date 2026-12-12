@@ -320,7 +320,7 @@ async fn lost_stage_return_cannot_rename_reopen_or_report_a_clean_shutdown() {
             let _entry = entry;
             panic!("synthetic loss of the checked-out writer");
         }).await.unwrap_err();
-        assert!(store.finish_return_lost(ticket, lost).is_err());
+        assert!(store.finish_return_lost::<()>(ticket, lost).is_err());
         let failure = tokio::time::timeout(Duration::from_secs(5), delete).await.unwrap().unwrap_err();
         assert!(failure.source().is_some_and(|cause| cause.is::<LedgerError>()));
         assert!(root.path().join("ledger/ledger-v4.sqlite").is_file());

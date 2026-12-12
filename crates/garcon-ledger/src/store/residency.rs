@@ -63,8 +63,17 @@ struct Pins {
 }
 
 impl Pins {
-    fn record_if_idle(&self) {
-        if self.count.get() == 0 && self.pending.get() == 0 {
+    fn idle(&self) -> bool {
+        self.count.get() == 0 && self.pending.get() == 0
+    }
+
+    fn release(&self, counter: &Cell<usize>) {
+        counter.set(counter.get() - 1);
+        if counter.get() == 0 {
+            self.changed.notify_waiters();
+            self.trim.notify_one();
+        }
+        if self.idle() {
             self.idle_since.set(Some(tokio::time::Instant::now()));
         }
     }
@@ -79,24 +88,13 @@ struct AwaitingOpen(Rc<Pins>);
 
 impl Drop for AwaitingOpen {
     fn drop(&mut self) {
-        self.0.pending.set(self.0.pending.get() - 1);
-        if self.0.pending.get() == 0 {
-            self.0.changed.notify_waiters();
-            self.0.trim.notify_one();
-        }
-        self.0.record_if_idle();
+        self.0.release(&self.0.pending);
     }
 }
 
 impl Drop for LedgerPin {
     fn drop(&mut self) {
-        let remaining = self.0.count.get() - 1;
-        self.0.count.set(remaining);
-        if remaining == 0 {
-            self.0.changed.notify_waiters();
-            self.0.trim.notify_one();
-        }
-        self.0.record_if_idle();
+        self.0.release(&self.0.count);
     }
 }
 
@@ -359,9 +357,7 @@ impl ConnectionCache {
     }
 
     fn is_idle(&self, slot: &Slot) -> bool {
-        slot.pins
-            .as_ref()
-            .is_some_and(|pins| pins.count.get() == 0 && pins.pending.get() == 0)
+        slot.pins.as_ref().is_some_and(|pins| pins.idle())
             && slot.opening.is_none()
             && slot.pending_rejected_open().is_none()
             && slot.checkout.is_none()
@@ -484,13 +480,7 @@ impl TranscriptLedgerStore {
         pin: &LedgerPin,
     ) -> LedgerResult<LedgerFormat> {
         self.current_view_for_pin(key, pin)?;
-        let state = self.state.borrow();
-        state
-            .connections
-            .entries
-            .get(key.chat_id())
-            .map(|entry| entry.format)
-            .ok_or_else(|| Admission::NotInstalled.into())
+        self.installed_format(key)
     }
 
     pub async fn probe_existing_pinned(

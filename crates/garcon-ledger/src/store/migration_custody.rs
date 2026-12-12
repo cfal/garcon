@@ -1,6 +1,5 @@
 use std::{path::PathBuf, rc::Rc};
 
-use futures::future::LocalBoxFuture;
 use garcon_base::panic_containment::contain_future;
 use tokio_util::sync::CancellationToken;
 
@@ -14,9 +13,6 @@ pub(crate) enum MigrationCustodyEffect {
     Replaced,
 }
 
-pub(crate) type CustodyWork<T> =
-    Box<dyn FnOnce() -> LocalBoxFuture<'static, (T, MigrationCustodyEffect)>>;
-
 impl TranscriptLedgerStore {
     pub(crate) fn ledger_chat_directory(&self, chat_id: &str) -> PathBuf {
         PathBuf::from(&self.state.borrow().connections.root_directory).join(chat_id)
@@ -26,20 +22,15 @@ impl TranscriptLedgerStore {
         PathBuf::from(&self.state.borrow().connections.root_directory)
     }
 
-    pub(crate) fn is_chat_idle_for_migration(&self, key: &LedgerKey) -> bool {
-        self.is_idle_for_migration(key)
-    }
-
-    pub(crate) fn has_migration_checkout_slot(&self, key: &LedgerKey) -> bool {
-        self.is_free_for_migration(key)
-    }
-
-    pub(crate) async fn with_migration_custody<T: 'static>(
+    pub(crate) async fn with_migration_custody<T: 'static, F>(
         self: &Rc<Self>,
         key: &LedgerKey,
         cancellation: CancellationToken,
-        work: CustodyWork<T>,
-    ) -> LedgerResult<T> {
+        work: impl FnOnce() -> F + 'static,
+    ) -> LedgerResult<T>
+    where
+        F: Future<Output = (T, MigrationCustodyEffect)> + 'static,
+    {
         let opener = self.opener();
         let ticket = self.begin_checkout(key, CheckoutReason::Migrate)?;
         let store = self.clone();
@@ -50,24 +41,18 @@ impl TranscriptLedgerStore {
                 let _readers = store.retire_activity_readers(key.chat_id()).await;
                 let reserved = tokio::select! {
                     biased;
-                    () = cancellation.cancelled() => None,
-                    acquired = store.wait_checkout(&ticket) => Some(acquired),
+                    () = cancellation.cancelled() => Err(LedgerError::Ledger(
+                        "Ledger migration custody was cancelled before it was acquired".into(),
+                    ).into()),
+                    acquired = store.wait_checkout(&ticket) => acquired,
                 };
-                match reserved {
-                    Some(Ok(())) => {}
-                    Some(Err(error)) => {
+                let entry = match reserved.and_then(|()| store.take_entry(&ticket)) {
+                    Ok(entry) => entry,
+                    Err(error) => {
                         store.cancel_checkout(ticket)?;
                         return Err(error);
                     }
-                    None => {
-                        store.cancel_checkout(ticket)?;
-                        return Err(LedgerError::Ledger(
-                            "Ledger migration custody was cancelled before it was acquired".into(),
-                        )
-                        .into());
-                    }
-                }
-                let (ticket, entry) = store.take_reserved_writer(ticket).await?;
+                };
                 let closed = match entry {
                     Some(entry) => {
                         match opener.close_off_loop(key.clone(), entry).outcome().await {
@@ -86,11 +71,7 @@ impl TranscriptLedgerStore {
                     None => None,
                 };
                 if opener.holds_failed_close(&key) {
-                    store.finish_migration_custody(
-                        &ticket,
-                        closed,
-                        MigrationCustodyEffect::Unchanged,
-                    )?;
+                    store.finish_close(&ticket, closed)?;
                     return Err(LedgerError::Fenced {
                         chat_id: key.chat_id().into(),
                         cause: "Ledger opener still holds a connection that failed to close".into(),
@@ -104,11 +85,7 @@ impl TranscriptLedgerStore {
                     }
                     Err(report) => {
                         report.log(&*super::LOGGER, "Ledger migration custody panicked");
-                        store.finish_migration_custody(
-                            &ticket,
-                            closed,
-                            MigrationCustodyEffect::Unchanged,
-                        )?;
+                        store.finish_close(&ticket, closed)?;
                         Err("Ledger migration custody panicked".into())
                     }
                 }

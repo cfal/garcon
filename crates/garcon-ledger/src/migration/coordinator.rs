@@ -18,7 +18,7 @@ use tokio_util::task::TaskTracker;
 use crate::{
     sqlite_operations::LedgerResult,
     store::{
-        CustodyWork, LedgerKey, LegacyLedgerUpgrade, MigrationCustodyEffect, TranscriptLedgerStore,
+        LedgerKey, LegacyLedgerUpgrade, MigrationCustodyEffect, TranscriptLedgerStore,
         legacy_ledger_unavailable_for_chat,
     },
 };
@@ -36,6 +36,14 @@ use super::{
     scan::{ItemKind, ScannedChat, scan_ledger_root},
     worker::{BuildJob, MigrationWorker, VerifiedLedger, WorkerSteps},
 };
+
+async fn blocking_migration<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, MigrationFailure> + Send + 'static,
+) -> Result<T, MigrationFailure> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|error| Err(MigrationFailure::from_panic(error.to_string())))
+}
 
 const CHECKOUT_WAIT: Duration = Duration::from_secs(10);
 const CHECKOUT_POLL: Duration = Duration::from_millis(20);
@@ -655,11 +663,12 @@ impl LedgerMigration {
             ItemKind::Migrate => self.migrate(&item.chat_id, &control).await,
             ItemKind::Recover => self.recover(&item.chat_id, &control).await,
         };
-        let urgent = {
-            let mut state = self.state.borrow_mut();
-            state.current.take().is_some_and(|current| current.urgent)
-                || state.waiters.contains_key(&item.chat_id)
-        };
+        let urgent = self
+            .state
+            .borrow_mut()
+            .current
+            .take()
+            .is_some_and(|current| current.urgent);
         self.settle(Item { urgent, ..item }, result);
     }
 
@@ -843,23 +852,13 @@ impl LedgerMigration {
         let prepared = {
             let (files, task_control) = (files.clone(), control.clone());
             let sync_directory = self.options.sync_directory.clone();
-            self.custody(
-                &store,
-                &key,
-                control,
-                Box::new(move || {
-                    Box::pin(async move {
-                        let prepared = tokio::task::spawn_blocking(move || {
-                            prepare_source(&files, &task_control, sync_directory.as_ref())
-                        })
-                        .await
-                        .unwrap_or_else(|error| {
-                            Err(MigrationFailure::from_panic(error.to_string()))
-                        });
-                        (prepared, MigrationCustodyEffect::Unchanged)
-                    })
-                }),
-            )
+            self.custody(&store, &key, control, move || async move {
+                let prepared = blocking_migration(move || {
+                    prepare_source(&files, &task_control, sync_directory.as_ref())
+                })
+                .await;
+                (prepared, MigrationCustodyEffect::Unchanged)
+            })
             .await
         };
         let (generation, source_bytes) = match prepared {
@@ -916,45 +915,34 @@ impl LedgerMigration {
         let sync_directory = self.options.sync_directory.clone();
         let task_control = control.clone();
         let outcome = self
-            .custody(
-                store,
-                key,
-                control,
-                Box::new(move || {
-                    Box::pin(async move {
-                        if let Some(gate) = gate {
-                            gate(&chat_id, CustodyPhase::Cutover).await;
-                        }
-                        let outcome = if exists(&chat_id) {
-                            tokio::task::spawn_blocking(move || {
-                                cut_over(CutoverInput {
-                                    files: &files,
-                                    sync_directory: sync_directory.as_ref(),
-                                    temporary: &temporary,
-                                    temporary_sha256: &digest,
-                                    source: &source,
-                                    receipt: &receipt,
-                                    control: &task_control,
-                                })
-                                .map(Some)
-                            })
-                            .await
-                            .unwrap_or_else(|error| {
-                                Err(MigrationFailure::from_panic(error.to_string()))
-                            })
-                        } else {
-                            Ok(None)
-                        };
-                        let effect = if matches!(outcome, Ok(Some(CutoverOutcome::Migrated { .. })))
-                        {
-                            MigrationCustodyEffect::Replaced
-                        } else {
-                            MigrationCustodyEffect::Unchanged
-                        };
-                        (outcome, effect)
+            .custody(store, key, control, move || async move {
+                if let Some(gate) = gate {
+                    gate(&chat_id, CustodyPhase::Cutover).await;
+                }
+                let outcome = if exists(&chat_id) {
+                    blocking_migration(move || {
+                        cut_over(CutoverInput {
+                            files: &files,
+                            sync_directory: sync_directory.as_ref(),
+                            temporary: &temporary,
+                            temporary_sha256: &digest,
+                            source: &source,
+                            receipt: &receipt,
+                            control: &task_control,
+                        })
+                        .map(Some)
                     })
-                }),
-            )
+                    .await
+                } else {
+                    Ok(None)
+                };
+                let effect = if matches!(outcome, Ok(Some(CutoverOutcome::Migrated { .. }))) {
+                    MigrationCustodyEffect::Replaced
+                } else {
+                    MigrationCustodyEffect::Unchanged
+                };
+                (outcome, effect)
+            })
             .await;
         if !matches!(outcome, Ok(Some(CutoverOutcome::Migrated { .. }))) {
             let temporary = request.temporary.clone();
@@ -978,26 +966,16 @@ impl LedgerMigration {
         let gate = self.options.before_custody.clone();
         let chat = chat_id.to_owned();
         let outcome = self
-            .custody(
-                &store,
-                &key,
-                control,
-                Box::new(move || {
-                    Box::pin(async move {
-                        if let Some(gate) = gate {
-                            gate(&chat, CustodyPhase::Recovery).await;
-                        }
-                        let outcome = tokio::task::spawn_blocking(move || {
-                            recover_under_custody(&files, &task_control, sync_directory.as_ref())
-                        })
-                        .await
-                        .unwrap_or_else(|error| {
-                            Err(MigrationFailure::from_panic(error.to_string()))
-                        });
-                        (outcome, MigrationCustodyEffect::Unchanged)
-                    })
-                }),
-            )
+            .custody(&store, &key, control, move || async move {
+                if let Some(gate) = gate {
+                    gate(&chat, CustodyPhase::Recovery).await;
+                }
+                let outcome = blocking_migration(move || {
+                    recover_under_custody(&files, &task_control, sync_directory.as_ref())
+                })
+                .await;
+                (outcome, MigrationCustodyEffect::Unchanged)
+            })
             .await;
         match outcome {
             Ok(outcome) => ChatResult::Recovered(outcome),
@@ -1015,13 +993,16 @@ impl LedgerMigration {
         Some((store, key, files))
     }
 
-    async fn custody<T: 'static>(
+    async fn custody<T: 'static, F>(
         &self,
         store: &Rc<TranscriptLedgerStore>,
         key: &LedgerKey,
         control: &BuildControl,
-        work: CustodyWork<Result<T, MigrationFailure>>,
-    ) -> Result<T, MigrationFailure> {
+        work: impl FnOnce() -> F + 'static,
+    ) -> Result<T, MigrationFailure>
+    where
+        F: Future<Output = (Result<T, MigrationFailure>, MigrationCustodyEffect)> + 'static,
+    {
         let deadline = Instant::now() + CHECKOUT_WAIT;
         while !store.has_migration_checkout_slot(key)
             && Instant::now() < deadline

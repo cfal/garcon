@@ -155,6 +155,15 @@ pub(crate) enum StagedWriteError {
     },
 }
 
+impl StagedWriteError {
+    pub(crate) fn same_cause(cause: OpenFailure) -> Self {
+        Self::Storage {
+            cause,
+            read: ReadFence::SameCause,
+        }
+    }
+}
+
 pub(crate) enum ReadFence<E> {
     None,
     SameCause,

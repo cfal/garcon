@@ -408,7 +408,7 @@ async fn lost_checkout_return_settles_without_proving_a_close_or_admitting_reuse
             })
             .await
             .unwrap_err();
-            let failure = store.finish_return_lost(ticket, lost).unwrap_err();
+            let failure = store.finish_return_lost::<()>(ticket, lost).unwrap_err();
             assert!(failure.is::<LedgerError>());
             let mut causes = failure.source();
             assert!(

@@ -12,7 +12,7 @@ use crate::{
     connection_setup::{OFF_LOOP_BUSY_TIMEOUT, restore_checked_out_writer},
     contracts::LedgerCheckpoint,
     errors::LedgerError,
-    failure_fences::{ReadFence, StagedWriteError},
+    failure_fences::StagedWriteError,
     fault_points,
     ledger_v4::queries::CURRENT_VIEW_HEAD_SQL,
     sqlite_operations::{LedgerResult, non_negative_integer, run_query},
@@ -86,10 +86,7 @@ impl TranscriptLedgerStore {
                 };
                 let (entry, read) = match returned {
                     Ok(owned) => owned,
-                    Err(join) => {
-                        store.finish_return_lost(ticket, join)?;
-                        return Err("Ledger checkpoint writer did not return".into());
-                    }
+                    Err(join) => return store.finish_return_lost(ticket, join),
                 };
                 match read {
                     Ok((frames, head)) => {
@@ -97,9 +94,11 @@ impl TranscriptLedgerStore {
                             checkpoint_at_expected_head(key.chat_id(), expected, frames, head);
                         store.finish_return(ticket, entry, result)
                     }
-                    Err(cause) => {
-                        store.finish_fenced_return(ticket, entry, Err(checkpoint_fault(cause)))
-                    }
+                    Err(cause) => store.finish_fenced_return(
+                        ticket,
+                        entry,
+                        Err(StagedWriteError::same_cause(cause)),
+                    ),
                 }
             })
             .await?
@@ -112,13 +111,6 @@ impl TranscriptLedgerStore {
             Some(entry) => require_writable_ledger(entry),
             None => Ok(()),
         }
-    }
-}
-
-fn checkpoint_fault(cause: OpenFailure) -> StagedWriteError {
-    StagedWriteError::Storage {
-        cause,
-        read: ReadFence::SameCause,
     }
 }
 

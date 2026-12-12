@@ -563,14 +563,10 @@ async fn run_migration_custody(
     let work_ran = ran.clone();
     let result = timeout(
         WAIT,
-        store.with_migration_custody(
-            key,
-            tokio_util::sync::CancellationToken::new(),
-            Box::new(move || {
-                work_ran.set(true);
-                Box::pin(async { ((), crate::store::MigrationCustodyEffect::Unchanged) })
-            }),
-        ),
+        store.with_migration_custody(key, tokio_util::sync::CancellationToken::new(), move || {
+            work_ran.set(true);
+            async { ((), crate::store::MigrationCustodyEffect::Unchanged) }
+        }),
     )
     .await
     .unwrap();

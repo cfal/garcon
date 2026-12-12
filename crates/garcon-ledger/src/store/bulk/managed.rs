@@ -7,7 +7,7 @@ use crate::{
     blocking_store::OpenFailure,
     connection_entry::ConnectionEntry,
     connection_setup::{rehydrate_checked_out_connection, restore_checked_out_writer},
-    failure_fences::{ReadFence, StagedWriteError, staged_write_error},
+    failure_fences::{StagedWriteError, staged_write_error},
     fault_points,
     ledger_v4::{corrupt_storage, validated_next_ordinal},
     sqlite_operations::{run_transaction, with_warm_writer_io},
@@ -249,18 +249,14 @@ impl Stage {
                 }),
                 Err(report) => {
                     report.log(&*LOGGER, "Ledger staging batch panicked");
-                    Err(StagedWriteError::Storage {
-                        cause: OpenFailure::capture("Transcript staging batch panicked".into()),
-                        read: ReadFence::SameCause,
-                    })
+                    Err(StagedWriteError::same_cause(OpenFailure::capture(
+                        "Transcript staging batch panicked".into(),
+                    )))
                 }
             };
             entry.refresh_freelist();
             let restored =
-                restore_checked_out_writer(&entry.db).map_err(|cause| StagedWriteError::Storage {
-                    cause,
-                    read: ReadFence::SameCause,
-                });
+                restore_checked_out_writer(&entry.db).map_err(StagedWriteError::same_cause);
             (entry, restored.and(result))
         });
         store
@@ -274,13 +270,7 @@ impl Stage {
                             let mut due = None;
                             let result = result.map(|(value, committed_bytes)| {
                                 if let Some(bytes) = committed_bytes {
-                                    TranscriptLedgerStore::record_checkpoint_commit(
-                                        &mut entry,
-                                        || bytes,
-                                    );
-                                    if store.require_staging_authority(&key).is_ok() {
-                                        due = store.take_due_checkpoint(&mut entry);
-                                    }
+                                    due = store.checked_out_commit(&key, &mut entry, bytes);
                                 }
                                 value
                             });
@@ -288,7 +278,7 @@ impl Stage {
                             store.schedule_passive_checkpoint(due);
                             Ok(Some(value))
                         }
-                        Err(error) => store.finish_return_lost(ticket, error).map(|()| None),
+                        Err(error) => store.finish_return_lost(ticket, error),
                     }
                 }
             })

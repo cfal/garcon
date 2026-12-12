@@ -71,7 +71,7 @@ pub use bulk::{ManagedStagedView, StageViewInput};
 pub use close_fault::HeldWriterStatement;
 pub use legacy_upgrade::LegacyLedgerUpgrade;
 pub(crate) use legacy_upgrade::legacy_ledger_unavailable_for_chat;
-pub(crate) use migration_custody::{CustodyWork, MigrationCustodyEffect};
+pub(crate) use migration_custody::MigrationCustodyEffect;
 pub use residency::{LedgerAdmissionError, LedgerKey, LedgerPin, ProbeFailure, ProspectiveLedger};
 
 #[inline]

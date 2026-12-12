@@ -11,7 +11,7 @@ use crate::{
     connection_setup::{
         OFF_LOOP_BUSY_TIMEOUT, rehydrate_checked_out_connection, restore_checked_out_writer,
     },
-    failure_fences::{ReadFence, StagedWriteError, compromises_storage, staged_write_error},
+    failure_fences::{StagedWriteError, compromises_storage, staged_write_error},
     fault_points,
     ledger_v4::{MaintenanceStep, maintenance_step, truncate_large_wal},
     sqlite_operations::{LedgerResult, as_error},
@@ -57,10 +57,7 @@ impl TranscriptLedgerStore {
             let mut entry = entry;
             let outcome = run_maintenance_step(&mut entry);
             let restored =
-                restore_checked_out_writer(&entry.db).map_err(|cause| StagedWriteError::Storage {
-                    cause,
-                    read: ReadFence::SameCause,
-                });
+                restore_checked_out_writer(&entry.db).map_err(StagedWriteError::same_cause);
             (entry, restored.and(outcome))
         });
         let store = self.clone();
@@ -88,13 +85,7 @@ impl TranscriptLedgerStore {
                                     entry.memory.commits_since_checkpoint = 0;
                                     entry.memory.bytes_since_checkpoint = 0;
                                 } else if step.written > 0 {
-                                    TranscriptLedgerStore::record_checkpoint_commit(
-                                        &mut entry,
-                                        || step.written,
-                                    );
-                                    if store.require_staging_authority(&key).is_ok() {
-                                        due = store.take_due_checkpoint(&mut entry);
-                                    }
+                                    due = store.checked_out_commit(&key, &mut entry, step.written);
                                 }
                             }
                             StepOutcome::RolledBack(error) => {
@@ -111,7 +102,7 @@ impl TranscriptLedgerStore {
                         store.schedule_passive_checkpoint(due);
                         Ok(true)
                     }
-                    Err(error) => store.finish_return_lost(ticket, error).map(|()| false),
+                    Err(error) => store.finish_return_lost(ticket, error),
                 }
             })
             .await?
@@ -133,10 +124,9 @@ fn run_maintenance_step(entry: &mut ConnectionEntry) -> Result<StepOutcome, Stag
         Ok(step) => step,
         Err(report) => {
             report.log(&*LOGGER, "Ledger maintenance panicked");
-            return Err(StagedWriteError::Storage {
-                cause: OpenFailure::capture("Transcript maintenance panicked".into()),
-                read: ReadFence::SameCause,
-            });
+            return Err(StagedWriteError::same_cause(OpenFailure::capture(
+                "Transcript maintenance panicked".into(),
+            )));
         }
     };
     let step = match step {
