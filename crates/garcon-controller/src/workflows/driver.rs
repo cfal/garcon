@@ -254,6 +254,9 @@ impl WorkflowDriver {
 
     pub(crate) fn seal(&self) {
         self.sealed.set(true);
+        for fence in self.fences.borrow().values() {
+            fence.released.notify_waiters();
+        }
     }
 
     pub(crate) async fn drain(&self) {

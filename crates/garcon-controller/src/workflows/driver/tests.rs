@@ -665,6 +665,7 @@ pub(crate) struct FakeWorkspace {
     uncertain_send: Cell<bool>,
     resume_fence: RefCell<Option<Rc<dyn Fn() -> bool>>>,
     send_fence: RefCell<Option<Rc<dyn Fn() -> bool>>>,
+    queued_send: RefCell<Option<super::workspace::QueuedSendAuthority>>,
 }
 
 #[async_trait(?Send)]
@@ -699,6 +700,7 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
             if allowed {
                 self.sent.set(self.sent.get() + 1);
                 self.send_fence.replace(Some(context.dispatch_allowed));
+                self.queued_send.replace(context.queued_send);
             }
             return Ok(WorkflowWorkspaceResult::SendMessage {
                 recipients: recipients

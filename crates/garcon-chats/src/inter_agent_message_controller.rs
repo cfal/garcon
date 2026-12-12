@@ -51,7 +51,10 @@ pub struct WorkflowMessageCheck {
     chat_id: ChatId,
     view_id: TranscriptViewId,
     check: Rc<dyn Fn() -> bool>,
+    fence_wait: Option<WorkflowFenceWait>,
 }
+
+pub type WorkflowFenceWait = Rc<dyn Fn() -> Option<LocalBoxFuture<'static, ()>>>;
 
 impl WorkflowMessageCheck {
     pub fn new(
@@ -63,11 +66,21 @@ impl WorkflowMessageCheck {
             chat_id,
             view_id,
             check: Rc::new(check),
+            fence_wait: None,
         }
     }
 
     pub fn allows(&self, chat: &str, view: &TranscriptViewId) -> bool {
         self.chat_id.as_str() == chat && self.view_id == *view && (self.check)()
+    }
+
+    pub fn with_fence_wait(mut self, wait: WorkflowFenceWait) -> Self {
+        self.fence_wait = Some(wait);
+        self
+    }
+
+    pub fn fence_wait(&self) -> Option<WorkflowFenceWait> {
+        self.fence_wait.clone()
     }
 }
 

@@ -1,6 +1,7 @@
 use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
+use futures::future::LocalBoxFuture;
 use garcon_base::{
     domain_error::{DomainError, DomainErrorKind},
     keyed_lock::KeyedLock,
@@ -363,6 +364,12 @@ impl QueueDrainer {
                 )
                 .await;
             let result = match result {
+                Err(error) if error.is::<QueuedWorkflowFenced>() => {
+                    if let Some(wait) = admission.fence_wait {
+                        wait.await;
+                    }
+                    continue;
+                }
                 Err(error) if error.is::<QueueDispatchHalted>() => return Ok(()),
                 Err(error) => {
                     if let (Some(entry_id), Some(options)) =
@@ -461,12 +468,14 @@ impl QueueDrainer {
             input,
             &*self.new_id,
         ));
-        if turn
-            .workflow_control_guard
-            .as_ref()
-            .is_some_and(|guard| !guard.is_current())
-        {
-            return Ok(DequeuedTurnAdmission::Discarded);
+        if let Some(guard) = &turn.workflow_control_guard {
+            if !guard.is_current() {
+                return Ok(DequeuedTurnAdmission::Discarded);
+            }
+            if let Some(wait) = guard.wait_for_fence() {
+                admission.fence_wait = Some(wait);
+                return Err(QueuedWorkflowFenced.into());
+            }
         }
         callbacks.publish_turn_started(
             chat_id,
@@ -693,7 +702,12 @@ struct QueueAdmissionState {
     view: Option<TranscriptViewId>,
     failure: Option<Box<dyn Error>>,
     attachment_entry_id: Option<String>,
+    fence_wait: Option<LocalBoxFuture<'static, ()>>,
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("Queued workflow message is temporarily fenced")]
+struct QueuedWorkflowFenced;
 
 fn options_for_turn(
     mut options: RunAgentTurnOptions,

@@ -1,9 +1,10 @@
 use std::{error::Error, fmt, rc::Rc, time::Duration};
 
+use futures::future::LocalBoxFuture;
 use garcon_base::domain_error::DomainError;
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
-    inter_agent_message_controller::WorkflowMessageCheck,
+    inter_agent_message_controller::{WorkflowFenceWait, WorkflowMessageCheck},
 };
 use garcon_contract::{
     chat_command_contracts::{
@@ -140,7 +141,10 @@ impl WorkflowControlFence {
 }
 
 #[derive(Clone)]
-pub struct WorkflowControlCheck(Rc<dyn Fn() -> ExecutionOperationResult<()>>);
+pub struct WorkflowControlCheck {
+    check: Rc<dyn Fn() -> ExecutionOperationResult<()>>,
+    fence_wait: Option<WorkflowFenceWait>,
+}
 
 impl fmt::Debug for WorkflowControlCheck {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -150,7 +154,7 @@ impl fmt::Debug for WorkflowControlCheck {
 
 impl PartialEq for WorkflowControlCheck {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+        Rc::ptr_eq(&self.check, &other.check)
     }
 }
 
@@ -160,15 +164,27 @@ pub(crate) struct WorkflowControlRefused(#[source] Box<dyn Error>);
 
 impl WorkflowControlCheck {
     pub(crate) fn new(check: impl Fn() -> ExecutionOperationResult<()> + 'static) -> Self {
-        Self(Rc::new(check))
+        Self {
+            check: Rc::new(check),
+            fence_wait: None,
+        }
+    }
+
+    pub(crate) fn with_fence_wait(mut self, wait: Option<WorkflowFenceWait>) -> Self {
+        self.fence_wait = wait;
+        self
+    }
+
+    pub(crate) fn wait_for_fence(&self) -> Option<LocalBoxFuture<'static, ()>> {
+        self.fence_wait.as_ref().and_then(|wait| wait())
     }
 
     pub(crate) fn check(&self) -> ExecutionOperationResult<()> {
-        (self.0)().map_err(|error| Box::new(WorkflowControlRefused(error)) as Box<dyn Error>)
+        (self.check)().map_err(|error| Box::new(WorkflowControlRefused(error)) as Box<dyn Error>)
     }
 
     pub(crate) fn is_current(&self) -> bool {
-        (self.0)().is_ok()
+        (self.check)().is_ok()
     }
 }
 

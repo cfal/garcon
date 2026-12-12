@@ -94,6 +94,7 @@ impl InterAgentMessageExecution for AgentCommandQueue {
         let workflow = guards.workflow.map(|guard| {
             let chat = chat.to_owned();
             let view = input.transcript_view_id.clone();
+            let fence_wait = guard.fence_wait();
             WorkflowControlCheck::new(move || {
                 if guard.allows(&chat, &view) {
                     Ok(())
@@ -101,6 +102,7 @@ impl InterAgentMessageExecution for AgentCommandQueue {
                     Err(garcon_base::keyed_lock::LockAborted.into())
                 }
             })
+            .with_fence_wait(fence_wait)
         });
         let admission = ScriptControlCheck::new({
             let workflow = workflow.clone();

@@ -1,12 +1,14 @@
 use std::{cell::OnceCell, collections::BTreeMap, rc::Rc};
 
 use async_trait::async_trait;
+use futures::future::LocalBoxFuture;
 use garcon_base::{domain_error::DomainError, interactive_deadline::interactive_deadline};
 use garcon_chats::{
     agent_command_composition::InterAgentMessageComposition,
     agent_schedule_controller::AgentScheduleError,
     chat_list_projector::ChatListProjector,
     chat_message_reader::TranscriptPageReader,
+    inter_agent_message_controller::WorkflowFenceWait,
     store::ChatRegistry,
     workflow_ticket_operations::{
         self as workflow_tickets, TicketOperationError, WorkflowTicketCaller,
@@ -73,6 +75,12 @@ pub(crate) struct WorkspaceCallContext<'a> {
     pub(crate) at_ms: i64,
     pub(crate) signal: &'a CancellationToken,
     pub(crate) dispatch_allowed: Rc<dyn Fn() -> bool>,
+    pub(crate) queued_send: Option<QueuedSendAuthority>,
+}
+
+pub(crate) struct QueuedSendAuthority {
+    pub(crate) is_current: Rc<dyn Fn() -> bool>,
+    pub(crate) fence_wait: WorkflowFenceWait,
 }
 
 pub(crate) struct WorkspaceEvidence {
@@ -236,6 +244,8 @@ impl WorkflowDriver {
                     at_ms: self.deps.clock.now_ms(),
                     signal: cancel,
                     dispatch_allowed,
+                    queued_send: matches!(call, WorkflowWorkspaceCall::SendMessage { .. })
+                        .then(|| self.queued_send_authority(run_id, cancel)),
                 },
             )
             .await;
@@ -350,6 +360,48 @@ impl WorkflowDriver {
             unfenced = self.wait_unfenced(run_id) => unfenced && !cancel.is_cancelled() && !self.sealed.get(),
         }
     }
+
+    fn queued_send_authority(
+        &self,
+        run_id: &str,
+        cancel: &Rc<CancellationToken>,
+    ) -> QueuedSendAuthority {
+        let is_current = Rc::new({
+            let driver = self.this.clone();
+            let cancel = cancel.clone();
+            move || {
+                !cancel.is_cancelled()
+                    && driver.upgrade().is_some_and(|driver| !driver.sealed.get())
+            }
+        });
+        let fence_wait = Rc::new({
+            let driver = self.this.clone();
+            let run_id = run_id.to_owned();
+            let cancel = cancel.clone();
+            move || -> Option<LocalBoxFuture<'static, ()>> {
+                let fence = driver.upgrade()?.fences.borrow().get(&run_id).cloned()?;
+                let driver = driver.clone();
+                let cancel = cancel.clone();
+                Some(Box::pin(async move {
+                    let released = fence.released.notified();
+                    if fence.holders.get() == 0
+                        || driver.upgrade().is_none_or(|driver| driver.sealed.get())
+                    {
+                        return;
+                    }
+                    tokio::select! {
+                        biased;
+                        () = cancel.cancelled() => {},
+                        () = released => {},
+                    }
+                }))
+            }
+        });
+        QueuedSendAuthority {
+            is_current,
+            fence_wait,
+        }
+    }
 }
 
 #[async_trait(?Send)]
@@ -370,6 +422,7 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
             at_ms,
             signal,
             dispatch_allowed,
+            queued_send,
         } = context;
         match call {
             WorkflowWorkspaceCall::ListChats {
@@ -464,11 +517,12 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 .into())
             }
             WorkflowWorkspaceCall::SendMessage { recipients, body } => {
-                let check = self.non_bypass_targets(recipients, dispatch_allowed.clone())?;
+                let check = self.non_bypass_targets(recipients, dispatch_allowed)?;
+                let queued = queued_send.ok_or("Missing queued workflow message authority")?;
                 let fence = WorkflowControlFence {
                     deadline: interactive_deadline(),
                     signal: signal.clone(),
-                    is_current: dispatch_allowed,
+                    is_current: queued.is_current,
                 };
                 let mut guards = BTreeMap::new();
                 for chat in recipients {
@@ -477,7 +531,10 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                         .capture_message_guard(chat.clone(), &fence)
                         .await
                     {
-                        guards.insert(chat.clone(), guard);
+                        guards.insert(
+                            chat.clone(),
+                            guard.with_fence_wait(queued.fence_wait.clone()),
+                        );
                     }
                 }
                 let receipts = self

@@ -19,12 +19,13 @@ use garcon_contract::{
     transcript_notice_details::{InterAgentMessageFailureReason, InterAgentMessageResult},
     workflow_workspace::{WorkflowWorkspaceCall, WorkflowWorkspaceResult},
 };
-use garcon_execution::agent_command_ports::AgentCommandQueue;
+use garcon_execution::{agent_command_ports::AgentCommandQueue, types::ChatExecutionCommands};
 use garcon_ledger::{
     contracts::{TranscriptViewId, transcript_view_id},
     sqlite_operations::LedgerResult,
     store::{InitializeViewInput, LedgerKey, LedgerPin, TranscriptLedgerStore},
 };
+use tokio::sync::Notify;
 
 use super::{
     CHAT, CancellationToken, Cell, Duration, ErrorCode, KeyedLock, LocalSet, Rc, TIME, VIEW,
@@ -79,6 +80,93 @@ async fn checked_send_queues_immediately_on_a_long_turn_or_manual_pause() {
                 turn.unwrap();
                 execution.wait_for_dispatches().await.unwrap();
             }).await.unwrap();
+        }
+    }).await;
+}
+
+#[tokio::test]
+async fn paused_workflow_send_waits_out_run_fence_and_only_delivers_if_still_current() {
+    LocalSet::new().run_until(async {
+        for (revoked, target_changed) in [(false, false), (true, false), (false, true)] {
+            let (execution, ports) = fixture("checked-not-steerable");
+            let chat = ChatId::parse_str("1700000000000001").unwrap();
+            let active = execution.reserve_direct_turn(&chat, &identity("first")).unwrap();
+            let transient = Rc::new(Cell::new(false));
+            let target_current = Rc::new(Cell::new(true));
+            let cancelled = CancellationToken::new();
+            let entered = Rc::new(Notify::new());
+            let released = Rc::new(Notify::new());
+            let guard = WorkflowMessageCheck::new(
+                chat.clone(),
+                transcript_view_id(VIEW).unwrap(),
+                {
+                    let cancelled = cancelled.clone();
+                    let target_current = target_current.clone();
+                    move || !cancelled.is_cancelled() && target_current.get()
+                },
+            ).with_fence_wait(Rc::new({
+                let transient = transient.clone();
+                let entered = entered.clone();
+                let released = released.clone();
+                let cancelled = cancelled.clone();
+                move || -> Option<LocalBoxFuture<'static, ()>> {
+                    if !transient.get() {
+                        return None;
+                    }
+                    let entered = entered.clone();
+                    let released = released.clone();
+                    let cancelled = cancelled.clone();
+                    Some(Box::pin(async move {
+                        entered.notify_one();
+                        tokio::select! {
+                            () = released.notified() => {},
+                            () = cancelled.cancelled() => {},
+                        }
+                    }))
+                }
+            }));
+            let adapter = AgentCommandQueue(execution.clone());
+            let signal = CancellationToken::new();
+            let offer = || adapter.offer_checked_message(&chat, input(), &signal, 1000.0, CheckedMessageGuards {
+                admission: Rc::new({
+                    let transient = transient.clone();
+                    move || !transient.get()
+                }),
+                workflow: Some(guard.clone()),
+            });
+            assert_eq!(offer().await.unwrap(), ServerControlDisposition::Queued);
+            let pause = execution.pause_chat_queue(&chat).await.unwrap().pause.unwrap();
+            execution.release_direct_turn(&active).await.unwrap();
+            transient.set(true);
+            execution.resume_chat_queue(&chat, &pause.id).await.unwrap();
+            let mut drain = Box::pin(execution.trigger_drain(&chat));
+            tokio::time::timeout(Duration::from_secs(3), async {
+                tokio::select! {
+                    result = &mut drain => panic!("The drain settled before fence resolution: {result:?}"),
+                    () = entered.notified() => {},
+                }
+                let pending = execution.read_chat_execution_control(&chat).await.unwrap();
+                assert_eq!(pending.control_entries.len(), 1);
+                assert!(ports.effects.borrow().is_empty());
+                ports.selection_lock.run_exclusive(&format!("chat:{chat}"), || async {}, None).await.unwrap();
+                assert!(offer().await.is_err());
+                if revoked {
+                    cancelled.cancel();
+                } else {
+                    target_current.set(!target_changed);
+                    transient.set(false);
+                    released.notify_one();
+                }
+                ports.released.notify_one();
+                drain.await.unwrap();
+            }).await.unwrap();
+            assert!(execution.read_chat_execution_control(&chat).await.unwrap().control_entries.is_empty());
+            let effects = ports.effects.borrow();
+            if revoked || target_changed {
+                assert!(effects.is_empty(), "{effects:?}");
+            } else {
+                assert!(matches!(&effects[..], [receipt, delivery] if receipt[0] == "receipt" && delivery[0] == "run"));
+            }
         }
     }).await;
 }

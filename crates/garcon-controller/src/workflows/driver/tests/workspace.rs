@@ -173,6 +173,79 @@ return workflow { name = "Send", run = function()
 end }"#;
 
 #[test]
+fn rejected_abandon_releases_queued_send_but_committed_abandon_revokes_it() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.workspace.uncertain_send.set(true);
+        harness
+            .start_version(SEND, 0, WorkflowSemanticsVersion::V2)
+            .await;
+        harness.driver.wake(RUN);
+        let attempts = harness
+            .until_attempts("unknown delivery beside queued recipient", |attempts| {
+                attempts
+                    .first()
+                    .is_some_and(|attempt| attempt.status == AttemptStatus::Unknown)
+            })
+            .await;
+        let queued = harness.workspace.queued_send.take().unwrap();
+        let admission = harness.workspace.send_fence.take().unwrap();
+        let version = harness.run().await.summary.journal_version;
+        assert!((queued.is_current)());
+        assert!((queued.fence_wait)().is_none());
+
+        let abandon = |id, expected_version| AbandonRequest {
+            receipt: receipt(id),
+            run_id: RUN.into(),
+            operation_id: attempts[0].operation_id.clone(),
+            attempt: attempts[0].number,
+            expected_version,
+        };
+        let fence = harness.driver.fence(RUN);
+        let mut waiting = (queued.fence_wait)().unwrap();
+        assert!(futures::poll!(&mut waiting).is_pending());
+        assert!(!admission());
+        assert!((queued.is_current)());
+        let rejected = harness
+            .journal
+            .abandon(abandon("stale-abandon", version - 1))
+            .await
+            .unwrap_err();
+        assert_eq!(rejected.kind, WorkflowStoreErrorKind::StaleVersion);
+        assert!(futures::poll!(&mut waiting).is_pending());
+        drop(fence);
+        tokio::time::timeout(Duration::from_secs(3), waiting)
+            .await
+            .unwrap();
+        assert!((queued.is_current)());
+        assert!(admission());
+        assert!((queued.fence_wait)().is_none());
+
+        let fence = harness.driver.fence(RUN);
+        let mut waiting = (queued.fence_wait)().unwrap();
+        assert!(futures::poll!(&mut waiting).is_pending());
+        let abandoned = harness
+            .journal
+            .abandon(abandon("current-abandon", version))
+            .await
+            .unwrap();
+        harness.driver.cancel_workspace_call(RUN);
+        harness
+            .driver
+            .cancel_claimed(abandoned.result.claimed)
+            .await;
+        tokio::time::timeout(Duration::from_secs(3), waiting)
+            .await
+            .unwrap();
+        assert!(!(queued.is_current)());
+        drop(fence);
+        assert!(!admission());
+        assert_eq!(harness.run().await.summary.status, RunStatus::Abandoned);
+        harness.close().await;
+    });
+}
+
+#[test]
 fn queued_send_keeps_its_fence_after_success_but_stop_revokes_it() {
     on_local(async {
         let active = Harness::open().await;
@@ -186,10 +259,17 @@ fn queued_send_keeps_its_fence_after_success_but_stop_revokes_it() {
             })
             .await;
         let dispatch = active.workspace.send_fence.borrow().clone().unwrap();
+        let queued = active.workspace.queued_send.take().unwrap();
         assert!(dispatch());
         let fence = active.driver.fence(RUN);
+        let mut waiting = (queued.fence_wait)().unwrap();
+        assert!(futures::poll!(&mut waiting).is_pending());
         assert!(active.stop().await.is_empty());
         active.driver.cancel_workspace_call(RUN);
+        tokio::time::timeout(Duration::from_secs(3), waiting)
+            .await
+            .unwrap();
+        assert!(!(queued.is_current)());
         drop(fence);
         assert!(!dispatch());
         active.close().await;
@@ -212,9 +292,18 @@ end }"#,
             })
             .await;
         let dispatch = completed.workspace.send_fence.borrow().clone().unwrap();
+        let queued = completed.workspace.queued_send.take().unwrap();
         assert!(dispatch());
+        let fence = completed.driver.fence(RUN);
+        let mut waiting = (queued.fence_wait)().unwrap();
+        assert!(futures::poll!(&mut waiting).is_pending());
         completed.driver.seal();
+        tokio::time::timeout(Duration::from_secs(3), waiting)
+            .await
+            .unwrap();
+        assert!(!(queued.is_current)());
         assert!(!dispatch());
+        drop(fence);
         completed.close().await;
     });
 }
