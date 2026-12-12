@@ -245,14 +245,14 @@ pub(crate) mod testing {
     pub(crate) type AfterOpen = Rc<dyn Fn(&NativeLog) -> LocalBoxFuture<'_, ()>>;
     pub(crate) type DirectorySync = Rc<dyn Fn(&str) -> Result<(), String>>;
 
-    pub fn on_open(action: impl Fn(&NativeLog) + 'static) -> AfterOpen {
+    pub(crate) fn on_open(action: impl Fn(&NativeLog) + 'static) -> AfterOpen {
         on_open_async(move |log| {
             action(log);
             Box::pin(ready(()))
         })
     }
 
-    pub fn on_open_async(
+    pub(crate) fn on_open_async(
         hook: impl for<'a> Fn(&'a NativeLog) -> LocalBoxFuture<'a, ()> + 'static,
     ) -> AfterOpen {
         Rc::new(hook)
