@@ -166,6 +166,21 @@ describe('ConversationMessage file links', () => {
 		}));
 	});
 
+	it.each(['/workspace/main.ts:4%32:7', 'file:///workspace/main.ts:4%32:%37'])(
+		'decodes line and column digits in %s',
+		async (href) => {
+			const openAuto = vi.fn();
+			render(ConversationMessageHost, {
+				message: new AssistantMessage(TS, `[file](${href})`),
+				openAuto,
+			});
+			await fireEvent.click(screen.getByText('file'));
+			expect(openAuto).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+				relativePath: 'main.ts', line: 42, col: 7,
+			}));
+		},
+	);
+
 	it('carries the mobile presentation origin', async () => {
 		const openAuto = vi.fn();
 		render(ConversationMessageHost, {

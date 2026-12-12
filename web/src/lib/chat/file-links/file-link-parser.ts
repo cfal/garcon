@@ -18,12 +18,12 @@ function decodeFileHref(href: string) {
 	const [, path, query, fragment] = /^([^?#]*)(\?[^#]*)?(#.*)?$/s.exec(href)!;
 	if (query) decodeURIComponent(query);
 	const hashMatch = fragment && decodeURIComponent(fragment).match(/^#L(\d+)(?:-L\d+)?$/);
-	const colonMatch = !query && !fragment ? path.match(/:(\d+)(?::(\d+))?$/) : null;
-	const line = hashMatch?.[1] ?? colonMatch?.[1];
+	const colonMatch = !query && !fragment ? path.match(/(?::(?:\d|%3\d)+){1,2}$/) : null;
+	const [, line, col] = colonMatch ? decodeURIComponent(colonMatch[0]).split(':') : hashMatch ?? [];
 	return {
 		pathOnly: decodeURIComponent(path.slice(0, colonMatch?.index)),
 		line: line ? Number(line) : undefined,
-		col: colonMatch?.[2] ? Number(colonMatch[2]) : undefined,
+		col: col ? Number(col) : undefined,
 	};
 }
 

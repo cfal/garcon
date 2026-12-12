@@ -277,6 +277,13 @@ describe('parseFileLink', () => {
 	});
 
 	describe('extracts line and column info', () => {
+		it('treats an escaped colon as part of the filename', () => {
+			expect(parseFileLink('main.ts%3A42')).toMatchObject({
+				relativePath: 'main.ts:42',
+				line: undefined,
+			});
+		});
+
 		it(':line suffix', () => {
 			const result = parseFileLink('file.ts:42');
 			expect(result.kind).toBe('file');
