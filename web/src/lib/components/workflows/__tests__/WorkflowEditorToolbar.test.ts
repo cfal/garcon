@@ -13,7 +13,7 @@ afterEach(cleanup);
 type SessionDeps = ConstructorParameters<typeof WorkflowDraftSession>[1];
 
 function session(
-	write: () => boolean = () => true,
+	write: () => 'saved' | 'failed' = () => 'saved',
 	manifest: SessionDeps['manifest'] = undefined,
 	extra: Partial<SessionDeps> = {},
 ) {

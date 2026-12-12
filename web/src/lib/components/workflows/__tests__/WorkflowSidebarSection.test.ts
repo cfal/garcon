@@ -36,7 +36,7 @@ function mount(runs: WorkflowRun[]) {
 		validate: never,
 		simulate: never,
 		loadEditorRuntime: never,
-		draftStorage: { read: () => null, write: () => true, remove: () => undefined, removeAll: () => undefined },
+		draftStorage: { read: () => null, write: () => 'saved', remove: () => undefined, removeAll: () => undefined },
 		receiptStorage: new MemoryIntentReceiptStorage(),
 		runReceiptStorage: memoryRunReceiptStorage(),
 		runViewStorage: { read: () => null, write: () => undefined, remove: () => undefined, removeAll: () => undefined },
