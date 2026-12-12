@@ -60,7 +60,7 @@ async fn explicit_refs_replay_legacy_receipts_after_restart_before_project_io() 
     tokio::task::LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
-        let path = dir.path();
+            let path = dir.path();
             let token = CancellationToken::new();
             let service = open(&path).await;
             let payload = create("Synthetic ticket", None);
@@ -139,7 +139,7 @@ async fn no_ref_keys_distinguish_new_calls_and_preserve_the_original_receipt() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
-        let service = open(dir.path()).await;
+            let service = open(dir.path()).await;
             let token = CancellationToken::new();
             let run = async |ordinal, index, reference| {
                 write(
@@ -174,7 +174,7 @@ async fn revoked_origin_and_refused_final_admission_cannot_write_or_disclose() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
-        let service = open(dir.path()).await;
+            let service = open(dir.path()).await;
             let token = CancellationToken::new();
             let current = Cell::new(true);
             let check = || {
@@ -280,4 +280,103 @@ fn only_failure_after_admission_with_no_definite_domain_outcome_is_unknown() {
             ..
         }
     ));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn storage_failure_after_admission_is_unknown_and_same_ref_recovers_without_duplicates() {
+    use garcon_base::panic_containment::test_fault;
+    use garcon_stores::fault_points::TICKETS_BEFORE_COMMIT;
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let service = open(root.path()).await;
+            let signal = CancellationToken::new();
+            let run = async |service: &TicketService, ordinal| {
+                write(
+                    service,
+                    source(ordinal, 0),
+                    Some("stable-ref"),
+                    create("Synthetic ticket", Some("Project")),
+                    &signal,
+                    || Ok(()),
+                    || Ok(()),
+                    async || panic!("explicit project"),
+                )
+                .await
+            };
+            let fault =
+                test_fault::fail(TICKETS_BEFORE_COMMIT, &root.path().join("tickets.sqlite"));
+            assert_eq!(
+                run(&service, 20).await.unwrap_err(),
+                TicketOperationError::Unknown {
+                    reference: Some("stable-ref".into())
+                },
+            );
+            service.close().await;
+            drop(fault);
+
+            let service = open(root.path()).await;
+            assert!(list(&service).await.items.is_empty());
+            let recovered = run(&service, 21).await.unwrap();
+            assert_eq!(run(&service, 22).await.unwrap(), recovered);
+            assert_eq!(list(&service).await.items.len(), 1);
+            service.close().await;
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn read_results_do_not_exceed_the_script_answer_budget() {
+    use garcon_contract::script::{SCRIPT_MAX_VALUE_BYTES, script_fits_encoded};
+    use garcon_contract::ticket_query::parse_ticket_read_query;
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let service = open(root.path()).await;
+            let signal = CancellationToken::new();
+            let description = "\"".repeat(36 << 10);
+            let payload = parse_markup_ticket_mutation_payload(&json!({
+            "action":"create",
+            "input":{"title":"Synthetic long record","project":"Project","description":description},
+        })).unwrap();
+            let result = write(
+                &service,
+                source(21, 0),
+                None,
+                payload,
+                &signal,
+                || Ok(()),
+                || Ok(()),
+                async || panic!("explicit project"),
+            )
+            .await
+            .unwrap();
+            let query = |include_description| TicketReadPayload::Read {
+                query: parse_ticket_read_query(&json!({
+                    "ticketId": result.ticket_id,
+                    "includeDescription": include_description,
+                }))
+                .unwrap(),
+            };
+            assert!(matches!(
+                read(&service, CHAT, query(true), &signal, || Ok(())).await,
+                Err(TicketOperationError::Refused {
+                    code: ErrorCode::TICKET_RESULT_TOO_LARGE,
+                    ..
+                })
+            ));
+            let compact = read(&service, CHAT, query(false), &signal, || Ok(()))
+                .await
+                .unwrap();
+            assert!(script_fits_encoded(&compact, SCRIPT_MAX_VALUE_BYTES));
+            let ScriptCallResult::TicketRead(detail) = compact else {
+                panic!("expected a ticket detail")
+            };
+            assert_eq!(detail.ticket.id, result.ticket_id);
+            assert!(detail.ticket.description.is_none());
+            service.close().await;
+        })
+        .await;
 }
