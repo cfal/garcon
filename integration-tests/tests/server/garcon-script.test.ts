@@ -278,3 +278,112 @@ test('legacy scheduling uses the script approval and still returns a legacy rece
     environment.dispose();
   }
 }, 90_000);
+
+for (const fork of [false, true]) {
+  test(`a Plan script cannot start a bypass child (${fork ? 'snapshot' : 'fresh'})`, async () => {
+    const environment = await startScriptedClaudeTestEnvironment();
+    try {
+      await withIntegrationFixture(`garcon-script-no-widen-${fork}`, async (fixture) => {
+        const chatId = fixture.newChatId();
+        const cursor = fixture.client.markEvents();
+        environment.model.scriptTurn([claudeText(
+          `<garcon-script>return start_agent({prompt="Synthetic child work", fork=${fork}, permission_mode="bypassPermissions"})</garcon-script>`,
+        )]);
+        let result: Record<string, unknown> | undefined;
+        environment.model.scriptTurn((request) => {
+          result = resultFromModelInput(claudeModelInputText(request));
+          return [claudeText('Synthetic refusal received.')];
+        });
+        const launch = await fixture.client.startChat({
+          ...liveClaudeStartRequest({
+            chatId, projectPath: fixture.executionDirs.project,
+            command: 'Evaluate the synthetic delegation request.', permissionMode: 'plan',
+          }),
+          model: 'haiku',
+        });
+        await fixture.client.waitForTurnTerminal(chatId, launch.turnId);
+        await fixture.client.waitForEvent(
+          (event) => event.type === 'chat-messages' && event.chatId === chatId
+            && event.messages.some(({ message }) => message.type === 'assistant-message'
+              && message.content === 'Synthetic refusal received.'),
+          'scripted model receives permission refusal', { afterIndex: cursor },
+        );
+        expect(result).toMatchObject({
+          status: 'error', error: { code: 'PERMISSION_DENIED', function: 'start_agent' }, effects: [],
+        });
+        const policy = await fixture.client.get<ChatScriptPolicySnapshot>(
+          `/api/v1/chats/script-permissions?chatId=${chatId}`);
+        expect(policy.approval).toBeNull();
+        expect((await fixture.client.listChats()).sessions.map(({ id }) => id)).toEqual([chatId]);
+        expect(environment.model.requests()).toHaveLength(2);
+        environment.model.assertSettled();
+      }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: enableScripts });
+    } finally {
+      environment.dispose();
+    }
+  }, 90_000);
+}
+
+test('a fast delegated child reports completion after the parent launch receipt', async () => {
+  const environment = await startScriptedClaudeTestEnvironment();
+  try {
+    await withIntegrationFixture('garcon-script-child-result', async (fixture) => {
+      const parent = fixture.newChatId();
+      const cursor = fixture.client.markEvents();
+      const childPrompt = 'Finish the synthetic child work immediately.';
+      environment.model.scriptTurn([claudeText(
+        `<garcon-script>return start_agent({prompt="${childPrompt}", notify=true, ref="synthetic-child"})</garcon-script>`,
+      )]);
+      const observed: string[] = [];
+      let parentReceipt: Record<string, unknown> | undefined;
+      let childResult: Record<string, unknown> | undefined;
+      for (let index = 0; index < 3; index++) {
+        environment.model.scriptTurn((request) => {
+          if (request.lastUserText.includes('<garcon-child-result>')) {
+            const match = /<garcon-child-result>\s*(\{[^\n]*\})\s*<\/garcon-child-result>/u.exec(request.lastUserText);
+            if (!match) throw new Error('Invalid child result in provider input');
+            observed.push('completion');
+            childResult = JSON.parse(match[1]);
+            return [claudeText('Synthetic child callback received.')];
+          }
+          if (request.lastUserText.includes('<garcon-script-result>')) {
+            observed.push('receipt');
+            parentReceipt = resultFromModelInput(request.lastUserText);
+            return [claudeText('Synthetic launch receipt received.')];
+          }
+          expect(request.lastUserText).toContain(childPrompt);
+          observed.push('child');
+          return [claudeText('Synthetic child finished.')];
+        });
+      }
+      const accepted = await fixture.client.startChat({
+        ...liveClaudeStartRequest({
+          chatId: parent, projectPath: fixture.executionDirs.project, command: 'Start the synthetic child.',
+        }),
+        model: 'haiku',
+      });
+      await fixture.client.waitForTurnTerminal(parent, accepted.turnId);
+      await fixture.client.waitForEvent(
+        (event) => event.type === 'chat-messages' && event.chatId === parent
+          && event.messages.some(({ message }) => message.type === 'assistant-message'
+            && message.content === 'Synthetic child callback received.'),
+        'scripted parent receives child callback', { afterIndex: cursor },
+      );
+      const child = (await fixture.client.listChats()).sessions.find(({ parentChatId }) => parentChatId === parent);
+      if (!child) throw new Error('Delegated child was not registered');
+      expect(parentReceipt).toMatchObject({
+        status: 'ok', effects: [{ kind: 'start_agent', status: 'accepted', ref: 'synthetic-child', chatId: child.id }],
+      });
+      expect(childResult).toMatchObject({
+        status: 'completed', ref: 'synthetic-child', chatId: child.id,
+        output: { availability: 'available', text: 'Synthetic child finished.' },
+      });
+      expect(observed.filter((kind) => kind !== 'child')).toEqual(['receipt', 'completion']);
+      expect(observed.filter((kind) => kind === 'child')).toHaveLength(1);
+      expect(environment.model.requests()).toHaveLength(4);
+      environment.model.assertSettled();
+    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: enableScripts });
+  } finally {
+    environment.dispose();
+  }
+}, 90_000);

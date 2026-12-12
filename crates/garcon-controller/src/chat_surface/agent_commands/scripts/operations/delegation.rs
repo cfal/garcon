@@ -594,6 +594,8 @@ impl Operations {
                         (Ok(ScriptCallResult::StopAgent(ScriptStoppedAgent { chat_id: chat.clone(), removed: false })), ScriptEffectStatus::Accepted, Some(false))
                         }
                         Ok(ManagedStopOutcome::NotCurrent) => (Err(refuse()), ScriptEffectStatus::Rejected, None),
+                        Err(error) if error.is::<garcon_base::keyed_lock::LockAborted>() =>
+                            (Err(refuse()), ScriptEffectStatus::Rejected, None),
                         _ => (Err(unknown()), ScriptEffectStatus::Unknown, None),
                     };
                     (answer, ScriptEffect::StopAgent { call_index: request.index, status, chat_id: chat.clone(), removed }, None)
