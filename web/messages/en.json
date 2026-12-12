@@ -3964,5 +3964,8 @@
 	"workflow_pr_run_once_choose": "Choose a pull request",
 	"workflow_pr_run_once_empty": "No open pull requests in the latest scan.",
 	"workflow_pr_run_once": "Run once",
-	"workflow_pr_run_once_title": "Run {name} revision {revision} for {subject}"
+	"workflow_pr_run_once_title": "Run {name} revision {revision} for {subject}",
+	"workflow_schedule_target_revision": "Scheduled revision {revision}",
+	"workflow_schedule_next_start": "Next start: {date}",
+	"workflow_library_recent_outcome": "Recent run: {status}"
 }

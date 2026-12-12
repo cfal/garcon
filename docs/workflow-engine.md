@@ -221,6 +221,12 @@ If Start loses its reply, reopen the same draft or published revision, enter the
 
 **Tab visibility is per pane, not global focus.** On leaving a simulation or live graph, no nodes, controls, overlays, keyboard handlers or pointer targets may remain on the replacement tab. Another pane actually displaying a graph stays visible. Returning restores the draft or graph selection and camera without a focus jump. Moving, hiding or closing the view never stops a real run.
 
+### Published revision automation
+
+In the Workflows library, open a published workflow and select a revision. **Schedule revision** previews the fixed inputs, target, cadence, and maximum firings. Confirm that plan before enabling it. A later publication does not replace the pinned revision. Open the saved row from the library or Scheduled prompts; exhausted schedules can be deleted but not re-enabled. If the save reply is lost, check Scheduled prompts instead of creating another schedule.
+
+**Pull request trigger** uses a connected repository and the selected revision. A legacy connection must be handed over explicitly before attaching a trigger. Handover preserves the history and does not enable a workflow. In the trigger dialog, **Load open pull requests**, choose a head, and select **Run once** to open the ordinary live preview with that observed head as input. This does not enable automation or post to GitHub. Automatic posting needs separate consent to the exact account shown in the preview. Its outcome is shown separately from the workflow result; refreshing an unknown outcome does not resend a comment.
+
 ## Execution contract
 
 **Load, then run.** The load phase may construct action declarations and use bundled helpers; it cannot start work or inspect live resources. The run phase may call only those declarations. Inputs, prompts and keyed items can vary; action settings cannot smuggle in a different executor, folder, model route, permissions or literal Shell script. Pass command inputs as environment data, not script interpolation. Lua has no ambient filesystem, network, process, dynamic code loading, real clock or randomness. Use ordered iteration and bounded memory, instructions, results and branch expansion. A tight loop with no host call must still be interruptible outside the controller event loop. Failure/unknown/Stop cannot be caught in Lua and turned into success.

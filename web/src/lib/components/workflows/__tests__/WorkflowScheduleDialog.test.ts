@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CreateScheduledPromptResponse, WorkflowScheduleConfig, WorkflowSchedulePreviewResponse } from '$shared/scheduled-prompts';
 import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 import { localDateTimeToUtcIso } from '$lib/scheduling/local-schedule';
+import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte.js';
 import WorkflowScheduleDialog from '../WorkflowScheduleDialog.svelte';
 
 vi.mock('$lib/context', async (original) => ({
@@ -10,6 +11,7 @@ vi.mock('$lib/context', async (original) => ({
 	getExecutors: () => ({ executors: [{ id: 'remote-test', label: 'Test executor' }] }),
 	getModelCatalog: () => ({ forExecutor: () => ({ getSelectableAgents: () => ['shell'], getAgentLabel: () => 'Shell' }) }),
 	getWorkspaceContext: () => ({ current: { executorId: 'remote-test', projectPath: '/synthetic/project' } }),
+	getScheduledPrompts: () => new ScheduledPromptsStore(),
 }));
 
 const endpoint = '/api/v1/scheduled-prompts';

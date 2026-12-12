@@ -7,8 +7,9 @@
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Search from '@lucide/svelte/icons/search';
 	import type { WorkflowRun, WorkflowRunOriginKind } from '$shared/workflow-types';
-	import { getAppShell, getNotifications, getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
+	import { getAppShell, getNotifications, getScheduledPrompts, getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
 	import { appPath } from '$lib/deployment/paths';
+	import { formatScheduledInstant } from '$lib/scheduling/local-schedule';
 	import * as m from '$lib/paraglide/messages.js';
 	import { workflowDefinitionApi } from '$lib/workflows/definitions/workflow-definition-api.js';
 	import { WorkflowDefinitionBrowser, type WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
@@ -26,6 +27,7 @@
 	let { visible, presentation }: { visible: boolean; presentation: Exclude<PresentationHostId, 'dialog'> } = $props();
 	const workflows = getWorkflowWorkspace();
 	const appShell = getAppShell();
+	const schedules = getScheduledPrompts();
 	const workspace = getWorkspaceCoordinator();
 	const notifications = getNotifications();
 	const runOrigins = ['manual', 'schedule', 'pullRequest'] as const satisfies readonly WorkflowRunOriginKind[];
@@ -52,6 +54,29 @@
 	const shownDefinitions = $derived(catalog.definitions.filter((definition) => matches(definition.name, searchText)));
 	const shownRuns = $derived(workflows.runList.filter((run) => matches(run.name, searchText)));
 	const runGroups = $derived(groupAutomaticWorkflowRuns(shownRuns));
+	const schedulesByDefinition = $derived.by(() => {
+		const result = new Map<string, { id: string; name?: string; revision: number; next: string | null }[]>();
+		for (const schedule of schedules.prompts) {
+			if (schedule.target.type !== 'published-workflow') continue;
+			const { definitionId, revision, remainingFirings } = schedule.target;
+			const current = result.get(definitionId) ?? [];
+			current.push({ id: schedule.id, name: schedule.name, revision,
+				next: schedule.enabled && remainingFirings > 0 ? schedule.schedule.nextRunAt : null });
+			result.set(definitionId, current);
+		}
+		return result;
+	});
+	const lastRunByDefinition = $derived.by(() => {
+		const result = new Map<string, WorkflowRun>();
+		if (workflows.runOrigin || workflows.hasNewerRuns || workflows.runListError) return result;
+		for (const run of workflows.runList) {
+			const id = run.published?.definitionId;
+			if (!id) continue;
+			const current = result.get(id);
+			if (!current || Date.parse(current.updatedAt) < Date.parse(run.updatedAt)) result.set(id, run);
+		}
+		return result;
+	});
 	const windowId = $derived(presentation === 'mobile' ? undefined : presentation);
 
 	onMount(() => () => catalog.dispose());
@@ -78,6 +103,7 @@
 	function refresh(): void {
 		void catalog.loadDefinitions();
 		void workflows.refreshRunList();
+		void schedules.refreshInBackground();
 	}
 
 	function openDraft(draftId: string): void {
@@ -221,11 +247,23 @@
 				{:else if shownDefinitions.length === 0}<p class="text-xs text-muted-foreground">{m.workflow_library_no_matches()}</p>{/if}
 				<ul class="divide-y divide-border border-y border-border" class:hidden={shownDefinitions.length === 0}>
 					{#each shownDefinitions as definition (definition.definitionId)}
+						{@const lastRun = lastRunByDefinition.get(definition.definitionId)}
 						<li><button type="button" class="library-row" data-workflow-library-definition={definition.definitionId}
 							onclick={() => (selectedDefinitionId = definition.definitionId)}>
 							<span class="min-w-0 break-words">{definition.name}</span>
 							<span class="shrink-0 text-xs text-muted-foreground">{m.workflow_definition_head({ revision: definition.revision })}</span>
-						</button></li>
+						</button>
+						{#if lastRun}
+							<button type="button" class="library-row ps-4 text-xs text-muted-foreground" onclick={() => openRun(lastRun.runId)}>
+								{m.workflow_library_recent_outcome({ status: runStatusLabel(lastRun.status) })}
+							</button>
+						{/if}
+						{#each schedulesByDefinition.get(definition.definitionId) ?? [] as schedule (schedule.id)}
+							<button type="button" class="library-row ps-4 text-xs text-muted-foreground" onclick={() => viewSchedule(schedule.id)}>
+								<span class="min-w-0 break-words">{schedule.name ?? m.workflow_schedule_target_revision({ revision: schedule.revision })}</span>
+								{#if schedule.next}<span>{m.workflow_schedule_next_start({ date: formatScheduledInstant(schedule.next) })}</span>{/if}
+							</button>
+						{/each}</li>
 					{/each}
 				</ul>
 				{#if catalog.definitionsCursor}

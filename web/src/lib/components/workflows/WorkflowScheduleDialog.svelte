@@ -4,8 +4,7 @@
 	import type { WorkflowTarget } from '$shared/workflow-types';
 	import { MAX_WORKFLOW_SCHEDULE_FIRINGS, MAX_WORKFLOW_SCHEDULE_INPUT_BYTES, SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX, normalizeScheduledPromptName, type WorkflowScheduleConfig } from '$shared/scheduled-prompts';
 	import { createWorkflowSchedule, previewWorkflowSchedule } from '$lib/api/workflow-schedules.js';
-	import { getScheduledPrompts } from '$lib/api/scheduled-prompts.js';
-	import { getWorkspaceContext } from '$lib/context';
+	import { getScheduledPrompts, getWorkspaceContext } from '$lib/context';
 	import { browserTimeZoneLabel } from '$lib/scheduling/local-schedule';
 	import { convertFields } from '$lib/workflows/fields/workflow-field-values.js';
 	import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
@@ -22,6 +21,7 @@
 		onviewschedules: (scheduleId?: string) => void;
 	} = $props();
 	const defaultTarget = getWorkspaceContext().current;
+	const schedules = getScheduledPrompts();
 	let target = $state<WorkflowTarget>({ executorId: defaultTarget?.executorId ?? 'local', projectPath: defaultTarget?.projectPath ?? '', agentId: '' });
 	const timezone = browserTimeZoneLabel();
 	const encoder = new TextEncoder();
@@ -67,11 +67,14 @@
 		saveError = null;
 		let dispatched = false;
 		try {
-			const { revision } = await getScheduledPrompts();
+			const { revision } = await schedules.refresh();
 			if (disposed || preview.approval(buildConfig()) !== accepted) return;
 			dispatched = true;
 			const result = await createWorkflowSchedule({ config: captured, configDigest: accepted.configDigest, expectedRevision: revision });
-			if (!disposed) onviewschedules(result.scheduledPrompt.id);
+			if (!disposed) {
+				schedules.applySnapshot(result.snapshot);
+				onviewschedules(result.scheduledPrompt.id);
+			}
 		} catch (error) {
 			saveUnknown = dispatched && !isDefiniteWorkflowRejection(error);
 			saveError = saveUnknown ? m.workflow_schedule_outcome_unknown() : error instanceof Error ? error.message : String(error);
