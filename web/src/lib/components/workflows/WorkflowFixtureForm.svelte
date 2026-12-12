@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import type { JsonObject } from '$shared/json';
+	import Copy from '@lucide/svelte/icons/copy';
+	import { isRecord, type JsonObject } from '$shared/json';
 	import type {
 		WorkflowChoice,
 		WorkflowObservation,
@@ -9,7 +10,9 @@
 	} from '$shared/workflow-types';
 	import type { WorkflowDecisionDraft } from '$lib/workflows/runs/workflow-run-session.svelte.js';
 	import { convertFields, isWorkflowData } from '$lib/workflows/fields/workflow-field-values.js';
-	import { decodeWorkflowWorkspaceResult } from '$lib/api/workflow-decoders.js';
+	import { decodeWorkflowWorkspaceFixtureResult } from '$lib/api/workflow-decoders.js';
+	import { isSimulatedWorkflowChatId, isSimulatedWorkflowTurnId } from '$lib/workflows/simulation/workflow-simulated-chat-address.js';
+	import { copyToClipboard } from '$lib/utils/clipboard.js';
 	import { observationKind } from '$lib/workflows/simulation/workflow-scenario.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 
@@ -20,6 +23,7 @@
 		signals = {},
 		initial,
 		timerDeadline,
+		workspaceIntent,
 		submitLabel,
 		disabled = false,
 		onsubmit,
@@ -32,6 +36,7 @@
 		signals?: Readonly<Record<string, WorkflowSchema>>;
 		initial?: WorkflowObservation;
 		timerDeadline?: number;
+		workspaceIntent?: JsonObject;
 		submitLabel: string;
 		disabled?: boolean;
 		onsubmit: (observation: WorkflowObservation) => void;
@@ -69,8 +74,17 @@
 		String(start?.failure?.message ?? start?.unknown?.message ?? start?.stopped?.message ?? ''),
 	);
 	let error = $state<string | null>(null);
+	let copyResult = $state<'copied' | 'failed' | null>(null);
+	const pendingChatId = $derived(workspaceIntent?.chatId ?? (isRecord(workspaceIntent?.request) ? workspaceIntent.request.chatId : undefined));
+	const pendingChatIds = $derived([...new Set((Array.isArray(workspaceIntent?.recipients) ? workspaceIntent.recipients : [pendingChatId])
+		.filter(isSimulatedWorkflowChatId))]);
+	const pendingTurnId = $derived(workspaceIntent?.turnId);
 	const kinds = $derived(accepts.length > 0 ? accepts : (['agent'] as const));
 	const selectedChoice = $derived(choices.find((entry) => entry.id === choice) ?? null);
+
+	async function copyAddress(value: string): Promise<void> {
+		copyResult = await copyToClipboard(value) ? 'copied' : 'failed';
+	}
 
 	function kindLabel(value: WorkflowObservationKind): string {
 		switch (value) {
@@ -142,7 +156,7 @@
 			}
 			case 'workspace': {
 				try {
-					return { workspace: { result: decodeWorkflowWorkspaceResult(JSON.parse(workspaceResult)) } };
+					return { workspace: { result: decodeWorkflowWorkspaceFixtureResult(JSON.parse(workspaceResult)) } };
 				} catch {
 					return m.workflow_fixture_invalid_workspace();
 				}
@@ -253,6 +267,13 @@
 			{/if}
 		</label>
 	{:else if kind === 'workspace'}
+		{#each pendingChatIds as chatId (chatId)}
+			{@render simulatedAddress(chatId, m.workflow_fixture_simulated_chat(), m.workflow_fixture_copy_simulated_chat())}
+		{/each}
+		{#if isSimulatedWorkflowTurnId(pendingTurnId)}
+			{@render simulatedAddress(pendingTurnId, m.workflow_fixture_simulated_turn(), m.workflow_fixture_copy_simulated_turn())}
+		{/if}
+		{#if copyResult}<p role="status">{copyResult === 'copied' ? m.common_copied() : m.workflow_fixture_copy_failed()}</p>{/if}
 		<label class="block">
 			<span class="text-muted-foreground">{m.workflow_fixture_workspace_result()}</span>
 			<textarea class="workflow-input mt-1 block min-h-12 w-full font-mono" bind:value={workspaceResult}></textarea>
@@ -271,3 +292,13 @@
 		{/if}
 	</div>
 </form>
+
+{#snippet simulatedAddress(value: string, label: string, copyLabel: string)}
+	<div class="flex min-w-0 flex-wrap items-center gap-1.5">
+		<span class="text-muted-foreground">{label}</span>
+		<code class="min-w-0 select-text break-all">{value}</code>
+		<button type="button" class="workflow-button" aria-label={copyLabel} title={copyLabel} onclick={() => void copyAddress(value)}>
+			<Copy class="size-3.5" aria-hidden="true" />
+		</button>
+	</div>
+{/snippet}

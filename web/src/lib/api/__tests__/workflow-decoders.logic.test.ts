@@ -8,6 +8,7 @@ import {
 	decodeRunDetail,
 	decodeSimulateResponse,
 	decodeValidateResponse,
+	decodeWorkflowWorkspaceFixtureResult,
 	decodeWorkflowWorkspaceResult,
 	WorkflowDecodeError,
 } from '../workflow-decoders.js';
@@ -18,6 +19,28 @@ import {
 } from '$lib/workflows/__tests__/workflow-fixtures.js';
 
 describe('workflow boundary decoders', () => {
+	it('round-trips synthetic control, read and schedule evidence only through the fixture decoder', () => {
+		const chatId = 'sim:sim/2:branch:sample%2Fkey/1:1';
+		const turnId = 'sim-turn:sim/2:branch:sample%2Fkey/1:1';
+		const results = [
+			{ kind: 'stopAgent', chatId, turnId, outcome: 'interrupt-requested' },
+			{ kind: 'resumeAgent', chatId, turnId, uncertain: false },
+			{ kind: 'readChat', window: { chatId, transcriptViewId: 'view-synthetic', messages: [], truncated: false } },
+			{ kind: 'sendMessage', recipients: [{ chatId, status: 'delivered' }] },
+			{ kind: 'schedulePrompt', chatId, outcome: { status: 'scheduled', receipt: {
+				schedule_id: '00000000-0000-4000-8000-000000000001', next_run_at: '2029-02-02T09:15:00.000Z', busy: 'skip',
+			} } },
+		];
+		for (const result of results) {
+			expect(decodeWorkflowWorkspaceFixtureResult(result)).toEqual(result);
+			expect(() => decodeWorkflowWorkspaceResult(result)).toThrow(/\.chatId$/);
+		}
+		for (const invalid of ['sim:unissued-invalid-shape', 'sim:sim/1:01', 'sim:sim/1:4294967296',
+			'sim:sim/1:1\n', `sim:sim/${'a'.repeat(103)}:1`]) {
+			expect(() => decodeWorkflowWorkspaceFixtureResult({ ...results[0], chatId: invalid })).toThrow('workspace.result.chatId');
+		}
+	});
+
 	it('requires a timestamp for a recorded workflow post abandonment', () => {
 		const post = { status: 'abandoned', actor: { id: '1001', login: 'synthetic-reviewer' }, commentUrl: null, postedAt: null, message: 'Reply lost' };
 		const recorded = { post: { ...post, abandonedAt: '2026-12-11T01:00:00Z' } };

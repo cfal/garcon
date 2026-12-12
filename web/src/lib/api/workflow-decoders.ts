@@ -6,7 +6,6 @@ import {
 } from '$shared/chat-modes';
 import type { JsonObject, JsonValue } from '$shared/json';
 import { CHAT_SEARCH_RESULT_MODES, parseChatSearchResponse } from '$shared/chat-search';
-import { parseChatId } from '$shared/chat-id';
 import { parseChatMessage } from '$shared/chat-types';
 import { parseTicketMutationReceipt } from '$shared/garcon-ticket-result';
 import { isMinuteAlignedIso } from '$shared/scheduled-prompts';
@@ -15,6 +14,7 @@ import type { PullRequestTriggerConfig, PullRequestTriggerPreviewResponse, PullR
 import type { GhActorIdentity } from '$shared/gh';
 import { SCRIPT_PERMISSION_KEYS, type ScriptPermissions } from '$shared/script-permissions';
 import { isWorkflowSemanticsVersion } from '$lib/workflows/source/workflow-semantics.js';
+import { isSimulatedWorkflowChatId } from '$lib/workflows/simulation/workflow-simulated-chat-address.js';
 import { liveWorkflowChatId } from '$lib/workflows/trace/workflow-live-chat-id.js';
 import type {
 	WorkflowCaptureResponse,
@@ -363,6 +363,10 @@ function liveChatId(value: unknown, path: string): string {
 	return id;
 }
 
+function simulationChatId(value: unknown, path: string): string {
+	return isSimulatedWorkflowChatId(value) ? value : liveChatId(value, path);
+}
+
 function pendingFixture(value: unknown, path: string): WorkflowPendingFixture {
 	const source = record(value, path);
 	return {
@@ -390,12 +394,18 @@ function bundle(value: unknown, path: string): WorkflowBundle {
 }
 
 export function decodeWorkflowWorkspaceResult(value: unknown, path = 'workspace.result'): WorkflowWorkspaceResult {
+	return workspaceResult(value, path, liveChatId);
+}
+
+export function decodeWorkflowWorkspaceFixtureResult(value: unknown): WorkflowWorkspaceResult {
+	return workspaceResult(value, 'workspace.result', simulationChatId);
+}
+
+function workspaceResult(value: unknown, path: string, targetChatId: Decoder<string>): WorkflowWorkspaceResult {
 	const source = record(value, path);
 	const kind = oneOf(['listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'sendMessage', 'resumeAgent', 'stopAgent', 'ticketRead', 'ticketWrite', 'schedulePrompt'] as const)(source.kind, `${path}.kind`);
 	if (kind === 'schedulePrompt') {
-		let chatId: string;
-		try { chatId = parseChatId(source.chatId); }
-		catch { throw new WorkflowDecodeError(`${path}.chatId`); }
+		const chatId = targetChatId(source.chatId, `${path}.chatId`);
 		const outcome = scheduleOutcome(source.outcome, `${path}.outcome`);
 		return { kind, chatId, outcome };
 	}
@@ -414,7 +424,7 @@ export function decodeWorkflowWorkspaceResult(value: unknown, path = 'workspace.
 		}
 	}
 	if (kind === 'resumeAgent' || kind === 'stopAgent') {
-		const chatId = text(source.chatId, `${path}.chatId`);
+		const chatId = targetChatId(source.chatId, `${path}.chatId`);
 		const turnId = optional(source.turnId, `${path}.turnId`, text);
 		const target = { chatId, ...(turnId === undefined ? {} : { turnId }) };
 		return kind === 'resumeAgent'
@@ -427,13 +437,13 @@ export function decodeWorkflowWorkspaceResult(value: unknown, path = 'workspace.
 			const entry = record(value, itemPath);
 			const reason = optional(entry.reason, `${itemPath}.reason`, text);
 			return {
-				chatId: text(entry.chatId, `${itemPath}.chatId`), status: status(entry.status, `${itemPath}.status`),
+				chatId: targetChatId(entry.chatId, `${itemPath}.chatId`), status: status(entry.status, `${itemPath}.status`),
 				...(reason === undefined ? {} : { reason }),
 			};
 		}) };
 	}
 	if (kind === 'captureCheckpoint') {
-		return { kind, chatId: text(source.chatId, `${path}.chatId`), checkpointId: text(source.checkpointId, `${path}.checkpointId`) };
+		return { kind, chatId: targetChatId(source.chatId, `${path}.chatId`), checkpointId: text(source.checkpointId, `${path}.checkpointId`) };
 	}
 	if (kind === 'searchTranscripts') {
 		const body = record(source.page, `${path}.page`);
@@ -450,7 +460,7 @@ export function decodeWorkflowWorkspaceResult(value: unknown, path = 'workspace.
 		const location = `${path}.window`;
 		const window = record(source.window, location);
 		return { kind, window: {
-			chatId: text(window.chatId, `${location}.chatId`),
+			chatId: targetChatId(window.chatId, `${location}.chatId`),
 			transcriptViewId: text(window.transcriptViewId, `${location}.transcriptViewId`),
 			messages: list(window.messages, `${location}.messages`, (value, itemPath) => {
 				const entry = record(value, itemPath);
@@ -470,7 +480,7 @@ export function decodeWorkflowWorkspaceResult(value: unknown, path = 'workspace.
 			const phase = optional(item.processingPhase, `${itemPath}.processingPhase`,
 				oneOf(['running', 'stopping', 'reconnecting'] as const));
 			return {
-				chatId: text(item.chatId, `${itemPath}.chatId`),
+				chatId: liveChatId(item.chatId, `${itemPath}.chatId`),
 				executorId: text(item.executorId, `${itemPath}.executorId`),
 				title: text(item.title, `${itemPath}.title`),
 				agentId: text(item.agentId, `${itemPath}.agentId`),
@@ -613,7 +623,7 @@ export function decodeSimulateResponse(value: unknown): WorkflowSimulateResponse
 		scenarioDigest: text(source.scenarioDigest, 'simulate.scenarioDigest'),
 		status: simulationStatus(source.status, 'simulate.status'),
 		pending: list(source.pending ?? [], 'simulate.pending', pendingFixture),
-		trace: list(source.trace ?? [], 'simulate.trace', (value, path) => traceOperation(value, path, text)),
+		trace: list(source.trace ?? [], 'simulate.trace', (value, path) => traceOperation(value, path, simulationChatId)),
 		diagnostics: list(source.diagnostics ?? [], 'simulate.diagnostics', diagnostic),
 		unusedFixtures: list(source.unusedFixtures ?? [], 'simulate.unusedFixtures', (raw, path) => {
 			const entry = record(raw, path);

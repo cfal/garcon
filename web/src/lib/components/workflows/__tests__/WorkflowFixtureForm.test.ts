@@ -6,6 +6,9 @@ import WorkflowFixtureForm from '../WorkflowFixtureForm.svelte';
 
 afterEach(cleanup);
 
+const copy = vi.hoisted(() => vi.fn<(value: string) => Promise<boolean>>());
+vi.mock('$lib/utils/clipboard.js', () => ({ copyToClipboard: copy }));
+
 function nested(levels: number): JsonValue {
 	let value: JsonValue = 1;
 	for (let level = 0; level < levels; level += 1) value = [value];
@@ -39,16 +42,42 @@ describe('WorkflowFixtureForm', () => {
 
 	it('uses synthetic scheduling evidence without turning uncertainty into a saved schedule', async () => {
 		const onsubmit = vi.fn();
-		render(WorkflowFixtureForm, { formId: 'schedule', accepts: ['workspace'], choices: [], submitLabel: 'Continue', onsubmit });
+		const chatId = 'sim:sim/2:review:sample%2Fitem/1:1';
+		render(WorkflowFixtureForm, {
+			formId: 'schedule', accepts: ['workspace'], choices: [], submitLabel: 'Continue', onsubmit,
+			workspaceIntent: { kind: 'schedulePrompt', chatId },
+		});
 		const input = screen.getByRole('textbox', { name: 'Workspace result (JSON)' });
 		const submit = screen.getByRole('button', { name: 'Continue' });
-		const result = { kind: 'schedulePrompt', chatId: '1700000000000001', outcome: {
+		const result = { kind: 'schedulePrompt', chatId, outcome: {
 			status: 'uncertain', scheduleId: '00000000-0000-4000-8000-000000000001',
 		} };
 		await fireEvent.input(input, { target: { value: JSON.stringify(result) } });
 		await fireEvent.click(submit);
 		expect(onsubmit).toHaveBeenCalledOnce();
 		expect(onsubmit).toHaveBeenCalledWith({ workspace: { result } });
+	});
+
+	it('copies exact simulator-issued Stop addresses and submits only an inert fixture', async () => {
+		const onsubmit = vi.fn();
+		const chatId = 'sim:sim/2:review:sample%2Fitem/1:1';
+		const turnId = 'sim-turn:sim/2:review:sample%2Fitem/1:1';
+		copy.mockReset().mockResolvedValue(true);
+		render(WorkflowFixtureForm, {
+			formId: 'stop', accepts: ['workspace'], choices: [], submitLabel: 'Continue', onsubmit,
+			workspaceIntent: { kind: 'stopAgent', chatId, turnId },
+		});
+		expect(screen.getByText(chatId)).toBeTruthy();
+		expect(screen.getByText(turnId)).toBeTruthy();
+		expect(screen.queryByRole('link')).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Copy simulated chat ID' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Copy simulated turn ID' }));
+		expect(copy.mock.calls).toEqual([[chatId], [turnId]]);
+		expect(onsubmit).not.toHaveBeenCalled();
+		const result = { kind: 'stopAgent', chatId, turnId, outcome: 'interrupt-requested' };
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Workspace result (JSON)' }), { target: { value: JSON.stringify(result) } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+		expect(onsubmit).toHaveBeenCalledExactlyOnceWith({ workspace: { result } });
 	});
 	it('uses the simulated deadline without consulting the clock', async () => {
 		const onsubmit = vi.fn();
@@ -78,7 +107,7 @@ describe('WorkflowFixtureForm', () => {
 		await fireEvent.input(input, { target: { value: JSON.stringify(result) } });
 		await fireEvent.click(submit);
 		expect(onsubmit).toHaveBeenCalledWith({ workspace: { result } });
-		const checkpoint = { kind: 'captureCheckpoint', chatId: 'sim:chat', checkpointId: 'sim:checkpoint' };
+		const checkpoint = { kind: 'captureCheckpoint', chatId: 'sim:sim/1:1', checkpointId: 'sim:checkpoint' };
 		await fireEvent.input(input, { target: { value: JSON.stringify(checkpoint) } });
 		await fireEvent.click(submit);
 		expect(onsubmit).toHaveBeenLastCalledWith({ workspace: { result: checkpoint } });

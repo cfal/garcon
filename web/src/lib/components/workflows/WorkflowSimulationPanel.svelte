@@ -291,7 +291,8 @@
 					<p role="status" class="text-muted-foreground">{m.workflow_pending_scenario_changed()}</p>
 				{/if}
 				{#each response.pending as pending (pending.operationId)}
-					{@const deadline = simulation.model.byId.get(pending.operationId)?.operation.data.dueAtMs}
+					{@const data = simulation.model.byId.get(pending.operationId)?.operation.data}
+					{@const deadline = data?.dueAtMs}
 					<div class="rounded border border-border p-2">
 						<p class="mb-1">
 							{m.workflow_pending_needs({
@@ -305,6 +306,7 @@
 							choices={pending.choices}
 							signals={signalsFor(pending.actionId)}
 							timerDeadline={pending.kind === 'timer' && typeof deadline === 'number' ? deadline : undefined}
+							workspaceIntent={pending.kind === 'workspace' ? data : undefined}
 							submitLabel={m.workflow_pending_continue()}
 							disabled={running || simulation.scenarioStale}
 							onsubmit={(observation) => {
