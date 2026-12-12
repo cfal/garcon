@@ -4,8 +4,7 @@ use garcon_base::{domain_error::DomainError, http_body::fetch_header_value};
 use garcon_contract::{
     error_codes::ErrorCode,
     executors::{
-        ExecutorConnection, ExecutorConnectionTarget, parse_create_executor_request,
-        parse_update_executor_request,
+        CreateExecutorRequest, ExecutorConnection, ExecutorConnectionTarget, UpdateExecutorRequest,
     },
 };
 use garcon_remote_client::executor_manager::{ExecutorManager, ExecutorSnapshotWire};
@@ -17,14 +16,14 @@ use http::{
     HeaderValue, Method, StatusCode,
     header::{CACHE_CONTROL, HOST},
 };
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{deserialize_request, json_response, read_json_body, unknown_error_response},
     listener::HttpRequest,
 };
 
@@ -148,8 +147,7 @@ impl ExecutorManagementRoutes {
         match operation {
             ExecutorManagementOperation::List => {}
             ExecutorManagementOperation::Create => {
-                let request = parse_create_executor_request(&body)
-                    .ok_or_else(|| DomainError::new_validation("Invalid executor configuration"))?;
+                let request: CreateExecutorRequest = executor_request(&body)?;
                 let public_base = if matches!(
                     &request.target,
                     ExecutorConnectionTarget::ExecutorConnects {
@@ -190,8 +188,7 @@ impl ExecutorManagementRoutes {
                 )?);
             }
             ExecutorManagementOperation::Update => {
-                let request = parse_update_executor_request(&body)
-                    .ok_or_else(|| DomainError::new_validation("Invalid executor update"))?;
+                let request: UpdateExecutorRequest = executor_request(&body)?;
                 if own_executor
                     && (request.enabled.is_some()
                         || request.connection.is_some()
@@ -231,6 +228,16 @@ impl ExecutorManagementRoutes {
             },
         )?)
     }
+}
+
+fn executor_request<T: DeserializeOwned>(body: &Value) -> Result<T, Box<dyn Error>> {
+    deserialize_request(body, ErrorCode::VALIDATION_FAILED.as_str()).map_err(|invalid| {
+        if invalid.is_unsupported_shape() {
+            invalid.into()
+        } else {
+            DomainError::new_validation(invalid.message().to_owned()).into()
+        }
+    })
 }
 
 fn executor_id(url: &Url) -> &str {

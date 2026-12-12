@@ -72,9 +72,7 @@ pub fn undefined() -> Value {
     json!({ MARKER: "undefined" })
 }
 
-pub(crate) fn expand_repeats<'a>(
-    values: impl IntoIterator<Item = &'a mut Value>,
-) -> Result<(), String> {
+pub fn expand_repeats<'a>(values: impl IntoIterator<Item = &'a mut Value>) -> Result<(), String> {
     let mut budget = MAX_EXPANDED_BYTES;
     values
         .into_iter()
