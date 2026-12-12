@@ -529,6 +529,7 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
             requested_project_path: target.requested_project_path,
             agent_id: agent.agent_id,
             selection: agent.selection,
+            script_permissions: target.script_permissions,
             generation,
         })
     }

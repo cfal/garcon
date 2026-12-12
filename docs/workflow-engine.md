@@ -36,6 +36,13 @@ up to millisecond precision. The deadline is normalized before it becomes
 part of the operation. Simulation advances past the wait only when a matching
 `timerFired` fixture is supplied. Timers do not use launch budget.
 
+`list_chats { filter, limit, offset }` returns the current matching chat
+summaries and a page cursor. `wf:checkpoint(chat_id)` captures a settled native
+point from a workspace chat and returns an opaque checkpoint for `:fork`.
+Capture is refused if there is no exact forkable point. Both operations record
+their result once; replay does not re-list chats or capture a newer tip.
+Simulation needs explicit workspace fixtures for both.
+
 ## A V1 example
 
 The following complete entry uses ordinary Lua control flow and Garcon's action constructors. Loading a declaration performs no work. Defaults, including executor and permission mode, are resolved and shown before launch.

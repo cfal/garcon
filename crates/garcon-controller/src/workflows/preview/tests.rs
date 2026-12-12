@@ -183,6 +183,7 @@ fn shows_every_inherited_setting_of_an_agent_action() {
     assert_eq!(
         shown.settings,
         WorkflowSettings {
+            script_permissions: None,
             executor_id: Some("local".into()),
             project_path: Some("/projects/synthetic".into()),
             agent_id: Some("agent-a".into()),

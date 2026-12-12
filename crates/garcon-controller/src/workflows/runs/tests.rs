@@ -64,6 +64,7 @@ impl Harness {
         let driver = WorkflowDriver::new(DriverDeps {
             journal: journal.clone(),
             clock: clock.clone(),
+            workspace: Rc::new(RefusingManagedExecution),
             managed: Rc::new(RefusingManagedExecution),
             admission: Rc::new(WorkspaceLaunchAdmission {
                 launch: launch.clone(),

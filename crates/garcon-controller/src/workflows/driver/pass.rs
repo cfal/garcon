@@ -134,7 +134,9 @@ impl WorkflowDriver {
         let pending: Vec<OperationRecord> = operations
             .iter()
             .filter(|operation| {
-                operation.status == WorkflowOperationStatus::Pending && operation.kind.launches()
+                operation.status == WorkflowOperationStatus::Pending
+                    && (operation.kind.launches()
+                        || operation.kind == WorkflowOperationKind::Workspace)
             })
             .cloned()
             .collect();
@@ -228,6 +230,22 @@ impl WorkflowDriver {
         else {
             return PassEnd::Done;
         };
+        let workspace = pending
+            .iter()
+            .filter(|operation| operation.kind == WorkflowOperationKind::Workspace)
+            .map(|operation| (operation.id.as_str(), &operation.data))
+            .chain(
+                admitted
+                    .iter()
+                    .filter(|operation| operation.kind == WorkflowOperationKind::Workspace)
+                    .map(|operation| (operation.id.as_str(), &operation.data)),
+            )
+            .next();
+        if let Some((operation_id, data)) = workspace {
+            return self
+                .drive_workspace(run_id, version, operation_id, data)
+                .await;
+        }
         let run = Rc::new(RunContext {
             run_id: run_id.to_owned(),
             snapshot: detail.snapshot,
@@ -237,6 +255,7 @@ impl WorkflowDriver {
         });
         let candidates: Vec<Candidate> = pending
             .into_iter()
+            .filter(|operation| operation.kind.launches())
             .map(Candidate::from_record)
             .chain(admitted.into_iter().filter_map(Candidate::from_admitted))
             .filter(|candidate| {
@@ -394,10 +413,15 @@ fn confirmed_source(
             attempt.operation_id == checkpoint.operation_id
                 && attempt.number == checkpoint.attempt
                 && attempt.status == AttemptStatus::Succeeded
-                && attempt.chat_confirmed
-                && attempt.reservation.executor_id == capture.executor_id
-                && attempt.reservation.chat_id.as_deref() == Some(capture.chat_id.as_str())
-                && attempt.reservation.turn_id == capture.source_turn_id
+                && match &attempt.reservation {
+                    Some(reservation) => {
+                        attempt.chat_confirmed
+                            && reservation.executor_id == capture.executor_id
+                            && reservation.chat_id.as_deref() == Some(capture.chat_id.as_str())
+                            && reservation.turn_id == capture.source_turn_id
+                    }
+                    None => !run.semantics.is_v1(),
+                }
         });
     if !confirmed {
         return Err(blocked(

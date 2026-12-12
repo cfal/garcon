@@ -18,6 +18,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     script::{ScriptStepReply, ScriptStepRequest},
     start_selection::{ResolvedModelSelection, ResolvedStartSelection},
+    workflow_workspace::{WorkflowWorkspaceCall, WorkflowWorkspaceResult},
     workflows::{
         WorkflowBundle, WorkflowCause, WorkflowData, WorkflowOperationKind,
         WorkflowOperationStatus, WorkflowSemanticsVersion, WorkflowTarget, WorkflowValidateRequest,
@@ -37,8 +38,8 @@ use garcon_stores::workflows::{
     errors::WorkflowStoreErrorKind,
     identity::operation_id,
     records::{
-        AbandonRequest, AddOperationRequest, AttemptRecord, AttemptStatus, CommitOutcome,
-        DecideRequest, JournalCommit, JournalEventKind, NewOperation, OpenedJournal,
+        AbandonRequest, AddOperationRequest, AttemptRecord, AttemptStatus, CheckpointCapture,
+        CommitOutcome, DecideRequest, JournalCommit, JournalEventKind, NewOperation, OpenedJournal,
         OperationRecord, PinnedBundle, Receipt, RetryRequest, RunBudget, RunConsent, RunDetail,
         RunSnapshot, RunSource, RunStatus, RunTargets, RunTerminal, StartRunRequest, StopRequest,
     },
@@ -54,7 +55,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     super::evaluation_worker::EvaluationBudget,
-    DriverDeps, WorkflowDriver,
+    DriverDeps, WorkflowDriver, WorkspaceWorkflowOperations,
     ports::{
         AdmissionGeneration, ApprovedLaunch, LaunchAdmission, LaunchCheck, ManagedExecution,
         SignalScriptExecutor, TurnEvents,
@@ -66,6 +67,7 @@ mod races;
 mod recovery;
 mod signals;
 mod timers;
+mod workspace;
 
 const RUN: &str = "run-1";
 const EXECUTOR: &str = "local";
@@ -146,6 +148,7 @@ fn agent_launch(executor_id: &str, agent_id: &str, model: &str) -> ApprovedLaunc
         project_path: "/synthetic/project".into(),
         requested_project_path: "/synthetic/project".into(),
         agent_id: agent_id.into(),
+        script_permissions: None,
         selection: ResolvedStartSelection {
             model_selection: ResolvedModelSelection {
                 model: model.into(),
@@ -430,7 +433,11 @@ impl FakeManaged {
             .map(|page| page.items)
             .unwrap_or_default();
         let claimed = attempts.iter().any(|attempt| {
-            attempt.status == AttemptStatus::Claimed && attempt.reservation.turn_id == turn.turn_id
+            attempt.status == AttemptStatus::Claimed
+                && attempt
+                    .reservation
+                    .as_ref()
+                    .is_some_and(|reservation| reservation.turn_id == turn.turn_id)
         });
         let fence = dispatched.fence.clone();
         let index = self.dispatched.borrow().len();
@@ -607,6 +614,7 @@ pub(super) struct Harness {
     admission: Rc<FakeAdmission>,
     allocation_fails: Rc<Cell<bool>>,
     clock: Rc<ManualClock>,
+    workspace: Rc<FakeWorkspace>,
     driver: Rc<WorkflowDriver>,
 }
 
@@ -615,6 +623,45 @@ struct Composed {
     managed: Rc<FakeManaged>,
     admission: Rc<FakeAdmission>,
     allocation_fails: Rc<Cell<bool>>,
+    workspace: Rc<FakeWorkspace>,
+}
+
+#[derive(Default)]
+pub(crate) struct FakeWorkspace {
+    calls: RefCell<Vec<WorkflowWorkspaceCall>>,
+    hold: RefCell<Option<oneshot::Receiver<()>>>,
+}
+
+#[async_trait(?Send)]
+impl WorkspaceWorkflowOperations for FakeWorkspace {
+    async fn execute(
+        &self,
+        call: &WorkflowWorkspaceCall,
+        _: &str,
+        _: &CancellationToken,
+    ) -> ExecutionOperationResult<(WorkflowWorkspaceResult, Option<CheckpointCapture>)> {
+        self.calls.borrow_mut().push(call.clone());
+        let hold = self.hold.borrow_mut().take();
+        if let Some(hold) = hold {
+            let _ = hold.await;
+        }
+        let WorkflowWorkspaceCall::ListChats { limit, offset, .. } = call else {
+            return Err(revoked().into());
+        };
+        Ok((
+            WorkflowWorkspaceResult::ListChats {
+                items: vec![],
+                page: garcon_contract::workflow_workspace::WorkflowPage {
+                    offset: *offset,
+                    limit: *limit,
+                    total: 0,
+                    has_more: false,
+                    next_offset: None,
+                },
+            },
+            None,
+        ))
+    }
 }
 
 async fn open_journal(dir: &Path) -> (Rc<WorkflowJournal>, OpenedJournal) {
@@ -651,12 +698,14 @@ fn compose(
         signal_scripts: Rc::default(),
     });
     let admission = Rc::new(FakeAdmission::default());
+    let workspace = Rc::new(FakeWorkspace::default());
     let allocation_fails = Rc::new(Cell::new(false));
     let next_chat = Rc::new(Cell::new(1_700_000_000_000_001u64));
     let next_id = Rc::new(Cell::new(0u64));
     let deps = DriverDeps {
         journal: journal.clone(),
         clock,
+        workspace: workspace.clone(),
         managed: managed.clone(),
         admission: admission.clone(),
         allocate_chat_id: Rc::new({
@@ -684,6 +733,7 @@ fn compose(
         managed,
         admission,
         allocation_fails,
+        workspace,
     }
 }
 
@@ -709,6 +759,7 @@ impl Harness {
             managed,
             admission,
             allocation_fails,
+            workspace,
         } = compose(&journal, budget, clock.clone());
         Self {
             dir,
@@ -717,6 +768,7 @@ impl Harness {
             admission,
             allocation_fails,
             clock,
+            workspace,
             driver,
         }
     }

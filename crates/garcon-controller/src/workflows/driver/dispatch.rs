@@ -119,6 +119,10 @@ impl SignalScriptExecutor for PinnedSignalExecutor {
                     && chat.agent_ownership_epoch == occurrence.agent_ownership_epoch
             })
             && start
+                .transcript_service
+                .active_run_id(chat_id)
+                .is_none_or(|run_id| run_id == occurrence.turn.turn_id)
+            && start
                 .transcript_store
                 .existing_current_view(chat_id)
                 .ok()

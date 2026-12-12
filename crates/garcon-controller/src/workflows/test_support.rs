@@ -212,6 +212,24 @@ impl WorkflowEvaluator for FixedProgramEvaluator {
 pub(crate) struct RefusingManagedExecution;
 
 #[async_trait(?Send)]
+impl super::driver::WorkspaceWorkflowOperations for RefusingManagedExecution {
+    async fn execute(
+        &self,
+        _: &garcon_contract::workflow_workspace::WorkflowWorkspaceCall,
+        _: &str,
+        _: &tokio_util::sync::CancellationToken,
+    ) -> garcon_interface::resources::ExecutorResult<(
+        garcon_contract::workflow_workspace::WorkflowWorkspaceResult,
+        Option<garcon_stores::workflows::records::CheckpointCapture>,
+    )> {
+        Err(garcon_base::domain_error::DomainError::new_validation(
+            "Unexpected workflow workspace operation",
+        )
+        .into())
+    }
+}
+
+#[async_trait(?Send)]
 impl ManagedExecution for RefusingManagedExecution {
     fn watch(
         &self,

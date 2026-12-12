@@ -177,7 +177,10 @@ fn an_extension_before_an_exhausted_probe_only_charges_the_real_dispatch() {
         let attempts = harness.attempts().await;
         assert_eq!(attempts.len(), 1);
         assert_eq!(attempts[0].status, AttemptStatus::Succeeded);
-        assert_eq!(attempts[0].reservation.turn_id, dispatched.turn.turn_id);
+        assert_eq!(
+            attempts[0].reservation.as_ref().unwrap().turn_id,
+            dispatched.turn.turn_id
+        );
         assert_eq!(run.summary.budget.launches_used, 1);
         assert_eq!(harness.managed.count(), 1);
         assert_eq!(harness.admission.calls.get(), 2);

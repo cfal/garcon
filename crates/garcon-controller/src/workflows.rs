@@ -53,7 +53,8 @@ use tokio_util::task::TaskTracker;
 use crate::chat_surface::StartedChatSurface;
 use authoring::{AUTHORING_BUDGET, WorkflowAuthoringService};
 use driver::{
-    DriverDeps, WorkflowDriver, dispatch::ManagedExecutionAdapter, ports::LaunchAdmission,
+    DriverDeps, WorkflowDriver, WorkspaceWorkflowAdapter, dispatch::ManagedExecutionAdapter,
+    ports::LaunchAdmission,
 };
 use evaluator::{LuaWorkflowEvaluator, WorkflowEvaluator};
 use launch::{
@@ -312,6 +313,11 @@ fn compose_live(
     let driver = WorkflowDriver::new(DriverDeps {
         journal: journal.clone(),
         clock,
+        workspace: Rc::new(WorkspaceWorkflowAdapter {
+            registry: registry.clone(),
+            projector: chats.execution.start_commands.projector.projector.clone(),
+            forks: chats.fork_handoff.fork.clone(),
+        }),
         managed,
         admission: Rc::new(WorkspaceLaunchAdmission { launch }) as Rc<dyn LaunchAdmission>,
         allocate_chat_id: Rc::new(move || chat_ids.allocate(|id| registry.has_chat(id))),

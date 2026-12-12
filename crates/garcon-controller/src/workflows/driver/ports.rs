@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     script::{ScriptStepReply, ScriptStepRequest},
+    script_permissions::ScriptPermissions,
     start_selection::ResolvedStartSelection,
     workflows::WorkflowAction,
 };
@@ -47,6 +48,7 @@ pub(crate) struct ApprovedLaunch {
     pub(crate) requested_project_path: String,
     pub(crate) agent_id: String,
     pub(crate) selection: ResolvedStartSelection,
+    pub(crate) script_permissions: Option<ScriptPermissions>,
     pub(crate) generation: AdmissionGeneration,
 }
 
@@ -57,6 +59,7 @@ impl ApprovedLaunch {
             && self.requested_project_path == other.requested_project_path
             && self.agent_id == other.agent_id
             && self.selection == other.selection
+            && self.script_permissions == other.script_permissions
     }
 }
 

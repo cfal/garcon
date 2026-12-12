@@ -9,6 +9,8 @@ mod recovery;
 mod signal_scripts;
 mod snapshot;
 mod timers;
+mod workspace;
+pub(crate) use workspace::{WorkspaceWorkflowAdapter, WorkspaceWorkflowOperations};
 
 use std::{
     cell::{Cell, RefCell},
@@ -47,10 +49,12 @@ pub(crate) const LIVE_EVALUATION_BUDGET: EvaluationBudget = EvaluationBudget {
     queued: 2,
 };
 const DISPATCH_DRAIN_GRACE: Duration = Duration::from_secs(5);
+const WORKSPACE_CONCURRENCY: usize = 4;
 
 pub(crate) struct DriverDeps {
     pub(crate) journal: Rc<WorkflowJournal>,
     pub(crate) clock: Rc<dyn Clock>,
+    pub(crate) workspace: Rc<dyn WorkspaceWorkflowOperations>,
     pub(crate) managed: Rc<dyn ManagedExecution>,
     pub(crate) admission: Rc<dyn LaunchAdmission>,
     pub(crate) allocate_chat_id: Rc<dyn Fn() -> Result<ChatId, AllocationError>>,
@@ -84,11 +88,13 @@ pub(crate) struct WorkflowDriver {
     gate: Semaphore,
     passes: RefCell<HashMap<String, Rc<Cell<bool>>>>,
     attempts: RefCell<HashMap<AttemptKey, Rc<LiveAttempt>>>,
+    workspace_calls: RefCell<HashMap<String, CancellationToken>>,
     fences: RefCell<HashMap<String, Rc<Fence>>>,
     timer_changed: Notify,
     timer_started: Cell<bool>,
     sealed: Cell<bool>,
     tasks: TaskTracker,
+    workspace_gate: Semaphore,
     cancel: CancellationToken,
     logger: ScopedLogger,
 }
@@ -116,11 +122,13 @@ impl WorkflowDriver {
             gate: Semaphore::new(budget.queued),
             passes: RefCell::default(),
             attempts: RefCell::default(),
+            workspace_calls: RefCell::default(),
             fences: RefCell::default(),
             timer_changed: Notify::new(),
             timer_started: Cell::new(false),
             sealed: Cell::new(false),
             tasks: TaskTracker::new(),
+            workspace_gate: Semaphore::new(WORKSPACE_CONCURRENCY),
             cancel: CancellationToken::new(),
             logger: create_logger("workflows:driver"),
         })
@@ -227,6 +235,12 @@ impl WorkflowDriver {
             }
         }
         join_all(turns.iter().map(|turn| self.stop_turn(turn))).await;
+    }
+
+    pub(crate) fn cancel_workspace_call(&self, run_id: &str) {
+        if let Some(call) = self.workspace_calls.borrow().get(run_id) {
+            call.cancel();
+        }
     }
 
     pub(crate) fn seal(&self) {

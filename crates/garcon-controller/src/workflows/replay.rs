@@ -294,6 +294,12 @@ fn success(
                 complete: true,
             })
         }
+        WorkflowOperationKind::Workspace => {
+            let result: garcon_contract::workflow_workspace::WorkflowWorkspaceResult =
+                serde_json::from_value(value.clone())
+                    .map_err(|_| mismatch("The recorded workspace result has the wrong shape."))?;
+            Ok(WorkflowObservation::Workspace { result })
+        }
         _ => Err(mismatch(
             "The recorded success has the wrong kind, checkpoint or completion evidence.",
         )),

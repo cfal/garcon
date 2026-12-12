@@ -876,6 +876,7 @@ impl WorkflowRuns for WorkflowRunService {
             })
             .await
             .map_err(store_error)?;
+        self.driver.cancel_workspace_call(&body.run_id);
         self.driver
             .cancel_claimed(
                 stopped
@@ -930,6 +931,7 @@ impl WorkflowRuns for WorkflowRunService {
             })
             .await
             .map_err(store_error)?;
+        self.driver.cancel_workspace_call(&body.run_id);
         self.driver.cancel_claimed(abandoned.result.claimed).await;
         drop(fence);
         Ok(run_view(&abandoned.run))
