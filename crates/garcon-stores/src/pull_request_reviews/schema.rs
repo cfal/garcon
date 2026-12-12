@@ -25,6 +25,28 @@ CREATE TABLE IF NOT EXISTS pr_connections (
   repository_name TEXT NOT NULL
 ) STRICT;
 CREATE UNIQUE INDEX IF NOT EXISTS pr_connections_identity ON pr_connections(executor_id, repository_host, repository_name);
+CREATE TABLE IF NOT EXISTS pr_workflow_triggers (
+  id TEXT PRIMARY KEY,
+  connection_id TEXT NOT NULL REFERENCES pr_connections(id) UNIQUE,
+  generation INTEGER NOT NULL CHECK (generation > 0),
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  grant_json TEXT NOT NULL,
+  baseline_json TEXT,
+  observations_json TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS pr_workflow_claims (
+  id TEXT PRIMARY KEY,
+  trigger_id TEXT NOT NULL REFERENCES pr_workflow_triggers(id),
+  generation INTEGER NOT NULL,
+  number INTEGER NOT NULL CHECK (number > 0),
+  head_sha TEXT NOT NULL,
+  claimed_at_ms INTEGER NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('claimed', 'started', 'refused', 'unknown')),
+  run_id TEXT,
+  UNIQUE (trigger_id, number, head_sha),
+  CHECK ((state = 'started') = (run_id IS NOT NULL))
+) STRICT;
+CREATE INDEX IF NOT EXISTS pr_workflow_claims_quota ON pr_workflow_claims(trigger_id, claimed_at_ms);
 CREATE TABLE IF NOT EXISTS review_pulls (
   repository_id TEXT NOT NULL REFERENCES review_repositories(id) ON DELETE CASCADE,
   number INTEGER NOT NULL,

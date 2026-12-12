@@ -106,6 +106,7 @@ pub mod prompt_refinement;
 mod properties;
 pub mod pull_request_browser;
 pub mod pull_request_reviews;
+pub mod pull_request_trigger;
 pub mod queue_state;
 pub mod request_json;
 pub mod run_or_steer;

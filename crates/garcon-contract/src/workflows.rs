@@ -54,7 +54,7 @@ pub fn workflow_data_digest(data: &WorkflowData) -> String {
     )
 }
 
-fn read_data<'de, D: Deserializer<'de>>(d: D) -> Result<WorkflowData, D::Error> {
+pub(crate) fn read_data<'de, D: Deserializer<'de>>(d: D) -> Result<WorkflowData, D::Error> {
     let record = BTreeMap::<String, RequestJson>::deserialize(d)?;
     if !record
         .values()

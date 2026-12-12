@@ -9,6 +9,8 @@ pub mod scan_commands;
 mod schema;
 pub mod selection;
 pub mod store;
+pub mod trigger_policy;
+pub mod triggers;
 
 #[cfg(test)]
 mod test_fixtures;

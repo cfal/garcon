@@ -1,0 +1,56 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::workflows::{WorkflowBudget, WorkflowData, WorkflowTarget};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PullRequestEventField {
+    Repository,
+    Number,
+    ObservedHead,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PullRequestTriggerConfig {
+    pub connection_id: String,
+    pub definition_id: String,
+    pub revision: u32,
+    pub target: WorkflowTarget,
+    pub budget: WorkflowBudget,
+    #[serde(deserialize_with = "crate::workflows::read_data")]
+    pub fixed_inputs: WorkflowData,
+    pub event_inputs: BTreeMap<String, PullRequestEventField>,
+    pub filters: PullRequestTriggerFilters,
+    pub debounce_minutes: u32,
+    pub daily_limit: u32,
+    pub max_firings: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PullRequestTriggerFilters {
+    pub skip_drafts: bool,
+    pub trusted_authors_only: bool,
+    pub only_when_review_requested: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PullRequestTriggerExclusion {
+    Draft,
+    Fork,
+    UntrustedAuthor,
+    ReviewNotRequested,
+    InvalidEvent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestTriggerMatch {
+    pub number: u32,
+    pub observed_head: String,
+    pub exclusion: Option<PullRequestTriggerExclusion>,
+}
