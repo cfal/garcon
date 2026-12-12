@@ -76,6 +76,7 @@ pub mod garcon_ticket_command;
 pub mod garcon_ticket_result;
 pub mod garcon_workflow_signal;
 pub mod script_frame;
+pub mod script_result;
 pub mod generation_prompts;
 pub mod generation_test_contracts;
 pub mod gh;
