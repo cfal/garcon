@@ -16,8 +16,8 @@ use garcon_contract::{
     workflows::{
         WORKFLOW_DATA_MAX_DEPTH, WorkflowActionKind, WorkflowBudget, WorkflowData,
         WorkflowDiagnostic, WorkflowFieldError, WorkflowFieldProblem, WorkflowPreviewResponse,
-        WorkflowProgram, WorkflowSeverity, WorkflowTarget, workflow_json_digest,
-        workflow_record_errors,
+        WorkflowProgram, WorkflowSemanticsVersion, WorkflowSeverity, WorkflowTarget,
+        workflow_json_digest, workflow_record_errors,
     },
 };
 use garcon_execution::agent_start_selection_service::AgentStartSelectionService;
@@ -29,7 +29,6 @@ use garcon_stores::{
     settings::{SettingsChange, SettingsStore},
     workflows::records::RunTargets,
 };
-use garcon_workflows::SEMANTICS_VERSION;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::time::Instant;
@@ -216,6 +215,7 @@ impl LaunchContext for WorkspaceLaunchContext {
 
 pub(crate) struct LaunchRequest<'a> {
     pub(crate) program: &'a WorkflowProgram,
+    pub(crate) semantics: WorkflowSemanticsVersion,
     pub(crate) bundle_digest: &'a str,
     pub(crate) inputs_digest: &'a str,
     pub(crate) target: &'a WorkflowTarget,
@@ -227,6 +227,7 @@ pub(crate) struct LaunchPlan {
     pub(crate) preview: LaunchPreview,
     pub(crate) inputs_digest: String,
     launch_identity: String,
+    semantics: WorkflowSemanticsVersion,
 }
 
 impl LaunchPlan {
@@ -292,7 +293,7 @@ impl LaunchPlan {
             preview_digest,
             bundle_digest: bundle_digest.to_owned(),
             inputs_digest: self.inputs_digest.clone(),
-            semantics_version: SEMANTICS_VERSION.to_owned(),
+            semantics_version: self.semantics.as_str().to_owned(),
             actions: self.preview.actions.clone(),
             fork_pairs: self.preview.fork_pairs.clone(),
             requires_bypass_confirmation: self.preview.requires_bypass_confirmation,
@@ -338,6 +339,7 @@ pub(crate) async fn plan_launch(
     let defaults = context.execution_defaults();
     let mut preview = resolve_launch_preview(&PreviewContext {
         program: request.program,
+        semantics: request.semantics,
         target: request.target,
         defaults: &defaults,
         catalogs: &catalogs,
@@ -352,6 +354,7 @@ pub(crate) async fn plan_launch(
         .extend(check_inputs(request.program, request.inputs));
     let inputs_digest = request.inputs_digest.to_owned();
     let launch_identity = launch_identity_digest(
+        request.semantics,
         request.bundle_digest,
         &inputs_digest,
         request.target,
@@ -370,6 +373,7 @@ pub(crate) async fn plan_launch(
         preview,
         inputs_digest,
         launch_identity,
+        semantics: request.semantics,
     })
 }
 
@@ -386,11 +390,11 @@ pub(crate) async fn verified_snapshot_plan(
     context: &dyn LaunchContext,
     snapshot: &RunSnapshot,
 ) -> Result<LaunchPlan, DomainError> {
-    if snapshot.evaluator_version != SEMANTICS_VERSION {
+    let Some(semantics) = WorkflowSemanticsVersion::from_tag(&snapshot.evaluator_version) else {
         return Err(conflict(
             "This run was started by an unsupported workflow evaluator version.",
         ));
-    }
+    };
     let initial = WorkflowBudget {
         max_launches: snapshot.budget.launches,
     };
@@ -398,6 +402,7 @@ pub(crate) async fn verified_snapshot_plan(
         context,
         &LaunchRequest {
             program: &snapshot.program,
+            semantics,
             bundle_digest: &snapshot.bundle_digest,
             inputs_digest: &snapshot.inputs_digest,
             target: &snapshot.target,
@@ -638,9 +643,12 @@ struct ActionIdentity<'a> {
     agent_id: Option<&'a str>,
     selection: Option<&'a ResolvedStartSelection>,
     provider_revision: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    script_permissions: Option<&'a garcon_contract::script_permissions::ScriptPermissions>,
 }
 
 fn launch_identity_digest(
+    semantics: WorkflowSemanticsVersion,
     bundle_digest: &str,
     inputs_digest: &str,
     target: &WorkflowTarget,
@@ -648,7 +656,7 @@ fn launch_identity_digest(
     fork_capabilities: &ForkCapabilities,
 ) -> Result<String, serde_json::Error> {
     let identity = LaunchIdentity {
-        semantics_version: SEMANTICS_VERSION,
+        semantics_version: semantics.as_str(),
         bundle_digest,
         inputs_digest,
         target_executor_id: &target.executor_id,
@@ -666,6 +674,7 @@ fn launch_identity_digest(
                     agent_id: agent.map(|agent| agent.agent_id.as_str()),
                     selection: agent.map(|agent| &agent.selection),
                     provider_revision: agent.and_then(|agent| agent.provider_revision),
+                    script_permissions: action.target.script_permissions.as_ref(),
                 }
             })
             .collect(),

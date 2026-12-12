@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use garcon_contract::chat_modes::{PERMISSION_MODE_VALUES, THINKING_MODE_VALUES};
 use garcon_contract::garcon_workflow_signal::is_signal_name;
+use garcon_contract::script_permissions::{ScriptPermissionMode, ScriptPermissions};
 use garcon_contract::workflows::{
     WorkflowAction, WorkflowActionKind, WorkflowChoice, WorkflowDiagnostic, WorkflowFieldType,
     WorkflowProgram, WorkflowSchema, WorkflowSettings, WorkflowSourceRef,
@@ -52,7 +53,7 @@ const AGENT_FIELDS: [&str; 12] = [
     "api_provider_id",
     "model_endpoint_id",
 ];
-const AGENT_V2_FIELDS: [&str; 11] = [
+const AGENT_V2_FIELDS: [&str; 12] = [
     "name",
     "prompt",
     "signals",
@@ -64,6 +65,7 @@ const AGENT_V2_FIELDS: [&str; 11] = [
     "thinking_mode",
     "api_provider_id",
     "model_endpoint_id",
+    "script_permissions",
 ];
 const SHELL_FIELDS: [&str; 4] = ["id", "script", "executor_id", "project_path"];
 const SHELL_V2_FIELDS: [&str; 4] = ["name", "script", "executor_id", "project_path"];
@@ -323,7 +325,7 @@ fn settings(spec: &Spec<'_>, kind: WorkflowActionKind) -> mlua::Result<WorkflowS
     Ok(settings)
 }
 
-fn declare(lua: &Lua, host: &Host, action: WorkflowAction) -> mlua::Result<ActionHandle> {
+fn declare(lua: &Lua, host: &Host, mut action: WorkflowAction) -> mlua::Result<ActionHandle> {
     let mut declarations = host.declarations.borrow_mut();
     if declarations.actions.len() >= MAX_DECLARATIONS {
         return Err(host.located(
@@ -343,10 +345,14 @@ fn declare(lua: &Lua, host: &Host, action: WorkflowAction) -> mlua::Result<Actio
     }
     let encoded =
         serde_json::to_value(&action).map_err(|failure| host.located(lua, failure.to_string()))?;
+    let source = host.source_ref(lua);
+    if !host.bundle.semantics_version().is_v1() {
+        action.source = source.clone();
+    }
     let index = declarations.actions.len();
     declarations.actions.push(ActionDeclaration {
         action,
-        source: host.source_ref(lua),
+        source,
         digest: digest_of(&encoded),
     });
     Ok(ActionHandle(index))
@@ -397,7 +403,23 @@ fn agent(lua: &Lua, host: &Host, value: LuaValue) -> mlua::Result<ActionHandle> 
             )));
         }
     }
-    let settings = settings(&spec, WorkflowActionKind::Agent)?;
+    let mut settings = settings(&spec, WorkflowActionKind::Agent)?;
+    if !legacy {
+        let profile = spec.table.raw_get::<LuaValue>("script_permissions")?;
+        let profile = if profile.is_nil() {
+            ScriptPermissions::OFF
+        } else {
+            let fields = host.convert_record(lua, &profile, "script_permissions")?;
+            let value = serde_json::Value::Object(fields.into_iter().collect());
+            let profile =
+                serde_json::from_value(value).map_err(|error| spec.fail(error.to_string()))?;
+            ScriptPermissions::workflow_child(profile)
+        };
+        if !signals.is_empty() && profile.mode() != ScriptPermissionMode::Off {
+            return Err(spec.fail("a signal producer cannot enable ordinary script permissions"));
+        }
+        settings.script_permissions = Some(profile);
+    }
     declare(
         lua,
         host,
@@ -410,6 +432,7 @@ fn agent(lua: &Lua, host: &Host, value: LuaValue) -> mlua::Result<ActionHandle> 
             choices: Vec::new(),
             fork_sources,
             signals,
+            source: None,
         },
     )
 }
@@ -437,6 +460,7 @@ fn shell(lua: &Lua, host: &Host, value: LuaValue) -> mlua::Result<ActionHandle> 
             choices: Vec::new(),
             fork_sources: Vec::new(),
             signals: BTreeMap::new(),
+            source: None,
         },
     )
 }
@@ -487,6 +511,7 @@ fn user_decision(lua: &Lua, host: &Host, value: LuaValue) -> mlua::Result<Action
             choices,
             fork_sources: Vec::new(),
             signals: BTreeMap::new(),
+            source: None,
         },
     )
 }

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use garcon_contract::{
     chat_modes::PermissionMode,
+    script_permissions::ScriptPermissions,
     settings::RemoteExecutionDefaults,
     start_selection::{
         ExplicitModes, PreviewStartSelection, RequestedModelSelection, RequestedStartSelection,
@@ -9,8 +10,8 @@ use garcon_contract::{
     },
     workflows::{
         WorkflowAction, WorkflowActionKind, WorkflowBudget, WorkflowDiagnostic, WorkflowForkPair,
-        WorkflowForkSupport, WorkflowPreviewAction, WorkflowProgram, WorkflowSettings,
-        WorkflowSeverity, WorkflowTarget,
+        WorkflowForkSupport, WorkflowPreviewAction, WorkflowProgram, WorkflowSemanticsVersion,
+        WorkflowSettings, WorkflowSeverity, WorkflowTarget,
     },
 };
 use garcon_js::OptionalNullable;
@@ -24,6 +25,7 @@ pub(crate) struct LiteralAgent {
 
 pub(crate) struct PreviewContext<'a> {
     pub(crate) program: &'a WorkflowProgram,
+    pub(crate) semantics: WorkflowSemanticsVersion,
     pub(crate) target: &'a WorkflowTarget,
     pub(crate) defaults: &'a RemoteExecutionDefaults,
     pub(crate) catalogs: &'a BTreeMap<(String, String), Value>,
@@ -48,6 +50,7 @@ pub(crate) struct ResolvedTarget {
     pub(crate) project_path: String,
     pub(crate) requested_project_path: String,
     pub(crate) agent: Option<ResolvedAgent>,
+    pub(crate) script_permissions: Option<ScriptPermissions>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -103,12 +106,32 @@ pub(crate) fn resolve_launch_preview(context: &PreviewContext<'_>) -> LaunchPrev
         preview.actions.push(shown);
         preview.resolved.push(resolved);
     }
-    match declared_fork_pairs(context.program) {
-        Ok(declared) => {
-            preview.fork_pairs =
-                fork_pairs(&declared, &preview.resolved, &preview.fork_capabilities);
+    if context.semantics.is_v1() {
+        match declared_fork_pairs(context.program) {
+            Ok(declared) => {
+                preview.fork_pairs =
+                    fork_pairs(&declared, &preview.resolved, &preview.fork_capabilities);
+            }
+            Err(diagnostic) => preview.diagnostics.push(diagnostic),
         }
-        Err(diagnostic) => preview.diagnostics.push(diagnostic),
+    } else {
+        let modes: BTreeSet<_> = preview
+            .resolved
+            .iter()
+            .filter_map(|action| {
+                (action.target.kind == WorkflowActionKind::Agent)
+                    .then_some(action.target.agent.as_ref()?.selection.permission_mode)
+            })
+            .map(permission_rank)
+            .collect();
+        if modes.len() > 1 {
+            preview.diagnostics.push(WorkflowDiagnostic {
+                severity: WorkflowSeverity::Warning,
+                code: "workflow-mixed-fork-permissions".into(),
+                message: "A compatible fork may carry history from an agent with fewer tool permissions into the approved destination with more permissions.".into(),
+                source: None,
+            });
+        }
     }
     preview
 }
@@ -166,6 +189,7 @@ fn resolve_action(
     let mut shown = WorkflowSettings {
         executor_id: Some(executor_id.clone()),
         project_path: Some(project_path.clone()),
+        script_permissions: declared.script_permissions.clone(),
         ..WorkflowSettings::default()
     };
     let selection = match action.kind {
@@ -215,6 +239,7 @@ fn resolve_action(
         }
         WorkflowActionKind::UserDecision => None,
     };
+    let script_permissions = shown.script_permissions.clone();
     let (shown_executor, shown_project) = if effectful {
         (shown.executor_id.clone(), shown.project_path.clone())
     } else {
@@ -223,6 +248,15 @@ fn resolve_action(
     };
     shown.executor_id = shown_executor;
     shown.project_path = shown_project;
+    let native_point_fork =
+        (!context.semantics.is_v1() && action.kind == WorkflowActionKind::Agent).then(|| {
+            selection.as_ref().is_some_and(|agent| {
+                context
+                    .catalogs
+                    .get(&(executor_id.clone(), agent.agent_id.clone()))
+                    .is_some_and(|catalog| supports_native_point(catalog, &agent.agent_id))
+            })
+        });
     Some((
         WorkflowPreviewAction {
             action_id: action.id.clone(),
@@ -235,6 +269,7 @@ fn resolve_action(
             } else {
                 0
             },
+            native_point_fork,
         },
         ResolvedAction {
             target: ResolvedTarget {
@@ -244,6 +279,7 @@ fn resolve_action(
                 project_path,
                 requested_project_path,
                 agent: selection,
+                script_permissions,
             },
             requires_bypass,
         },
@@ -410,13 +446,17 @@ fn fork_capabilities(catalogs: &BTreeMap<(String, String), Value>) -> ForkCapabi
     catalogs
         .iter()
         .map(|((executor_id, agent_id), catalog)| {
-            let capable = require_catalog_agent(catalog, agent_id).is_ok_and(|agent| {
-                let flag = |name: &str| agent.as_value()[name].as_bool() == Some(true);
-                flag("supportsFork") && flag("supportsForkAtMessage")
-            });
+            let capable = supports_native_point(catalog, agent_id);
             ((executor_id.clone(), agent_id.clone()), capable)
         })
         .collect()
+}
+
+fn supports_native_point(catalog: &Value, agent_id: &str) -> bool {
+    require_catalog_agent(catalog, agent_id).is_ok_and(|agent| {
+        let flag = |name: &str| agent.as_value()[name].as_bool() == Some(true);
+        flag("supportsFork") && flag("supportsForkAtMessage")
+    })
 }
 
 struct DeclaredForkPair<'a> {

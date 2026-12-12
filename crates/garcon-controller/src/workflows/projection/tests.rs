@@ -45,6 +45,7 @@ fn program() -> WorkflowProgram {
         choices,
         fork_sources: Vec::new(),
         signals: BTreeMap::new(),
+        source: None,
     };
     WorkflowProgram {
         name: "Example".into(),
@@ -923,6 +924,7 @@ fn repeated_wide_decisions_are_projected_within_the_pending_budget() {
         choices: vec![wide.clone()],
         fork_sources: Vec::new(),
         signals: BTreeMap::new(),
+        source: None,
     }];
     let bundle = draft_bundle();
     live.block(live.journal.start_run(StartRunRequest {

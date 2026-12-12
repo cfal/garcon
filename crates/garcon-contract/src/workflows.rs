@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 
 use crate::chat_modes::{PermissionMode, ThinkingMode};
 use crate::request_json::RequestJson;
+use crate::script_permissions::ScriptPermissions;
 use crate::workflow_workspace::WorkflowWorkspaceResult;
 
 mod record_validation;
@@ -265,6 +266,8 @@ pub struct WorkflowSettings {
     pub api_provider_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_endpoint_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_permissions: Option<ScriptPermissions>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -280,6 +283,8 @@ pub struct WorkflowAction {
     pub choices: Vec<WorkflowChoice>,
     pub fork_sources: Vec<String>,
     pub signals: BTreeMap<String, WorkflowSchema>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<WorkflowSourceRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -616,6 +621,8 @@ pub struct WorkflowPreviewAction {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub script: Option<String>,
     pub max_activations: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_point_fork: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

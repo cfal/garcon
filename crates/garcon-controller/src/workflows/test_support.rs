@@ -167,6 +167,7 @@ pub(crate) fn agent_program() -> WorkflowProgram {
             choices: Vec::new(),
             fork_sources: Vec::new(),
             signals: BTreeMap::new(),
+            source: None,
         }],
     }
 }
@@ -212,7 +213,11 @@ pub(crate) struct RefusingManagedExecution;
 
 #[async_trait(?Send)]
 impl ManagedExecution for RefusingManagedExecution {
-    fn watch(&self, turn: ManagedTurnKey) -> Result<Box<dyn TurnEvents>, ManagedWatchError> {
+    fn watch(
+        &self,
+        turn: ManagedTurnKey,
+        _: garcon_execution::managed_operation::ManagedSignalIntake,
+    ) -> Result<Box<dyn TurnEvents>, ManagedWatchError> {
         Err(ManagedWatchError::AlreadyWatched {
             chat_id: turn.chat_id.to_string(),
         })

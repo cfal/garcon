@@ -3,6 +3,7 @@ use garcon_contract::{
     workflows::workflow_data_digest,
     workflows::{WorkflowAction, WorkflowFieldType, WorkflowSchema, WorkflowSettings},
 };
+use garcon_workflows::SEMANTICS_VERSION;
 use serde_json::json;
 
 use super::*;
@@ -36,6 +37,7 @@ fn action(id: &str, kind: WorkflowActionKind) -> WorkflowAction {
         choices: Vec::new(),
         fork_sources: Vec::new(),
         signals: BTreeMap::new(),
+        source: None,
     }
 }
 
@@ -79,6 +81,7 @@ async fn plan(
         context,
         &LaunchRequest {
             program: &program(),
+            semantics: WorkflowSemanticsVersion::V1,
             bundle_digest: "sha256:bundle",
             inputs_digest: &workflow_data_digest(inputs),
             target,
@@ -194,6 +197,7 @@ async fn plan_inputs(schema: WorkflowSchema, values: Value) -> (bool, Vec<String
         &context,
         &LaunchRequest {
             program: &declared,
+            semantics: WorkflowSemanticsVersion::V1,
             bundle_digest: "sha256:bundle",
             inputs_digest: &workflow_data_digest(&values),
             target: &target(),
@@ -465,6 +469,7 @@ async fn resolves_folders_only_on_their_own_executor_and_within_bounds() {
         &context,
         &LaunchRequest {
             program: &decisions_only,
+            semantics: WorkflowSemanticsVersion::V1,
             bundle_digest: "sha256:bundle",
             inputs_digest: &workflow_data_digest(&values),
             target: &target(),
@@ -489,6 +494,7 @@ async fn resolves_folders_only_on_their_own_executor_and_within_bounds() {
         &context,
         &LaunchRequest {
             program: &wide,
+            semantics: WorkflowSemanticsVersion::V1,
             bundle_digest: "sha256:bundle",
             inputs_digest: &workflow_data_digest(&values),
             target: &target(),

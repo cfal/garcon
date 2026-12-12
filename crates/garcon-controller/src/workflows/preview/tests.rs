@@ -47,6 +47,7 @@ fn action(id: &str, kind: WorkflowActionKind) -> WorkflowAction {
         choices: Vec::new(),
         fork_sources: Vec::new(),
         signals: BTreeMap::new(),
+        source: None,
     }
 }
 
@@ -82,6 +83,7 @@ fn preview_for(
 ) -> LaunchPreview {
     resolve_launch_preview(&PreviewContext {
         program,
+        semantics: WorkflowSemanticsVersion::V1,
         target,
         defaults,
         catalogs,

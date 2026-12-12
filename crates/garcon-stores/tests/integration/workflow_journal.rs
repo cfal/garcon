@@ -245,6 +245,7 @@ fn review_action() -> WorkflowAction {
         kind: WorkflowActionKind::UserDecision,
         prompt: Some("Synthetic instruction.".into()),
         script: None,
+        source: None,
         settings: Default::default(),
         choices: vec![
             choice("approved", &[]),
@@ -2808,6 +2809,7 @@ fn pending_decisions_are_a_byte_bounded_prefix_that_advances_as_decisions_settle
         kind: WorkflowActionKind::UserDecision,
         prompt: Some("Synthetic instruction.".into()),
         script: None,
+        source: None,
         settings: Default::default(),
         choices,
         fork_sources: Vec::new(),

@@ -1,5 +1,6 @@
 import type { JsonObject, JsonValue } from './json.js';
 import type { PermissionMode, ThinkingMode } from './chat-modes.js';
+import type { ScriptPermissions } from './script-permissions.js';
 
 export type WorkflowSemanticsVersion = 'garcon-workflows/1 lua-5.4' | 'garcon-workflows/2 lua-5.4';
 
@@ -38,6 +39,7 @@ export interface WorkflowSettings {
   thinkingMode?: ThinkingMode;
   apiProviderId?: string;
   modelEndpointId?: string;
+  scriptPermissions?: ScriptPermissions;
 }
 
 export interface WorkflowAction {
@@ -49,6 +51,7 @@ export interface WorkflowAction {
   choices: WorkflowChoice[];
   forkSources: string[];
   signals: Record<string, WorkflowSchema>;
+  source?: WorkflowSourceRef;
 }
 
 export interface WorkflowProgram {
@@ -214,6 +217,7 @@ export interface WorkflowPreviewAction extends WorkflowSettings {
   inherited: string[];
   script?: string;
   maxActivations: number;
+  nativePointFork?: boolean;
 }
 export interface WorkflowPreviewResponse {
   previewDigest: string;

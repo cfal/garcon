@@ -11,8 +11,9 @@ use garcon_contract::{
         WorkflowDefinitionsResponse, WorkflowDiagnostic, WorkflowExtendBudgetRequest,
         WorkflowItemRequest, WorkflowLaunchSource, WorkflowOperationKind, WorkflowPreviewRequest,
         WorkflowPreviewResponse, WorkflowProgram, WorkflowPublishRequest, WorkflowRetryRequest,
-        WorkflowRun, WorkflowRunCommand, WorkflowRunDetail, WorkflowRunsResponse, WorkflowSeverity,
-        WorkflowStartRequest, WorkflowTarget, workflow_json_digest,
+        WorkflowRun, WorkflowRunCommand, WorkflowRunDetail, WorkflowRunsResponse,
+        WorkflowSemanticsVersion, WorkflowSeverity, WorkflowStartRequest, WorkflowTarget,
+        workflow_json_digest,
     },
 };
 use garcon_http::routes::workflows::{
@@ -31,13 +32,13 @@ use garcon_stores::workflows::{
         RunSnapshot, RunSource, SignalOutcome, StartRunRequest, StartedRun, StopRequest,
     },
 };
-use garcon_workflows::{SEMANTICS_VERSION, check_signal};
+use garcon_workflows::check_signal;
 use serde_json::Value;
 
 use super::{
     driver::WorkflowDriver,
     errors::{conflict, consent_required, invalid, not_found, preview_changed, store_error},
-    launch::{LaunchContext, LaunchPlan, LaunchRequest, plan_launch, verified_snapshot_plan},
+    launch::{LaunchContext, LaunchRequest, plan_launch, verified_snapshot_plan},
     program::ProgramValidator,
     projection::{
         decode_cursor, definition_summary_view, definition_view, encode_cursor, run_page_view,
@@ -212,29 +213,6 @@ impl WorkflowRunService {
         }
     }
 
-    async fn plan(
-        &self,
-        program: &WorkflowProgram,
-        bundle_digest: &str,
-        inputs_digest: &str,
-        target: &WorkflowTarget,
-        inputs: &garcon_contract::workflows::WorkflowData,
-        budget: &WorkflowBudget,
-    ) -> Result<LaunchPlan, DomainError> {
-        plan_launch(
-            self.launch.as_ref(),
-            &LaunchRequest {
-                program,
-                bundle_digest,
-                inputs_digest,
-                target,
-                inputs,
-                budget,
-            },
-        )
-        .await
-    }
-
     async fn run_view(&self, run_id: &str) -> ExecutorResult<WorkflowRun> {
         let summary = self
             .journal
@@ -386,13 +364,14 @@ impl WorkflowRuns for WorkflowRunService {
         let inputs_digest = data_digest.ok_or_else(missing_inputs_digest)?;
         check_budget(&body.budget)?;
         let (_, bundle) = self.source(body.source).await?;
-        let (program, _) = self.program(request, bundle).await?;
+        let (program, bundle) = self.program(request, bundle).await?;
+        let semantics = bundle.semantics_version;
         let Some(source_program) = &program.program else {
             return Ok(WorkflowPreviewResponse {
                 preview_digest: String::new(),
                 bundle_digest: program.bundle_digest,
                 inputs_digest,
-                semantics_version: SEMANTICS_VERSION.to_owned(),
+                semantics_version: semantics.as_str().to_owned(),
                 actions: Vec::new(),
                 fork_pairs: Vec::new(),
                 requires_bypass_confirmation: false,
@@ -400,16 +379,19 @@ impl WorkflowRuns for WorkflowRunService {
                 diagnostics: program.diagnostics,
             });
         };
-        let plan = self
-            .plan(
-                source_program,
-                &program.bundle_digest,
-                &inputs_digest,
-                &body.target,
-                &body.inputs,
-                &body.budget,
-            )
-            .await?;
+        let plan = plan_launch(
+            self.launch.as_ref(),
+            &LaunchRequest {
+                program: source_program,
+                semantics,
+                bundle_digest: &program.bundle_digest,
+                inputs_digest: &inputs_digest,
+                target: &body.target,
+                inputs: &body.inputs,
+                budget: &body.budget,
+            },
+        )
+        .await?;
         Ok(plan.response(
             plan.preview_digest(&body.budget),
             &program.bundle_digest,
@@ -449,16 +431,20 @@ impl WorkflowRuns for WorkflowRunService {
         let Some(source_program) = program.program else {
             return Err(preview_changed().into());
         };
-        let plan = self
-            .plan(
-                &source_program,
-                &program.bundle_digest,
-                &inputs_digest,
-                &body.target,
-                &body.inputs,
-                &body.budget,
-            )
-            .await?;
+        let semantics = bundle.semantics_version;
+        let plan = plan_launch(
+            self.launch.as_ref(),
+            &LaunchRequest {
+                program: &source_program,
+                semantics,
+                bundle_digest: &program.bundle_digest,
+                inputs_digest: &inputs_digest,
+                target: &body.target,
+                inputs: &body.inputs,
+                budget: &body.budget,
+            },
+        )
+        .await?;
         if !plan.is_launchable() || plan.preview_digest(&body.budget) != body.preview_digest {
             return Err(preview_changed().into());
         }
@@ -479,7 +465,7 @@ impl WorkflowRuns for WorkflowRunService {
                 source: source.pin(bundle, &program.bundle_digest),
                 snapshot: RunSnapshot {
                     snapshot_version: 1,
-                    evaluator_version: SEMANTICS_VERSION.to_owned(),
+                    evaluator_version: semantics.as_str().to_owned(),
                     bundle_digest: program.bundle_digest,
                     target: body.target,
                     name: source_program.name.clone(),
