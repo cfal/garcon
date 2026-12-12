@@ -26,17 +26,22 @@
 			active && chatId === captured.chatId && view === captured.transcriptViewId &&
 				owner === captured.agentOwnershipEpoch,
 		);
+		const handleConnection = (connected: boolean) =>
+			session.setConnected(connected && document.visibilityState !== 'hidden');
+		const handleVisibility = () => handleConnection(ws.isConnected);
 		const unsubscribe = subscribeScriptPolicyEvents(
 			ws,
 			captured.chatId,
 			() => void session.refresh(),
-			(connected) => session.setConnected(connected),
+			handleConnection,
 		);
-		untrack(() => session.setConnected(ws.isConnected));
+		document.addEventListener('visibilitychange', handleVisibility);
+		untrack(handleVisibility);
 		const publish = onSession;
 		publish(session);
 		return () => {
 			unsubscribe();
+			document.removeEventListener('visibilitychange', handleVisibility);
 			session.dispose();
 			publish(null);
 		};
