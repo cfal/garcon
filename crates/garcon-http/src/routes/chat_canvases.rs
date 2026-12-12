@@ -1,10 +1,14 @@
 use std::rc::Rc;
 
+use garcon_base::http_error::status_code;
 use garcon_contract::chat_canvas::{
     CANVAS_INVALID, CreateCanvasRequest, DeleteCanvasRequest, DeleteCanvasResponse,
     UpdateCanvasRequest,
 };
-use garcon_stores::{chat_canvas::store::CanvasStore, error::StoreResult};
+use garcon_stores::{
+    chat_canvas::store::CanvasStore,
+    error::{StoreError, StoreResult},
+};
 use http::{HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
 use serde::Serialize;
 
@@ -103,8 +107,19 @@ fn respond<T: Serialize>(result: StoreResult<T>, status: StatusCode) -> RouteRes
                 .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
             Ok(response)
         }
-        Err(error) => RouteError::canvas(error).into_response(),
+        Err(error) => route_failure(error).into_response(),
     }
+}
+
+fn route_failure(error: StoreError) -> RouteError {
+    let Some(canvas) = error.canvas_error() else {
+        return RouteError::reported(error.into());
+    };
+    RouteError::envelope_defaulting_retryable(
+        status_code(canvas.status),
+        canvas.code,
+        canvas.message.clone(),
+    )
 }
 
 #[cfg(test)]
