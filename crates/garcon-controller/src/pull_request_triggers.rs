@@ -451,6 +451,7 @@ impl ObservePullRequestScan for PullRequestTriggers {
             budget: grant.config.budget.clone(),
             preview_digest: grant.plan_digest.clone(),
             actor: grant.actor.clone(),
+            actor_username: grant.username.clone(),
             origin: start.origin.clone(),
             receipt: start.receipt.clone(),
         };
