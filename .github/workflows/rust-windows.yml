@@ -285,6 +285,13 @@ jobs:
           cargo test --locked -p garcon-agent-codex --test cases code_mode_command_parser | tee "$RUNNER_TEMP/code-mode-cases.log"
           grep -q '^test result: ok\. 8 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-mode-cases.log"
 
+      - name: Test Codex app-server reap and observation loss
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p garcon-agent-codex --lib app_server::client::tests::reaper_observes_a_real_exit_or_reports_loss_on_a_live_child -- --exact | tee "$RUNNER_TEMP/codex-app-server-reaper.log"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/codex-app-server-reaper.log"
+
       - name: Test Windows CLI config directory discovery
         shell: bash
         run: |

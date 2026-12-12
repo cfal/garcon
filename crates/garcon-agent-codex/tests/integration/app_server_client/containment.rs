@@ -23,7 +23,7 @@ async fn dead_reader_kills_the_app_server(fault_hits: usize) {
         let error = client.request("ping", None::<&()>, None).await.unwrap_err();
         assert_eq!(error.to_string(), "Codex app-server exited with code 137");
     }
-    assert_eq!(*exits.borrow(), [137]);
+    assert_eq!(*exits.borrow(), [CodexAppServerExit::Exited(137)]);
     client.request("ping", None::<&()>, None).await.unwrap();
     client.shutdown().await.unwrap();
 }
@@ -98,7 +98,7 @@ async fn utility_recovers_after(site: &'static str, expected: &str) {
             .as_deref(),
         path.to_str()
     );
-    utility.shutdown().await;
+    utility.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -333,7 +333,7 @@ async fn after_a_panicking_interrupt_the_next_abort_sends_turn_interrupt() {
                 .filter(|frame| frame["method"] == "turn/interrupt")
                 .count();
             assert_eq!(interrupts, 2);
-            runtime.shutdown().await;
+            runtime.shutdown().await.unwrap();
         })
         .await;
 }
@@ -373,7 +373,7 @@ async fn after_a_panicking_interrupt_a_natural_completion_is_finished() {
                     final_response: Some(AgentFinalResponse::Text { text })
                 } if text == "Final answer."
             ));
-            runtime.shutdown().await;
+            runtime.shutdown().await.unwrap();
         })
         .await;
 }

@@ -137,7 +137,7 @@ async fn paginated_point_forks_through_the_named_turn_or_refuses_an_unsettled_po
                 assert!(archives.is_empty());
             }
             assert_eq!(tokio::fs::read(&source_path).await.unwrap(), source_jsonl);
-            runtime.shutdown().await;
+            runtime.shutdown().await.unwrap();
         }
     }).await;
 }
@@ -179,7 +179,7 @@ async fn fork_registers_its_client_before_yielding() {
                 1,
                 "fork must register its client before its first suspension"
             );
-            runtime.shutdown().await;
+            runtime.shutdown().await.unwrap();
         })
         .await;
 }

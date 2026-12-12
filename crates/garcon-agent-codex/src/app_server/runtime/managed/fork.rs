@@ -31,10 +31,18 @@ impl CodexAppServerRuntime {
         }
         let runtime = self.clone();
         spawn_started(async move {
-            let (client, events) =
-                runtime.new_client(env.as_ref(), source.codex_config.as_ref())?;
+            runtime
+                .wait_for_closing_thread(&source.agent_session_id, None)
+                .await?;
+            let (client, events) = runtime.new_client(
+                env.as_ref(),
+                source.codex_config.as_ref(),
+                Some(&source.agent_session_id),
+            )?;
             let forked = async {
                 events.release()?;
+                client.connect().await?;
+                runtime.assert_thread_exited(&source.agent_session_id)?;
                 let result = client
                     .request(
                         "thread/fork",
@@ -55,6 +63,7 @@ impl CodexAppServerRuntime {
                 let thread_id = result["thread"]["id"]
                     .as_str()
                     .ok_or("Invalid Codex thread response id")?;
+                runtime.bind_thread(&client, thread_id)?;
                 let params = json!({"threadId":thread_id});
                 if let Err(error) = client
                     .request("thread/unsubscribe", Some(&params), None)
