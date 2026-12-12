@@ -11,7 +11,6 @@ use garcon_contract::{
         AgentRunCommandRequest, AgentTurnAcknowledgement, PartialChatRelationships,
         QueueEntryCreateCommandRequest, QueueEntryDeleteCommandRequest,
         QueueEntryMoveCommandRequest, QueueEntryReplaceCommandRequest,
-        parse_agent_run_command_request,
     },
     command_request_validation::CommandChatId,
     error_codes::ErrorCode,
@@ -272,9 +271,12 @@ pub fn create_chat_run_routes(
         async move {
             url.set_path(request.uri().path());
             let (parts, mut body) = request.into_parts();
-            let value = read_json_body(Request::from_parts(parts, &mut body)).await?;
+            let mut input: AgentRunCommandRequest = read_json_request(
+                Request::from_parts(parts, &mut body),
+                ErrorCode::VALIDATION_FAILED.as_str(),
+            )
+            .await?;
             let result = async {
-                let mut input = parse_agent_run_command_request(&value).map_err(validation)?;
                 validate_attachments(&mut input.images)?;
                 if input.handoff.is_some() {
                     body.disable_idle_timeout();
@@ -413,6 +415,8 @@ fn clear_routes(
 
 #[cfg(test)]
 mod clear_tests;
+#[cfg(test)]
+mod object_form_tests;
 #[cfg(test)]
 mod queue_entry_tests;
 

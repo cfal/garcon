@@ -2,6 +2,7 @@ mod control_requests;
 mod project_path_request;
 mod queue_entry_requests;
 mod responses;
+mod run_requests;
 pub use responses::*;
 
 use std::collections::HashSet;
@@ -15,13 +16,11 @@ use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::{Map, Value};
 
 use crate::chat_execution_command_parsing::{
-    nullable_string, optional_agent_handoff_request, optional_agent_settings,
-    optional_api_protocol, optional_permission_mode, optional_thinking_mode,
-    required_agent_settings,
+    nullable_string, optional_agent_settings, optional_api_protocol, required_agent_settings,
 };
 use crate::chat_fork_command_parsing::parse_handoff_fork_consent;
 use crate::command_request_validation::{
-    optional_chat_id, optional_non_empty_string, optional_string, request_record, required_chat_id,
+    optional_chat_id, optional_string, request_record, required_chat_id,
     required_command_correlation_id, required_content, required_string,
 };
 use crate::{
@@ -29,10 +28,7 @@ use crate::{
     api_providers::ApiProtocol,
     async_user_questions::AsyncQuestionReply,
     chat_id::ChatId,
-    chat_input_command_parsing::{
-        CommandQuestionReplyField, parse_command_question_reply,
-        parse_command_user_message_presentation, reject_question_reply,
-    },
+    chat_input_command_parsing::{parse_command_user_message_presentation, reject_question_reply},
     chat_modes::{
         DEFAULT_PERMISSION_MODE, DEFAULT_THINKING_MODE, PermissionMode, ThinkingMode,
         normalize_permission_mode, normalize_thinking_mode,
@@ -156,8 +152,8 @@ pub enum PermissionFallbackPolicy {
     RequireExplicitBypass,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", try_from = "run_requests::AgentRunBody")]
 pub struct AgentRunCommandRequest {
     pub client_request_id: String,
     pub client_message_id: String,
@@ -333,8 +329,8 @@ pub enum SteerUnavailableTurnPolicy {
     Queue,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", try_from = "run_requests::SteerBody")]
 pub struct SteerCommandRequest {
     pub client_request_id: String,
     pub client_message_id: String,
@@ -561,79 +557,6 @@ fn optional_ordered_preamble_ids(
     Ok(Some(result))
 }
 
-pub fn parse_agent_run_command_request(
-    value: &Value,
-) -> Result<AgentRunCommandRequest, ValidationError> {
-    let body = request_record(value)?;
-    let question_reply = parse_command_question_reply(body, CommandQuestionReplyField::Command)?;
-    let handoff = optional_agent_handoff_request(body.get("handoff"))?;
-    let user_message_presentation =
-        parse_command_user_message_presentation(body.get("userMessagePresentation"))?;
-    let images = optional_images(body.get("images"))?;
-    let model = optional_non_empty_string(body, "model")?.map(str::to_owned);
-    let routing = routing_overrides(body)?;
-    if model.is_none() && !routing.is_absent() {
-        return Err(ValidationError::new(
-            "model is required with routing overrides",
-        ));
-    }
-    if !routing.model_endpoint_id.is_absent() && routing.api_provider_id.is_absent() {
-        return Err(ValidationError::new(
-            "apiProviderId is required with modelEndpointId",
-        ));
-    }
-    let permission_mode = optional_permission_mode(body.get("permissionMode"))?;
-    let thinking_mode = optional_thinking_mode(body.get("thinkingMode"))?;
-    let agent_settings = optional_agent_settings(body.get("agentSettings"), "agentSettings")?;
-    if handoff.is_some()
-        && (model.is_some()
-            || !routing.is_absent()
-            || permission_mode.is_some()
-            || thinking_mode.is_some()
-            || agent_settings.is_some())
-    {
-        return Err(ValidationError::new(
-            "handoff cannot be combined with same-agent execution overrides",
-        ));
-    }
-    let expected_agent_id = optional_non_empty_string(body, "expectedAgentId")?.map(str::to_owned);
-    let expected_agent_ownership_epoch =
-        optional_non_empty_string(body, "expectedAgentOwnershipEpoch")?.map(str::to_owned);
-    let permission_fallback_policy = match body.get("permissionFallbackPolicy") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(value)) if value == "require-explicit-bypass" => {
-            Some(PermissionFallbackPolicy::RequireExplicitBypass)
-        }
-        _ => return Err(ValidationError::new("permissionFallbackPolicy is invalid")),
-    };
-    let tags_to_add = match body.get("tagsToAdd") {
-        None | Some(Value::Null) => None,
-        Some(Value::Array(tags)) => Some(normalize_tags(tags)),
-        _ => return Err(ValidationError::new("tagsToAdd must be an array")),
-    };
-    Ok(AgentRunCommandRequest {
-        client_request_id: required_command_correlation_id(body, "clientRequestId")?.to_owned(),
-        client_message_id: required_command_correlation_id(body, "clientMessageId")?.to_owned(),
-        chat_id: required_chat_id(body, "chatId")?,
-        transcript_view_id: required_string(body, "transcriptViewId")?.to_owned(),
-        excluded_resend_ordinals: optional_resend_ordinals(body.get("excludedResendOrdinals"))?,
-        command: content_or_images(body, "command", images.as_deref())?.to_owned(),
-        images,
-        permission_mode,
-        thinking_mode,
-        agent_settings,
-        model,
-        routing,
-        expected_agent_id,
-        expected_agent_ownership_epoch,
-        tags_to_add,
-        permission_fallback_policy,
-        handoff,
-        user_message_presentation,
-        question_reply,
-    })
-}
-
 pub fn parse_fork_run_command_request(
     value: &Value,
 ) -> Result<ForkRunCommandRequest, ValidationError> {
@@ -660,69 +583,6 @@ pub fn parse_fork_run_command_request(
         agent_settings,
         model,
         routing: routing_overrides(body)?,
-    })
-}
-
-fn optional_resend_ordinals(value: Option<&Value>) -> Result<Option<Vec<u64>>, ValidationError> {
-    let values = match value {
-        None | Some(Value::Null) => return Ok(None),
-        Some(Value::Array(values)) => values,
-        _ => {
-            return Err(ValidationError::new(
-                "excludedResendOrdinals must be an array",
-            ));
-        }
-    };
-    let mut ordinals = values
-        .iter()
-        .map(|value| {
-            safe_integer(Some(value), 1).ok_or_else(|| {
-                ValidationError::new("excludedResendOrdinals must contain positive integers")
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    ordinals.sort();
-    ordinals.dedup();
-    Ok((!ordinals.is_empty()).then_some(ordinals))
-}
-
-pub fn parse_steer_command_request(value: &Value) -> Result<SteerCommandRequest, ValidationError> {
-    let body = request_record(value)?;
-    let question_reply = parse_command_question_reply(body, CommandQuestionReplyField::Content)?;
-    let user_message_presentation =
-        parse_command_user_message_presentation(body.get("userMessagePresentation"))?;
-    let when_turn_unavailable = match body.get("whenTurnUnavailable") {
-        None => None,
-        Some(Value::String(value)) if value == "reject" => Some(SteerUnavailableTurnPolicy::Reject),
-        Some(Value::String(value)) if value == "queue" => Some(SteerUnavailableTurnPolicy::Queue),
-        _ => {
-            return Err(ValidationError::new(
-                "whenTurnUnavailable must be reject or queue",
-            ));
-        }
-    };
-    if when_turn_unavailable == Some(SteerUnavailableTurnPolicy::Queue)
-        && user_message_presentation.is_some()
-    {
-        return Err(ValidationError::new(
-            "A steer that may be queued cannot set userMessagePresentation",
-        ));
-    }
-    Ok(SteerCommandRequest {
-        client_request_id: required_command_correlation_id(body, "clientRequestId")?.to_owned(),
-        client_message_id: required_command_correlation_id(body, "clientMessageId")?.to_owned(),
-        chat_id: required_chat_id(body, "chatId")?,
-        transcript_view_id: required_string(body, "transcriptViewId")?.to_owned(),
-        content: required_content(body, "content")?.to_owned(),
-        question_reply,
-        expected_agent_id: optional_non_empty_string(body, "expectedAgentId")?.map(str::to_owned),
-        expected_agent_ownership_epoch: optional_non_empty_string(
-            body,
-            "expectedAgentOwnershipEpoch",
-        )?
-        .map(str::to_owned),
-        user_message_presentation,
-        when_turn_unavailable,
     })
 }
 
@@ -832,17 +692,26 @@ mod tests {
             "clientRequestId":"request","clientMessageId":"message","chatId":"1783725900000000",
             "transcriptViewId":"view","command":"fixture","modelEndpointId":null,
         });
-        assert_eq!(
-            parse_agent_run_command_request(&input).unwrap_err().message,
-            "model is required with routing overrides"
+        let read = |input: &Value| serde_json::from_value::<AgentRunCommandRequest>(input.clone());
+        assert!(
+            read(&input)
+                .unwrap_err()
+                .to_string()
+                .contains("model is required with routing overrides")
         );
         input["model"] = json!("fixture");
-        assert_eq!(
-            parse_agent_run_command_request(&input).unwrap_err().message,
-            "apiProviderId is required with modelEndpointId"
+        assert!(
+            read(&input)
+                .unwrap_err()
+                .to_string()
+                .contains("apiProviderId is required with modelEndpointId")
         );
         input["apiProviderId"] = Value::Null;
-        let request = wire(&parse_agent_run_command_request(&input).unwrap());
+        let request = wire(&read(&input).unwrap());
+        assert_eq!(
+            read(&serde_json::to_value(&request).unwrap()).unwrap(),
+            read(&input).unwrap()
+        );
         assert!(request["apiProviderId"].is_null());
         assert!(request["modelEndpointId"].is_null());
         assert!(request.get("modelProtocol").is_none());

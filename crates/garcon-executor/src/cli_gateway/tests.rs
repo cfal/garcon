@@ -8,9 +8,7 @@ use garcon_contract::ask_user_question_response::{
 use garcon_contract::async_user_questions::{
     async_question_reply_text, parse_async_question_reply,
 };
-use garcon_contract::chat_command_contracts::{
-    parse_agent_run_command_request, parse_steer_command_request,
-};
+use garcon_contract::chat_command_contracts::{AgentRunCommandRequest, SteerCommandRequest};
 use garcon_contract::cli_endpoint::parse_cli_endpoint_context;
 use garcon_ipc::ClientStream;
 use garcon_link::cli_protocol::CLI_ENVELOPE_BYTES;
@@ -731,8 +729,12 @@ async fn forwards_correlated_question_replies_unchanged_through_both_input_route
             Box::pin(async move {
                 let request = &call.request["http"]["body"];
                 let body = match call.request["http"]["operation"].as_str() {
-                    Some(RUN) => serde_json::to_value(parse_agent_run_command_request(request).unwrap()),
-                    Some(STEER) => serde_json::to_value(parse_steer_command_request(request).unwrap()),
+                    Some(RUN) => serde_json::to_value(
+                        serde_json::from_value::<AgentRunCommandRequest>(request.clone()).unwrap(),
+                    ),
+                    Some(STEER) => serde_json::to_value(
+                        serde_json::from_value::<SteerCommandRequest>(request.clone()).unwrap(),
+                    ),
                     _ => panic!("unexpected operation"),
                 }
                 .unwrap();

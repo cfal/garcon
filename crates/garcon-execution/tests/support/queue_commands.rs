@@ -8,7 +8,7 @@ use garcon_chats::{
     store::{ChatRegistry, ChatRegistryPatch, NewChatRegistryEntry},
 };
 use garcon_contract::{
-    chat_command_contracts::parse_steer_command_request,
+    chat_command_contracts::SteerCommandRequest,
     chat_id::{ChatId, parse_chat_id},
     executors::AgentExecutionTarget,
 };
@@ -250,7 +250,7 @@ async fn resolves_file_context_without_holding_the_chat_mutation_lock_and_keeps_
             let steers = steer_fixture(&commands, root.path(), mentions.clone()).unwrap();
             let submit = |content| {
                 let steers = steers.clone();
-                let input = parse_steer_command_request(&json!({
+                let input: SteerCommandRequest = serde_json::from_value(json!({
                 "chatId":CHAT,"transcriptViewId":"view-1","content":content,
                 "clientRequestId":content,"clientMessageId":content,"whenTurnUnavailable":"queue",
             })).unwrap();
@@ -310,7 +310,7 @@ async fn run_step(
                 .submit_queue_entry(serde_json::from_value(input)?)
                 .await?,
         )?,
-        "steer" => serde_json::to_value(steer.submit(parse_steer_command_request(&input)?).await?)?,
+        "steer" => serde_json::to_value(steer.submit(serde_json::from_value(input)?).await?)?,
         "create" => serde_json::to_value(commands.create(serde_json::from_value(input)?).await?)?,
         "replace" => serde_json::to_value(commands.replace(serde_json::from_value(input)?).await?)?,
         "delete" => serde_json::to_value(commands.delete(serde_json::from_value(input)?).await?)?,

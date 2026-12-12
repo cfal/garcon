@@ -10,6 +10,7 @@ use crate::{
     chat_input_command_parsing::NoQuestionReply,
     command_request_validation::{
         CommandChatId, CommandCorrelationId, PositiveSafeInteger, QueueEntryId, TrimmedString,
+        sorted_unique_ordinals,
     },
     js_safe_u64::JsSafeU64,
     trimmed_string::NonEmptyTrimmedString,
@@ -72,13 +73,6 @@ impl TryFrom<QueueEntryCreateBody> for QueueEntryCreateCommandRequest {
                 .map(NonEmptyTrimmedString::into_string),
         })
     }
-}
-
-fn sorted_unique_ordinals(ordinals: Vec<PositiveSafeInteger>) -> Option<Vec<u64>> {
-    let mut ordinals: Vec<u64> = ordinals.into_iter().map(PositiveSafeInteger::get).collect();
-    ordinals.sort_unstable();
-    ordinals.dedup();
-    (!ordinals.is_empty()).then_some(ordinals)
 }
 
 #[derive(Deserialize)]

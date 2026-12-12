@@ -2,8 +2,8 @@ use std::{error::Error, rc::Rc};
 
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::chat_command_contracts::{
-    PartialChatRelationships, QueueEntrySteerCommandRequest, SteerDeliveryOutcome,
-    parse_steer_command_request,
+    PartialChatRelationships, QueueEntrySteerCommandRequest, SteerCommandRequest,
+    SteerDeliveryOutcome,
 };
 use garcon_contract::{chat_id::ChatId, error_codes::ErrorCode};
 use garcon_execution::{
@@ -20,10 +20,10 @@ use serde::Serialize;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body, read_json_request},
+    json_route::{json_response, read_json_request},
 };
 
-use super::{command_error, relationships, validation};
+use super::{command_error, relationships};
 
 #[derive(Serialize)]
 struct QueuedSteer {
@@ -56,11 +56,8 @@ pub fn create_chat_steer_routes(
         let registry = registry.clone();
         let commands = inline.clone();
         async move {
-            let body = read_json_body(request).await?;
-            let input = match parse_steer_command_request(&body) {
-                Ok(input) => input,
-                Err(error) => return command_error(&validation(error)),
-            };
+            let input: SteerCommandRequest =
+                read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
             let chat_id = input.chat_id.clone();
             let response = match commands.submit(input).await {
                 Ok(response) => response,

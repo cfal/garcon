@@ -186,19 +186,6 @@ fn contract_leaves_cases_match() {
     run("contract-leaves", |function, args| {
         let value = unknown(function, args.first())?;
         match function {
-            "parseCommandQuestionReply" => {
-                let body = value
-                    .as_object()
-                    .ok_or_else(|| CaseError::unhandled(function))?;
-                let field = match required_text(function, args.get(1))? {
-                    "command" => CommandQuestionReplyField::Command,
-                    "content" => CommandQuestionReplyField::Content,
-                    _ => return Err(CaseError::unhandled(function)),
-                };
-                parse_command_question_reply(body, field)
-                    .map(|value| value.map_or_else(markers::undefined, json_value))
-                    .map_err(command_error)
-            }
             "rejectQuestionReply" => {
                 let body = value
                     .as_object()
