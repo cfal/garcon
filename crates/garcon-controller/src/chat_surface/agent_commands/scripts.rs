@@ -190,7 +190,9 @@ impl ScriptInvocationPorts for Ports {
             .scope
             .executors
             .require_executor(&origin.scope.executor_id)?;
-        let reply = executor.step_script(request, Some(options)).await?;
+        let reply = executor
+            .step_script(&origin.scope.instance_id, request, Some(options))
+            .await?;
         if !self.is_current(origin) {
             return Err(LockAborted.into());
         }

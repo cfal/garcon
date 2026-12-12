@@ -137,6 +137,7 @@ impl SignalScriptExecutor for PinnedSignalExecutor {
     ) -> ExecutionOperationResult<ScriptStepReply> {
         self.runtime
             .step_script(
+                &self.instance,
                 request,
                 Some(ExecutorCallOptions {
                     signal: Some(cancel.clone()),
