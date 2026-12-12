@@ -12,7 +12,10 @@ use garcon_agents_common::{
         producer_adapter::{AgentProducerAdapter, create_agent_producer_adapter},
     },
     forking::jsonl_forking::{JsonlNativeForkingOptions, create_jsonl_native_forking},
-    lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
+    lifecycle::{
+        integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
+        process_exit_fence::UnconfirmedProcessExit,
+    },
     logging::scoped_agent_logger::create_scoped_agent_logger,
     native_session::{
         evidence_source::AgentNativeEvidenceSource,
@@ -275,10 +278,10 @@ fn create_integration(
                 let login = login.clone();
                 let execution = execution.clone();
                 async move {
-                    runtime.shutdown().await;
+                    let app_servers = runtime.shutdown().await;
                     let login = login.stop().await;
                     let catalog = execution.close_model_catalog().await;
-                    login?;
+                    combine_unconfirmed_exits(app_servers, login)?;
                     catalog
                 }
                 .boxed_local()
@@ -499,6 +502,23 @@ fn resolve_process_cli() -> ExecutorResult<crate::app_server::cli::ResolvedCodex
             .map(std::ffi::OsStr::to_string_lossy)
             .as_deref(),
     )
+}
+
+fn combine_unconfirmed_exits(
+    app_servers: Result<(), UnconfirmedProcessExit>,
+    login: Result<(), UnconfirmedProcessExit>,
+) -> Result<(), UnconfirmedProcessExit> {
+    match (app_servers, login) {
+        (Ok(()), result) | (result, Ok(())) => result,
+        (Err(app_servers), Err(login)) => Err(UnconfirmedProcessExit::new(
+            app_servers
+                .keys()
+                .iter()
+                .chain(login.keys())
+                .cloned()
+                .collect(),
+        )),
+    }
 }
 
 fn codex_login(config: CodexConfig, logger: Rc<dyn AgentLogger>) -> CliLoginController {
@@ -731,10 +751,7 @@ mod tests {
         pin::pin,
     };
 
-    use garcon_agents_common::{
-        auth::cli_login_controller::{CliLoginPty, CliLoginPtyEvent},
-        lifecycle::process_exit_fence::UnconfirmedProcessExit,
-    };
+    use garcon_agents_common::auth::cli_login_controller::{CliLoginPty, CliLoginPtyEvent};
     use garcon_test_doubles::conformance_host;
     use tokio::{
         sync::{mpsc, oneshot},
@@ -742,6 +759,31 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn lifecycle_stop_reports_unconfirmed_app_server_and_login_exits_together() {
+        let exits = |keys: &[&str]| -> Result<(), UnconfirmedProcessExit> {
+            Err(UnconfirmedProcessExit::new(
+                keys.iter().map(|key| (*key).to_owned()).collect(),
+            ))
+        };
+        assert_eq!(combine_unconfirmed_exits(Ok(()), Ok(())), Ok(()));
+        assert_eq!(
+            combine_unconfirmed_exits(exits(&["thread"]), Ok(())),
+            exits(&["thread"])
+        );
+        assert_eq!(
+            combine_unconfirmed_exits(Ok(()), exits(&["PTY login"])),
+            exits(&["PTY login"])
+        );
+        assert_eq!(
+            combine_unconfirmed_exits(
+                exits(&["thread", "app-server utility"]),
+                exits(&["PTY login"])
+            ),
+            exits(&["PTY login", "app-server utility", "thread"])
+        );
+    }
 
     #[tokio::test]
     async fn lifecycle_stop_waits_for_the_device_login_writer_not_its_output() {

@@ -148,7 +148,7 @@ async fn tlv5_l07_07_a_refused_same_chat_start_preserves_the_established_codex_w
             let rows = completed(&mut original_events, "original").await;
             assert!(matches!(rows.as_slice(), [ChatMessage::Assistant(message)] if message.content == "Final answer."));
             assert_eq!(fixture.frames().iter().filter(|frame| frame["method"] == "turn/start").count(), 1);
-            runtime.shutdown().await;
+            runtime.shutdown().await.unwrap();
         })
         .await;
 }
@@ -252,7 +252,7 @@ plugins = false
                 control.write_all(b"settled\n").await.unwrap();
                 drop(control);
                 assert!(model.wait().await.unwrap().success());
-                runtime.shutdown().await;
+                runtime.shutdown().await.unwrap();
             })
             .await
             .expect("pinned same-chat refusal deadline");
@@ -325,7 +325,7 @@ async fn abort_during_native_path_discovery_matches_the_original_receipt() {
                         .iter()
                         .any(|frame| frame["method"] == "thread/resume")
                 );
-                runtime.shutdown().await;
+                runtime.shutdown().await.unwrap();
             }
         })
         .await;
@@ -424,7 +424,7 @@ async fn abort_while_waiting_for_an_interrupted_writer_matches_the_original_rece
                         .unwrap()
                         .unwrap()
                 );
-                runtime.shutdown().await;
+                runtime.shutdown().await.unwrap();
             }
         })
         .await;
@@ -475,7 +475,7 @@ async fn resume_reconciles_a_missing_path_and_reuses_the_writer_for_compaction()
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         }).await.expect("retained writer is reclaimed after the idle deadline");
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
 
         let frames = fixture.frames();
         let requests: Vec<_> = frames.iter().filter_map(|frame| frame["method"].as_str()).collect();
@@ -580,7 +580,7 @@ async fn assert_retained_operation_reserves_the_writer(run_id: &str, compact: bo
             admitted.await.unwrap();
             assert!(observer.started.get());
             completed(&mut events, run_id).await;
-            runtime.shutdown().await;
+            runtime.shutdown().await.unwrap();
             let frames = fixture.frames();
             assert!(
                 !frames
@@ -653,7 +653,7 @@ async fn concurrent_resume_and_compaction_do_not_replace_an_active_writer() {
                 "Cannot compact while a Codex turn is active"
             );
             assert!(runtime.is_running("thread"));
-            runtime.shutdown().await;
+            runtime.shutdown().await.unwrap();
             let frames = fixture.frames();
             assert_eq!(
                 frames
@@ -753,7 +753,7 @@ async fn retained_resume_waits_for_the_reserved_settings_reply_and_delivers_once
                 .unwrap()
                 .unwrap();
             completed(&mut events, "next").await;
-            runtime.shutdown().await;
+            runtime.shutdown().await.unwrap();
             let frames = fixture.frames();
             assert_eq!(
                 frames

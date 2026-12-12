@@ -21,8 +21,8 @@ use garcon_agent_codex::app_server::{
     cli::{CodexCommandSource, IncompatibleCodex, ResolvedCodexCli},
     client::{
         CodexAppServerClient, CodexAppServerClientOptions, CodexAppServerDeliveryError,
-        CodexAppServerEvent, CodexAppServerMetric, CodexAppServerRpcError, CodexDeliveryOutcome,
-        CodexSteerRequestOptions,
+        CodexAppServerEvent, CodexAppServerExit, CodexAppServerMetric, CodexAppServerRpcError,
+        CodexDeliveryOutcome, CodexSteerRequestOptions,
     },
     native_path_discovery_refresh::NativePathDiscoveryRefreshLimiter,
     operation_routes::codex_operation,
@@ -666,7 +666,7 @@ async fn utility_rejects_unsupported_requests_and_denies_unowned_approvals() {
             NativePathDiscoveryRefreshLimiter::default(),
         );
         let result = tokio::time::timeout(Duration::from_secs(3), utility.resolve_native_path(Some("thread"))).await;
-        utility.shutdown().await;
+        utility.shutdown().await.unwrap();
         assert_eq!(result.expect("utility did not answer the peer requests").unwrap(), None);
         assert_eq!(fs::read_to_string(&fixture.trace).unwrap(), include_str!("../fixtures/app-server-utility-server-requests.jsonl"));
         let frames = fixture.frames();
@@ -694,7 +694,7 @@ async fn retries_retryable_utility_app_server_overloads_and_reads_the_next_page(
         let (left, right) = tokio::join!(utility.resolve_native_path(Some("thread")), utility.resolve_native_path(Some("thread")));
         assert_eq!(left.unwrap().as_deref(), path.to_str());
         assert_eq!(right.unwrap().as_deref(), path.to_str());
-        utility.shutdown().await;
+        utility.shutdown().await.unwrap();
         assert_eq!(fs::read_to_string(&fixture.trace).unwrap(), include_str!("../fixtures/app-server-utility-overload.jsonl"));
         let frames = fixture.frames();
         assert_eq!(frames.iter().filter(|frame| frame["method"] == "initialize").count(), 1);
@@ -755,7 +755,7 @@ async fn shares_cached_discovery_misses_until_an_explicit_refresh() {
                     .count(),
                 2
             );
-            utility.shutdown().await;
+            utility.shutdown().await.unwrap();
         })
         .await;
 }
@@ -784,7 +784,7 @@ async fn utility_client_events_registration_lives_with_the_cached_client_and_end
             utility.get_thread_list_cache(false).await.unwrap();
             assert_eq!(Rc::strong_count(&logger), held + 1);
             let alive = created.borrow().clone().unwrap();
-            utility.shutdown().await;
+            utility.shutdown().await.unwrap();
             assert_eq!(Rc::strong_count(&logger), held);
             drop(alive);
         })
@@ -828,7 +828,7 @@ async fn surfaces_thread_list_failures_and_discards_the_failed_snapshot() {
                     .count(),
                 2
             );
-            utility.shutdown().await;
+            utility.shutdown().await.unwrap();
         })
         .await;
 }
@@ -872,7 +872,7 @@ async fn retires_an_exited_utility_client_and_never_respawns_after_shutdown() {
                     .as_deref(),
                 path.to_str()
             );
-            utility.shutdown().await;
+            utility.shutdown().await.unwrap();
             assert_eq!(
                 utility
                     .resolve_native_path(Some("thread"))
@@ -1111,7 +1111,7 @@ async fn managed_runtime_starts_a_session_and_publishes_rows_before_its_terminal
         }).await.expect("terminal deadline");
         assert!(!runtime.is_running(&result.agent_session_id));
         runtime.release_session("chat", Some(&result.agent_session_id)).await;
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     }).await;
 }
 
@@ -1242,7 +1242,7 @@ async fn managed_steering_waits_for_acknowledgement_before_publishing_the_termin
                     .unwrap()
                     .contains("<send_user_message_question_reply>")
             );
-            runtime.shutdown().await;
+            runtime.shutdown().await.unwrap();
         })
         .await;
 }
@@ -1311,7 +1311,7 @@ async fn managed_capacity_retry_starts_an_empty_turn_on_the_original_operation()
             json!({"threadId":"thread","input":[],"serviceTierForTurn":"default"}),
             "retry sends no user input",
         );
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     }).await;
 }
 
@@ -1581,7 +1581,7 @@ async fn closes_an_incompatible_peer_and_escalates_only_if_eof_does_not_end_it()
             let (first, second) = tokio::join!(client.shutdown(), client.shutdown());
             first.unwrap();
             second.unwrap();
-            assert_eq!(exit.get(), Some(137));
+            assert_eq!(exit.get(), Some(CodexAppServerExit::Exited(137)));
         })
         .await;
 }

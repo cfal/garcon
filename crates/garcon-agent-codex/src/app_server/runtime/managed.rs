@@ -7,14 +7,16 @@ use std::{
 use futures::future::join_all;
 use garcon_agents_common::{
     execution::runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget},
+    lifecycle::process_exit_fence::{PreviousProcessNotExited, UnconfirmedProcessExit},
     shared::idle_session_purger::{
         DEFAULT_IDLE_SESSION_MAX_AGE_MS, DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS, IdleSessionPurger,
         purge_idle_sessions,
     },
+    shared::shared_probe::wait_unless_aborted,
 };
 use garcon_contract::chat_types::{ChatMessage, ErrorMessage};
 use garcon_interface::{
-    execution::AgentRunningSession,
+    execution::{AgentExecutionAdmission, AgentRunningSession},
     host::AgentLogger,
     producer::AgentFinalResponse,
     resources::ExecutorResult,
@@ -30,7 +32,7 @@ use tokio_util::task::TaskTracker;
 
 use crate::{
     app_server::{
-        client::CodexAppServerClient,
+        client::{CodexAppServerClient, CodexAppServerExit},
         durability::{MaterializedThreadOptions, wait_for_materialized_thread},
         native_path_discovery_refresh::NativePathDiscoveryRefreshLimiter,
         operation_routes::{CodexOperation, publish_failed, publish_finished, publish_rows},
@@ -52,6 +54,7 @@ use crate::{
     },
     runtime_types::{
         CodexExecutionRequest, CodexProviderConfig, CodexStartRequest, CodexStartedSession,
+        restore_admission_abort,
     },
     service_tier::{assert_effective_tier, codex_service_tier, normalize_codex_service_tier},
     slash_command_discovery::CodexSkillDiscovery,
@@ -119,7 +122,7 @@ struct ManagedRuntime {
     clock: Rc<dyn Clock>,
     sources: RefCell<CodexSourceRegistry>,
     approvals: Rc<CodexApprovalEvents>,
-    clients: RefCell<IndexMap<usize, CodexAppServerClient>>,
+    clients: RefCell<IndexMap<usize, ManagedClient>>,
     utility: CodexAppServerUtility,
     skills: CodexSkillDiscovery,
     materialization_timeout: Duration,
@@ -130,6 +133,22 @@ struct ManagedRuntime {
     retained_source_purge_interval_ms: u64,
     closed: Cell<bool>,
     attachment_directories: TaskTracker,
+}
+
+#[derive(Clone)]
+struct ManagedClient {
+    client: CodexAppServerClient,
+    threads: Vec<String>,
+}
+
+impl ManagedClient {
+    fn exit_keys(&self) -> Vec<String> {
+        if self.threads.is_empty() {
+            vec![format!("app-server {}", self.client.identity())]
+        } else {
+            self.threads.clone()
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -189,6 +208,7 @@ impl CodexAppServerRuntime {
         let (client, events) = self.new_client(
             request.execution.env_overrides.as_ref(),
             request.execution.activation.codex_config.as_ref(),
+            None,
         )?;
         let mut active = None;
         let result = self
@@ -196,6 +216,11 @@ impl CodexAppServerRuntime {
             .await;
         if let Err(error) = &result {
             let admission_closed = request.execution.assert_open().is_err();
+            let shutdown = if active.is_none() || admission_closed {
+                Some(self.shutdown_client(&client))
+            } else {
+                None
+            };
             let message = humanize_codex_app_server_error(error.as_ref());
             if let Some(source) = active {
                 let options = if admission_closed {
@@ -212,7 +237,6 @@ impl CodexAppServerRuntime {
                 self.finish_session(&source, options, Some(&request.execution.operation));
                 if admission_closed {
                     self.retire_source(&source);
-                    self.shutdown_client(&source.client).await;
                 }
             } else {
                 events.discard();
@@ -220,7 +244,9 @@ impl CodexAppServerRuntime {
                     let op = &request.execution.operation;
                     publish_failed(self.0.logger.as_ref(), &op.chat_id, message, Some(op));
                 }
-                self.shutdown_client(&client).await;
+            }
+            if let Some(shutdown) = shutdown {
+                shutdown.await;
             }
         }
         result
@@ -244,6 +270,7 @@ impl CodexAppServerRuntime {
         *active = Some(source.clone());
         events.release()?;
         execution.assert_open()?;
+        self.assert_thread_exited(&source.thread_id)?;
         let reported_path = source.native_path();
         if let Some(on_activated) = &request.on_session_activated {
             on_activated(CodexStartedSession {
@@ -308,6 +335,7 @@ impl CodexAppServerRuntime {
             }
             return Err("Codex session ended before starting the turn".into());
         }
+        self.assert_thread_exited(&source.thread_id)?;
         let generation = source.turn_attempt();
         source.expect_turn(request.operation.clone());
         let input = TurnStartRequest {
@@ -348,6 +376,7 @@ impl CodexAppServerRuntime {
         let thread_id = thread["id"]
             .as_str()
             .ok_or("Invalid Codex thread response id")?;
+        self.bind_thread(&client, thread_id)?;
         let requested = codex_thread_settings_target(&request.thread_configuration());
         let confirmed_settings = initial_thread_settings(&requested, response)?;
         let admitted_tier = codex_service_tier(request.activation.speed);
@@ -378,11 +407,26 @@ impl CodexAppServerRuntime {
                 admitted_tier,
             },
         ));
+        let (latest, active) = {
+            let sources = self.0.sources.borrow();
+            (
+                sources.latest_for_chat(&source.chat_id),
+                sources.active(&source.thread_id),
+            )
+        };
+        let mut shutdowns = IndexMap::new();
+        for previous in [latest, active].into_iter().flatten() {
+            shutdowns
+                .entry(previous.client.identity())
+                .or_insert_with(|| self.shutdown_client(&previous.client));
+        }
         let previous = self.0.sources.borrow_mut().activate(source.clone());
         for (retired, displaced) in previous {
             drop(displaced);
             self.cleanup_retired(&retired);
-            tokio::task::spawn_local(self.shutdown_client(&retired.client));
+        }
+        for shutdown in shutdowns.into_values() {
+            tokio::task::spawn_local(shutdown);
         }
         Ok(source)
     }
@@ -391,15 +435,20 @@ impl CodexAppServerRuntime {
         &self,
         env: Option<&IndexMap<String, String>>,
         config: Option<&CodexProviderConfig>,
+        thread_id: Option<&str>,
     ) -> ExecutorResult<(CodexAppServerClient, CodexClientEvents)> {
         if self.0.closed.get() {
             return Err("Codex app-server runtime is shut down".into());
         }
         let client = (self.0.create_client)(build_codex_env(env, config), config)?;
-        self.0
-            .clients
-            .borrow_mut()
-            .insert(client.identity(), client.clone());
+        let replaced = self.0.clients.borrow_mut().insert(
+            client.identity(),
+            ManagedClient {
+                client: client.clone(),
+                threads: thread_id.into_iter().map(str::to_owned).collect(),
+            },
+        );
+        drop(replaced);
         let runtime = Rc::downgrade(&self.0);
         let on_exit_runtime = runtime.clone();
         let events = CodexClientEvents::buffer(
@@ -411,14 +460,31 @@ impl CodexAppServerRuntime {
                 }
                 Ok(())
             },
-            move |client, code| {
+            move |client, exit| {
                 if let Some(runtime) = on_exit_runtime.upgrade() {
-                    Self(runtime).client_exited(client, code);
+                    Self(runtime).client_exited(client, exit);
                 }
                 Ok(())
             },
         );
         Ok((client, events))
+    }
+
+    fn bind_thread(&self, client: &CodexAppServerClient, thread_id: &str) -> ExecutorResult<()> {
+        {
+            let mut clients = self.0.clients.borrow_mut();
+            let owned = clients
+                .get_mut(&client.identity())
+                .ok_or("Codex app-server is no longer owned")?;
+            if !owned.threads.iter().any(|bound| bound == thread_id) {
+                owned.threads.push(thread_id.to_owned());
+            }
+        }
+        self.assert_thread_exited(thread_id)?;
+        if self.0.closed.get() {
+            return Err("Codex app-server runtime is shut down".into());
+        }
+        Ok(())
     }
 
     fn dispatch(
@@ -755,7 +821,10 @@ impl CodexAppServerRuntime {
         }
     }
 
-    fn client_exited(&self, client: &CodexAppServerClient, code: i32) {
+    fn client_exited(&self, client: &CodexAppServerClient, exit: CodexAppServerExit) {
+        if let CodexAppServerExit::Exited(_) = exit {
+            self.forget_client(client);
+        }
         let source = self.0.sources.borrow().for_client(client);
         if let Some(source) = source {
             if is_active_session_status(source.status()) {
@@ -763,7 +832,7 @@ impl CodexAppServerRuntime {
                 self.finish_session(
                     &source,
                     FinishSessionOptions {
-                        failed_message: Some(client.exit_message(code)),
+                        failed_message: Some(client.exit_message(exit)),
                         ..Default::default()
                     },
                     Some(&operation),
@@ -771,7 +840,6 @@ impl CodexAppServerRuntime {
             }
             self.retire_source(&source);
         }
-        self.0.clients.borrow_mut().shift_remove(&client.identity());
     }
 
     fn retire_source(&self, source: &CodexSessionSource) {
@@ -997,15 +1065,14 @@ impl CodexAppServerRuntime {
 
     pub async fn release_session(&self, chat_id: &str, thread_id: Option<&str>) {
         let sources = self.0.sources.borrow().for_release(chat_id, thread_id);
+        let shutdowns = sources
+            .iter()
+            .map(|source| self.shutdown_client(&source.client))
+            .collect::<Vec<_>>();
         for source in &sources {
             self.retire_source(source);
         }
-        join_all(
-            sources
-                .iter()
-                .map(|source| self.shutdown_client(&source.client)),
-        )
-        .await;
+        join_all(shutdowns).await;
     }
 
     pub fn start_purge_timer(&self) {
@@ -1041,27 +1108,100 @@ impl CodexAppServerRuntime {
             },
             |source| source.idle_since().unwrap_or(i64::MAX),
             |_, source| {
+                let shutdown = self.shutdown_client(&source.client);
                 self.retire_source(&source);
-                tokio::task::spawn_local(self.shutdown_client(&source.client));
+                tokio::task::spawn_local(shutdown);
             },
             self.0.clock.now_ms(),
             self.0.retained_source_idle_ms,
         );
     }
 
-    pub async fn shutdown(&self) {
+    pub async fn shutdown(&self) -> Result<(), UnconfirmedProcessExit> {
         self.0.closed.set(true);
         self.0.idle_purger.stop();
         let sources: Vec<_> = self.0.sources.borrow().all_sources().cloned().collect();
+        let clients: Vec<_> = self.0.clients.borrow().values().cloned().collect();
+        let shutdowns = clients
+            .iter()
+            .map(|owned| self.shutdown_client(&owned.client))
+            .collect::<Vec<_>>();
         for source in &sources {
             self.retire_source(source);
         }
-        let clients: Vec<_> = self.0.clients.borrow().values().cloned().collect();
-        join_all(clients.iter().map(|client| self.shutdown_client(client))).await;
-        self.0.skills.clear().await;
-        self.0.utility.shutdown().await;
+        let (_, skills, utility) = tokio::join!(
+            join_all(shutdowns),
+            self.0.skills.shutdown(),
+            self.0.utility.shutdown()
+        );
         self.0.attachment_directories.close();
         self.0.attachment_directories.wait().await;
+        let keys = self
+            .0
+            .clients
+            .borrow()
+            .values()
+            .filter(|owned| owned.client.has_unconfirmed_exit())
+            .flat_map(ManagedClient::exit_keys)
+            .chain(
+                skills
+                    .err()
+                    .into_iter()
+                    .flat_map(|error| error.keys().to_vec()),
+            )
+            .chain(
+                utility
+                    .err()
+                    .into_iter()
+                    .flat_map(|error| error.keys().to_vec()),
+            )
+            .collect::<Vec<_>>();
+        if keys.is_empty() {
+            Ok(())
+        } else {
+            Err(UnconfirmedProcessExit::new(keys))
+        }
+    }
+
+    async fn wait_for_closing_thread(
+        &self,
+        thread_id: &str,
+        admission: Option<&dyn AgentExecutionAdmission>,
+    ) -> ExecutorResult<()> {
+        let waiters = self
+            .0
+            .clients
+            .borrow()
+            .values()
+            .filter(|owned| owned.threads.iter().any(|thread| thread == thread_id))
+            .map(|owned| owned.client.closing_process())
+            .collect::<Result<Vec<_>, _>>()?;
+        wait_unless_aborted(
+            async {
+                join_all(waiters.into_iter().flatten()).await;
+                Ok::<_, Box<dyn std::error::Error>>(())
+            },
+            admission.map(|admission| admission.signal()),
+        )
+        .await
+        .map_err(|error| restore_admission_abort(admission, error))?;
+        if self.0.closed.get() {
+            return Err("Codex app-server runtime is shut down".into());
+        }
+        self.assert_thread_exited(thread_id)?;
+        Ok(())
+    }
+
+    fn assert_thread_exited(&self, thread_id: &str) -> Result<(), PreviousProcessNotExited> {
+        let fenced = self.0.clients.borrow().values().any(|owned| {
+            owned.threads.iter().any(|thread| thread == thread_id)
+                && owned.client.has_unconfirmed_exit()
+        });
+        if fenced {
+            Err(PreviousProcessNotExited)
+        } else {
+            Ok(())
+        }
     }
 
     fn shutdown_client(&self, client: &CodexAppServerClient) -> impl Future<Output = ()> + use<> {
@@ -1071,13 +1211,15 @@ impl CodexAppServerRuntime {
         async move {
             if let Err(error) = shutdown.await {
                 runtime.log_error("Codex app-server shutdown failed", error.as_ref());
+            } else {
+                runtime.forget_client(&client);
             }
-            runtime
-                .0
-                .clients
-                .borrow_mut()
-                .shift_remove(&client.identity());
         }
+    }
+
+    fn forget_client(&self, client: &CodexAppServerClient) {
+        let released = self.0.clients.borrow_mut().shift_remove(&client.identity());
+        drop(released);
     }
 
     fn is_current(&self, source: &CodexSessionSource) -> bool {

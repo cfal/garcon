@@ -201,6 +201,7 @@ source of truth, and this table must change in the same commit as they do.
 | Windows | `garcon-base` | `--test integration errors_fs_interop::maps_win32_codes_to_buns_diagnostic_names --exact` | 1 passed |
 | Windows | `garcon-agent-codex` | `--lib code_mode_command_parser` | 28 passed |
 | Windows | `garcon-agent-codex` | `--test cases code_mode_command_parser` | 8 passed |
+| Windows | `garcon-agent-codex` | `--lib app_server::client::tests::reaper_observes_a_real_exit_or_reports_loss_on_a_live_child --exact` | 1 passed |
 | Windows | `garcon-cli` | `--lib config_directory_tests` | 1 passed |
 | Windows | `garcon-cli` | `--test integration ipc_teardown_descendants::` | 4 passed |
 | macOS ([rust-macos.yml](../../.github/workflows/rust-macos.yml)) | `garcon-ipc` | `--lib` | two named `unix::tests` cases pass |
