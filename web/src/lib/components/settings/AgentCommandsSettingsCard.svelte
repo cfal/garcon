@@ -1,16 +1,18 @@
 <script lang="ts">
 	import { getRemoteSettings } from '$lib/context';
 	import { Switch } from '$lib/components/ui/switch';
-	import type { AgentCommandsFeatureSettings } from '$shared/settings';
+	import WorkspaceScriptPermissionSettings from '$lib/components/permissions/WorkspaceScriptPermissionSettings.svelte';
+	import type { AgentCommandSettingKey } from '$shared/settings';
 	import * as m from '$lib/paraglide/messages.js';
 
 	const GARCON_SKILLS_URL = 'https://github.com/cfal/garcon-skills';
 	const remoteSettings = getRemoteSettings();
 	let pendingSetting = $state<{
-		key: keyof AgentCommandsFeatureSettings;
+		key: AgentCommandSettingKey;
 		enabled: boolean;
 	} | null>(null);
 	let saveError = $state<string | null>(null);
+	let defaultsOpen = $state(false);
 	let commands = $derived.by(() => {
 		const persisted = remoteSettings.snapshot?.features.agentCommands;
 		if (!persisted || !pendingSetting) return persisted;
@@ -19,7 +21,7 @@
 	let isSaving = $derived(pendingSetting !== null);
 
 	async function setCommandSetting(
-		key: keyof AgentCommandsFeatureSettings,
+		key: AgentCommandSettingKey,
 		enabled: boolean,
 	): Promise<void> {
 		if (isSaving || commands?.[key] === enabled) return;
@@ -135,6 +137,15 @@
 				/>
 			</div>
 		</div>
+	{/if}
+
+	{#if commands?.enabled}
+		<details bind:open={defaultsOpen}>
+			<summary class="cursor-pointer text-sm font-medium">{m.script_permissions_global_defaults()}</summary>
+			{#if defaultsOpen}
+				<WorkspaceScriptPermissionSettings kind="scripts" />
+			{/if}
+		</details>
 	{/if}
 
 	{#if saveError}

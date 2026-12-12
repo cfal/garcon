@@ -49,7 +49,6 @@
 </script>
 
 <form class="min-w-0 space-y-3 border-t border-border pt-3" onsubmit={save}>
-	<h3 class="text-sm font-semibold">{m.script_permissions_global_defaults()}</h3>
 	<div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
 		<label class="min-w-0 text-sm" for={`${id}-enabled`}>{m.script_permissions_enable()}</label>
 		<Switch
