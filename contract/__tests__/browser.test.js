@@ -56,7 +56,8 @@ describe('browser tab contract', () => {
     expect(parseBrowserTab(tab({ downloads: [{ id: 'd', fileName: 'f', url: 'u', state: 'paused' }] }))).toBeNull();
     expect(parseBrowserTab(tab({ viewport: { width: 100, height: 800, deviceScaleFactor: 1 } }))).toBeNull();
     expect(parseBrowserTab(tab({ tabId: '' }))).toBeNull();
-    expect(isValidBrowserViewport({ width: 3840, height: 2400, deviceScaleFactor: 3 })).toBe(true);
+    expect(isValidBrowserViewport({ width: 3840, height: 2160, deviceScaleFactor: 1 })).toBe(true);
+    expect(isValidBrowserViewport({ width: 2200, height: 1200, deviceScaleFactor: 2 })).toBe(false);
     expect(isValidBrowserViewport({ width: 3841, height: 2400, deviceScaleFactor: 3 })).toBe(false);
     expect(isValidBrowserViewport({ width: 200, height: 150, deviceScaleFactor: 0.4 })).toBe(false);
   });

@@ -36,6 +36,14 @@
 		ref,
 		closeTab: () => workspace.closeBrowserTab(ref),
 	});
+	let toolbar: ReturnType<typeof BrowserToolbar>;
+	let takeControl = $state<HTMLButtonElement>();
+
+	function exitViewer(): void {
+		if (surface.agentInControl) takeControl?.focus();
+		else toolbar.focusAddress();
+	}
+
 	const viewer = new BrowserViewerController({
 		port: browserTabs,
 		ref,
@@ -43,13 +51,14 @@
 			return surface.tab !== null && surface.tab.holder !== 'agent';
 		},
 		get resizeAllowed() {
-			return surface.tab !== null && surface.tab.holder !== 'agent';
+			return canResize;
 		},
 		get tabViewport() {
 			return surface.tab?.viewport ?? null;
 		},
 	});
 	const open = $derived(surface.view.kind === 'open');
+	const canResize = $derived(visible && open && surface.tab?.holder !== 'agent');
 	const closeView = $derived(
 		presentation === 'mobile' ? () => void workspace.closeSurface(surfaceId) : undefined,
 	);
@@ -62,7 +71,6 @@
 	});
 
 	$effect(() => {
-		if (!visible) return;
 		viewer.syncViewport();
 	});
 
@@ -78,7 +86,7 @@
 	class="flex h-full min-h-0 flex-col bg-background text-foreground"
 	data-browser-surface={surfaceId}
 >
-	<BrowserToolbar {surface} onCloseView={closeView} />
+	<BrowserToolbar bind:this={toolbar} {surface} onCloseView={closeView} />
 	{#if surface.actionError || surface.streamError}
 		<div
 			role="alert"
@@ -98,14 +106,31 @@
 	{/if}
 	{#if surface.view.kind === 'open'}
 		{@const current = surface.view.tab}
+		{#if surface.agentInControl}
+			<div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-status-info-border bg-status-info px-2 py-1 text-xs text-status-info-foreground">
+				<span role="status">{m.browser_agent_in_control()}</span>
+				<button
+					bind:this={takeControl}
+					type="button"
+					class="inline-flex min-h-8 items-center gap-1.5 rounded-md bg-primary px-3 font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+					disabled={surface.exclusiveBusy || !surface.executorReady}
+					onclick={() => void surface.takeControl()}
+				>
+					<Hand class="size-4" />
+					{m.browser_take_control()}
+				</button>
+			</div>
+		{/if}
 		{#if current.dialog}
 			<BrowserDialogBanner
 				dialog={current.dialog}
-				busy={surface.isPending('dialog') || !surface.executorReady}
+				busy={surface.agentInControl || surface.isPending('dialog') || !surface.executorReady}
 				onanswer={(accept, promptText) => void surface.answerDialog(accept, promptText)}
 			/>
 		{/if}
 		<BrowserViewport
+			watching={surface.agentInControl}
+			onExitViewer={exitViewer}
 			controller={viewer}
 			label={m.browser_viewer_label({ title: browserTabLabel(current) })}
 		>
@@ -123,26 +148,6 @@
 					role="status"
 				>
 					{m.browser_executor_reconnecting({ executor: surface.executorLabel })}
-				</div>
-			{/if}
-			{#if surface.agentInControl}
-				<div
-					class="absolute inset-0 grid place-items-center bg-background/70 p-6 text-center"
-					data-browser-agent-overlay
-				>
-					<div class="max-w-sm space-y-3 rounded-lg border border-border bg-card p-4 shadow-sm">
-						<p class="text-sm font-medium text-foreground">{m.browser_agent_in_control()}</p>
-						<p class="text-xs text-muted-foreground">{m.browser_agent_in_control_description()}</p>
-						<button
-							type="button"
-							class="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-							disabled={surface.exclusiveBusy || !surface.executorReady}
-							onclick={() => void surface.takeControl()}
-						>
-							<Hand class="h-4 w-4" />
-							{m.browser_take_control()}
-						</button>
-					</div>
 				</div>
 			{/if}
 		</BrowserViewport>

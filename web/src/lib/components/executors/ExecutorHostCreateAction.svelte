@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Component } from 'svelte';
+	import { shouldChooseServiceHost } from '$lib/executors/executor-service-hosts.js';
 	import type { HTMLButtonAttributes } from 'svelte/elements';
 	import {
 		DropdownMenu,
@@ -47,7 +48,9 @@
 		windowId?: string;
 	} = $props();
 	let open = $state(false);
-	const chooseHost = $derived(mode === 'menu' ? menuChoosesHost : choices.hasRemoteHosts || open);
+	const chooseHost = $derived(
+		mode === 'menu' ? menuChoosesHost : open || shouldChooseServiceHost(choices, defaultExecutorId),
+	);
 	const disabled = $derived(busy || (!chooseHost && !choices.canCreate(defaultExecutorId)));
 	const label = $derived(
 		busy

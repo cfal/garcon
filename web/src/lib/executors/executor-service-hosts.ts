@@ -49,6 +49,17 @@ export function hasRemoteServiceHosts(hosts: readonly ExecutorServiceHost[]): bo
 	return hosts.some((host) => host.id !== 'local' && host.available);
 }
 
+export function shouldChooseServiceHost(
+	choices: ExecutorHostChoices,
+	defaultExecutorId: string,
+): boolean {
+	return (
+		choices.hasRemoteHosts ||
+		(!choices.canCreate(defaultExecutorId) &&
+			choices.hosts.some((host) => choices.canCreate(host.id)))
+	);
+}
+
 export function canCreateOnServiceHost(
 	hosts: readonly ExecutorServiceHost[],
 	executorId: string,

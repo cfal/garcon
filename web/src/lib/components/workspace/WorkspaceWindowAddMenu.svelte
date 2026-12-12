@@ -3,6 +3,7 @@
 	import GitHubIcon from '$lib/components/icons/GitHubIcon.svelte';
 	import GitGraph from '@lucide/svelte/icons/git-graph';
 	import type { Component } from 'svelte';
+	import { shouldChooseServiceHost } from '$lib/executors/executor-service-hosts.js';
 	import Plus from '@lucide/svelte/icons/plus';
 	import {
 		DropdownMenu,
@@ -42,8 +43,8 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import TerminalCreateAction from '$lib/components/terminal/TerminalCreateAction.svelte';
 	import ExecutorHostCreateAction from '$lib/components/executors/ExecutorHostCreateAction.svelte';
-	import { browserTabLabel } from '$lib/browser/tabs/browser-tab-display.js';
-	import { browserTabKey, type BrowserTabRef } from '$lib/browser/tabs/browser-tab-reference.js';
+	import BrowserTabMenuItems from './BrowserTabMenuItems.svelte';
+	import type { BrowserTabRef } from '$lib/browser/tabs/browser-tab-reference.js';
 
 	let {
 		windowId,
@@ -237,11 +238,12 @@
 	}
 
 	function captureTerminalMenu(open: boolean): void {
-		if (open) menuChoosesTerminalHost = terminals.hasRemoteHosts;
+		if (open) menuChoosesTerminalHost = shouldChooseServiceHost(terminals, creationExecutorId);
 	}
 
 	function captureBrowserMenu(open: boolean): void {
-		if (open) menuChoosesBrowserHost = browserTabs.hasRemoteHosts;
+		if (open)
+			menuChoosesBrowserHost = shouldChooseServiceHost(browserTabs, browserCreationExecutorId);
 	}
 
 	function captureOverflowMenu(open: boolean): void {
@@ -322,25 +324,7 @@
 {/snippet}
 
 {#snippet unplacedBrowserMenuItems()}
-	<DropdownMenuLabel>{m.browser_open_tabs()}</DropdownMenuLabel>
-	{#each unplacedBrowserTabs as entry (browserTabKey(entry.ref))}
-		<svelte:boundary>
-			<DropdownMenuItem onSelect={() => openBrowserTab(entry.ref)}>
-				<WorkspaceSurfaceIcon kind="browser" />
-				<span class="min-w-0 flex-1 truncate">{browserTabLabel(entry.tab)}</span>
-				<span class="max-w-28 shrink-0 truncate text-xs text-muted-foreground"
-					>{entry.tab.openedBy === 'agent'
-						? m.browser_tab_menu_agent_detail({
-								executor: browserTabs.executorLabel(entry.ref.executorId),
-							})
-						: browserTabs.executorLabel(entry.ref.executorId)}</span
-				>
-			</DropdownMenuItem>
-			{#snippet failed()}
-				<DropdownMenuItem disabled>{m.workspace_surface_browser()}</DropdownMenuItem>
-			{/snippet}
-		</svelte:boundary>
-	{/each}
+	<BrowserTabMenuItems entries={unplacedBrowserTabs} onopen={openBrowserTab} />
 {/snippet}
 
 <div

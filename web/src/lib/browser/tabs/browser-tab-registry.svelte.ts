@@ -95,6 +95,8 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 	readonly #sinks = new Map<string, Set<BrowserFrameSink>>();
 	readonly #listRequests = new Map<string, Promise<void>>();
 	readonly #tabMutations = new Map<string, number>();
+	readonly #pendingVersions = new Map<string, Set<{ version: number }>>();
+	readonly #generations = new Map<string, symbol>();
 	readonly #stopExecutorBinding: () => void;
 	#mutationVersion = 0;
 	#initialized = false;
@@ -202,6 +204,7 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		if (pending) return pending;
 		if (this.#destroyed || !this.#hasHost(executorId)) return Promise.resolve();
 		const startedAt = this.#mutationVersion;
+		const finish = this.#trackVersion(executorId, startedAt);
 		const previous = this.#inventories[executorId];
 		this.#setInventory(executorId, {
 			status: 'loading',
@@ -231,6 +234,7 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 				},
 			)
 			.finally(() => {
+				finish();
 				if (this.#listRequests.get(executorId) === request) this.#listRequests.delete(executorId);
 			});
 		this.#listRequests.set(executorId, request);
@@ -240,21 +244,15 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 	async open(executorId: string, url: string | null = null): Promise<BrowserTabRef> {
 		if (!this.canCreate(executorId))
 			throw new Error(m.browser_host_unavailable({ executor: this.executorLabel(executorId) }));
-		const response = await this.#guard(
-			executorId,
-			this.#api.open({ executorId, url, viewport: null }),
-		);
-		return this.#acceptTabResponse(executorId, response);
+		return this.#applyReply(executorId, this.#api.open({ executorId, url, viewport: null }));
 	}
 
 	async navigate(ref: BrowserTabRef, navigation: BrowserNavigation): Promise<void> {
-		const response = await this.#guard(ref.executorId, this.#api.navigate({ ...ref, navigation }));
-		this.#acceptTabResponse(ref.executorId, response);
+		await this.#applyReply(ref.executorId, this.#api.navigate({ ...ref, navigation }));
 	}
 
 	async control(ref: BrowserTabRef, action: BrowserControlAction): Promise<void> {
-		const response = await this.#guard(ref.executorId, this.#api.control({ ...ref, action }));
-		this.#acceptTabResponse(ref.executorId, response);
+		await this.#applyReply(ref.executorId, this.#api.control({ ...ref, action }));
 	}
 
 	async answerDialog(
@@ -262,11 +260,7 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		accept: boolean,
 		promptText: string | null,
 	): Promise<void> {
-		const response = await this.#guard(
-			ref.executorId,
-			this.#api.dialog({ ...ref, accept, promptText }),
-		);
-		this.#acceptTabResponse(ref.executorId, response);
+		await this.#applyReply(ref.executorId, this.#api.dialog({ ...ref, accept, promptText }));
 	}
 
 	async close(ref: BrowserTabRef): Promise<void> {
@@ -323,6 +317,8 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		this.#sinks.clear();
 		this.#listRequests.clear();
 		this.#tabMutations.clear();
+		this.#pendingVersions.clear();
+		this.#generations.clear();
 	}
 
 	#isCurrentList(executorId: string, request: Promise<void>): boolean {
@@ -352,6 +348,7 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 	}
 
 	#acceptList(executorId: string, list: BrowserList, startedAt: number): void {
+		this.#generations.delete(executorId);
 		const previousRuntime = this.#inventories[executorId]?.runtimeId ?? null;
 		if (previousRuntime !== null && previousRuntime !== list.runtimeId)
 			this.#retireRuntime(executorId, previousRuntime);
@@ -390,11 +387,26 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		});
 	}
 
-	#acceptTabResponse(executorId: string, response: BrowserTabResponse): BrowserTabRef {
-		const ref = { executorId, runtimeId: response.runtimeId, tabId: response.tab.tabId };
-		this.#adoptRuntime(executorId, response.runtimeId);
-		this.#upsertTab(ref, response.tab);
-		return ref;
+	async #applyReply(
+		executorId: string,
+		request: Promise<BrowserTabResponse>,
+	): Promise<BrowserTabRef> {
+		const generation = this.#generations.get(executorId) ?? Symbol();
+		this.#generations.set(executorId, generation);
+		const version = this.#mutationVersion;
+		const finish = this.#trackVersion(executorId, version);
+		try {
+			const response = await this.#guard(executorId, request);
+			const ref = { executorId, runtimeId: response.runtimeId, tabId: response.tab.tabId };
+			if (this.#generations.get(executorId) !== generation || !this.#hasHost(executorId))
+				return ref;
+			if ((this.#tabMutations.get(browserTabKey(ref)) ?? 0) > version) return ref;
+			this.#adoptRuntime(executorId, response.runtimeId);
+			this.#upsertTab(ref, response.tab);
+			return ref;
+		} finally {
+			finish();
+		}
 	}
 
 	#handleEvent(message: BrowserTabEventMessage): void {
@@ -420,6 +432,8 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 				);
 				return;
 			case 'browser-runtime-changed':
+				this.#generations.delete(message.executorId);
+				this.#listRequests.delete(message.executorId);
 				void this.list(message.executorId).catch(() => undefined);
 				return;
 			case 'browser-error':
@@ -478,6 +492,8 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 	}
 
 	#retireRuntime(executorId: string, runtimeId: string): void {
+		this.#generations.delete(executorId);
+		this.#listRequests.delete(executorId);
 		for (const entry of Object.values(this.#tabs)) {
 			if (entry.ref.executorId === executorId && entry.ref.runtimeId === runtimeId)
 				this.#removeTab(entry.ref, 'browser-exited');
@@ -490,7 +506,7 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 	#upsertTab(ref: BrowserTabRef, tab: BrowserTab): void {
 		const key = browserTabKey(ref);
 		this.#tabs = { ...this.#tabs, [key]: { ref, tab } };
-		this.#recordMutation(key);
+		this.#recordMutation(ref.executorId, key);
 		if (this.#closures[key]) {
 			const { [key]: _reopened, ...rest } = this.#closures;
 			this.#closures = rest;
@@ -499,7 +515,7 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 
 	#removeTab(ref: BrowserTabRef, reason: BrowserCloseReason): void {
 		const key = browserTabKey(ref);
-		this.#recordMutation(key);
+		this.#recordMutation(ref.executorId, key);
 		if (this.#tabs[key]) {
 			const { [key]: _removed, ...rest } = this.#tabs;
 			this.#tabs = rest;
@@ -522,7 +538,24 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		this.#errors = rest;
 	}
 
-	#recordMutation(key: string): void {
+	#trackVersion(executorId: string, version: number): () => void {
+		const pending = this.#pendingVersions.get(executorId) ?? new Set<{ version: number }>();
+		this.#pendingVersions.set(executorId, pending);
+		const token = { version };
+		pending.add(token);
+		return () => {
+			if (this.#pendingVersions.get(executorId) !== pending) return;
+			pending.delete(token);
+			if (!pending.size) this.#pendingVersions.delete(executorId);
+			const oldest = pending.values().next().value?.version ?? this.#mutationVersion;
+			const prefix = `${encodeURIComponent(executorId)}/`;
+			for (const [key, changed] of this.#tabMutations)
+				if (changed <= oldest && key.startsWith(prefix)) this.#tabMutations.delete(key);
+		};
+	}
+
+	#recordMutation(executorId: string, key: string): void {
+		if (!this.#pendingVersions.has(executorId)) return;
 		this.#mutationVersion += 1;
 		this.#tabMutations.set(key, this.#mutationVersion);
 	}
@@ -532,6 +565,10 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 	}
 
 	#relistKnownExecutors(): void {
+		this.#generations.clear();
+		this.#listRequests.clear();
+		this.#pendingVersions.clear();
+		this.#tabMutations.clear();
 		for (const executorId of Object.keys(this.#inventories)) {
 			if (this.isHostReady(executorId)) void this.list(executorId).catch(() => undefined);
 		}
@@ -540,7 +577,10 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 	#reconcileExecutors(): void {
 		if (this.#destroyed) return;
 		const hostIds = new Set(this.#hosts.map((host) => host.id));
-		for (const executorId of Object.keys(this.#inventories)) {
+		for (const executorId of new Set([
+			...Object.keys(this.#inventories),
+			...this.#generations.keys(),
+		])) {
 			if (!hostIds.has(executorId)) this.#removeExecutor(executorId);
 		}
 		if (!this.#initialized) return;
@@ -552,6 +592,8 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 	}
 
 	#removeExecutor(executorId: string): void {
+		this.#pendingVersions.delete(executorId);
+		this.#generations.delete(executorId);
 		const prefix = `${encodeURIComponent(executorId)}/`;
 		const keep = <T>(record: Record<string, T>) =>
 			Object.fromEntries(Object.entries(record).filter(([key]) => !key.startsWith(prefix)));

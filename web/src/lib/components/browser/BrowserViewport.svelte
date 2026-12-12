@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
 	import {
 		canvasFrameRenderer,
@@ -11,10 +11,14 @@
 
 	let {
 		controller,
+		watching,
+		onExitViewer,
 		label,
 		children,
 	}: {
 		controller: BrowserViewerController;
+		watching: boolean;
+		onExitViewer: () => void;
 		label: string;
 		children?: Snippet;
 	} = $props();
@@ -22,8 +26,17 @@
 	let canvas = $state<HTMLCanvasElement | null>(null);
 	let input = $state<HTMLTextAreaElement | null>(null);
 	let composing = false;
+	let forwarded = '';
 	const uid = $props.id();
 	const hintId = `browser-viewer-hint-${uid}`;
+
+	$effect.pre(() => {
+		if (watching && input && document.activeElement === input) {
+			void tick().then(() => {
+				if (watching && input) onExitViewer();
+			});
+		}
+	});
 
 	function box(): ViewerBox {
 		const rect = canvas?.getBoundingClientRect();
@@ -62,6 +75,7 @@
 	}
 
 	function handlePointerDown(event: PointerEvent): void {
+		if (watching) return;
 		input?.focus({ preventScroll: true });
 		if (event.pointerType !== 'touch') canvas?.setPointerCapture(event.pointerId);
 		controller.pointerDown(pointer(event), box());
@@ -73,16 +87,34 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent): void {
-		if (controller.keyDown(event)) event.preventDefault();
+		forwarded = '';
+		if (
+			event.key === 'Escape' &&
+			event.shiftKey &&
+			!event.ctrlKey &&
+			!event.metaKey &&
+			!event.altKey
+		) {
+			event.preventDefault();
+			event.stopPropagation();
+			onExitViewer();
+			return;
+		}
+		if (controller.keyDown(event)) {
+			forwarded = event.key;
+			event.preventDefault();
+		}
 	}
 
 	function handleKeyup(event: KeyboardEvent): void {
+		forwarded = '';
 		if (controller.keyUp(event)) event.preventDefault();
 	}
 
 	function handleCompositionEnd(event: CompositionEvent): void {
 		composing = false;
-		if (event.data) controller.insertText(event.data);
+		forwarded = event.data ?? '';
+		if (forwarded) controller.insertText(forwarded);
 		if (input) input.value = '';
 	}
 
@@ -90,11 +122,16 @@
 		const text = event.clipboardData?.getData('text/plain');
 		if (!text) return;
 		event.preventDefault();
+		forwarded = text;
 		controller.insertText(text);
 	}
 
-	function handleInput(): void {
-		if (!composing && input) input.value = '';
+	function handleInput(event: Event): void {
+		if (composing || !input || (event instanceof InputEvent && event.isComposing)) return;
+		const text = input.value || (event instanceof InputEvent ? event.data : null);
+		if (text && text !== forwarded) controller.insertText(text);
+		forwarded = '';
+		input.value = '';
 	}
 </script>
 
@@ -116,6 +153,7 @@
 	></canvas>
 	<textarea
 		bind:this={input}
+		disabled={watching}
 		class="absolute top-0 left-0 h-px w-px resize-none overflow-hidden border-0 p-0 text-base opacity-0"
 		aria-label={label}
 		aria-describedby={hintId}
@@ -128,7 +166,10 @@
 		oncompositionend={handleCompositionEnd}
 		onpaste={handlePaste}
 		oninput={handleInput}
-		onblur={() => controller.releaseKeys()}></textarea>
+		onblur={() => {
+			forwarded = '';
+			controller.releaseKeys();
+		}}></textarea>
 	<span id={hintId} class="sr-only">{m.browser_viewer_input_hint()}</span>
 	{@render children?.()}
 </div>

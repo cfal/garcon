@@ -187,6 +187,10 @@ describe('BrowserViewerController', () => {
 		finishDecode('frame-1');
 		await settle();
 		const touch = { pointerType: 'touch', pointerId: 5 };
+		const wide = { ...box, width: 1200 };
+		controller.pointerDown(pointer({ ...touch, clientX: 10 }), wide);
+		controller.pointerUp(pointer({ ...touch, clientX: 10, buttons: 0 }), wide);
+		expect(port.inputs).toEqual([]);
 		controller.pointerDown(pointer({ ...touch, clientY: 300 }), box);
 		controller.pointerMove(pointer({ ...touch, clientY: 250 }), box);
 		controller.pointerUp(pointer({ ...touch, clientY: 250, buttons: 0 }), box);
@@ -255,6 +259,43 @@ describe('BrowserViewerController', () => {
 		options.inputEnabled = true;
 		controller.pointerDown(pointer(), box);
 		expect(port.inputs).toHaveLength(1);
+	});
+
+	it('retries a disconnected resize once on stream recovery', () => {
+		vi.useFakeTimers();
+		const { port, controller } = setup();
+		controller.watch();
+		const resize = vi.spyOn(port, 'resize').mockReturnValueOnce(false);
+		controller.observeSurfaceSize(900, 500);
+		vi.advanceTimersByTime(10);
+		port.sink?.(frame(1));
+		port.sink?.(frame(2));
+		expect(resize).toHaveBeenCalledTimes(2);
+	});
+
+	it('two viewers stop resizing after sharing the reported viewport', async () => {
+		vi.useFakeTimers();
+		const viewers = [setup(), setup()];
+		viewers.forEach(({ controller }, index) =>
+			controller.observeSurfaceSize(800 + index * 100, 500),
+		);
+		vi.advanceTimersByTime(10);
+		await Promise.resolve();
+		for (const viewer of viewers) {
+			viewer.options.tabViewport = { width: 900, height: 500, deviceScaleFactor: 1 };
+			viewer.controller.syncViewport();
+			expect(viewer.port.resizes).toHaveLength(1);
+		}
+	});
+
+	it('allows a rejected resize to be requested again', async () => {
+		const { port, controller } = setup();
+		controller.observeSurfaceSize(900, 500);
+		controller.syncViewport();
+		await Promise.resolve();
+		controller.observeSurfaceSize(900, 500);
+		controller.syncViewport();
+		expect(port.resizes).toHaveLength(2);
 	});
 
 	it('resizes the tab to the surface once, only while a person may change it', () => {

@@ -2,7 +2,6 @@
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import Bot from '@lucide/svelte/icons/bot';
-	import Hand from '@lucide/svelte/icons/hand';
 	import PanelTopClose from '@lucide/svelte/icons/panel-top-close';
 	import RotateCw from '@lucide/svelte/icons/rotate-cw';
 	import X from '@lucide/svelte/icons/x';
@@ -26,6 +25,12 @@
 		'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50';
 
 	const tab = $derived(surface.tab);
+	let address: HTMLInputElement;
+
+	export function focusAddress(): void {
+		address.focus();
+	}
+
 	const navigable = $derived(Boolean(tab) && surface.executorReady && !surface.agentInControl);
 	const actions = $derived.by<ResponsiveSurfaceAction[]>(() => {
 		const list: ResponsiveSurfaceAction[] = [];
@@ -35,17 +40,6 @@
 				label: m.browser_let_agent_continue(),
 				icon: Bot,
 				onclick: () => void surface.letAgentContinue(),
-				disabled: surface.exclusiveBusy || !surface.executorReady,
-				busy: surface.isPending('control'),
-				priority: 2,
-				showLabel: true,
-			});
-		if (tab?.holder === 'agent')
-			list.push({
-				id: 'take',
-				label: m.browser_take_control(),
-				icon: Hand,
-				onclick: () => void surface.takeControl(),
 				disabled: surface.exclusiveBusy || !surface.executorReady,
 				busy: surface.isPending('control'),
 				priority: 2,
@@ -123,6 +117,7 @@
 	>
 		<input
 			type="text"
+			bind:this={address}
 			inputmode="url"
 			autocomplete="off"
 			autocapitalize="off"

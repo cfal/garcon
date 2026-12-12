@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
 	import type { BrowserDialog } from '$shared/browser';
 	import * as m from '$lib/paraglide/messages.js';
 
@@ -14,7 +13,7 @@
 	} = $props();
 
 	const uid = $props.id();
-	let promptText = $state(untrack(() => dialog.defaultPrompt ?? ''));
+	let promptText = $state<string | null>(null);
 	const title = $derived(
 		dialog.kind === 'beforeunload'
 			? m.browser_dialog_beforeunload()
@@ -35,19 +34,23 @@
 	aria-live="polite"
 	onsubmit={(event) => {
 		event.preventDefault();
+		if (busy) return;
 		onanswer(true, dialog.kind === 'prompt' ? promptText : null);
 	}}
 >
 	<div class="min-w-0 flex-1">
 		<p id="{uid}-title" class="text-xs font-medium">{title}</p>
-		<p id="{uid}-message" class="break-words whitespace-pre-wrap">{dialog.message}</p>
+		<p id="{uid}-message" class="max-h-24 overflow-y-auto break-words whitespace-pre-wrap">
+			{dialog.message}
+		</p>
 	</div>
 	{#if dialog.kind === 'prompt'}
 		<input
 			type="text"
 			class="h-8 min-w-40 flex-1 rounded-md border border-border bg-background px-2 text-base text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:pointer-fine:text-xs"
 			aria-label={m.browser_dialog_prompt_label()}
-			bind:value={promptText}
+			value={promptText ?? dialog.defaultPrompt ?? ''}
+			oninput={(event) => (promptText = event.currentTarget.value)}
 			disabled={busy}
 		/>
 	{/if}

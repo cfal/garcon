@@ -45,6 +45,7 @@ export class BrowserSurfaceState {
 	actionError = $state<string | null>(null);
 
 	readonly #options: BrowserSurfaceStateOptions;
+	#addressVersion = 0;
 	#inflight = $state<Record<BrowserSurfaceAction, number>>({
 		navigate: 0,
 		control: 0,
@@ -128,11 +129,13 @@ export class BrowserSurfaceState {
 	}
 
 	setAddressDraft(value: string): void {
+		this.#addressVersion++;
 		this.beginAddressEdit();
 		this.addressDraft = value;
 	}
 
 	cancelAddressEdit(): void {
+		this.#addressVersion++;
 		this.editingAddress = false;
 		this.addressDraft = '';
 	}
@@ -143,7 +146,9 @@ export class BrowserSurfaceState {
 			this.cancelAddressEdit();
 			return;
 		}
-		if (await this.#navigate({ kind: 'url', url })) this.cancelAddressEdit();
+		const version = ++this.#addressVersion;
+		if ((await this.#navigate({ kind: 'url', url })) && version === this.#addressVersion)
+			this.cancelAddressEdit();
 	}
 
 	goBack(): Promise<boolean> {
@@ -167,7 +172,7 @@ export class BrowserSurfaceState {
 	}
 
 	answerDialog(accept: boolean, promptText: string | null = null): Promise<boolean> {
-		const text = accept && this.tab?.dialog?.kind === 'prompt' ? (promptText ?? '') : null;
+		const text = accept && this.tab?.dialog?.kind === 'prompt' ? promptText : null;
 		return this.#run('dialog', () =>
 			this.#options.tabs.answerDialog(this.#options.ref, accept, text),
 		);

@@ -103,7 +103,7 @@ export class BrowserViewerController {
 		moved: boolean;
 	} | null = null;
 	#surfaceSize: { width: number; height: number } | null = null;
-	#requestedViewport: BrowserViewport | null = null;
+	#resizePending = true;
 	#resizeTimer: ReturnType<typeof setTimeout> | null = null;
 	#watching = false;
 	#destroyed = false;
@@ -134,6 +134,7 @@ export class BrowserViewerController {
 
 	observeSurfaceSize(width: number, height: number): void {
 		this.#surfaceSize = { width, height };
+		this.#resizePending = true;
 		if (this.#resizeTimer) clearTimeout(this.#resizeTimer);
 		this.#resizeTimer = setTimeout(() => {
 			this.#resizeTimer = null;
@@ -142,6 +143,8 @@ export class BrowserViewerController {
 	}
 
 	syncViewport(): void {
+		if (!this.#options.resizeAllowed) this.#resizePending = true;
+		if (!this.#resizePending) return;
 		const { resizeAllowed, tabViewport } = this.#options;
 		const size = this.#surfaceSize;
 		if (this.#destroyed || !resizeAllowed || !tabViewport || !size) return;
@@ -150,14 +153,15 @@ export class BrowserViewerController {
 			size.height,
 			this.#options.devicePixelRatio?.() ?? globalThis.devicePixelRatio ?? 1,
 		);
-		if (!target || sameViewport(target, tabViewport)) return;
-		if (this.#requestedViewport && sameViewport(target, this.#requestedViewport)) return;
-		if (this.#options.port.resize(this.#options.ref, target)) this.#requestedViewport = target;
+		this.#resizePending = false;
+		if (target && !sameViewport(target, tabViewport))
+			this.#resizePending = !this.#options.port.resize(this.#options.ref, target);
 	}
 
 	pointerDown(pointer: BrowserPointerState, box: ViewerBox): void {
 		const page = this.page;
 		if (!page || !this.#options.inputEnabled) return;
+		if (!isClientPointOnPage(pointer.clientX, pointer.clientY, box, page)) return;
 		if (pointer.pointerType === 'touch') {
 			this.#touch = {
 				pointerId: pointer.pointerId,
@@ -169,7 +173,6 @@ export class BrowserViewerController {
 			};
 			return;
 		}
-		if (!isClientPointOnPage(pointer.clientX, pointer.clientY, box, page)) return;
 		const point = mapClientPointToPage(pointer.clientX, pointer.clientY, box, page);
 		if (!point) return;
 		const clickCount = this.#clicks.press(
@@ -281,8 +284,8 @@ export class BrowserViewerController {
 	releaseKeys(): void {
 		const pressed = [...this.#pressedKeys.values()];
 		this.#pressedKeys.clear();
-		for (const state of pressed) {
-			const input = keyInput('up', { ...state, repeat: false });
+		for (const event of pressed) {
+			const input = keyInput('up', event);
 			if (input) this.#options.port.sendInput(this.#options.ref, input);
 		}
 	}
@@ -311,6 +314,7 @@ export class BrowserViewerController {
 
 	#receiveFrame(frame: BrowserFrameMessage): void {
 		if (this.#destroyed) return;
+		if (this.#resizePending && !this.#resizeTimer) this.syncViewport();
 		if (this.#decoding) {
 			this.#pendingFrame = frame;
 			return;

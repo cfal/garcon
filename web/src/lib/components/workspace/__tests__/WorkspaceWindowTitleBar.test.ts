@@ -89,6 +89,7 @@ const {
 		}>,
 		surfaces: {} as Record<string, SurfaceDescriptor>,
 		browserHosts: [] as BrowserTabRegistry['hosts'],
+		browserDefault: 'local',
 		browserTabs: [] as BrowserTabRegistry['orderedTabs'],
 	},
 }));
@@ -98,7 +99,7 @@ vi.mock('$lib/utils/clipboard', () => ({ copyToClipboard }));
 vi.mock('$lib/context', () => ({
 	getWorkspaceCoordinator: () => ({
 		terminalCreationExecutorIdFor: () => 'local',
-		browserCreationExecutorId: 'local',
+		browserCreationExecutorId: runtime.browserDefault,
 		layout: {
 			get snapshot() {
 				return {
@@ -398,6 +399,7 @@ describe('WorkspaceWindowTitleBar', () => {
 		runtime.fileSessions = {};
 		runtime.terminalSessions = [];
 		runtime.browserHosts = [];
+		runtime.browserDefault = 'local';
 		runtime.browserTabs = [];
 		runtime.surfaces = { [chatSurface.id]: chatSurface, [gitSurface.id]: gitSurface };
 		vi.stubGlobal('ResizeObserver', undefined);
@@ -1850,6 +1852,33 @@ describe('WorkspaceWindowTitleBar', () => {
 		await fireEvent.click(screen.getByRole('menuitem', { name: 'Build logs' }));
 		expect(openTerminalSession).toHaveBeenCalledWith('terminal-seven', 'window-main');
 	});
+
+	it.each(['inline', 'overflow'])(
+		'offers explicit Local browser creation for an unavailable default in %s',
+		async (layout) => {
+			runtime.browserDefault = 'remote';
+			runtime.browserHosts = [{ id: 'local', label: 'Local', available: true, full: false }];
+			const executor = workspaceWindow([chatSurface.id]);
+			render(WorkspaceWindowAddMenu, {
+				windowId: executor.id,
+				tabs: executor.tabs,
+				measure: { naturalWidth: 100, viewportWidth: layout === 'inline' ? 1000 : 80 },
+			});
+			if (layout === 'overflow') {
+				await fireEvent.click(
+					await screen.findByRole('button', { name: m.workspace_add_to_window() }),
+				);
+			}
+			await fireEvent.click(
+				await screen.findByRole(layout === 'inline' ? 'button' : 'menuitem', {
+					name: m.browser_new_tab(),
+				}),
+			);
+			expect(createBrowserTab).not.toHaveBeenCalled();
+			await fireEvent.click(await screen.findByRole('menuitem', { name: 'Local' }));
+			expect(createBrowserTab).toHaveBeenCalledWith('local', 'window-main');
+		},
+	);
 
 	it('creates browser tabs on a chosen host and opens tabs an agent left unplaced', async () => {
 		runtime.browserHosts = [

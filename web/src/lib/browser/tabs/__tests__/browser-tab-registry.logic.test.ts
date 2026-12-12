@@ -36,6 +36,99 @@ afterEach(() => {
 });
 
 describe('BrowserTabRegistry', () => {
+	it('replaces a delayed inventory on reconnect', async () => {
+		const { registry, connection, api } = setup();
+		const pending = deferred<ReturnType<typeof browserList>>();
+		api.list
+			.mockImplementationOnce(() => pending.promise)
+			.mockResolvedValueOnce(browserList({ tabs: [] }));
+		const old = registry.list('local');
+		connection.setConnected(false);
+		connection.setConnected(true);
+		pending.resolve(browserList({ tabs: [browserTab()] }));
+		await old;
+		expect(api.list).toHaveBeenCalledTimes(2);
+		expect(registry.tab(localRef)).toBeNull();
+	});
+
+	it('prunes closed versions after churn without reviving stale replies', async () => {
+		const { registry, connection, api } = setup();
+		await registry.list('local');
+		const pending = deferred<ReturnType<typeof browserList>>();
+		api.list.mockImplementationOnce(() => pending.promise);
+		const listing = registry.list('local');
+		const writes = vi.spyOn(Map.prototype, 'set');
+		let versions: unknown;
+		try {
+			for (let index = 0; index < 128; index++) {
+				const tabId = `churn-${index}`;
+				connection.receive({
+					type: 'browser-tab-updated',
+					executorId: 'local',
+					runtimeId: localRef.runtimeId,
+					tab: browserTab({ tabId }),
+				});
+				connection.receive({ type: 'browser-tab-closed', ...localRef, tabId, reason: 'closed' });
+			}
+			versions =
+				writes.mock.contexts[
+					writes.mock.calls.findIndex(
+						([key, value]) => key === 'local/runtime-1/churn-0' && typeof value === 'number',
+					)
+				];
+		} finally {
+			writes.mockRestore();
+		}
+		pending.resolve(browserList({ tabs: [browserTab({ tabId: 'churn-0' })] }));
+		await listing;
+		expect(registry.tab({ ...localRef, tabId: 'churn-0' })).toBeNull();
+		expect(versions).toEqual(new Map());
+	});
+
+	it('keeps a tab closed across a relist and an older navigate reply', async () => {
+		const { registry, connection, api } = setup();
+		api.list.mockResolvedValueOnce(browserList({ tabs: [browserTab()] }));
+		await registry.list('local');
+		const pending = deferred<{ runtimeId: string; tab: ReturnType<typeof browserTab> }>();
+		api.navigate.mockImplementationOnce(() => pending.promise);
+		const navigation = registry.navigate(localRef, { kind: 'reload' });
+		connection.receive({ type: 'browser-tab-closed', ...localRef, reason: 'closed' });
+		api.list.mockResolvedValueOnce(browserList({ tabs: [] }));
+		await registry.list('local');
+		pending.resolve({ runtimeId: localRef.runtimeId, tab: browserTab() });
+		await navigation;
+		expect(registry.tab(localRef)).toBeNull();
+	});
+
+	it('discards open replies after closure or executor removal', async () => {
+		for (const remove of [false, true]) {
+			const { connection, registry, executors } = setup();
+			await registry.list('local');
+			const opening = registry.open('local');
+			if (remove) executors.set([browserRemote]);
+			else connection.receive({ type: 'browser-tab-closed', ...localRef, reason: 'closed' });
+			await opening;
+			expect(registry.tab(localRef)).toBeNull();
+		}
+	});
+
+	it('does not retire a newer runtime for a late list', async () => {
+		const { connection, registry, api } = setup();
+		await registry.list('local');
+		const pending = deferred<ReturnType<typeof browserList>>();
+		api.list.mockImplementationOnce(() => pending.promise);
+		const listing = registry.list('local');
+		connection.receive({
+			type: 'browser-tab-updated',
+			executorId: 'local',
+			runtimeId: 'new',
+			tab: browserTab(),
+		});
+		pending.resolve(browserList());
+		await listing;
+		expect(registry.tab({ ...localRef, runtimeId: 'new' })).not.toBeNull();
+	});
+
 	it('derives creation hosts from the browser capability with Local first', () => {
 		const { executors, registry } = setup();
 		executors.set([

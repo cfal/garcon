@@ -128,6 +128,7 @@ describe('browser input mapping', () => {
 	});
 
 	it('sizes the tab viewport to the surface within the executor limits', () => {
+		expect(viewportForSurface(2200, 1200, 2)?.deviceScaleFactor).toBe(1.77);
 		expect(viewportForSurface(1024.7, 640.2, 2)).toEqual({
 			width: 1024,
 			height: 640,

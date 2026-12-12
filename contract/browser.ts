@@ -18,6 +18,7 @@ export const BROWSER_VIEWPORT_LIMITS = Object.freeze({
   maxHeight: 2400,
   minScale: 0.5,
   maxScale: 3,
+  maxPhysicalPixels: 3840 * 2160,
 });
 
 export const BROWSER_INPUT_MODIFIERS = Object.freeze({
@@ -358,7 +359,8 @@ export function isValidBrowserViewport(value: unknown): value is BrowserViewport
     typeof value.deviceScaleFactor === 'number' &&
     Number.isFinite(value.deviceScaleFactor) &&
     value.deviceScaleFactor >= limits.minScale &&
-    value.deviceScaleFactor <= limits.maxScale
+    value.deviceScaleFactor <= limits.maxScale &&
+    value.width * value.height * value.deviceScaleFactor ** 2 <= limits.maxPhysicalPixels
   );
 }
 
