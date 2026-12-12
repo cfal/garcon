@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{cell::OnceCell, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::{domain_error::DomainError, interactive_deadline::interactive_deadline};
@@ -7,6 +7,10 @@ use garcon_chats::{
     chat_list_projector::ChatListProjector,
     chat_message_reader::TranscriptPageReader,
     store::ChatRegistry,
+    workflow_ticket_operations::{
+        self as workflow_tickets, TicketOperationError, WorkflowTicketCaller,
+        WorkflowTicketIdentity,
+    },
     workspace_reads::{ChatListAccess, ChatSearchDep, list_chats, read_chat, search_transcripts},
 };
 use garcon_contract::{
@@ -14,7 +18,8 @@ use garcon_contract::{
     script::script_fits_encoded,
     workflow_workspace::{
         MAX_WORKFLOW_WORKSPACE_RESULT_BYTES, WorkflowChatSummary, WorkflowPage,
-        WorkflowStopOutcome, WorkflowWorkspaceCall, WorkflowWorkspaceResult,
+        WorkflowStopOutcome, WorkflowTicketReadResult, WorkflowWorkspaceCall,
+        WorkflowWorkspaceResult,
     },
     workflows::WorkflowData,
     workspace_reads::{ListChatsPage, ListChatsRequest},
@@ -26,11 +31,13 @@ use garcon_execution::{
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::clock::to_iso_string;
+use garcon_stores::tickets::{service::TicketService, setup::TicketRuntime};
 use garcon_stores::workflows::{
     errors::WorkflowStoreErrorKind,
     identity::checkpoint_id,
     records::{
-        CheckpointCapture, SettleOutcome, WorkspaceClaimOutcome, WorkspaceSettlementRequest,
+        CheckpointCapture, RunSnapshot, SettleOutcome, WorkspaceClaimOutcome,
+        WorkspaceSettlementRequest,
     },
 };
 use tokio_util::sync::CancellationToken;
@@ -54,6 +61,8 @@ pub(crate) struct WorkspaceCallContext<'a> {
     pub(crate) operation_id: &'a str,
     pub(crate) attempt: u32,
     pub(crate) approved_by: &'a str,
+    pub(crate) approved_username: Option<&'a str>,
+    pub(crate) ticket_store_id: Option<&'a str>,
     pub(crate) checkpoint_id: &'a str,
     pub(crate) at_ms: i64,
     pub(crate) signal: &'a CancellationToken,
@@ -82,6 +91,7 @@ pub(crate) struct WorkspaceWorkflowAdapter {
     pub(crate) search: Rc<dyn ChatSearchDep>,
     pub(crate) messages: InterAgentMessageComposition,
     pub(crate) controls: Rc<WorkflowChatControls>,
+    pub(crate) tickets: Rc<OnceCell<Rc<TicketRuntime>>>,
 }
 
 const WORKSPACE_READ_LIMIT: usize = MAX_WORKFLOW_WORKSPACE_RESULT_BYTES - 64;
@@ -97,7 +107,7 @@ impl WorkflowDriver {
         version: u64,
         operation_id: &str,
         data: &WorkflowData,
-        approved_by: &str,
+        snapshot: &RunSnapshot,
     ) -> PassEnd {
         let permit = tokio::select! {
             biased;
@@ -134,7 +144,7 @@ impl WorkflowDriver {
             calls.insert((run_id.into(), operation_id.into()), Rc::downgrade(&cancel));
         }
         let end = self
-            .execute_workspace(run_id, operation_id, &call, approved_by, &cancel)
+            .execute_workspace(run_id, operation_id, &call, snapshot, &cancel)
             .await;
         if !matches!(call, WorkflowWorkspaceCall::ResumeAgent { .. }) {
             cancel.cancel();
@@ -147,7 +157,7 @@ impl WorkflowDriver {
         run_id: &str,
         operation_id: &str,
         call: &WorkflowWorkspaceCall,
-        approved_by: &str,
+        snapshot: &RunSnapshot,
         cancel: &Rc<CancellationToken>,
     ) -> PassEnd {
         let claimed = if matches!(call, WorkflowWorkspaceCall::ResumeAgent { .. }) {
@@ -199,7 +209,9 @@ impl WorkflowDriver {
                     run_id,
                     operation_id,
                     attempt: attempt.number,
-                    approved_by,
+                    approved_by: &snapshot.consent.confirmed_by,
+                    approved_username: snapshot.consent.confirmed_username.as_deref(),
+                    ticket_store_id: snapshot.ticket_store_id.as_deref(),
                     checkpoint_id: &reference,
                     at_ms: self.deps.clock.now_ms(),
                     signal: cancel,
@@ -332,6 +344,8 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
             operation_id,
             attempt,
             approved_by,
+            approved_username,
+            ticket_store_id,
             checkpoint_id,
             at_ms,
             signal,
@@ -551,7 +565,96 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 }
                 .into())
             }
+            WorkflowWorkspaceCall::TicketRead { payload } => {
+                let service = self.ticket_service(ticket_store_id)?;
+                let caller =
+                    WorkflowTicketCaller::from_confirmed_actor(approved_by, approved_username)
+                        .map_err(ticket_error)?;
+                let result =
+                    workflow_tickets::read(service, &caller, payload.clone(), signal, || {
+                        check_workspace_authority(&dispatch_allowed)
+                    })
+                    .await
+                    .map_err(ticket_error)?;
+                let reply = WorkflowTicketReadResult::from_result(result)
+                    .filter(|reply| reply.version().store_id == service.store_id())
+                    .ok_or_else(|| {
+                        DomainError::new_validation(
+                            "The ticket read does not match the pinned store.",
+                        )
+                    })?;
+                Ok(WorkflowWorkspaceResult::TicketRead { reply }.into())
+            }
+            WorkflowWorkspaceCall::TicketWrite { payload } => {
+                let service = self.ticket_service(ticket_store_id)?;
+                let caller =
+                    WorkflowTicketCaller::from_confirmed_actor(approved_by, approved_username)
+                        .map_err(ticket_error)?;
+                let receipt = workflow_tickets::write(
+                    service,
+                    &caller,
+                    WorkflowTicketIdentity {
+                        run_id,
+                        operation_id,
+                        attempt,
+                        expected_store_id: service.store_id(),
+                    },
+                    payload.clone(),
+                    signal,
+                    || check_workspace_authority(&dispatch_allowed),
+                )
+                .await
+                .map_err(ticket_error)?;
+                Ok(WorkflowWorkspaceResult::TicketWrite { receipt }.into())
+            }
         }
+    }
+}
+
+impl WorkspaceWorkflowAdapter {
+    fn ticket_service(
+        &self,
+        expected: Option<&str>,
+    ) -> Result<&TicketService, ManagedDispatchError> {
+        let unavailable = || {
+            ManagedDispatchError::Refused(
+                DomainError::new_validation(
+                    "The ticket store of this workflow run is unavailable or changed.",
+                )
+                .into(),
+            )
+        };
+        let service = self
+            .tickets
+            .get()
+            .ok_or_else(unavailable)?
+            .service()
+            .map_err(ManagedDispatchError::Refused)?;
+        if expected != Some(service.store_id()) {
+            return Err(unavailable());
+        }
+        Ok(service)
+    }
+}
+
+fn check_workspace_authority(check: &Rc<dyn Fn() -> bool>) -> ExecutorResult<()> {
+    if !check() {
+        return Err(DomainError::new_validation(
+            "The workflow workspace operation is no longer admitted.",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn ticket_error(error: TicketOperationError) -> ManagedDispatchError {
+    match error {
+        TicketOperationError::Refused { code, message } => {
+            ManagedDispatchError::Refused(DomainError::new(code, message, 409, false).into())
+        }
+        TicketOperationError::Unknown { .. } => ManagedDispatchError::Uncertain(
+            "The ticket store could not prove the exact mutation outcome.".into(),
+        ),
     }
 }
 

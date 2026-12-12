@@ -1,6 +1,8 @@
 import type { JsonObject, JsonValue } from './json.js';
 import type { ChatSearchResponse } from './chat-search.js';
 import type { ChatMessage } from './chat-types.js';
+import type { TicketMutationReceipt } from './garcon-ticket-result.js';
+import type { TicketActivity, TicketDetail, TicketPage, TicketSequencePage } from './tickets.js';
 import type { PermissionMode, ThinkingMode } from './chat-modes.js';
 import type { ScriptPermissions } from './script-permissions.js';
 
@@ -105,7 +107,12 @@ export type WorkflowWorkspaceResult = {
     } }
   | { kind: 'sendMessage'; recipients: WorkflowMessageReceipt[] }
   | { kind: 'resumeAgent'; chatId: string; turnId?: string; uncertain: boolean }
-  | { kind: 'stopAgent'; chatId: string; turnId?: string; outcome: WorkflowStopOutcome };
+  | { kind: 'stopAgent'; chatId: string; turnId?: string; outcome: WorkflowStopOutcome }
+  | { kind: 'ticketRead'; reply:
+      | { kind: 'list'; data: TicketPage }
+      | { kind: 'read'; data: TicketDetail }
+      | { kind: 'history'; data: TicketSequencePage<TicketActivity> } }
+  | { kind: 'ticketWrite'; receipt: TicketMutationReceipt };
 
 export type WorkflowStopOutcome = 'not-current' | 'already-idle' | 'interrupt-requested' | 'failed';
 

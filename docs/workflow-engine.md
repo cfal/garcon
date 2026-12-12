@@ -70,6 +70,12 @@ Omitting `turn_id` captures the current attempt once under the existing chat
 control rules. When idle it returns an idle receipt. An uncertain control
 is retained for inspection and is not reissued.
 
+`tickets.list`, `tickets.read`, `tickets.history`, and ticket mutations
+use the browser principal who approved the run and the ticket store pinned
+at Start. Ticket creation needs an explicit `project`. The operation ID
+is derived from the workflow attempt; no script-supplied retry key is needed.
+Replay uses recorded results and never repeats a mutation.
+
 `start_agent(declared_agent, data)` starts the declared agent with its
 approved settings and charges one launch. Unlike `:run`, it returns
 `{chat_id, turn_id}` as soon as the exact admission is recorded, not when

@@ -665,6 +665,45 @@ end }"#;
 }
 
 #[test]
+fn v2_ticket_create_needs_an_explicit_project_and_replays_the_receipt() {
+    let source = |project: &str| {
+        format!(
+            r#"
+return workflow {{name="Ticket", run=function()
+  local receipt = tickets.create {{title="Synthetic ticket"{project}}}
+  return {{ticket=receipt.ticket_id, revision=receipt.revision}}
+end}}"#
+        )
+    };
+    let scenario = |project| {
+        let mut input = request(
+            &source(project),
+            json!({}),
+            json!([fixture(
+                &[],
+                "workspace:tickets.write",
+                1,
+                json!({"workspace":{"result":{"kind":"ticketWrite","receipt":{
+                    "storeId":"00000000-0000-4000-8000-000000000001", "ticketId":"G-1", "revision":1,
+                    "status":"open", "collectionRevision":1
+                }}}})
+            )]),
+        );
+        input.bundle.semantics_version = WorkflowSemanticsVersion::V2;
+        input
+    };
+    let completed = simulate(&scenario(r#", project="synthetic""#));
+    assert_status(&completed.response, WorkflowSimulationStatus::Completed);
+    assert_eq!(
+        completed.response.result,
+        Some(json!({"ticket":"G-1","revision":1}))
+    );
+    let refused = simulate(&scenario(""));
+    assert_status(&refused.response, WorkflowSimulationStatus::Error);
+    assert!(refused.response.trace.is_empty());
+}
+
+#[test]
 fn v2_transcript_read_replays_only_the_requested_view() {
     let source = r#"
 return workflow { name = "Stored window", run = function()

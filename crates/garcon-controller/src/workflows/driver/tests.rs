@@ -868,6 +868,7 @@ impl Harness {
                 },
                 snapshot: RunSnapshot {
                     snapshot_version: 1,
+                    ticket_store_id: None,
                     evaluator_version: semantics_version.as_str().into(),
                     bundle_digest: digest,
                     target: WorkflowTarget {

@@ -18,6 +18,57 @@ fn host(sequence: u32, action: &str, data: serde_json::Value) -> NewOperation {
 }
 
 #[test]
+fn ticket_settlement_requires_the_store_pinned_at_start() {
+    const STORE: &str = "00000000-0000-4000-8000-000000000001";
+    let dir = tempfile::tempdir().unwrap();
+    let harness = Harness::open(dir.path());
+    let mut snap = snapshot(0);
+    snap.ticket_store_id = Some(STORE.into());
+    harness.start_v2_with(snap);
+    let op = host(
+        0,
+        garcon_contract::workflow_workspace::WORKFLOW_TICKET_LIST_ACTION_ID,
+        json!({"kind":"ticketRead","payload":{"action":"list","query":{"limit":1}}}),
+    );
+    harness.commit(vec![op.clone()]);
+    harness
+        .block(harness.journal.claim_workspace(RUN.into(), op.id.clone()))
+        .unwrap();
+    let settle = |store| {
+        let result =
+            serde_json::from_value(json!({"kind":"ticketRead", "reply":{"kind":"list","data":{
+                "storeId":store,"collectionRevision":0,"items":[],"nextBeforeNumber":null
+            }}}))
+            .unwrap();
+        harness.block(
+            harness
+                .journal
+                .settle_workspace(WorkspaceSettlementRequest {
+                    run_id: RUN.into(),
+                    operation_id: op.id.clone(),
+                    attempt: 1,
+                    result,
+                    checkpoint: None,
+                }),
+        )
+    };
+    let version = harness.version();
+    assert_eq!(
+        kind(settle("00000000-0000-4000-8000-000000000002")),
+        WorkflowStoreErrorKind::Invalid
+    );
+    assert_eq!(harness.version(), version);
+    assert!(matches!(
+        settle(STORE),
+        Ok(SettleOutcome::Recorded {
+            checkpoint_id: None,
+            ..
+        })
+    ));
+    harness.close();
+}
+
+#[test]
 fn agent_admission_only_requires_v2_and_an_exact_confirmed_turn() {
     let admission = operation(&[], 0, "write", WorkflowOperationKind::StartAgent);
     let dir = tempfile::tempdir().unwrap();

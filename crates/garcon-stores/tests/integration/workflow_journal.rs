@@ -207,6 +207,7 @@ fn bundle(source: &str) -> PinnedBundle {
 fn snapshot(launches: u32) -> RunSnapshot {
     RunSnapshot {
         snapshot_version: 1,
+        ticket_store_id: None,
         evaluator_version: WorkflowSemanticsVersion::V1.as_str().into(),
         bundle_digest: bundle("return 1").digest,
         target: WorkflowTarget {

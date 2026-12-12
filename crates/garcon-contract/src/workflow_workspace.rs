@@ -7,9 +7,17 @@ use crate::{
     executors::ExecutorId,
     garcon_commands::{GARCON_MESSAGE_BODY_MAX_BYTES, MAX_GARCON_MESSAGE_RECIPIENTS},
     garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES,
+    garcon_ticket_result::TicketMutationReceipt,
     script::{accepts_script_read, accepts_script_search},
     script_result::{ScriptMessageEffect, ScriptMessageEffectStatus},
+    ticket_commands::{TicketMutationPayload, TicketReadPayload},
     workspace_reads::{ReadChatRequest, ReadChatWindow, SearchTranscriptsRequest},
+};
+
+mod tickets;
+pub use tickets::{
+    WORKFLOW_TICKET_HISTORY_ACTION_ID, WORKFLOW_TICKET_LIST_ACTION_ID,
+    WORKFLOW_TICKET_READ_ACTION_ID, WORKFLOW_TICKET_WRITE_ACTION_ID, WorkflowTicketReadResult,
 };
 
 pub const MAX_WORKFLOW_CHAT_PAGE: u32 = 100;
@@ -59,6 +67,13 @@ pub enum WorkflowWorkspaceCall {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_id: Option<String>,
     },
+    TicketRead {
+        payload: TicketReadPayload,
+    },
+    TicketWrite {
+        #[serde(deserialize_with = "tickets::mutation")]
+        payload: TicketMutationPayload,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -98,6 +113,12 @@ pub enum WorkflowWorkspaceResult {
         turn_id: Option<String>,
         outcome: WorkflowStopOutcome,
     },
+    TicketRead {
+        reply: WorkflowTicketReadResult,
+    },
+    TicketWrite {
+        receipt: TicketMutationReceipt,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +131,14 @@ pub enum WorkflowStopOutcome {
 }
 
 impl WorkflowWorkspaceResult {
+    pub fn ticket_store_id(&self) -> Option<&str> {
+        match self {
+            Self::TicketRead { reply } => Some(&reply.version().store_id),
+            Self::TicketWrite { receipt } => Some(&receipt.store_id),
+            _ => None,
+        }
+    }
+
     pub fn has_uncertain_effect(&self) -> bool {
         match self {
             Self::SendMessage { recipients } => recipients
@@ -154,13 +183,18 @@ impl WorkflowWorkspaceCall {
             Self::SendMessage { .. } => WORKFLOW_SEND_ACTION_ID,
             Self::ResumeAgent { .. } => WORKFLOW_RESUME_ACTION_ID,
             Self::StopAgent { .. } => WORKFLOW_STOP_ACTION_ID,
+            Self::TicketRead { payload } => tickets::read_action_id(payload),
+            Self::TicketWrite { .. } => WORKFLOW_TICKET_WRITE_ACTION_ID,
         }
     }
 
     pub fn writes(&self) -> bool {
         matches!(
             self,
-            Self::SendMessage { .. } | Self::ResumeAgent { .. } | Self::StopAgent { .. }
+            Self::SendMessage { .. }
+                | Self::ResumeAgent { .. }
+                | Self::StopAgent { .. }
+                | Self::TicketWrite { .. }
         )
     }
 
@@ -188,6 +222,8 @@ impl WorkflowWorkspaceCall {
                 !prompt.trim().is_empty() && prompt.len() <= GARCON_START_PROMPT_MAX_BYTES
             }
             Self::StopAgent { turn_id, .. } => turn_id.as_deref().is_none_or(valid_turn),
+            Self::TicketRead { payload } => tickets::valid_read(payload),
+            Self::TicketWrite { payload } => tickets::valid_mutation(payload),
         }
     }
 
@@ -287,6 +323,12 @@ impl WorkflowWorkspaceCall {
                         .as_ref()
                         .is_none_or(|expected| stopped.as_ref() == Some(expected))
                     && (stopped.is_some() || *outcome == WorkflowStopOutcome::AlreadyIdle)
+            }
+            (Self::TicketRead { payload }, WorkflowWorkspaceResult::TicketRead { reply }) => {
+                reply.accepts(payload)
+            }
+            (Self::TicketWrite { payload }, WorkflowWorkspaceResult::TicketWrite { receipt }) => {
+                tickets::accepts_mutation(payload, receipt)
             }
             _ => false,
         }

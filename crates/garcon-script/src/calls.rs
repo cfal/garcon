@@ -318,6 +318,13 @@ fn ticket_call(lua: &Lua, action: TicketAction, args: Value) -> Option<ScriptCal
     Some(ScriptCall::TicketRead { reference, payload })
 }
 
+pub fn ticket_argument_fields(
+    fields: Map<String, Json>,
+    allow_patch: bool,
+) -> Option<Map<String, Json>> {
+    rename_ticket_fields(fields, false, allow_patch)
+}
+
 fn rename_ticket_fields(
     fields: Map<String, Json>,
     in_patch: bool,

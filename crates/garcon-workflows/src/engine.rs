@@ -5,7 +5,7 @@ use garcon_contract::garcon_workflow_signal::{WORKFLOW_SIGNAL_KEY_MAX_BYTES, is_
 use garcon_contract::script::script_fits_encoded;
 use garcon_contract::workflow_workspace::{
     MAX_WORKFLOW_WORKSPACE_RESULT_BYTES, WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID,
-    WorkflowWorkspaceCall, WorkflowWorkspaceResult,
+    WorkflowTicketReadResult, WorkflowWorkspaceCall, WorkflowWorkspaceResult,
 };
 use garcon_contract::workflows::{
     WORKFLOW_TIMER_ACTION_ID, WorkflowActionKind, WorkflowCause, WorkflowData, WorkflowDiagnostic,
@@ -1413,6 +1413,48 @@ impl Engine {
                             result["turn_id"] = json!(turn_id);
                         }
                         self.complete_host_operation(index, attempt, result)
+                    }
+                    WorkflowWorkspaceResult::TicketRead { reply } => {
+                        if entry.checkpoint.is_some() {
+                            return Err(Rejection::new(
+                                DiagnosticCode::ObservationRejected,
+                                "A ticket query cannot carry a checkpoint.",
+                            ));
+                        }
+                        use garcon_contract::garcon_ticket_result::TicketResultData;
+                        let data = match reply {
+                            WorkflowTicketReadResult::List(page) => {
+                                TicketResultData::List(page.clone())
+                            }
+                            WorkflowTicketReadResult::Read(detail) => {
+                                TicketResultData::Read(detail.clone())
+                            }
+                            WorkflowTicketReadResult::History(page) => {
+                                TicketResultData::History(page.clone())
+                            }
+                        };
+                        let value = garcon_script::ticket_result_data(&data).map_err(|_| {
+                            Rejection::new(
+                                DiagnosticCode::ObservationRejected,
+                                "Could not project the ticket query result.",
+                            )
+                        })?;
+                        self.complete_host_operation(index, attempt, value)
+                    }
+                    WorkflowWorkspaceResult::TicketWrite { receipt } => {
+                        if entry.checkpoint.is_some() {
+                            return Err(Rejection::new(
+                                DiagnosticCode::ObservationRejected,
+                                "A ticket receipt cannot carry a checkpoint.",
+                            ));
+                        }
+                        let value = garcon_script::ticket_mutation_data(receipt).map_err(|_| {
+                            Rejection::new(
+                                DiagnosticCode::ObservationRejected,
+                                "Could not project the ticket mutation receipt.",
+                            )
+                        })?;
+                        self.complete_host_operation(index, attempt, value)
                     }
                     WorkflowWorkspaceResult::CaptureCheckpoint {
                         chat_id,

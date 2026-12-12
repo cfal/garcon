@@ -192,6 +192,8 @@ pub struct RunConsent {
 #[serde(rename_all = "camelCase")]
 pub struct RunSnapshot {
     pub snapshot_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket_store_id: Option<String>,
     pub evaluator_version: String,
     pub bundle_digest: String,
     pub target: WorkflowTarget,

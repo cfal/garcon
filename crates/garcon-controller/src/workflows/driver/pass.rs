@@ -245,13 +245,7 @@ impl WorkflowDriver {
             .next();
         if let Some((operation_id, data)) = workspace {
             return self
-                .drive_workspace(
-                    run_id,
-                    version,
-                    operation_id,
-                    data,
-                    &detail.snapshot.consent.confirmed_by,
-                )
+                .drive_workspace(run_id, version, operation_id, data, &detail.snapshot)
                 .await;
         }
         let run = Rc::new(RunContext {

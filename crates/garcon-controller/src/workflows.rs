@@ -44,6 +44,7 @@ use garcon_http::{
 use garcon_js::Clock;
 use garcon_stores::{
     api_providers::{access::ApiProviderAccess, service::ApiProviderService},
+    tickets::setup::TicketRuntime,
     workflows::{WorkflowJournal, WorkflowJournalOptions, records::OpenedJournal},
 };
 use tokio_util::task::TaskTracker;
@@ -152,6 +153,7 @@ pub(crate) struct WorkflowFeatures {
     codec: Rc<JsonCodec>,
     live: Option<Rc<LiveWorkflows>>,
     run_service: Option<Rc<WorkflowRunService>>,
+    tickets: Rc<OnceCell<Rc<TicketRuntime>>>,
     recovery: TaskTracker,
     routes: RouteMap<Route>,
 }
@@ -189,6 +191,7 @@ impl WorkflowFeatures {
         let _ = journal
             .executor_references
             .set(chats.retain_executor_references().clone());
+        let tickets = Rc::new(OnceCell::new());
         let live = journal.opened.map(|(journal, opened)| {
             compose_live(
                 chats,
@@ -197,6 +200,7 @@ impl WorkflowFeatures {
                 chat_ids,
                 launch.clone(),
                 clock.clone(),
+                tickets.clone(),
             )
         });
         let run_service = live.as_ref().map(|live| {
@@ -206,6 +210,7 @@ impl WorkflowFeatures {
                 programs: programs.clone(),
                 launch,
                 clock,
+                tickets: tickets.clone(),
                 manual_v2_live: std::env::var_os("GARCON_WORKFLOW_V2_LIVE")
                     .is_some_and(|value| value == "1"),
             })
@@ -225,6 +230,7 @@ impl WorkflowFeatures {
             codec,
             live,
             run_service,
+            tickets,
             recovery: TaskTracker::new(),
             routes,
         })
@@ -232,6 +238,12 @@ impl WorkflowFeatures {
 
     pub(crate) fn routes(&self) -> &RouteMap<Route> {
         &self.routes
+    }
+
+    pub(crate) fn bind_tickets(&self, tickets: Rc<TicketRuntime>) -> Result<(), &'static str> {
+        self.tickets
+            .set(tickets)
+            .map_err(|_| "Workflow ticket runtime was already bound")
     }
 
     pub(crate) fn run_service(&self) -> Option<Rc<WorkflowRunService>> {
@@ -295,6 +307,7 @@ fn compose_live(
     chat_ids: Rc<ChatIdAllocator>,
     launch: Rc<dyn LaunchContext>,
     clock: Rc<dyn Clock>,
+    tickets: Rc<OnceCell<Rc<TicketRuntime>>>,
 ) -> Rc<LiveWorkflows> {
     let observer = ManagedTurnObserver::new(
         chats.registry(),
@@ -329,6 +342,7 @@ fn compose_live(
             pages: chats.transcript_reader(),
             search: chats.workflow_search_index(),
             messages: chats.inter_agent_messages().clone(),
+            tickets,
             controls: garcon_execution::workflow_control::WorkflowChatControls::new(
                 chats.execution.session_commands.clone(),
                 chats.execution.runtime.coordinator.clone(),

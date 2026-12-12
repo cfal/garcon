@@ -84,6 +84,7 @@ fn draft_bundle() -> WorkflowBundle {
 fn snapshot() -> RunSnapshot {
     RunSnapshot {
         snapshot_version: 1,
+        ticket_store_id: None,
         evaluator_version: garcon_contract::workflows::WorkflowSemanticsVersion::V1
             .as_str()
             .into(),

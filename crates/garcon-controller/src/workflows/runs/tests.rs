@@ -81,6 +81,7 @@ impl Harness {
                 launch: launch.clone(),
                 clock,
                 manual_v2_live: false,
+                tickets: Rc::default(),
             },
             launch,
             dir,

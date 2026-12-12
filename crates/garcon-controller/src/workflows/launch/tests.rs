@@ -344,6 +344,7 @@ async fn names_each_effectful_executor_and_provider_as_a_run_target() {
 fn snapshot(target: WorkflowTarget, preview_digest: String, inputs: WorkflowData) -> RunSnapshot {
     RunSnapshot {
         snapshot_version: 1,
+        ticket_store_id: None,
         evaluator_version: SEMANTICS_VERSION.to_owned(),
         bundle_digest: "sha256:bundle".into(),
         target,

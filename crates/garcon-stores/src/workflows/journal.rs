@@ -872,6 +872,16 @@ pub(crate) fn settle_workspace(
         .prepare_cached("SELECT data_json FROM workflow_operations WHERE run_id = ? AND id = ?")?
         .query_row([key.0, key.1], |row| row.get(0))?;
     let call = workspace::call(&operation.action_id, &encoded)?;
+    if let Some(actual) = request.result.ticket_store_id() {
+        let expected: Option<String> = db.prepare_cached(
+            "SELECT json_extract(snapshot_json, '$.ticketStoreId') FROM workflow_runs WHERE id=?",
+        )?.query_row([key.0], |row| row.get(0))?;
+        if expected.as_deref() != Some(actual) {
+            return Err(invalid(
+                "The ticket result does not match the run's pinned ticket store.",
+            ));
+        }
+    }
     let settlement = workspace::settlement(&call, request)?;
     let fenced = state.archived || state.status != RunStatus::Active;
     if request.result.has_uncertain_effect() {

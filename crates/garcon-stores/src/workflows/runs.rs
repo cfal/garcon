@@ -61,6 +61,9 @@ pub(crate) fn run_state(db: &Connection, run_id: &str) -> FaultResult<RunState> 
 }
 
 fn validate_snapshot(snapshot: &RunSnapshot) -> FaultResult<String> {
+    if let Some(store_id) = &snapshot.ticket_store_id {
+        validation::id("ticketStoreId", store_id)?;
+    }
     validation::id("evaluatorVersion", &snapshot.evaluator_version)?;
     validation::id("bundleDigest", &snapshot.bundle_digest)?;
     validation::id("targetExecutorId", &snapshot.target.executor_id)?;

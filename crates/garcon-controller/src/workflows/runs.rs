@@ -54,6 +54,7 @@ pub(crate) struct WorkflowRunService {
     pub(crate) launch: Rc<dyn LaunchContext>,
     pub(crate) clock: Rc<dyn Clock>,
     pub(crate) manual_v2_live: bool,
+    pub(crate) tickets: Rc<std::cell::OnceCell<Rc<garcon_stores::tickets::setup::TicketRuntime>>>,
 }
 
 const MANUAL_V2_DISABLED: &str = "Live workflow semantics v2 is not enabled on this controller.";
@@ -95,6 +96,7 @@ impl PreparedStart {
         inputs: WorkflowData,
         budget: WorkflowBudget,
         consent: RunConsent,
+        ticket_store_id: Option<String>,
     ) -> StartRunRequest {
         StartRunRequest {
             run_id: workflow_run_id(&receipt.actor, &receipt.operation_id),
@@ -102,6 +104,7 @@ impl PreparedStart {
             source: self.source,
             snapshot: RunSnapshot {
                 snapshot_version: 1,
+                ticket_store_id,
                 evaluator_version: self.semantics.as_str().to_owned(),
                 bundle_digest: self.bundle_digest,
                 target,
@@ -356,6 +359,7 @@ impl WorkflowRunService {
                     request.inputs,
                     request.budget,
                     consent,
+                    None,
                 ),
                 request.origin,
                 signal,
@@ -690,9 +694,25 @@ impl WorkflowRuns for WorkflowRunService {
             body.preview_digest.clone(),
             prepared.plan.preview.requires_bypass_confirmation,
         )?;
+        let ticket_store_id = (!prepared.semantics.is_v1())
+            .then(|| {
+                self.tickets
+                    .get()?
+                    .service()
+                    .ok()
+                    .map(|service| service.store_id().to_owned())
+            })
+            .flatten();
         let started = self
             .journal
-            .start_run(prepared.request(receipt, body.target, body.inputs, body.budget, consent))
+            .start_run(prepared.request(
+                receipt,
+                body.target,
+                body.inputs,
+                body.budget,
+                consent,
+                ticket_store_id,
+            ))
             .await
             .map_err(store_error)?;
         self.driver.wake(&started.result.run_id);

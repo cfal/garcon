@@ -7,6 +7,8 @@ use garcon_contract::{
     chat_search::{
         CHAT_SEARCH_DEFAULT_PAGE_SIZE, CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT, ChatSearchSort,
     },
+    ticket_commands::{TicketAction, TicketReadPayload, parse_ticket_mutation_payload},
+    ticket_query::{parse_ticket_history_query, parse_ticket_list_query, parse_ticket_read_query},
     workflow_workspace::{MAX_WORKFLOW_CHAT_PAGE, WorkflowWorkspaceCall},
     workflows::{
         WORKFLOW_INPUT_JSON_MAX_BYTES, WorkflowActionKind, WorkflowData, WorkflowSourceRef,
@@ -384,6 +386,13 @@ fn capture_function(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Function> {
                         source: host.source_ref(lua),
                     }
                 }
+                method if method.starts_with("tickets.") && !host.bundle.semantics_version().is_v1() => {
+                    host.require_phase(lua, Phase::Run, method)?;
+                    Request::Workspace {
+                        call: capture_ticket(lua, &host, method, &first)?,
+                        source: host.source_ref(lua),
+                    }
+                }
                 "checkpoint" if !host.bundle.semantics_version().is_v1() => {
                     host.require_phase(lua, Phase::Run, "wf:checkpoint")?;
                     run_receiver(lua, &host, &receiver, "checkpoint")?;
@@ -599,6 +608,56 @@ fn capture_chat_control(
         WorkflowWorkspaceCall::StopAgent { chat_id, turn_id }
     };
     call.is_valid().then_some(call).ok_or_else(invalid)
+}
+
+fn capture_ticket(
+    lua: &Lua,
+    host: &Host,
+    method: &str,
+    options: &LuaValue,
+) -> mlua::Result<WorkflowWorkspaceCall> {
+    let verb = method.trim_start_matches("tickets.");
+    let action = TicketAction::from_wire(&verb.replace('_', "-"))
+        .ok_or_else(|| host.located(lua, "Unknown workflow ticket operation"))?;
+    let fields = host.convert_record(lua, options, method)?;
+    let mut fields = garcon_script::ticket_argument_fields(
+        fields.into_iter().collect(),
+        action == TicketAction::Update,
+    )
+    .ok_or_else(|| host.located(lua, "Invalid workflow ticket fields"))?;
+    let ticket_error = |error: garcon_contract::ticket_validation::TicketValidationError| {
+        host.located(lua, format!("{method}: {error}"))
+    };
+    let payload = match action {
+        TicketAction::List => TicketReadPayload::List {
+            query: parse_ticket_list_query(&serde_json::Value::Object(fields))
+                .map_err(ticket_error)?,
+        },
+        TicketAction::Read => TicketReadPayload::Read {
+            query: parse_ticket_read_query(&serde_json::Value::Object(fields))
+                .map_err(ticket_error)?,
+        },
+        TicketAction::History => TicketReadPayload::History {
+            query: parse_ticket_history_query(&serde_json::Value::Object(fields))
+                .map_err(ticket_error)?,
+        },
+        _ => {
+            if fields.contains_key("action") {
+                return Err(
+                    host.located(lua, "A workflow ticket call cannot override its operation")
+                );
+            }
+            let input = if action == TicketAction::Create {
+                serde_json::json!({"action":action, "input":fields})
+            } else {
+                fields.insert("action".into(), serde_json::json!(action));
+                serde_json::Value::Object(fields)
+            };
+            let payload = parse_ticket_mutation_payload(&input).map_err(ticket_error)?;
+            return Ok(WorkflowWorkspaceCall::TicketWrite { payload });
+        }
+    };
+    Ok(WorkflowWorkspaceCall::TicketRead { payload })
 }
 
 fn run_receiver(lua: &Lua, host: &Host, receiver: &LuaValue, method: &str) -> mlua::Result<()> {
@@ -926,6 +985,17 @@ if host.workflow_v2 then
     capture("stop_agent", nil, chat_id, turn_id)
     return yield()
   end
+  local tickets = {}
+  for _, verb in ipairs({
+    "create", "update", "claim", "release", "close", "reopen", "comment",
+    "comment_edit", "comment_delete", "link", "unlink", "list", "read", "history"
+  }) do
+    tickets[verb] = function(options)
+      capture("tickets." .. verb, nil, options, nil)
+      return yield()
+    end
+  end
+  env.tickets = tickets
 end
 
 return {

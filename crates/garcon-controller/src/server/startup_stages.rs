@@ -476,6 +476,7 @@ pub(super) async fn bind_services(
         })
         .into_owned();
     *ticket_owner = Some(owner);
+    features.workflows.bind_tickets(tickets.clone())?;
     chats.bind_agent_commands(
         startup.clock.clone(),
         features.chat_ids.clone(),
