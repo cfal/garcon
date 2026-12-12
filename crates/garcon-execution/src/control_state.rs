@@ -1,3 +1,5 @@
+use std::{fmt, rc::Rc};
+
 use garcon_contract::attachments::MAX_CHAT_ATTACHMENT_TOTAL_BYTES;
 use garcon_contract::chat_execution_control::ChatExecutionControlState;
 pub use garcon_contract::queue_state::MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES;
@@ -11,6 +13,39 @@ use garcon_js::{Number, utf16};
 use serde::Serialize;
 
 use crate::control_projection::{ClientChatExecutionControlState, ClientQueueEntry};
+
+#[derive(Clone)]
+pub struct ScriptControlGuard(Rc<dyn Fn() -> bool>);
+
+impl ScriptControlGuard {
+    pub fn new(check: impl Fn() -> bool + 'static) -> Self {
+        Self(Rc::new(check))
+    }
+
+    pub fn is_current(&self) -> bool {
+        (self.0)()
+    }
+
+    pub(crate) fn check(&self) -> Result<(), garcon_base::keyed_lock::LockAborted> {
+        if self.is_current() {
+            Ok(())
+        } else {
+            Err(garcon_base::keyed_lock::LockAborted)
+        }
+    }
+}
+
+impl fmt::Debug for ScriptControlGuard {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("ScriptControlGuard")
+    }
+}
+
+impl PartialEq for ScriptControlGuard {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,6 +156,8 @@ pub struct StoredControlInput {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StoredControlInputEntry {
     pub id: String,
+    #[serde(skip)]
+    pub script_guard: Option<ScriptControlGuard>,
     #[serde(flatten)]
     pub input: StoredControlInput,
 }

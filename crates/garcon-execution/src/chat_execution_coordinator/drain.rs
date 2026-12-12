@@ -298,6 +298,67 @@ impl ChatExecutionCoordinator {
         Ok(ServerControlOffer::Queued)
     }
 
+    pub async fn deliver_script_control_input(
+        &self,
+        chat_id: &str,
+        run_id: &str,
+        input: ServerControlInput,
+        guard: crate::control_state::ScriptControlGuard,
+        signal: ControlInputSignal<'_>,
+    ) -> ExecutionOperationResult<ServerControlDisposition> {
+        use crate::control_input_delivery::is_definitive_control_non_delivery;
+
+        guard.check()?;
+        self.check_server_control(chat_id, signal)?;
+        let control = self.controls.read(chat_id).await?;
+        signal.check()?;
+        if let Some(target) = self
+            .steer_input
+            .capture_script_target(
+                chat_id,
+                run_id,
+                garcon_base::interactive_deadline::interactive_deadline(),
+            )
+            .await
+        {
+            guard.check()?;
+            signal.check()?;
+            if control.pause.is_none()
+                && control.control_entries.is_empty()
+                && target.provider_target.is_some()
+            {
+                match self
+                    .steer_input
+                    .deliver_script_control(
+                        chat_id,
+                        &input.content,
+                        &input.transcript_view_id,
+                        &target,
+                        &guard,
+                    )
+                    .await
+                {
+                    Ok(()) => return Ok(ServerControlDisposition::Delivered),
+                    Err(error) if is_definitive_control_non_delivery(error.as_ref()) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        guard.check()?;
+        self.check_server_control(chat_id, signal)?;
+        let owner = self.owned();
+        let chat = chat_id.to_owned();
+        self.owned_operation(Box::pin(async move {
+            owner
+                .controls
+                .enqueue_control_guarded(&chat, &input, Some(guard))
+                .await?;
+            owner.request_drain(&chat, "script result")?;
+            Ok(ServerControlDisposition::Queued)
+        }))
+        .await
+    }
+
     fn check_server_control(
         &self,
         chat_id: &str,

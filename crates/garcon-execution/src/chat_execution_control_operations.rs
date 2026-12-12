@@ -491,12 +491,31 @@ impl ChatExecutionControlOperations {
         chat_id: &str,
         input: &StoredControlInput,
     ) -> ExecutionOperationResult<EnqueuedControl> {
+        self.enqueue_control_guarded(chat_id, input, None).await
+    }
+
+    pub(crate) async fn enqueue_control_guarded(
+        &self,
+        chat_id: &str,
+        input: &StoredControlInput,
+        guard: Option<crate::control_state::ScriptControlGuard>,
+    ) -> ExecutionOperationResult<EnqueuedControl> {
         self.exclusive(chat_id, || async {
             self.assert_chat_exists(chat_id)?;
+            if let Some(guard) = &guard {
+                guard.check()?;
+            }
             let current = self.repository.load(chat_id);
-            let transition = self.transition(None, |context| {
+            let mut transition = self.transition(None, |context| {
                 enqueue_control_input(&current, input, context)
             })?;
+            if let Some(guard) = guard
+                && let TransitionOutcome::Ok { value } = &mut transition.outcome
+                && let Some(entry) = transition.next.control_entries.last_mut()
+            {
+                value.script_guard = Some(guard.clone());
+                entry.script_guard = Some(guard);
+            }
             let Committed { value, control, .. } =
                 self.commit_transition(chat_id, &current, transition)?;
             self.log_control_mutation("enqueue", chat_id, &value, &control);

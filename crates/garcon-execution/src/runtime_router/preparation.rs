@@ -270,18 +270,22 @@ impl LaunchTranscript<'_> {
             });
         }
         let signal = retry_signal(options.execution_admission.as_deref());
-        let prompt = retry_after_session_loss(
-            || {
-                self.file_mentions.resolve(
-                    &prompt,
-                    &chat.project_path,
-                    chat.executor_id.as_deref(),
-                    read_before(deadline, signal.map(|signal| signal.token.clone())),
-                )
-            },
-            signal,
-        )
-        .await?;
+        let prompt = if options.script_control_guard.is_some() {
+            prompt
+        } else {
+            retry_after_session_loss(
+                || {
+                    self.file_mentions.resolve(
+                        &prompt,
+                        &chat.project_path,
+                        chat.executor_id.as_deref(),
+                        read_before(deadline, signal.map(|signal| signal.token.clone())),
+                    )
+                },
+                signal,
+            )
+            .await?
+        };
         let prefix = composition
             .as_ref()
             .map_or("", |value| value.provider_prefix.as_str());

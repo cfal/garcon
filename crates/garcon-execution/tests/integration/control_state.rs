@@ -213,6 +213,7 @@ fn does_not_project_private_control_input_or_change_the_public_snapshot() {
     let baseline = public_snapshot(&state);
     state.control_entries.push(StoredControlInputEntry {
         id: "control-1".into(),
+        script_guard: None,
         input: StoredControlInput {
             content: "<garcon-message>message</garcon-message>".into(),
             transcript_view_id: "view-1".into(),

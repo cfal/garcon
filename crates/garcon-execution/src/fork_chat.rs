@@ -24,10 +24,12 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_id::ChatId,
+    chat_modes::PermissionMode,
     chat_parentage::{ChatLineage, ChatLineageKind},
     error_codes::ErrorCode,
     executors::{ExecutorId, effective_executor_id},
     preambles::ChatPreambleSelection,
+    start_selection::ResolvedModelSelection,
     transcript_notice_details::is_preamble_application_notice_detail,
 };
 use garcon_interface::{errors::AgentIntegrationErrorCode, producer::AgentEstablishedSession};
@@ -111,6 +113,52 @@ pub(crate) struct ManagedForkProject {
     pub(crate) requested: String,
     pub(crate) approved: String,
     pub(crate) deadline: f64,
+    pub(crate) expected_agent_id: String,
+    pub(crate) expected_model: ResolvedModelSelection,
+    pub(crate) permission_mode: Option<PermissionMode>,
+}
+
+pub(crate) fn require_non_widening_fork_mode(
+    source: PermissionMode,
+    destination: Option<PermissionMode>,
+) -> ExecutionOperationResult<()> {
+    let rank = |mode| match mode {
+        PermissionMode::Plan => 0,
+        PermissionMode::Default => 1,
+        PermissionMode::AcceptEdits => 2,
+        PermissionMode::ManualBypass => 3,
+        PermissionMode::BypassPermissions => 4,
+    };
+    if destination.is_some_and(|mode| rank(mode) > rank(source)) {
+        return Err(validation(
+            ErrorCode::STALE_CHAT_OWNERSHIP,
+            "A managed fork cannot widen the current source's permission mode.",
+            409,
+        )
+        .into());
+    }
+    Ok(())
+}
+
+pub(crate) fn check_managed_fork_route(
+    source: &ChatRegistryEntry,
+    expected_agent: &str,
+    expected_model: &ResolvedModelSelection,
+) -> ExecutionOperationResult<()> {
+    if source.agent_id != expected_agent
+        || source.model != expected_model.model
+        || source.api_provider_id != expected_model.api_provider_id
+        || source.model_endpoint_id != expected_model.model_endpoint_id
+        || source.model_protocol != expected_model.model_protocol
+    {
+        return Err(validation(
+            ErrorCode::STALE_CHAT_OWNERSHIP,
+            "The fork source no longer uses the approved agent and model route.",
+            409,
+        )
+        .into());
+    }
+    Ok(())
 }
 
 struct LockedForkProject<'a> {
@@ -127,17 +175,24 @@ impl LockedForkProject<'_> {
         deadline: Option<f64>,
     ) -> ExecutionOperationResult<()> {
         let approval = self.approval;
-        let current_path = || {
-            registry
+        let current_path = || -> ExecutionOperationResult<_> {
+            let current = registry
                 .get_chat(self.source_chat_id)
                 .filter(|source| {
                     source.agent_ownership_epoch == self.source_epoch
                         && effective_executor_id(source.executor_id.as_deref())
                             == approval.executor_id
                 })
-                .map(|source| source.project_path)
+                .ok_or_else(stale_managed_fork_project)?;
+            check_managed_fork_route(
+                &current,
+                &approval.expected_agent_id,
+                &approval.expected_model,
+            )?;
+            require_non_widening_fork_mode(current.permission_mode, approval.permission_mode)?;
+            Ok(current.project_path)
         };
-        let path = current_path().ok_or_else(stale_managed_fork_project)?;
+        let path = current_path()?;
         for candidate in std::iter::once(path.as_str())
             .chain((approval.requested != path).then_some(approval.requested.as_str()))
         {
@@ -155,7 +210,7 @@ impl LockedForkProject<'_> {
             }
         }
         signal.check()?;
-        if current_path().as_deref() != Some(path.as_str()) {
+        if current_path()? != path {
             return Err(stale_managed_fork_project().into());
         }
         Ok(())

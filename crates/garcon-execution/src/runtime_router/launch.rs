@@ -207,6 +207,7 @@ impl RegisteredTurnRunner {
             execution_admission: options.execution_admission,
             api_provider_id: options.api_provider_id,
             model_endpoint_id: options.model_endpoint_id,
+            managed_script_origin: options.managed_script_origin,
             ..Default::default()
         };
         self.start(
@@ -422,6 +423,9 @@ impl RegisteredTurnRunner {
     }
 
     fn assert_admission(options: &RunAgentTurnOptions) -> ExecutionOperationResult<()> {
+        if let Some(guard) = &options.script_control_guard {
+            guard.check()?;
+        }
         assert_execution_admission_open(options.execution_admission.as_deref(), || {
             Box::new(LockAborted)
         })
@@ -507,6 +511,9 @@ impl RegisteredTurnRunner {
                 admission
                     .map(|admission| Box::pin(async move { admission.mark_started().await }) as _)
             })?;
+        if options.managed_script_origin {
+            self.options.ledger.mark_managed_run(chat, &run_id)?;
+        }
         Ok((lease, run_id))
     }
 
@@ -534,6 +541,21 @@ impl RegisteredTurnRunner {
             options,
         )?;
         let producer_binding = self.bind(integration, chat, lease, call).await?;
+        if !integration
+            .literal_execution
+            .as_ref()
+            .is_some_and(|literal| literal.runs_commands(&selection.model))
+        {
+            self.options
+                .registry
+                .runtime_sessions()
+                .bind_script_producer(
+                    chat,
+                    run,
+                    &producer_binding.scope,
+                    &entry.agent_ownership_epoch,
+                )?;
+        }
         Ok(AgentExecutionContextV5 {
             chat_id: chat.into(),
             project_path: entry.project_path.clone(),
@@ -796,10 +818,13 @@ impl ProducerBindingEvents for BindingEvents {
         lease: &Rc<dyn TranscriptProducerLease>,
     ) -> ExecutionOperationResult<bool> {
         in_ledger_callback(|| {
-            if self.owner(chat, lease).is_some()
+            if let Some(owner) = self.owner(chat, lease)
                 && !lease.closed()
                 && let Some(view) = self.store.current_view(chat)?
             {
+                if let Some(run) = self.ledger.active_run_id(chat) {
+                    owner.runtime_sessions().fence_script_producer(chat, &run);
+                }
                 self.ledger.append_notice(
                     chat,
                     &view.view_id,

@@ -8,7 +8,7 @@ use garcon_base::{event_loop::microtask_hop, subscription::Subscription};
 use garcon_contract::error_codes::ErrorCode;
 use garcon_interface::producer::AgentRunFailureDetail;
 use garcon_ledger::{
-    contracts::{LedgerRowData, RunOutcome},
+    contracts::{LedgerRowData, RunOrigin, RunOutcome},
     service::{TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService},
 };
 use tokio::sync::oneshot;
@@ -67,6 +67,11 @@ impl AgentRegistry {
             let owner = owner.clone();
             move |run| {
                 if let Some(registry) = owner.upgrade() {
+                    if run.terminal != Some((RunOrigin::Provider, RunOutcome::Finished)) {
+                        registry
+                            .sessions
+                            .fence_script_producer(&run.chat_id, &run.run_id);
+                    }
                     registry
                         .events
                         .retain_committed_terminal(&run.chat_id, &run.run_id);

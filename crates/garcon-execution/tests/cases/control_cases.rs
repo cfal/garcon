@@ -153,6 +153,7 @@ fn control(value: &Value) -> Result<StoredChatExecutionControlState, CaseError> 
         control_entries: list(&value["controlEntries"], |entry| {
             Ok(StoredControlInputEntry {
                 id: typed(&entry["id"])?,
+                script_guard: None,
                 input: control_input(entry)?,
             })
         })?,

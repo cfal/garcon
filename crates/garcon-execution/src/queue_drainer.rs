@@ -467,6 +467,13 @@ impl QueueDrainer {
         )?;
         match input {
             DequeuedTurnInput::Control { entry } => {
+                if entry
+                    .script_guard
+                    .as_ref()
+                    .is_some_and(|guard| !guard.is_current())
+                {
+                    return Ok(DequeuedTurnAdmission::Discarded);
+                }
                 let mut current = callbacks
                     .is_control_input_view_current(chat_id, &entry.input.transcript_view_id)?;
                 if current && let Some((ledger, pin)) = managed {
@@ -696,6 +703,7 @@ fn options_for_turn(
     options.turn_id = Some(new_id());
     match input {
         DequeuedTurnInput::Control { entry } => {
+            options.script_control_guard = entry.script_guard.clone();
             options.transcript_view_id = Some(entry.input.transcript_view_id.clone());
             options.command_type = Some(TurnCommandType::AgentRun);
             options.created_at = Some(entry.input.created_at.clone());

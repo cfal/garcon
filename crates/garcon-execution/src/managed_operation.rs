@@ -8,6 +8,8 @@ use garcon_contract::{
     command_output::CommandCapture,
     error_codes::ErrorCode,
     executors::ExecutorId,
+    script_permissions::ScriptPermissions,
+    start_selection::ResolvedModelSelection,
 };
 use garcon_interface::{execution_v5::WorkflowInputJson, integration::AgentIntegration};
 use serde::{Deserialize, Serialize};
@@ -163,6 +165,7 @@ pub struct ManagedChatStart {
     pub turn_id: String,
     pub input: ChatStartInput,
     pub approved_project_path: String,
+    pub script_permissions: Option<ScriptPermissions>,
     pub kind: ManagedStartKind,
     pub fence: ManagedAttemptFence,
 }
@@ -205,6 +208,9 @@ pub struct ManagedForkSettings {
 #[derive(Debug, Clone)]
 pub struct ManagedPointFork {
     pub checkpoint: ManagedCheckpoint,
+    pub expected_source_agent_id: String,
+    pub expected_source_model: ResolvedModelSelection,
+    pub script_permissions: Option<ScriptPermissions>,
     pub executor_id: ExecutorId,
     pub project_path: String,
     pub requested_project_path: String,

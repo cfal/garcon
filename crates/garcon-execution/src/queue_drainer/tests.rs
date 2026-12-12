@@ -391,6 +391,7 @@ async fn managed_drain(input: Input, rotate: bool, duplicate: bool) -> Rc<Harnes
         }),
         Input::Control { receipt, view } => control.control_entries.push(StoredControlInputEntry {
             id: "control-entry".into(),
+            script_guard: None,
             input: StoredControlInput {
                 content: "Synthetic control input".into(),
                 transcript_view_id: view.into(),

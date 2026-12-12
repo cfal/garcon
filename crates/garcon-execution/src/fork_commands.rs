@@ -64,6 +64,9 @@ pub struct ForkCommands {
 
 struct ManagedForkRun {
     checkpoint: ManagedCheckpoint,
+    expected_source_agent_id: String,
+    expected_source_model: garcon_contract::start_selection::ResolvedModelSelection,
+    script_permissions: Option<garcon_contract::script_permissions::ScriptPermissions>,
     executor_id: ExecutorId,
     project_path: String,
     requested_project_path: String,
@@ -197,6 +200,9 @@ impl ForkCommands {
         }
         let ManagedPointFork {
             checkpoint,
+            expected_source_agent_id,
+            expected_source_model,
+            script_permissions,
             executor_id,
             project_path,
             requested_project_path,
@@ -233,6 +239,9 @@ impl ForkCommands {
                     deadline,
                     Some(ManagedForkRun {
                         checkpoint,
+                        expected_source_agent_id,
+                        expected_source_model,
+                        script_permissions,
                         executor_id,
                         project_path,
                         requested_project_path,
@@ -307,6 +316,10 @@ impl ForkCommands {
                 .await?;
             if let Some(managed) = &managed {
                 selection.require_native_point(managed)?;
+                crate::fork_chat::require_non_widening_fork_mode(
+                    selection.source.permission_mode,
+                    input.permission_mode,
+                )?;
                 let source = &selection.source;
                 let integration = session
                     .directory
@@ -347,6 +360,9 @@ impl ForkCommands {
                     requested: managed.requested_project_path.clone(),
                     approved: managed.project_path.clone(),
                     deadline,
+                    expected_agent_id: managed.expected_source_agent_id.clone(),
+                    expected_model: managed.expected_source_model.clone(),
+                    permission_mode: input.permission_mode,
                 }),
                 materialization_unknown: Cell::new(false),
                 result: RefCell::default(),
@@ -371,6 +387,7 @@ impl ForkCommands {
             model_endpoint_id: input.routing.model_endpoint_id,
             model_protocol: input.routing.model_protocol,
             command_type: Some(TurnCommandType::ForkRun),
+            managed_script_origin: managed.is_some(),
             ..Default::default()
         };
         let accepted = session
@@ -576,6 +593,18 @@ fn fork_run_payload(
                 serde_json::to_value(&managed.checkpoint)?,
             );
             payload.insert("turnId".into(), json!(managed.turn_id));
+            payload.insert(
+                "expectedSourceAgentId".into(),
+                json!(managed.expected_source_agent_id),
+            );
+            payload.insert(
+                "expectedSourceModel".into(),
+                json!(managed.expected_source_model),
+            );
+            payload.insert(
+                "scriptPermissions".into(),
+                json!(managed.script_permissions),
+            );
             payload.insert("executorId".into(), json!(managed.executor_id));
             payload.insert("projectPath".into(), json!(managed.project_path));
             payload.insert(
@@ -593,6 +622,11 @@ impl ForkSelection {
         if effective_executor_id(self.source.executor_id.as_deref()) != managed.executor_id {
             return Err(stale_managed_fork_project().into());
         }
+        crate::fork_chat::check_managed_fork_route(
+            &self.source,
+            &managed.expected_source_agent_id,
+            &managed.expected_source_model,
+        )?;
         if self.source.agent_ownership_epoch != checkpoint.agent_ownership_epoch {
             return Err(
                 crate::command_validation_error::CommandValidationError::new(

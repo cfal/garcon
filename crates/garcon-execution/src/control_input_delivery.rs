@@ -127,7 +127,7 @@ impl ControlInputDelivery {
     }
 }
 
-fn is_definitive_control_non_delivery(error: &(dyn Error + 'static)) -> bool {
+pub(crate) fn is_definitive_control_non_delivery(error: &(dyn Error + 'static)) -> bool {
     execution_domain_error(error).is_some_and(|domain| {
         matches!(
             domain.code,

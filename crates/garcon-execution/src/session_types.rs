@@ -216,6 +216,7 @@ pub struct StartSessionOptions {
     pub model_endpoint_id: OptionalNullable<String>,
     pub dispatch_deadline: Option<f64>,
     pub workflow_input: Option<WorkflowInputJson>,
+    pub managed_script_origin: bool,
 }
 
 #[derive(Clone, Default)]
@@ -246,6 +247,8 @@ pub struct RunAgentTurnOptions {
     pub execution_admission: Option<Rc<dyn AgentExecutionAdmission>>,
     pub integration_endpoint: OptionalNullable<AgentEndpointSelection>,
     pub created_at: Option<String>,
+    pub managed_script_origin: bool,
+    pub script_control_guard: Option<crate::control_state::ScriptControlGuard>,
 }
 
 impl Default for RunAgentTurnOptions {
@@ -269,6 +272,8 @@ impl Default for RunAgentTurnOptions {
             execution_admission: None,
             integration_endpoint: OptionalNullable::ABSENT,
             created_at: None,
+            managed_script_origin: false,
+            script_control_guard: None,
         }
     }
 }

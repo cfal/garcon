@@ -58,6 +58,7 @@ async fn managed_agent_start_refuses_command_mode_without_registering_or_startin
             let error = start
                 .submit_managed_start(ManagedChatStart {
                     approved_project_path: input.project_path.clone(),
+                    script_permissions: None,
                     input,
                     turn_id: "synthetic-managed-start".into(),
                     kind: ManagedStartKind::Agent,
@@ -104,6 +105,7 @@ async fn managed_start_rechecks_the_approved_alias_before_registering_a_chat() {
             .submit_managed_start(ManagedChatStart {
                 input,
                 approved_project_path: "/approved".into(),
+                script_permissions: None,
                 turn_id: "synthetic-project-start".into(),
                 kind: ManagedStartKind::Agent,
                 fence: ManagedAttemptFence::new(),

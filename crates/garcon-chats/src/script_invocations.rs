@@ -14,10 +14,11 @@ use garcon_contract::{
     script::{
         SCRIPT_MAX_CALLS, SCRIPT_MAX_PREFIX_BYTES, SCRIPT_MAX_SOURCE_BYTES, SCRIPT_MAX_STEP_BYTES,
         SCRIPT_MAX_VALUE_BYTES, SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptCallResult,
-        ScriptErrorCode, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptStepReply,
-        ScriptStepRequest, script_fits_encoded,
+        ScriptErrorCode, ScriptObject, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptStepReply,
+        ScriptStepRequest, object_depth_is_valid, script_fits_encoded,
     },
     script_frame::ScriptFrameError,
+    script_permissions::ScriptTurnProfile,
     script_result::{
         MAX_SCRIPT_DIAGNOSTIC_BYTES, ScriptErrorPhase, ScriptPersistStatus, ScriptResultEnvelope,
         ScriptResultError,
@@ -27,6 +28,8 @@ use garcon_interface::resources::{AgentResourceScope, ExecutorCallOptions, Execu
 use garcon_ledger::{contracts::TranscriptViewId, store::LedgerKey};
 use tokio::time::{Instant, timeout_at};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
+
+use crate::script_state::ScriptStateStore;
 
 const MAX_CHAT_REQUESTS: usize = 8;
 const MAX_REQUESTS: usize = 128;
@@ -40,6 +43,9 @@ pub struct ScriptInvocationOrigin {
     pub run_id: String,
     pub ownership_epoch: String,
     pub scope: AgentResourceScope,
+    pub lifetime: CancellationToken,
+    pub profile: ScriptTurnProfile,
+    pub policy_revision: String,
 }
 
 #[derive(Debug, Clone)]
@@ -53,6 +59,8 @@ pub struct ScriptInvocation {
 #[async_trait(?Send)]
 pub trait ScriptInvocationPorts {
     fn is_current(&self, origin: &ScriptInvocationOrigin) -> bool;
+    fn allows_chat_id(&self, origin: &ScriptInvocationOrigin) -> bool;
+    fn allows_persist(&self, origin: &ScriptInvocationOrigin) -> bool;
 
     async fn step(
         &self,
@@ -86,16 +94,25 @@ pub struct ScriptInvocations {
     closed: Cell<bool>,
     tasks: TaskTracker,
     ports: Rc<dyn ScriptInvocationPorts>,
+    persist: Option<Rc<ScriptStateStore>>,
 }
 
 impl ScriptInvocations {
     pub fn new(ports: Rc<dyn ScriptInvocationPorts>) -> Rc<Self> {
+        Self::with_persist(ports, None)
+    }
+
+    pub fn with_persist(
+        ports: Rc<dyn ScriptInvocationPorts>,
+        persist: Option<Rc<ScriptStateStore>>,
+    ) -> Rc<Self> {
         Rc::new(Self {
             chats: RefCell::default(),
             count: Cell::default(),
             closed: Cell::default(),
             tasks: TaskTracker::new(),
             ports,
+            persist,
         })
     }
 
@@ -179,17 +196,25 @@ impl ScriptInvocations {
         }
         self.count.set(count);
         self.tasks.close();
+        if let Some(persist) = &self.persist {
+            persist.shutdown();
+        }
     }
 
     pub async fn drain(&self) {
         self.tasks.wait().await;
+        if let Some(persist) = &self.persist {
+            persist.drain().await;
+        }
     }
 
     async fn run_chat(&self, chat: &str) {
         loop {
             let (pending, signal) = {
                 let mut chats = self.chats.borrow_mut();
-                let fifo = chats.get_mut(chat).expect("registered script worker");
+                let Some(fifo) = chats.get_mut(chat) else {
+                    return;
+                };
                 let Some(pending) = fifo.pending.pop_front() else {
                     chats.remove(chat);
                     return;
@@ -206,12 +231,11 @@ impl ScriptInvocations {
                 Ok(Err(_)) => logger.warn("Script result could not be recorded or delivered."),
                 Err(report) => report.log(&logger, "Script invocation stopped."),
             }
-            self.chats
-                .borrow_mut()
-                .get_mut(chat)
-                .expect("registered script worker")
-                .active = None;
-            self.count.set(self.count.get() - 1);
+            if let Some(fifo) = self.chats.borrow_mut().get_mut(chat)
+                && fifo.active.take().is_some()
+            {
+                self.count.set(self.count.get() - 1);
+            }
         }
     }
 
@@ -221,17 +245,27 @@ impl ScriptInvocations {
             deadline,
         } = pending;
         let origin = &invocation.origin;
-        let current = || !signal.is_cancelled() && self.ports.is_current(origin);
+        let current = || {
+            !signal.is_cancelled()
+                && !origin.lifetime.is_cancelled()
+                && self.ports.is_current(origin)
+        };
         if !current() {
             return Ok(());
         }
-        let result = match invocation.source.as_deref() {
-            Ok(source) => self.evaluate(origin, source, signal, deadline).await,
-            Err(error) => Err(diagnostic(
-                ScriptErrorPhase::Frame,
-                error.code(),
-                error.message(),
-            )),
+        let (result, persist) = match invocation.source.as_deref() {
+            Ok(source) => {
+                self.evaluate_with_persist(origin, source, signal, deadline)
+                    .await
+            }
+            Err(error) => (
+                Err(diagnostic(
+                    ScriptErrorPhase::Frame,
+                    error.code(),
+                    error.message(),
+                )),
+                ScriptPersistStatus::Unchanged,
+            ),
         };
         if !current() {
             return Ok(());
@@ -239,14 +273,86 @@ impl ScriptInvocations {
         let view = origin.view_id.to_string();
         let ordinal = invocation.ordinal;
         let result = match result {
-            Ok(value) => {
-                ScriptResultEnvelope::success(view, ordinal, value, ScriptPersistStatus::Unchanged)
-            }
-            Err(error) => {
-                ScriptResultEnvelope::failure(view, ordinal, error, ScriptPersistStatus::Unchanged)
-            }
+            Ok(value) => ScriptResultEnvelope::success(view, ordinal, value, persist),
+            Err(error) => ScriptResultEnvelope::failure(view, ordinal, error, persist),
         };
         self.ports.finish(&invocation, result, signal).await
+    }
+
+    async fn evaluate_with_persist(
+        &self,
+        origin: &ScriptInvocationOrigin,
+        source: &str,
+        signal: &CancellationToken,
+        deadline: Instant,
+    ) -> (Result<ScriptReturn, ScriptResultError>, ScriptPersistStatus) {
+        let Some(store) = self
+            .persist
+            .as_ref()
+            .filter(|_| self.ports.allows_persist(origin))
+        else {
+            let evaluated = self.evaluate(origin, source, signal, deadline, None).await;
+            return (
+                evaluated.map(|(result, _)| result),
+                ScriptPersistStatus::Unchanged,
+            );
+        };
+        let state_error = |error: crate::script_state::ScriptStateError| {
+            (
+                Err(diagnostic(
+                    ScriptErrorPhase::Persist,
+                    error.code(),
+                    &error.to_string(),
+                )),
+                error.persist_status(),
+            )
+        };
+        if Instant::now() >= deadline {
+            return (Err(deadline_error()), ScriptPersistStatus::Unchanged);
+        }
+        let snapshot = match store.load(&origin.ledger_key, &origin.view_id).await {
+            Ok(snapshot) => snapshot,
+            Err(error) => return state_error(error),
+        };
+        let (value, Some(data)) = (match self
+            .evaluate(
+                origin,
+                source,
+                signal,
+                deadline,
+                Some(snapshot.data.clone()),
+            )
+            .await
+        {
+            Ok(result) => result,
+            Err(error) => return (Err(error), ScriptPersistStatus::Discarded),
+        }) else {
+            return (Err(invalid_reply()), ScriptPersistStatus::Discarded);
+        };
+        if data == snapshot.data {
+            return (Ok(value), ScriptPersistStatus::Unchanged);
+        }
+        if Instant::now() >= deadline {
+            return (Err(deadline_error()), ScriptPersistStatus::Discarded);
+        }
+        let guard = Rc::new({
+            let signal = signal.clone();
+            let ports = self.ports.clone();
+            let origin = origin.clone();
+            move || {
+                !signal.is_cancelled()
+                    && !origin.lifetime.is_cancelled()
+                    && Instant::now() < deadline
+                    && ports.is_current(&origin)
+            }
+        });
+        match store
+            .commit(&origin.ledger_key, &origin.view_id, &snapshot, data, guard)
+            .await
+        {
+            Ok(status) => (Ok(value), status),
+            Err(error) => state_error(error),
+        }
     }
 
     async fn evaluate(
@@ -255,18 +361,23 @@ impl ScriptInvocations {
         source: &str,
         signal: &CancellationToken,
         deadline: Instant,
-    ) -> Result<ScriptReturn, ScriptResultError> {
+        persist: Option<ScriptObject>,
+    ) -> Result<(ScriptReturn, Option<ScriptObject>), ScriptResultError> {
+        let persist_enabled = persist.is_some();
         let mut request = ScriptStepRequest {
             version: SCRIPT_VERSION,
             source: source.to_owned(),
             profile: ScriptProfile::Interactive {
-                persist: None,
+                persist,
                 args: None,
             },
             answers: Vec::new(),
         };
         loop {
-            if signal.is_cancelled() || !self.ports.is_current(origin) {
+            if signal.is_cancelled()
+                || origin.lifetime.is_cancelled()
+                || !self.ports.is_current(origin)
+            {
                 return Err(diagnostic(
                     ScriptErrorPhase::Transport,
                     "CANCELLED",
@@ -286,6 +397,12 @@ impl ScriptInvocations {
                 ));
             }
             let step_deadline = deadline.min(Instant::now() + STEP_TIMEOUT);
+            let timeout_ms = step_deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis();
+            if timeout_ms == 0 {
+                return Err(deadline_error());
+            }
             let step_signal = signal.child_token();
             let guard = step_signal.clone().drop_guard();
             let step = self.ports.step(
@@ -293,18 +410,14 @@ impl ScriptInvocations {
                 request.clone(),
                 ExecutorCallOptions {
                     signal: Some(step_signal),
-                    timeout_ms: Some(
-                        step_deadline
-                            .saturating_duration_since(Instant::now())
-                            .as_secs_f64()
-                            * 1000.0,
-                    ),
+                    timeout_ms: Some(timeout_ms as f64),
                     dispatch_deadline: None,
                 },
             );
             let reply = tokio::select! {
                 biased;
                 () = signal.cancelled() => return Err(diagnostic(ScriptErrorPhase::Transport, "CANCELLED", "The script was cancelled.")),
+                () = origin.lifetime.cancelled() => return Err(diagnostic(ScriptErrorPhase::Transport, "CANCELLED", "The script origin changed.")),
                 result = timeout_at(step_deadline, step) => result.map_err(|_| deadline_error())?
                     .map_err(|_| diagnostic(ScriptErrorPhase::Transport, "STEP_UNAVAILABLE", "The originating executor could not evaluate the script."))?,
             };
@@ -328,9 +441,11 @@ impl ScriptInvocations {
                     }
                     let digest = call.digest().map_err(|_| invalid_reply())?;
                     let answer = match call {
-                        ScriptCall::ChatId => ScriptCallResult::ChatId {
-                            chat_id: origin.ledger_key.chat_id().to_owned(),
-                        },
+                        ScriptCall::ChatId if self.ports.allows_chat_id(origin) => {
+                            ScriptCallResult::ChatId {
+                                chat_id: origin.ledger_key.chat_id().to_owned(),
+                            }
+                        }
                         _ => {
                             return Err(diagnostic(
                                 ScriptErrorPhase::Host,
@@ -345,17 +460,22 @@ impl ScriptInvocations {
                         outcome: ScriptOutcome::Success(answer),
                     });
                 }
-                ScriptStepReply::Done {
-                    result,
-                    persist: None,
-                } => {
+                ScriptStepReply::Done { result, persist } => {
+                    if persist.is_some() != persist_enabled
+                        || persist.as_ref().is_some_and(|data| {
+                            !object_depth_is_valid(data)
+                                || !script_fits_encoded(data, SCRIPT_MAX_VALUE_BYTES)
+                        })
+                    {
+                        return Err(invalid_reply());
+                    }
                     if let ScriptReturn::Value(value) = &result
                         && (!value.depth_is_valid(0)
                             || !script_fits_encoded(value, SCRIPT_MAX_VALUE_BYTES))
                     {
                         return Err(invalid_reply());
                     }
-                    return Ok(result);
+                    return Ok((result, persist));
                 }
                 ScriptStepReply::Failed {
                     code,
@@ -370,7 +490,7 @@ impl ScriptInvocations {
                     }
                     return Err(step_failure(code, line));
                 }
-                ScriptStepReply::Emitted { .. } | ScriptStepReply::Done { .. } => {
+                ScriptStepReply::Emitted { .. } => {
                     return Err(invalid_reply());
                 }
             }

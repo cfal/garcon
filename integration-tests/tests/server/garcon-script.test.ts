@@ -1,0 +1,77 @@
+import { expect, test } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
+import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
+import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { liveClaudeStartRequest } from '../../support/live-claude.js';
+import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
+
+function resultFromModelInput(input: string): Record<string, unknown> {
+  const result = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/u.exec(input);
+  if (!result) throw new Error('The next Claude turn did not receive a script result');
+  return JSON.parse(result[1]);
+}
+
+test('committed assistant script returns its captured chat ID to the next provider input', async () => {
+  const environment = await startScriptedClaudeTestEnvironment();
+  try {
+    await withIntegrationFixture('garcon-script-chat-id', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const eventIndex = fixture.client.markEvents();
+      environment.model.scriptTurn([claudeText('<garcon-script>return chat_id()</garcon-script>')]);
+      let result: Record<string, unknown> | undefined;
+      environment.model.scriptTurn((request) => {
+        result = resultFromModelInput(claudeModelInputText(request));
+        return [claudeText('Synthetic script result received.')];
+      });
+      const started = await fixture.client.startChat({
+        ...liveClaudeStartRequest({ chatId, projectPath: fixture.executionDirs.project, command: 'Return the chat identifier.' }),
+        model: 'haiku',
+      });
+      expect((await fixture.client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
+      const event = await fixture.client.waitForEvent(
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+          && event.messages.some(({ message }) => message.type === 'transcript-notice'
+            && message.detail?.type === 'script-outcome'),
+        'correlated script outcome', { afterIndex: eventIndex },
+      );
+      const notice = event.messages.find(({ message }) => message.type === 'transcript-notice'
+        && message.detail?.type === 'script-outcome')?.message;
+      if (notice?.type !== 'transcript-notice' || notice.detail?.type !== 'script-outcome') {
+        throw new Error('Missing script outcome notice');
+      }
+      await fixture.client.waitForEvent(
+        (event) => event.type === 'chat-messages' && event.chatId === chatId
+          && event.messages.some(({ message }) => message.type === 'assistant-message'
+            && message.content.includes('Synthetic script result received.')),
+        'script follow-up assistant response', { afterIndex: eventIndex },
+      );
+      expect(result).toEqual({
+        requestViewId: notice.detail.requestViewId,
+        requestOrdinal: notice.detail.requestOrdinal,
+        status: 'ok',
+        value: chatId,
+        effects: [],
+        persistStatus: 'unchanged',
+      });
+      expect(notice.detail).toMatchObject({ status: 'ok', effectCount: 0 });
+      expect(environment.model.requests()).toHaveLength(2);
+      environment.model.assertSettled();
+    }, {
+      serverEnvironment: environment.serverEnvironment,
+      prepareControllerWorkspace: async ({ workspace }) => {
+        await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
+          scriptPermissions: {
+            scriptsEnabled: true,
+            scriptDefaults: {},
+            localScriptLimits: { allowWorkspaceReads: false },
+            cliDefaults: { rules: {}, scope: 'this-executor' },
+          },
+        }));
+      },
+    });
+  } finally {
+    environment.dispose();
+  }
+}, 90_000);

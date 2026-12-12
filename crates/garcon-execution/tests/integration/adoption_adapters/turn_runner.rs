@@ -1268,6 +1268,7 @@ async fn trace(scenario: &str) -> Value {
                 model_endpoint_id: OptionalNullable::ABSENT,
                 dispatch_deadline: deadline,
                 workflow_input: None,
+                managed_script_origin: false,
             },
         );
         if scenario == "seed-literal-direct" {

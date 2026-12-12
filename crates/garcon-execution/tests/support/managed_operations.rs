@@ -283,6 +283,14 @@ fn checkpoint() -> ManagedCheckpoint {
 fn request(fence: &ManagedAttemptFence) -> ManagedPointFork {
     ManagedPointFork {
         checkpoint: checkpoint(),
+        expected_source_agent_id: "test".into(),
+        expected_source_model: garcon_contract::start_selection::ResolvedModelSelection {
+            model: "test-model".into(),
+            api_provider_id: None,
+            model_endpoint_id: None,
+            model_protocol: None,
+        },
+        script_permissions: None,
         executor_id: "local".into(),
         project_path: "/project".into(),
         requested_project_path: "/project".into(),
@@ -676,6 +684,56 @@ async fn relocation_while_waiting_for_the_source_lock_refuses_the_copy_without_a
             assert_eq!(current.project_path, "/relocated");
             assert_eq!(current.agent_ownership_epoch, before.agent_ownership_epoch);
             assert_eq!(current.agent_session_id, before.agent_session_id);
+            let error = tokio::time::timeout(Duration::from_secs(3), submitted)
+                .await
+                .unwrap()
+                .unwrap_err();
+            harness
+                .assert_refused_before_fork(error, ErrorCode::STALE_CHAT_OWNERSHIP)
+                .await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn route_change_while_waiting_for_the_source_lock_refuses_native_copy() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let harness = harness(root.path(), "stale-fork-route-refused").await;
+            let request = request(&ManagedAttemptFence::new());
+            let before = harness.chats.get_chat(SOURCE).unwrap();
+            let mut submitted =
+                std::pin::pin!(harness.commands.submit_managed_point_fork_run(request));
+            harness
+                .lock
+                .run_exclusive(
+                    &format!("chat:{SOURCE}"),
+                    || async {
+                        assert!(futures::poll!(submitted.as_mut()).is_pending());
+                        harness
+                            .chats
+                            .update_chat(
+                                SOURCE,
+                                garcon_chats::store::ChatRegistryPatch {
+                                    model_endpoint_id: Some(Some("different-endpoint".into())),
+                                    ..Default::default()
+                                },
+                            )
+                            .unwrap()
+                            .unwrap();
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+            let current = harness.chats.get_chat(SOURCE).unwrap();
+            assert_eq!(current.agent_ownership_epoch, before.agent_ownership_epoch);
+            assert_eq!(current.model, before.model);
+            assert_eq!(
+                current.model_endpoint_id.as_deref(),
+                Some("different-endpoint")
+            );
             let error = tokio::time::timeout(Duration::from_secs(3), submitted)
                 .await
                 .unwrap()

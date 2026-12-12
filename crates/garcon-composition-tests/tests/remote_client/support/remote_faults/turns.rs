@@ -78,6 +78,7 @@ pub fn start_options() -> StartSessionOptions {
         model_endpoint_id: OptionalNullable::ABSENT,
         dispatch_deadline: None,
         workflow_input: None,
+        managed_script_origin: false,
     }
 }
 

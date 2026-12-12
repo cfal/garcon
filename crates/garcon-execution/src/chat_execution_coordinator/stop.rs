@@ -60,6 +60,7 @@ impl ChatExecutionCoordinator {
         chat_id: &str,
         intent: ChatStopIntent,
     ) -> Rc<TrackedTask<ChatStopOutcome>> {
+        let _ = self.emit(CoordinatorEvent::StopRequested(chat_id));
         if let Some(task) = self.query_state.stop_tasks.borrow().get(chat_id) {
             return task.clone();
         }
@@ -192,6 +193,7 @@ impl ChatExecutionCoordinator {
         &self,
         chat_id: &str,
     ) -> ExecutionOperationResult<StopActiveTurnResult> {
+        self.emit(CoordinatorEvent::StopRequested(chat_id))?;
         let drain_was_active = self.ownership.is_draining(chat_id);
         self.ownership.enter_abort_suppression(chat_id);
         self.ownership.enter_manual_stop(chat_id);

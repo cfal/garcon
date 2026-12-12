@@ -178,6 +178,7 @@ impl Host {
         if control {
             state.control_entries.push(StoredControlInputEntry {
                 id: "pending".into(),
+                script_guard: None,
                 input: StoredControlInput {
                     content: "input".into(),
                     transcript_view_id: "view".into(),

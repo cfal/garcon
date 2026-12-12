@@ -184,6 +184,7 @@ pub enum ProcessingInvalidation {
 
 enum CoordinatorEvent<'a> {
     ExecutionControlUpdated(&'a str, &'a StoredChatExecutionControlState),
+    StopRequested(&'a str),
     SessionStopped(
         &'a str,
         ChatStopOutcome,
@@ -523,6 +524,15 @@ impl ChatExecutionCoordinator {
             } else {
                 Ok(())
             }
+        })
+    }
+
+    pub fn on_stop_requested(&self, callback: impl Fn(&str) + 'static) -> Subscription {
+        self.listen(move |event| {
+            if let CoordinatorEvent::StopRequested(chat) = event {
+                callback(chat);
+            }
+            Ok(())
         })
     }
 

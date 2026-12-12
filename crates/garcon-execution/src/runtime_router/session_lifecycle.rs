@@ -1,4 +1,7 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use garcon_base::{
     domain_error::DomainError,
@@ -9,9 +12,11 @@ use garcon_contract::executors::effective_executor_id;
 use garcon_interface::{
     execution_v5::AgentExecutionHandle,
     producer::{AgentLaunchOutcome, AgentRunFailureDetail},
+    resources::AgentResourceScope,
 };
 use garcon_ledger::producer_lease::ProducerLease;
 use indexmap::{IndexMap, IndexSet};
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     execution_aborts::ExecutionAborts,
@@ -38,6 +43,30 @@ struct NativeExecution {
     handle: AgentExecutionHandle,
 }
 
+#[derive(Clone)]
+pub struct ScriptProducerOrigin {
+    pub ownership_epoch: String,
+    pub scope: AgentResourceScope,
+    pub lifetime: CancellationToken,
+    admitted: Rc<Cell<usize>>,
+}
+
+impl ScriptProducerOrigin {
+    pub fn admit(&self) -> bool {
+        const MAX_SCRIPTS_PER_TURN: usize = 8;
+        if self.lifetime.is_cancelled() || self.admitted.get() >= MAX_SCRIPTS_PER_TURN {
+            return false;
+        }
+        self.admitted.set(self.admitted.get() + 1);
+        true
+    }
+}
+
+struct RunPublication {
+    bindings: Rc<ProducerBindings>,
+    script: Option<ScriptProducerOrigin>,
+}
+
 pub struct RuntimeSessions {
     chats: Rc<dyn RuntimeRouterChats>,
     ledger: Rc<dyn RuntimeRouterLedger>,
@@ -47,7 +76,7 @@ pub struct RuntimeSessions {
     producers: RefCell<IndexMap<String, ExecutorProducer>>,
     executions: RefCell<IndexMap<String, NativeExecution>>,
     setting_up: RefCell<IndexMap<String, String>>,
-    publications: RefCell<IndexMap<RunKey, Rc<ProducerBindings>>>,
+    publications: RefCell<IndexMap<RunKey, RunPublication>>,
     pending_aborts: RefCell<IndexSet<RunKey>>,
 }
 
@@ -119,9 +148,13 @@ impl RuntimeSessions {
     ) -> ExecutionOperationResult<String> {
         let run_id = self.ledger.begin_run(chat_id, turn_id)?;
         bindings.on_started(run_id.clone(), on_started);
-        self.publications
-            .borrow_mut()
-            .insert(run_key(chat_id, &run_id), bindings);
+        self.publications.borrow_mut().insert(
+            run_key(chat_id, &run_id),
+            RunPublication {
+                bindings,
+                script: None,
+            },
+        );
         self.setting_up
             .borrow_mut()
             .insert(chat_id.into(), run_id.clone());
@@ -132,6 +165,44 @@ impl RuntimeSessions {
         let mut setup = self.setting_up.borrow_mut();
         if setup.get(chat_id).is_some_and(|current| current == run_id) {
             setup.shift_remove(chat_id);
+        }
+    }
+
+    pub(super) fn bind_script_producer(
+        &self,
+        chat_id: &str,
+        run_id: &str,
+        scope: &AgentResourceScope,
+        ownership_epoch: &str,
+    ) -> ExecutionOperationResult<()> {
+        let mut publications = self.publications.borrow_mut();
+        let publication = publications
+            .get_mut(&run_key(chat_id, run_id))
+            .ok_or("The producer run was retired before launch")?;
+        publication.script = Some(ScriptProducerOrigin {
+            scope: scope.clone(),
+            ownership_epoch: ownership_epoch.into(),
+            lifetime: CancellationToken::new(),
+            admitted: Rc::default(),
+        });
+        Ok(())
+    }
+
+    pub fn script_producer_origin(
+        &self,
+        chat_id: &str,
+        run_id: &str,
+    ) -> Option<ScriptProducerOrigin> {
+        self.publications
+            .borrow()
+            .get(&run_key(chat_id, run_id))?
+            .script
+            .clone()
+    }
+
+    pub fn fence_script_producer(&self, chat_id: &str, run_id: &str) {
+        if let Some(origin) = self.script_producer_origin(chat_id, run_id) {
+            origin.lifetime.cancel();
         }
     }
 
@@ -157,6 +228,7 @@ impl RuntimeSessions {
             .borrow_mut()
             .shift_remove(&run_key(chat, run));
         if !is_lost_launch_reply(error) {
+            self.fence_script_producer(chat, run);
             self.forget_publication(chat, run);
             self.ledger
                 .fail_run(chat, run, dispatch_failure_detail(error))?;
@@ -190,6 +262,7 @@ impl RuntimeSessions {
                 self.aborts.request(chat, agent, &handle, "lost launch");
             }
             AgentLaunchOutcome::Failed { error } if active => {
+                self.fence_script_producer(chat, &run_id);
                 self.forget_publication(chat, &run_id);
                 self.ledger.fail_run(chat, &run_id, error)?;
             }
@@ -230,6 +303,7 @@ impl RuntimeSessions {
         let Some(run_id) = self.ledger.active_run_id(chat_id) else {
             return Ok(false);
         };
+        self.fence_script_producer(chat_id, &run_id);
         let active = self
             .executions
             .borrow()
@@ -254,6 +328,7 @@ impl RuntimeSessions {
     }
 
     pub fn abort_publication(&self, chat_id: &str, run_id: &str) {
+        self.fence_script_producer(chat_id, run_id);
         if let Some(active) = self.take_execution(chat_id, run_id) {
             self.aborts.request(
                 chat_id,
@@ -339,6 +414,7 @@ impl RuntimeSessions {
     }
 
     fn fail_lost_run(&self, chat_id: &str, run_id: &str) -> ExecutionOperationResult<()> {
+        self.fence_script_producer(chat_id, run_id);
         self.pending_aborts
             .borrow_mut()
             .shift_remove(&run_key(chat_id, run_id));
@@ -380,12 +456,12 @@ impl RuntimeSessions {
     }
 
     fn forget_publication(&self, chat_id: &str, run_id: &str) {
-        if let Some(bindings) = self
+        if let Some(publication) = self
             .publications
             .borrow_mut()
             .shift_remove(&run_key(chat_id, run_id))
         {
-            bindings.forget_run(run_id);
+            publication.bindings.forget_run(run_id);
         }
     }
 }

@@ -1,6 +1,9 @@
 #[cfg(test)]
 use std::path::{Path, PathBuf};
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, OnceCell},
+    rc::Rc,
+};
 
 use async_trait::async_trait;
 use garcon_base::subscription::Subscription;
@@ -37,8 +40,12 @@ use garcon_stores::{
 
 use crate::{execution::ExecutionHandles, scheduled_prompts::ScheduledPrompts};
 
+mod scripts;
+use scripts::ChatScripts;
+
 pub(super) struct AgentCommandRuntime {
     commands: AgentCommandComposition,
+    scripts: OnceCell<ChatScripts>,
     stopped: Cell<bool>,
     #[cfg(test)]
     workspace: PathBuf,
@@ -61,6 +68,7 @@ impl AgentCommandRuntime {
     pub(super) fn new(#[cfg(test)] workspace: &Path) -> Self {
         Self {
             commands: AgentCommandComposition::default(),
+            scripts: OnceCell::new(),
             stopped: Cell::new(false),
             #[cfg(test)]
             workspace: workspace.to_owned(),
@@ -90,6 +98,15 @@ impl AgentCommandRuntime {
         let execution = options.execution;
         let support = &execution.session_commands.support;
         let chats = &support.chats;
+        self.scripts
+            .set(ChatScripts::bind(
+                execution,
+                options.ownership.clone(),
+                options.store.clone(),
+                options.ledger.clone(),
+                options.settings.clone(),
+            ))
+            .map_err(|_| "Script commands are already initialized")?;
         let queue = Rc::new(AgentCommandQueue(execution.runtime.coordinator.clone()));
         let notices = Rc::new(AgentCommandLedgerNotices {
             store: options.store.clone(),
@@ -188,11 +205,17 @@ impl AgentCommandRuntime {
     pub(super) fn shutdown(&self) {
         if !self.stopped.replace(true) {
             self.commands.shutdown();
+            if let Some(scripts) = self.scripts.get() {
+                scripts.shutdown();
+            }
         }
     }
 
     pub(super) async fn drain(&self) {
         self.commands.drain().await;
+        if let Some(scripts) = self.scripts.get() {
+            scripts.drain().await;
+        }
     }
 }
 

@@ -28,6 +28,14 @@ impl ScriptInvocationPorts for Fake {
         !self.stale.get()
     }
 
+    fn allows_chat_id(&self, _origin: &ScriptInvocationOrigin) -> bool {
+        true
+    }
+
+    fn allows_persist(&self, _origin: &ScriptInvocationOrigin) -> bool {
+        false
+    }
+
     async fn step(
         &self,
         origin: &ScriptInvocationOrigin,
@@ -73,6 +81,9 @@ fn origin(run: &str) -> ScriptInvocationOrigin {
         view_id: transcript_view_id("41a9eae5-d032-4acd-97d9-411408afc8ae").unwrap(),
         run_id: run.to_owned(),
         ownership_epoch: "owner-1".into(),
+        lifetime: CancellationToken::new(),
+        profile: ScriptTurnProfile::Interactive,
+        policy_revision: "1".into(),
         scope: AgentResourceScope {
             executor_id: "remote-1".into(),
             instance_id: "worker-1".into(),

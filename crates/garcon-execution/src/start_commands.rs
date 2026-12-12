@@ -211,6 +211,7 @@ impl StartCommands {
             input,
             turn_id,
             approved_project_path,
+            script_permissions,
             kind,
             fence,
         } = request;
@@ -232,6 +233,7 @@ impl StartCommands {
                         Some(ManagedStartAttempt {
                             turn_id,
                             approved_project_path,
+                            script_permissions,
                             kind,
                             fence,
                         }),
@@ -248,16 +250,7 @@ impl StartCommands {
         managed: Option<ManagedStartAttempt>,
     ) -> ExecutionOperationResult<StartChatResponse> {
         let id = input.chat_id.clone();
-        if let Some(record) = self
-            .replay_start(
-                &input,
-                None,
-                managed
-                    .as_ref()
-                    .map(|attempt| attempt.approved_project_path.as_str()),
-            )
-            .await?
-        {
+        if let Some(record) = self.replay_start(&input, None, managed.as_ref()).await? {
             if managed
                 .as_ref()
                 .is_some_and(|managed| record.turn_id.as_ref() != Some(&managed.turn_id))
@@ -280,7 +273,7 @@ impl StartCommands {
         &self,
         input: &ChatStartInput,
         snapshot: Option<&delegated::StartSnapshot>,
-        approved_project_path: Option<&str>,
+        managed: Option<&ManagedStartAttempt>,
     ) -> ExecutionOperationResult<Option<CommandLedgerRecord>> {
         let existing = self
             .ledger
@@ -301,7 +294,7 @@ impl StartCommands {
                 &effective,
                 title.as_deref(),
                 snapshot,
-                approved_project_path,
+                managed,
             ))
         {
             return Err(idempotency_conflict().into());
@@ -526,9 +519,7 @@ impl StartCommands {
                         &start.executor_id,
                         start.title.as_deref(),
                         start.snapshot.as_ref(),
-                        managed
-                            .as_ref()
-                            .map(|attempt| attempt.approved_project_path.as_str()),
+                        managed.as_ref(),
                     ),
                 })
                 .await?,
@@ -582,6 +573,7 @@ impl StartCommands {
             model_endpoint_id: OptionalNullable::ABSENT,
             dispatch_deadline: (!delegated_start).then_some(deadline),
             workflow_input: start.workflow_input.clone(),
+            managed_script_origin: managed.is_some() || input.origin == ChatStartOrigin::Scheduled,
         };
         let signal = delegated.as_ref().map(|launch| launch.signal.clone());
         let (fence, project_check) = match managed {
@@ -766,6 +758,7 @@ impl StartCommands {
 struct ManagedStartAttempt {
     turn_id: String,
     approved_project_path: String,
+    script_permissions: Option<garcon_contract::script_permissions::ScriptPermissions>,
     kind: ManagedStartKind,
     fence: ManagedAttemptFence,
 }
@@ -1072,7 +1065,7 @@ fn start_payload(
     executor_id: &str,
     title: Option<&str>,
     snapshot: Option<&delegated::StartSnapshot>,
-    approved_project_path: Option<&str>,
+    managed: Option<&ManagedStartAttempt>,
 ) -> Opaque {
     let mut payload = json!({
         "executorId": executor_id,
@@ -1103,8 +1096,9 @@ fn start_payload(
             .expect("start payload object")
             .shift_remove("agentSettings");
     }
-    if let Some(approved_project_path) = approved_project_path {
-        payload["approvedProjectPath"] = json!(approved_project_path);
+    if let Some(managed) = managed {
+        payload["approvedProjectPath"] = json!(managed.approved_project_path);
+        payload["scriptPermissions"] = json!(managed.script_permissions);
     }
     Opaque::from_value(payload)
 }
