@@ -20,6 +20,11 @@ describe('parseWellFormedJson', () => {
     expect(parseWellFormedJson(text)).toEqual(['\u{1f600}', String.raw`\ud800`, '\ufffd']);
   });
 
+  it('does not count brackets, braces or escaped quotes inside strings as containers', () => {
+    const value = { message: '\\"[{'.repeat(3_073) };
+    expect(parseWellFormedJson(JSON.stringify(value))).toEqual(value);
+  });
+
   it.each([
     String.raw`{"value":"\ud800","value":"valid"}`,
     String.raw`{"\uDc00":null}`,
