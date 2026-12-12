@@ -119,7 +119,7 @@ describe('workflow definition browser', () => {
 		await browser.selectDefinition('a');
 		await browser.selectRevision(revision('a', 1));
 		expect(browser.prepared).toBeNull();
-		expect(browser.error).toContain('does not match revision 1');
+		expect(browser.error).toContain('does not match sha256:');
 	});
 
 	it('pages revisions without duplicates', async () => {

@@ -466,7 +466,7 @@ describe('publish receipts', () => {
 		expect(published.ok).toBe(true);
 		expect(server.committed.size).toBe(1);
 		expect(server.requests[1]).toEqual(server.requests[0]);
-		expect(session.published).toEqual({ definitionId: server.requests[0].definitionId, revision: 1 });
+		expect(session.published).toMatchObject({ definitionId: server.requests[0].definitionId, revision: 1 });
 		expect(session.publishReceipt.pending).toBeNull();
 	});
 
@@ -478,7 +478,7 @@ describe('publish receipts', () => {
 		await session.publish('Synthetic review', false);
 		expect(server.requests.map((request) => request.expectedRevision)).toEqual([4, 4]);
 		expect(server.requests[1].requestId).toBe(server.requests[0].requestId);
-		expect(session.published).toEqual({ definitionId: 'definition-synthetic', revision: 5 });
+		expect(session.published).toMatchObject({ definitionId: 'definition-synthetic', revision: 5 });
 	});
 
 	it('starts a new publish request after a definite conflict', async () => {

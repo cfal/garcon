@@ -25,6 +25,14 @@ export interface WorkflowPreparedRevision {
 	readonly diagnostics: readonly WorkflowDiagnostic[];
 }
 
+export async function loadPinnedWorkflowBundle(
+	fetchBundle: WorkflowDefinitionApi['bundle'], digest: string, signal: AbortSignal,
+): Promise<WorkflowBundle> {
+	const response = await fetchBundle(digest, signal);
+	if (response.bundleDigest !== digest) throw new Error(`Bundle ${response.bundleDigest} does not match ${digest}`);
+	return response.bundle;
+}
+
 function message(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
@@ -162,19 +170,16 @@ export class WorkflowDefinitionBrowser {
 		const current = () =>
 			!this.#disposed && selection === this.#selectionGeneration && generation === this.#revisionGeneration;
 		try {
-			const response = await this.api.bundle(revision.bundleDigest, controller.signal);
+			const bundle = await loadPinnedWorkflowBundle(this.api.bundle, revision.bundleDigest, controller.signal);
 			if (!current()) return;
-			if (response.bundleDigest !== revision.bundleDigest) {
-				throw new Error(`Bundle ${response.bundleDigest} does not match revision ${revision.revision}`);
-			}
 			const validation = await this.api.validate(
-				{ draftRevision: revision.revision, bundle: response.bundle },
+				{ draftRevision: revision.revision, bundle },
 				controller.signal,
 			);
 			if (!current()) return;
 			this.prepared = {
 				revision,
-				bundle: response.bundle,
+				bundle,
 				program: validation.program ?? null,
 				diagnostics: validation.diagnostics,
 			};

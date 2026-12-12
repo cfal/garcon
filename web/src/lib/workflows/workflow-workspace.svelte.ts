@@ -120,6 +120,7 @@ export class WorkflowWorkspace {
 		return this.#createBundleDraft(bundle, definition.name, {
 			definitionId: definition.definitionId,
 			revision: definition.revision,
+			bundleDigest: definition.bundleDigest,
 		});
 	}
 

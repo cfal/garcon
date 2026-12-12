@@ -3839,5 +3839,13 @@
 	"workflow_launch_version_simulation_only": "This workflow version is available only in simulation.",
 	"workflow_outline": "Outline",
 	"workflow_insert": "Insert Lua snippet",
-	"workflow_insert_parallel": "Parallel branches"
+	"workflow_insert_parallel": "Parallel branches",
+	"workflow_source_diff": "Source changes",
+	"workflow_diff_entry": "Entry changed: {old} to {next}",
+	"workflow_diff_semantics": "Workflow semantics changed.",
+	"workflow_diff_file": "Changed file",
+	"workflow_diff_unavailable": "The source comparison is unavailable.",
+	"workflow_diff_no_source_changes": "No file contents changed.",
+	"workflow_compare_revision": "Compare with revision",
+	"workflow_compare_revision_none": "No comparison"
 }

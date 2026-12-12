@@ -1,13 +1,16 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
+	import type { WorkflowBundle } from '$shared/workflow-types';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { workflowDefinitionApi } from '$lib/workflows/definitions/workflow-definition-api.js';
 	import {
 		WorkflowDefinitionBrowser,
+		loadPinnedWorkflowBundle,
 		type WorkflowDefinitionApi,
 		type WorkflowPreparedRevision,
 	} from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
+	import WorkflowBundleDiff from './WorkflowBundleDiff.svelte';
 
 	let {
 		api = workflowDefinitionApi,
@@ -27,6 +30,24 @@
 	const blocked = $derived(
 		prepared !== null && prepared.diagnostics.some((diagnostic) => diagnostic.severity === 'error'),
 	);
+	let compareTo = $state<number | undefined>();
+	let comparison = $state.raw<WorkflowBundle | null>(null);
+	let compareFailed = $state(false);
+	const comparisonRevision = $derived(browser.revisions.find((revision) => revision.revision === compareTo));
+	$effect(() => {
+		const current = prepared;
+		const baseline = comparisonRevision;
+		comparison = null;
+		compareFailed = false;
+		if (!current || !baseline || baseline.revision === current.revision.revision) return;
+		const controller = new AbortController();
+		void loadPinnedWorkflowBundle(api.bundle, baseline.bundleDigest, controller.signal).then((bundle) => {
+			if (!controller.signal.aborted) comparison = bundle;
+		}).catch(() => {
+			if (!controller.signal.aborted) compareFailed = true;
+		});
+		return () => controller.abort();
+	});
 
 	onMount(() => {
 		void browser.loadDefinitions();
@@ -61,7 +82,10 @@
 								class:bg-accent={browser.selectedDefinitionId === definition.definitionId}
 								aria-pressed={browser.selectedDefinitionId === definition.definitionId}
 								data-workflow-definition={definition.definitionId}
-								onclick={() => void browser.selectDefinition(definition.definitionId)}
+								onclick={() => {
+									compareTo = undefined;
+									void browser.selectDefinition(definition.definitionId);
+								}}
 							>
 								<span class="truncate font-medium">{definition.name}</span>
 								<span class="shrink-0 text-muted-foreground"
@@ -123,6 +147,22 @@
 				{m.workflow_revision_ready({ revision: prepared.revision.revision, name: prepared.revision.name })}
 			{/if}
 		</p>
+		{#if prepared && browser.revisions.length > 1}
+			<label class="flex flex-wrap items-center gap-2 text-xs">
+				<span>{m.workflow_compare_revision()}</span>
+				<select class="workflow-input" value={compareTo ?? ''} onchange={(event) => {
+					compareTo = Number(event.currentTarget.value) || undefined;
+				}}>
+					<option value="">{m.workflow_compare_revision_none()}</option>
+					{#each browser.revisions.filter((revision) => revision.revision !== prepared.revision.revision) as revision (revision.revision)}
+						<option value={revision.revision}>{m.workflow_revision_label({ revision: revision.revision })}</option>
+					{/each}
+				</select>
+			</label>
+			{#if compareFailed}<p role="alert" class="text-xs text-destructive">{m.workflow_diff_unavailable()}</p>
+			{:else if comparison}<WorkflowBundleDiff previous={comparison} current={prepared.bundle} />
+			{:else if comparisonRevision && comparisonRevision.revision !== prepared.revision.revision}<p role="status" class="text-xs">{m.workflow_loading()}</p>{/if}
+		{/if}
 		<Dialog.Footer>
 			<button type="button" class="workflow-button" onclick={onclose}>{m.workflow_cancel()}</button>
 			<button

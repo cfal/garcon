@@ -28,6 +28,7 @@ export type WorkflowEditorPane = 'source' | 'simulation';
 export interface WorkflowPublishedLink {
 	readonly definitionId: string;
 	readonly revision: number;
+	readonly bundleDigest?: string;
 }
 
 export interface PersistedWorkflowDraft {
@@ -78,7 +79,10 @@ function parsePublished(value: unknown): WorkflowPublishedLink | null {
 	return typeof source.definitionId === 'string' &&
 		typeof source.revision === 'number' &&
 		Number.isSafeInteger(source.revision)
-		? { definitionId: source.definitionId, revision: source.revision }
+		? {
+			definitionId: source.definitionId, revision: source.revision,
+			...(typeof source.bundleDigest === 'string' ? { bundleDigest: source.bundleDigest } : {}),
+		}
 		: null;
 }
 

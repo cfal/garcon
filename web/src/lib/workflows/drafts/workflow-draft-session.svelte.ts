@@ -299,7 +299,8 @@ export class WorkflowDraftSession {
 	#publishKey(name: string, asNew: boolean): string | null {
 		const digest = this.validation.result?.response.bundleDigest;
 		if (!digest || !this.canLaunch || !name) return null;
-		return stableJsonStringify([name, asNew ? null : this.published, digest]);
+		const target = asNew ? null : this.published;
+		return stableJsonStringify([name, target && { definitionId: target.definitionId, revision: target.revision }, digest]);
 	}
 
 	publishRecovery(name: string, asNew: boolean): WorkflowIntentRecovery {
@@ -338,7 +339,7 @@ export class WorkflowDraftSession {
 			});
 			this.publishReceipt.settle(receipt);
 			this.setTitle(name);
-			this.setPublished({ definitionId: definition.definitionId, revision: definition.revision });
+			this.setPublished({ definitionId: definition.definitionId, revision: definition.revision, bundleDigest: definition.bundleDigest });
 			return { ok: true, definition };
 		} catch (error) {
 			this.publishReceipt.settle(receipt, error);

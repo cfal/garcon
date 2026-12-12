@@ -8,6 +8,8 @@ Open **Workflows** from the workbench's add-tab menu or the mobile navigation. T
 
 Run a second simulation to compare it with the previous trace in the same editor. **Inspect first change** selects the operation in the current trace; expand **Compare inputs and result** to see both records. Editing source or scenario inputs marks existing evidence stale. If the scenario changed while an answer was pending, simulate again before answering it.
 
+The editor outline lists files and validated actions. When validation supplies a declaration location, select the action to jump there. **Insert Lua snippet** adds ordinary source at the caret and can be undone in one step. In the revision picker, **Compare with revision** displays the source changes without changing which revision Start would use. A linked draft can also compare its source with the pinned revision when publishing.
+
 ## Workflow versions
 
 A bundle without `semanticsVersion` uses `garcon-workflows/1 lua-5.4`.

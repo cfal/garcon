@@ -1,9 +1,13 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import type { WorkflowBundle } from '$shared/workflow-types';
+	import { getWorkflowBundle } from '$lib/api/workflows.js';
+	import { loadPinnedWorkflowBundle } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import type { WorkflowDraftSession } from '$lib/workflows/drafts/workflow-draft-session.svelte.js';
 	import type { WorkflowIntentRefusal } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
+	import WorkflowBundleDiff from './WorkflowBundleDiff.svelte';
 
 	let { session, onclose }: { session: WorkflowDraftSession; onclose: () => void } = $props();
 	const original = untrack(() => {
@@ -18,6 +22,33 @@
 	let refusal = $state<WorkflowIntentRefusal | null>(null);
 	const outcomeUnknown = $derived(session.publishReceipt.pending !== null);
 	const recovery = $derived(session.publishRecovery(name.trim(), asNew));
+	let showDiff = $state(false);
+	let previous = $state.raw<WorkflowBundle | null>(null);
+	let diffStatus = $state<'loading' | 'ready' | 'unavailable'>('loading');
+
+	$effect(() => {
+		if (!showDiff) return;
+		previous = null;
+		if (asNew) {
+			diffStatus = 'ready';
+			return;
+		}
+		const digest = session.published?.bundleDigest;
+		if (!digest) {
+			diffStatus = 'unavailable';
+			return;
+		}
+		diffStatus = 'loading';
+		const controller = new AbortController();
+		void loadPinnedWorkflowBundle(getWorkflowBundle, digest, controller.signal).then((bundle) => {
+			if (controller.signal.aborted) return;
+			previous = bundle;
+			diffStatus = 'ready';
+		}).catch(() => {
+			if (!controller.signal.aborted) diffStatus = 'unavailable';
+		});
+		return () => controller.abort();
+	});
 
 	async function publish(): Promise<void> {
 		const trimmed = name.trim();
@@ -45,7 +76,7 @@
 		if (!open && !session.publishing) onclose();
 	}}
 >
-	<Dialog.Content class="sm:max-w-md">
+	<Dialog.Content class="max-h-[90dvh] overflow-auto sm:max-w-2xl">
 		<Dialog.Header>
 			<Dialog.Title>{m.workflow_publish_title()}</Dialog.Title>
 			<Dialog.Description>{m.workflow_publish_description()}</Dialog.Description>
@@ -72,6 +103,16 @@
 					</p>
 				{/if}
 			{/if}
+			<details bind:open={showDiff}>
+				<summary class="cursor-pointer font-medium">{m.workflow_source_diff()}</summary>
+				{#if showDiff}
+					<div class="mt-2">
+						{#if diffStatus === 'ready'}<WorkflowBundleDiff {previous} current={session.bundle} />
+						{:else if diffStatus === 'unavailable'}<p role="status">{m.workflow_diff_unavailable()}</p>
+						{:else}<p role="status">{m.workflow_loading()}</p>{/if}
+					</div>
+				{/if}
+			</details>
 			{#if outcomeUnknown}
 				{@const detail = error ?? m.workflow_launch_previous_attempt()}
 				<p

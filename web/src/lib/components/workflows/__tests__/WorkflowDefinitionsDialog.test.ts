@@ -31,6 +31,22 @@ function api(): WorkflowDefinitionApi {
 }
 
 describe('WorkflowDefinitionsDialog', () => {
+	it('compares pinned revision bytes without changing the launch selection', async () => {
+		const onstart = vi.fn();
+		render(WorkflowDefinitionsDialog, {
+			api: api(), initialDefinitionId: 'definition-synthetic', onstart,
+			onopendraft: () => undefined, onclose: () => undefined,
+		});
+		await fireEvent.click(await screen.findByRole('radio', { name: /Revision 2/ }));
+		await fireEvent.change(await screen.findByRole('combobox', { name: 'Compare with revision' }), { target: { value: '1' } });
+		await waitFor(() => {
+			expect(screen.getByLabelText('Previous').textContent).toContain('sha256:synthetic-1');
+			expect(screen.getByLabelText('Current').textContent).toContain('sha256:synthetic-2');
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Start revision 2' }));
+		expect(onstart).toHaveBeenCalledWith(expect.objectContaining({ revision: revision(2) }));
+	});
+
 	it('starts or opens exactly the selected published revision through distinct commands', async () => {
 		const onstart = vi.fn();
 		const onopendraft = vi.fn();
