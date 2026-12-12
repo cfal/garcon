@@ -12,9 +12,7 @@ use garcon_base::{
 };
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
-    chat_id::ChatId,
-    error_codes::ErrorCode,
-    executors::{effective_executor_id, is_executor_id},
+    chat_id::ChatId, error_codes::ErrorCode, executors::is_executor_id,
     script_permissions::CliTargetScope,
 };
 use garcon_link::cli_protocol::{
@@ -175,7 +173,7 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
         .then(|| {
             self.registry
                 .as_ref()
-                .map(|registry| registry.read_revision())
+                .map(|registry| registry.ownership_revision())
         })
         .flatten();
         let mutation = cli_policy(request.operation, request.body.as_value()).mutation;
@@ -196,7 +194,7 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
                 if scoped_page_revision.is_some_and(|revision| {
                     registry
                         .as_ref()
-                        .is_none_or(|registry| registry.read_revision() != revision)
+                        .is_none_or(|registry| registry.ownership_revision() != revision)
                 }) {
                     return Err(scope_denied());
                 }
@@ -287,30 +285,57 @@ impl HttpControllerCliRoutes {
         {
             return Ok(Rc::new(|| Ok(())));
         }
-        let (executors, chats) = explicit_targets(request)?;
+        let CliTargets {
+            executors,
+            mut chats,
+            destination,
+        } = explicit_targets(request)?;
         let origin = context.executor_id();
         if executors.iter().any(|executor| executor != origin) {
             return Err(scope_denied());
         }
-        if chats.is_empty() {
+        if chats.is_empty() && destination.is_none() {
             return Ok(Rc::new(|| Ok(())));
         }
         let registry = self.registry.clone().ok_or_else(scope_denied)?;
         let origin = origin.to_owned();
-        let reparent = request.operation.as_str() == "PUT /api/v1/chats/parent";
+        let reparent =
+            (request.operation.as_str() == "PUT /api/v1/chats/parent").then(|| chats[0].clone());
+        if let Some(parent) = reparent.as_ref().and_then(|chat| {
+            registry
+                .get_chat(chat)
+                .and_then(|entry| entry.parent_chat_id)
+        }) {
+            chats.push(parent);
+        }
+        let mut owners = chats
+            .into_iter()
+            .map(|chat| {
+                let owner = registry
+                    .chat_ownership(&chat, &origin)
+                    .ok_or_else(scope_denied)?;
+                Ok((chat, owner))
+            })
+            .collect::<Result<Vec<_>, DomainError>>()?;
+        if let Some(chat) = destination.as_ref()
+            && registry.has_chat(chat)
+        {
+            let owner = registry
+                .chat_ownership(chat, &origin)
+                .ok_or_else(scope_denied)?;
+            owners.push((chat.clone(), owner));
+        }
         let check = Rc::new(move || {
-            let in_scope = |chat: &ChatId| {
-                registry.get_chat(chat).is_some_and(|entry| {
-                    effective_executor_id(entry.executor_id.as_deref()) == origin
-                })
-            };
-            let allowed = chats.iter().all(in_scope)
-                && (!reparent
-                    || registry
-                        .get_chat(&chats[0])
-                        .and_then(|entry| entry.parent_chat_id)
-                        .as_ref()
-                        .is_none_or(in_scope));
+            let allowed =
+                owners.iter().all(|(id, owner)| {
+                    registry.chat_ownership(id, &origin).as_ref() == Some(owner)
+                }) && destination.as_ref().is_none_or(|id| {
+                    !registry.has_chat(id) || registry.chat_ownership(id, &origin).is_some()
+                }) && reparent
+                    .as_ref()
+                    .and_then(|id| registry.get_chat(id))
+                    .and_then(|entry| entry.parent_chat_id)
+                    .is_none_or(|id| owners.iter().any(|(captured, _)| *captured == id));
             if allowed { Ok(()) } else { Err(scope_denied()) }
         });
         check()?;
@@ -327,7 +352,13 @@ fn scope_denied() -> DomainError {
     )
 }
 
-fn explicit_targets(request: &CliHttpRequest) -> Result<(Vec<String>, Vec<ChatId>), DomainError> {
+struct CliTargets {
+    executors: Vec<String>,
+    chats: Vec<ChatId>,
+    destination: Option<ChatId>,
+}
+
+fn explicit_targets(request: &CliHttpRequest) -> Result<CliTargets, DomainError> {
     let body = request.body.as_value();
     let query = |name: &str| {
         let mut values = request.query.iter().filter(|pair| pair[0] == name);
@@ -348,18 +379,23 @@ fn explicit_targets(request: &CliHttpRequest) -> Result<(Vec<String>, Vec<ChatId
     };
     let mut executors = Vec::new();
     let mut chats = Vec::new();
+    let mut destination = None;
     match request.operation.as_str() {
         "GET /api/v1/models" => executors.push(executor(&serde_json::json!(query("executorId")))?),
         "POST /api/v1/chats/start"
         | "POST /api/v1/chats/lookup-native-session"
         | "POST /api/v1/tickets/project-default" => {
             executors.push(executor(&body["executorId"])?);
-            if let Some(parent) = body.get("parentChatId").filter(|value| !value.is_null()) {
-                chats.push(chat(parent.as_str())?);
+            if request.operation.as_str() == "POST /api/v1/chats/start" {
+                destination = Some(chat(body["chatId"].as_str())?);
+                if let Some(parent) = body.get("parentChatId").filter(|value| !value.is_null()) {
+                    chats.push(chat(parent.as_str())?);
+                }
             }
         }
         "POST /api/v1/chats/fork" | "POST /api/v1/chats/fork-run" => {
-            chats.push(chat(body["sourceChatId"].as_str())?)
+            chats.push(chat(body["sourceChatId"].as_str())?);
+            destination = Some(chat(body["chatId"].as_str())?);
         }
         "POST /api/v1/chats/run" => {
             chats.push(chat(body["chatId"].as_str())?);
@@ -379,7 +415,11 @@ fn explicit_targets(request: &CliHttpRequest) -> Result<(Vec<String>, Vec<ChatId
         operation if operation.starts_with("GET ") => chats.push(chat(query("chatId"))?),
         _ => chats.push(chat(body["chatId"].as_str())?),
     }
-    Ok((executors, chats))
+    Ok(CliTargets {
+        executors,
+        chats,
+        destination,
+    })
 }
 
 #[cfg(test)]

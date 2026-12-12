@@ -43,8 +43,14 @@ pub struct ChatListAccess<'a> {
 
 impl ChatListAccess<'_> {
     pub fn includes(&self, executor_id: Option<&str>) -> bool {
+        self.executor_id.is_none_or(|allowed| {
+            allowed == executor_id.unwrap_or(garcon_contract::executors::LOCAL_EXECUTOR_ID)
+        })
+    }
+
+    fn permits_chat(&self, registry: &ChatRegistry, chat: &ChatId) -> bool {
         self.executor_id
-            .is_none_or(|allowed| allowed == effective_executor_id(executor_id))
+            .is_none_or(|executor| registry.chat_ownership(chat, executor).is_some())
     }
 }
 
@@ -120,7 +126,7 @@ pub async fn matching_chat_ids(
     signal: &CancellationToken,
 ) -> ExecutorResult<Vec<ChatId>> {
     check_signal(signal)?;
-    let revision = registry.read_revision();
+    let revision = registry.ownership_revision();
     let membership = projector.membership_snapshot();
     let mut steps = EventLoopSteps::new("workspace.chat_filter");
     let mut matched = Vec::new();
@@ -129,13 +135,16 @@ pub async fn matching_chat_ids(
             steps.next().await;
             check_signal(signal)?;
         }
+        if !access.permits_chat(registry, &id) {
+            continue;
+        }
         let Some(mut entry) = projector.build_one_with_membership(&id, &membership)? else {
             continue;
         };
         if !access.transcript_previews {
             entry.0.title = projector.metadata_only_title(&id);
         }
-        if access.includes(entry.executor_id.as_deref()) && matches(&entry, filter, access) {
+        if matches(&entry, filter, access) {
             let time = match order {
                 ChatMatchOrder::Registry => 0,
                 ChatMatchOrder::Activity | ChatMatchOrder::Created => {
@@ -163,7 +172,7 @@ pub async fn matching_chat_ids(
     })
     .await?;
     check_signal(signal)?;
-    if access.executor_id.is_some() && registry.read_revision() != revision {
+    if access.executor_id.is_some() && registry.ownership_revision() != revision {
         return Err(DomainError::new(
             garcon_contract::error_codes::ErrorCode::CLI_SERVICE_BUSY,
             "Chat ownership changed during filtering; retry the page",
@@ -267,14 +276,14 @@ async fn build_page<T: serde::Serialize>(
         .take(request.limit as usize)
     {
         check_signal(limit.signal)?;
+        if !access.permits_chat(registry, id) {
+            consumed += 1;
+            continue;
+        }
         let Some(mut entry) = projector.build_one_with_membership(id, &membership)? else {
             consumed += 1;
             continue;
         };
-        if !access.includes(entry.executor_id.as_deref()) {
-            consumed += 1;
-            continue;
-        }
         if !access.transcript_previews {
             entry.0.title = projector.metadata_only_title(id);
         }

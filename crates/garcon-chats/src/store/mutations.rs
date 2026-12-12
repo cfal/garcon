@@ -177,15 +177,20 @@ struct LiveUpdate {
 
 impl Update {
     fn apply(&self, entry: &mut StoredEntry) {
-        entry.script_policy_generation += u64::from(
-            self.patch
-                .agent_ownership_epoch
+        let ownership_changed = self
+            .patch
+            .agent_ownership_epoch
+            .as_ref()
+            .is_some_and(|owner| *owner != entry.entry.agent_ownership_epoch)
+            || self
+                .executor_id
                 .as_ref()
-                .is_some_and(|owner| *owner != entry.entry.agent_ownership_epoch)
-                || self
-                    .executor_id
-                    .as_ref()
-                    .is_some_and(|executor| *executor != entry.entry.executor_id)
+                .is_some_and(|executor| *executor != entry.entry.executor_id);
+        if ownership_changed {
+            entry.ownership = Rc::new(());
+        }
+        entry.script_policy_generation += u64::from(
+            ownership_changed
                 || self
                     .script_policy
                     .as_ref()
@@ -446,6 +451,7 @@ impl ChatRegistry {
                 .sessions
                 .insert(id.clone(), StoredEntry::added(entry));
             state.changed(id.clone());
+            state.ownership_revision += 1;
         }
         self.emit(RegistryEvent::ChatAdded(id))?;
         self.schedule_save();
@@ -504,6 +510,7 @@ impl ChatRegistry {
             return Ok(false);
         };
         state.chat_revisions.remove(&id);
+        state.ownership_revision += 1;
         let revision = state.dirty();
         if let Some(executor) = stored
             .entry
@@ -571,7 +578,10 @@ impl ChatRegistry {
                 let mut state = self.state.borrow_mut();
                 state.durable_providers = providers;
                 state.uncertain_providers.clear();
-                state.unknown.clear();
+                if !state.unknown.is_empty() {
+                    state.unknown.clear();
+                    state.ownership_revision += 1;
+                }
                 Ok(())
             }
             Err(error) => {
@@ -711,6 +721,7 @@ impl ChatRegistry {
             entry: candidate.entry.clone(),
         };
         let mut state = self.state.borrow_mut();
+        state.ownership_revision += u64::from(!Rc::ptr_eq(&old.ownership, &candidate.ownership));
         state.snapshot.sessions.insert(id.clone(), candidate);
         let revision = state.changed(id);
         Ok(Some(LiveUpdate {
@@ -785,7 +796,7 @@ impl ChatRegistry {
     async fn finish_live_write(
         self: &Rc<Self>,
         entry: ResolvedChat,
-        previous: StoredEntry,
+        mut previous: StoredEntry,
         revision: u64,
         events: Vec<RegistryEvent>,
     ) -> Result<Option<ResolvedChat>, RegistryError> {
@@ -797,6 +808,15 @@ impl ChatRegistry {
         if let Err(error) = flushed {
             let mut state = self.state.borrow_mut();
             if state.chat_revisions.get(&entry.id) == Some(&revision) {
+                if state
+                    .snapshot
+                    .sessions
+                    .get(&entry.id)
+                    .is_some_and(|current| !Rc::ptr_eq(&current.ownership, &previous.ownership))
+                {
+                    previous.ownership = Rc::new(());
+                    state.ownership_revision += 1;
+                }
                 state.snapshot.sessions.insert(entry.id.clone(), previous);
                 state.changed(entry.id.clone());
                 drop(state);
@@ -1063,7 +1083,13 @@ impl ChatRegistry {
         let durability = match self.write_snapshot(&candidate_snapshot).await {
             Ok(()) => RegistryDurability::Durable,
             Err(RegistryError::Write(error)) if error.renamed => {
-                self.state.borrow_mut().unknown.insert(id.clone());
+                let mut state = self.state.borrow_mut();
+                if state.unknown.insert(id.clone()) {
+                    if let Some(current) = state.snapshot.sessions.get_mut(&id) {
+                        current.ownership = Rc::new(());
+                    }
+                    state.ownership_revision += 1;
+                }
                 RegistryDurability::Unknown
             }
             Err(error) => return Err(error),
@@ -1085,6 +1111,7 @@ impl ChatRegistry {
                     Vec::new(),
                 )));
             }
+            let previous_ownership = current.ownership.clone();
             let events = if changed {
                 let previous = current.entry.clone();
                 update.apply(current);
@@ -1093,6 +1120,8 @@ impl ChatRegistry {
             } else {
                 Vec::new()
             };
+            state.ownership_revision +=
+                u64::from(!Rc::ptr_eq(&previous_ownership, &current.ownership));
             let revision = if changed {
                 state.changed(id)
             } else {

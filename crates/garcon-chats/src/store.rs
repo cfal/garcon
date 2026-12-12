@@ -64,6 +64,17 @@ pub struct ScriptChatAuthority {
     pub script_permissions: ScriptPermissions,
 }
 
+#[derive(Debug, Clone)]
+pub struct ChatOwnership(Rc<()>);
+
+impl PartialEq for ChatOwnership {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for ChatOwnership {}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatRemovalReason {
     UserDeletion,
@@ -210,6 +221,7 @@ pub struct ChatRegistry {
 struct State {
     snapshot: ChatRegistrySnapshot,
     revision: u64,
+    ownership_revision: u64,
     chat_revisions: HashMap<ChatId, u64>,
     dirty: bool,
     unknown: HashSet<ChatId>,
@@ -268,6 +280,7 @@ impl ChatRegistry {
             state: RefCell::new(State {
                 snapshot,
                 revision: 0,
+                ownership_revision: 0,
                 chat_revisions: HashMap::new(),
                 dirty: false,
                 unknown: HashSet::new(),
@@ -306,8 +319,24 @@ impl ChatRegistry {
             .collect()
     }
 
-    pub fn read_revision(&self) -> u64 {
-        self.state.borrow().revision
+    pub fn ownership_revision(&self) -> u64 {
+        self.state.borrow().ownership_revision
+    }
+
+    pub fn chat_ownership(&self, chat_id: &str, executor_id: &str) -> Option<ChatOwnership> {
+        let state = self.state.borrow();
+        let (id, stored) = state.snapshot.sessions.get_key_value(&IdLookup(chat_id))?;
+        if state.unknown.contains(id)
+            || stored
+                .entry
+                .executor_id
+                .as_deref()
+                .unwrap_or(LOCAL_EXECUTOR_ID)
+                != executor_id
+        {
+            return None;
+        }
+        Some(ChatOwnership(stored.ownership.clone()))
     }
 
     pub fn has_chat(&self, chat_id: &str) -> bool {

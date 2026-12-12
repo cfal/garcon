@@ -45,31 +45,55 @@ pub async fn read_chat(
     {
         return Err(DomainError::new_validation("invalid chat read window").into());
     }
-    let check_scope = || -> ExecutorResult<()> {
-        if registry
-            .get_chat(&request.chat_id)
-            .is_none_or(|entry| !access.includes(entry.executor_id.as_deref()))
-        {
-            return Err(DomainError::new(
-                ErrorCode::SESSION_NOT_FOUND,
-                "Session not found",
-                404,
-                false,
-            )
-            .into());
-        }
-        check_signal(signal)
+    let not_found = || {
+        DomainError::new(
+            ErrorCode::SESSION_NOT_FOUND,
+            "Session not found",
+            404,
+            false,
+        )
     };
+    let ownership = access
+        .executor_id
+        .map(|executor| {
+            registry
+                .chat_ownership(&request.chat_id, executor)
+                .ok_or_else(not_found)
+        })
+        .transpose()?;
+    if !registry.has_chat(&request.chat_id) {
+        return Err(not_found().into());
+    }
+    let check_scope = || -> ExecutorResult<()> {
+        check_signal(signal)?;
+        if let Some(executor) = access.executor_id
+            && registry.chat_ownership(&request.chat_id, executor) != ownership
+        {
+            return Err(not_found().into());
+        }
+        Ok(())
+    };
+    let result = read_window(pages, request, max_result_bytes, signal, &check_scope).await;
     check_scope()?;
-    let newest = page(
+    result
+}
+
+async fn read_window(
+    pages: &dyn TranscriptPageReader,
+    request: &ReadChatRequest,
+    max_result_bytes: usize,
+    signal: &CancellationToken,
+    check_scope: &dyn Fn() -> ExecutorResult<()>,
+) -> ExecutorResult<ReadChatWindow> {
+    let read = ReadPages {
         pages,
         request,
-        None,
-        request.transcript_view_id.as_deref(),
-        1,
         signal,
-    )
-    .await?;
+        check_scope,
+    };
+    let newest = read
+        .page(None, request.transcript_view_id.as_deref(), 1)
+        .await?;
     let view = newest.transcript_view_id;
     let mut window = ReadChatWindow {
         chat_id: request.chat_id.clone(),
@@ -82,9 +106,7 @@ pub async fn read_chat(
         .checked_sub(header_size)
         .ok_or_else(oversized)?;
     let mut scan = Scan {
-        pages,
-        request,
-        signal,
+        read,
         view: &view,
         remaining: MAX_SCAN_PAGES,
     };
@@ -101,7 +123,6 @@ pub async fn read_chat(
         window.messages = before.messages;
         window.truncated = before.truncated;
         scan.page(None, 1).await?;
-        check_scope()?;
         return Ok(window);
     };
 
@@ -153,16 +174,20 @@ pub async fn read_chat(
     window.messages.extend(after.messages);
     window.truncated = before.truncated || after.truncated;
     scan.page(None, 1).await?;
-    check_scope()?;
     Ok(window)
 }
 
 struct Scan<'a> {
+    read: ReadPages<'a>,
+    view: &'a str,
+    remaining: u64,
+}
+
+struct ReadPages<'a> {
     pages: &'a dyn TranscriptPageReader,
     request: &'a ReadChatRequest,
     signal: &'a CancellationToken,
-    view: &'a str,
-    remaining: u64,
+    check_scope: &'a dyn Fn() -> ExecutorResult<()>,
 }
 
 #[derive(Default)]
@@ -173,15 +198,7 @@ struct Context {
 
 impl Scan<'_> {
     async fn page(&self, before: Option<u64>, limit: u64) -> ExecutorResult<TranscriptPage> {
-        page(
-            self.pages,
-            self.request,
-            before,
-            Some(self.view),
-            limit,
-            self.signal,
-        )
-        .await
+        self.read.page(before, Some(self.view), limit).await
     }
 
     async fn backward(
@@ -202,7 +219,7 @@ impl Scan<'_> {
             messages.reverse();
             let retained = retain_messages(
                 messages,
-                self.request,
+                self.read.request,
                 limit - result.messages.len(),
                 *bytes,
             )
@@ -241,7 +258,7 @@ impl Scan<'_> {
                 .retain(|entry| entry.ordinal.0 >= lower as f64);
             let retained = retain_messages(
                 page.messages,
-                self.request,
+                self.read.request,
                 limit - result.messages.len(),
                 *bytes,
             )
@@ -258,55 +275,63 @@ impl Scan<'_> {
     }
 }
 
-async fn page(
-    pages: &dyn TranscriptPageReader,
-    request: &ReadChatRequest,
-    before: Option<u64>,
-    view: Option<&str>,
-    limit: u64,
-    signal: &CancellationToken,
-) -> ExecutorResult<TranscriptPage> {
-    check_signal(signal)?;
-    let result = pages
-        .page(&request.chat_id, limit, before, view, signal, None)
-        .await;
-    let page = match result {
-        Ok(page) => page,
-        Err(error) => {
-            if matches!(error.downcast_ref(), Some(LedgerError::StaleView { .. })) {
-                return Err(stale_view().into());
-            }
-            if let Some(unavailable) = error.downcast_ref::<TranscriptHistoryUnavailableError>()
-                && let ChatHistoryState::Degraded {
-                    error_code,
-                    retryable,
-                    message,
-                } = &unavailable.history_state
-            {
-                let mut details = format!(
-                    "transcript history is unavailable ({error_code}, retryable: {})",
-                    if *retryable { "yes" } else { "no" }
-                );
-                if let Some(message) = message {
-                    details.push_str(": ");
-                    details.push_str(message);
+impl ReadPages<'_> {
+    async fn page(
+        &self,
+        before: Option<u64>,
+        view: Option<&str>,
+        limit: u64,
+    ) -> ExecutorResult<TranscriptPage> {
+        (self.check_scope)()?;
+        let result = self
+            .pages
+            .page(
+                &self.request.chat_id,
+                limit,
+                before,
+                view,
+                self.signal,
+                None,
+            )
+            .await;
+        (self.check_scope)()?;
+        let page = match result {
+            Ok(page) => page,
+            Err(error) => {
+                if matches!(error.downcast_ref(), Some(LedgerError::StaleView { .. })) {
+                    return Err(stale_view().into());
                 }
-                return Err(DomainError::new(
-                    ErrorCode::TRANSCRIPT_UNAVAILABLE,
-                    details,
-                    422,
-                    *retryable,
-                )
-                .into());
+                if let Some(unavailable) = error.downcast_ref::<TranscriptHistoryUnavailableError>()
+                    && let ChatHistoryState::Degraded {
+                        error_code,
+                        retryable,
+                        message,
+                    } = &unavailable.history_state
+                {
+                    let mut details = format!(
+                        "transcript history is unavailable ({error_code}, retryable: {})",
+                        if *retryable { "yes" } else { "no" }
+                    );
+                    if let Some(message) = message {
+                        details.push_str(": ");
+                        details.push_str(message);
+                    }
+                    return Err(DomainError::new(
+                        ErrorCode::TRANSCRIPT_UNAVAILABLE,
+                        details,
+                        422,
+                        *retryable,
+                    )
+                    .into());
+                }
+                return Err(error);
             }
-            return Err(error);
+        };
+        if view.is_some_and(|expected| expected != page.transcript_view_id) {
+            return Err(stale_view().into());
         }
-    };
-    check_signal(signal)?;
-    if view.is_some_and(|expected| expected != page.transcript_view_id) {
-        return Err(stale_view().into());
+        Ok(page)
     }
-    Ok(page)
 }
 
 fn stale_view() -> DomainError {

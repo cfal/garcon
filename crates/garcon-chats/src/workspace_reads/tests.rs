@@ -175,7 +175,7 @@ async fn byte_limited_pages_advance_only_over_the_rows_they_return() {
 }
 
 #[derive(Default)]
-struct Pages(std::cell::Cell<u32>);
+struct Pages(std::cell::Cell<u32>, Option<Rc<ChatRegistry>>);
 
 #[async_trait::async_trait(?Send)]
 impl crate::chat_message_reader::TranscriptPageReader for Pages {
@@ -191,6 +191,21 @@ impl crate::chat_message_reader::TranscriptPageReader for Pages {
         use garcon_contract::chat_view::{TranscriptPage, parse_transcript_messages};
         let call = self.0.get();
         self.0.set(call + 1);
+        if let Some(registry) = &self.1 {
+            assert_eq!(call, 0);
+            for executor in [Some(REMOTE.into()), None] {
+                registry
+                    .install_agent_ownership(
+                        LOCAL_CHAT,
+                        executor,
+                        "/synthetic".into(),
+                        Default::default(),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+            }
+        }
         let view = if call > 1 {
             "changed-view"
         } else {
@@ -252,6 +267,62 @@ async fn read_refuses_stale_view_and_denies_out_of_scope_before_touching_history
                 stale.downcast_ref::<DomainError>().unwrap().code.as_str(),
                 "STALE_TRANSCRIPT_VIEW"
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn scoped_window_stops_at_the_first_page_after_an_owner_round_trip() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (registry, _) = fixture(dir.path()).await;
+            let stamp = registry.chat_ownership(LOCAL_CHAT, "local").unwrap();
+            let revision = registry.ownership_revision();
+            registry
+                .update_chat(
+                    LOCAL_CHAT,
+                    crate::store::ChatRegistryPatch {
+                        tags: Some(vec!["synthetic".into()]),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            assert_eq!(registry.ownership_revision(), revision);
+            assert_eq!(
+                registry.chat_ownership(LOCAL_CHAT, "local"),
+                Some(stamp.clone())
+            );
+            let pages = Pages(Default::default(), Some(registry.clone()));
+            let request = ReadChatRequest {
+                chat_id: ChatId::parse_str(LOCAL_CHAT).unwrap(),
+                ordinal: Some(2),
+                before: 1,
+                after: 1,
+                limit: None,
+                included_categories: vec![],
+                transcript_view_id: None,
+            };
+            let error = read_chat(
+                &registry,
+                &pages,
+                &request,
+                ChatListAccess {
+                    executor_id: Some("local"),
+                    transcript_previews: true,
+                },
+                4_096,
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(pages.0.get(), 1);
+            assert_eq!(
+                error.downcast_ref::<DomainError>().unwrap().code,
+                garcon_contract::error_codes::ErrorCode::SESSION_NOT_FOUND
+            );
+            assert_ne!(registry.chat_ownership(LOCAL_CHAT, "local"), Some(stamp));
+            assert!(registry.ownership_revision() > revision);
         })
         .await;
 }

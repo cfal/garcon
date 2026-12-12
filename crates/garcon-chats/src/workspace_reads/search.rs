@@ -233,7 +233,7 @@ pub async fn search_transcripts(
         ChatSearchSort::Activity => ChatMatchOrder::Activity,
         ChatSearchSort::Created => ChatMatchOrder::Created,
     };
-    let registry_revision = registry.read_revision();
+    let registry_revision = registry.ownership_revision();
     let candidates = matching_chat_ids(registry, projector, &filter, access, order, signal).await?;
     let ids: Vec<_> = candidates.into_iter().map(|id| id.to_string()).collect();
     if !is_empty_filter(&filter) && ids.len() > CHAT_SEARCH_MAX_CHAT_IDS {
@@ -243,9 +243,9 @@ pub async fn search_transcripts(
         ))
         .into());
     }
-    let mut search = index.search(&normalized, &ids, signal).await?;
+    let search = index.search(&normalized, &ids, signal).await;
     check_signal(signal)?;
-    if access.executor_id.is_some() && registry.read_revision() != registry_revision {
+    if access.executor_id.is_some() && registry.ownership_revision() != registry_revision {
         return Err(DomainError::new(
             ErrorCode::CLI_SERVICE_BUSY,
             "Chat ownership changed during search; retry the page",
@@ -254,13 +254,16 @@ pub async fn search_transcripts(
         )
         .into());
     }
+    let mut search = search?;
     search.query = normalized.query;
     let mut metadata = Vec::new();
     let mut scoped_results = Vec::with_capacity(search.results.len());
+    let membership = projector.membership_snapshot();
     for hit in std::mem::take(&mut search.results) {
         let entry = ChatId::parse_str(&hit.chat_id)
             .ok()
-            .map(|id| projector.build_one(&id))
+            .filter(|id| access.permits_chat(registry, id))
+            .map(|id| projector.build_one_with_membership(&id, &membership))
             .transpose()?
             .flatten();
         if let Some(entry) = entry {
@@ -286,22 +289,22 @@ pub async fn search_transcripts(
         Ok::<_, serde_json::Error>((reply, bytes.len()))
     })
     .await??;
+    check_signal(signal)?;
+    if access.executor_id.is_some() && registry.ownership_revision() != registry_revision {
+        return Err(DomainError::new(
+            ErrorCode::CLI_SERVICE_BUSY,
+            "Chat ownership changed during search; retry the page",
+            503,
+            true,
+        )
+        .into());
+    }
     if size > max_result_bytes {
         return Err(DomainError::new(
             ErrorCode::CLI_RESULT_TOO_LARGE,
             "Search page exceeds its byte limit; narrow the filter or page size",
             413,
             false,
-        )
-        .into());
-    }
-    check_signal(signal)?;
-    if access.executor_id.is_some() && registry.read_revision() != registry_revision {
-        return Err(DomainError::new(
-            ErrorCode::CLI_SERVICE_BUSY,
-            "Chat ownership changed during search; retry the page",
-            503,
-            true,
         )
         .into());
     }
