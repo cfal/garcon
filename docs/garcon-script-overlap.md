@@ -57,3 +57,19 @@ RPC JSON bytes before Noise/WebSocket framing. The zero-delay rows include
 interception and measurement overhead. The injected delay alone accounts for
 100, 200, 500 and 1,700 ms respectively. The benchmark makes no fixed timing
 assertions and does not use a running user server or an external provider.
+
+On Linux at `64027222d2` (unoptimized test binaries), the fixture measured
+these end-to-end times in milliseconds. Each cell is median / p95. The
+measurements characterize this fixture, not a latency guarantee.
+
+| Reads | Bulk RPCs | Controller dials | Executor dials | Controller dials +100 ms | Executor dials +100 ms |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 1 | 2.9 / 3.9 | 3.5 / 8.7 | 106.5 / 108.6 | 108.6 / 111.4 |
+| 1 | 2 | 8.2 / 9.5 | 7.5 / 10.5 | 213.3 / 217.9 | 214.2 / 216.7 |
+| 4 | 5 | 17.5 / 24.6 | 17.5 / 20.5 | 539.4 / 545.0 | 539.6 / 543.5 |
+| 16 | 17 | 75.5 / 95.7 | 79.2 / 96.2 | 1873.9 / 1907.4 | 1864.2 / 1911.5 |
+
+At 16 reads the repeated answer prefixes took 32,594 request bytes and
+2,302 reply bytes in both directions. The concurrent Primary probe finished
+within 3.8 ms at p95 in every cell. Prefer a single bounded page over a
+loop of successive reads when a result can be fetched together.
