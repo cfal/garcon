@@ -1079,6 +1079,11 @@ delegation parent, lineage, server instance, and workspace. Garcon bounds
 run/steer race retries and reports ambiguity rather than risking duplicate
 delivery.
 
+On a remote executor's CLI gateway, `--allow-steer` does not approve bypass
+permissions. It can deliver into an existing authorized turn, but an idle chat
+with a saved bypass mode will not start a new turn without explicit permission
+selection.
+
 Codex's asynchronous questions are conversational messages, not pending
 permissions. In the browser, each inline question can be answered independently
 while the agent continues working. Answers use the same steer-or-start policy

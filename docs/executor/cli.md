@@ -334,10 +334,13 @@ The delegated settings read returns execution defaults only. A transcript-search
 toggle returns only the resulting search setting and settings version. The full
 preamble catalog requires All Executors and Workspace Read. Turn receipts retain
 their status and correlation IDs without Transcripts, but not agent output.
-Forwarded starts must identify as CLI starts, and resumes must require explicit
-bypass selection. Structured question replies are not forwarded. Adding tags to
-an existing chat during a run requires Chat Metadata and Maintenance in addition
-to the run's grants.
+Forwarded starts must identify as CLI starts, and a new turn cannot inherit a
+saved bypass mode without explicit permission selection. A fresh direct Run
+that would otherwise be denied inherited bypass reports `SESSION_BUSY` when
+execution is already owned, so the CLI can request a separately authorized
+Steer without starting a new turn. Structured question replies are not
+forwarded. Adding tags to an existing chat during a run requires Chat Metadata
+and Maintenance in addition to the run's grants.
 
 CLI tag replacement uses `GET chats/tags` for durability recovery and
 `PUT chats/tags` for an atomic desired-state write. Browser optimistic PATCH is

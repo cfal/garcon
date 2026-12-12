@@ -67,29 +67,49 @@ describe('scripted Codex CLI steering', () => {
       if (!firstTurnId) throw new Error('Scripted Codex start did not return a turn identity.');
       await held.requested;
 
-      const steered = await runCli([
-        ...cliConnectionArguments(fixture),
-        'resume-async', chatId, '--allow-steer',
-        '--message-title', 'Steer context',
-        '--color', '0EA5E9,7dd3fc',
-        '--collapsible',
-        steerPrompt,
-      ]);
+      const resume = [...cliConnectionArguments(fixture), 'resume-async', chatId];
+      let releaseCursor: number;
+      try {
+        const steered = await runCli([
+          ...resume, '--allow-steer',
+          '--message-title', 'Steer context',
+          '--color', '0EA5E9,7dd3fc',
+          '--collapsible',
+          steerPrompt,
+        ]);
+        expect(steered, steered.stderr).toEqual({
+          exitCode: 0,
+          stderr: '',
+          stdout: `chat id: ${chatId}\ndelivery: steer\nturn id: ${firstTurnId}\n`,
+        });
 
-      expect(steered.exitCode).toBe(0);
-      expect(steered.stderr).toBe('');
-      expect(steered.stdout).toBe(
-        `chat id: ${chatId}\ndelivery: steer\nturn id: ${firstTurnId}\n`,
-      );
+        const busy = await runCli([...resume, marker('CLI_WITHOUT_STEER')]);
+        expect(busy, busy.stderr).toMatchObject({ exitCode: 3, stdout: '' });
+        expect(busy.stderr).toContain('HTTP 409, SESSION_BUSY');
 
-      const chatsAfter = await fixture.client.listChats();
-      expect(chatsAfter.sessions.find((chat) => chat.id === chatId)?.tags).not.toContain('cli');
-
-      held.release();
+        const chatsAfter = await fixture.client.listChats();
+        expect(chatsAfter.sessions.find((chat) => chat.id === chatId)?.tags).not.toContain('cli');
+        releaseCursor = fixture.client.markEvents();
+      } finally {
+        held.release();
+      }
       expectFinished((await fixture.client.waitForTurnTerminal(chatId, firstTurnId, {
         afterIndex: firstCursor,
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
       })).type);
+
+      if (fixture.client.executorId !== 'local') {
+        await fixture.client.waitForProcessing(chatId, false, {
+          afterIndex: releaseCursor,
+          timeoutMs: LIVE_TURN_TIMEOUT_MS,
+        });
+        const requestCursor = testEnvironment.model.markRequests();
+        const idle = await runCli([...resume, '--allow-steer', marker('CLI_IDLE_BYPASS')]);
+        expect(idle, idle.stderr).toMatchObject({ exitCode: 2, stdout: '' });
+        expect(idle.stderr).toContain('HTTP 422, EXPLICIT_BYPASS_REQUIRED');
+        expect((await fixture.client.getExecutionControl(chatId)).queue.entries).toEqual([]);
+        expect(testEnvironment.model.requestsSince(requestCursor)).toEqual([]);
+      }
 
       const requests = testEnvironment.model.requests();
       const steeredRequest = requests.at(-1);

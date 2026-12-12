@@ -265,7 +265,7 @@ impl SessionCommands {
         let accepted = if let Some(record) = replay_direct(&self.support, existing, &payload)? {
             LedgerAcceptResult::Duplicate { record }
         } else {
-            self.assert_run_selection(&input)?;
+            self.assert_run_selection(&input, &origin)?;
             self.accept_http_run(&input, request, payload).await?
         };
         let mut run = direct_http_run(&input, message, Some(deadline));
@@ -422,7 +422,11 @@ impl SessionCommands {
         })
     }
 
-    fn assert_run_selection(&self, input: &AgentRunCommandRequest) -> ExecutionOperationResult<()> {
+    fn assert_run_selection(
+        &self,
+        input: &AgentRunCommandRequest,
+        origin: &DirectRunOrigin<'_>,
+    ) -> ExecutionOperationResult<()> {
         let chat = self
             .support
             .chats
@@ -478,13 +482,17 @@ impl SessionCommands {
                 )
             },
         )?;
-        if input.permission_fallback_policy == Some(PermissionFallbackPolicy::RequireExplicitBypass)
+        let requires_explicit_bypass = input.permission_fallback_policy
+            == Some(PermissionFallbackPolicy::RequireExplicitBypass)
             && input.permission_mode.is_none()
             && matches!(
                 chat.permission_mode,
                 PermissionMode::ManualBypass | PermissionMode::BypassPermissions
-            )
-        {
+            );
+        let delegated_busy = requires_explicit_bypass
+            && matches!(origin, DirectRunOrigin::Cli(_))
+            && self.queue.owns_execution(input.chat_id.as_str());
+        if requires_explicit_bypass && !delegated_busy {
             return Err(validation(
                 ErrorCode::EXPLICIT_BYPASS_REQUIRED,
                 format!(
@@ -520,7 +528,17 @@ impl SessionCommands {
             )
             .into());
         }
-        self.assert_execution_modes(&chat, input)
+        self.assert_execution_modes(&chat, input)?;
+        if delegated_busy {
+            return Err(DomainError::new(
+                ErrorCode::SESSION_BUSY,
+                "Another chat turn already owns execution",
+                409,
+                true,
+            )
+            .into());
+        }
+        Ok(())
     }
 
     fn assert_execution_modes(
