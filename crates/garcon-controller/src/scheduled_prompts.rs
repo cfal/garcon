@@ -1,5 +1,9 @@
 use garcon_base::reference_retention::RetainReferences;
-use std::{cell::RefCell, path::Path, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    path::Path,
+    rc::Rc,
+};
 
 use async_trait::async_trait;
 use garcon_base::{domain_error::DomainError, subscription::Subscription};
@@ -17,6 +21,7 @@ use garcon_contract::{
         NewChatScheduledPromptTarget, ScheduleForChatRequest, ScheduledPrompt,
         ScheduledPromptExecutionSelection,
     },
+    script::{ScriptSchedule, ScriptScheduledPrompt},
     template_tokens::TEMPLATE_VALIDATION_VALUES,
     ws_events::ScheduledPromptsInvalidatedMessage,
 };
@@ -24,6 +29,7 @@ use garcon_execution::{
     registered_execution_commands::chat_execution_policy,
     scheduled_prompts::{
         dispatcher::{ScheduledPromptCommands, ScheduledPromptDispatcher},
+        registered_commands::RegisteredScheduledPromptCommands,
         run_log::ScheduledPromptRunLog,
         scheduler::{
             ScheduledProjectInspector, ScheduledPromptChat,
@@ -32,6 +38,7 @@ use garcon_execution::{
             ScheduledWorkflowDispatch, TokioCronRuntime,
         },
     },
+    workflow_control::{WorkflowControlFence, WorkflowControlIdentity, WorkflowControlTarget},
 };
 use garcon_http::{
     compose_routes::RouteMap,
@@ -73,6 +80,7 @@ pub struct ScheduledPrompts {
     scheduler: Rc<ScheduledPromptScheduler>,
     clock: Rc<dyn Clock>,
     subscriptions: RefCell<Vec<Subscription>>,
+    trusted_commands: OnceCell<Rc<RegisteredScheduledPromptCommands>>,
 }
 
 impl ScheduledPrompts {
@@ -111,6 +119,7 @@ impl ScheduledPrompts {
             scheduler,
             clock: deps.clock,
             subscriptions: RefCell::default(),
+            trusted_commands: OnceCell::new(),
         }
     }
 
@@ -155,6 +164,52 @@ impl ScheduledPrompts {
         let dispatch: Rc<dyn ScheduledWorkflowDispatch> =
             Rc::new(workflow::WorkflowDispatch::new(workflows));
         assert!(self.scheduler.bind_workflow_dispatch(dispatch));
+    }
+
+    pub(crate) fn bind_trusted_commands(&self, commands: Rc<RegisteredScheduledPromptCommands>) {
+        assert!(self.trusted_commands.set(commands).is_ok());
+    }
+
+    pub(crate) async fn schedule_from_workflow(
+        self: &Rc<Self>,
+        caller: WorkflowControlIdentity,
+        target: WorkflowControlTarget,
+        request: ScriptSchedule,
+        fence: WorkflowControlFence,
+    ) -> Result<ScriptScheduledPrompt, AgentScheduleError> {
+        let commands = self
+            .trusted_commands
+            .get()
+            .ok_or_else(|| {
+                AgentScheduleError::Failed(
+                    "Workflow scheduled prompt admission is unavailable".into(),
+                )
+            })?
+            .clone();
+        let grant = commands
+            .workflow_prompt_grant(caller, &target, &fence)
+            .map_err(AgentScheduleError::Failed)?;
+        let owner = self.clone();
+        self.scheduler
+            .spawn_tracked(async move {
+                let stored_grant = grant.clone();
+                garcon_chats::script_operations::schedule::schedule(
+                    &target.chat_id,
+                    request,
+                    || commands.check_workflow_prompt(&grant, &target, &fence),
+                    async move |request, admit| {
+                        schedule_result(
+                            owner
+                                .scheduler
+                                .schedule_workflow_prompt(&request, stored_grant, admit)
+                                .await,
+                        )
+                    },
+                )
+                .await
+            })
+            .await
+            .map_err(|error| AgentScheduleError::Failed(error.into()))?
     }
 
     pub fn on_invalidated(&self, sockets: &Rc<BrowserSockets>) {

@@ -248,6 +248,7 @@ pub(super) fn compose_features<'r>(
     } = *startup;
     let providers = stores.providers;
     let chat_ids = Rc::new(ChatIdAllocator::new(clock.clone()));
+    let scheduled_commands = chats.scheduled_prompt_commands();
     let scheduled =
         slots
             .scheduled
@@ -257,12 +258,13 @@ pub(super) fn compose_features<'r>(
                 directory: chats.agent_directory().clone(),
                 inspect_project: chats.executors().clone(),
                 preambles: catalogs.catalogs.stores.preambles.clone(),
-                commands: chats.scheduled_prompt_commands(),
+                commands: scheduled_commands.clone(),
                 chat_ids: chat_ids.clone(),
                 retain_executor_references: chats.retain_executor_references().clone(),
                 retain_provider_references: providers.settings_options().retain_provider_references,
                 clock: clock.clone(),
             })));
+    scheduled.bind_trusted_commands(scheduled_commands);
     scheduled.on_invalidated(&chats.sockets);
     let features = slots
         .features

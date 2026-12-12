@@ -293,6 +293,8 @@ The scheduler claims a slot only in its own UTC minute. Missed slots never launc
 
 An admission refusal pauses the schedule. Browser Enable rechecks the unchanged grant, and cannot enable an exhausted schedule. On restart the scheduler closes an interrupted admission against the original receipt without replaying it. A committed receipt links the existing run; a durable refusal pauses the schedule. If the journal still cannot establish the outcome, schedule history identifies the slot and no later slots run under that grant. Check Workflow runs before deleting or enrolling a replacement.
 
+Scheduling a chat prompt from inside a workflow is different: it spends one launch credit to save one future prompt for an existing chat. It must be a one-off with `busy=skip`. The destination must use a non-bypass permission mode and have ordinary scripts Off. The scheduler rechecks the original chat view, ownership, executor and permission settings through execution admission, including after a controller restart. It skips a busy destination rather than queueing the prompt. A paused workflow-created prompt cannot be edited or re-enabled. This does not change ordinary prompt schedules or agent self-scheduling.
+
 Executors own provider sessions, files and Shell. Local is a managed worker and both remote dial directions use the [same link](executor/transport.md). A database transaction cannot atomically perform a remote effect. Simulation has no access to that dispatch path.
 
 ## Design evidence

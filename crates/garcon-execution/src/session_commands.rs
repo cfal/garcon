@@ -102,6 +102,7 @@ enum DirectRunOrigin<'a> {
     Interactive,
     Cli(&'a AssertAuthority),
     Unattended,
+    ScheduledWorkflow(WorkflowControlGuard),
     Workflow(
         (&'a WorkflowControlIdentity, &'a WorkflowControlTarget),
         WorkflowControlGuard,
@@ -184,6 +185,20 @@ impl SessionCommands {
         .await
     }
 
+    pub(crate) async fn submit_scheduled_workflow_prompt_locked(
+        &self,
+        input: AgentRunCommandRequest,
+        deadline: f64,
+        guard: WorkflowControlGuard,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        self.submit_direct_run_locked_with(
+            input,
+            deadline,
+            DirectRunOrigin::ScheduledWorkflow(guard),
+        )
+        .await
+    }
+
     pub(crate) async fn submit_direct_script_run_locked(
         &self,
         input: AgentRunCommandRequest,
@@ -241,7 +256,9 @@ impl SessionCommands {
             .await;
         match &origin {
             DirectRunOrigin::Cli(check) => check()?,
-            DirectRunOrigin::Workflow(_, guard) => guard.check()?,
+            DirectRunOrigin::Workflow(_, guard) | DirectRunOrigin::ScheduledWorkflow(guard) => {
+                guard.check()?
+            }
             DirectRunOrigin::Script(guard, _) => guard.check()?,
             DirectRunOrigin::Interactive | DirectRunOrigin::Unattended => {}
         }
@@ -264,7 +281,7 @@ impl SessionCommands {
                     garcon_contract::script_permissions::ScriptTurnProfile::Interactive;
             }
             DirectRunOrigin::Cli(check) => check()?,
-            DirectRunOrigin::Workflow(_, guard) => {
+            DirectRunOrigin::Workflow(_, guard) | DirectRunOrigin::ScheduledWorkflow(guard) => {
                 run.options.managed_script_origin = true;
                 run.options.workflow_control_guard = Some(guard);
             }

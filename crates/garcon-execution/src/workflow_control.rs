@@ -51,7 +51,7 @@ pub struct WorkflowControlIdentity {
 }
 
 impl WorkflowControlIdentity {
-    fn validate(&self) -> ExecutionOperationResult<()> {
+    pub(crate) fn validate(&self) -> ExecutionOperationResult<()> {
         let valid_id = |id: &str| {
             !id.is_empty() && id.len() <= MAX_ID_BYTES && !id.chars().any(char::is_control)
         };
@@ -95,7 +95,7 @@ pub struct WorkflowControlFence {
 }
 
 impl WorkflowControlFence {
-    fn check(&self, now: f64) -> ExecutionOperationResult<()> {
+    pub(crate) fn check(&self, now: f64) -> ExecutionOperationResult<()> {
         if !self.deadline.is_finite()
             || !now.is_finite()
             || now >= self.deadline

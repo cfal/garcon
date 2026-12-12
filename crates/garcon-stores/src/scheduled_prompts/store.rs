@@ -39,6 +39,8 @@ use crate::revisioned_catalog::reordered_by_id;
 
 mod workflow_grant;
 pub use workflow_grant::WorkflowScheduleGrant;
+mod workflow_prompt;
+pub use workflow_prompt::WorkflowPromptGrant;
 
 type Result<T> = StoreResult<T>;
 
@@ -62,6 +64,8 @@ mod writer {
         pub(super) prompts: Vec<ScheduledPrompt>,
         #[serde(rename = "workflowGrants", skip_serializing_if = "BTreeMap::is_empty")]
         pub(super) workflow_grants: BTreeMap<String, WorkflowScheduleGrant>,
+        #[serde(rename = "workflowPrompts", skip_serializing_if = "BTreeMap::is_empty")]
+        pub(super) workflow_prompts: BTreeMap<String, WorkflowPromptGrant>,
     }
 
     impl Default for ScheduledPromptsFile {
@@ -71,6 +75,7 @@ mod writer {
                 revision: 0,
                 prompts: Vec::new(),
                 workflow_grants: BTreeMap::new(),
+                workflow_prompts: BTreeMap::new(),
             }
         }
     }
@@ -117,6 +122,8 @@ pub struct OccurrenceClaim {
     pub next_scheduled_prompt: Option<ScheduledPrompt>,
     #[serde(skip)]
     pub workflow_grant: Option<WorkflowScheduleGrant>,
+    #[serde(skip)]
+    pub workflow_prompt: Option<WorkflowPromptGrant>,
 }
 
 pub enum WorkflowOccurrenceSettlement {
@@ -272,8 +279,19 @@ fn normalize_file(
         .map(|value| garcon_js::json::from_str(&garcon_js::json::stringify(value)))
         .transpose()?
         .unwrap_or_default();
+    let workflow_prompts: BTreeMap<String, WorkflowPromptGrant> = raw
+        .get("workflowPrompts")
+        .map(|value| garcon_js::json::from_str(&garcon_js::json::stringify(value)))
+        .transpose()?
+        .unwrap_or_default();
     if workflow_grants.len() > MAX_WORKFLOW_SCHEDULES
         || workflow_grants.iter().any(|(id, grant)| {
+            !prompts
+                .iter()
+                .any(|prompt| prompt.id == *id && grant.matches(prompt))
+        })
+        || workflow_prompts.len() > MAX_WORKFLOW_SCHEDULES
+        || workflow_prompts.iter().any(|(id, grant)| {
             !prompts
                 .iter()
                 .any(|prompt| prompt.id == *id && grant.matches(prompt))
@@ -291,6 +309,7 @@ fn normalize_file(
             revision: revision.unwrap_or(0),
             prompts,
             workflow_grants,
+            workflow_prompts,
         },
         source_version,
         ignored_prompt_count,
@@ -591,16 +610,27 @@ impl ScheduledPromptStore {
     }
 
     pub fn references_workflow_executor(&self, id: &str) -> bool {
-        self.file
-            .borrow()
-            .workflow_grants
-            .values()
-            .any(|grant| grant.executors.contains(id))
+        workflow_executors(&self.file.borrow()).any(|executor| executor == id)
             || self.uncertain_workflow_executors.borrow().contains(id)
     }
 
     pub fn workflow_grant(&self, id: &str) -> Option<WorkflowScheduleGrant> {
         self.file.borrow().workflow_grants.get(id).cloned()
+    }
+
+    pub fn has_workflow_prompt(&self, id: &str) -> bool {
+        self.file.borrow().workflow_prompts.contains_key(id)
+    }
+
+    pub async fn create_workflow_prompt(
+        &self,
+        prompt: ScheduledPrompt,
+        expected_revision: u64,
+        grant: WorkflowPromptGrant,
+        admit: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        self.create_entry(prompt, expected_revision, None, Some(grant), admit)
+            .await
     }
 
     pub async fn create(&self, prompt: ScheduledPrompt, expected_revision: u64) -> Result<()> {
@@ -614,7 +644,7 @@ impl ScheduledPromptStore {
         expected_revision: u64,
         admit: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
-        self.create_entry(prompt, expected_revision, None, admit)
+        self.create_entry(prompt, expected_revision, None, None, admit)
             .await
     }
 
@@ -625,7 +655,7 @@ impl ScheduledPromptStore {
         grant: WorkflowScheduleGrant,
         admit: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
-        self.create_entry(prompt, expected_revision, Some(grant), admit)
+        self.create_entry(prompt, expected_revision, Some(grant), None, admit)
             .await
     }
 
@@ -634,6 +664,7 @@ impl ScheduledPromptStore {
         prompt: ScheduledPrompt,
         expected_revision: u64,
         grant: Option<WorkflowScheduleGrant>,
+        workflow_prompt: Option<WorkflowPromptGrant>,
         admit: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
         self.mutate(Some(expected_revision), &[], &[], |draft| {
@@ -646,6 +677,13 @@ impl ScheduledPromptStore {
                     409,
                 )
                 .into());
+            }
+            if let Some(grant) = workflow_prompt {
+                if !grant.matches(&prompt) || draft.workflow_prompts.len() >= MAX_WORKFLOW_SCHEDULES
+                {
+                    return Err(workflow_consent_error().into());
+                }
+                draft.workflow_prompts.insert(prompt.id.clone(), grant);
             }
             if draft.prompts.iter().any(|entry| entry.id == prompt.id) {
                 return Err(ScheduledPromptDomainError::new(
@@ -723,6 +761,7 @@ impl ScheduledPromptStore {
                 .position(|entry| entry.id == id)
                 .ok_or_else(not_found)?;
             draft.workflow_grants.remove(id);
+            draft.workflow_prompts.remove(id);
             Ok((true, draft.prompts.remove(index)))
         })
         .await
@@ -791,6 +830,7 @@ impl ScheduledPromptStore {
             };
             let prompt = &mut draft.prompts[index];
             let scheduled_prompt = prompt.clone();
+            let workflow_prompt = draft.workflow_prompts.get(id).cloned();
             let workflow_grant = draft.workflow_grants.get_mut(id);
             let final_firing =
                 if let ScheduledPromptTarget::PublishedWorkflow(target) = &mut prompt.target {
@@ -827,6 +867,7 @@ impl ScheduledPromptStore {
                     prompt.updated_at = to_iso_string(self.clock.now_ms())?;
                 } else {
                     draft.prompts.remove(index);
+                    draft.workflow_prompts.remove(id);
                 }
             }
             Ok((
@@ -835,6 +876,7 @@ impl ScheduledPromptStore {
                     scheduled_prompt,
                     next_scheduled_prompt,
                     workflow_grant: draft.workflow_grants.get(id).cloned(),
+                    workflow_prompt,
                 }),
             ))
         })
@@ -942,6 +984,7 @@ impl ScheduledPromptStore {
                     next_prompts.push(prompt);
                 } else {
                     draft.workflow_grants.remove(&prompt.id);
+                    draft.workflow_prompts.remove(&prompt.id);
                 }
             }
             let changed = disabled_pending || !events.is_empty();
@@ -1079,6 +1122,11 @@ fn workflow_executors(file: &ScheduledPromptsFile) -> impl Iterator<Item = Strin
     file.workflow_grants
         .values()
         .flat_map(|grant| grant.executors.iter().cloned())
+        .chain(
+            file.workflow_prompts
+                .values()
+                .map(|grant| grant.executor_id.clone()),
+        )
 }
 
 fn schedule_providers(file: &ScheduledPromptsFile) -> Vec<String> {
@@ -1086,6 +1134,11 @@ fn schedule_providers(file: &ScheduledPromptsFile) -> Vec<String> {
         .filter_map(|target| target.api_provider_id.as_ref())
         .filter(|id| !id.is_empty())
         .cloned()
+        .chain(
+            file.workflow_prompts
+                .values()
+                .filter_map(|grant| grant.api_provider_id.clone()),
+        )
         .chain(
             file.workflow_grants
                 .values()
@@ -1103,6 +1156,13 @@ fn workflow_consent_error() -> ScheduledPromptDomainError {
 }
 
 fn check_replacement_grant(file: &ScheduledPromptsFile, prompt: &ScheduledPrompt) -> Result<()> {
+    if file
+        .workflow_prompts
+        .get(&prompt.id)
+        .is_some_and(|grant| !grant.matches(prompt))
+    {
+        return Err(workflow_consent_error().into());
+    }
     let grant = file.workflow_grants.get(&prompt.id);
     if matches!(prompt.target, ScheduledPromptTarget::PublishedWorkflow(_)) != grant.is_some()
         || grant.is_some_and(|grant| {

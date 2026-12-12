@@ -43,7 +43,8 @@ use garcon_js::{
     is_safe_integer, trim,
 };
 use garcon_stores::scheduled_prompts::store::{
-    ScheduledPromptDomainError, ScheduledPromptStore, ScheduledPromptWriteError, next_run_at,
+    ScheduledPromptDomainError, ScheduledPromptStore, ScheduledPromptWriteError,
+    WorkflowPromptGrant, next_run_at,
 };
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -145,6 +146,15 @@ pub trait ScheduledPromptDispatch {
         prompt: &ScheduledPrompt,
         scheduled_for: &str,
     ) -> ExecutorResult<ScheduledPromptDispatchOutcome>;
+
+    async fn dispatch_workflow_prompt(
+        &self,
+        _: &ScheduledPrompt,
+        _: &str,
+        _: WorkflowPromptGrant,
+    ) -> ExecutorResult<ScheduledPromptDispatchOutcome> {
+        Err(validation_error("Scheduled workflow prompt dispatch is unavailable.").into())
+    }
 }
 
 #[async_trait::async_trait(?Send)]
@@ -155,6 +165,15 @@ impl ScheduledPromptDispatch for ScheduledPromptDispatcher {
         scheduled_for: &str,
     ) -> ExecutorResult<ScheduledPromptDispatchOutcome> {
         ScheduledPromptDispatcher::dispatch(self, prompt, scheduled_for).await
+    }
+
+    async fn dispatch_workflow_prompt(
+        &self,
+        prompt: &ScheduledPrompt,
+        slot: &str,
+        grant: WorkflowPromptGrant,
+    ) -> ExecutorResult<ScheduledPromptDispatchOutcome> {
+        self.dispatch_with_grant(prompt, slot, Some(grant)).await
     }
 }
 
@@ -368,6 +387,37 @@ impl ScheduledPromptScheduler {
         fixed_now: Option<i64>,
         admit: impl FnOnce() -> ExecutorResult<()>,
     ) -> ExecutorResult<ScheduledPromptCreationResult> {
+        self.schedule_existing_chat(request, fixed_now, None, admit)
+            .await
+    }
+
+    pub async fn schedule_workflow_prompt(
+        self: &Rc<Self>,
+        request: &ScheduleForChatRequest,
+        grant: WorkflowPromptGrant,
+        admit: impl FnOnce() -> ExecutorResult<()>,
+    ) -> ExecutorResult<ScheduledPromptCreationResult> {
+        if request.interval_minutes.is_some()
+            || request.end_at_utc.is_some()
+            || request.busy_behavior
+                != garcon_contract::scheduled_prompts::ScheduledPromptBusyBehavior::Skip
+        {
+            return Err(validation_error(
+                "Workflow-created chat prompts must be one-off with busy=skip.",
+            )
+            .into());
+        }
+        self.schedule_existing_chat(request, None, Some(grant), admit)
+            .await
+    }
+
+    async fn schedule_existing_chat(
+        self: &Rc<Self>,
+        request: &ScheduleForChatRequest,
+        fixed_now: Option<i64>,
+        workflow_grant: Option<WorkflowPromptGrant>,
+        admit: impl FnOnce() -> ExecutorResult<()>,
+    ) -> ExecutorResult<ScheduledPromptCreationResult> {
         self.with_schedule_lock(|| async {
             let now = fixed_now.unwrap_or_else(|| self.deps.clock.now_ms());
             assert_valid_schedule_for_chat_request(request)?;
@@ -390,7 +440,7 @@ impl ScheduledPromptScheduler {
                 "target": {"type": "existing-chat", "chatId": request.chat_id, "busyBehavior": request.busy_behavior},
                 "prompt": request.prompt,
             }), now)?;
-            self.create_definition(definition, now, self.deps.store.revision(), admit).await
+            self.create_definition_with_grant(definition, now, self.deps.store.revision(), workflow_grant, admit).await
         }).await
     }
 
@@ -420,7 +470,9 @@ impl ScheduledPromptScheduler {
             self.reconcile_missed_checked(self.deps.clock.now_ms(), false, &check)
                 .await?;
             let previous = self.deps.store.get(id).ok_or_else(prompt_not_found)?;
-            if matches!(previous.target, ScheduledPromptTarget::PublishedWorkflow(_)) {
+            if matches!(previous.target, ScheduledPromptTarget::PublishedWorkflow(_))
+                || self.deps.store.has_workflow_prompt(id)
+            {
                 return Err(validation_error(
                     "A workflow schedule replacement requires new browser consent.",
                 )
@@ -529,6 +581,9 @@ impl ScheduledPromptScheduler {
                 .store
                 .get(&request.id)
                 .ok_or_else(prompt_not_found)?;
+            if request.enabled && !previous.enabled && self.deps.store.has_workflow_prompt(&request.id) {
+                return Err(validation_error("A paused workflow-created chat prompt cannot be re-enabled. Schedule a new one from the workflow.").into());
+            }
             if let Some(grant) = self.deps.store.workflow_grant(&request.id) {
                 if request.enabled && preview.as_ref().is_none_or(|(digest, signal)| *digest != grant.config_digest || signal.is_cancelled()) {
                     return Err(validation_error("Enabling a workflow schedule requires browser revalidation of its original consent.").into());
@@ -584,16 +639,41 @@ impl ScheduledPromptScheduler {
         expected_revision: u64,
         admit: impl FnOnce() -> ExecutorResult<()>,
     ) -> ExecutorResult<ScheduledPromptCreationResult> {
+        self.create_definition_with_grant(definition, now, expected_revision, None, admit)
+            .await
+    }
+
+    async fn create_definition_with_grant(
+        self: &Rc<Self>,
+        definition: ScheduledPromptDefinitionInput,
+        now: i64,
+        expected_revision: u64,
+        workflow_grant: Option<WorkflowPromptGrant>,
+        admit: impl FnOnce() -> ExecutorResult<()>,
+    ) -> ExecutorResult<ScheduledPromptCreationResult> {
         self.assert_current_selection(&definition.target)?;
         let prompt = prompt_from_definition(Uuid::new_v4().to_string(), definition, now, None)?;
-        if let Err(error) = self
-            .deps
-            .store
-            .create_checked(prompt.clone(), expected_revision, || {
-                admit().map_err(Into::into)
-            })
-            .await
-        {
+        let admit = || {
+            if self.stopped.get() {
+                return Err(validation_error("The scheduler is stopping.").into());
+            }
+            admit().map_err(Into::into)
+        };
+        let persisted = match workflow_grant {
+            Some(grant) => {
+                self.deps
+                    .store
+                    .create_workflow_prompt(prompt.clone(), expected_revision, grant, admit)
+                    .await
+            }
+            None => {
+                self.deps
+                    .store
+                    .create_checked(prompt.clone(), expected_revision, admit)
+                    .await
+            }
+        };
+        if let Err(error) = persisted {
             let error: Box<dyn std::error::Error> = error.into();
             if error
                 .downcast_ref::<ScheduledPromptWriteError>()

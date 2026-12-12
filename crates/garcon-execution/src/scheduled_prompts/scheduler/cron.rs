@@ -229,12 +229,24 @@ impl ScheduledPromptScheduler {
             return self.fire_workflow(claim, expected, &admission).await;
         }
         let source = Some(run_source(&claim.scheduled_prompt));
-        let record = match self
-            .deps
-            .dispatcher
-            .dispatch(&claim.scheduled_prompt, expected)
-            .await
-        {
+        let outcome = match claim.workflow_prompt {
+            Some(_) if self.stopped.get() => {
+                Err(validation_error("The scheduler is stopping.").into())
+            }
+            Some(grant) => {
+                self.deps
+                    .dispatcher
+                    .dispatch_workflow_prompt(&claim.scheduled_prompt, expected, grant)
+                    .await
+            }
+            None => {
+                self.deps
+                    .dispatcher
+                    .dispatch(&claim.scheduled_prompt, expected)
+                    .await
+            }
+        };
+        let record = match outcome {
             Ok(outcome) => ScheduledPromptRunRecord {
                 source,
                 outcome: outcome.outcome,
