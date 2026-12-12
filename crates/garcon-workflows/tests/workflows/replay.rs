@@ -661,6 +661,36 @@ end }"#;
 }
 
 #[test]
+fn v2_bug_hunt_fixture_streams_checks_before_the_report() {
+    let source = include_str!("../fixtures/bug-hunt-v2.lua");
+    let mut scenario = request(
+        source,
+        json!({"baseline":"synthetic-v1","revision":"synthetic-v2"}),
+        json!([
+            fixture(
+                &[],
+                "research",
+                1,
+                signal("finding", "F1", json!({"label":"Draft","expected":"Ready"}))
+            ),
+            fixture(&["1:item:F1"], "verify", 1, agent("Confirmed")),
+            fixture(&[], "research", 1, agent("Checked catalogue labels")),
+            fixture(&[], "research", 1, close("finding")),
+            fixture(&[], "report", 1, agent("One label differs.")),
+        ]),
+    );
+    scenario.bundle.semantics_version = WorkflowSemanticsVersion::V2;
+    let result = simulate(&scenario);
+    assert_status(&result.response, WorkflowSimulationStatus::Completed);
+    assert_eq!(
+        result.response.result,
+        Some(json!({
+            "run_id":"sim", "chat_id":"sim:sim/2:1", "checked":1, "text":"One label differs.",
+        }))
+    );
+}
+
+#[test]
 fn live_replay_and_simulation_use_the_exact_journal_result_byte_limit() {
     let limit = Limits::SERVER.max_value_bytes;
     for (is_agent, declaration, empty_result) in [

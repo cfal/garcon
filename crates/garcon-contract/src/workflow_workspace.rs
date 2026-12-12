@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::{chat_id::ChatId, chat_types::ChatProcessingPhase, executors::ExecutorId};
 
 pub const MAX_WORKFLOW_CHAT_PAGE: u32 = 100;
+pub const MAX_WORKFLOW_CHAT_FILTER_BYTES: usize = 512;
 pub const MAX_WORKFLOW_WORKSPACE_RESULT_BYTES: usize = 64 * 1024;
 pub const WORKFLOW_LIST_CHATS_ACTION_ID: &str = "workspace:list_chats";
 pub const WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID: &str = "wf:checkpoint";

@@ -386,7 +386,12 @@ fn capture_list_chats(
     let filter = options
         .remove("filter")
         .map(|value| match value {
-            serde_json::Value::String(value) if value.len() <= 1024 => Ok(value),
+            serde_json::Value::String(value)
+                if value.len()
+                    <= garcon_contract::workflow_workspace::MAX_WORKFLOW_CHAT_FILTER_BYTES =>
+            {
+                Ok(value)
+            }
             _ => Err(argument("filter")),
         })
         .transpose()?;
