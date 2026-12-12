@@ -10,8 +10,11 @@ use garcon_contract::{
     },
 };
 use garcon_js::json::Opaque;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
+use serde_json::value::RawValue;
+
+const MAX_SCRIPT_ERROR_BYTES: usize = 1024;
 
 #[derive(Debug, thiserror::Error)]
 #[error("Invalid script step payload")]
@@ -25,12 +28,41 @@ fn encode(value: &impl Serialize) -> Result<Opaque, InvalidScriptStep> {
     Ok(Opaque::from_value(Value::String(json)))
 }
 
-fn decode<T: DeserializeOwned>(payload: &Opaque) -> Result<T, InvalidScriptStep> {
-    let json = payload
+fn json_text(payload: &Opaque) -> Result<&str, InvalidScriptStep> {
+    payload
         .as_str()
         .filter(|json| json.len() <= SCRIPT_MAX_STEP_BYTES)
-        .ok_or(InvalidScriptStep)?;
+        .ok_or(InvalidScriptStep)
+}
+
+fn decode<T: DeserializeOwned>(payload: &Opaque) -> Result<T, InvalidScriptStep> {
+    let json = json_text(payload)?;
     serde_json::from_str(json).map_err(|_| InvalidScriptStep)
+}
+
+#[derive(Deserialize)]
+struct WireProfile<'a> {
+    #[serde(borrow)]
+    profile: &'a RawValue,
+}
+
+#[derive(Deserialize)]
+struct WireCall<'a> {
+    #[serde(borrow)]
+    call: &'a RawValue,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TagOnly {
+    #[serde(rename = "kind")]
+    _kind: serde::de::IgnoredAny,
+}
+
+fn check_tag_only(raw: &RawValue) -> Result<(), InvalidScriptStep> {
+    serde_json::from_str::<TagOnly>(raw.get())
+        .map(|_| ())
+        .map_err(|_| InvalidScriptStep)
 }
 
 pub fn encode_request(request: &ScriptStepRequest) -> Result<Opaque, InvalidScriptStep> {
@@ -38,7 +70,13 @@ pub fn encode_request(request: &ScriptStepRequest) -> Result<Opaque, InvalidScri
 }
 
 pub fn decode_request(payload: &Opaque) -> Result<ScriptStepRequest, InvalidScriptStep> {
-    decode(payload)
+    let request: ScriptStepRequest = decode(payload)?;
+    if matches!(request.profile, ScriptProfile::EmitOnly) {
+        let raw: WireProfile<'_> =
+            serde_json::from_str(json_text(payload)?).map_err(|_| InvalidScriptStep)?;
+        check_tag_only(raw.profile)?;
+    }
+    Ok(request)
 }
 
 pub fn encode_reply(reply: &ScriptStepReply) -> Result<Opaque, InvalidScriptStep> {
@@ -75,12 +113,19 @@ impl ScriptReplyShape {
         if !self.accepts(&reply) {
             return Err(InvalidScriptStep);
         }
+        if matches!(reply, ScriptStepReply::Need { .. }) {
+            let raw: WireCall<'_> =
+                serde_json::from_str(json_text(payload)?).map_err(|_| InvalidScriptStep)?;
+            check_tag_only(raw.call)?;
+        }
         Ok(reply)
     }
 
     fn accepts(self, reply: &ScriptStepReply) -> bool {
         match (self.profile, reply) {
-            (_, ScriptStepReply::Failed { .. }) => true,
+            (_, ScriptStepReply::Failed { line, message, .. }) => {
+                *line != Some(0) && !message.is_empty() && message.len() <= MAX_SCRIPT_ERROR_BYTES
+            }
             (ReplyProfile::Interactive { .. }, ScriptStepReply::Need { index, .. }) => {
                 self.answered < SCRIPT_MAX_CALLS && *index as usize == self.answered
             }
@@ -181,19 +226,56 @@ mod tests {
                 .decode(&encode_reply(&ScriptStepReply::Emitted { items: vec![] }).unwrap())
                 .is_err()
         );
-        for value in [
+        for (case, value) in [
             json!({"kind": "need", "index": 0, "call": {"kind": "chat_id"}}),
             json!(r#"{"kind":"need","index":0,"call":{"kind":"chat_id","origin":"forged"}}"#),
             json!(r#"{"kind":"need","index":-1,"call":{"kind":"chat_id"}}"#),
             json!(r#"{"kind":"done","result":{"kind":"silent"},"persist":{}}"#),
             json!(" ".repeat(SCRIPT_MAX_STEP_BYTES + 1)),
-        ] {
-            assert!(shape.decode(&Opaque::from_value(value)).is_err());
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(
+                shape.decode(&Opaque::from_value(value)).is_err(),
+                "accepted malformed case {case}"
+            );
         }
         let large_result = ScriptStepReply::Done {
             result: ScriptReturn::Value(ScriptValue::String("x".repeat(SCRIPT_MAX_VALUE_BYTES))),
             persist: None,
         };
         assert!(shape.decode(&encode_reply(&large_result).unwrap()).is_err());
+    }
+
+    #[test]
+    fn script_error_replies_and_emit_only_requests_have_strict_shapes() {
+        use garcon_contract::script::ScriptErrorCode;
+
+        let shape = ScriptReplyShape::for_request(&interactive());
+        for (line, message, valid) in [
+            (Some(1), "synthetic".into(), true),
+            (Some(0), "synthetic".into(), false),
+            (None, "x".repeat(MAX_SCRIPT_ERROR_BYTES + 1), false),
+        ] {
+            let reply = ScriptStepReply::Failed {
+                code: ScriptErrorCode::LuaSyntax,
+                line,
+                message,
+            };
+            assert_eq!(shape.decode(&encode_reply(&reply).unwrap()).is_ok(), valid);
+        }
+        let emit = ScriptStepRequest {
+            profile: ScriptProfile::EmitOnly,
+            ..interactive()
+        };
+        assert_eq!(
+            decode_request(&encode_request(&emit).unwrap()).unwrap(),
+            emit
+        );
+        let invalid = Opaque::from_value(json!(
+            r#"{"version":1,"source":"return","profile":{"kind":"emitOnly","persist":{}},"answers":[]}"#
+        ));
+        assert!(decode_request(&invalid).is_err());
     }
 }
