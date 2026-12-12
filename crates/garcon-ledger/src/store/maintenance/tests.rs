@@ -968,6 +968,66 @@ async fn handoff_preserves_the_maintenance_delay_with_a_pending_open_waiter() {
 }
 
 #[tokio::test]
+async fn damaged_interior_blocks_and_misdirected_lookups_fence_only_the_affected_chat() {
+    use crate::errors::LedgerError;
+
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let store = managed(root.path());
+        let healthy = seed_chat(&store, "healthy", &rows(1, 2)).await;
+        let mut drafts = rows(2, 132);
+        for (draft, id) in drafts.iter_mut().zip(["first", "second"]) {
+            *draft = input("same text");
+            let LedgerRowData::UserInput { detail } = &mut draft.data else { unreachable!() };
+            detail.client_message_id = Some(id.to_owned());
+        }
+        let LedgerRowData::UserInput { detail } = &drafts[0].data else { unreachable!() };
+        for chat in ["block", "session", "hot", "sealed"] {
+            let view = seed_chat(&store, chat, &drafts).await;
+            if chat != "hot" {
+                let key = store.capture_chat_key(chat).unwrap();
+                assert!(store.maintain_if_idle(&key).await.unwrap());
+            }
+            let pin = store.pin_chat_for_test(chat).await.unwrap();
+            let db = Connection::open(ledger_path(root.path(), chat)).unwrap();
+            let error = match chat {
+                "block" => {
+                    let (id, mut frame): (i64, Vec<u8>) = db.query_row(
+                        "SELECT id, payload_zstd FROM transcript_blocks ORDER BY id LIMIT 1", [],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    ).unwrap();
+                    *frame.last_mut().unwrap() ^= 1;
+                    db.execute("UPDATE transcript_blocks SET payload_zstd = ? WHERE id = ?", rusqlite::params![frame, id]).unwrap();
+                    assert_eq!(store.page(chat, &view, 1, None).unwrap().rows.len(), 1);
+                    store.page(chat, &view, 132, None).unwrap_err()
+                }
+                "session" => {
+                    db.execute("INSERT INTO transcript_sessions(view_seq, ordinal) SELECT view_seq, 1 FROM transcript_views", []).unwrap();
+                    store.current_session(chat).unwrap_err()
+                }
+                _ => {
+                    db.execute_batch(
+                        "UPDATE transcript_submissions SET client_message_id = 'tmp' WHERE ordinal = 1;
+                         UPDATE transcript_submissions SET client_message_id = 'first' WHERE ordinal = 2;
+                         UPDATE transcript_submissions SET client_message_id = 'second' WHERE ordinal = 1;"
+                    ).unwrap();
+                    store.has_matching_input_submission(chat, &view, detail).unwrap_err()
+                }
+            };
+            assert!(matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })), "{chat}: {error}");
+            assert!(store.page(chat, &view, 1, None).is_err());
+            assert!(store.append(chat, &view, &[notice(3, 4)]).is_err());
+            drop(pin);
+        }
+        let pin = store.pin_chat_for_test("healthy").await.unwrap();
+        store.append("healthy", &healthy, &[notice(3, 4)]).unwrap();
+        assert_eq!(store.page("healthy", &healthy, 3, None).unwrap().rows.len(), 3);
+        drop(pin);
+        store.close_for_test().await.unwrap();
+    }).await;
+}
+
+#[tokio::test]
 async fn a_cold_open_refuses_a_tail_row_inside_the_sealed_range() {
     tokio::task::LocalSet::new()
         .run_until(async {

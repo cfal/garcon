@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use garcon_base::{
     event_loop::yield_to_event_loop,
     panic_containment::{contain_sync, test_fault},
@@ -13,7 +11,7 @@ use crate::{
     fault_points,
     ledger_v4::{corrupt_storage, validated_next_ordinal},
     sqlite_operations::{run_transaction, with_warm_writer_io},
-    staging_views::{Batch, delete_staging_batch, warn_staging_cleanup_deferred},
+    staging_views::{Batches, delete_staging_batch, warn_staging_cleanup_deferred},
 };
 
 use super::{
@@ -167,14 +165,13 @@ impl Stage {
         signal: Option<TranscriptReadSignal<'_>>,
         check: &impl Fn() -> LedgerResult<()>,
     ) -> LedgerResult<ResendCache> {
-        let mut client_ids = HashSet::new();
-        let mut cursor = 0;
+        let mut batches = Batches::new(rows);
         let mut resend = ResendCache::new_view(&self.view.view_id);
         let staged_next_ordinal = rows.len() as u64 + 1;
-        while cursor < rows.len() {
+        while batches.has_more() {
             check_work(signal, check)?;
-            let batch = Batch::encode(&self.view.view_id, rows, &mut cursor, &mut client_ids)?;
-            let last = cursor >= rows.len();
+            let batch = batches.encode(&self.view.view_id)?;
+            let last = !batches.has_more();
             resend = self
                 .run_batch(signal, check, move |entry, view| {
                     let inserted = batch.insert(entry.database(), view, resend)?;
@@ -360,11 +357,10 @@ impl TranscriptLedgerStore {
         if self.current_view_for_pin(key, &pin)?.is_some() {
             drop(pin);
             if small {
-                let mut cursor = 0;
-                let mut ids = HashSet::new();
-                while cursor < input.rows.len() {
-                    Batch::encode(&requested_view, input.rows, &mut cursor, &mut ids)?;
-                    if cursor < input.rows.len() {
+                let mut batches = Batches::new(input.rows);
+                while batches.has_more() {
+                    batches.encode(&requested_view)?;
+                    if batches.has_more() {
                         yield_to_event_loop().await;
                         check_work(signal, &check)?;
                         self.require_staging_authority(key)?;

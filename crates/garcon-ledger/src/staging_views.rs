@@ -1,6 +1,5 @@
 use std::{collections::HashSet, ops::ControlFlow};
 
-use garcon_js::utf16;
 use rusqlite::{Connection, params};
 use serde_json::Value;
 
@@ -19,7 +18,7 @@ use crate::{
 
 mod managed_batch;
 mod state;
-pub(crate) use managed_batch::{Batch, delete_staging_batch};
+pub(crate) use managed_batch::{Batches, delete_staging_batch};
 pub(crate) use state::{StagingViews, warn_staging_cleanup_deferred};
 
 const BULK_READ_ROWS: usize = 1000;
@@ -241,7 +240,7 @@ fn read_legacy_stored_page(
 
 struct BoundedPageBuilder {
     rows: Vec<StoredLedgerRow>,
-    units: usize,
+    bytes: usize,
     exhausted: bool,
 }
 
@@ -249,7 +248,7 @@ impl Default for BoundedPageBuilder {
     fn default() -> Self {
         Self {
             rows: Vec::new(),
-            units: 0,
+            bytes: 0,
             exhausted: true,
         }
     }
@@ -257,9 +256,14 @@ impl Default for BoundedPageBuilder {
 
 impl BoundedPageBuilder {
     fn push(&mut self, row: StoredLedgerRow) -> ControlFlow<()> {
-        self.units += utf16::len(&row.payload_json);
+        let size = row.payload_json.len();
+        if !self.rows.is_empty() && self.bytes + size > BULK_READ_BYTES {
+            self.exhausted = false;
+            return ControlFlow::Break(());
+        }
+        self.bytes += size;
         self.rows.push(row);
-        if self.rows.len() >= BULK_READ_ROWS || self.units >= BULK_READ_BYTES {
+        if self.rows.len() >= BULK_READ_ROWS || self.bytes >= BULK_READ_BYTES {
             self.exhausted = false;
             return ControlFlow::Break(());
         }

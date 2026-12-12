@@ -7,7 +7,7 @@ use crate::{
     contracts::{LedgerRow, LedgerRowData, LedgerUserInputDetail, TranscriptViewId},
     directories::LedgerFormat,
     errors::LedgerError,
-    ledger_v4::{lookup_row, submission_ordinal},
+    ledger_v4::{corrupt_storage, lookup_row, submission_ordinal},
     sqlite_operations::{LedgerResult, read_stored_row, run_query},
 };
 
@@ -33,14 +33,12 @@ pub fn read_submission(
     client_message_id: &str,
 ) -> LedgerResult<Option<LedgerRow>> {
     run_query(database.db, |db| -> LedgerResult<_> {
-        if database.format == LedgerFormat::V4 {
-            let stored = lookup_row(db, view_id.as_str(), |seq| {
+        let stored = if database.format == LedgerFormat::V4 {
+            lookup_row(db, view_id.as_str(), |seq| {
                 submission_ordinal(db, seq, client_message_id)
-            })?;
-            return Ok(stored.as_ref().map(decode_stored_ledger_row).transpose()?);
-        }
-        let stored = db
-            .prepare_cached(
+            })?
+        } else {
+            db.prepare_cached(
                 "
       SELECT view_id, ordinal, kind, at, client_message_id, payload_json
       FROM transcript_rows
@@ -51,7 +49,15 @@ pub fn read_submission(
                 params![view_id.as_str(), client_message_id],
                 read_stored_row,
             )
-            .optional()?;
+            .optional()?
+        };
+        if let Some(row) = &stored
+            && row.client_message_id.as_deref() != Some(client_message_id)
+        {
+            return Err(corrupt_storage(
+                "Transcript submission lookup names a different client message",
+            ));
+        }
         Ok(stored.as_ref().map(decode_stored_ledger_row).transpose()?)
     })
 }

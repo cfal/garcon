@@ -250,12 +250,11 @@ mod tests {
                     .unwrap();
                 drop(pin);
                 let empty = notice(String::new());
-                let overhead = garcon_js::utf16::len(
-                    &encode_draft(&empty, &mut HashSet::new())
-                        .unwrap()
-                        .encoded
-                        .payload_json,
-                );
+                let overhead = encode_draft(&empty, &mut HashSet::new())
+                    .unwrap()
+                    .encoded
+                    .payload_json
+                    .len();
                 let half_budget = notice("x".repeat(BULK_WRITE_BYTES / 2 - overhead));
                 let rows = [half_budget.clone(), half_budget, notice("next".into())];
                 let mut staging = std::pin::pin!(store.stage_view_for_test(

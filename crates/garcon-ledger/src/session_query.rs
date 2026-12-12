@@ -5,7 +5,7 @@ use crate::{
     connection_entry::LedgerDatabase,
     contracts::{LedgerRow, TranscriptView},
     directories::LedgerFormat,
-    ledger_v4::{current_session_ordinal, lookup_row},
+    ledger_v4::{corrupt_storage, current_session_ordinal, lookup_row},
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
 };
 
@@ -33,6 +33,11 @@ pub(crate) fn find_current_session(
     } else {
         find_legacy_session(database, view)?
     };
+    if row.as_ref().is_some_and(|row| row.kind != "session") {
+        return Err(corrupt_storage(
+            "Transcript session lookup names a non-session row",
+        ));
+    }
     row.as_ref()
         .map(decode_stored_ledger_row)
         .transpose()

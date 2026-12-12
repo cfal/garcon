@@ -106,11 +106,11 @@ async fn discarded_while_open(root: &Path, view_id: &str) {
 }
 
 #[tokio::test]
-async fn staging_batches_count_utf16_units_and_survive_connection_eviction() {
-    LocalSet::new().run_until(check_utf16_batches()).await;
+async fn staging_batches_respect_utf8_bytes_and_survive_connection_eviction() {
+    LocalSet::new().run_until(check_utf8_batches()).await;
 }
 
-async fn check_utf16_batches() {
+async fn check_utf8_batches() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let store = store(root);
@@ -131,8 +131,8 @@ async fn check_utf16_batches() {
     let pin = store.pin_chat_for_test("ledger").await.unwrap();
     assert_eq!(
         row_count(root, staging.as_str()),
-        6,
-        "the first batch crosses the cap in UTF-16 units, not UTF-8 bytes"
+        1,
+        "a second row would exceed the 2 MiB payload budget"
     );
     assert!(
         store

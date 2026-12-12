@@ -13,60 +13,76 @@ use crate::{
 };
 
 use super::{
-    encode_draft, insert_rows, require_writable_format,
+    EncodedDraft, encode_draft, insert_rows, require_writable_format,
     state::{BULK_WRITE_BYTES, BULK_WRITE_ROWS},
 };
 
 pub(crate) struct Batch {
     first_ordinal: u64,
-    rows: Vec<OwnedDraft>,
+    rows: Vec<EncodedLedgerDraft>,
     materialized: Vec<LedgerRow>,
+    bytes: usize,
 }
 
-struct OwnedDraft {
-    kind: &'static str,
-    at: String,
-    encoded: EncodedLedgerDraft,
+pub(crate) struct Batches<'a> {
+    drafts: &'a [LedgerRowDraft],
+    client_ids: HashSet<String>,
+    cursor: usize,
+    pending: Option<EncodedDraft<'a>>,
 }
 
-impl Batch {
-    pub(crate) fn encode(
-        view: &TranscriptViewId,
-        drafts: &[LedgerRowDraft],
-        cursor: &mut usize,
-        client_ids: &mut HashSet<String>,
-    ) -> LedgerResult<Self> {
-        let first_ordinal = *cursor as u64 + 1;
+impl<'a> Batches<'a> {
+    pub(crate) fn new(drafts: &'a [LedgerRowDraft]) -> Self {
+        Self {
+            drafts,
+            client_ids: HashSet::new(),
+            cursor: 0,
+            pending: None,
+        }
+    }
+
+    pub(crate) fn has_more(&self) -> bool {
+        self.cursor < self.drafts.len()
+    }
+
+    pub(crate) fn encode(&mut self, view: &TranscriptViewId) -> LedgerResult<Batch> {
+        let first_ordinal = self.cursor as u64 + 1;
         let mut rows = Vec::new();
         let mut materialized = Vec::new();
-        let mut units = 0;
-        while *cursor < drafts.len() && rows.len() < BULK_WRITE_ROWS && units < BULK_WRITE_BYTES {
-            let draft = &drafts[*cursor];
-            let row = encode_draft(draft, client_ids)?;
+        let mut bytes = 0;
+        while self.has_more() && rows.len() < BULK_WRITE_ROWS && bytes < BULK_WRITE_BYTES {
+            let row = match self.pending.take() {
+                Some(row) => row,
+                None => encode_draft(&self.drafts[self.cursor], &mut self.client_ids)?,
+            };
+            let size = row.encoded.payload_json.len();
+            if !rows.is_empty() && bytes + size > BULK_WRITE_BYTES {
+                self.pending = Some(row);
+                break;
+            }
             let materialized_row = materialize_staged_row(
                 view,
-                *cursor as u64 + 1,
-                draft,
+                self.cursor as u64 + 1,
+                row.draft,
                 &row.encoded,
                 row.user_input.as_ref(),
             )
             .map_err(as_error)?;
             materialized.push(materialized_row);
-            units += garcon_js::utf16::len(&row.encoded.payload_json);
-            rows.push(OwnedDraft {
-                kind: draft.data.kind(),
-                at: draft.at.clone(),
-                encoded: row.encoded,
-            });
-            *cursor += 1;
+            bytes += size;
+            rows.push(row.encoded);
+            self.cursor += 1;
         }
-        Ok(Self {
+        Ok(Batch {
             first_ordinal,
             rows,
             materialized,
+            bytes,
         })
     }
+}
 
+impl Batch {
     pub(crate) fn insert(
         self,
         database: LedgerDatabase<'_>,
@@ -85,12 +101,12 @@ impl Batch {
                 self.rows
                     .iter()
                     .zip(&self.materialized)
-                    .map(|(row, materialized)| NewRow {
-                        kind: row.kind,
-                        at: row.at.as_str(),
-                        client_message_id: row.encoded.client_message_id.as_deref(),
-                        payload_json: &row.encoded.payload_json,
-                        data: &materialized.data,
+                    .map(|(encoded, row)| NewRow {
+                        kind: row.data.kind(),
+                        at: &row.at,
+                        client_message_id: encoded.client_message_id.as_deref(),
+                        payload_json: &encoded.payload_json,
+                        data: &row.data,
                     }),
                 self.first_ordinal,
             )?;
@@ -103,15 +119,7 @@ impl Batch {
             Ok(())
         })?;
         resend.record(view, &self.materialized);
-        Ok((
-            resend,
-            Some(
-                self.rows
-                    .iter()
-                    .map(|row| row.encoded.payload_json.len())
-                    .sum(),
-            ),
-        ))
+        Ok((resend, Some(self.bytes)))
     }
 }
 

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::{
-    anchor_page::{AnchorScanInput, AnchorScanProgress, read_anchor_batch},
+    anchor_page::{AnchorBatchStop, AnchorScanInput, AnchorScanProgress, read_anchor_batch},
     blocks::{BlockEncoder, BlockRowRef},
     codec::StoredLedgerRow,
     connection_entry::LedgerDatabase,
@@ -277,8 +277,8 @@ fn page(database: LedgerDatabase<'_>, after: u64, through: u64) -> BoundedPage<S
     read_bounded_stored_page(database, &view_id(), after, through).unwrap()
 }
 
-fn anchor(database: LedgerDatabase<'_>, input: AnchorScanInput) -> String {
-    match read_anchor_batch(
+fn anchor(database: LedgerDatabase<'_>, input: AnchorScanInput) -> Option<Value> {
+    let result = read_anchor_batch(
         database,
         &view_id(),
         &input,
@@ -287,10 +287,29 @@ fn anchor(database: LedgerDatabase<'_>, input: AnchorScanInput) -> String {
             anchors_remaining: input.anchors_remaining,
         },
         || false,
-    ) {
-        Ok(batch) => serde_json::to_string(&batch).unwrap(),
-        Err(error) => error.to_string(),
+    );
+    let backward = input.direction == TranscriptAnchorDirection::Backward;
+    if (backward && input.cursor_ordinal == 0)
+        || (!backward && input.cursor_ordinal > input.watermark_ordinal)
+    {
+        assert!(result.is_err(), "{input:?}");
+        return None;
     }
+    let batch = result.unwrap();
+    let mut cursor = input.cursor_ordinal;
+    for row in &batch.rows {
+        cursor = if backward { cursor - 1 } else { cursor + 1 };
+        assert_eq!(row.ordinal, cursor);
+    }
+    assert_eq!(batch.progress.cursor_ordinal, cursor);
+    match batch.stop {
+        AnchorBatchStop::Exhausted => {
+            assert_eq!(cursor, if backward { 1 } else { input.watermark_ordinal })
+        }
+        AnchorBatchStop::Yield => assert_eq!(batch.rows.len(), 200),
+        AnchorBatchStop::Complete => assert_eq!(batch.progress.anchors_remaining, 0),
+    }
+    Some(serde_json::to_value(batch).unwrap())
 }
 
 fn parity_ledgers() -> (Connection, Connection, u64) {
