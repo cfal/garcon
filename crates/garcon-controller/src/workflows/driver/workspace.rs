@@ -660,7 +660,7 @@ impl WorkspaceWorkflowAdapter {
             .get()
             .ok_or_else(unavailable)?
             .service()
-            .map_err(ManagedDispatchError::Refused)?;
+            .map_err(|error| ManagedDispatchError::Refused(error.into()))?;
         if expected != Some(service.store_id()) {
             return Err(unavailable());
         }
