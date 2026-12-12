@@ -1349,7 +1349,7 @@ async fn native_routes_cover_the_original_inventory() {
                 "POST /api/v1/chats/handoff-run",
                 "POST /api/v1/chats/agent-handoff",
                 "POST /api/v1/chats/catalog",
-                "POST /api/v1/chats/read",
+                "POST /api/v1/chats/read-window",
                 "POST /api/v1/chats/rows",
                 "POST /api/v1/chats/search",
                 "POST /api/v1/chats/search-page",

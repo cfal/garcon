@@ -90,7 +90,9 @@ POST /api/v1/api-providers/test | Tests provider credentials without storing the
 POST /api/v1/app/generation/test | Runs sample generation without saving the configuration.
 POST /api/v1/app/telegram/test | Sends a test notification without changing workspace state.
 POST /api/v1/app/telegram/token/test | Queries the bot identity without storing the token.
+POST /api/v1/chats/catalog | Reads a bounded chat catalog page.
 POST /api/v1/chats/lookup-native-session | Queries provider history without adopting a session.
+POST /api/v1/chats/search-page | Queries a bounded transcript search page.
 POST /api/v1/git/comparisons/freshness | Reads comparison revision identity.
 POST /api/v1/git/comparisons/snapshot | Reads a diff for the supplied endpoints.
 POST /api/v1/git/generate-commit-message | Generates text without committing it.
