@@ -29,7 +29,7 @@ use super::{
         ReconcileRequest, RetryAdmitted, RetryRequest, RunDetail, RunFilter, RunPageRecord,
         RunReferences, RunSummary, SettleOutcome, SettleRequest, Settlement, SignalBatchRequest,
         SignalOutcome, SignalRequest, StartRunRequest, StartedRun, StopRequest, StoppedRun,
-        StoredBundle, TimerFireOutcome, TimerPage,
+        StoredBundle, TimerFireOutcome, TimerPage, WorkspaceAttemptRef, WorkspaceSettlementRequest,
     },
     runs,
     store::{Changes, WorkflowCommit, WorkflowStore, WorkflowStoreOptions},
@@ -499,6 +499,35 @@ impl WorkflowJournal {
         })?;
         self.write_retaining(Class::Lifecycle, leases, move |db, changes, _| {
             journal::confirm_link(db, changes, &request)
+        })
+        .await
+    }
+
+    pub async fn claim_workspace(
+        &self,
+        run_id: String,
+        operation_id: String,
+    ) -> WorkflowResult<WorkspaceAttemptRef> {
+        self.write(Class::Lifecycle, move |db, _, now| {
+            journal::claim_workspace(db, run_id, operation_id, now)
+        })
+        .await
+    }
+
+    pub async fn settle_workspace(
+        &self,
+        request: WorkspaceSettlementRequest,
+    ) -> WorkflowResult<SettleOutcome> {
+        let leases = self.retain(request.checkpoint.as_ref().map_or_else(
+            Retained::default,
+            |capture| Retained {
+                executors: vec![capture.executor_id.clone()],
+                chats: vec![capture.chat_id.clone()],
+                ..Retained::default()
+            },
+        ))?;
+        self.write_retaining(Class::Lifecycle, leases, move |db, changes, now| {
+            journal::settle_workspace(db, changes, &request, now)
         })
         .await
     }

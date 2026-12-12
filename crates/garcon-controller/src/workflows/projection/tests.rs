@@ -84,7 +84,9 @@ fn draft_bundle() -> WorkflowBundle {
 fn snapshot() -> RunSnapshot {
     RunSnapshot {
         snapshot_version: 1,
-        evaluator_version: "lua-host-1".into(),
+        evaluator_version: garcon_contract::workflows::WorkflowSemanticsVersion::V1
+            .as_str()
+            .into(),
         bundle_digest: draft_bundle().digest(),
         target: WorkflowTarget {
             executor_id: "remote-a".into(),
@@ -456,7 +458,7 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
         operation_id: operation.id.clone(),
         number,
         status,
-        reservation: reservation(&format!("{number}")),
+        reservation: Some(reservation(&format!("{number}"))),
         chat_confirmed: number == 2,
         claimed_at: "2025-01-02T00:00:00.000Z".into(),
         settled_at: None,

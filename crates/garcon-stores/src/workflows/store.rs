@@ -236,45 +236,48 @@ fn recover_claimed_attempts(
         ),
         [],
         |row| {
-            Ok(AttemptRef {
-                run_id: row.get(0)?,
-                operation_id: row.get(1)?,
-                number: row.get(2)?,
-                reservation: reservation(row, 3)?,
-            })
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, u32>(2)?,
+                optional_reservation(row, 3)?,
+            ))
         },
     )?;
-    for attempt in &claimed {
+    let mut native = Vec::new();
+    for (run_id, operation_id, number, reservation) in claimed {
         db.execute(
             "UPDATE workflow_attempts SET status = 'unknown', settled_at = ?, reason = ?
              WHERE run_id = ? AND operation_id = ? AND number = ?",
-            rusqlite::params![
-                now,
-                RESTART_REASON,
-                attempt.run_id,
-                attempt.operation_id,
-                attempt.number
-            ],
+            rusqlite::params![now, RESTART_REASON, run_id, operation_id, number],
         )?;
         db.execute(
             "UPDATE workflow_operations SET status = 'unknown' WHERE run_id = ? AND id = ?",
-            [&attempt.run_id, &attempt.operation_id],
+            [&run_id, &operation_id],
         )?;
         append_event(
             db,
-            &attempt.run_id,
+            &run_id,
             now,
-            Some(&attempt.operation_id),
+            Some(&operation_id),
             &JournalEventKind::Unknown {
-                operation_id: attempt.operation_id.clone(),
-                attempt: attempt.number,
+                operation_id: operation_id.clone(),
+                attempt: number,
                 reason: RESTART_REASON.to_owned(),
             },
             false,
         )?;
-        changes.references(db, &attempt.run_id)?;
+        if let Some(reservation) = reservation {
+            changes.references(db, &run_id)?;
+            native.push(AttemptRef {
+                run_id,
+                operation_id,
+                number,
+                reservation,
+            });
+        }
     }
-    Ok(claimed)
+    Ok(native)
 }
 
 pub(crate) const RESERVATION_COLUMNS: &str =
@@ -288,6 +291,17 @@ pub(crate) fn reservation(row: &Row<'_>, start: usize) -> rusqlite::Result<Attem
         turn_id: row.get(start + 3)?,
         client_message_id: row.get(start + 4)?,
     })
+}
+
+pub(crate) fn optional_reservation(
+    row: &Row<'_>,
+    start: usize,
+) -> rusqlite::Result<Option<AttemptReservation>> {
+    if row.get::<_, Option<String>>(start)?.is_some() {
+        reservation(row, start).map(Some)
+    } else {
+        Ok(None)
+    }
 }
 
 pub(crate) fn run_references(db: &Connection, run_id: &str) -> FaultResult<Option<RunReferences>> {
@@ -313,19 +327,22 @@ pub(crate) fn run_references(db: &Connection, run_id: &str) -> FaultResult<Optio
     }
     for (executor, chat) in rows(
         db,
-        "SELECT executor_id, chat_id FROM workflow_attempts WHERE run_id = ?",
+        "SELECT executor_id, chat_id FROM workflow_attempts WHERE run_id = ? AND executor_id IS NOT NULL",
         [run_id],
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
     )? {
         references.executors.insert(executor);
         references.chats.extend(chat);
     }
-    references.chats.extend(rows(
+    for (executor, chat) in rows(
         db,
-        "SELECT chat_id FROM workflow_checkpoints WHERE run_id = ?",
+        "SELECT executor_id, chat_id FROM workflow_checkpoints WHERE run_id = ?",
         [run_id],
-        |row| row.get(0),
-    )?);
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )? {
+        references.executors.insert(executor);
+        references.chats.insert(chat);
+    }
     Ok(Some(references))
 }
 

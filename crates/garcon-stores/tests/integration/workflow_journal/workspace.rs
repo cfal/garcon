@@ -1,0 +1,277 @@
+use garcon_contract::{
+    chat_id::ChatId,
+    workflow_workspace::{
+        WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID, WORKFLOW_LIST_CHATS_ACTION_ID, WorkflowPage,
+        WorkflowWorkspaceResult,
+    },
+};
+use garcon_stores::workflows::records::{ConfirmLinkRequest, WorkspaceSettlementRequest};
+
+use super::*;
+
+const CHAT: &str = "1700000000000001";
+
+fn host(sequence: u32, action: &str, data: serde_json::Value) -> NewOperation {
+    let mut operation = operation(&[], sequence, action, WorkflowOperationKind::Workspace);
+    operation.data = serde_json::from_value(data).unwrap();
+    operation
+}
+
+#[test]
+fn workspace_read_claims_are_typed_and_do_not_create_native_reservations() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = Harness::open(dir.path());
+    harness.start_v2(0);
+    let list = |sequence| {
+        host(
+            sequence,
+            WORKFLOW_LIST_CHATS_ACTION_ID,
+            json!({"kind":"listChats", "limit":1, "offset":0}),
+        )
+    };
+    let (first, last) = (list(0), list(1));
+    harness.commit(vec![first.clone(), last.clone()]);
+    let claimed = harness
+        .block(
+            harness
+                .journal
+                .claim_workspace(RUN.into(), first.id.clone()),
+        )
+        .unwrap();
+    assert_eq!(claimed.number, 1);
+    assert_eq!(
+        kind(
+            harness.block(harness.journal.confirm_link(ConfirmLinkRequest {
+                run_id: RUN.into(),
+                operation_id: first.id.clone(),
+                attempt: 1,
+                chat_id: CHAT.into(),
+            }))
+        ),
+        WorkflowStoreErrorKind::Invalid
+    );
+    let answer = |offset| WorkspaceSettlementRequest {
+        run_id: RUN.into(),
+        operation_id: first.id.clone(),
+        attempt: 1,
+        checkpoint: None,
+        result: WorkflowWorkspaceResult::ListChats {
+            items: vec![],
+            page: WorkflowPage {
+                offset,
+                limit: 1,
+                total: 0,
+                has_more: false,
+                next_offset: None,
+            },
+        },
+    };
+    let version = harness.version();
+    assert_eq!(
+        kind(harness.block(harness.journal.settle_workspace(answer(1)))),
+        WorkflowStoreErrorKind::Invalid
+    );
+    assert_eq!(harness.version(), version);
+    assert!(matches!(
+        harness
+            .block(harness.journal.settle_workspace(answer(0)))
+            .unwrap(),
+        SettleOutcome::Recorded {
+            checkpoint_id: None,
+            ..
+        }
+    ));
+    assert_eq!(
+        harness
+            .block(harness.journal.settle_workspace(answer(0)))
+            .unwrap(),
+        SettleOutcome::AlreadySettled {
+            status: AttemptStatus::Succeeded
+        }
+    );
+    harness
+        .block(harness.journal.claim_workspace(RUN.into(), last.id.clone()))
+        .unwrap();
+    harness.close();
+
+    let harness = Harness::open(dir.path());
+    assert!(harness.opened.recovered.is_empty());
+    assert!(
+        harness
+            .block(harness.journal.outstanding_unknown_attempts(None))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    let detail = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(detail.outstanding.unknown_attempts, 1);
+    assert_eq!(detail.summary.budget.launches_used, 0);
+    let linked = harness
+        .block(harness.journal.operation(RUN.into(), last.id))
+        .unwrap()
+        .unwrap();
+    assert!(linked.attempts[0].reservation.is_none());
+    assert_eq!(linked.attempts[0].status, AttemptStatus::Unknown);
+    harness.close();
+}
+
+#[test]
+fn external_point_capture_is_exact_and_stop_fences_new_checkpoints() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = Harness::open(dir.path());
+    harness.start_v2(1);
+    let host_checkpoint = |sequence| {
+        host(
+            sequence,
+            WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID,
+            json!({"kind":"captureCheckpoint", "chatId":CHAT}),
+        )
+    };
+    let (first, second) = (host_checkpoint(0), host_checkpoint(1));
+    harness.commit(vec![first.clone(), second.clone()]);
+    let mut captured = capture(CHAT);
+    captured.executor_id = "captured-executor".into();
+    let settle = |operation_id: &str, checkpoint| {
+        harness.block(
+            harness
+                .journal
+                .settle_workspace(WorkspaceSettlementRequest {
+                    run_id: RUN.into(),
+                    operation_id: operation_id.into(),
+                    attempt: 1,
+                    checkpoint,
+                    result: WorkflowWorkspaceResult::CaptureCheckpoint {
+                        chat_id: ChatId::parse_str(CHAT).unwrap(),
+                        checkpoint_id: checkpoint_id(operation_id, 1),
+                    },
+                }),
+        )
+    };
+    harness
+        .block(
+            harness
+                .journal
+                .claim_workspace(RUN.into(), first.id.clone()),
+        )
+        .unwrap();
+    assert_eq!(
+        kind(settle(&first.id, None)),
+        WorkflowStoreErrorKind::Invalid
+    );
+    let id = checkpoint_id(&first.id, 1);
+    assert_eq!(
+        settle(&first.id, Some(captured.clone())).unwrap(),
+        SettleOutcome::Recorded {
+            version: harness.version(),
+            checkpoint_id: Some(id.clone())
+        }
+    );
+    assert_eq!(
+        harness
+            .block(harness.journal.checkpoint(RUN.into(), id.clone()))
+            .unwrap()
+            .unwrap()
+            .capture,
+        captured
+    );
+    assert!(harness.journal.references_executor("captured-executor"));
+    assert!(harness.journal.references_chat(CHAT));
+    let mut fork = operation(&[], 2, "review", WorkflowOperationKind::Fork);
+    fork.fork_source = Some(id);
+    harness.commit(vec![fork]);
+    harness
+        .block(
+            harness
+                .journal
+                .claim_workspace(RUN.into(), second.id.clone()),
+        )
+        .unwrap();
+    let stopped = harness
+        .block(harness.journal.stop(StopRequest {
+            receipt: receipt("stop"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    assert!(stopped.result.claimed.is_empty());
+    assert_eq!(
+        settle(&second.id, Some(captured)).unwrap(),
+        SettleOutcome::RecordedLate
+    );
+    let late_id = checkpoint_id(&second.id, 1);
+    assert!(
+        harness
+            .block(harness.journal.checkpoint(RUN.into(), late_id))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        harness
+            .block(harness.journal.run(RUN.into()))
+            .unwrap()
+            .unwrap()
+            .outstanding
+            .can_archive
+    );
+    harness.close();
+}
+
+#[test]
+fn v2_agent_success_records_the_confirmed_chat_and_exact_attempt_checkpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = Harness::open(dir.path());
+    harness.start_v2(1);
+    let write = agent(0, "write");
+    harness.commit(vec![write.clone()]);
+    let mut launch = reservation("v2");
+    launch.chat_id = Some(CHAT.into());
+    harness
+        .block(harness.journal.claim(ClaimRequest {
+            run_id: RUN.into(),
+            operation_id: write.id.clone(),
+            reservation: launch.clone(),
+        }))
+        .unwrap();
+    let mut point = capture(CHAT);
+    let settle = |capture| {
+        harness.block(harness.journal.settle(SettleRequest {
+            run_id: RUN.into(),
+            operation_id: write.id.clone(),
+            attempt: 1,
+            outcome: AttemptOutcome::Settled {
+                settlement: Settlement::Succeeded {
+                    result: json!({"text": "Synthetic", "chat_id": "untrusted"}),
+                    checkpoint: Some(capture),
+                },
+            },
+        }))
+    };
+    assert_eq!(kind(settle(point.clone())), WorkflowStoreErrorKind::Invalid);
+    harness
+        .block(harness.journal.confirm_link(ConfirmLinkRequest {
+            run_id: RUN.into(),
+            operation_id: write.id.clone(),
+            attempt: 1,
+            chat_id: CHAT.into(),
+        }))
+        .unwrap();
+    assert_eq!(kind(settle(point.clone())), WorkflowStoreErrorKind::Invalid);
+    point.source_turn_id = launch.turn_id;
+    assert!(matches!(
+        settle(point).unwrap(),
+        SettleOutcome::Recorded {
+            checkpoint_id: Some(_),
+            ..
+        }
+    ));
+    let linked = harness
+        .block(harness.journal.operation(RUN.into(), write.id))
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(linked.result.unwrap().event, JournalEventKind::Succeeded { result, .. } if result["chat_id"] == CHAT)
+    );
+    harness.close();
+}

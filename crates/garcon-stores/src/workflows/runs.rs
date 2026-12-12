@@ -160,6 +160,18 @@ pub(super) fn insert_run(
             "The launch snapshot pins a different bundle than its source.",
         ));
     }
+    let pinned_semantics: Option<String> = db.prepare_cached(
+        "SELECT json_extract(bundle_json, '$.semanticsVersion') FROM workflow_bundles WHERE digest = ?",
+    )?.query_row([&bundle_digest], |row| row.get(0))?;
+    if request.snapshot.evaluator_version
+        != pinned_semantics
+            .as_deref()
+            .unwrap_or(WorkflowSemanticsVersion::V1.as_str())
+    {
+        return Err(invalid(
+            "The launch snapshot pins different semantics than its bundle.",
+        ));
+    }
     let origin_kind = origin.kind();
     let origin_json = (origin_kind != WorkflowRunOriginKind::Manual)
         .then(|| serde_json::to_string(origin))
@@ -401,7 +413,7 @@ fn run_attempts(db: &Connection, run_id: &str, condition: &str) -> FaultResult<V
         db,
         &format!(
             "SELECT operation_id, number, {RESERVATION_COLUMNS} FROM workflow_attempts
-             WHERE run_id = ? AND {condition} ORDER BY sequence"
+             WHERE run_id = ? AND executor_id IS NOT NULL AND {condition} ORDER BY sequence"
         ),
         [run_id],
         |row| {

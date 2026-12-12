@@ -1,3 +1,5 @@
+use rusqlite::OptionalExtension;
+
 pub(super) const WORKFLOW_SCHEMA_V1: &[&str] = &[
     "CREATE TABLE workflow_meta (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -52,29 +54,10 @@ pub(super) const WORKFLOW_SCHEMA_V1: &[&str] = &[
 ) WITHOUT ROWID, STRICT",
     WORKFLOW_OPERATIONS_V1,
     WORKFLOW_OPERATIONS_STATUS,
-    "CREATE TABLE workflow_attempts (
-  sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-  run_id TEXT NOT NULL,
-  operation_id TEXT NOT NULL,
-  number INTEGER NOT NULL CHECK (number >= 1),
-  status TEXT NOT NULL CHECK (status IN ('claimed','succeeded','failed','unknown')),
-  executor_id TEXT NOT NULL,
-  chat_id TEXT,
-  request_id TEXT NOT NULL,
-  turn_id TEXT NOT NULL,
-  client_message_id TEXT NOT NULL,
-  chat_confirmed INTEGER NOT NULL CHECK (chat_confirmed IN (0, 1)),
-  claimed_at TEXT NOT NULL,
-  settled_at TEXT,
-  reason TEXT,
-  late_outcome_json TEXT,
-  UNIQUE (run_id, operation_id, number),
-  FOREIGN KEY (run_id, operation_id) REFERENCES workflow_operations(run_id, id),
-  CHECK ((status = 'claimed') = (settled_at IS NULL))
-) STRICT",
-    "CREATE INDEX workflow_attempts_run ON workflow_attempts(run_id, sequence)",
-    "CREATE INDEX workflow_attempts_claimed ON workflow_attempts(run_id) WHERE status = 'claimed'",
-    "CREATE INDEX workflow_attempts_unknown ON workflow_attempts(sequence) WHERE status = 'unknown' AND late_outcome_json IS NULL",
+    WORKFLOW_ATTEMPTS_V1,
+    WORKFLOW_ATTEMPTS_RUN,
+    WORKFLOW_ATTEMPTS_CLAIMED,
+    WORKFLOW_ATTEMPTS_UNKNOWN,
     "CREATE TABLE workflow_checkpoints (
   run_id TEXT NOT NULL,
   id TEXT NOT NULL,
@@ -198,11 +181,39 @@ const WORKFLOW_OPERATIONS_V1: &str = "CREATE TABLE workflow_operations (
 const WORKFLOW_OPERATIONS_STATUS: &str =
     "CREATE INDEX workflow_operations_status ON workflow_operations(run_id, status)";
 
+const WORKFLOW_ATTEMPTS_V1: &str = "CREATE TABLE workflow_attempts (
+  sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL,
+  operation_id TEXT NOT NULL,
+  number INTEGER NOT NULL CHECK (number >= 1),
+  status TEXT NOT NULL CHECK (status IN ('claimed','succeeded','failed','unknown')),
+  executor_id TEXT NOT NULL,
+  chat_id TEXT,
+  request_id TEXT NOT NULL,
+  turn_id TEXT NOT NULL,
+  client_message_id TEXT NOT NULL,
+  chat_confirmed INTEGER NOT NULL CHECK (chat_confirmed IN (0, 1)),
+  claimed_at TEXT NOT NULL,
+  settled_at TEXT,
+  reason TEXT,
+  late_outcome_json TEXT,
+  UNIQUE (run_id, operation_id, number),
+  FOREIGN KEY (run_id, operation_id) REFERENCES workflow_operations(run_id, id),
+  CHECK ((status = 'claimed') = (settled_at IS NULL))
+) STRICT";
+const WORKFLOW_ATTEMPTS_RUN: &str =
+    "CREATE INDEX workflow_attempts_run ON workflow_attempts(run_id, sequence)";
+const WORKFLOW_ATTEMPTS_CLAIMED: &str =
+    "CREATE INDEX workflow_attempts_claimed ON workflow_attempts(run_id) WHERE status = 'claimed'";
+const WORKFLOW_ATTEMPTS_UNKNOWN: &str = "CREATE INDEX workflow_attempts_unknown ON workflow_attempts(sequence) WHERE status = 'unknown' AND late_outcome_json IS NULL";
+
 const RUN_ORIGIN_KIND: &str = "origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule','pullRequest'))";
 const RUN_ORIGIN_JSON: &str =
     "origin_json TEXT CHECK ((origin_kind = 'manual') = (origin_json IS NULL))";
 
 const V2_ADDITIONS: &[&str] = &[
+    "CREATE INDEX workflow_attempts_native_unknown ON workflow_attempts(sequence)
+       WHERE status = 'unknown' AND late_outcome_json IS NULL AND executor_id IS NOT NULL",
     "CREATE INDEX workflow_runs_origin_listing ON workflow_runs(archived, origin_kind, sequence DESC)",
     "CREATE TABLE workflow_triggered_starts (
   start_key TEXT PRIMARY KEY,
@@ -229,6 +240,28 @@ const V2_ADDITIONS: &[&str] = &[
 ) WITHOUT ROWID, STRICT",
 ];
 
+fn attempts_v2(name: &str) -> String {
+    WORKFLOW_ATTEMPTS_V1
+        .replacen(
+            "CREATE TABLE workflow_attempts",
+            &format!("CREATE TABLE {name}"),
+            1,
+        )
+        .replace("executor_id TEXT NOT NULL", "executor_id TEXT")
+        .replace("request_id TEXT NOT NULL", "request_id TEXT")
+        .replace("turn_id TEXT NOT NULL", "turn_id TEXT")
+        .replace("client_message_id TEXT NOT NULL", "client_message_id TEXT")
+        .replace(
+            "\n) STRICT",
+            ",
+  CHECK ((executor_id IS NULL AND chat_id IS NULL AND request_id IS NULL AND turn_id IS NULL
+          AND client_message_id IS NULL AND chat_confirmed = 0)
+         OR (executor_id IS NOT NULL AND request_id IS NOT NULL AND turn_id IS NOT NULL
+             AND client_message_id IS NOT NULL))
+) STRICT",
+        )
+}
+
 fn operations_v2(name: &str) -> String {
     WORKFLOW_OPERATIONS_V1
         .replacen(
@@ -248,6 +281,7 @@ pub(super) fn expected_schema(version: i64) -> Vec<String> {
         .filter(|sql| sql.starts_with("CREATE "))
         .map(|&sql| match (version, sql) {
             (2, WORKFLOW_OPERATIONS_V1) => operations_v2("\"workflow_operations\""),
+            (2, WORKFLOW_ATTEMPTS_V1) => attempts_v2("\"workflow_attempts\""),
             (2, WORKFLOW_RUNS_V1) => WORKFLOW_RUNS_V1.replace(
                 "updated_at TEXT NOT NULL,",
                 &format!("updated_at TEXT NOT NULL, {RUN_ORIGIN_KIND}, {RUN_ORIGIN_JSON},"),
@@ -270,6 +304,36 @@ pub(super) fn upgrade_to_v2(db: &rusqlite::Connection) -> rusqlite::Result<()> {
          ALTER TABLE workflow_operations_v2 RENAME TO workflow_operations;",
     )?;
     db.execute_batch(WORKFLOW_OPERATIONS_STATUS)?;
+    let attempt_sequence: Option<i64> = db
+        .query_row(
+            "SELECT seq FROM sqlite_sequence WHERE name = 'workflow_attempts'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    db.execute_batch(&attempts_v2("workflow_attempts_v2"))?;
+    db.execute_batch(
+        "INSERT INTO workflow_attempts_v2 SELECT * FROM workflow_attempts;
+         DROP TABLE workflow_attempts;
+         ALTER TABLE workflow_attempts_v2 RENAME TO workflow_attempts;",
+    )?;
+    if let Some(sequence) = attempt_sequence {
+        db.execute(
+            "DELETE FROM sqlite_sequence WHERE name = 'workflow_attempts'",
+            [],
+        )?;
+        db.execute(
+            "INSERT INTO sqlite_sequence(name, seq) VALUES ('workflow_attempts', ?)",
+            [sequence],
+        )?;
+    }
+    for index in [
+        WORKFLOW_ATTEMPTS_RUN,
+        WORKFLOW_ATTEMPTS_CLAIMED,
+        WORKFLOW_ATTEMPTS_UNKNOWN,
+    ] {
+        db.execute_batch(index)?;
+    }
     db.execute_batch(&format!(
         "ALTER TABLE workflow_runs ADD COLUMN {RUN_ORIGIN_KIND};
          ALTER TABLE workflow_runs ADD COLUMN {RUN_ORIGIN_JSON};"

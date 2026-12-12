@@ -45,6 +45,8 @@ use tokio_util::sync::CancellationToken;
 
 const RUN: &str = "run-1";
 
+mod workspace;
+
 struct Harness {
     journal: WorkflowJournal,
     opened: OpenedJournal,
@@ -205,7 +207,7 @@ fn bundle(source: &str) -> PinnedBundle {
 fn snapshot(launches: u32) -> RunSnapshot {
     RunSnapshot {
         snapshot_version: 1,
-        evaluator_version: "lua-host-1".into(),
+        evaluator_version: WorkflowSemanticsVersion::V1.as_str().into(),
         bundle_digest: bundle("return 1").digest,
         target: WorkflowTarget {
             executor_id: "remote-a".into(),

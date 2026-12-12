@@ -35,14 +35,14 @@ use super::{
         NewDelivery, NewOperation, OperationAdded, OperationOrigin, OperationRecord, Page,
         PendingDecision, ReconcileRequest, RetryAdmitted, RetryRequest, RunPageRecord, RunStatus,
         RunTerminal, SettleOutcome, SettleRequest, Settlement, SignalBatchRequest, SignalOutcome,
-        SignalRequest, SignalSource,
+        SignalRequest, SignalSource, WorkspaceAttemptRef, WorkspaceSettlementRequest,
     },
     runs::{OUTSTANDING_UNKNOWN, TOTAL_SCOPE, fence_pending, run_state},
     store::{
         Changes, Int, RESERVATION_COLUMNS, append_event, json_column, optional_json_column,
-        optional_uint, reservation, rows, uint,
+        optional_reservation, optional_uint, reservation, rows, uint,
     },
-    timers, validation,
+    timers, validation, workspace,
 };
 
 struct OperationState {
@@ -217,11 +217,14 @@ pub(crate) fn commit(
     let mut positions = HashSet::new();
     let mut fresh = Vec::new();
     for operation in &commit.operations {
-        if operation.kind == WorkflowOperationKind::Timer && !state.v2 {
-            return Err(invalid("Timers require workflow semantics v2."));
-        }
-        if operation.kind == WorkflowOperationKind::Workspace {
-            return Err(invalid("Workspace operations are not accepted yet."));
+        if matches!(
+            operation.kind,
+            WorkflowOperationKind::Timer | WorkflowOperationKind::Workspace
+        ) && !state.v2
+        {
+            return Err(invalid(
+                "Timers and workspace operations require workflow semantics v2.",
+            ));
         }
         let encoded = validate_operation(run_id, operation)?;
         if !positions.insert((branch_key(&operation.branch_path), operation.sequence)) {
@@ -457,6 +460,9 @@ fn insert_operation(
     version: u64,
     origin: OperationOrigin,
 ) -> FaultResult<()> {
+    if operation.kind == WorkflowOperationKind::Workspace {
+        workspace::call(&operation.action_id, &encoded.data)?;
+    }
     if let Some(source) = &operation.fork_source
         && checkpoint(db, run_id, source)?.is_none()
     {
@@ -755,6 +761,9 @@ pub(crate) fn confirm_link(
     request: &ConfirmLinkRequest,
 ) -> FaultResult<()> {
     validation::id("chatId", &request.chat_id)?;
+    if !is_launch(operation_state(db, &request.run_id, &request.operation_id)?.kind) {
+        return Err(invalid("Only a managed launch can confirm a chat link."));
+    }
     attempt_state(db, &request.run_id, &request.operation_id, request.attempt)?;
     let reserved: Option<String> = db
         .prepare_cached(
@@ -784,6 +793,116 @@ pub(crate) fn confirm_link(
     Ok(())
 }
 
+pub(crate) fn claim_workspace(
+    db: &Connection,
+    run_id: String,
+    operation_id: String,
+    now: &str,
+) -> FaultResult<WorkspaceAttemptRef> {
+    run_state(db, &run_id)?.require_admitting()?;
+    let operation = operation_state(db, &run_id, &operation_id)?;
+    if operation.kind != WorkflowOperationKind::Workspace {
+        return Err(invalid("The operation is not a controller workspace call."));
+    }
+    if operation.status != WorkflowOperationStatus::Pending {
+        return Err(conflict("The operation is not waiting for dispatch."));
+    }
+    if operation.attempts >= MAX_ATTEMPTS_PER_OPERATION {
+        return Err(limit_reached(format!(
+            "An operation is limited to {MAX_ATTEMPTS_PER_OPERATION} attempts."
+        )));
+    }
+    let number = operation.attempts + 1;
+    db.prepare_cached(
+        "INSERT INTO workflow_attempts (run_id, operation_id, number, status, chat_confirmed, claimed_at)
+         VALUES (?, ?, ?, 'claimed', 0, ?)",
+    )?.execute(params![run_id, operation_id, number, now])?;
+    db.prepare_cached(
+        "UPDATE workflow_operations SET status = 'running', attempts = ? WHERE run_id = ? AND id = ?",
+    )?.execute(params![number, run_id, operation_id])?;
+    Ok(WorkspaceAttemptRef {
+        run_id,
+        operation_id,
+        number,
+    })
+}
+
+pub(crate) fn settle_workspace(
+    db: &Connection,
+    changes: &mut Changes,
+    request: &WorkspaceSettlementRequest,
+    now: &str,
+) -> FaultResult<SettleOutcome> {
+    let state = run_state(db, &request.run_id)?;
+    let key = (
+        request.run_id.as_str(),
+        request.operation_id.as_str(),
+        request.attempt,
+    );
+    let operation = operation_state(db, key.0, key.1)?;
+    if operation.kind != WorkflowOperationKind::Workspace {
+        return Err(invalid("The operation is not a controller workspace call."));
+    }
+    let status = attempt_state(db, key.0, key.1, key.2)?;
+    if !matches!(status, AttemptStatus::Claimed | AttemptStatus::Unknown) {
+        return Ok(SettleOutcome::AlreadySettled { status });
+    }
+    let encoded: String = db
+        .prepare_cached("SELECT data_json FROM workflow_operations WHERE run_id = ? AND id = ?")?
+        .query_row([key.0, key.1], |row| row.get(0))?;
+    let call = workspace::call(&operation.action_id, &encoded)?;
+    let settlement = workspace::settlement(&call, request)?;
+    let fenced = state.archived || state.status != RunStatus::Active;
+    if status == AttemptStatus::Unknown {
+        return reconcile_settlement(db, changes, fenced, key, &settlement, now);
+    }
+    if fenced {
+        return record_fenced_settlement(db, key, &AttemptOutcome::Settled { settlement }, now);
+    }
+    record_settlement(db, changes, key, &settlement, false, now)
+}
+
+fn v2_agent_result(
+    db: &Connection,
+    key: (&str, &str, u32),
+    result: &serde_json::Value,
+    checkpoint: Option<&CheckpointCapture>,
+) -> FaultResult<serde_json::Value> {
+    let (confirmed, reserved) = db
+        .prepare_cached(&format!(
+            "SELECT chat_confirmed, {RESERVATION_COLUMNS} FROM workflow_attempts
+                   WHERE run_id = ? AND operation_id = ? AND number = ?"
+        ))?
+        .query_row(params![key.0, key.1, key.2], |row| {
+            Ok((row.get::<_, bool>(0)?, reservation(row, 1)?))
+        })?;
+    let chat = reserved
+        .chat_id
+        .as_deref()
+        .filter(|_| confirmed)
+        .ok_or_else(|| {
+            invalid("A successful workflow agent result requires the exact confirmed chat.")
+        })?;
+    let capture = checkpoint.ok_or_else(|| {
+        invalid("A successful workflow agent result requires the exact checkpoint.")
+    })?;
+    if capture.chat_id != chat
+        || capture.executor_id != reserved.executor_id
+        || capture.source_turn_id != reserved.turn_id
+        || capture.anchor_ordinal >= capture.ordinal
+    {
+        return Err(invalid(
+            "The checkpoint does not match the confirmed attempt.",
+        ));
+    }
+    let mut fields = result
+        .as_object()
+        .cloned()
+        .ok_or_else(|| invalid("A successful workflow agent result must be a record."))?;
+    fields.insert("chat_id".into(), serde_json::Value::String(chat.into()));
+    Ok(serde_json::Value::Object(fields))
+}
+
 fn record_settlement(
     db: &Connection,
     changes: &mut Changes,
@@ -796,13 +915,23 @@ fn record_settlement(
     let (status, operation, event, reason, capture) = match settlement {
         Settlement::Succeeded { result, checkpoint } => {
             validation::payload("result", result)?;
+            let kind = operation_state(db, run_id, operation_id)?.kind;
+            let result = if run_state(db, run_id)?.v2
+                && matches!(
+                    kind,
+                    WorkflowOperationKind::Agent | WorkflowOperationKind::Fork
+                ) {
+                v2_agent_result(db, request, result, checkpoint.as_ref())?
+            } else {
+                result.clone()
+            };
             (
                 AttemptStatus::Succeeded,
                 WorkflowOperationStatus::Completed,
                 JournalEventKind::Succeeded {
                     operation_id: operation_id.to_owned(),
                     attempt: number,
-                    result: result.clone(),
+                    result,
                     checkpoint_id: checkpoint
                         .as_ref()
                         .map(|_| checkpoint_id(operation_id, number)),
@@ -865,9 +994,13 @@ fn mint_checkpoint(
     let kind = operation_state(db, run_id, operation_id)?.kind;
     if !matches!(
         kind,
-        WorkflowOperationKind::Agent | WorkflowOperationKind::Fork
+        WorkflowOperationKind::Agent
+            | WorkflowOperationKind::Fork
+            | WorkflowOperationKind::Workspace
     ) {
-        return Err(invalid("Only an agent turn can supply a checkpoint."));
+        return Err(invalid(
+            "Only an agent turn or a workspace capture can supply a checkpoint.",
+        ));
     }
     validate_capture(capture)?;
     let id = checkpoint_id(operation_id, attempt);
@@ -927,7 +1060,21 @@ pub(crate) fn settle(
     if status != AttemptStatus::Claimed {
         return Ok(SettleOutcome::AlreadySettled { status });
     }
-    if state.archived || state.status == RunStatus::Abandoned {
+    let workspace = operation_state(db, key.0, key.1)?.kind == WorkflowOperationKind::Workspace;
+    if workspace
+        && matches!(
+            request.outcome,
+            AttemptOutcome::Settled {
+                settlement: Settlement::Succeeded { .. }
+            }
+        )
+    {
+        return Err(invalid("Workspace success requires a typed settlement."));
+    }
+    if state.archived
+        || state.status == RunStatus::Abandoned
+        || (workspace && state.status != RunStatus::Active)
+    {
         return record_fenced_settlement(db, key, &request.outcome, now);
     }
     match &request.outcome {
@@ -977,6 +1124,11 @@ fn late_outcome(outcome: &AttemptOutcome) -> FaultResult<String> {
 }
 
 fn validate_capture(capture: &CheckpointCapture) -> FaultResult<()> {
+    if capture.ordinal > i64::MAX as u64 || capture.anchor_ordinal > i64::MAX as u64 {
+        return Err(invalid(
+            "Checkpoint ordinals are outside the journal range.",
+        ));
+    }
     validation::id("executorId", &capture.executor_id)?;
     validation::id("chatId", &capture.chat_id)?;
     validation::id("viewId", &capture.view_id)?;
@@ -1033,9 +1185,33 @@ pub(crate) fn reconcile(
         }
         status => return Ok(SettleOutcome::AlreadySettled { status }),
     }
-    if state.status == RunStatus::Abandoned {
+    let workspace = operation_state(db, key.0, key.1)?.kind == WorkflowOperationKind::Workspace;
+    if workspace && matches!(request.settlement, Settlement::Succeeded { .. }) {
+        return Err(invalid("Workspace success requires a typed settlement."));
+    }
+    reconcile_settlement(
+        db,
+        changes,
+        state.archived
+            || state.status == RunStatus::Abandoned
+            || (workspace && state.status != RunStatus::Active),
+        key,
+        &request.settlement,
+        now,
+    )
+}
+
+fn reconcile_settlement(
+    db: &Connection,
+    changes: &mut Changes,
+    fenced: bool,
+    key: (&str, &str, u32),
+    settlement: &Settlement,
+    now: &str,
+) -> FaultResult<SettleOutcome> {
+    if fenced {
         let late = AttemptOutcome::Settled {
-            settlement: request.settlement.clone(),
+            settlement: settlement.clone(),
         };
         let text = late_outcome(&late)?;
         let updated = db
@@ -1059,7 +1235,7 @@ pub(crate) fn reconcile(
         }
         return Ok(SettleOutcome::RecordedLate);
     }
-    record_settlement(db, changes, key, &request.settlement, true, now)
+    record_settlement(db, changes, key, settlement, true, now)
 }
 
 pub(crate) fn retry(
@@ -1668,7 +1844,7 @@ fn attempt_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<(u64, AttemptReco
             settled_at: row.get(6)?,
             reason: row.get(7)?,
             late_outcome: optional_json_column(row, 8)?,
-            reservation: reservation(row, 9)?,
+            reservation: optional_reservation(row, 9)?,
         },
     ))
 }
@@ -1800,7 +1976,7 @@ pub(crate) fn operation(
     }
 }
 
-fn encoded_len(value: &impl serde::Serialize) -> serde_json::Result<usize> {
+pub(super) fn encoded_len(value: &impl serde::Serialize) -> serde_json::Result<usize> {
     struct Counter(usize);
     impl std::io::Write for Counter {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -1974,8 +2150,8 @@ pub(crate) fn outstanding_unknown_attempts(
         db,
         &format!(
             "SELECT sequence, run_id, operation_id, number, {RESERVATION_COLUMNS}
-             FROM workflow_attempts INDEXED BY workflow_attempts_unknown
-             WHERE {OUTSTANDING_UNKNOWN} AND sequence > ? ORDER BY sequence LIMIT ?"
+             FROM workflow_attempts INDEXED BY workflow_attempts_native_unknown
+             WHERE {OUTSTANDING_UNKNOWN} AND executor_id IS NOT NULL AND sequence > ? ORDER BY sequence LIMIT ?"
         ),
         params![lower(after), PAGE_SIZE as i64 + 1],
         |row| {

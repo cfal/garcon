@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use garcon_contract::workflow_workspace::WorkflowWorkspaceResult;
 use garcon_contract::workflows::{
     WorkflowBundle, WorkflowCause, WorkflowData, WorkflowDiagnostic, WorkflowOperationKind,
     WorkflowOperationStatus, WorkflowProgram, WorkflowRunOrigin, WorkflowSourceRef, WorkflowTarget,
@@ -483,13 +484,20 @@ pub struct AttemptRef {
     pub reservation: AttemptReservation,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceAttemptRef {
+    pub run_id: String,
+    pub operation_id: String,
+    pub number: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttemptRecord {
     pub operation_id: String,
     pub number: u32,
     pub status: AttemptStatus,
-    pub reservation: AttemptReservation,
+    pub reservation: Option<AttemptReservation>,
     pub chat_confirmed: bool,
     pub claimed_at: String,
     pub settled_at: Option<String>,
@@ -609,6 +617,15 @@ pub struct ReconcileRequest {
     pub operation_id: String,
     pub attempt: u32,
     pub settlement: Settlement,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceSettlementRequest {
+    pub run_id: String,
+    pub operation_id: String,
+    pub attempt: u32,
+    pub result: WorkflowWorkspaceResult,
+    pub checkpoint: Option<CheckpointCapture>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

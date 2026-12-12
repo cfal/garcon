@@ -207,9 +207,10 @@ fn trace_operation(linked: &LinkedOperation) -> WorkflowTraceOperation {
                 number: attempt.number,
                 status: attempt_status(attempt.status),
                 chat_id: attempt
-                    .chat_confirmed
-                    .then(|| attempt.reservation.chat_id.clone())
-                    .flatten(),
+                    .reservation
+                    .as_ref()
+                    .filter(|_| attempt.chat_confirmed)
+                    .and_then(|reservation| reservation.chat_id.clone()),
                 reason: attempt.reason.clone(),
             })
             .collect(),

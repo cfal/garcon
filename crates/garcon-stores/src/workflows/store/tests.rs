@@ -32,6 +32,7 @@ INSERT INTO workflow_intakes VALUES ('run', 'producer', 'finding', NULL, NULL);
 INSERT INTO workflow_subscriptions VALUES ('run', 'producer', 'finding', 'subscriber');
 INSERT INTO workflow_signals VALUES ('run', 'producer', 'finding', 'F1', 'digest', 1);
 INSERT INTO workflow_deliveries VALUES ('run', 'producer', 'finding', 'F1', 'subscriber', 'child');
+UPDATE sqlite_sequence SET seq = 31 WHERE name = 'workflow_attempts';
 ";
 
 fn seed_v1(path: &Path) -> Connection {

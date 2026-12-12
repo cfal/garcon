@@ -13,5 +13,6 @@ pub mod store;
 mod timers;
 mod triggered_starts;
 mod validation;
+mod workspace;
 
 pub use service::{WorkflowJournal, WorkflowJournalOptions};
