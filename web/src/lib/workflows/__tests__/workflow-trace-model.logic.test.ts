@@ -47,7 +47,7 @@ describe('workflow trace model', () => {
 				{ number: 2, status: 'completed', chatId: '1700000000000001' },
 			],
 		};
-		trace[1] = { ...trace[1], status: 'unknown', attempts: [{ number: 1, status: 'unknown' }] };
+		trace[1] = { ...trace[1], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }] };
 		trace[2] = { ...trace[2], status: 'failed', attempts: [{ number: 1, status: 'failed' }] };
 		trace[5] = { ...trace[5], status: 'pending' };
 		const pending = [pendingDecision('op-review-3', 3)];
@@ -69,6 +69,14 @@ describe('workflow trace model', () => {
 		const stopped = buildWorkflowTraceModel('live', trace, pending, { runActive: false, runAbandonable: true });
 		expect(stopped.byId.get('op-review-1')?.capabilities).toMatchObject({ abandonAttempt: 1, retryAttempt: null });
 		expect(stopped.byId.get('op-review-3')?.capabilities).toMatchObject({ canDecide: false });
+	});
+
+	it.each([false, undefined])('does not offer abandonment without explicit outstanding evidence (%s)', (outstandingUnknown) => {
+		const trace = reviewLoopTrace().slice(0, 1);
+		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown }] };
+		const model = buildWorkflowTraceModel('live', trace, [], { runActive: false, runAbandonable: true });
+		expect(model.byId.get('op-write')?.capabilities).toMatchObject({ abandonAttempt: null });
+		expect(model.byId.get('op-write')?.operation.attempts[0].status).toBe('unknown');
 	});
 
 	it('offers operator additions only from live run additions on an active run', () => {

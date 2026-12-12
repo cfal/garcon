@@ -149,7 +149,10 @@ function liveCapabilities(
 			context.runActive && operation.status === 'failed' && latest?.status === 'failed'
 				? latest.number
 				: null,
-		abandonAttempt: context.runAbandonable && latest?.status === 'unknown' ? latest.number : null,
+		abandonAttempt:
+			context.runAbandonable && latest?.status === 'unknown' && latest.outstandingUnknown === true
+				? latest.number
+				: null,
 		addActionIds:
 			context.runActive && operation.status === 'completed' ? (context.additions?.actionIds ?? []) : [],
 		openSignals: context.runActive ? (context.additions?.openSignals[operation.id] ?? []) : [],

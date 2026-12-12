@@ -75,7 +75,12 @@
 	});
 
 	$effect(() => {
-		if (!visible) dialog = null;
+		if (
+			!visible ||
+			(dialog?.kind === 'abandon' && !session?.canAbandonAttempt(dialog.operationId, dialog.attempt))
+		) {
+			dialog = null;
+		}
 	});
 
 	function openChat(chatId: string): void {

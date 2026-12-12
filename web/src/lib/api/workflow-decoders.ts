@@ -344,11 +344,16 @@ function traceOperation(value: unknown, path: string, chatIdDecoder: Decoder<str
 			const attempt = record(raw, attemptPath);
 			const chatId = optional(attempt.chatId, `${attemptPath}.chatId`, chatIdDecoder);
 			const reason = optional(attempt.reason, `${attemptPath}.reason`, text);
+			const outstandingUnknown =
+				attempt.outstandingUnknown === undefined
+					? undefined
+					: flag(attempt.outstandingUnknown, `${attemptPath}.outstandingUnknown`);
 			return {
 				number: integer(attempt.number, `${attemptPath}.number`),
 				status: operationStatus(attempt.status, `${attemptPath}.status`),
 				...(chatId ? { chatId } : {}),
 				...(reason ? { reason } : {}),
+				...(outstandingUnknown === undefined ? {} : { outstandingUnknown }),
 			};
 		}),
 		causes: list(source.causes ?? [], `${path}.causes`, cause),

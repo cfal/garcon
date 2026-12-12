@@ -180,7 +180,9 @@ describe('WorkflowRunSurface', () => {
 		trace[0] = {
 			...trace[0],
 			status: 'unknown',
-			attempts: [{ number: 1, status: 'unknown', reason: 'The executor disconnected after dispatch.' }],
+			attempts: [{
+				number: 1, status: 'unknown', outstandingUnknown: true, reason: 'The executor disconnected after dispatch.',
+			}],
 		};
 		const session = mount(
 			detail({
@@ -253,7 +255,7 @@ describe('WorkflowRunSurface', () => {
 
 	it('offers abandon on a stopped run and withholds archive while an unknown outcome is unresolved', async () => {
 		const trace = reviewLoopTrace().slice(0, 2);
-		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 1, status: 'unknown' }] };
+		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }] };
 		const session = mount(
 			detail({
 				run: { ...detail().run, status: 'stopped' },
@@ -274,6 +276,7 @@ describe('WorkflowRunSurface', () => {
 		'abandons the exact unknown attempt of a failed PR run (%s)',
 		async (code) => {
 			vi.spyOn(pullRequestTriggers, 'getPullRequestWorkflowPost').mockResolvedValue({ post: null });
+			const operation = { ...reviewLoopTrace()[0], status: 'unknown' as const, result: undefined };
 			let head = detail({
 				run: {
 					...detail().run,
@@ -289,12 +292,18 @@ describe('WorkflowRunSurface', () => {
 					},
 				},
 				diagnostic: { severity: 'error', code, message: 'The review stopped with an unknown attempt.' },
-				trace: [{
-					...reviewLoopTrace()[0],
-					result: undefined,
-					status: 'unknown',
-					attempts: [{ number: 1, status: 'unknown' }],
-				}],
+				trace: [
+					{
+						...operation,
+						attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }],
+					},
+					{
+						...operation,
+						id: 'op-late-result',
+						occurrence: 2,
+						attempts: [{ number: 1, status: 'unknown', outstandingUnknown: false, reason: 'Original unknown outcome.' }],
+					},
+				],
 				outstanding: outstanding({ unknownAttempts: 1, canAbandon: true }),
 			});
 			const getRun = vi.fn<WorkflowRunApi['getRun']>(async () => head);
@@ -309,11 +318,14 @@ describe('WorkflowRunSurface', () => {
 			const onRunCommitted = vi.fn();
 			const session = mount(head, { getRun, abandon }, { onRunCommitted });
 			try {
-				session.traceView.select('op-write');
+				session.traceView.select('op-late-result');
 				await screen.findByText('The review stopped with an unknown attempt.');
+				await screen.findByText('Original unknown outcome.');
+				expect(screen.queryByRole('button', { name: 'Abandon run' })).toBeNull();
 				expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
 				expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
 				expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
+				session.traceView.select('op-write');
 				await fireEvent.click(await screen.findByRole('button', { name: 'Abandon run' }));
 				const dialog = await screen.findByRole('dialog', { name: 'Abandon this run?' });
 				expect(abandon).not.toHaveBeenCalled();
@@ -354,7 +366,9 @@ describe('WorkflowRunSurface', () => {
 			occurrence: index + 1,
 			causes: [{ kind: 'entry' as const }],
 		}));
-		operations[10] = { ...operations[10], status: 'unknown', attempts: [{ number: 1, status: 'unknown' }] };
+		operations[10] = {
+			...operations[10], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }],
+		};
 		let head = detail({
 			run: { ...detail().run, status: 'stopped', journalVersion: 7 },
 			outstanding: outstanding({ unknownAttempts: 1, canAbandon: true }),

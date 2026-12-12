@@ -172,6 +172,14 @@ export type WorkflowCause =
 export type WorkflowOperationStatus =
   | 'pending' | 'running' | 'completed' | 'failed' | 'unknown' | 'stopped' | 'budget-limited';
 
+export interface WorkflowTraceAttempt {
+  number: number;
+  status: WorkflowOperationStatus;
+  chatId?: string;
+  reason?: string;
+  outstandingUnknown?: boolean;
+}
+
 export interface WorkflowTraceOperation {
   id: string;
   kind: WorkflowOperationKind;
@@ -181,7 +189,7 @@ export interface WorkflowTraceOperation {
   status: WorkflowOperationStatus;
   data: JsonObject;
   result?: JsonValue;
-  attempts: { number: number; status: WorkflowOperationStatus; chatId?: string; reason?: string }[];
+  attempts: WorkflowTraceAttempt[];
   causes: WorkflowCause[];
   forkFrom?: string;
   source?: WorkflowSourceRef;

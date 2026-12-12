@@ -88,7 +88,9 @@ function pagedOperation(index: number, extra: Partial<WorkflowTraceOperation> = 
 
 function twelvePages(): WorkflowTraceOperation[][] {
 	const pages = Array.from({ length: 12 }, (_, index) => [pagedOperation(index + 1)]);
-	pages[10] = [pagedOperation(11, { status: 'unknown', attempts: [{ number: 1, status: 'unknown' }] })];
+	pages[10] = [pagedOperation(11, {
+		status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }],
+	})];
 	return pages;
 }
 
@@ -226,13 +228,60 @@ describe('workflow run session', () => {
 	});
 
 	it('binds abandon to the current journal version and attempt', async () => {
-		const { session, api } = harness();
+		const getRun = vi.fn<WorkflowRunApi['getRun']>().mockResolvedValue(detail({
+			trace: [{
+				...reviewLoopTrace()[1],
+				status: 'unknown',
+				attempts: [{ number: 2, status: 'unknown', outstandingUnknown: true }],
+			}],
+			outstanding: outstanding({ unknownAttempts: 1, canAbandon: true }),
+		}));
+		const { session, api } = harness({ getRun });
 		sessions.push(session);
 		await session.refresh();
-		await session.abandon('op-review-1', 2);
-		expect(api.abandon).toHaveBeenCalledWith(
+		expect(await session.abandon('op-review-1', 1)).toBe(false);
+		expect(await session.abandon('op-review-1', 2)).toBe(true);
+		expect(api.abandon).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({ operationId: 'op-review-1', attempt: 2, journalVersion: 3, confirm: true }),
 		);
+	});
+
+	it('refreshes after a stale abandonment rejection without resending or reopening the resolved attempt', async () => {
+		const candidate = pagedOperation(1, {
+			status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }],
+		});
+		const before = detail({
+			run: run({ status: 'failed' }),
+			trace: [candidate, { ...candidate, id: 'op-still-outstanding' }],
+			pending: [],
+			outstanding: outstanding({ unknownAttempts: 2, canAbandon: true }),
+		});
+		const read = deferred<WorkflowRunDetail>();
+		const getRun = vi.fn<WorkflowRunApi['getRun']>().mockResolvedValueOnce(before).mockReturnValueOnce(read.promise);
+		const abandon = vi.fn<WorkflowRunApi['abandon']>().mockRejectedValue(
+			new ApiError(409, 'The attempt is no longer outstanding.', 'WORKFLOW_CONFLICT'),
+		);
+		const { session } = harness({ getRun, abandon });
+		sessions.push(session);
+		await session.refresh();
+		expect(await session.abandon(candidate.id, 1)).toBe(false);
+		expect(getRun).toHaveBeenCalledTimes(2);
+		expect(session.actionsLocked).toBe(true);
+		expect(await session.abandon(candidate.id, 1)).toBe(false);
+		read.resolve({
+			...before,
+			trace: [
+				{ ...candidate, attempts: [{ number: 1, status: 'unknown', outstandingUnknown: false }] },
+				before.trace[1],
+			],
+			outstanding: outstanding({ unknownAttempts: 1, canAbandon: true }),
+		});
+		await vi.waitFor(() => expect(session.actionsLocked).toBe(false));
+		expect(session.canAbandonAttempt(candidate.id, 1)).toBe(false);
+		expect(session.canAbandonAttempt('op-still-outstanding', 1)).toBe(true);
+		expect(await session.abandon(candidate.id, 1)).toBe(false);
+		expect(abandon).toHaveBeenCalledTimes(1);
+		expect(session.actionError).toMatchObject({ action: 'abandon', outcomeUnknown: false });
 	});
 
 	it('persists selection and pane per run', async () => {
@@ -398,7 +447,7 @@ describe('workflow run session', () => {
 	it('keeps polling a stopped run with an unresolved unknown until a later terminal reconciles it', async () => {
 		const trace = reviewLoopTrace().slice(0, 2);
 		const unknown = structuredClone(trace);
-		unknown[1] = { ...unknown[1], status: 'unknown', attempts: [{ number: 1, status: 'unknown' }] };
+		unknown[1] = { ...unknown[1], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }] };
 		const stopped = detail({
 			run: run({ status: 'stopped' }),
 			trace: unknown,
@@ -521,7 +570,7 @@ describe('workflow run session', () => {
 
 	it('takes abandon and archive eligibility from the whole-run outstanding counts', async () => {
 		const trace = reviewLoopTrace().slice(0, 2);
-		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 2, status: 'unknown' }] };
+		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 2, status: 'unknown', outstandingUnknown: true }] };
 		const stopped = detail({
 			run: run({ status: 'stopped' }),
 			trace,

@@ -272,7 +272,11 @@ describe('workflow boundary decoders', () => {
 				{
 					...simulateResponse().trace[0],
 					status: 'unknown',
-					attempts: [{ number: 1, status: 'unknown', reason: 'Synthetic attempt reason' }],
+					attempts: [
+						{ number: 1, status: 'unknown', reason: 'Synthetic attempt reason', outstandingUnknown: false },
+						{ number: 2, status: 'unknown', outstandingUnknown: true },
+						{ number: 3, status: 'unknown' },
+					],
 				},
 			],
 			pending: [],
@@ -287,6 +291,13 @@ describe('workflow boundary decoders', () => {
 				trace: [{ ...explained.trace[0], attempts: [{ number: 1, status: 'unknown', reason: 4 }] }],
 			}),
 		).toThrow(WorkflowDecodeError);
+		for (const outstandingUnknown of ['true', null]) {
+			const operation = explained.trace[0];
+			expect(() => decodeRunDetail({
+				...explained,
+				trace: [{ ...operation, attempts: [{ ...operation.attempts[0], outstandingUnknown }] }],
+			})).toThrow('runDetail.trace[0].attempts[0].outstandingUnknown');
+		}
 	});
 
 	it('decodes operator additions only as declared action and open signal names', () => {

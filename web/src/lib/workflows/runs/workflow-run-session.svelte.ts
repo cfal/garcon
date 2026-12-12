@@ -399,9 +399,16 @@ export class WorkflowRunSession {
 		);
 	}
 
+	canAbandonAttempt(operationId: string, attempt: number): boolean {
+		const capabilities = this.model.byId.get(operationId)?.capabilities;
+		return capabilities?.kind === 'live' && capabilities.abandonAttempt === attempt;
+	}
+
 	abandon(operationId: string, attempt: number): Promise<boolean> {
 		const journalVersion = this.run?.journalVersion;
-		if (journalVersion === undefined) return Promise.resolve(false);
+		if (journalVersion === undefined || this.actionsLocked || !this.canAbandonAttempt(operationId, attempt)) {
+			return Promise.resolve(false);
+		}
 		return this.#mutate('abandon', ['abandon', operationId, attempt, journalVersion], (requestId) =>
 			this.api.abandon({
 				requestId,
@@ -546,7 +553,10 @@ export class WorkflowRunSession {
 			outcomeUnknown: !definite,
 			refusal: null,
 		};
-		if (!definite) void this.refresh();
+		const staleAbandon =
+			definite && action === 'abandon' && error.status === 409 && error.errorCode === 'WORKFLOW_CONFLICT';
+		if (staleAbandon) this.traceStale = true;
+		if (!definite || staleAbandon) void this.refresh();
 	}
 
 	async #drainReloads(): Promise<void> {
