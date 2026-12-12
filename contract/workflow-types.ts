@@ -265,11 +265,17 @@ export type WorkflowRunOrigin =
   | { kind: 'pullRequest'; triggerId: string; claimId: string; repoId: string; prNumber: number; observedHead: string };
 export type WorkflowRunOriginKind = WorkflowRunOrigin['kind'];
 
+export interface WorkflowPublishedIdentity {
+  definitionId: string;
+  revision: number;
+}
+
 export interface WorkflowRun {
   runId: string;
   name: string;
   status: WorkflowRunStatus;
   origin: WorkflowRunOrigin;
+  published?: WorkflowPublishedIdentity;
   archived: boolean;
   bundleDigest: string;
   journalVersion: number;

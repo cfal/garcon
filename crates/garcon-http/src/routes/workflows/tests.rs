@@ -125,6 +125,7 @@ fn run(run_id: &str) -> WorkflowRun {
         name: "Synthetic workflow".into(),
         status: WorkflowRunStatus::Running,
         origin: Default::default(),
+        published: None,
         archived: false,
         bundle_digest: "digest-a".into(),
         journal_version: JsSafeU64::ONE,

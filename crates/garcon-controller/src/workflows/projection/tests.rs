@@ -305,10 +305,15 @@ fn run_status_folds_store_state_and_attention() {
     let view = run_view(&published);
     assert!(view.archived);
     assert!(!view.is_draft_test);
+    assert_eq!(
+        serde_json::to_value(view.published).unwrap(),
+        json!({"definitionId":"review","revision":3})
+    );
     assert_eq!(view.journal_version.get(), 7);
     let draft = run_view(&summary(RunStatus::Active, RunAttention::default()));
     assert!(!draft.archived);
     assert!(draft.is_draft_test);
+    assert!(draft.published.is_none());
     let mut huge = summary(RunStatus::Active, RunAttention::default());
     huge.journal_version = u64::MAX;
     assert_eq!(run_view(&huge).journal_version, JsSafeU64::MAX);

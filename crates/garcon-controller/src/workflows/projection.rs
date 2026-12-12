@@ -5,8 +5,9 @@ use garcon_contract::{
     workflows::{
         WorkflowAction, WorkflowActionKind, WorkflowBudgetUsage, WorkflowDefinition,
         WorkflowObservationKind, WorkflowOperationKind, WorkflowOperationStatus,
-        WorkflowPendingFixture, WorkflowRun, WorkflowRunAdditions, WorkflowRunDetail,
-        WorkflowRunOutstanding, WorkflowRunStatus, WorkflowTraceAttempt, WorkflowTraceOperation,
+        WorkflowPendingFixture, WorkflowPublishedIdentity, WorkflowRun, WorkflowRunAdditions,
+        WorkflowRunDetail, WorkflowRunOutstanding, WorkflowRunStatus, WorkflowTraceAttempt,
+        WorkflowTraceOperation,
     },
 };
 use garcon_stores::workflows::{
@@ -74,6 +75,12 @@ pub(crate) fn run_view(summary: &RunSummary) -> WorkflowRun {
     WorkflowRun {
         run_id: summary.id.clone(),
         origin: summary.origin.clone(),
+        published: summary.definition_id.clone().zip(summary.revision).map(
+            |(definition_id, revision)| WorkflowPublishedIdentity {
+                definition_id,
+                revision,
+            },
+        ),
         name: summary.name.clone(),
         status: run_status(summary),
         archived: summary.archived_at.is_some(),

@@ -764,11 +764,20 @@ impl WorkflowRunOriginKind {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowPublishedIdentity {
+    pub definition_id: String,
+    pub revision: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowRun {
     pub run_id: String,
     pub name: String,
     pub status: WorkflowRunStatus,
     pub origin: WorkflowRunOrigin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published: Option<WorkflowPublishedIdentity>,
     pub archived: bool,
     pub bundle_digest: String,
     pub journal_version: crate::js_safe_u64::JsSafeU64,
