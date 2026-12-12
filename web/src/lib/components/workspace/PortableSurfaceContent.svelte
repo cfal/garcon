@@ -200,10 +200,6 @@
 			<PullRequestsPanel
 				{controller}
 				isMobile={presentation === 'mobile'}
-				onOpenChat={(chatId) => {
-					if (presentation === 'mobile') void workspace.showChatInCurrentWindow(chatId);
-					else void workspace.openChatBeside(chatId, presentation);
-				}}
 			/>
 		{/await}
 	{:else if surface.type === 'singleton' && surface.kind === 'commit'}

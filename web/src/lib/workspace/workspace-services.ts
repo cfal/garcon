@@ -395,8 +395,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 			}),
 		createPullRequests: () =>
 			createPullRequestsStore({
-				reviews: deps.pullRequestReviews,
-				notifyError: (message) => deps.notifications.error(message),
+				onInvalidated: (listener) => deps.pullRequestReviews.onBrowserInvalidated(listener),
 			}),
 		createGitBranchSelector,
 		gitMutations,
