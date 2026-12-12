@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { chmod, copyFile, mkdir, symlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PullRequestBrowserList, PullRequestConnectionResponse } from '../../../contract/pull-request-browser.js';
 import type {
@@ -231,24 +231,25 @@ end }` } },
       if (!run) throw new Error('Missing PR workflow run');
       expect((await waitForRunDetail(fixture, run.runId, view => view.run.status === 'completed')).result).toBe(review);
       const post = () => client.get<PullRequestWorkflowPostResponse>(triggers + '/post-status?runId=' + encodeURIComponent(run.runId));
-      const comments = Bun.file(join(projectPath, 'gh-comments.json'));
+      const commentsPath = join(projectPath, 'gh-comments.json');
       expect(await post()).toEqual({ post: null });
       if (scenario === 'moved head') {
         await seed(false, 'b'.repeat(40));
         await scan();
         await waitFor(post, value => value.post?.status === 'stale');
-        expect(await comments.exists()).toBe(false);
+        expect(await Bun.file(commentsPath).exists()).toBe(false);
       } else {
         await scan();
         await waitFor(post, value => value.post?.status === 'unknown');
-        await waitFor(() => comments.exists(), exists => exists);
+        await waitFor(() => Bun.file(commentsPath).exists(), exists => exists);
         await scan();
         const settled = await waitFor(post, value => value.post?.status === 'posted');
         expect(settled.post?.actor).toEqual(preview.postingActor);
-        expect(await comments.json()).toMatchObject([{
+        const comments = JSON.parse(await readFile(commentsPath, 'utf8'));
+        expect(comments).toMatchObject([{
           number: 7, body: `${review}\n\n<!-- garcon-review synthetic-post/repository#7 ${head} -->`,
         }]);
-        expect(await comments.json()).toHaveLength(1);
+        expect(comments).toHaveLength(1);
       }
       expect((await runs()).runs).toMatchObject([{ runId: run.runId, status: 'completed' }]);
     }, fixtureOptions);
