@@ -677,10 +677,21 @@ impl ScheduledPromptStore {
 
     pub async fn replace(
         &self,
-        mut prompt: ScheduledPrompt,
+        prompt: ScheduledPrompt,
         expected_revision: u64,
     ) -> Result<ScheduledPrompt> {
+        self.replace_checked(prompt, expected_revision, || Ok(()))
+            .await
+    }
+
+    pub async fn replace_checked(
+        &self,
+        mut prompt: ScheduledPrompt,
+        expected_revision: u64,
+        admit: impl FnOnce() -> Result<()>,
+    ) -> Result<ScheduledPrompt> {
         self.mutate(Some(expected_revision), &[], &[], |draft| {
+            admit()?;
             check_replacement_grant(draft, &prompt)?;
             let previous = draft
                 .prompts
@@ -695,7 +706,17 @@ impl ScheduledPromptStore {
     }
 
     pub async fn remove(&self, id: &str, expected_revision: u64) -> Result<ScheduledPrompt> {
+        self.remove_checked(id, expected_revision, || Ok(())).await
+    }
+
+    pub async fn remove_checked(
+        &self,
+        id: &str,
+        expected_revision: u64,
+        admit: impl FnOnce() -> Result<()>,
+    ) -> Result<ScheduledPrompt> {
         self.mutate(Some(expected_revision), &[], &[], |draft| {
+            admit()?;
             let index = draft
                 .prompts
                 .iter()
@@ -852,8 +873,19 @@ impl ScheduledPromptStore {
         now_ms: i64,
         include_current_minute: bool,
     ) -> Result<ReconciliationResult> {
+        self.reconcile_missed_checked(now_ms, include_current_minute, || Ok(()))
+            .await
+    }
+
+    pub async fn reconcile_missed_checked(
+        &self,
+        now_ms: i64,
+        include_current_minute: bool,
+        admit: impl FnOnce() -> Result<()>,
+    ) -> Result<ReconciliationResult> {
         let minute = now_ms.div_euclid(MINUTE_MS) * MINUTE_MS;
         self.mutate(None, &[], &[], |draft| {
+            admit()?;
             let mut events = Vec::new();
             let mut disabled_pending = false;
             let mut next_prompts = Vec::with_capacity(draft.prompts.len());

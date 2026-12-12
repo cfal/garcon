@@ -394,10 +394,20 @@ impl ScheduledPromptScheduler {
         now: i64,
         include_current_minute: bool,
     ) -> ExecutorResult<()> {
+        self.reconcile_missed_checked(now, include_current_minute, || Ok(()))
+            .await
+    }
+
+    pub(super) async fn reconcile_missed_checked(
+        self: &Rc<Self>,
+        now: i64,
+        include_current_minute: bool,
+        check: impl FnOnce() -> ExecutorResult<()>,
+    ) -> ExecutorResult<()> {
         let result = self
             .deps
             .store
-            .reconcile_missed(now, include_current_minute)
+            .reconcile_missed_checked(now, include_current_minute, || check().map_err(Into::into))
             .await?;
         if result.changed {
             for event in result.events {

@@ -130,20 +130,28 @@ pub fn create_scheduled_prompt_routes(
 ) -> RouteMap<Route> {
     let get = {
         let scheduler = Rc::clone(scheduled_prompts);
-        Route::new(Default::default(), move |_, _, _| {
-            let scheduler = Rc::clone(&scheduler);
-            async move {
-                let reconciling = Rc::clone(&scheduler);
-                scheduler
-                    .spawn_tracked(async move {
-                        match reconciling.snapshot_after_reconciliation().await {
-                            Ok(snapshot) => Ok(json_response(StatusCode::OK, &snapshot)?),
-                            Err(error) => scheduled_prompt_error(error.as_ref()),
-                        }
-                    })
-                    .await?
-            }
-        })
+        Route::new(
+            Default::default(),
+            move |_, _, context: crate::http_route_types::HttpRouteContext| {
+                let scheduler = Rc::clone(&scheduler);
+                async move {
+                    let reconciling = Rc::clone(&scheduler);
+                    scheduler
+                        .spawn_tracked(async move {
+                            match reconciling
+                                .snapshot_after_reconciliation_checked(|| {
+                                    Ok(context.assert_current()?)
+                                })
+                                .await
+                            {
+                                Ok(snapshot) => Ok(json_response(StatusCode::OK, &snapshot)?),
+                                Err(error) => scheduled_prompt_error(error.as_ref()),
+                            }
+                        })
+                        .await?
+                }
+            },
+        )
         .workspace_mutation()
     };
     let base = "/api/v1/scheduled-prompts";
@@ -181,7 +189,7 @@ pub fn create_scheduled_prompt_routes(
                     let writing = Rc::clone(&scheduler);
                     scheduler
                         .spawn_tracked(async move {
-                            mutate(&writing, request, browser_signal.as_ref())
+                            mutate(&writing, request, browser_signal.as_ref(), &context)
                                 .await
                                 .or_else(|error| scheduled_prompt_error(error.as_ref()))
                         })
@@ -363,14 +371,17 @@ async fn mutate(
     scheduler: &Rc<ScheduledPromptScheduler>,
     request: ScheduledPromptRequest,
     browser_signal: Option<&CancellationToken>,
+    context: &crate::http_route_types::HttpRouteContext,
 ) -> RouteResult {
+    let check = || Ok(context.assert_current()?);
     let snapshot = match request {
         ScheduledPromptRequest::Create(body) => {
             return created(
                 scheduler
-                    .create(
+                    .create_checked(
                         body.expected_revision.get(),
                         body.scheduled_prompt.as_value(),
+                        check,
                     )
                     .await?,
             );
@@ -380,10 +391,11 @@ async fn mutate(
         }
         ScheduledPromptRequest::Update(body) => {
             scheduler
-                .update(
+                .update_checked(
                     body.id.as_str(),
                     body.expected_revision.get(),
                     body.scheduled_prompt.as_value(),
+                    check,
                 )
                 .await?
         }
@@ -395,15 +407,18 @@ async fn mutate(
             };
             match browser_signal {
                 Some(signal) => scheduler.set_enabled_from_browser(request, signal).await?,
-                None => scheduler.set_enabled(request).await?,
+                None => scheduler.set_enabled_checked(request, check).await?,
             }
         }
         ScheduledPromptRequest::Delete(body) => {
             scheduler
-                .remove(RemoveScheduledPromptRequest {
-                    expected_revision: body.expected_revision.get(),
-                    id: body.id.into_string(),
-                })
+                .remove_checked(
+                    RemoveScheduledPromptRequest {
+                        expected_revision: body.expected_revision.get(),
+                        id: body.id.into_string(),
+                    },
+                    check,
+                )
                 .await?
         }
         ScheduledPromptRequest::Reorder(body) => {
