@@ -53,14 +53,28 @@ impl TranscriptLedgerStore {
         self.read(chat_id, |entry| {
             assert_current(entry, view_id)?;
             if entry.format == LedgerFormat::V4 {
-                return read_v4_rows(
-                    &entry.db,
+                let snapshot = entry
+                    .db
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
+                    .map_err(as_error)?;
+                let rows = read_v4_rows(
+                    &snapshot,
                     view_id,
                     after,
                     u64::MAX,
                     kind,
                     RowBudget::default(),
                 );
+                return match (rows, snapshot.finish().map_err(as_error)) {
+                    (result, Ok(())) => result,
+                    (Ok(_), Err(error)) => Err(error),
+                    (Err(cause), Err(rollback_failure)) => {
+                        Err(Box::new(crate::sqlite_operations::TransactionFailure {
+                            cause,
+                            rollback_failure,
+                        }))
+                    }
+                };
             }
             let sql = format!(
                 "SELECT {STORED_COLUMNS} FROM transcript_rows
@@ -485,6 +499,112 @@ mod tests {
         contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft},
         store::InitializeViewInput,
     };
+
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn rows_after_keeps_one_wal_snapshot_and_still_fences_a_real_gap() {
+        use std::{sync::mpsc, time::Duration};
+
+        use rusqlite::trace::{TraceEvent, TraceEventCodes};
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let store = Rc::new(
+                    TranscriptLedgerStore::new_managed(
+                        root.path().to_str().unwrap(),
+                        Default::default(),
+                    )
+                    .unwrap(),
+                );
+                let pin = store.pin_chat_for_test("chat").await.unwrap();
+                let draft = LedgerRowDraft {
+                    at: "2026-01-01T00:00:00.000Z".into(),
+                    provider_meta: None,
+                    data: LedgerRowData::Notice {
+                        message: "synthetic notice".into(),
+                        detail: LedgerNoticeDetail::Other(serde_json::json!({}).into()),
+                    },
+                };
+                let view = store
+                    .initialize_current_view(
+                        "chat",
+                        InitializeViewInput {
+                            view_id: None,
+                            content_start_ordinal: 1,
+                            rows: std::slice::from_ref(&draft),
+                        },
+                    )
+                    .unwrap()
+                    .view_id;
+                let expected = LedgerRow {
+                    view_id: view.clone(),
+                    ordinal: 1,
+                    at: draft.at,
+                    provider_meta: draft.provider_meta,
+                    data: draft.data,
+                };
+                let (send, receive) = mpsc::channel();
+                let first_id = store
+                    .read("chat", |entry| {
+                        assert_eq!(entry.format, LedgerFormat::V4);
+                        let journal: String =
+                            entry.db.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+                        assert_eq!(journal, "wal");
+                        let first_id =
+                            crate::ledger_v4::require_view_seq(&entry.db, view.as_str())?.first_id();
+                        let writer = Connection::open(entry.database_path())?;
+                        writer.busy_timeout(Duration::ZERO)?;
+                        let mut writer = Some(writer);
+                        entry.db.trace_v2(
+                            TraceEventCodes::SQLITE_TRACE_ROW,
+                            Some(move |event: TraceEvent<'_>| {
+                                if let TraceEvent::Row(statement) = event
+                                    && statement
+                                        .sql()
+                                        .contains("CASE WHEN payload_bytes <= ? THEN payload_json END")
+                                    && let Some(writer) = writer.take()
+                                {
+                                    let append = writer.execute(
+                                        "INSERT INTO transcript_rows
+                                            (id, kind, at, client_message_id, payload_bytes, payload_json)
+                                         SELECT id + 1, kind, at, client_message_id, payload_bytes, payload_json
+                                         FROM transcript_rows WHERE id = ?",
+                                        [first_id],
+                                    );
+                                    send.send((writer, append)).unwrap();
+                                }
+                            }),
+                        )?;
+                        Ok(first_id)
+                    })
+                    .unwrap();
+
+                let during_append = store.rows_after("chat", &view, 0, None);
+                let (writer, append) = receive.try_recv().expect("tail row reached before EOF");
+                assert_eq!(append.unwrap(), 1);
+                assert_eq!(during_append.unwrap().as_slice(), std::slice::from_ref(&expected));
+                assert_eq!(
+                    store.rows_after("chat", &view, 0, None).unwrap(),
+                    [expected.clone(), LedgerRow { ordinal: 2, ..expected }]
+                );
+
+                assert_eq!(
+                    writer.execute("DELETE FROM transcript_rows WHERE id = ?", [first_id]).unwrap(),
+                    1
+                );
+                let error = store.rows_after("chat", &view, 0, None).unwrap_err();
+                let diagnostic = crate::errors::safe_fence_diagnostic(error.as_ref());
+                assert_eq!(diagnostic.cause_name, "UndecodableLedgerRowError");
+                assert_eq!(diagnostic.cause_code, UNDECODABLE_LEDGER_ROW);
+                assert!(store.state.borrow().connections.entries["chat"].db.is_autocommit());
+
+                drop(writer);
+                drop(pin);
+                store.close_for_test().await.unwrap();
+            })
+            .await;
+    }
 
     #[tokio::test]
     async fn bounded_replay_counts_utf8_payload_bytes_and_advances_past_oversized_rows() {
