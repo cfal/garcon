@@ -13,6 +13,7 @@ use garcon_contract::{
 use garcon_execution::{
     agent_registry::{AgentRegistry, AgentRegistryOptions},
     execution_aborts::{ExecutionAbortDirectory, ExecutionAborts},
+    managed_operation::{ManagedStopOutcome, ManagedTurnKey},
     producer_bindings::{
         LaunchSettledEvent, ProducerBindingEvents, ProducerBindings, TranscriptProducerLease,
     },
@@ -399,6 +400,36 @@ async fn resumption_retries_an_interrupted_runs_captured_executor_and_handle() {
                 },
             };
             sessions.retain_or_abort_handle(TARGET, "test", &run, handle.clone());
+            let turn = ManagedTurnKey {
+                chat_id: TARGET.parse().unwrap(),
+                turn_id: run.clone(),
+            };
+            let stale = ManagedTurnKey {
+                turn_id: "stale".into(),
+                ..turn.clone()
+            };
+            assert_eq!(
+                sessions.interrupt_managed_turn(&stale).await.unwrap(),
+                ManagedStopOutcome::NotCurrent,
+            );
+            assert!(port.attempts.borrow().is_empty());
+            assert!(sessions.interrupt_managed_turn(&turn).await.is_err());
+            assert!(ledger.is_run_active(TARGET, Some(&run)));
+            port.available.set(true);
+            assert_eq!(
+                sessions.interrupt_managed_turn(&turn).await.unwrap(),
+                ManagedStopOutcome::InterruptRequested,
+            );
+            assert!(ledger.is_run_active(TARGET, Some(&run)));
+            assert_eq!(
+                *port.attempts.borrow(),
+                [
+                    ("test".into(), handle.clone()),
+                    ("test".into(), handle.clone())
+                ]
+            );
+            port.attempts.borrow_mut().clear();
+            port.available.set(false);
             assert!(sessions.abort_session(TARGET).unwrap());
             assert!(!ledger.is_run_active(TARGET, None));
             assert_eq!(port.attempts.borrow().len(), 1);

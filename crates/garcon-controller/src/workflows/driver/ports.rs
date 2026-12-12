@@ -9,7 +9,7 @@ use garcon_contract::{
 use garcon_execution::managed_operation::{
     ManagedChatStart, ManagedDispatch, ManagedDispatchError, ManagedPointFork, ManagedSignalIntake,
     ManagedSignalScript, ManagedStopOutcome, ManagedTurnEvent, ManagedTurnKey,
-    observer::ManagedWatchError,
+    observer::{ManagedPermissionWatch, ManagedWatchError},
 };
 use garcon_remote_client::operation_result::ExecutionOperationResult;
 use garcon_stores::workflows::records::{CheckpointCapture, RunSnapshot};
@@ -85,6 +85,7 @@ pub(crate) trait ManagedExecution {
         &self,
         turn: ManagedTurnKey,
         intake: ManagedSignalIntake,
+        permissions: Option<ManagedPermissionWatch>,
     ) -> Result<Box<dyn TurnEvents>, ManagedWatchError>;
 
     fn signal_script_executor(&self, _executor_id: &str) -> Option<Box<dyn SignalScriptExecutor>> {
@@ -102,4 +103,9 @@ pub(crate) trait ManagedExecution {
     ) -> Result<ManagedDispatch, ManagedDispatchError>;
 
     async fn stop(&self, turn: &ManagedTurnKey) -> ExecutionOperationResult<ManagedStopOutcome>;
+
+    async fn interrupt_review(
+        &self,
+        turn: &ManagedTurnKey,
+    ) -> ExecutionOperationResult<ManagedStopOutcome>;
 }

@@ -573,11 +573,13 @@ impl ObservePullRequestScan for PullRequestTriggers {
             return Ok(());
         }
         let previous_active = if let Some(run) = latest {
-            workflows
-                .journal
-                .run_summary(run)
-                .await
-                .map(|run| matches!(run.status, RunStatus::Active | RunStatus::Blocked))
+            match workflows.journal.run_summary(run.clone()).await {
+                Ok(summary) if matches!(summary.status, RunStatus::Active | RunStatus::Blocked) => {
+                    Ok(true)
+                }
+                Ok(_) => workflows.journal.has_outstanding_pr_turn(run).await,
+                Err(error) => Err(error),
+            }
         } else {
             Ok(false)
         };

@@ -6,10 +6,11 @@ use garcon_contract::workflows::{
 };
 use garcon_execution::managed_operation::{
     ManagedSignalOccurrence, ManagedTurnEvent, ManagedTurnEvidence, ManagedTurnKey,
+    observer::ManagedPermissionWatch,
 };
 use garcon_stores::workflows::records::{
-    AttemptOutcome, ConfirmLinkRequest, ReconcileRequest, SettleOutcome, SettleRequest, Settlement,
-    SignalOutcome, SignalRequest,
+    AttemptOutcome, AttemptRef, ConfirmLinkRequest, ReconcileRequest, SettleOutcome, SettleRequest,
+    Settlement, SignalOutcome, SignalRequest,
 };
 use serde_json::Value;
 
@@ -45,6 +46,7 @@ pub(super) struct Watched {
     pub(super) live: Option<Rc<LiveAttempt>>,
     pub(super) semantics: WorkflowSemanticsVersion,
     pub(super) script_executor: Option<Box<dyn SignalScriptExecutor>>,
+    pub(super) permissions: Option<ManagedPermissionWatch>,
 }
 
 impl Watched {
@@ -68,6 +70,7 @@ impl WorkflowDriver {
     pub(super) async fn observe(
         &self,
         watched: &Watched,
+        attempt: &AttemptRef,
         mut events: Box<dyn TurnEvents>,
         mut recorded: Recorded,
     ) {
@@ -76,6 +79,10 @@ impl WorkflowDriver {
             let event = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => return,
+                () = super::pr_permissions::wait_for_expiry(watched.permissions.as_ref()) => {
+                    self.stop_permission_timeout(watched, attempt, events, recorded).await;
+                    return;
+                }
                 event = events.next() => event,
             };
             match event {
@@ -265,7 +272,7 @@ impl WorkflowDriver {
         }
     }
 
-    async fn reconcile(&self, watched: &Watched, settlement: Settlement) {
+    pub(super) async fn reconcile(&self, watched: &Watched, settlement: Settlement) {
         if matches!(settlement, Settlement::Succeeded { .. }) {
             self.confirm_link(watched).await;
         }

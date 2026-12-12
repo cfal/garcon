@@ -279,6 +279,7 @@ fn recover_claimed_attempts(
             });
         }
     }
+    super::pr_reviews::fail_interrupted(db, now)?;
     Ok(native)
 }
 

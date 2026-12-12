@@ -13,7 +13,10 @@ use garcon_interface::producer::{
     AgentRunFailureDetail, AgentRunOutcome,
 };
 use garcon_ledger::{
-    contracts::{LedgerNoticeDetail, LedgerRowData, transcript_view_id},
+    contracts::{
+        LedgerNoticeDetail, LedgerPermissionLifecycle, LedgerPermissionTool, LedgerRowData,
+        transcript_view_id,
+    },
     producer_lease::ProducerLease,
     service::{TranscriptLedgerService, TranscriptNoticeInput},
     store::{InitializeViewInput, TranscriptLedgerStore},
@@ -130,6 +133,76 @@ fn key() -> ManagedTurnKey {
         chat_id: chat(),
         turn_id: RUN.into(),
     }
+}
+
+#[tokio::test]
+async fn only_commits_for_the_watched_turn_arm_independent_permission_deadlines() {
+    LocalSet::new()
+        .run_until(async {
+            use garcon_contract::chat_types::ToolUseChatMessage;
+            use std::time::Duration;
+
+            let fixture = fixture(tempfile::tempdir().unwrap()).await;
+            let permissions = ManagedPermissionWatch::new(Duration::from_secs(30));
+            let _watch = fixture
+                .observer
+                .watch_turn(key(), ManagedSignalIntake::None, Some(permissions.clone()))
+                .unwrap();
+            let commit = |run_id: Option<&str>, view: &str, data| {
+                let view_id = transcript_view_id(view).unwrap();
+                fixture
+                    .observer
+                    .transcript_committed(&TranscriptCommitEvent::Permission {
+                        chat_id: CHAT.into(),
+                        run_id: run_id.map(str::to_owned),
+                        view_id: view_id.clone(),
+                        row: Box::new(LedgerRow {
+                            view_id,
+                            ordinal: 1,
+                            at: AT.into(),
+                            provider_meta: None,
+                            data,
+                        }),
+                    });
+            };
+            let request = |id: &str| LedgerRowData::PermissionRequested {
+                lifecycle: LedgerPermissionLifecycle::Requested {
+                    permission_occurrence_id: id.into(),
+                    requested_tool: LedgerPermissionTool::ToolUse(Box::new(
+                        ToolUseChatMessage::Bash {
+                            timestamp: AT.into(),
+                            tool_id: id.into(),
+                            command: "true".into(),
+                            description: None,
+                        },
+                    )),
+                    options: Vec::new(),
+                    reason: None,
+                },
+            };
+            let expire = |id: &str| LedgerRowData::PermissionExpired {
+                lifecycle: LedgerPermissionLifecycle::Expired {
+                    permission_occurrence_id: id.into(),
+                },
+            };
+            tokio::time::pause();
+            commit(Some(OTHER_RUN), VIEW, request("other"));
+            tokio::time::advance(Duration::from_secs(31)).await;
+            assert!(!permissions.expired());
+            commit(Some(RUN), VIEW, request("first"));
+            tokio::time::advance(Duration::from_secs(10)).await;
+            commit(Some(RUN), VIEW, request("second"));
+            commit(None, VIEW, expire("first"));
+            commit(Some(OTHER_RUN), VIEW, expire("second"));
+            commit(None, "another-view", expire("second"));
+            tokio::time::advance(Duration::from_secs(29)).await;
+            assert!(!permissions.expired());
+            tokio::time::advance(Duration::from_secs(1)).await;
+            commit(None, VIEW, expire("second"));
+            assert!(permissions.expired());
+            tokio::time::resume();
+        })
+        .await;
 }
 
 fn assistant(content: &str) -> ChatMessage {

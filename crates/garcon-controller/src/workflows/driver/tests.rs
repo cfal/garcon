@@ -29,7 +29,7 @@ use garcon_execution::managed_operation::{
     ManagedCommandOutcome, ManagedDispatch, ManagedDispatchError, ManagedPointFork,
     ManagedSignalOccurrence, ManagedSignalScript, ManagedStartKind, ManagedStopOutcome,
     ManagedTurnEvent, ManagedTurnEvidence, ManagedTurnKey, ManagedUnknownReason,
-    observer::ManagedWatchError,
+    observer::{ManagedPermissionWatch, ManagedWatchError},
 };
 use garcon_js::clock::ManualClock;
 use garcon_remote_client::operation_result::ExecutionOperationResult;
@@ -64,6 +64,7 @@ use super::{
 };
 
 mod bounds;
+mod pr_permissions;
 mod races;
 mod recovery;
 mod signals;
@@ -297,6 +298,8 @@ pub(super) struct FakeManaged {
     accepted: Cell<usize>,
     stops: RefCell<Vec<ManagedTurnKey>>,
     fenced_stops: RefCell<Vec<bool>>,
+    stop_outcomes: RefCell<VecDeque<ManagedStopOutcome>>,
+    permissions: RefCell<HashMap<ManagedTurnKey, ManagedPermissionWatch>>,
     watches: Rc<RefCell<HashMap<String, mpsc::UnboundedSender<ManagedTurnEvent>>>>,
     watch_limit: Cell<Option<usize>>,
     signal_scripts: Rc<TestSignalScripts>,
@@ -510,6 +513,7 @@ impl ManagedExecution for FakeManaged {
         &self,
         turn: ManagedTurnKey,
         _: garcon_execution::managed_operation::ManagedSignalIntake,
+        permissions: Option<ManagedPermissionWatch>,
     ) -> Result<Box<dyn TurnEvents>, ManagedWatchError> {
         let mut watches = self.watches.borrow_mut();
         if watches.contains_key(turn.chat_id.as_str()) {
@@ -525,6 +529,11 @@ impl ManagedExecution for FakeManaged {
             return Err(ManagedWatchError::TooManyWatches);
         }
         let (sender, receiver) = mpsc::unbounded_channel();
+        if let Some(permissions) = permissions {
+            self.permissions
+                .borrow_mut()
+                .insert(turn.clone(), permissions);
+        }
         watches.insert(turn.chat_id.to_string(), sender);
         Ok(Box::new(FakeEvents {
             events: receiver,
@@ -594,7 +603,18 @@ impl ManagedExecution for FakeManaged {
         if let Some(held) = held {
             let _ = held.await;
         }
-        Ok(ManagedStopOutcome::InterruptRequested)
+        Ok(self
+            .stop_outcomes
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or(ManagedStopOutcome::InterruptRequested))
+    }
+
+    async fn interrupt_review(
+        &self,
+        turn: &ManagedTurnKey,
+    ) -> ExecutionOperationResult<ManagedStopOutcome> {
+        self.stop(turn).await
     }
 }
 
@@ -760,6 +780,8 @@ fn compose(
         accepted: Cell::new(0),
         stops: RefCell::default(),
         fenced_stops: RefCell::default(),
+        stop_outcomes: RefCell::default(),
+        permissions: RefCell::default(),
         watches: Rc::default(),
         watch_limit: Cell::new(None),
         signal_scripts: Rc::default(),
@@ -863,6 +885,19 @@ impl Harness {
         launches: u32,
         semantics_version: WorkflowSemanticsVersion,
     ) {
+        let request = self.start_request(source, launches, semantics_version);
+        self.journal
+            .start_run(request)
+            .await
+            .expect("the run starts");
+    }
+
+    fn start_request(
+        &self,
+        source: &str,
+        launches: u32,
+        semantics_version: WorkflowSemanticsVersion,
+    ) -> StartRunRequest {
         let bundle = WorkflowBundle {
             entry: "main.lua".into(),
             semantics_version,
@@ -878,49 +913,46 @@ impl Harness {
         )
         .program
         .expect("the synthetic workflow loads");
-        self.journal
-            .start_run(StartRunRequest {
-                receipt: receipt("start"),
-                run_id: RUN.into(),
-                source: RunSource::Draft {
-                    bundle: PinnedBundle {
-                        digest: digest.clone(),
-                        bundle,
-                    },
+        StartRunRequest {
+            receipt: receipt("start"),
+            run_id: RUN.into(),
+            source: RunSource::Draft {
+                bundle: PinnedBundle {
+                    digest: digest.clone(),
+                    bundle,
                 },
-                snapshot: RunSnapshot {
-                    snapshot_version: 1,
-                    ticket_store_id: None,
-                    evaluator_version: semantics_version.as_str().into(),
-                    bundle_digest: digest,
-                    target: WorkflowTarget {
-                        executor_id: EXECUTOR.into(),
-                        project_path: "/synthetic/project".into(),
-                        agent_id: "claude".into(),
-                    },
-                    name: program.name.clone(),
-                    inputs: WorkflowData::new(),
-                    inputs_digest: "inputs-1".into(),
-                    program,
-                    consent: RunConsent {
-                        preview_digest: "preview-1".into(),
-                        bypass_confirmed: false,
-                        confirmed_by: "user-a".into(),
-                        confirmed_username: None,
-                        confirmed_at: "2025-01-02T00:00:00.000Z".into(),
-                    },
-                    targets: RunTargets {
-                        executors: BTreeSet::from([EXECUTOR.into()]),
-                        api_providers: BTreeSet::new(),
-                    },
-                    budget: RunBudget {
-                        launches,
-                        per_action: BTreeMap::new(),
-                    },
+            },
+            snapshot: RunSnapshot {
+                snapshot_version: 1,
+                ticket_store_id: None,
+                evaluator_version: semantics_version.as_str().into(),
+                bundle_digest: digest,
+                target: WorkflowTarget {
+                    executor_id: EXECUTOR.into(),
+                    project_path: "/synthetic/project".into(),
+                    agent_id: "claude".into(),
                 },
-            })
-            .await
-            .expect("the run starts");
+                name: program.name.clone(),
+                inputs: WorkflowData::new(),
+                inputs_digest: "inputs-1".into(),
+                program,
+                consent: RunConsent {
+                    preview_digest: "preview-1".into(),
+                    bypass_confirmed: false,
+                    confirmed_by: "user-a".into(),
+                    confirmed_username: None,
+                    confirmed_at: "2025-01-02T00:00:00.000Z".into(),
+                },
+                targets: RunTargets {
+                    executors: BTreeSet::from([EXECUTOR.into()]),
+                    api_providers: BTreeSet::new(),
+                },
+                budget: RunBudget {
+                    launches,
+                    per_action: BTreeMap::new(),
+                },
+            },
+        }
     }
 
     async fn run(&self) -> RunDetail {

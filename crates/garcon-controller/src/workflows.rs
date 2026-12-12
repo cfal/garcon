@@ -352,6 +352,7 @@ fn compose_live(
             execution: chats.execution.runtime.coordinator.clone(),
         }),
         observer.clone(),
+        chats.agent_registry().clone(),
         emit_enabled,
     ));
     let registry = chats.registry();

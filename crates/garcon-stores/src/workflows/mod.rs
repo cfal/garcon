@@ -4,6 +4,7 @@ pub mod errors;
 pub mod identity;
 mod journal;
 pub mod limits;
+pub mod pr_reviews;
 mod receipts;
 pub mod records;
 mod runs;

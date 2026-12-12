@@ -368,10 +368,10 @@ pub(crate) fn outstanding(
             && claimed == 0
             && (status == RunStatus::Abandoned || unknown == 0),
         can_abandon: !archived
-            && matches!(
+            && (matches!(
                 status,
                 RunStatus::Active | RunStatus::Blocked | RunStatus::Stopped
-            )
+            ) || (status == RunStatus::Failed && super::pr_reviews::is_pr_run(db, run_id)?))
             && unknown > 0,
     })
 }
@@ -514,10 +514,11 @@ pub(crate) fn abandon(
     with_receipt(db, &request.receipt, || {
         let state = run_state(db, &request.run_id)?;
         if state.archived
-            || !matches!(
+            || !(matches!(
                 state.status,
                 RunStatus::Active | RunStatus::Blocked | RunStatus::Stopped
-            )
+            ) || (state.status == RunStatus::Failed
+                && super::pr_reviews::is_pr_run(db, &request.run_id)?))
         {
             return Err(conflict("The run can no longer be abandoned."));
         }

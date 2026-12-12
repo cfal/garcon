@@ -34,6 +34,7 @@ pub(super) struct RunContext {
     pub(super) version: u64,
     pub(super) semantics: WorkflowSemanticsVersion,
     pub(super) fork_permissions: ManagedForkPermissionPolicy,
+    pub(super) pr_review: bool,
     attempts: Vec<AttemptRecord>,
 }
 
@@ -254,6 +255,7 @@ impl WorkflowDriver {
             version,
             semantics,
             fork_permissions: fork_permissions(semantics, &detail.summary.origin),
+            pr_review: matches!(detail.summary.origin, WorkflowRunOrigin::PullRequest { .. }),
             attempts,
         });
         let candidates: Vec<Candidate> = pending

@@ -229,6 +229,19 @@ comment may already exist; abandonment neither deletes nor resends it.
 Garcon retains the posting actor and abandonment time and admits later
 eligible heads under the unchanged trigger and remaining allowance.
 
+Managed agent runs and forks in a pull-request workflow give each provider
+permission request 30 minutes from its own arrival. On timeout Garcon fences
+the review result before requesting an interrupt for that exact turn. It
+retries Stop every 30 seconds while the turn remains unsettled. A late
+successful response cannot be posted. If Garcon loses observation of a turn
+with unresolved permissions, it fences the result rather than assuming
+the permissions were resolved. A restarted controller cannot
+resume or replay an unsettled review; a turn whose outcome remains unknown
+requires explicit abandonment before another head can run. Detached
+`start_agent` is refused in PR-triggered workflows; use an agent `:run`
+or `:fork` instead. Independently authorized workspace effects are not
+part of the managed review turn and do not supply its result.
+
 Connection, grant, claim and posting records live in the private pull request
 SQLite database; the workflow journal still owns runs and their start receipts.
 

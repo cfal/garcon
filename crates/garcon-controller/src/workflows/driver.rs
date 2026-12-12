@@ -5,6 +5,7 @@ mod evaluation;
 mod observe;
 mod pass;
 pub(crate) mod ports;
+mod pr_permissions;
 mod recovery;
 mod signal_scripts;
 mod snapshot;

@@ -116,6 +116,14 @@ impl PullRequestTriggers {
         if run.summary.status == RunStatus::Active {
             return Ok(true);
         }
+        if self
+            .workflows()?
+            .journal
+            .has_outstanding_pr_turn(work.run_id.clone())
+            .await?
+        {
+            return Ok(true);
+        }
         let origin = WorkflowRunOrigin::PullRequest {
             trigger_id: trigger.id.clone(),
             claim_id: work.claim.id.clone(),

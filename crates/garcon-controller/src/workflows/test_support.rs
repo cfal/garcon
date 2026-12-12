@@ -232,6 +232,7 @@ impl ManagedExecution for RefusingManagedExecution {
         &self,
         turn: ManagedTurnKey,
         _: garcon_execution::managed_operation::ManagedSignalIntake,
+        _: Option<garcon_execution::managed_operation::observer::ManagedPermissionWatch>,
     ) -> Result<Box<dyn TurnEvents>, ManagedWatchError> {
         Err(ManagedWatchError::AlreadyWatched {
             chat_id: turn.chat_id.to_string(),
@@ -251,6 +252,13 @@ impl ManagedExecution for RefusingManagedExecution {
     }
 
     async fn stop(&self, _: &ManagedTurnKey) -> ExecutionOperationResult<ManagedStopOutcome> {
+        Ok(ManagedStopOutcome::NotCurrent)
+    }
+
+    async fn interrupt_review(
+        &self,
+        _: &ManagedTurnKey,
+    ) -> ExecutionOperationResult<ManagedStopOutcome> {
         Ok(ManagedStopOutcome::NotCurrent)
     }
 }

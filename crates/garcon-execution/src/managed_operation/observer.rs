@@ -27,6 +27,9 @@ use garcon_ledger::{
         TranscriptLedgerService, TranscriptRunRef,
     },
 };
+
+mod permissions;
+pub use permissions::ManagedPermissionWatch;
 use tokio::sync::mpsc;
 
 use crate::{chat_execution_coordinator::ChatExecutionCoordinator, turn_identity::TurnIdentity};
@@ -114,6 +117,7 @@ struct Watch {
     state: RefCell<WatchState>,
     events: mpsc::UnboundedSender<ManagedTurnEvent>,
     signal_intake: RefCell<Option<Subscription>>,
+    permissions: Option<ManagedPermissionWatch>,
 }
 
 impl Watch {
@@ -128,6 +132,9 @@ impl Watch {
         }
         state.settled = true;
         drop(state);
+        if let Some(permissions) = &self.permissions {
+            permissions.settle(matches!(evidence, ManagedTurnEvidence::Unknown { .. }));
+        }
         self.signal_intake.take();
         self.emit(ManagedTurnEvent::Settled { evidence });
     }
@@ -234,6 +241,15 @@ impl ManagedTurnObserver {
         key: ManagedTurnKey,
         intake: ManagedSignalIntake,
     ) -> Result<ManagedTurnWatch, ManagedWatchError> {
+        self.watch_turn(key, intake, None)
+    }
+
+    pub fn watch_turn(
+        self: &Rc<Self>,
+        key: ManagedTurnKey,
+        intake: ManagedSignalIntake,
+        permissions: Option<ManagedPermissionWatch>,
+    ) -> Result<ManagedTurnWatch, ManagedWatchError> {
         if self.closed.get() {
             return Err(ManagedWatchError::ObserverClosed);
         }
@@ -252,6 +268,7 @@ impl ManagedTurnObserver {
         let watch = Rc::new(Watch {
             key: key.clone(),
             intake,
+            permissions,
             state: RefCell::new(WatchState {
                 gap: late.then_some(ManagedUnknownReason::LateAttach),
                 ..WatchState::default()
@@ -491,6 +508,9 @@ impl ManagedTurnObserver {
                 ..
             } => {
                 if let Some(watch) = self.exact(chat_id, run_id) {
+                    if let Some(permissions) = &watch.permissions {
+                        permissions.record_terminal_commit();
+                    }
                     let epoch = self
                         .chats
                         .get_chat(chat_id)
@@ -513,7 +533,37 @@ impl ManagedTurnObserver {
                     watch.settle(evidence);
                 }
             }
-            TranscriptCommitEvent::Session { .. } | TranscriptCommitEvent::Permission { .. } => {}
+            TranscriptCommitEvent::Permission {
+                chat_id,
+                run_id,
+                view_id,
+                row,
+                ..
+            } => {
+                let Some(watch) = self.pending(chat_id) else {
+                    return;
+                };
+                let Some(permissions) = &watch.permissions else {
+                    return;
+                };
+                let lifecycle = match &row.data {
+                    LedgerRowData::PermissionRequested { lifecycle }
+                        if run_id.as_deref() == Some(watch.key.turn_id.as_str()) =>
+                    {
+                        lifecycle
+                    }
+                    LedgerRowData::PermissionResolved { lifecycle }
+                    | LedgerRowData::PermissionCancelled { lifecycle }
+                    | LedgerRowData::PermissionExpired { lifecycle }
+                        if run_id.as_deref().is_none_or(|run| run == watch.key.turn_id) =>
+                    {
+                        lifecycle
+                    }
+                    _ => return,
+                };
+                permissions.observe(view_id.as_str(), lifecycle);
+            }
+            TranscriptCommitEvent::Session { .. } => {}
         }
     }
 }

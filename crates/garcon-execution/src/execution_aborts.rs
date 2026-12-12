@@ -79,6 +79,14 @@ impl ExecutionAborts {
         }
     }
 
+    pub(crate) async fn interrupt_exact(
+        &self,
+        agent_id: &str,
+        handle: &AgentExecutionHandle,
+    ) -> ExecutionOperationResult<bool> {
+        self.directory.abort(agent_id, handle)?.await
+    }
+
     pub fn request(
         self: &Rc<Self>,
         chat_id: &str,

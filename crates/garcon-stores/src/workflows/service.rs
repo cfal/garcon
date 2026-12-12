@@ -17,7 +17,7 @@ use crate::private_sqlite::worker::{Class, Worker};
 use super::{
     definitions,
     errors::{FaultResult, WorkflowResult, WorkflowStoreError, WorkflowStoreErrorKind},
-    journal, receipts,
+    journal, pr_reviews, receipts,
     records::{
         AbandonRequest, AbandonedRun, Acknowledged, AddItemRequest, AddOperationRequest,
         ArchiveRequest, ArchivedRun, AttemptOutcome, AttemptRecord, AttemptRef, BudgetExtended,
@@ -360,6 +360,22 @@ impl WorkflowJournal {
 
     pub async fn run_summary(&self, run_id: String) -> WorkflowResult<RunSummary> {
         self.read(move |db| runs::run_summary(db, &run_id)).await
+    }
+
+    pub async fn has_outstanding_pr_turn(&self, run_id: String) -> WorkflowResult<bool> {
+        self.read(move |db| pr_reviews::outstanding(db, &run_id))
+            .await
+    }
+
+    pub async fn fail_pr_review_turn(
+        &self,
+        attempt: AttemptRef,
+        failure: pr_reviews::PrReviewFailure,
+    ) -> WorkflowResult<()> {
+        self.write(Class::Lifecycle, move |db, _, now| {
+            pr_reviews::fail_turn(db, &attempt, failure, now)
+        })
+        .await
     }
 
     pub async fn run(&self, run_id: String) -> WorkflowResult<Option<RunDetail>> {

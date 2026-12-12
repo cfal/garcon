@@ -5,11 +5,17 @@ use garcon_contract::{
     executors::effective_executor_id,
     script::{ScriptStepReply, ScriptStepRequest},
 };
-use garcon_execution::managed_operation::{
-    ManagedChatStart, ManagedDispatch, ManagedDispatchError, ManagedPointFork, ManagedSignalIntake,
-    ManagedSignalScript, ManagedStopOutcome, ManagedTurnEvent, ManagedTurnKey,
-    dispatch::ManagedOperations,
-    observer::{ManagedTurnObserver, ManagedTurnWatch, ManagedWatchError},
+use garcon_execution::{
+    agent_registry::AgentRegistry,
+    managed_operation::{
+        ManagedChatStart, ManagedDispatch, ManagedDispatchError, ManagedPointFork,
+        ManagedSignalIntake, ManagedSignalScript, ManagedStopOutcome, ManagedTurnEvent,
+        ManagedTurnKey,
+        dispatch::ManagedOperations,
+        observer::{
+            ManagedPermissionWatch, ManagedTurnObserver, ManagedTurnWatch, ManagedWatchError,
+        },
+    },
 };
 use garcon_interface::resources::ExecutorCallOptions;
 use garcon_remote_client::{
@@ -24,6 +30,7 @@ const SIGNAL_SCRIPT_DEADLINE_MS: f64 = 3_000.0;
 pub(crate) struct ManagedExecutionAdapter {
     operations: Rc<ManagedOperations>,
     observer: Rc<ManagedTurnObserver>,
+    registry: Rc<AgentRegistry>,
     scripts_enabled: Rc<dyn Fn() -> bool>,
 }
 
@@ -31,11 +38,13 @@ impl ManagedExecutionAdapter {
     pub(crate) fn new(
         operations: Rc<ManagedOperations>,
         observer: Rc<ManagedTurnObserver>,
+        registry: Rc<AgentRegistry>,
         scripts_enabled: Rc<dyn Fn() -> bool>,
     ) -> Self {
         Self {
             operations,
             observer,
+            registry,
             scripts_enabled,
         }
     }
@@ -54,8 +63,13 @@ impl ManagedExecution for ManagedExecutionAdapter {
         &self,
         turn: ManagedTurnKey,
         intake: ManagedSignalIntake,
+        permissions: Option<ManagedPermissionWatch>,
     ) -> Result<Box<dyn TurnEvents>, ManagedWatchError> {
-        Ok(Box::new(self.observer.watch_with_intake(turn, intake)?))
+        Ok(Box::new(self.observer.watch_turn(
+            turn,
+            intake,
+            permissions,
+        )?))
     }
 
     fn signal_script_executor(&self, executor_id: &str) -> Option<Box<dyn SignalScriptExecutor>> {
@@ -86,6 +100,16 @@ impl ManagedExecution for ManagedExecutionAdapter {
 
     async fn stop(&self, turn: &ManagedTurnKey) -> ExecutionOperationResult<ManagedStopOutcome> {
         self.operations.stop(turn).await
+    }
+
+    async fn interrupt_review(
+        &self,
+        turn: &ManagedTurnKey,
+    ) -> ExecutionOperationResult<ManagedStopOutcome> {
+        self.registry
+            .runtime_sessions()
+            .interrupt_managed_turn(turn)
+            .await
     }
 }
 

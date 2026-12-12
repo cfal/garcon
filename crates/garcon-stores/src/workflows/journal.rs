@@ -393,7 +393,11 @@ pub(crate) fn commit(
         validation::journal_bytes(bytes)?;
     }
     let mut status = RunStatus::Active;
-    if let Some(terminal) = &commit.terminal {
+    if let Some(terminal) = &commit.terminal
+        && !(matches!(terminal, RunTerminal::Completed { .. })
+            && super::pr_reviews::is_pr_run(db, run_id)?
+            && super::pr_reviews::outstanding(db, run_id)?)
+    {
         if !matches!(terminal, RunTerminal::Blocked { .. }) && run_only_unsettled(db, run_id)? {
             return Err(conflict(
                 "The run cannot finish while run-only operations are unsettled.",
@@ -1179,6 +1183,7 @@ pub(crate) fn settle(
     }
     if state.archived
         || state.status == RunStatus::Abandoned
+        || (state.status == RunStatus::Failed && super::pr_reviews::is_pr_run(db, key.0)?)
         || ((workspace || kind == WorkflowOperationKind::StartAgent)
             && state.status != RunStatus::Active)
     {
@@ -1306,6 +1311,7 @@ pub(crate) fn reconcile(
         changes,
         state.archived
             || state.status == RunStatus::Abandoned
+            || (state.status == RunStatus::Failed && super::pr_reviews::is_pr_run(db, key.0)?)
             || ((workspace || kind == WorkflowOperationKind::StartAgent)
                 && state.status != RunStatus::Active),
         key,
