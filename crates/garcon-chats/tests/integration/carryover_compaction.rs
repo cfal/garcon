@@ -41,6 +41,7 @@ use garcon_contract::{
     settings::{GenerationSelectionUiSettings, normalize_agent_switch_compaction_ui_settings},
     transcript_seed::CarriedContext,
 };
+use garcon_interface::model_discovery_error::ModelDiscoveryUnavailableError;
 use garcon_js::{Number, json};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -118,7 +119,13 @@ struct Agents {
     replies: RefCell<VecDeque<String>>,
     stalled_lookup: Option<Rc<RefCell<Option<CancellationToken>>>>,
     echo_prompt_on_failure: bool,
-    time_out_queries: bool,
+    query_timeout: Option<QueryTimeout>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum QueryTimeout {
+    Standard,
+    Discovery,
 }
 
 #[async_trait(?Send)]
@@ -164,8 +171,15 @@ impl CarryOverCompactionAgents for Agents {
         self.calls
             .borrow_mut()
             .push(json!(["query", prompt, timeout_ms]));
-        if self.time_out_queries {
-            return Err(garcon_base::errors::timeout_error());
+        if let Some(timeout) = self.query_timeout {
+            return Err(match timeout {
+                QueryTimeout::Standard => garcon_base::errors::timeout_error(),
+                QueryTimeout::Discovery => {
+                    ModelDiscoveryUnavailableError::new("Synthetic discovery details", Vec::new())
+                        .with_diagnostic("TimeoutError", "DISCOVERY_TIMEOUT")
+                        .into()
+                }
+            });
         }
         if self.echo_prompt_on_failure {
             return Err(DomainError::new(
@@ -219,7 +233,7 @@ async fn check_compaction_trace() {
                 uses_tools: name == "unsafe",
                 stalled_lookup: None,
                 echo_prompt_on_failure: false,
-                time_out_queries: false,
+                query_timeout: None,
                 replies: RefCell::new(replies.iter().map(|reply| (*reply).to_owned()).collect()),
             }),
             fitting: Rc::new(Fitting {
@@ -327,7 +341,7 @@ async fn tlv5_compaction_failure_keeps_provider_prompt_and_cause_out_of_http_and
             uses_tools: false,
             stalled_lookup: None,
             echo_prompt_on_failure: true,
-            time_out_queries: false,
+            query_timeout: None,
             replies: RefCell::default(),
         }),
         fitting: Rc::new(Fitting {
@@ -376,6 +390,12 @@ async fn tlv5_compaction_failure_keeps_provider_prompt_and_cause_out_of_http_and
 
 #[tokio::test]
 async fn a_timed_out_compaction_query_reports_only_the_fixed_timeout_reason() {
+    for timeout in [QueryTimeout::Standard, QueryTimeout::Discovery] {
+        assert_compaction_timeout_reason(timeout).await;
+    }
+}
+
+async fn assert_compaction_timeout_reason(timeout: QueryTimeout) {
     let calls = Calls::default();
     let service = CarryOverCompactionService::new(CarryOverCompactionDeps {
         agents: Rc::new(Agents {
@@ -383,7 +403,7 @@ async fn a_timed_out_compaction_query_reports_only_the_fixed_timeout_reason() {
             uses_tools: false,
             stalled_lookup: None,
             echo_prompt_on_failure: false,
-            time_out_queries: true,
+            query_timeout: Some(timeout),
             replies: RefCell::default(),
         }),
         fitting: Rc::new(Fitting {
@@ -421,7 +441,7 @@ async fn a_timed_out_compaction_query_reports_only_the_fixed_timeout_reason() {
                 domain.message.starts_with(
                     "Agent-switch compaction failed after two attempts (The operation timed out.). "
                 ),
-                "{}",
+                "{timeout:?}: {}",
                 domain.message
             );
         })
@@ -443,7 +463,7 @@ fn stalled_service(seen: Rc<RefCell<Option<CancellationToken>>>) -> CarryOverCom
             replies: RefCell::default(),
             stalled_lookup: Some(seen),
             echo_prompt_on_failure: false,
-            time_out_queries: false,
+            query_timeout: None,
         }),
         fitting: Rc::new(Fitting {
             calls,

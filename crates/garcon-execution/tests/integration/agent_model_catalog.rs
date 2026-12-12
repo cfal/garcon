@@ -35,6 +35,7 @@ use garcon_interface::{
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
     },
+    model_discovery_error::ModelDiscoveryUnavailableError,
     services::{
         AgentCatalog, AgentCatalogRequest, AgentCatalogSnapshot, AgentGenerationModel,
         AgentSettings, RequireNativeDiscovery,
@@ -290,6 +291,14 @@ impl AgentCatalog for Integration {
                     AgentDeliveryOutcome::Rejected,
                     "Provider rejected",
                 )
+                .into());
+            }
+            "discovery-aborted" => {
+                return Err(ModelDiscoveryUnavailableError::new(
+                    "Synthetic discovery cancelled",
+                    vec![],
+                )
+                .with_diagnostic("AbortError", "DISCOVERY_CANCELLED")
                 .into());
             }
             "cancelled" | "strict-error" | "relaxed-error" => {
@@ -846,5 +855,14 @@ async fn catalog_distinguishes_a_missing_binary_from_a_lost_executor_session() {
     assert_eq!(
         lost["entry"],
         json!({"error":"Call was not sent","code":"UNAVAILABLE"})
+    );
+}
+
+#[tokio::test]
+async fn a_relaxed_catalog_read_propagates_an_erased_discovery_abort() {
+    let trace = service_trace("discovery-aborted").await;
+    assert_eq!(
+        trace["entry"],
+        json!({"error":"Synthetic discovery cancelled","code":"DISCOVERY_CANCELLED"})
     );
 }
