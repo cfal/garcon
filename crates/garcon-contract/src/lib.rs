@@ -153,6 +153,7 @@ pub mod workflow_capture;
 pub mod workflow_workspace;
 pub mod workflows;
 pub mod workspace_layout;
+pub mod workspace_reads;
 pub mod ws_auth;
 pub mod ws_events;
 pub mod ws_protocol;
