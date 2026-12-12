@@ -349,7 +349,12 @@ impl ExecutorConfigStore {
                 resolve_connection_url(&executor, None)?;
             }
             if let Some(guard) = assert_allowed { guard(&previous, &executor)?; }
-            executor.script_policy_revision = uuid::Uuid::new_v4().to_string();
+            if executor.cli_permissions != previous.cli_permissions
+                || executor.allow_controller_cli != previous.allow_controller_cli
+                || executor.allow_executor_management != previous.allow_executor_management
+            {
+                executor.script_policy_revision = uuid::Uuid::new_v4().to_string();
+            }
             let candidate = store.list().into_iter().map(|entry| if entry.id == id { executor.clone() } else { entry }).collect();
             store.save(candidate, &id).await?;
             Ok(executor)
@@ -696,10 +701,11 @@ mod tests {
                     .unwrap(),
                     allow_executor_management: false,
                 };
-                store
+                let granted = store
                     .set_script_policy(id.clone(), request.clone())
                     .await
                     .unwrap();
+                assert_ne!(granted.script_policy_revision, request.policy_revision);
                 assert!(store.set_script_policy(id.clone(), request).await.is_err());
                 assert!(
                     store
@@ -717,6 +723,10 @@ mod tests {
                     .unwrap();
                 let reopened = ExecutorConfigStore::open(path).await.unwrap();
                 let current = reopened.require(&id).unwrap();
+                assert_eq!(
+                    current.script_policy_revision,
+                    granted.script_policy_revision
+                );
                 let scoped = current
                     .cli_permissions
                     .resolve(&CliDefaults::default(), current.allow_executor_management);
@@ -724,6 +734,65 @@ mod tests {
                 assert!(!scoped.allows(CliPermissionKey::Execution));
                 assert!(!scoped.scope.allows(&id, "local"));
                 assert!(!current.allow_controller_cli);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn legacy_executor_grant_changes_rotate_policy_revision_but_labels_do_not() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let store = ExecutorConfigStore::open(root.path().to_str().unwrap())
+                    .await
+                    .unwrap();
+                let initial = store
+                    .create(
+                        create("Synthetic executor"),
+                        Some("https://synthetic.test".into()),
+                    )
+                    .await
+                    .unwrap();
+                let renamed = store
+                    .update(
+                        initial.id.clone(),
+                        json!({"label":"Synthetic renamed"}),
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    renamed.script_policy_revision,
+                    initial.script_policy_revision
+                );
+                let granted = store
+                    .update(initial.id.clone(), json!({"allowControllerCli":true}), None)
+                    .await
+                    .unwrap();
+                assert_ne!(
+                    granted.script_policy_revision,
+                    renamed.script_policy_revision
+                );
+                let managed = store
+                    .update(
+                        initial.id.clone(),
+                        json!({"allowExecutorManagement":true}),
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                assert_ne!(
+                    managed.script_policy_revision,
+                    granted.script_policy_revision
+                );
+                let revoked = store
+                    .update(initial.id, json!({"allowControllerCli":false}), None)
+                    .await
+                    .unwrap();
+                assert_ne!(
+                    revoked.script_policy_revision,
+                    managed.script_policy_revision
+                );
             })
             .await;
     }
