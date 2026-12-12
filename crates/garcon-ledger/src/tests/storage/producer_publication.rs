@@ -288,6 +288,19 @@ async fn managed_scripts_and_legacy_dispatch_follow_only_the_marked_turn() {
         .run_until(async {
             let ledger = CommandLedger::new(&[]).await;
             let producer = ledger.service.open_producer(CHAT, "codex").unwrap();
+            let terminals = Rc::new(Cell::new(0));
+            let seen_terminal = terminals.clone();
+            let _ends = ledger
+                .service
+                .subscribe_run_ended_committed(Rc::new(move |event| {
+                    use crate::contracts::{RunOrigin, RunOutcome};
+                    assert_eq!(
+                        event.terminal,
+                        Some((RunOrigin::Core, RunOutcome::Interrupted))
+                    );
+                    seen_terminal.set(seen_terminal.get() + 1);
+                    Ok(())
+                }));
             let turns = Rc::new(RefCell::new(Vec::new()));
             let seen = turns.clone();
             let _listen = ledger
@@ -319,6 +332,7 @@ async fn managed_scripts_and_legacy_dispatch_follow_only_the_marked_turn() {
             publish();
             assert_eq!(ledger.dispatched.get(), 0);
             ledger.service.interrupt_run(CHAT).unwrap();
+            assert_eq!(terminals.get(), 1);
             ledger.service.begin_run(CHAT, Some("ordinary")).unwrap();
             assert!(ledger.service.mark_managed_run(CHAT, &managed).is_err());
             publish();

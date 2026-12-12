@@ -74,6 +74,7 @@ pub struct TranscriptSessionCommitEvent<'a> {
 pub struct TranscriptRunRef {
     pub chat_id: String,
     pub run_id: String,
+    pub terminal: Option<(RunOrigin, RunOutcome)>,
 }
 
 pub(super) struct ActiveRun {
@@ -741,6 +742,7 @@ impl TranscriptLedgerService {
         let run = TranscriptRunRef {
             chat_id: chat_id.into(),
             run_id: run_id.into(),
+            terminal: Some((fact.origin, fact.outcome)),
         };
         for listener in self.producers.run_ended.iter_live() {
             listener(&run)?;
@@ -773,6 +775,7 @@ impl TranscriptLedgerService {
         let run = Rc::new(TranscriptRunRef {
             chat_id: chat_id.into(),
             run_id: run_id.into(),
+            terminal: None,
         });
         self.notifications.dispatch_later(async move {
             for control in &controls {
