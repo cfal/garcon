@@ -71,10 +71,10 @@ export function convertToLegacyLedger(
       `, [view.viewId, view.createdAt, view.contentStartOrdinal]);
       const insert = legacy.prepare(`
         INSERT INTO transcript_rows (view_id, ordinal, kind, at, client_message_id, payload_json)
-        VALUES (?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, CAST(? AS TEXT), ?, ?)
       `);
       for (const row of rows) {
-        insert.run(row.view_id, row.ordinal, row.kind, row.at, row.client_message_id, row.payload_json);
+        insert.run(row.view_id, row.ordinal, row.kind, Buffer.from(row.at, 'utf8'), row.client_message_id, row.payload_json);
       }
     })();
   } finally {

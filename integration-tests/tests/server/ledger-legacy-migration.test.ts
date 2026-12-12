@@ -62,8 +62,10 @@ async function restartWithLegacyLedgers(fixture: IntegrationFixture, chatIds: re
   await fixture.restartGarcon({ beforeStart: async () => {
     for (const chatId of chatIds) {
       const directory = chatDirectory(fixture, chatId);
-      legacy.set(chatId, convertToLegacyLedger(directory, chatId === largeChatId ? syntheticRows : undefined));
+      const rows = convertToLegacyLedger(directory, chatId === largeChatId ? syntheticRows : undefined);
       expectLegacyOnly(directory);
+      expect(readCurrentLedgerFile(join(directory, LEGACY_LEDGER_FILE))).toEqual(rows);
+      legacy.set(chatId, rows);
     }
   } });
   return legacy;
