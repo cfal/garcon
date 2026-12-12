@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use garcon_contract::{
+    chat_id::ChatId,
     workflow_workspace::{MAX_WORKFLOW_CHAT_PAGE, WorkflowWorkspaceCall},
     workflows::{
         WORKFLOW_INPUT_JSON_MAX_BYTES, WorkflowActionKind, WorkflowData, WorkflowSourceRef,
@@ -352,6 +353,21 @@ fn capture_function(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Function> {
                         source: host.source_ref(lua),
                     }
                 }
+                "checkpoint" if !host.bundle.semantics_version().is_v1() => {
+                    host.require_phase(lua, Phase::Run, "wf:checkpoint")?;
+                    run_receiver(lua, &host, &receiver, "checkpoint")?;
+                    let chat_id = if let LuaValue::String(id) = &first {
+                        (id.as_bytes().len() <= 32)
+                            .then(|| id.to_str().ok().and_then(|text| ChatId::parse_str(&text).ok()))
+                            .flatten()
+                    } else {
+                        None
+                    }.ok_or_else(|| host.located(lua, "wf:checkpoint needs the chat_id of an existing conversation"))?;
+                    Request::Workspace {
+                        call: WorkflowWorkspaceCall::CaptureCheckpoint { chat_id },
+                        source: host.source_ref(lua),
+                    }
+                }
                 _ => return Err(host.located(lua, format!("unknown workflow method {method}"))),
             };
             *host.request.borrow_mut() = Some(request);
@@ -685,6 +701,10 @@ if host.workflow_v2 then
   run_methods.sleep_until = function(self, instant)
     capture("sleep_until", self, instant, nil)
     yield()
+  end
+  run_methods.checkpoint = function(self, chat_id)
+    capture("checkpoint", self, chat_id, nil)
+    return yield()
   end
   env.list_chats = function(options)
     capture("list_chats", nil, options, nil)

@@ -88,7 +88,7 @@ export type WorkflowWorkspaceResult = {
   kind: 'listChats';
   items: WorkflowWorkspaceChat[];
   page: WorkflowWorkspacePage;
-};
+} | { kind: 'captureCheckpoint'; chatId: string; checkpointId: string };
 
 export type WorkflowObservation =
   | { agent: { text: string } }

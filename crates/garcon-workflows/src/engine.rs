@@ -4,8 +4,8 @@ use std::rc::Rc;
 use garcon_contract::garcon_workflow_signal::{WORKFLOW_SIGNAL_KEY_MAX_BYTES, is_item_key};
 use garcon_contract::script::script_fits_encoded;
 use garcon_contract::workflow_workspace::{
-    MAX_WORKFLOW_WORKSPACE_RESULT_BYTES, WORKFLOW_LIST_CHATS_ACTION_ID, WorkflowWorkspaceCall,
-    WorkflowWorkspaceResult,
+    MAX_WORKFLOW_WORKSPACE_RESULT_BYTES, WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID,
+    WORKFLOW_LIST_CHATS_ACTION_ID, WorkflowWorkspaceCall, WorkflowWorkspaceResult,
 };
 use garcon_contract::workflows::{
     WORKFLOW_TIMER_ACTION_ID, WorkflowActionKind, WorkflowCause, WorkflowData, WorkflowDiagnostic,
@@ -270,8 +270,10 @@ fn observation_kind(observation: &WorkflowObservation) -> WorkflowObservationKin
     }
 }
 
-fn workspace_lua_value(result: &WorkflowWorkspaceResult) -> Value {
-    let WorkflowWorkspaceResult::ListChats { items, page } = result;
+fn workspace_list_value(
+    items: &[garcon_contract::workflow_workspace::WorkflowChatSummary],
+    page: &garcon_contract::workflow_workspace::WorkflowPage,
+) -> Value {
     let items: Vec<_> = items
         .iter()
         .map(|item| {
@@ -819,6 +821,12 @@ impl Engine {
                 );
             }
             Request::Workspace { call, source } => {
+                let action_id = match call {
+                    WorkflowWorkspaceCall::ListChats { .. } => WORKFLOW_LIST_CHATS_ACTION_ID,
+                    WorkflowWorkspaceCall::CaptureCheckpoint { .. } => {
+                        WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID
+                    }
+                };
                 let data = match serde_json::to_value(call) {
                     Ok(Value::Object(data)) => data.into_iter().collect(),
                     _ => {
@@ -836,7 +844,7 @@ impl Engine {
                 self.emit_host_operation(
                     branch,
                     WorkflowOperationKind::Workspace,
-                    WORKFLOW_LIST_CHATS_ACTION_ID,
+                    action_id,
                     data,
                     source,
                 );
@@ -1294,7 +1302,62 @@ impl Engine {
                         ),
                     ));
                 }
-                self.complete_host_operation(index, attempt, workspace_lua_value(result))
+                match result {
+                    WorkflowWorkspaceResult::ListChats { items, page } => {
+                        if entry.checkpoint.is_some() {
+                            return Err(Rejection::new(
+                                DiagnosticCode::ObservationRejected,
+                                "A listing cannot carry a checkpoint.",
+                            ));
+                        }
+                        self.complete_host_operation(
+                            index,
+                            attempt,
+                            workspace_list_value(items, page),
+                        )
+                    }
+                    WorkflowWorkspaceResult::CaptureCheckpoint {
+                        chat_id,
+                        checkpoint_id,
+                    } => {
+                        let origin = match (&self.domain, &entry.checkpoint) {
+                            (Domain::Simulation, None) => CheckpointOrigin::Simulated,
+                            (Domain::Live { run_id, .. }, Some(reference))
+                                if reference == checkpoint_id =>
+                            {
+                                CheckpointOrigin::Live {
+                                    run_id: run_id.clone(),
+                                    reference: reference.clone(),
+                                }
+                            }
+                            _ => {
+                                return Err(Rejection::new(
+                                    DiagnosticCode::ObservationRejected,
+                                    "The workspace checkpoint has no matching capture.",
+                                ));
+                            }
+                        };
+                        let checkpoint = Checkpoint {
+                            operation: self.ops[index].key.clone(),
+                            action_id: WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID.into(),
+                            attempt,
+                            origin,
+                        };
+                        self.settle_attempt(
+                            index,
+                            attempt,
+                            WorkflowOperationStatus::Completed,
+                            None,
+                        );
+                        self.ops[index].checkpoint = Some(checkpoint.clone());
+                        self.complete(
+                            index,
+                            json!({"chat_id": chat_id}),
+                            Some(checkpoint),
+                            WorkflowCause::Completion { operation_id: id },
+                        )
+                    }
+                }
             }
             WorkflowObservation::Agent { text } => {
                 let simulated;
@@ -1537,6 +1600,15 @@ impl Engine {
             return Ok(());
         }
         let value = (|| -> mlua::Result<LuaValue> {
+            if self.ops[index].request.kind == WorkflowOperationKind::Workspace
+                && let Some(checkpoint) = checkpoint.clone()
+            {
+                return Ok(LuaValue::UserData(
+                    self.sandbox
+                        .lua
+                        .create_userdata(CheckpointHandle(checkpoint))?,
+                ));
+            }
             let value = if self.ops[index].request.kind == WorkflowOperationKind::Timer {
                 LuaValue::Nil
             } else {

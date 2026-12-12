@@ -619,6 +619,48 @@ return workflow {
 }
 
 #[test]
+fn v2_workspace_checkpoint_replays_as_an_opaque_exact_fork_point() {
+    let source = r#"
+local review = agent { name = "review", prompt = "Check." }
+return workflow { name = "Capture", run = function(wf)
+  local point = wf:checkpoint("1700000000000001")
+  return review:fork(point, {}).text
+end }"#;
+    let mut scenario = request(source, json!({}), json!([]));
+    scenario.bundle.semantics_version = WorkflowSemanticsVersion::V2;
+    let mut prefix = ReplayPrefix::default();
+    let pending = replay(&scenario, live(), &prefix);
+    let operation = pending.frontier().next().unwrap();
+    prefix.journal.push(JournalEntry {
+        operation: operation.key.clone(),
+        intent: operation.intent.clone(),
+        attempt: 1,
+        observation: observation(json!({"workspace":{"result":{
+            "kind":"captureCheckpoint", "chatId":"1700000000000001",
+            "checkpointId":"run/run-1/1/checkpoint/1",
+        }}})),
+        agent_chat_id: None,
+        checkpoint: Some("run/run-1/1/checkpoint/1".into()),
+        occurrence_id: None,
+    });
+    let fork = replay(&scenario, live(), &prefix);
+    let next = fork.frontier().next().unwrap();
+    assert_eq!(next.trace.fork_from.as_deref(), Some("run/run-1/1"));
+    assert_eq!(
+        next.request.fork_source.as_ref().unwrap().origin,
+        CheckpointOrigin::Live {
+            run_id: "run-1".into(),
+            reference: "run/run-1/1/checkpoint/1".into()
+        }
+    );
+    prefix.journal[0].checkpoint = None;
+    assert_eq!(
+        replay(&scenario, live(), &prefix).status,
+        EvaluationStatus::Invalid
+    );
+}
+
+#[test]
 fn live_replay_and_simulation_use_the_exact_journal_result_byte_limit() {
     let limit = Limits::SERVER.max_value_bytes;
     for (is_agent, declaration, empty_result) in [

@@ -5,9 +5,15 @@ use crate::{chat_id::ChatId, chat_types::ChatProcessingPhase, executors::Executo
 pub const MAX_WORKFLOW_CHAT_PAGE: u32 = 100;
 pub const MAX_WORKFLOW_WORKSPACE_RESULT_BYTES: usize = 64 * 1024;
 pub const WORKFLOW_LIST_CHATS_ACTION_ID: &str = "workspace:list_chats";
+pub const WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID: &str = "wf:checkpoint";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub enum WorkflowWorkspaceCall {
     ListChats {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -15,14 +21,26 @@ pub enum WorkflowWorkspaceCall {
         limit: u32,
         offset: u32,
     },
+    CaptureCheckpoint {
+        chat_id: ChatId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub enum WorkflowWorkspaceResult {
     ListChats {
         items: Vec<WorkflowChatSummary>,
         page: WorkflowPage,
+    },
+    CaptureCheckpoint {
+        chat_id: ChatId,
+        checkpoint_id: String,
     },
 }
 
@@ -73,6 +91,14 @@ impl WorkflowWorkspaceCall {
                         _ => false,
                     }
             }
+            (
+                Self::CaptureCheckpoint { chat_id },
+                WorkflowWorkspaceResult::CaptureCheckpoint {
+                    chat_id: actual,
+                    checkpoint_id,
+                },
+            ) => chat_id == actual && !checkpoint_id.is_empty() && checkpoint_id.len() <= 1024,
+            _ => false,
         }
     }
 }
