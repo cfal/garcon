@@ -135,3 +135,54 @@ pub async fn run_chat_catalog(
         .map_err(|error| diagnostic(error.to_string()).with_cause(error))?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use garcon_contract::cli_runtime_paths::RuntimeSelection;
+    use serde_json::{Value, json};
+
+    use crate::client::fake_runtime::{FakeRuntime, INSTANCE_ID, Reply};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn requests_one_catalog_page_after_discovery() {
+        let mut runtime = FakeRuntime::start().await;
+        let client = runtime.client().await;
+        let command = ChatsCliCommand {
+            connection: CliConnectionOptions {
+                config_dir: "/synthetic".into(),
+                runtime: RuntimeSelection::Controller,
+            },
+            filter: "agent:shell".into(),
+            limit: 1,
+            offset: 2,
+            json: true,
+        };
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut output = CliOutput::new(&mut stdout, &mut stderr, false);
+        let (result, requests) = runtime
+            .serve(
+                [Reply::ok(json!({
+                    "page":{"offset":2,"limit":1,"total":2,"hasMore":false}, "chats":[],
+                }))],
+                run_chat_catalog(&command, &client, &mut output, None),
+            )
+            .await;
+        result.unwrap();
+        let [request] = requests.as_slice() else {
+            panic!("expected one catalog request")
+        };
+        assert_eq!(request.target, "/api/v1/chats/catalog");
+        assert_eq!(request.method, http::Method::POST);
+        assert_eq!(request.instance.as_deref(), Some(INSTANCE_ID));
+        assert_eq!(
+            request.body,
+            json!({"filter":"agent:shell","limit":1,"offset":2})
+        );
+        let page: Value = serde_json::from_slice(&stdout).unwrap();
+        assert_eq!(page["page"]["nextOffset"], Value::Null);
+        assert!(stderr.is_empty());
+    }
+}

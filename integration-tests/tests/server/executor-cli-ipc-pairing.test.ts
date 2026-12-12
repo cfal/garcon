@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { parseTicketWriteResult } from '../../../contract/ticket-records.js';
-import { runCli } from '../../support/cli-fixture.js';
+import { runCli, setExecutorCliPolicy } from '../../support/cli-fixture.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
@@ -16,7 +16,7 @@ for (const executionBackend of backendsForTrace(['remote-controller-dials', 'rem
         expect(result, result.stderr).toMatchObject({ exitCode: 0, stderr: '' });
         return JSON.parse(result.stdout).items;
       };
-      const setGrant = (allowControllerCli: boolean) => client.patch(`/api/v1/executors/${executorId}`, { allowControllerCli });
+      const setGrant = (enabled: boolean) => setExecutorCliPolicy(client, executorId, { mode: enabled ? 'full' : 'off' });
 
       expect(await read()).toEqual([]);
       const defaultDenial = await create('Denied before grant');

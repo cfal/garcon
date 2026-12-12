@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url';
 import type { ExecutorConnection, ExecutorSnapshot } from '../../../contract/executors.js';
 import type { TicketBootstrap, TicketWriteResult } from '../../../contract/tickets.js';
 import { ApiProvidersInvalidatedMessage, SettingsChangedMessage } from '../../../contract/ws-events.js';
-import { withCliFixture, runCli } from '../../support/cli-fixture.js';
+import { withCliFixture, runCli, setExecutorCliPolicy } from '../../support/cli-fixture.js';
+import { GarconTestClient } from '../../support/garcon-client.js';
+import type { ExecutorScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { ExecutionBackendFixture } from '../../support/execution-backend.js';
 import type { IntegrationDirectories } from '../../support/integration-fixture.js';
 import { holdOperation, inspectCliContextAt, invokeCliProbe } from '../../support/ipc-cli-probe.js';
@@ -26,7 +28,7 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         const denied = await runCli(fixture, ['executor', 'providers', '--json']);
         expect(denied).toMatchObject({ exitCode: 3, stdout: '' });
         expect(denied.stderr).toContain('CLI_ACCESS_DENIED');
-        await fixture.client.patch(`/api/v1/executors/${origin}`, { allowExecutorManagement: true });
+        await setExecutorCliPolicy(fixture.client, origin, { mode: 'full' }, true);
         const inherited = await fixture.client.post<{ id: string }>('/api/v1/executors', {
           label: 'Synthetic inherited address', direction: 'executor-connects',
         });
@@ -61,8 +63,15 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       const descriptor = await invoke(['connection', id]) as ExecutorConnection;
       expect(descriptor.connectionUrl).toStartWith(`wss://controller.test/proxy/${id}?route=synthetic#secret=`);
       expect(JSON.stringify(await invoke(['list']))).not.toContain('secret');
-      expect(await invoke(['update', id, '--label', 'Synthetic renamed worker', '--allow-controller-cli', 'true', '--allow-executor-management', 'true']))
-        .toMatchObject({ label: 'Synthetic renamed worker', allowControllerCli: true, allowExecutorManagement: true });
+      expect(await invoke(['update', id, '--label', 'Synthetic renamed worker']))
+        .toMatchObject({ label: 'Synthetic renamed worker', allowExecutorManagement: false });
+      if (origin !== 'local') {
+        const denied = await runCli(fixture, ['executor', 'update', id, '--allow-controller-cli', 'true']);
+        expect(denied).toMatchObject({ exitCode: 3, stdout: '' });
+        expect(denied.stderr).toContain('CLI_ACCESS_DENIED');
+      }
+      expect(await setExecutorCliPolicy(fixture.client, id, { mode: 'full' }, true))
+        .toMatchObject({ cliPermissions: { mode: 'full' }, allowExecutorManagement: true });
       expect(await invoke(['disable', id])).toMatchObject({ enabled: false });
       expect(await invoke(['enable', id])).toMatchObject({ enabled: true });
       const provider = fixture.directAgents.openAi.provider.providerId;
@@ -85,11 +94,11 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
           expect(result).toMatchObject({ exitCode: 3, stdout: '' });
           expect(result.stderr).toContain('CLI_ACCESS_DENIED');
         }
-        await fixture.client.patch(`/api/v1/executors/${origin}`, { allowExecutorManagement: false });
+        await setExecutorCliPolicy(fixture.client, origin, { mode: 'full' }, false);
         expect((await runCli(fixture, ['executor', 'connection', id])).stderr).toContain('CLI_ACCESS_DENIED');
         expect((await runCli(fixture, ['executor', 'delete', id])).stderr).toContain('CLI_ACCESS_DENIED');
         expect((await invoke(['list'])).executors.some((entry: ExecutorSnapshot) => entry.id === id)).toBe(true);
-        await fixture.client.patch(`/api/v1/executors/${origin}`, { allowExecutorManagement: true });
+        await setExecutorCliPolicy(fixture.client, origin, { mode: 'full' }, true);
       }
       const afterIndex = fixture.client.markEvents();
       expect(await invoke(['delete', id])).toEqual({ id, deleted: true });
@@ -111,7 +120,7 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
   test(`CLI onboarding inherits the controller public URL (${executionBackend})`, async () => {
     await withCliFixture(`executor-cli-public-url-${executionBackend}`, async fixture => {
       const origin = fixture.client.executorId;
-      if (origin !== 'local') await fixture.client.patch(`/api/v1/executors/${origin}`, { allowExecutorManagement: true });
+      if (origin !== 'local') await setExecutorCliPolicy(fixture.client, origin, { mode: 'full' }, true);
       const created = await runCli(fixture, ['executor', 'create', '--label', 'Synthetic inherited worker', '--direction', 'executor-connects', '--json']);
       expect(created, created.stderr).toMatchObject({ exitCode: 0, stderr: '' });
       const { id } = JSON.parse(created.stdout);
@@ -144,16 +153,11 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
         configDir: controller.config, workspaceDir: controller.workspace,
         projectDir: controller.project, homeDir: controller.home,
       });
+      const client = await GarconTestClient.connect(process.baseUrl, { authToken: process.authToken });
       try {
         const role = 'executor';
         const context = () => inspectCliContextAt(worker.config, role);
-        const setGrant = async (allowControllerCli: boolean) => {
-          const response = await fetch(`${process.baseUrl}/api/v1/executors/${backend.executorId}`, {
-            method: 'PATCH', headers: { authorization: `Bearer ${process.authToken}`, 'content-type': 'application/json' },
-            body: JSON.stringify({ allowControllerCli }),
-          });
-          expect(response.status, await response.text()).toBe(200);
-        };
+        const setGrant = (enabled: boolean) => setExecutorCliPolicy(client, backend.executorId, { mode: enabled ? 'full' : 'off' });
         expect(await throwingRejectionOf(context())).toThrow('HTTP 403');
         await setGrant(true);
         expect((await context()).target).toBe(backend.executorId);
@@ -182,7 +186,10 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
         });
         await setGrant(false);
         expect(await throwingRejectionOf(context())).toThrow('HTTP 403');
-      } finally { await process.stop(); }
+      } finally {
+        try { await client.close(); }
+        finally { await process.stop(); }
+      }
     } finally {
       try { await backend.stop(); }
       finally { await rm(root, { recursive: true, force: true }); }
@@ -192,7 +199,7 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
   test(`CLI management preserves active work and restart fencing (${executionBackend})`, async () => {
     await withCliFixture(`executor-cli-fences-${executionBackend}`, async fixture => {
       const origin = fixture.client.executorId;
-      await fixture.client.patch(`/api/v1/executors/${origin}`, { allowExecutorManagement: true });
+      await setExecutorCliPolicy(fixture.client, origin, { mode: 'full' }, true);
       const role = 'executor';
       const pinned = await holdOperation(fixture, role, 'create-executor', '');
       try {
@@ -215,7 +222,9 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       } finally { await pinned.close(); }
       const current = await runCli(fixture, ['executor', 'show', origin, '--json']);
       expect(current, current.stderr).toMatchObject({ exitCode: 0 });
-      expect(JSON.parse(current.stdout)).toMatchObject({ allowExecutorManagement: true, allowControllerCli: true });
+      expect(JSON.parse(current.stdout)).toMatchObject({ allowExecutorManagement: true });
+      expect(await fixture.client.get<ExecutorScriptPolicySnapshot>(`/api/v1/script-permissions/executors/${origin}`))
+        .toMatchObject({ cliPermissions: { mode: 'full' }, allowExecutorManagement: true });
     }, { executionBackend });
   }, 60_000);
 }
