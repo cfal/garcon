@@ -50,7 +50,7 @@ export interface EffectiveCliPermissions {
 
 export interface SetChatScriptPermissionsRequest {
 	chatId: string;
-	transcriptViewId: string;
+	transcriptViewId: string | null;
 	agentOwnershipEpoch: string;
 	policyRevision: string;
 	scriptPermissions: ScriptPermissions;

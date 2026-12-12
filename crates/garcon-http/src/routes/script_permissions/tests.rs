@@ -59,9 +59,19 @@ impl ScriptPermissionRoutes for Service {
 
     async fn set_chat(
         &self,
-        _: SetChatScriptPermissionsRequest,
+        input: SetChatScriptPermissionsRequest,
     ) -> ExecutorResult<ChatScriptPolicySnapshot> {
-        unreachable!()
+        self.calls.set(self.calls.get() + 1);
+        Ok(ChatScriptPolicySnapshot {
+            chat_id: input.chat_id,
+            transcript_view_id: input.transcript_view_id,
+            agent_ownership_epoch: input.agent_ownership_epoch,
+            policy_revision: "revision-b".into(),
+            script_permissions: input.script_permissions,
+            effective: Default::default(),
+            approval: None,
+            session_grants: Vec::new(),
+        })
     }
 
     async fn decide(
@@ -157,5 +167,27 @@ async fn policy_body_is_strict_bounded_and_typed() {
     )
     .await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(service.calls.get(), 1);
+}
+
+#[tokio::test]
+async fn null_view_is_explicit_and_an_omitted_view_is_not_authority() {
+    let service = Rc::new(Service::default());
+    let routes = create_script_permission_routes(service.clone());
+    let auth = || HttpRouteContext::new(Some(ServerPrincipal::Local), ([127, 0, 0, 1], 9).into());
+    let path = "/api/v1/chats/script-permissions";
+    let mut request = json!({
+        "chatId":"1700000000000001", "agentOwnershipEpoch":"epoch-a",
+        "policyRevision":"revision-a", "scriptPermissions":{"mode":"off"}
+    });
+    let (status, response) =
+        dispatch(&routes, path, Method::PUT, request.to_string(), auth()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+    assert_eq!(service.calls.get(), 0);
+    request["transcriptViewId"] = Value::Null;
+    let (status, response) =
+        dispatch(&routes, path, Method::PUT, request.to_string(), auth()).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response.get("transcriptViewId"), Some(&Value::Null));
     assert_eq!(service.calls.get(), 1);
 }

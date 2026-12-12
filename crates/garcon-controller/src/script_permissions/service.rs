@@ -203,14 +203,12 @@ impl ScriptPermissionService {
             .settings
             .script_policy()
             .ok_or_else(unavailable)?;
-        let view = self
-            .authority
-            .transcripts
-            .existing_current_view(chat_id)?
-            .ok_or_else(unavailable)?;
+        let view = self.authority.transcripts.existing_current_view(chat_id)?;
         let origin = ScriptOrigin {
             chat_id: chat_id.clone(),
-            transcript_view_id: view.view_id.as_str().into(),
+            transcript_view_id: view
+                .as_ref()
+                .map_or_else(String::new, |view| view.view_id.as_str().into()),
             agent_ownership_epoch: chat.agent_ownership_epoch.clone(),
             executor_id: chat.executor_id.clone(),
             turn_id: String::new(),
@@ -220,10 +218,14 @@ impl ScriptPermissionService {
             .authority
             .resolve(&origin, &chat, workspace, false)
             .ok_or_else(unavailable)?;
-        let (approval, session_grants) = self.broker.views(&origin, &policy.stamp);
+        let (approval, session_grants) = if view.is_some() {
+            self.broker.views(&origin, &policy.stamp)
+        } else {
+            (None, Vec::new())
+        };
         Ok(ChatScriptPolicySnapshot {
             chat_id: chat_id.clone(),
-            transcript_view_id: origin.transcript_view_id,
+            transcript_view_id: view.map(|_| origin.transcript_view_id),
             agent_ownership_epoch: chat.agent_ownership_epoch,
             policy_revision: chat.revision.to_string(),
             script_permissions: chat.script_permissions,

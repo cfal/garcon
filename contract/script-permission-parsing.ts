@@ -256,7 +256,7 @@ export function parseChatScriptPolicySnapshot(value: unknown): ChatScriptPolicyS
 		return null;
 	}
 	const { transcriptViewId, agentOwnershipEpoch, policyRevision } = value;
-	if (!nonemptyString(transcriptViewId) || !nonemptyString(agentOwnershipEpoch) ||
+	if ((transcriptViewId !== null && !nonemptyString(transcriptViewId)) || !nonemptyString(agentOwnershipEpoch) ||
 		!nonemptyString(policyRevision)) return null;
 	const scriptPermissions = parseScriptPermissions(value.scriptPermissions);
 	const effective = parseEffectivePolicy(value.effective);
@@ -265,6 +265,7 @@ export function parseChatScriptPolicySnapshot(value: unknown): ChatScriptPolicyS
 	if (!scriptPermissions || !effective || (value.approval !== null && !approval) || !sessionGrants) {
 		return null;
 	}
+	if (transcriptViewId === null && (approval || sessionGrants.length > 0)) return null;
 	return {
 		chatId, transcriptViewId, agentOwnershipEpoch, policyRevision, scriptPermissions,
 		effective, approval, sessionGrants,

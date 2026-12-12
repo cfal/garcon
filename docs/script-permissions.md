@@ -69,8 +69,9 @@ Dedicated GET and PUT policy routes live at `/api/v1/script-permissions/workspac
 `/api/v1/script-permissions/executors/:executorId`, and
 `/api/v1/chats/script-permissions` (GET uses `chatId`). PUT requires the policy
 revision from the corresponding GET; chat edits also require the displayed
-ownership epoch and transcript view. A conflict requires a fresh read. An
-uncertain write does not publish a new grant.
+ownership epoch and transcript view. A null view means no transcript exists;
+editing its policy does not initialize one. A conflict requires a fresh read.
+An uncertain write does not publish a new grant.
 
 The chat resource provides pending approval and session-grant summaries. Use
 `POST /api/v1/chats/script-permissions/decision` and

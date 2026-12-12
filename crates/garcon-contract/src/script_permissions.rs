@@ -335,7 +335,8 @@ pub fn required_script_permission(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetChatScriptPermissionsRequest {
     pub chat_id: ChatId,
-    pub transcript_view_id: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub transcript_view_id: Option<String>,
     pub agent_ownership_epoch: String,
     pub policy_revision: String,
     pub script_permissions: ScriptPermissions,
@@ -391,7 +392,7 @@ pub struct ScriptSessionGrant {
 #[serde(rename_all = "camelCase")]
 pub struct ChatScriptPolicySnapshot {
     pub chat_id: ChatId,
-    pub transcript_view_id: String,
+    pub transcript_view_id: Option<String>,
     pub agent_ownership_epoch: String,
     pub policy_revision: String,
     pub script_permissions: ScriptPermissions,

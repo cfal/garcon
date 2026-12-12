@@ -78,6 +78,13 @@ test('decodes CAS settings snapshots without accepting legacy or extra grant fie
 	})).toBeNull();
 });
 
+test('allows a confirmed absent view for saved policy only', () => {
+	const uninitialized = { ...snapshot, transcriptViewId: null, approval: null, sessionGrants: [] };
+	expect(parseChatScriptPolicySnapshot(uninitialized)).toEqual(uninitialized);
+	expect(parseChatScriptPolicySnapshot({ ...uninitialized, transcriptViewId: '' })).toBeNull();
+	expect(parseChatScriptPolicySnapshot({ ...snapshot, transcriptViewId: null })).toBeNull();
+});
+
 test('refuses malformed policies and approval scopes rather than exposing a partial grant', () => {
 	for (const invalid of [
 		{ ...snapshot, chatId: 'synthetic' },
