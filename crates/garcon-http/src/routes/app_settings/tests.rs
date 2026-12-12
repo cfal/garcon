@@ -162,11 +162,12 @@ async fn forwarded_settings_uses_only_the_cli_execution_projection() {
     )
     .await
     .unwrap();
-    assert_eq!(reply.status(), StatusCode::OK);
-    let RouteBody::Buffered(Some(body)) = reply.body() else {
+    let (parts, body) = reply.into_parts();
+    assert_eq!(parts.status, StatusCode::OK);
+    let RouteBody::Buffered(Some(body)) = body else {
         panic!("expected settings JSON");
     };
-    let result: Value = garcon_js::json::from_slice(body).unwrap();
+    let result: Value = garcon_js::json::from_slice(&body).unwrap();
     assert_eq!(
         result,
         json!({"executionDefaults": fixture.store.snapshot().execution_defaults})

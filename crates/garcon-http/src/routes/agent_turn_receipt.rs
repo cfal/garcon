@@ -268,9 +268,7 @@ mod tests {
             json!({"availability":"available","completeness":"complete","text":"done"})
         );
         let redacted = receipt(&ledger, "chat", "turn", true, false).await.unwrap();
-        let Some(body) = redacted.body() else {
-            panic!("expected a JSON receipt");
-        };
+        let body = redacted.body().as_ref().unwrap();
         let redacted: Value = garcon_js::json::from_slice(body).unwrap();
         assert_eq!(redacted["state"], "completed");
         assert_eq!(redacted["turnId"], "turn");

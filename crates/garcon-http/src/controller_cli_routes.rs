@@ -1,4 +1,4 @@
-use std::{error::Error, future::ready, net::SocketAddr, rc::Rc};
+use std::{cell::RefCell, error::Error, future::ready, net::SocketAddr, rc::Rc};
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -308,7 +308,7 @@ impl HttpControllerCliRoutes {
         }) {
             chats.push(parent);
         }
-        let mut owners = chats
+        let owners = chats
             .into_iter()
             .map(|chat| {
                 let owner = registry
@@ -317,26 +317,33 @@ impl HttpControllerCliRoutes {
                 Ok((chat, owner))
             })
             .collect::<Result<Vec<_>, DomainError>>()?;
-        if let Some(chat) = destination.as_ref()
-            && registry.has_chat(chat)
-        {
-            let owner = registry
-                .chat_ownership(chat, &origin)
-                .ok_or_else(scope_denied)?;
-            owners.push((chat.clone(), owner));
-        }
+        let destination_owner = RefCell::new(None);
         let check = Rc::new(move || {
-            let allowed =
-                owners.iter().all(|(id, owner)| {
-                    registry.chat_ownership(id, &origin).as_ref() == Some(owner)
-                }) && destination.as_ref().is_none_or(|id| {
-                    !registry.has_chat(id) || registry.chat_ownership(id, &origin).is_some()
-                }) && reparent
+            let allowed = owners
+                .iter()
+                .all(|(id, owner)| registry.chat_ownership(id, &origin).as_ref() == Some(owner))
+                && reparent
                     .as_ref()
                     .and_then(|id| registry.get_chat(id))
                     .and_then(|entry| entry.parent_chat_id)
                     .is_none_or(|id| owners.iter().any(|(captured, _)| *captured == id));
-            if allowed { Ok(()) } else { Err(scope_denied()) }
+            if !allowed {
+                return Err(scope_denied());
+            }
+            if let Some(id) = &destination {
+                let mut captured = destination_owner.borrow_mut();
+                let current = registry.chat_ownership(id, &origin);
+                if let Some(previous) = captured.as_ref() {
+                    if current.as_ref() != Some(previous) {
+                        return Err(scope_denied());
+                    }
+                } else if let Some(current) = current {
+                    *captured = Some(current);
+                } else if registry.has_chat(id) {
+                    return Err(scope_denied());
+                }
+            }
+            Ok(())
         });
         check()?;
         Ok(check)

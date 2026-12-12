@@ -721,12 +721,12 @@ mod tests {
                     )
                     .await
                     .unwrap();
-                let reopened = ExecutorConfigStore::open(path).await.unwrap();
-                let current = reopened.require(&id).unwrap();
                 assert_eq!(
-                    current.script_policy_revision,
+                    store.require(&id).unwrap().script_policy_revision,
                     granted.script_policy_revision
                 );
+                let reopened = ExecutorConfigStore::open(path).await.unwrap();
+                let current = reopened.require(&id).unwrap();
                 let scoped = current
                     .cli_permissions
                     .resolve(&CliDefaults::default(), current.allow_executor_management);
