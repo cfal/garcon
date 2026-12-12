@@ -154,6 +154,8 @@ pub enum TicketActor {
         username: String,
         principal_mode: TicketPrincipalMode,
         declared_chat_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workflow_run_id: Option<String>,
     },
 }
 

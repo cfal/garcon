@@ -7,7 +7,7 @@ use garcon_base::{
 };
 use garcon_contract::{
     error_codes::ErrorCode,
-    garcon_ticket_result::{TicketMutationReceipt, ticket_mutation_receipt},
+    garcon_ticket_result::{TicketMutationReceipt, TicketResultData, ticket_mutation_receipt},
     script::ScriptCallResult,
     ticket_commands::{
         MarkupTicketMutationPayload, TicketMutationPayload, TicketReadPayload,
@@ -51,14 +51,19 @@ pub async fn read(
         })
         .await
         .map_err(|error| refused(error.into()))?
-        .read_script(
+        .read_bounded(
             payload,
             TicketAuthority::Chat {
                 chat_id: chat_id.to_owned(),
             },
         )
         .await;
-    result.map_err(|error| refused(error.into()))
+    match result.map_err(|error| refused(error.into()))? {
+        TicketResultData::List(page) => Ok(ScriptCallResult::TicketList(page)),
+        TicketResultData::Read(detail) => Ok(ScriptCallResult::TicketRead(detail)),
+        TicketResultData::History(page) => Ok(ScriptCallResult::TicketHistory(page)),
+        TicketResultData::Mutation(_) => Err(refused("Expected a ticket read result.".into())),
+    }
 }
 
 #[expect(
@@ -147,14 +152,14 @@ pub async fn write(
         })
 }
 
-fn check_cancel(signal: &CancellationToken) -> ExecutorResult<()> {
+pub(crate) fn check_cancel(signal: &CancellationToken) -> ExecutorResult<()> {
     if signal.is_cancelled() {
         return Err(abort_error());
     }
     Ok(())
 }
 
-fn write_failed(
+pub(crate) fn write_failed(
     error: Box<dyn Error>,
     admitted: bool,
     reference: Option<&str>,
@@ -175,7 +180,7 @@ fn write_failed(
     refused(error)
 }
 
-fn refused(error: Box<dyn Error>) -> TicketOperationError {
+pub(crate) fn refused(error: Box<dyn Error>) -> TicketOperationError {
     let (code, message) = if let Some(domain) = error.downcast_ref::<TicketDomainError>() {
         (ErrorCode::from(domain.code), domain.message.clone())
     } else if let Some(domain) = as_domain_error(error.as_ref()) {

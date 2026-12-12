@@ -5,7 +5,6 @@ use garcon_base::ticket_error::validate_ticket_input;
 use garcon_contract::{
     error_codes::ErrorCode,
     garcon_ticket_result::{TicketResultData, garcon_ticket_result_content},
-    script::ScriptCallResult,
     ticket_commands::{HttpTicketMutationRequest, TicketMutationPayload, TicketReadPayload},
     ticket_query::{
         parse_ticket_comments_query, parse_ticket_history_query, parse_ticket_list_query,
@@ -406,11 +405,11 @@ impl TicketReader {
             .await
     }
 
-    pub async fn read_script(
+    pub async fn read_bounded(
         self,
         payload: TicketReadPayload,
         authority: TicketAuthority,
-    ) -> Result<ScriptCallResult> {
+    ) -> Result<TicketResultData> {
         let revalidate = || -> Result<_> {
             let payload = match payload {
                 TicketReadPayload::List { query } => TicketReadPayload::List {
@@ -432,15 +431,15 @@ impl TicketReader {
                 store.read(|database| match &payload {
                     TicketReadPayload::List { query } => {
                         list_tickets(database, store.store_id(), query, budget)
-                            .map(ScriptCallResult::TicketList)
+                            .map(TicketResultData::List)
                     }
                     TicketReadPayload::Read { query } => {
                         read_ticket_detail(database, store.store_id(), query, &authority, budget)
-                            .map(|detail| ScriptCallResult::TicketRead(Box::new(detail)))
+                            .map(|detail| TicketResultData::Read(Box::new(detail)))
                     }
                     TicketReadPayload::History { query } => {
                         read_ticket_history(database, store.store_id(), query, budget)
-                            .map(ScriptCallResult::TicketHistory)
+                            .map(TicketResultData::History)
                     }
                 })
             })

@@ -132,6 +132,7 @@ pub fn derive_ticket_caller(
                 username: "local".into(),
                 principal_mode: TicketPrincipalMode::Local,
                 declared_chat_id,
+                workflow_run_id: None,
             },
             TicketOwner::User {
                 owner_key: "local".into(),
@@ -144,6 +145,7 @@ pub fn derive_ticket_caller(
                 username: username.into(),
                 principal_mode: TicketPrincipalMode::Authenticated,
                 declared_chat_id,
+                workflow_run_id: None,
             },
             TicketOwner::User {
                 owner_key: key.into(),

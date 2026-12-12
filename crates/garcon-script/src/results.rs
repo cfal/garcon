@@ -1,5 +1,6 @@
 use garcon_contract::chat_search::{ChatSearchResponse, parse_chat_search_response};
 use garcon_contract::chat_types::ChatMessage;
+use garcon_contract::garcon_ticket_result::{TicketMutationReceipt, TicketResultData};
 use garcon_contract::script::{SCRIPT_MAX_DEPTH, ScriptCall, ScriptCallResult};
 use garcon_contract::ticket_commands::TicketReadPayload;
 use garcon_contract::workspace_reads::{ListChatsPage, ReadChatWindow, SearchTranscriptsRequest};
@@ -107,6 +108,18 @@ pub fn search_page_data(
     Ok(project(page))
 }
 
+pub fn ticket_result_data(result: &TicketResultData) -> serde_json::Result<Json> {
+    projected_data(result)
+}
+
+pub fn ticket_mutation_data(receipt: &TicketMutationReceipt) -> serde_json::Result<Json> {
+    projected_data(receipt)
+}
+
+fn projected_data(value: &impl Serialize) -> serde_json::Result<Json> {
+    serde_json::to_value(value).map(project)
+}
+
 pub fn read_window_data(window: &ReadChatWindow) -> mlua::Result<Json> {
     let rows = window
         .messages
@@ -201,8 +214,8 @@ fn direct(lua: &Lua, value: &impl Serialize) -> mlua::Result<Value> {
 }
 
 fn projected(lua: &Lua, value: &impl Serialize) -> mlua::Result<Value> {
-    let json = serde_json::to_value(value).map_err(mlua::Error::external)?;
-    to_lua(lua, &project(json), "unexpected null in host result")
+    let data = projected_data(value).map_err(mlua::Error::external)?;
+    to_lua(lua, &data, "unexpected null in host result")
 }
 
 fn project(value: Json) -> Json {

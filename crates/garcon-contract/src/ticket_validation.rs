@@ -354,6 +354,7 @@ pub fn ticket_actor(value: &Value) -> Result<TicketActor, TicketValidationError>
             "username",
             "principalMode",
             "declaredChatId",
+            "workflowRunId",
             "executorId",
         ],
     )?;
@@ -382,7 +383,13 @@ pub fn ticket_actor(value: &Value) -> Result<TicketActor, TicketValidationError>
         kind => {
             require_keys(
                 raw,
-                &["kind", "username", "principalMode", "declaredChatId"],
+                &[
+                    "kind",
+                    "username",
+                    "principalMode",
+                    "declaredChatId",
+                    "workflowRunId",
+                ],
             )?;
             let principal_mode = match (kind, value["principalMode"].as_str()) {
                 (Some("user"), Some("local")) => TicketPrincipalMode::Local,
@@ -393,10 +400,22 @@ pub fn ticket_actor(value: &Value) -> Result<TicketActor, TicketValidationError>
             if principal_mode == TicketPrincipalMode::Local && username != "local" {
                 return ticket_invalid("Invalid local principal.");
             }
+            let declared_chat_id = declared_chat_id()?;
+            let workflow_run_id = raw
+                .get("workflowRunId")
+                .map(|value| {
+                    let id = ticket_line(value, "workflowRunId", 256.0)?;
+                    if declared_chat_id.is_some() || value.as_str() != Some(id) {
+                        return ticket_invalid("Invalid workflow attribution.");
+                    }
+                    Ok(id.to_owned())
+                })
+                .transpose()?;
             Ok(TicketActor::User {
                 username: username.to_owned(),
                 principal_mode,
-                declared_chat_id: declared_chat_id()?,
+                declared_chat_id,
+                workflow_run_id,
             })
         }
     }
@@ -442,6 +461,37 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn workflow_provenance_round_trips_only_on_user_actors_without_a_chat() {
+        let browser = json!({
+            "kind": "user", "username": "sample", "principalMode": "authenticated",
+            "declaredChatId": null,
+        });
+        assert_eq!(
+            serde_json::to_value(ticket_actor(&browser).unwrap()).unwrap(),
+            browser
+        );
+        let mut workflow = browser.clone();
+        workflow["workflowRunId"] = json!("run-00000000000000000000000000000001");
+        assert_eq!(
+            serde_json::to_value(ticket_actor(&workflow).unwrap()).unwrap(),
+            workflow
+        );
+        let mut mixed = workflow;
+        mixed["declaredChatId"] = json!("1700000000000001");
+        assert!(ticket_actor(&mixed).is_err());
+        mixed["declaredChatId"] = Value::Null;
+        mixed["workflowRunId"] = Value::Null;
+        assert!(ticket_actor(&mixed).is_err());
+        assert!(
+            ticket_actor(&json!({
+                "kind": "chat", "chatId": "1700000000000001", "provenance": "observed",
+                "workflowRunId": "run-00000000000000000000000000000001",
+            }))
+            .is_err()
+        );
+    }
 
     #[test]
     fn ticket_uuids_read_canonical_v4_uuids_and_round_trip() {
