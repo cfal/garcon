@@ -27,7 +27,7 @@ export type WorkflowFieldType = 'text' | 'number' | 'boolean' | 'json';
 export type WorkflowSchema = Record<string, WorkflowFieldType>;
 export interface WorkflowChoice { id: string; fields: WorkflowSchema }
 export type WorkflowActionKind = 'agent' | 'shell' | 'user_decision';
-export type WorkflowOperationKind = WorkflowActionKind | 'fork';
+export type WorkflowOperationKind = WorkflowActionKind | 'fork' | 'timer' | 'workspace';
 
 export interface WorkflowSettings {
   executorId?: string;
@@ -65,17 +65,41 @@ export interface WorkflowValidateResponse {
   diagnostics: WorkflowDiagnostic[];
 }
 
+export interface WorkflowWorkspaceChat {
+  chatId: string;
+  executorId: string;
+  title: string;
+  agentId: string;
+  processingPhase?: 'running' | 'stopping' | 'reconnecting';
+}
+
+export interface WorkflowWorkspacePage {
+  offset: number;
+  limit: number;
+  total: number;
+  hasMore: boolean;
+  nextOffset?: number;
+}
+
+export type WorkflowWorkspaceResult = {
+  kind: 'listChats';
+  items: WorkflowWorkspaceChat[];
+  page: WorkflowWorkspacePage;
+};
+
 export type WorkflowObservation =
   | { agent: { text: string } }
   | { shell: { exitCode: number; output: string; complete: boolean } }
   | { decision: { choice: string; fields: JsonObject } }
   | { signal: { signalId: string; key: string; data: JsonObject } }
   | { close: { signalId: string } }
+  | { timerFired: { dueAtMs: number } }
+  | { workspace: { result: WorkflowWorkspaceResult } }
   | { failure: { message: string } }
   | { unknown: { message: string } }
   | { stopped: { message: string } };
 
-export type WorkflowObservationKind = 'agent' | 'shell' | 'decision' | 'signal' | 'close' | 'failure' | 'unknown' | 'stopped';
+export type WorkflowObservationKind = 'agent' | 'shell' | 'decision' | 'signal' | 'close' | 'timer-fired' | 'workspace' | 'failure' | 'unknown' | 'stopped';
 
 export interface WorkflowFixture {
   branchPath: string[];

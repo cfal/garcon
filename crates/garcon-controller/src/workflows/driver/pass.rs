@@ -60,7 +60,7 @@ impl Candidate {
     }
 
     fn from_admitted(operation: NewOperation) -> Option<Self> {
-        (operation.kind != WorkflowOperationKind::UserDecision).then(|| Self {
+        operation.kind.launches().then(|| Self {
             operation_id: operation.id,
             action_id: operation.action_id,
             kind: operation.kind,
@@ -133,8 +133,7 @@ impl WorkflowDriver {
         let pending: Vec<OperationRecord> = operations
             .iter()
             .filter(|operation| {
-                operation.status == WorkflowOperationStatus::Pending
-                    && operation.kind != WorkflowOperationKind::UserDecision
+                operation.status == WorkflowOperationStatus::Pending && operation.kind.launches()
             })
             .cloned()
             .collect();

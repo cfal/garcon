@@ -245,6 +245,8 @@ fn kind_name(kind: WorkflowOperationKind) -> &'static str {
         WorkflowOperationKind::Shell => "shell",
         WorkflowOperationKind::UserDecision => "user_decision",
         WorkflowOperationKind::Fork => "fork",
+        WorkflowOperationKind::Timer => "timer",
+        WorkflowOperationKind::Workspace => "workspace",
     }
 }
 
@@ -255,6 +257,8 @@ fn observation_kind(observation: &WorkflowObservation) -> WorkflowObservationKin
         WorkflowObservation::Decision { .. } => WorkflowObservationKind::Decision,
         WorkflowObservation::Signal { .. } => WorkflowObservationKind::Signal,
         WorkflowObservation::Close { .. } => WorkflowObservationKind::Close,
+        WorkflowObservation::TimerFired { .. } => WorkflowObservationKind::TimerFired,
+        WorkflowObservation::Workspace { .. } => WorkflowObservationKind::Workspace,
         WorkflowObservation::Failure { .. } => WorkflowObservationKind::Failure,
         WorkflowObservation::Unknown { .. } => WorkflowObservationKind::Unknown,
         WorkflowObservation::Stopped { .. } => WorkflowObservationKind::Stopped,
@@ -268,6 +272,8 @@ pub(crate) fn observation_kind_name(kind: WorkflowObservationKind) -> &'static s
         WorkflowObservationKind::Decision => "decision",
         WorkflowObservationKind::Signal => "signal",
         WorkflowObservationKind::Close => "close",
+        WorkflowObservationKind::TimerFired => "timer-fired",
+        WorkflowObservationKind::Workspace => "workspace",
         WorkflowObservationKind::Failure => "failure",
         WorkflowObservationKind::Unknown => "unknown",
         WorkflowObservationKind::Stopped => "stopped",
@@ -1007,6 +1013,8 @@ impl Engine {
             }
             WorkflowOperationKind::Shell => WorkflowObservationKind::Shell,
             WorkflowOperationKind::UserDecision => WorkflowObservationKind::Decision,
+            WorkflowOperationKind::Timer => WorkflowObservationKind::TimerFired,
+            WorkflowOperationKind::Workspace => WorkflowObservationKind::Workspace,
         };
         let producer = op.group.is_some();
         match op.status {
@@ -1151,6 +1159,12 @@ impl Engine {
             ));
         }
         match &entry.observation {
+            WorkflowObservation::TimerFired { .. } | WorkflowObservation::Workspace { .. } => {
+                Err(Rejection::new(
+                    DiagnosticCode::ObservationRejected,
+                    format!("{id} has no such pending observation."),
+                ))
+            }
             WorkflowObservation::Agent { text } => {
                 let simulated;
                 let output = match (

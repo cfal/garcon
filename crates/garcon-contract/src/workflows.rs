@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 
 use crate::chat_modes::{PermissionMode, ThinkingMode};
 use crate::request_json::RequestJson;
+use crate::workflow_workspace::WorkflowWorkspaceResult;
 
 mod record_validation;
 
@@ -223,6 +224,14 @@ pub enum WorkflowOperationKind {
     Shell,
     UserDecision,
     Fork,
+    Timer,
+    Workspace,
+}
+
+impl WorkflowOperationKind {
+    pub fn launches(self) -> bool {
+        matches!(self, Self::Agent | Self::Shell | Self::Fork)
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -314,6 +323,12 @@ pub enum WorkflowObservation {
     },
     Close {
         signal_id: String,
+    },
+    TimerFired {
+        due_at_ms: i64,
+    },
+    Workspace {
+        result: WorkflowWorkspaceResult,
     },
     Failure {
         message: String,
@@ -443,6 +458,8 @@ pub enum WorkflowObservationKind {
     Decision,
     Signal,
     Close,
+    TimerFired,
+    Workspace,
     Failure,
     Unknown,
     Stopped,

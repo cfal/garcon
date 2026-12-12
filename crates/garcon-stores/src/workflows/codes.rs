@@ -32,6 +32,8 @@ pub(crate) fn operation_kind(kind: WorkflowOperationKind) -> &'static str {
         WorkflowOperationKind::Shell => "shell",
         WorkflowOperationKind::UserDecision => "user_decision",
         WorkflowOperationKind::Fork => "fork",
+        WorkflowOperationKind::Timer => "timer",
+        WorkflowOperationKind::Workspace => "workspace",
     }
 }
 
@@ -119,6 +121,8 @@ pub(crate) fn read_operation_kind(
             WorkflowOperationKind::Shell,
             WorkflowOperationKind::UserDecision,
             WorkflowOperationKind::Fork,
+            WorkflowOperationKind::Timer,
+            WorkflowOperationKind::Workspace,
         ],
         operation_kind,
     )
