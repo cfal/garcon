@@ -3,7 +3,7 @@
 	import Braces from '@lucide/svelte/icons/braces';
 	import type { WorkflowSourceRef } from '$shared/workflow-types';
 	import type { WorkflowDraftSession } from '$lib/workflows/drafts/workflow-draft-session.svelte.js';
-	import { workflowSnippet, type WorkflowSnippet } from '$lib/workflows/source/workflow-source-snippets.js';
+	import { WORKFLOW_SNIPPET_SIGNATURES, workflowSnippet, type WorkflowSnippet } from '$lib/workflows/source/workflow-source-snippets.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import { operationKindLabel } from './workflow-labels.js';
 
@@ -16,12 +16,15 @@
 	const current = $derived(session.validation.isCurrent(bundle));
 	const actions = $derived(current ? session.validation.result?.response.program?.actions ?? [] : []);
 	const version = $derived(bundle.semanticsVersion);
-	const snippets = $derived([
-		{ kind: 'agent', label: m.workflow_kind_agent(), signature: 'agent { ... }' },
-		{ kind: 'decision', label: m.workflow_kind_decision(), signature: 'user_decision { ... }' },
-		{ kind: 'timer', label: m.workflow_kind_timer(), signature: 'wf:sleep_until(instant)' },
-		{ kind: 'parallel', label: m.workflow_insert_parallel(), signature: 'wf:parallel { ... }' },
-	].map(({ kind, label, signature }) => ({ kind, label, signature, text: workflowSnippet(kind as WorkflowSnippet, version) })));
+	const snippetLabels = {
+		agent: m.workflow_kind_agent,
+		decision: m.workflow_kind_decision,
+		timer: m.workflow_kind_timer,
+		parallel: m.workflow_insert_parallel,
+	} satisfies Readonly<Record<WorkflowSnippet, () => string>>;
+	const snippets = $derived((Object.keys(snippetLabels) as WorkflowSnippet[]).map((kind) => ({
+		kind, label: snippetLabels[kind](), signature: WORKFLOW_SNIPPET_SIGNATURES[kind], text: workflowSnippet(kind, version),
+	})));
 	let inserted = false;
 </script>
 

@@ -2,6 +2,13 @@ import type { WorkflowSemanticsVersion } from '$shared/workflow-types';
 
 export type WorkflowSnippet = 'agent' | 'decision' | 'timer' | 'parallel';
 
+export const WORKFLOW_SNIPPET_SIGNATURES = {
+	agent: 'agent { ... }',
+	decision: 'user_decision { ... }',
+	timer: 'wf:sleep_until(instant)',
+	parallel: 'wf:parallel { ... }',
+} satisfies Readonly<Record<WorkflowSnippet, string>>;
+
 export function workflowSnippet(kind: WorkflowSnippet, version: WorkflowSemanticsVersion | undefined): string | null {
 	const v2 = version === 'garcon-workflows/2 lua-5.4';
 	const name = v2 ? 'name' : 'id';

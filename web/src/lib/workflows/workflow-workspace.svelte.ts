@@ -81,8 +81,9 @@ export class WorkflowWorkspace {
 
 	refreshStoredDrafts(): void {
 		if (!this.ownerReady) return;
+		const active = this.drafts;
 		this.storedDrafts = (this.deps.draftStorage.listIds?.() ?? []).flatMap((id) => {
-			if (this.drafts[id]) return [];
+			if (active[id]) return [];
 			const record = this.deps.draftStorage.read(id);
 			return record?.ownerKey === this.#owner
 				? [{ id, title: record.title, edited: record.content !== record.baseline }]
@@ -251,7 +252,6 @@ export class WorkflowWorkspace {
 			const next = { ...this.drafts };
 			delete next[surface.draftId];
 			this.drafts = next;
-			this.refreshStoredDrafts();
 			return;
 		}
 		const session = this.runs[surface.runId];

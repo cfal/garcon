@@ -56,13 +56,16 @@
 		}
 		if (workflows.ownerReady) untrack(refresh);
 	});
+	$effect(() => {
+		if (!visible || !workflows.ownerReady) return;
+		workflows.refreshStoredDrafts();
+	});
 
 	function matches(name: string, query: string): boolean {
 		return name.toLocaleLowerCase().includes(query);
 	}
 
 	function refresh(): void {
-		workflows.refreshStoredDrafts();
 		void catalog.loadDefinitions();
 		void workflows.refreshRunList();
 	}

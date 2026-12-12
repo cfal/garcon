@@ -313,6 +313,7 @@ describe('workflow source import', () => {
 		expect(workspace.needsCloseConfirmation(surface)).toBe(false);
 		workspace.disposeSurface(surface);
 		expect(workspace.draft(draft.id)).toBeNull();
+		workspace.refreshStoredDrafts();
 		expect(workspace.storedDrafts).toEqual([{ id: draft.id, title: 'Saved sample', edited: true }]);
 		const reloaded = new WorkflowWorkspace(deps);
 		reloaded.setOwner('owner-a');
