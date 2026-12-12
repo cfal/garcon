@@ -682,12 +682,63 @@ pub enum WorkflowRunStatus {
     Abandoned,
 }
 
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum WorkflowRunOrigin {
+    #[default]
+    Manual,
+    Schedule {
+        schedule_id: String,
+        slot_utc: String,
+    },
+    PullRequest {
+        trigger_id: String,
+        claim_id: String,
+        repo_id: String,
+        pr_number: u32,
+        observed_head: String,
+    },
+}
+
+impl WorkflowRunOrigin {
+    pub const fn kind(&self) -> WorkflowRunOriginKind {
+        match self {
+            Self::Manual => WorkflowRunOriginKind::Manual,
+            Self::Schedule { .. } => WorkflowRunOriginKind::Schedule,
+            Self::PullRequest { .. } => WorkflowRunOriginKind::PullRequest,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkflowRunOriginKind {
+    Manual,
+    Schedule,
+    PullRequest,
+}
+
+impl WorkflowRunOriginKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Schedule => "schedule",
+            Self::PullRequest => "pullRequest",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowRun {
     pub run_id: String,
     pub name: String,
     pub status: WorkflowRunStatus,
+    pub origin: WorkflowRunOrigin,
     pub archived: bool,
     pub bundle_digest: String,
     pub journal_version: crate::js_safe_u64::JsSafeU64,

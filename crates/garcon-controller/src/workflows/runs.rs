@@ -498,7 +498,7 @@ impl WorkflowRuns for WorkflowRunService {
         };
         let page = self
             .journal
-            .runs(filter, decode(query.cursor)?)
+            .runs_by_origin(filter, query.origin, decode(query.cursor)?)
             .await
             .map_err(store_error)?;
         Ok(WorkflowRunsResponse {

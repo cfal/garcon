@@ -12,8 +12,8 @@ use garcon_contract::{
         WorkflowDefinition, WorkflowDefinitionResponse, WorkflowDefinitionsResponse,
         WorkflowExtendBudgetRequest, WorkflowItemRequest, WorkflowPreviewRequest,
         WorkflowPreviewResponse, WorkflowPublishRequest, WorkflowRetryRequest, WorkflowRun,
-        WorkflowRunCommand, WorkflowRunDetail, WorkflowRunResponse, WorkflowRunsResponse,
-        WorkflowStartRequest, workflow_data_digest, workflow_json_digest,
+        WorkflowRunCommand, WorkflowRunDetail, WorkflowRunOriginKind, WorkflowRunResponse,
+        WorkflowRunsResponse, WorkflowStartRequest, workflow_data_digest, workflow_json_digest,
     },
 };
 use garcon_interface::resources::ExecutorResult;
@@ -143,6 +143,7 @@ pub fn reply_too_large(limit: usize) -> DomainError {
 pub struct WorkflowRunsQuery {
     pub cursor: Option<String>,
     pub archived: bool,
+    pub origin: Option<WorkflowRunOriginKind>,
 }
 
 pub struct WorkflowIntent<T> {
@@ -623,6 +624,7 @@ async fn handle_run_action(
             let query = WorkflowRunsQuery {
                 cursor: cursor(url)?,
                 archived: archived(url)?,
+                origin: run_origin(url)?,
             };
             transport.reply(runs.runs(access, query).await).await
         }
@@ -738,6 +740,21 @@ fn archived(url: &Url) -> ExecutorResult<bool> {
         Some("true") => Ok(true),
         Some(_) => Err(invalid_query("archived must be true or false")),
     }
+}
+
+fn run_origin(url: &Url) -> ExecutorResult<Option<WorkflowRunOriginKind>> {
+    let origin = match query_value(url, "origin").as_deref() {
+        None => None,
+        Some("manual") => Some(WorkflowRunOriginKind::Manual),
+        Some("schedule") => Some(WorkflowRunOriginKind::Schedule),
+        Some("pullRequest") => Some(WorkflowRunOriginKind::PullRequest),
+        Some(_) => {
+            return Err(invalid_query(
+                "origin must be manual, schedule or pullRequest",
+            ));
+        }
+    };
+    Ok(origin)
 }
 
 fn error_response(error: Box<dyn Error>) -> RouteResult {

@@ -73,6 +73,7 @@ pub(crate) fn definition_summary_view(summary: &DefinitionSummary) -> WorkflowDe
 pub(crate) fn run_view(summary: &RunSummary) -> WorkflowRun {
     WorkflowRun {
         run_id: summary.id.clone(),
+        origin: summary.origin.clone(),
         name: summary.name.clone(),
         status: run_status(summary),
         archived: summary.archived_at.is_some(),

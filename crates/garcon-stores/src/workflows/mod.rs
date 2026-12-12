@@ -11,6 +11,7 @@ mod schema;
 pub mod service;
 pub mod store;
 mod timers;
+mod triggered_starts;
 mod validation;
 
 pub use service::{WorkflowJournal, WorkflowJournalOptions};

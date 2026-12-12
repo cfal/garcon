@@ -124,6 +124,7 @@ fn run(run_id: &str) -> WorkflowRun {
         run_id: run_id.into(),
         name: "Synthetic workflow".into(),
         status: WorkflowRunStatus::Running,
+        origin: Default::default(),
         archived: false,
         bundle_digest: "digest-a".into(),
         journal_version: JsSafeU64::ONE,
@@ -232,7 +233,10 @@ impl WorkflowRuns for Recorder {
     ) -> ExecutorResult<WorkflowRunsResponse> {
         self.record(
             request,
-            format!("runs:{:?}:{}", query.cursor, query.archived),
+            format!(
+                "runs:{:?}:{}:{:?}",
+                query.cursor, query.archived, query.origin
+            ),
         )?;
         Ok(WorkflowRunsResponse {
             runs: vec![run("run-a")],
@@ -603,13 +607,14 @@ async fn reads_queries_and_wraps_run_mutations() {
     let (status, body) = call(
         &routes,
         Method::GET,
-        "/api/v1/workflows/runs?archived=true&cursor=c1",
+        "/api/v1/workflows/runs?archived=true&cursor=c1&origin=pullRequest",
         None,
         browser(),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["runs"][0]["journalVersion"], 1);
+    assert_eq!(body["runs"][0]["origin"]["kind"], "manual");
     let (status, body) = call(
         &routes,
         Method::GET,
@@ -626,6 +631,7 @@ async fn reads_queries_and_wraps_run_mutations() {
         ("/api/v1/workflows/definitions/detail", "?id"),
         ("/api/v1/workflows/bundles", "?digest="),
         ("/api/v1/workflows/runs", "?archived=yes"),
+        ("/api/v1/workflows/runs", "?origin=unknown"),
         ("/api/v1/workflows/definitions", "?cursor="),
     ] {
         let (status, body) = call(
@@ -665,7 +671,7 @@ async fn reads_queries_and_wraps_run_mutations() {
     assert_eq!(
         *recorder.calls.borrow(),
         [
-            "runs:Some(\"c1\"):true",
+            "runs:Some(\"c1\"):true:Some(PullRequest)",
             "detail:run-b:None",
             "decide:op-1:approved",
             "abandon:op-1:7",

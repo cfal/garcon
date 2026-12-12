@@ -174,6 +174,7 @@ async fn run_count(service: &WorkflowRunService) -> usize {
             WorkflowRunsQuery {
                 cursor: None,
                 archived: false,
+                origin: None,
             },
         )
         .await

@@ -98,6 +98,7 @@ describe('workflow boundary decoders', () => {
 				runId: 'run-synthetic',
 				name: 'Synthetic run',
 				status: 'awaiting-decision',
+				origin: { kind: 'manual' },
 				archived: false,
 				bundleDigest: 'sha256:synthetic',
 				journalVersion: 7,
@@ -117,6 +118,15 @@ describe('workflow boundary decoders', () => {
 			pending: [pendingDecision('op-review-1', 1)],
 		};
 		expect(decodeRunDetail(detail)).toEqual(detail);
+		for (const origin of [
+			{ kind: 'schedule', scheduleId: 'schedule-a', slotUtc: '2027-01-12T09:00:00.000Z' },
+			{ kind: 'pullRequest', triggerId: 'trigger-a', claimId: 'claim-a', repoId: 'repo-a', prNumber: 2, observedHead: 'a'.repeat(40) },
+		]) {
+			expect(decodeRunDetail({ ...detail, run: { ...detail.run, origin } }).run.origin).toEqual(origin);
+		}
+		for (const origin of [undefined, { kind: 'unknown' }, { kind: 'schedule' }, { kind: 'pullRequest', prNumber: '2' }]) {
+			expect(() => decodeRunDetail({ ...detail, run: { ...detail.run, origin } })).toThrow(WorkflowDecodeError);
+		}
 		expect(() => decodeRunDetail({ ...detail, budget: undefined })).toThrow(WorkflowDecodeError);
 		expect(() => decodeRunDetail({ ...detail, outstanding: undefined })).toThrow(WorkflowDecodeError);
 		for (const outstanding of [
@@ -134,6 +144,7 @@ describe('workflow boundary decoders', () => {
 				runId: 'run-synthetic',
 				name: 'Synthetic run',
 				status: 'needs-attention',
+				origin: { kind: 'manual' },
 				archived: false,
 				bundleDigest: 'sha256:synthetic',
 				journalVersion: 1,
@@ -172,6 +183,7 @@ describe('workflow boundary decoders', () => {
 				runId: 'run-synthetic',
 				name: 'Synthetic run',
 				status: 'running',
+				origin: { kind: 'manual' },
 				archived: false,
 				bundleDigest: 'sha256:synthetic',
 				journalVersion: 4,

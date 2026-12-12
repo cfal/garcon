@@ -16,8 +16,8 @@ use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use garcon_contract::workflows::{
     WorkflowAction, WorkflowActionKind, WorkflowBundle, WorkflowCause, WorkflowChoice,
     WorkflowFieldType, WorkflowOperationKind, WorkflowOperationStatus, WorkflowProgram,
-    WorkflowSemanticsVersion, WorkflowSourceRef, WorkflowTarget, workflow_data_digest,
-    workflow_json_digest,
+    WorkflowRunOrigin, WorkflowRunOriginKind, WorkflowSemanticsVersion, WorkflowSourceRef,
+    WorkflowTarget, workflow_data_digest, workflow_json_digest,
 };
 use garcon_js::clock::ManualClock;
 use garcon_stores::workflows::{
@@ -40,6 +40,7 @@ use garcon_stores::workflows::{
 };
 use serde_json::json;
 use tokio::{runtime::Runtime, task::LocalSet};
+use tokio_util::sync::CancellationToken;
 
 const RUN: &str = "run-1";
 
@@ -1378,6 +1379,190 @@ fn timer(sequence: u32, due_at_ms: i64) -> NewOperation {
     let mut next = operation(&[], sequence, "sleep_until", WorkflowOperationKind::Timer);
     next.data = BTreeMap::from([("dueAtMs".into(), json!(due_at_ms))]);
     next
+}
+
+fn published_start(harness: &Harness) -> StartRunRequest {
+    let published = harness
+        .block(harness.journal.publish(PublishRequest {
+            receipt: receipt("publish-trigger"),
+            definition_id: "definition-a".into(),
+            name: "Synthetic".into(),
+            expected_head: None,
+            bundle: bundle("return 1"),
+        }))
+        .unwrap();
+    let mut snapshot = snapshot(0);
+    let receipt = receipt("start-trigger");
+    snapshot.consent.confirmed_by = receipt.actor.clone();
+    StartRunRequest {
+        receipt,
+        run_id: "automatic-1".into(),
+        source: RunSource::Published {
+            definition_id: published.definition_id,
+            revision: published.revision,
+        },
+        snapshot,
+    }
+}
+
+#[test]
+fn triggered_start_pins_origin_and_recovers_ack_before_mutable_state_checks() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(0);
+    let request = published_start(&harness);
+    let origin = WorkflowRunOrigin::Schedule {
+        schedule_id: "schedule-a".into(),
+        slot_utc: "2027-01-12T14:30:00+05:30".into(),
+    };
+    let signal = CancellationToken::new();
+    let started = harness
+        .block(
+            harness
+                .journal
+                .start_triggered_run(request.clone(), origin.clone(), &signal),
+        )
+        .unwrap();
+    let canonical = WorkflowRunOrigin::Schedule {
+        schedule_id: "schedule-a".into(),
+        slot_utc: "2027-01-12T09:00:00.000Z".into(),
+    };
+    assert_eq!(started.run.origin, canonical);
+    let page = harness
+        .block(harness.journal.runs_by_origin(
+            RunFilter::Unarchived,
+            Some(WorkflowRunOriginKind::Schedule),
+            None,
+        ))
+        .unwrap();
+    assert_eq!(page.items, vec![started.run.clone()]);
+    let page = harness
+        .block(harness.journal.runs_by_origin(
+            RunFilter::Unarchived,
+            Some(WorkflowRunOriginKind::Manual),
+            None,
+        ))
+        .unwrap();
+    assert_eq!(page.items[0].origin, WorkflowRunOrigin::Manual);
+    assert_eq!(page.items.len(), 1);
+    harness
+        .block(harness.journal.delete_definition(DeleteDefinitionRequest {
+            receipt: receipt("delete-trigger-definition"),
+            definition_id: "definition-a".into(),
+            expected_head: 1,
+        }))
+        .unwrap();
+    harness.close();
+
+    let harness = Harness::open(workspace.path());
+    assert_eq!(
+        harness
+            .block(harness.journal.recorded_triggered_start(
+                request.receipt.clone(),
+                "definition-a".into(),
+                1,
+                canonical.clone()
+            ))
+            .unwrap(),
+        Some(started.result.clone())
+    );
+    let mut changed = request;
+    changed.run_id = "unused-run-id".into();
+    changed.snapshot.consent.confirmed_at = "2027-01-12T10:00:00.000Z".into();
+    signal.cancel();
+    assert_eq!(
+        harness
+            .block(
+                harness
+                    .journal
+                    .start_triggered_run(changed.clone(), canonical.clone(), &signal)
+            )
+            .unwrap(),
+        started
+    );
+    changed.receipt = receipt_for("start-trigger", "different-intent");
+    assert_eq!(
+        kind(
+            harness.block(
+                harness
+                    .journal
+                    .start_triggered_run(changed, canonical, &signal)
+            )
+        ),
+        WorkflowStoreErrorKind::IdempotencyConflict
+    );
+    harness.close();
+}
+
+#[test]
+fn trigger_revocation_at_commit_leaves_no_run_or_receipt() {
+    let workspace = tempfile::tempdir().unwrap();
+    let signal = CancellationToken::new();
+    let armed = Arc::new(AtomicBool::new(false));
+    let harness = Harness::try_open(
+        workspace.path(),
+        WorkflowStoreOptions {
+            before_commit: Some(Box::new({
+                let (armed, signal) = (armed.clone(), signal.clone());
+                move || {
+                    if armed.load(Ordering::SeqCst) {
+                        signal.cancel();
+                    }
+                    Ok(())
+                }
+            })),
+            ..WorkflowStoreOptions::default()
+        },
+        None,
+    )
+    .unwrap();
+    let request = published_start(&harness);
+    let origin = WorkflowRunOrigin::PullRequest {
+        trigger_id: "trigger-a".into(),
+        claim_id: "claim-a".into(),
+        repo_id: "repo-a".into(),
+        pr_number: 7,
+        observed_head: "a".repeat(40),
+    };
+    armed.store(true, Ordering::SeqCst);
+    let revision = harness.journal.revision();
+    assert_eq!(
+        kind(
+            harness.block(harness.journal.start_triggered_run(
+                request.clone(),
+                origin.clone(),
+                &signal
+            ))
+        ),
+        WorkflowStoreErrorKind::Conflict
+    );
+    assert_eq!(harness.journal.revision(), revision);
+    assert!(
+        harness
+            .block(harness.journal.run(request.run_id.clone()))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        harness
+            .block(harness.journal.recorded_triggered_start(
+                request.receipt.clone(),
+                "definition-a".into(),
+                1,
+                origin.clone()
+            ))
+            .unwrap()
+            .is_none()
+    );
+    let started = harness
+        .block(harness.journal.start_triggered_run(
+            request,
+            origin.clone(),
+            &CancellationToken::new(),
+        ))
+        .unwrap();
+    assert_eq!(started.run.origin, origin);
+    harness.close();
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use garcon_contract::workflows::{
-    WorkflowOperationKind, WorkflowOperationStatus, WorkflowSemanticsVersion,
+    WorkflowOperationKind, WorkflowOperationStatus, WorkflowRunOrigin, WorkflowRunOriginKind,
+    WorkflowSemanticsVersion,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -107,104 +108,120 @@ pub(crate) fn start_run(
     now: &str,
 ) -> FaultResult<StartedRun> {
     with_receipt(db, &request.receipt, || {
-        validation::id("runId", &request.run_id)?;
-        let snapshot = validate_snapshot(&request.snapshot)?;
-        let live: u64 = db.query_row(
-            "SELECT count(*) FROM workflow_runs WHERE status IN ('active','blocked')",
-            [],
-            |row| uint(row, 0),
-        )?;
-        if live >= MAX_LIVE_RUNS {
-            return Err(limit_reached(format!(
-                "At most {MAX_LIVE_RUNS} workflow runs can be live at once."
-            )));
+        insert_run(db, changes, request, &WorkflowRunOrigin::Manual, now)
+    })
+}
+
+pub(super) fn insert_run(
+    db: &Connection,
+    changes: &mut Changes,
+    request: &StartRunRequest,
+    origin: &WorkflowRunOrigin,
+    now: &str,
+) -> FaultResult<StartedRun> {
+    validation::id("runId", &request.run_id)?;
+    let snapshot = validate_snapshot(&request.snapshot)?;
+    let live: u64 = db.query_row(
+        "SELECT count(*) FROM workflow_runs WHERE status IN ('active','blocked')",
+        [],
+        |row| uint(row, 0),
+    )?;
+    if live >= MAX_LIVE_RUNS {
+        return Err(limit_reached(format!(
+            "At most {MAX_LIVE_RUNS} workflow runs can be live at once."
+        )));
+    }
+    if db
+        .prepare_cached("SELECT 1 FROM workflow_runs WHERE id = ?")?
+        .exists([&request.run_id])?
+    {
+        return Err(conflict("A workflow run with this ID already exists."));
+    }
+    let (definition_id, revision_number, bundle_digest) = match &request.source {
+        RunSource::Published {
+            definition_id,
+            revision: number,
+        } => match revision(db, definition_id, *number)? {
+            Some((_, true)) => return Err(conflict("This definition was deleted.")),
+            Some((published, false)) => (
+                Some(definition_id.clone()),
+                Some(*number),
+                published.bundle_digest,
+            ),
+            None => return Err(not_found("The published revision does not exist.")),
+        },
+        RunSource::Draft { bundle } => {
+            put_bundle(db, bundle, now)?;
+            (None, None, bundle.digest.clone())
         }
-        if db
-            .prepare_cached("SELECT 1 FROM workflow_runs WHERE id = ?")?
-            .exists([&request.run_id])?
-        {
-            return Err(conflict("A workflow run with this ID already exists."));
-        }
-        let (definition_id, revision_number, bundle_digest) = match &request.source {
-            RunSource::Published {
-                definition_id,
-                revision: number,
-            } => match revision(db, definition_id, *number)? {
-                Some((_, true)) => return Err(conflict("This definition was deleted.")),
-                Some((published, false)) => (
-                    Some(definition_id.clone()),
-                    Some(*number),
-                    published.bundle_digest,
-                ),
-                None => return Err(not_found("The published revision does not exist.")),
-            },
-            RunSource::Draft { bundle } => {
-                put_bundle(db, bundle, now)?;
-                (None, None, bundle.digest.clone())
-            }
-        };
-        if request.snapshot.bundle_digest != bundle_digest {
-            return Err(invalid(
-                "The launch snapshot pins a different bundle than its source.",
-            ));
-        }
-        db.prepare_cached(
-            "INSERT INTO workflow_runs (id, name, status, definition_id, revision, bundle_digest,
+    };
+    if request.snapshot.bundle_digest != bundle_digest {
+        return Err(invalid(
+            "The launch snapshot pins a different bundle than its source.",
+        ));
+    }
+    let origin_kind = origin.kind();
+    let origin_json = (origin_kind != WorkflowRunOriginKind::Manual)
+        .then(|| serde_json::to_string(origin))
+        .transpose()?;
+    db.prepare_cached(
+        "INSERT INTO workflow_runs (id, name, status, definition_id, revision, bundle_digest,
                snapshot_version, evaluator_version, snapshot_json, journal_version, journal_bytes,
-               last_event, archived, created_at, updated_at)
-             VALUES (?, ?, 'active', ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?)",
-        )?
-        .execute(params![
-            request.run_id,
-            request.snapshot.name,
-            definition_id,
-            revision_number,
-            bundle_digest,
-            request.snapshot.snapshot_version,
-            request.snapshot.evaluator_version,
-            snapshot,
-            now,
-            now
-        ])?;
-        let targets = &request.snapshot.targets;
-        let executors = targets
-            .executors
+               last_event, archived, created_at, updated_at, origin_kind, origin_json)
+             VALUES (?, ?, 'active', ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?, ?, ?)",
+    )?
+    .execute(params![
+        request.run_id,
+        request.snapshot.name,
+        definition_id,
+        revision_number,
+        bundle_digest,
+        request.snapshot.snapshot_version,
+        request.snapshot.evaluator_version,
+        snapshot,
+        now,
+        now,
+        origin_kind.as_str(),
+        origin_json,
+    ])?;
+    let targets = &request.snapshot.targets;
+    let executors = targets
+        .executors
+        .iter()
+        .chain([&request.snapshot.target.executor_id])
+        .collect::<std::collections::BTreeSet<_>>();
+    for (kind, ids) in [
+        ("executor", executors),
+        ("api-provider", targets.api_providers.iter().collect()),
+    ] {
+        for id in ids {
+            db.prepare_cached("INSERT INTO workflow_run_targets VALUES (?, ?, ?)")?
+                .execute(params![request.run_id, kind, id])?;
+        }
+    }
+    let budget = &request.snapshot.budget;
+    for (scope, limit) in std::iter::once((TOTAL_SCOPE, budget.launches)).chain(
+        budget
+            .per_action
             .iter()
-            .chain([&request.snapshot.target.executor_id])
-            .collect::<std::collections::BTreeSet<_>>();
-        for (kind, ids) in [
-            ("executor", executors),
-            ("api-provider", targets.api_providers.iter().collect()),
-        ] {
-            for id in ids {
-                db.prepare_cached("INSERT INTO workflow_run_targets VALUES (?, ?, ?)")?
-                    .execute(params![request.run_id, kind, id])?;
-            }
-        }
-        let budget = &request.snapshot.budget;
-        for (scope, limit) in std::iter::once((TOTAL_SCOPE, budget.launches)).chain(
-            budget
-                .per_action
-                .iter()
-                .map(|(action, limit)| (action.as_str(), *limit)),
-        ) {
-            db.prepare_cached("INSERT INTO workflow_budgets VALUES (?, ?, ?, 0)")?
-                .execute(params![request.run_id, scope, limit])?;
-        }
-        changes.references(db, &request.run_id)?;
-        Ok(StartedRun {
-            run_id: request.run_id.clone(),
-            bundle_digest,
-            definition_id,
-            revision: revision_number,
-            journal_version: 0,
-            created_at: now.to_owned(),
-        })
+            .map(|(action, limit)| (action.as_str(), *limit)),
+    ) {
+        db.prepare_cached("INSERT INTO workflow_budgets VALUES (?, ?, ?, 0)")?
+            .execute(params![request.run_id, scope, limit])?;
+    }
+    changes.references(db, &request.run_id)?;
+    Ok(StartedRun {
+        run_id: request.run_id.clone(),
+        bundle_digest,
+        definition_id,
+        revision: revision_number,
+        journal_version: 0,
+        created_at: now.to_owned(),
     })
 }
 
 const SUMMARY_COLUMNS: &str = "sequence, id, name, status, definition_id, revision, bundle_digest,
-    journal_version, created_at, updated_at, archived_json";
+    journal_version, created_at, updated_at, archived_json, origin_json";
 
 fn summary(db: &Connection, row: &Row<'_>) -> rusqlite::Result<(u64, RunSummary)> {
     let id: String = row.get(1)?;
@@ -214,6 +231,7 @@ fn summary(db: &Connection, row: &Row<'_>) -> rusqlite::Result<(u64, RunSummary)
         RunSummary {
             name: row.get(2)?,
             status: read_run_status(row, 3)?,
+            origin: optional_json_column(row, 11)?.unwrap_or_default(),
             definition_id: row.get(4)?,
             revision: row.get(5)?,
             bundle_digest: row.get(6)?,
@@ -282,10 +300,10 @@ pub(crate) fn run_detail(db: &Connection, run_id: &str) -> FaultResult<Option<Ru
             let (_, summary) = summary(db, row)?;
             Ok(RunDetail {
                 summary,
-                snapshot: json_column(row, 11)?,
-                terminal: optional_json_column(row, 12)?,
-                stopped: optional_json_column(row, 13)?,
-                abandoned: optional_json_column(row, 14)?,
+                snapshot: json_column(row, 12)?,
+                terminal: optional_json_column(row, 13)?,
+                stopped: optional_json_column(row, 14)?,
+                abandoned: optional_json_column(row, 15)?,
                 archived: optional_json_column(row, 10)?,
                 outstanding: RunOutstanding::default(),
             })
@@ -343,19 +361,26 @@ pub(crate) fn outstanding(
 pub(crate) fn runs(
     db: &Connection,
     filter: RunFilter,
+    origin: Option<WorkflowRunOriginKind>,
     cursor: Option<Cursor>,
 ) -> FaultResult<Page<RunSummary>> {
+    let clause = if origin.is_some() {
+        " AND origin_kind = ?4"
+    } else {
+        ""
+    };
+    let archived = filter == RunFilter::Archived;
+    let before = upper(cursor);
+    let limit = super::limits::PAGE_SIZE as i64 + 1;
+    let origin = origin.map(WorkflowRunOriginKind::as_str);
+    let parameters = params![archived, before, limit, origin];
     let items = rows(
         db,
         &format!(
-            "SELECT {SUMMARY_COLUMNS} FROM workflow_runs WHERE archived = ? AND sequence < ?
-             ORDER BY sequence DESC LIMIT ?"
+            "SELECT {SUMMARY_COLUMNS} FROM workflow_runs WHERE archived = ?1 AND sequence < ?2{clause}
+             ORDER BY sequence DESC LIMIT ?3"
         ),
-        params![
-            filter == RunFilter::Archived,
-            upper(cursor),
-            super::limits::PAGE_SIZE as i64 + 1
-        ],
+        &parameters[..if origin.is_some() { 4 } else { 3 }],
         |row| summary(db, row),
     )?;
     Ok(page(items))

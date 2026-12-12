@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use garcon_contract::workflows::{
     WorkflowBundle, WorkflowCause, WorkflowData, WorkflowDiagnostic, WorkflowOperationKind,
-    WorkflowOperationStatus, WorkflowProgram, WorkflowSourceRef, WorkflowTarget,
+    WorkflowOperationStatus, WorkflowProgram, WorkflowRunOrigin, WorkflowSourceRef, WorkflowTarget,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -22,6 +22,7 @@ pub enum ReceiptKind {
     Publish,
     DeleteDefinition,
     StartRun,
+    StartTriggeredRun,
     ExtendBudget,
     Decide,
     AddItem,
@@ -38,6 +39,7 @@ impl ReceiptKind {
             Self::Publish => "publish",
             Self::DeleteDefinition => "delete-definition",
             Self::StartRun => "start-run",
+            Self::StartTriggeredRun => "start-triggered-run",
             Self::ExtendBudget => "extend-budget",
             Self::Decide => "decide",
             Self::AddItem => "add-item",
@@ -259,6 +261,7 @@ pub struct RunSummary {
     pub id: String,
     pub name: String,
     pub status: RunStatus,
+    pub origin: WorkflowRunOrigin,
     pub definition_id: Option<String>,
     pub revision: Option<u32>,
     pub bundle_digest: String,

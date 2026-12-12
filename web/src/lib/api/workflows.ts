@@ -9,6 +9,7 @@ import type {
 	WorkflowPublishRequest,
 	WorkflowRetryRequest,
 	WorkflowRunCommand,
+	WorkflowRunOriginKind,
 	WorkflowSimulateRequest,
 	WorkflowStartRequest,
 	WorkflowValidateRequest,
@@ -84,8 +85,14 @@ export async function startWorkflow(request: WorkflowStartRequest) {
 	return decodeRunResponse(await apiPost<unknown>(`${endpoint}/runs`, request));
 }
 
-export async function listWorkflowRuns(cursor?: string, signal?: AbortSignal) {
-	return decodeRunsResponse(await apiGet<unknown>(`${endpoint}/runs${query({ cursor })}`, { signal }));
+export async function listWorkflowRuns(
+	cursor?: string,
+	signal?: AbortSignal,
+	origin?: WorkflowRunOriginKind,
+) {
+	return decodeRunsResponse(
+		await apiGet<unknown>(`${endpoint}/runs${query({ cursor, origin })}`, { signal }),
+	);
 }
 
 export async function getWorkflowRun(runId: string, cursor?: string, signal?: AbortSignal) {

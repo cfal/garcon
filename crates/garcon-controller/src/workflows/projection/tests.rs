@@ -126,6 +126,7 @@ fn summary(status: RunStatus, attention: RunAttention) -> RunSummary {
         id: RUN.into(),
         name: "Example".into(),
         status,
+        origin: Default::default(),
         definition_id: None,
         revision: None,
         bundle_digest: "bundle-digest".into(),

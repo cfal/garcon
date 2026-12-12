@@ -9,6 +9,7 @@ use rusqlite::{
     types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef},
 };
 use serde::de::DeserializeOwned;
+use tokio_util::sync::CancellationToken;
 
 use crate::error::{StoreError, StoreResult};
 use crate::private_sqlite::{
@@ -48,9 +49,14 @@ pub struct WorkflowCommit {
 #[derive(Default)]
 pub(crate) struct Changes {
     references: Vec<(String, Option<RunReferences>)>,
+    trigger_admission: Option<CancellationToken>,
 }
 
 impl Changes {
+    pub(crate) fn require_trigger_admission(&mut self, signal: CancellationToken) {
+        self.trigger_admission = Some(signal);
+    }
+
     pub(crate) fn references(&mut self, db: &Connection, run_id: &str) -> FaultResult<()> {
         let references = run_references(db, run_id)?;
         self.references.retain(|(id, _)| id != run_id);
@@ -167,6 +173,9 @@ impl WorkflowStore {
                 references: changes.references,
             })
         };
+        if let Some(signal) = changes.trigger_admission {
+            super::triggered_starts::check_admission(&signal)?;
+        }
         tx.commit()?;
         Ok((value, commit))
     }

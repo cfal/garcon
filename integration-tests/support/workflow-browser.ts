@@ -104,6 +104,7 @@ export async function mockWorkflowRun(page: Page): Promise<void> {
   const run: WorkflowRun = {
     runId: LIVE_RUN_ID, name: 'Synthetic review', status: 'awaiting-decision', archived: false,
     bundleDigest: SYNTHETIC_DIGEST, journalVersion: 7, isDraftTest: false,
+    origin: { kind: 'manual' },
     createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:05:00.000Z',
   };
   const detail: WorkflowRunDetail = {

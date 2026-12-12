@@ -6,6 +6,7 @@ use std::{
 };
 
 use garcon_base::reference_retention::{ReferenceLease, ReferenceWrites, RetainReferences};
+use garcon_contract::workflows::{WorkflowRunOrigin, WorkflowRunOriginKind};
 use garcon_js::{Clock, clock::to_iso_string};
 use rusqlite::Connection;
 use tokio::sync::oneshot;
@@ -32,7 +33,7 @@ use super::{
     },
     runs,
     store::{Changes, WorkflowCommit, WorkflowStore, WorkflowStoreOptions},
-    timers,
+    timers, triggered_starts,
 };
 
 const NORMAL_CAPACITY: usize = 32;
@@ -267,12 +268,7 @@ impl WorkflowJournal {
         &self,
         request: StartRunRequest,
     ) -> WorkflowResult<Acknowledged<StartedRun>> {
-        let targets = &request.snapshot.targets;
-        let leases = self.retain(Retained {
-            executors: targets.executors.iter().cloned().collect(),
-            api_providers: targets.api_providers.iter().cloned().collect(),
-            chats: Vec::new(),
-        })?;
+        let leases = self.retain_run_targets(&request)?;
         self.write_retaining(
             Class::Normal,
             leases,
@@ -282,6 +278,70 @@ impl WorkflowJournal {
             ),
         )
         .await
+    }
+
+    pub async fn recorded_triggered_start(
+        &self,
+        receipt: Receipt,
+        definition_id: String,
+        revision: u32,
+        origin: WorkflowRunOrigin,
+    ) -> WorkflowResult<Option<StartedRun>> {
+        self.read(move |db| {
+            triggered_starts::recorded_start(db, &receipt, &definition_id, revision, origin)
+        })
+        .await
+    }
+
+    pub async fn start_triggered_run(
+        &self,
+        request: StartRunRequest,
+        origin: WorkflowRunOrigin,
+        signal: &CancellationToken,
+    ) -> WorkflowResult<Acknowledged<StartedRun>> {
+        if let super::records::RunSource::Published {
+            definition_id,
+            revision,
+        } = &request.source
+            && let Some(result) = self
+                .recorded_triggered_start(
+                    request.receipt.clone(),
+                    definition_id.clone(),
+                    *revision,
+                    origin.clone(),
+                )
+                .await?
+        {
+            let run = self.run_summary(result.run_id.clone()).await?;
+            return Ok(Acknowledged { result, run });
+        }
+        let leases = self.retain_run_targets(&request)?;
+        let signal = signal.clone();
+        self.write_retaining(
+            Class::Normal,
+            leases,
+            acknowledged(
+                |started: &StartedRun| started.run_id.clone(),
+                move |db, changes, now| {
+                    triggered_starts::start(db, changes, &request, origin, signal, now)
+                },
+            ),
+        )
+        .await
+    }
+
+    fn retain_run_targets(&self, request: &StartRunRequest) -> WorkflowResult<Vec<ReferenceLease>> {
+        let targets = &request.snapshot.targets;
+        self.retain(Retained {
+            executors: targets
+                .executors
+                .iter()
+                .chain([&request.snapshot.target.executor_id])
+                .cloned()
+                .collect(),
+            api_providers: targets.api_providers.iter().cloned().collect(),
+            chats: Vec::new(),
+        })
     }
 
     pub async fn run_summary(&self, run_id: String) -> WorkflowResult<RunSummary> {
@@ -323,7 +383,17 @@ impl WorkflowJournal {
         filter: RunFilter,
         cursor: Option<Cursor>,
     ) -> WorkflowResult<Page<RunSummary>> {
-        self.read(move |db| runs::runs(db, filter, cursor)).await
+        self.runs_by_origin(filter, None, cursor).await
+    }
+
+    pub async fn runs_by_origin(
+        &self,
+        filter: RunFilter,
+        origin: Option<WorkflowRunOriginKind>,
+        cursor: Option<Cursor>,
+    ) -> WorkflowResult<Page<RunSummary>> {
+        self.read(move |db| runs::runs(db, filter, origin, cursor))
+            .await
     }
 
     pub async fn events(

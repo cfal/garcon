@@ -237,10 +237,17 @@ export interface WorkflowStartRequest extends WorkflowPreviewRequest {
 }
 export type WorkflowRunStatus =
   | 'running' | 'awaiting-decision' | 'needs-attention' | 'completed' | 'failed' | 'stopped' | 'abandoned';
+export type WorkflowRunOrigin =
+  | { kind: 'manual' }
+  | { kind: 'schedule'; scheduleId: string; slotUtc: string }
+  | { kind: 'pullRequest'; triggerId: string; claimId: string; repoId: string; prNumber: number; observedHead: string };
+export type WorkflowRunOriginKind = WorkflowRunOrigin['kind'];
+
 export interface WorkflowRun {
   runId: string;
   name: string;
   status: WorkflowRunStatus;
+  origin: WorkflowRunOrigin;
   archived: boolean;
   bundleDigest: string;
   journalVersion: number;

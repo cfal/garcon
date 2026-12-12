@@ -24,6 +24,8 @@ import type {
 	WorkflowFieldType,
 	WorkflowObservationKind,
 	WorkflowOperationKind,
+	WorkflowRunOrigin,
+	WorkflowRunOriginKind,
 	WorkflowOperationStatus,
 	WorkflowPendingFixture,
 	WorkflowPreviewAction,
@@ -390,12 +392,39 @@ function definition(value: unknown, path: string): WorkflowDefinition {
 	};
 }
 
+const runOriginKind = oneOf<WorkflowRunOriginKind>(['manual', 'schedule', 'pullRequest']);
+
+function runOrigin(value: unknown, path: string): WorkflowRunOrigin {
+	const source = record(value, path);
+	const kind = runOriginKind(source.kind, `${path}.kind`);
+	switch (kind) {
+		case 'manual':
+			return { kind };
+		case 'schedule':
+			return {
+				kind,
+				scheduleId: text(source.scheduleId, `${path}.scheduleId`),
+				slotUtc: text(source.slotUtc, `${path}.slotUtc`),
+			};
+		case 'pullRequest':
+			return {
+				kind,
+				triggerId: text(source.triggerId, `${path}.triggerId`),
+				claimId: text(source.claimId, `${path}.claimId`),
+				repoId: text(source.repoId, `${path}.repoId`),
+				prNumber: integer(source.prNumber, `${path}.prNumber`),
+				observedHead: text(source.observedHead, `${path}.observedHead`),
+			};
+	}
+}
+
 function run(value: unknown, path: string): WorkflowRun {
 	const source = record(value, path);
 	return {
 		runId: text(source.runId, `${path}.runId`),
 		name: text(source.name, `${path}.name`),
 		status: runStatus(source.status, `${path}.status`),
+		origin: runOrigin(source.origin, `${path}.origin`),
 		archived: flag(source.archived, `${path}.archived`),
 		bundleDigest: text(source.bundleDigest, `${path}.bundleDigest`),
 		journalVersion: integer(source.journalVersion, `${path}.journalVersion`),
