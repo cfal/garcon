@@ -8,9 +8,11 @@ use garcon_contract::{
     agent_integration::parse_agent_settings_envelope,
     agent_settings::normalize_agent_settings,
     agents::AgentCatalog,
+    chat_modes::PermissionMode,
     executors::{ExecutorId, effective_executor_id},
     garcon_start_agent::GarconStartAgentCommand,
     model_catalog::ModelCatalogResponse,
+    script::ScriptStartAgent,
     settings::RemoteExecutionDefaults,
     start_selection::{
         ExplicitModes, RequestedModelSelection, RequestedStartSelection, ResolvedStartSelection,
@@ -100,7 +102,61 @@ pub fn resolve_agent_start_selection(
     defaults: &RemoteExecutionDefaults,
     parent: &ChatRegistryEntry,
 ) -> Result<DelegatedStartSelection, StartSelectionError> {
-    let agent_id = command.agent_id.as_deref().unwrap_or(&parent.agent_id);
+    resolve_selection(
+        catalog,
+        DelegatedSelection {
+            agent_id: command.agent_id.as_deref(),
+            executor_id: command.executor_id.as_deref(),
+            provider_id: command.provider_id.as_deref(),
+            model: command.model.as_deref(),
+            reasoning_effort: command.reasoning_effort.as_deref(),
+            permission_mode: None,
+        },
+        defaults,
+        parent,
+    )
+}
+
+pub fn resolve_script_start_selection(
+    catalog: &ModelCatalogResponse,
+    command: &ScriptStartAgent,
+    defaults: &RemoteExecutionDefaults,
+    parent: &ChatRegistryEntry,
+) -> Result<DelegatedStartSelection, StartSelectionError> {
+    let catalog = serde_json::to_value(catalog).map_err(|error| {
+        StartSelectionError::new(StartSelectionErrorCode::InvalidCatalog, error.to_string())
+    })?;
+    resolve_selection(
+        &catalog,
+        DelegatedSelection {
+            agent_id: command.agent_id.as_deref(),
+            executor_id: command.executor_id.as_deref(),
+            provider_id: command.provider_id.as_deref(),
+            model: command.model.as_deref(),
+            reasoning_effort: command.reasoning_effort.as_deref(),
+            permission_mode: command.permission_mode,
+        },
+        defaults,
+        parent,
+    )
+}
+
+struct DelegatedSelection<'a> {
+    agent_id: Option<&'a str>,
+    executor_id: Option<&'a str>,
+    provider_id: Option<&'a str>,
+    model: Option<&'a str>,
+    reasoning_effort: Option<&'a str>,
+    permission_mode: Option<PermissionMode>,
+}
+
+fn resolve_selection(
+    catalog: &Value,
+    command: DelegatedSelection<'_>,
+    defaults: &RemoteExecutionDefaults,
+    parent: &ChatRegistryEntry,
+) -> Result<DelegatedStartSelection, StartSelectionError> {
+    let agent_id = command.agent_id.unwrap_or(&parent.agent_id);
     let inherit_agent = command.agent_id.is_none();
     let inherit_route = inherit_agent && command.provider_id.is_none();
     if inherit_route {
@@ -108,7 +164,7 @@ pub fn resolve_agent_start_selection(
     }
     let thinking_mode = command
         .reasoning_effort
-        .clone()
+        .map(str::to_owned)
         .or_else(|| inherit_agent.then(|| parent.thinking_mode.as_str().to_owned()));
     let requested = RequestedStartSelection {
         agent_id: agent_id.to_owned(),
@@ -116,7 +172,7 @@ pub fn resolve_agent_start_selection(
             provider_id: OptionalNullable::from(if inherit_route {
                 parent.api_provider_id.clone()
             } else {
-                command.provider_id.clone()
+                command.provider_id.map(str::to_owned)
             }),
             endpoint_id: if inherit_route {
                 parent.model_endpoint_id.clone()
@@ -125,11 +181,11 @@ pub fn resolve_agent_start_selection(
             },
             model: command
                 .model
-                .clone()
+                .map(str::to_owned)
                 .unwrap_or_else(|| parent.model.clone()),
         },
         modes: ExplicitModes {
-            permission_mode: Some(parent.permission_mode),
+            permission_mode: Some(command.permission_mode.unwrap_or(parent.permission_mode)),
             thinking_mode,
         },
     };
@@ -164,12 +220,7 @@ pub fn resolve_agent_start_selection(
     Ok(DelegatedStartSelection {
         selection,
         agent_id: agent_id.to_owned(),
-        executor_id: effective_executor_id(
-            command
-                .executor_id
-                .as_deref()
-                .or(parent.executor_id.as_deref()),
-        ),
+        executor_id: effective_executor_id(command.executor_id.or(parent.executor_id.as_deref())),
     })
 }
 

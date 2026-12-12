@@ -553,6 +553,8 @@ impl StartCommands {
         } else if input.origin == ChatStartOrigin::Scheduled {
             entry.entry.script_permissions =
                 garcon_contract::script_permissions::ScriptPermissions::OFF;
+        } else if let Some(launch) = &delegated {
+            entry.entry.script_permissions = launch.script_permissions.clone();
         }
         entry.entry.thinking_mode = input.thinking_mode;
         entry
@@ -586,6 +588,7 @@ impl StartCommands {
             managed_script_origin: managed.is_some() || input.origin == ChatStartOrigin::Scheduled,
         };
         let signal = delegated.as_ref().map(|launch| launch.signal.clone());
+        let script_guard = delegated.as_ref().and_then(|launch| launch.guard.clone());
         let (fence, project_check) = match managed {
             Some(attempt) => (
                 Some(attempt.fence),
@@ -613,6 +616,7 @@ impl StartCommands {
             snapshot: start.snapshot,
             target,
             signal,
+            script_guard,
             fence,
             project_check,
             registered: Cell::new(false),
@@ -795,6 +799,7 @@ struct StartPreparation {
     snapshot: Option<delegated::StartSnapshot>,
     target: ProspectiveLedger,
     signal: Option<CancellationToken>,
+    script_guard: Option<crate::control_state::ScriptControlGuard>,
     fence: Option<ManagedAttemptFence>,
     project_check: Option<ManagedStartProjectCheck>,
     registered: Cell<bool>,
@@ -811,6 +816,12 @@ enum StartLedgerCustody {
 }
 
 impl StartPreparation {
+    fn check_script_guard(&self) -> ExecutionOperationResult<()> {
+        if let Some(guard) = &self.script_guard {
+            guard.check()?;
+        }
+        Ok(())
+    }
     fn entry_with_boundary(&self) -> NewChatRegistryEntry {
         let binding = create_preamble_boundary_binding(
             if self.snapshot.is_some() {
@@ -859,6 +870,7 @@ impl StartPreparation {
             .ok_or("Seeded snapshot target is no longer available")?;
         delegated::check_signal(self.signal.as_ref())?;
         delegated::check_signal(Some(context.signal))?;
+        self.check_script_guard()?;
         (context.assert_admission_active)()?;
         let id = &self.entry.id;
         if self.chats.has_chat(id) {
@@ -898,6 +910,7 @@ impl DirectInputPreparation for StartPreparation {
         if let Some(fence) = &self.fence {
             fence.check()?;
         }
+        self.check_script_guard()?;
         delegated::check_signal(self.signal.as_ref())?;
         if let Some(snapshot) = &self.snapshot {
             if self.chats.has_chat(id) {
@@ -943,6 +956,7 @@ impl DirectInputPreparation for StartPreparation {
             }
             delegated::check_signal(self.signal.as_ref())?;
             delegated::check_signal(Some(context.signal))?;
+            self.check_script_guard()?;
             (context.assert_admission_active)()?;
             if self.chats.has_chat(id) {
                 return Err(validation(
@@ -970,6 +984,7 @@ impl DirectInputPreparation for StartPreparation {
         }
         self.settings.ensure_in_normal(id).await?;
         self.chats.flush().await?;
+        self.check_script_guard()?;
         delegated::check_signal(self.signal.as_ref())?;
         (context.assert_admission_active)()?;
         if self.origin == ChatStartOrigin::AgentCommand

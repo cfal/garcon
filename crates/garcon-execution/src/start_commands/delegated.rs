@@ -8,6 +8,7 @@ use super::{
 use crate::{
     accepted_input_handler::ExecutionAggregateError,
     command_project_path::StartProjectUnavailableError,
+    control_state::ScriptControlGuard,
     execution_errors::{execution_domain_error, is_recoverable_preamble_admission_error},
     session_types::{ContextPreparationPhase, assert_execution_admission_open},
     types::PreparedTurnLedger,
@@ -31,6 +32,7 @@ use garcon_contract::{
     chat_id::ChatId,
     chat_parentage::{ChatLineage, ChatLineageKind},
     garcon_agent_result::AgentPreambleRejectionReason,
+    script_permissions::ScriptPermissions,
     start_selection::StartSelectionError,
 };
 use garcon_interface::execution::AgentExecutionAdmission;
@@ -57,6 +59,8 @@ pub(super) struct DelegatedLaunch {
     pub signal: CancellationToken,
     pub ready: oneshot::Receiver<()>,
     pub progress_tasks: TaskTracker,
+    pub script_permissions: ScriptPermissions,
+    pub guard: Option<ScriptControlGuard>,
 }
 
 impl DelegatedStartCommands {
@@ -65,6 +69,26 @@ impl DelegatedStartCommands {
             commands,
             progress_tasks,
         }
+    }
+
+    pub async fn submit_script_start_locked(
+        &self,
+        input: AgentStartRequest<'_>,
+        script_permissions: ScriptPermissions,
+        guard: ScriptControlGuard,
+        signal: &CancellationToken,
+        deadline: f64,
+    ) -> Result<AcceptedAgentStart, AgentStartFailure> {
+        self.commands
+            .submit_agent_command_start_locked(
+                input,
+                signal,
+                deadline,
+                self.progress_tasks.clone(),
+                Some((script_permissions, guard)),
+            )
+            .await
+            .map_err(start_failure)
     }
 }
 
@@ -77,7 +101,13 @@ impl AgentStartCommands for DelegatedStartCommands {
         deadline: f64,
     ) -> Result<AcceptedAgentStart, AgentStartFailure> {
         self.commands
-            .submit_agent_command_start_locked(input, signal, deadline, self.progress_tasks.clone())
+            .submit_agent_command_start_locked(
+                input,
+                signal,
+                deadline,
+                self.progress_tasks.clone(),
+                None,
+            )
             .await
             .map_err(start_failure)
     }
@@ -90,9 +120,23 @@ impl StartCommands {
         signal: &CancellationToken,
         deadline: f64,
         progress_tasks: TaskTracker,
+        approved: Option<(ScriptPermissions, ScriptControlGuard)>,
     ) -> ExecutionOperationResult<AcceptedAgentStart> {
         check_signal(Some(signal))?;
         self.support.require_chat(input.parent_chat_id)?;
+        let parent_policy = self
+            .support
+            .chats
+            .script_policy(input.parent_chat_id)
+            .ok_or("The parent script policy is unavailable")?
+            .script_permissions;
+        let (script_permissions, guard) = match approved {
+            Some((permissions, guard)) => {
+                guard.check()?;
+                (permissions, Some(guard))
+            }
+            None => (parent_policy, None),
+        };
         if self
             .transcript_store
             .existing_current_view(input.parent_chat_id)?
@@ -176,6 +220,8 @@ impl StartCommands {
                     signal: signal.clone(),
                     ready,
                     progress_tasks,
+                    script_permissions,
+                    guard,
                 }),
                 None,
             )

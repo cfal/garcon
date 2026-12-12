@@ -589,6 +589,7 @@ impl StartedChatSurface {
                 scheduled,
                 tickets,
                 providers,
+                script_approvals: self.script_permissions.broker.clone(),
             })?);
         Ok(())
     }

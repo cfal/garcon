@@ -135,7 +135,7 @@ struct Controllers {
 #[derive(Default)]
 pub struct AgentCommandComposition {
     legacy_usage: crate::agent_command_usage::LegacyCommandUsage,
-    pub inter_agent_messages: InterAgentMessageComposition,
+    pub inter_agent_messages: Rc<InterAgentMessageComposition>,
     controllers: OnceCell<Controllers>,
     tasks: TaskTracker,
 }

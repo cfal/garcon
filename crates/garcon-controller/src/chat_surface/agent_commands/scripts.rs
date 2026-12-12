@@ -5,7 +5,8 @@ use garcon_base::{keyed_lock::LockAborted, subscription::Subscription};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     script_invocations::{
-        ScriptInvocation, ScriptInvocationOrigin, ScriptInvocationPorts, ScriptInvocations,
+        ScriptDisclosureGuard, ScriptHostOutcome, ScriptHostRequest, ScriptInvocation,
+        ScriptInvocationOrigin, ScriptInvocationPorts, ScriptInvocations,
     },
     script_state::ScriptStateStore,
     store::{ChatRegistry, RegistryEvent},
@@ -37,6 +38,10 @@ use garcon_stores::settings::SettingsStore;
 use tokio_util::sync::CancellationToken;
 
 use crate::execution::ExecutionHandles;
+use crate::script_permissions::broker::ScriptApprovalBroker;
+
+mod operations;
+use operations::Operations;
 
 const MAX_FOLLOW_UPS: usize = 5;
 const MAX_REPLY_CHAINS: usize = 1024;
@@ -123,6 +128,7 @@ struct Ports {
     ledger: Rc<TranscriptLedgerService>,
     coordinator: Rc<ChatExecutionCoordinator>,
     chains: RefCell<HashMap<String, ReplyChain>>,
+    operations: Operations,
 }
 
 impl Ports {
@@ -160,6 +166,10 @@ impl ScriptInvocationPorts for Ports {
         self.scope.allows(origin, ScriptPermissionKey::Persist)
     }
 
+    async fn call(&self, request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
+        self.operations.call(request).await
+    }
+
     async fn step(
         &self,
         origin: &ScriptInvocationOrigin,
@@ -184,6 +194,7 @@ impl ScriptInvocationPorts for Ports {
         &self,
         invocation: &ScriptInvocation,
         result: ScriptResultEnvelope,
+        disclosures: Vec<ScriptDisclosureGuard>,
         signal: &CancellationToken,
     ) -> ExecutorResult<()> {
         let origin = &invocation.origin;
@@ -223,7 +234,11 @@ impl ScriptInvocationPorts for Ports {
         let guard = ScriptControlGuard::new({
             let scope = self.scope.clone();
             let origin = origin.clone();
-            move || !chain.is_cancelled() && scope.is_current(&origin)
+            move || {
+                !chain.is_cancelled()
+                    && scope.is_current(&origin)
+                    && disclosures.iter().all(|guard| guard())
+            }
         });
         self.coordinator
             .deliver_script_control_input(
@@ -247,25 +262,49 @@ impl ScriptInvocationPorts for Ports {
 }
 
 impl ChatScripts {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "compose existing chat, executor and permission ports without introducing new ownership"
+    )]
     pub(super) fn bind(
         execution: &ExecutionHandles,
         ownership: Rc<AgentOwnershipJournal>,
         store: Rc<TranscriptLedgerStore>,
         ledger: Rc<TranscriptLedgerService>,
         settings: Rc<SettingsStore>,
+        approvals: Rc<ScriptApprovalBroker>,
+        messages: Rc<garcon_chats::agent_command_composition::InterAgentMessageComposition>,
+        starts: Rc<garcon_execution::start_commands::DelegatedStartCommands>,
+        selection: Rc<garcon_execution::agent_start_selection_service::AgentStartSelectionService>,
+        ids: Rc<garcon_chats::chat_id_allocator::ChatIdAllocator>,
     ) -> Self {
         let chats = execution.session_commands.support.chats.clone();
+        let scope = Rc::new(Scope {
+            chats: chats.clone(),
+            ownership,
+            store,
+            executors: execution.runtime.manager.clone(),
+            settings,
+        });
         let ports = Rc::new(Ports {
-            scope: Rc::new(Scope {
-                chats: chats.clone(),
-                ownership,
-                store,
-                executors: execution.runtime.manager.clone(),
-                settings,
-            }),
+            scope: scope.clone(),
             ledger: ledger.clone(),
             coordinator: execution.runtime.coordinator.clone(),
             chains: RefCell::default(),
+            operations: Operations {
+                scope,
+                approvals,
+                messages,
+                starts,
+                selection,
+                ids,
+                chat_lock: execution
+                    .session_commands
+                    .support
+                    .chat_mutation_lock
+                    .clone(),
+                directory: execution.runtime.directory.clone(),
+            },
         });
         let driver = ScriptInvocations::with_persist(
             ports.clone(),

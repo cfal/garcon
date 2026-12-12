@@ -62,6 +62,7 @@ pub(super) struct AgentCommandRuntimeOptions<'a> {
     pub scheduled: &'a Rc<ScheduledPrompts>,
     pub tickets: Rc<TicketRuntime>,
     pub providers: Rc<ApiProviderService>,
+    pub script_approvals: Rc<crate::script_permissions::broker::ScriptApprovalBroker>,
 }
 
 impl AgentCommandRuntime {
@@ -103,6 +104,14 @@ impl AgentCommandRuntime {
         let execution = options.execution;
         let support = &execution.session_commands.support;
         let chats = &support.chats;
+        let starts = Rc::new(DelegatedStartCommands::new(
+            execution.start_commands.clone(),
+            self.commands.tasks(),
+        ));
+        let selection = Rc::new(AgentStartSelectionService {
+            agents: execution.runtime.catalog.clone(),
+            api_providers: options.providers.clone(),
+        });
         self.scripts
             .set(ChatScripts::bind(
                 execution,
@@ -110,6 +119,11 @@ impl AgentCommandRuntime {
                 options.store.clone(),
                 options.ledger.clone(),
                 options.settings.clone(),
+                options.script_approvals,
+                self.commands.inter_agent_messages.clone(),
+                starts.clone(),
+                selection.clone(),
+                options.chat_ids.clone(),
             ))
             .map_err(|_| "Script commands are already initialized")?;
         let queue = Rc::new(AgentCommandQueue(execution.runtime.coordinator.clone()));
@@ -140,14 +154,8 @@ impl AgentCommandRuntime {
                 let settings = options.settings.clone();
                 move || settings.snapshot().execution_defaults.clone()
             }),
-            selection: Rc::new(AgentStartSelectionService {
-                agents: execution.runtime.catalog.clone(),
-                api_providers: options.providers,
-            }),
-            start_commands: Rc::new(DelegatedStartCommands::new(
-                execution.start_commands.clone(),
-                self.commands.tasks(),
-            )),
+            selection,
+            start_commands: starts,
             resume_commands: execution.session_commands.clone(),
             stop_commands: Rc::new(DelegatedStopCommands::new(
                 chats.clone(),

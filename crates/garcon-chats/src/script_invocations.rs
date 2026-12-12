@@ -20,8 +20,8 @@ use garcon_contract::{
     script_frame::ScriptFrameError,
     script_permissions::{ScriptPermissions, ScriptTurnProfile},
     script_result::{
-        MAX_SCRIPT_DIAGNOSTIC_BYTES, ScriptErrorPhase, ScriptPersistStatus, ScriptResultEnvelope,
-        ScriptResultError,
+        MAX_SCRIPT_DIAGNOSTIC_BYTES, ScriptEffect, ScriptErrorPhase, ScriptPersistStatus,
+        ScriptResultEnvelope, ScriptResultError,
     },
 };
 use garcon_interface::resources::{AgentResourceScope, ExecutorCallOptions, ExecutorResult};
@@ -57,11 +57,58 @@ pub struct ScriptInvocation {
     pub source: Result<String, ScriptFrameError>,
 }
 
+pub type ScriptDisclosureGuard = Rc<dyn Fn() -> bool>;
+
+pub struct ScriptHostRequest<'a> {
+    pub invocation: &'a ScriptInvocation,
+    pub call: ScriptCall,
+    pub index: u32,
+    pub deadline: Instant,
+    pub approval_deadline: Instant,
+    pub signal: &'a CancellationToken,
+}
+
+pub struct ScriptHostOutcome {
+    pub answer: Result<ScriptCallResult, ScriptResultError>,
+    pub effect: Option<ScriptEffect>,
+    pub disclosure: Option<ScriptDisclosureGuard>,
+}
+
+impl ScriptHostOutcome {
+    pub fn disabled() -> Self {
+        Self {
+            answer: Err(diagnostic(
+                ScriptErrorPhase::Host,
+                "PERMISSION_DENIED",
+                "This script operation is disabled.",
+            )),
+            effect: None,
+            disclosure: None,
+        }
+    }
+}
+
+#[derive(Default)]
+struct HostEvidence {
+    effects: Vec<ScriptEffect>,
+    disclosures: Vec<ScriptDisclosureGuard>,
+}
+
+impl HostEvidence {
+    fn disclosed(&self) -> bool {
+        self.disclosures.iter().all(|guard| guard())
+    }
+}
+
 #[async_trait(?Send)]
 pub trait ScriptInvocationPorts {
     fn is_current(&self, origin: &ScriptInvocationOrigin) -> bool;
     fn allows_chat_id(&self, origin: &ScriptInvocationOrigin) -> bool;
     fn allows_persist(&self, origin: &ScriptInvocationOrigin) -> bool;
+
+    async fn call(&self, _request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
+        ScriptHostOutcome::disabled()
+    }
 
     async fn step(
         &self,
@@ -74,6 +121,7 @@ pub trait ScriptInvocationPorts {
         &self,
         invocation: &ScriptInvocation,
         result: ScriptResultEnvelope,
+        disclosures: Vec<ScriptDisclosureGuard>,
         signal: &CancellationToken,
     ) -> ExecutorResult<()>;
 }
@@ -225,7 +273,9 @@ impl ScriptInvocations {
                 (pending, signal)
             };
             let result = contain_future("chat.script", self.run_one(pending, &signal)).await;
-            signal.cancel();
+            if !matches!(&result, Ok(Ok(()))) {
+                signal.cancel();
+            }
             let logger = create_logger("chat:script");
             match result {
                 Ok(Ok(())) => {}
@@ -254,9 +304,10 @@ impl ScriptInvocations {
         if !current() {
             return Ok(());
         }
-        let (result, persist) = match invocation.source.as_deref() {
+        let mut evidence = HostEvidence::default();
+        let (mut result, persist) = match invocation.source.as_deref() {
             Ok(source) => {
-                self.evaluate_with_persist(origin, source, signal, deadline)
+                self.evaluate_with_persist(&invocation, source, signal, deadline, &mut evidence)
                     .await
             }
             Err(error) => (
@@ -273,26 +324,45 @@ impl ScriptInvocations {
         }
         let view = origin.view_id.to_string();
         let ordinal = invocation.ordinal;
+        if !evidence.disclosed() {
+            result = Err(disclosure_revoked());
+        }
         let result = match result {
             Ok(value) => ScriptResultEnvelope::success(view, ordinal, value, persist),
-            Err(error) => ScriptResultEnvelope::failure(view, ordinal, error, persist),
-        };
-        self.ports.finish(&invocation, result, signal).await
+            Err(error) => ScriptResultEnvelope::failure(
+                view,
+                ordinal,
+                error,
+                if persist == ScriptPersistStatus::Committed {
+                    ScriptPersistStatus::Unknown
+                } else {
+                    persist
+                },
+            ),
+        }
+        .with_effects(evidence.effects);
+        self.ports
+            .finish(&invocation, result, evidence.disclosures, signal)
+            .await
     }
 
     async fn evaluate_with_persist(
         &self,
-        origin: &ScriptInvocationOrigin,
+        invocation: &ScriptInvocation,
         source: &str,
         signal: &CancellationToken,
         deadline: Instant,
+        evidence: &mut HostEvidence,
     ) -> (Result<ScriptReturn, ScriptResultError>, ScriptPersistStatus) {
+        let origin = &invocation.origin;
         let Some(store) = self
             .persist
             .as_ref()
             .filter(|_| self.ports.allows_persist(origin))
         else {
-            let evaluated = self.evaluate(origin, source, signal, deadline, None).await;
+            let evaluated = self
+                .evaluate(invocation, source, signal, deadline, None, evidence)
+                .await;
             return (
                 evaluated.map(|(result, _)| result),
                 ScriptPersistStatus::Unchanged,
@@ -317,11 +387,12 @@ impl ScriptInvocations {
         };
         let (value, Some(data)) = (match self
             .evaluate(
-                origin,
+                invocation,
                 source,
                 signal,
                 deadline,
                 Some(snapshot.data.clone()),
+                evidence,
             )
             .await
         {
@@ -330,6 +401,9 @@ impl ScriptInvocations {
         }) else {
             return (Err(invalid_reply()), ScriptPersistStatus::Discarded);
         };
+        if !evidence.disclosed() {
+            return (Err(disclosure_revoked()), ScriptPersistStatus::Discarded);
+        }
         if data == snapshot.data {
             return (Ok(value), ScriptPersistStatus::Unchanged);
         }
@@ -340,11 +414,13 @@ impl ScriptInvocations {
             let signal = signal.clone();
             let ports = self.ports.clone();
             let origin = origin.clone();
+            let disclosures = evidence.disclosures.clone();
             move || {
                 !signal.is_cancelled()
                     && !origin.lifetime.is_cancelled()
                     && Instant::now() < deadline
                     && ports.is_current(&origin)
+                    && disclosures.iter().all(|guard| guard())
             }
         });
         match store
@@ -358,12 +434,15 @@ impl ScriptInvocations {
 
     async fn evaluate(
         &self,
-        origin: &ScriptInvocationOrigin,
+        invocation: &ScriptInvocation,
         source: &str,
         signal: &CancellationToken,
-        deadline: Instant,
+        mut deadline: Instant,
         persist: Option<ScriptObject>,
+        evidence: &mut HostEvidence,
     ) -> Result<(ScriptReturn, Option<ScriptObject>), ScriptResultError> {
+        let origin = &invocation.origin;
+        let approval_deadline = deadline + Duration::from_secs(300);
         let persist_enabled = persist.is_some();
         let mut request = ScriptStepRequest {
             version: SCRIPT_VERSION,
@@ -384,6 +463,9 @@ impl ScriptInvocations {
                     "CANCELLED",
                     "The script origin changed.",
                 ));
+            }
+            if !evidence.disclosed() {
+                return Err(disclosure_revoked());
             }
             if Instant::now() >= deadline {
                 return Err(deadline_error());
@@ -447,12 +529,30 @@ impl ScriptInvocations {
                                 chat_id: origin.ledger_key.chat_id().to_owned(),
                             }
                         }
-                        _ => {
-                            return Err(diagnostic(
-                                ScriptErrorPhase::Host,
-                                "PERMISSION_DENIED",
-                                "This script operation is disabled.",
-                            ));
+                        other => {
+                            let started = Instant::now();
+                            let outcome = self
+                                .ports
+                                .call(ScriptHostRequest {
+                                    invocation,
+                                    call: other,
+                                    index,
+                                    deadline,
+                                    approval_deadline,
+                                    signal,
+                                })
+                                .await;
+                            deadline = (deadline + started.elapsed()).min(approval_deadline);
+                            if let Some(effect) = outcome.effect {
+                                if effect.index() != index {
+                                    return Err(invalid_reply());
+                                }
+                                evidence.effects.push(effect);
+                            }
+                            if let Some(disclosure) = outcome.disclosure {
+                                evidence.disclosures.push(disclosure);
+                            }
+                            outcome.answer?
                         }
                     };
                     request.answers.push(ScriptAnswer {
@@ -497,6 +597,14 @@ impl ScriptInvocations {
             }
         }
     }
+}
+
+fn disclosure_revoked() -> ScriptResultError {
+    diagnostic(
+        ScriptErrorPhase::Host,
+        "PERMISSION_DENIED",
+        "The script grant is no longer current.",
+    )
 }
 
 fn diagnostic(phase: ScriptErrorPhase, code: &str, message: &str) -> ScriptResultError {

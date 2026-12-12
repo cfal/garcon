@@ -61,6 +61,7 @@ impl ScriptInvocationPorts for Fake {
         &self,
         invocation: &ScriptInvocation,
         result: ScriptResultEnvelope,
+        _disclosures: Vec<ScriptDisclosureGuard>,
         _signal: &CancellationToken,
     ) -> ExecutorResult<()> {
         self.results.borrow_mut().push((invocation.ordinal, result));
