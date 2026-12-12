@@ -1,6 +1,8 @@
 use garcon_contract::{chat_types::ToolUseChatMessage, workflows::WorkflowRunOrigin};
 use garcon_ledger::contracts::{LedgerPermissionLifecycle, LedgerPermissionTool};
-use garcon_stores::workflows::records::PublishRequest;
+use garcon_stores::workflows::records::{PublishRequest, ReconcileRequest, Settlement};
+
+use crate::workflows::projection::run_page_view;
 
 use super::*;
 
@@ -441,18 +443,31 @@ fn worker_loss_during_timeout_interrupt_stays_unknown_until_abandoned() {
             );
             assert!(failed.outstanding.can_abandon);
             let operation = harness.operations().await.remove(0);
-            let abandoned = harness
+            let abandon = AbandonRequest {
+                receipt: receipt("abandon-lost-worker-review"),
+                run_id: RUN.into(),
+                operation_id: operation.id,
+                attempt: 1,
+                expected_version: failed.summary.journal_version,
+            };
+            let abandoned = harness.journal.abandon(abandon.clone()).await.unwrap();
+            assert_eq!(abandoned.run.status, RunStatus::Abandoned);
+            harness
                 .journal
-                .abandon(AbandonRequest {
-                    receipt: receipt("abandon-lost-worker-review"),
-                    run_id: RUN.into(),
-                    operation_id: operation.id,
-                    attempt: 1,
-                    expected_version: failed.summary.journal_version,
+                .reconcile(ReconcileRequest {
+                    run_id: abandon.run_id.clone(),
+                    operation_id: abandon.operation_id.clone(),
+                    attempt: abandon.attempt,
+                    settlement: Settlement::Failed {
+                        reason: "Synthetic late provider terminal.".into(),
+                    },
                 })
                 .await
                 .unwrap();
-            assert_eq!(abandoned.run.status, RunStatus::Abandoned);
+            assert_eq!(
+                harness.journal.abandon(abandon).await.unwrap().result,
+                abandoned.result
+            );
             assert!(
                 !harness
                     .journal
@@ -464,4 +479,116 @@ fn worker_loss_during_timeout_interrupt_stays_unknown_until_abandoned() {
             harness.close().await;
         });
     }
+}
+
+#[test]
+fn late_settlement_revokes_stale_abandon_for_the_exact_unknown_attempt() {
+    on_local(async {
+        let harness = Harness::open().await;
+        let source = super::bounds::parallel_writers(3);
+        start_pr(&harness, &source, WorkflowSemanticsVersion::V1, 3, "a").await;
+        harness.managed.reply(Reply::Uncertain);
+        harness.managed.reply(Reply::Uncertain);
+        harness.driver.wake(RUN);
+        harness.until_dispatched(3).await;
+        let attempts = harness
+            .until_attempts("two uncertain turns with a claimed sibling", |attempts| {
+                attempts
+                    .iter()
+                    .filter(|attempt| attempt.status == AttemptStatus::Unknown)
+                    .count()
+                    == 2
+                    && attempts
+                        .iter()
+                        .any(|attempt| attempt.status == AttemptStatus::Claimed)
+            })
+            .await;
+        let unknown = attempts
+            .iter()
+            .find(|attempt| attempt.status == AttemptStatus::Unknown)
+            .unwrap();
+        let turn = (0..3)
+            .map(|index| harness.managed.dispatched(index).turn)
+            .find(|turn| turn.turn_id == unknown.reservation.as_ref().unwrap().turn_id)
+            .unwrap();
+        request_permission(&harness.managed, &turn);
+        advance(Duration::from_secs(30 * 60)).await;
+        until("interrupt of the timed-out unknown turn", || {
+            harness.managed.stops() == [turn.clone()]
+        })
+        .await;
+        let page = harness
+            .journal
+            .run_page(RUN.into(), None)
+            .await
+            .unwrap()
+            .unwrap();
+        let before = run_page_view(&page);
+        let trace = before
+            .trace
+            .iter()
+            .find(|op| op.id == unknown.operation_id)
+            .unwrap();
+        assert_eq!(trace.attempts[0].outstanding_unknown, Some(true));
+        assert!(before.outstanding.can_abandon);
+        let stale = AbandonRequest {
+            receipt: receipt("abandon-stale-dialog"),
+            run_id: RUN.into(),
+            operation_id: unknown.operation_id.clone(),
+            attempt: unknown.number,
+            expected_version: page.detail.summary.journal_version,
+        };
+
+        harness
+            .managed
+            .succeed(&turn, "Synthetic late provider output.");
+        harness
+            .until_attempts("definite late evidence", |attempts| {
+                attempts.iter().any(|attempt| {
+                    attempt.operation_id == unknown.operation_id && attempt.late_outcome.is_some()
+                })
+            })
+            .await;
+        let page = harness
+            .journal
+            .run_page(RUN.into(), None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(page.detail.summary.journal_version, stale.expected_version);
+        let view = run_page_view(&page);
+        let trace = view
+            .trace
+            .iter()
+            .find(|op| op.id == unknown.operation_id)
+            .unwrap();
+        let attempt = serde_json::to_value(&trace.attempts[0]).unwrap();
+        assert_eq!(attempt["status"], "unknown");
+        assert_eq!(attempt["outstandingUnknown"], false);
+        assert_eq!(view.outstanding.unknown_attempts, 1);
+        assert!(view.outstanding.can_abandon);
+        assert_eq!(
+            view.trace
+                .iter()
+                .flat_map(|op| &op.attempts)
+                .filter(|attempt| attempt.outstanding_unknown == Some(true))
+                .count(),
+            1
+        );
+        assert!(view.result.is_none());
+        assert_eq!(
+            harness.journal.abandon(stale).await.unwrap_err().kind,
+            WorkflowStoreErrorKind::Conflict
+        );
+        assert_eq!(harness.run().await.summary.status, RunStatus::Failed);
+        assert!(
+            harness
+                .attempts()
+                .await
+                .iter()
+                .any(|attempt| attempt.status == AttemptStatus::Claimed)
+        );
+        assert_eq!(harness.managed.stops(), [turn]);
+        harness.close().await;
+    });
 }

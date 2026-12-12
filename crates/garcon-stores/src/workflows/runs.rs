@@ -5,19 +5,16 @@ use garcon_contract::workflows::{
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::{
-    codes::{
-        read_attempt_status, read_operation_kind, read_operation_status, read_run_status,
-        run_status,
-    },
+    codes::{read_operation_kind, read_operation_status, read_run_status, run_status},
     definitions::{page, put_bundle, revision, upper},
     errors::{FaultResult, conflict, invalid, limit_reached, not_found, stale_version},
     limits::{MAX_LAUNCH_BUDGET, MAX_LIVE_RUNS, MAX_SNAPSHOT_BYTES},
     receipts::with_receipt,
     records::{
-        AbandonRequest, AbandonedRun, ArchiveRequest, ArchivedRun, AttemptRef, AttemptStatus,
-        BudgetExtended, BudgetUsage, Cursor, ExtendBudgetRequest, JournalEventKind, Page,
-        RunAttention, RunBudget, RunDetail, RunFilter, RunMark, RunOutstanding, RunSnapshot,
-        RunSource, RunStatus, RunSummary, StartRunRequest, StartedRun, StopRequest, StoppedRun,
+        AbandonRequest, AbandonedRun, ArchiveRequest, ArchivedRun, AttemptRef, BudgetExtended,
+        BudgetUsage, Cursor, ExtendBudgetRequest, JournalEventKind, Page, RunAttention, RunBudget,
+        RunDetail, RunFilter, RunMark, RunOutstanding, RunSnapshot, RunSource, RunStatus,
+        RunSummary, StartRunRequest, StartedRun, StopRequest, StoppedRun,
     },
     store::{
         Changes, RESERVATION_COLUMNS, append_event, json_column, optional_json_column, reservation,
@@ -528,16 +525,17 @@ pub(crate) fn abandon(
                 state.journal_version,
             ));
         }
-        let status: Option<AttemptStatus> = db
-            .prepare_cached(
-                "SELECT status FROM workflow_attempts WHERE run_id = ? AND operation_id = ? AND number = ?",
-            )?
-            .query_row(
-                params![request.run_id, request.operation_id, request.attempt],
-                |row| read_attempt_status(row, 0),
-            )
-            .optional()?;
-        if status != Some(AttemptStatus::Unknown) {
+        let outstanding = db
+            .prepare_cached(&format!(
+                "SELECT 1 FROM workflow_attempts
+                 WHERE run_id = ? AND operation_id = ? AND number = ? AND {OUTSTANDING_UNKNOWN}"
+            ))?
+            .exists(params![
+                request.run_id,
+                request.operation_id,
+                request.attempt
+            ])?;
+        if !outstanding {
             return Err(conflict("The attempt is no longer in an unknown state."));
         }
         let mark = RunMark {

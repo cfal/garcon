@@ -213,6 +213,9 @@ fn trace_operation(linked: &LinkedOperation) -> WorkflowTraceOperation {
             .map(|attempt| WorkflowTraceAttempt {
                 number: attempt.number,
                 status: attempt_status(attempt.status),
+                outstanding_unknown: Some(
+                    attempt.status == AttemptStatus::Unknown && attempt.late_outcome.is_none(),
+                ),
                 chat_id: attempt
                     .reservation
                     .as_ref()

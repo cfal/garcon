@@ -430,6 +430,12 @@ return workflow {
         assert_eq!(check.status, operation_status);
         assert_eq!(check.result, None);
         assert_eq!(check.attempts[0].reason.as_deref(), Some(reason));
+        assert!(
+            serde_json::to_value(&check.attempts[0])
+                .unwrap()
+                .get("outstandingUnknown")
+                .is_none()
+        );
     }
     let blank = simulate(&request(
         REVIEW_LOOP,

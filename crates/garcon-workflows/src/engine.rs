@@ -1224,6 +1224,7 @@ impl Engine {
         let settled = WorkflowTraceAttempt {
             number,
             status,
+            outstanding_unknown: None,
             chat_id: None,
             reason: reason.map(str::to_owned),
         };

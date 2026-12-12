@@ -458,6 +458,8 @@ pub struct WorkflowTraceAttempt {
     pub number: u32,
     pub status: WorkflowOperationStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outstanding_unknown: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
