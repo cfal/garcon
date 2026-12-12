@@ -661,6 +661,67 @@ mod tests {
     }
 
     #[test]
+    fn failed_baseline_and_paused_claim_cannot_admit_a_run() {
+        let root = tempfile::tempdir().unwrap();
+        let store = PullRequestReviewStore::open(root.path()).unwrap();
+        let connection = connect(&store, vec![]);
+        let trigger = store
+            .enable_pull_request_trigger(approve(&connection, config()), None)
+            .unwrap();
+        let captured = (&trigger).into();
+        store
+            .fail_browser_scan(
+                connection.clone(),
+                PullRequestReviewScanStatus::Failed,
+                "Synthetic network failure".into(),
+            )
+            .unwrap();
+        assert!(
+            store
+                .observe_pull_request_trigger(
+                    "repo",
+                    connection.scan.scanned_at.as_deref().unwrap(),
+                    &captured
+                )
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            !store
+                .require_pull_request_trigger(&trigger.id)
+                .unwrap()
+                .baseline_established
+        );
+
+        assert!(observe(&store, NOW + 1, list(vec![])).is_none());
+        let claim = observe(&store, NOW + 2, list(vec![pull(42, &"a".repeat(40))])).unwrap();
+        let scanned_at = garcon_js::clock::to_iso_string(NOW + 2).unwrap();
+        assert!(
+            store
+                .pull_request_claim_context(&claim, &scanned_at)
+                .unwrap()
+                .is_some()
+        );
+        store
+            .pause_pull_request_trigger(&trigger.id, trigger.generation)
+            .unwrap();
+        assert!(
+            store
+                .pull_request_claim_context(&claim, &scanned_at)
+                .unwrap()
+                .is_none()
+        );
+        store
+            .settle_pull_request_claim(&claim, PullRequestClaimOutcome::Refused)
+            .unwrap();
+        let view = store
+            .require_pull_request_trigger_view(&trigger.id)
+            .unwrap();
+        assert_eq!(view.remaining_firings, 2);
+        assert!(!view.pending_claim);
+    }
+
+    #[test]
     fn another_executor_cannot_enroll_the_same_repository_in_legacy_reviews() {
         use crate::pull_request_reviews::test_fixtures::{pending_scan, repository};
         use garcon_contract::pull_request_reviews::PullRequestReviewNewChatTarget;

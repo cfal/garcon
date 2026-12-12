@@ -235,18 +235,20 @@ impl PullRequestTriggers {
             .await?;
             return Ok(true);
         }
+        let posting = generation.child_token();
+        let _cancel_on_drop = posting.clone().drop_guard();
         let dispatch = reviews.post_workflow_review(
             &connection,
             &work.claim.event,
             actor.clone(),
             &review,
-            &generation,
+            &posting,
         );
         tokio::pin!(dispatch);
         let attempt = tokio::select! {
             biased;
             () = stop.cancelled() => {
-                generation.cancel();
+                posting.cancel();
                 dispatch.await
             }
             result = &mut dispatch => result,

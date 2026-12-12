@@ -468,6 +468,7 @@ impl ObservePullRequestScan for PullRequestTriggers {
         }
         let (connection_id, scanned_at) = (connection_id.to_owned(), scanned_at.to_owned());
         let work_signal = generation.child_token();
+        let _cancel_on_drop = work_signal.clone().drop_guard();
         let durable_signal = work_signal.clone();
         let next = permit
             .write(move |store| {
