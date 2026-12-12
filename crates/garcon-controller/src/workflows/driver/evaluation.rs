@@ -2,12 +2,10 @@ use std::collections::BTreeMap;
 
 use garcon_contract::workflows::{
     WorkflowBundle, WorkflowData, WorkflowDiagnostic, WorkflowObservationKind,
-    WorkflowOperationStatus, WorkflowSeverity,
+    WorkflowOperationStatus, WorkflowSemanticsVersion, WorkflowSeverity,
 };
 use garcon_stores::workflows::records::{JournalCommit, JournalEvent, OperationRecord};
-use garcon_workflows::{
-    Bundle, Domain, EvaluationRequest, EvaluationStatus, Interrupt, Limits, SEMANTICS_VERSION,
-};
+use garcon_workflows::{Bundle, Domain, EvaluationRequest, EvaluationStatus, Interrupt, Limits};
 
 use super::super::replay::{commit_frontier, history};
 
@@ -38,9 +36,14 @@ pub(super) enum LiveReply {
 }
 
 pub(super) fn evaluate_live(job: LiveJob, interrupt: &Interrupt) -> LiveReply {
-    if job.evaluator_version != SEMANTICS_VERSION {
+    let Some(semantics) = WorkflowSemanticsVersion::from_tag(&job.evaluator_version) else {
         return LiveReply::Blocked(blocked(
             "The run was launched with a workflow evaluator this controller does not support.",
+        ));
+    };
+    if job.bundle.semantics_version != semantics {
+        return LiveReply::Blocked(blocked(
+            "The pinned workflow bundle and run disagree about evaluator semantics.",
         ));
     }
     let bundle = match Bundle::capture(&job.bundle, &Limits::SERVER) {

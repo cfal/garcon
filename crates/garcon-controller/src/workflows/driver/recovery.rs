@@ -5,6 +5,7 @@ use super::WorkflowDriver;
 
 impl WorkflowDriver {
     pub(crate) async fn recover(&self, opened: &OpenedJournal) {
+        self.start_timers();
         if !opened.recovered.is_empty() {
             self.logger.info(&format!(
                 "{} workflow attempts were claimed before restart and are now unknown",

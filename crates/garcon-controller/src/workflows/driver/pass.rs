@@ -200,6 +200,12 @@ impl WorkflowDriver {
                         .into_iter()
                         .filter(|operation| ids.contains(&operation.id))
                         .collect();
+                    if admitted
+                        .iter()
+                        .any(|operation| operation.kind == WorkflowOperationKind::Timer)
+                    {
+                        self.timer_changed.notify_one();
+                    }
                 }
                 Ok(CommitOutcome::Mismatch { operation_id, .. }) => {
                     self.logger.warn(&format!(

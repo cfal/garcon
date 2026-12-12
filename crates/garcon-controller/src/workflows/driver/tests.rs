@@ -19,7 +19,7 @@ use garcon_contract::{
     start_selection::{ResolvedModelSelection, ResolvedStartSelection},
     workflows::{
         WorkflowBundle, WorkflowCause, WorkflowData, WorkflowOperationKind,
-        WorkflowOperationStatus, WorkflowTarget, WorkflowValidateRequest,
+        WorkflowOperationStatus, WorkflowSemanticsVersion, WorkflowTarget, WorkflowValidateRequest,
     },
 };
 use garcon_execution::managed_operation::{
@@ -42,7 +42,7 @@ use garcon_stores::workflows::{
     },
     store::WorkflowStoreOptions,
 };
-use garcon_workflows::{Interrupt, SEMANTICS_VERSION, bundle_digest};
+use garcon_workflows::{Interrupt, bundle_digest};
 use serde_json::json;
 use tokio::{
     sync::{mpsc, oneshot},
@@ -62,11 +62,13 @@ mod bounds;
 mod races;
 mod recovery;
 mod signals;
+mod timers;
 
 const RUN: &str = "run-1";
 const EXECUTOR: &str = "local";
 const WAIT_STEP: Duration = Duration::from_millis(5);
 const WAIT_STEPS: usize = 2_000;
+const START_MS: i64 = 1_735_776_000_000;
 
 const ONE_AGENT: &str = r#"
 local write = agent { id = "write", prompt = "Draft." }
@@ -557,6 +559,7 @@ pub(super) struct Harness {
     managed: Rc<FakeManaged>,
     admission: Rc<FakeAdmission>,
     allocation_fails: Rc<Cell<bool>>,
+    clock: Rc<ManualClock>,
     driver: Rc<WorkflowDriver>,
 }
 
@@ -582,7 +585,11 @@ async fn open_journal(dir: &Path) -> (Rc<WorkflowJournal>, OpenedJournal) {
     (Rc::new(journal), opened)
 }
 
-fn compose(journal: &Rc<WorkflowJournal>, budget: Option<EvaluationBudget>) -> Composed {
+fn compose(
+    journal: &Rc<WorkflowJournal>,
+    budget: Option<EvaluationBudget>,
+    clock: Rc<ManualClock>,
+) -> Composed {
     let managed = Rc::new(FakeManaged {
         journal: journal.clone(),
         replies: RefCell::default(),
@@ -601,6 +608,7 @@ fn compose(journal: &Rc<WorkflowJournal>, budget: Option<EvaluationBudget>) -> C
     let next_id = Rc::new(Cell::new(0u64));
     let deps = DriverDeps {
         journal: journal.clone(),
+        clock,
         managed: managed.clone(),
         admission: admission.clone(),
         allocate_chat_id: Rc::new({
@@ -647,18 +655,20 @@ impl Harness {
         journal: Rc<WorkflowJournal>,
         budget: Option<EvaluationBudget>,
     ) -> Self {
+        let clock = Rc::new(ManualClock::new(START_MS));
         let Composed {
             driver,
             managed,
             admission,
             allocation_fails,
-        } = compose(&journal, budget);
+        } = compose(&journal, budget, clock.clone());
         Self {
             dir,
             journal,
             managed,
             admission,
             allocation_fails,
+            clock,
             driver,
         }
     }
@@ -676,9 +686,19 @@ impl Harness {
     }
 
     async fn start(&self, source: &str, launches: u32) {
+        self.start_version(source, launches, WorkflowSemanticsVersion::V1)
+            .await;
+    }
+
+    async fn start_version(
+        &self,
+        source: &str,
+        launches: u32,
+        semantics_version: WorkflowSemanticsVersion,
+    ) {
         let bundle = WorkflowBundle {
             entry: "main.lua".into(),
-            semantics_version: Default::default(),
+            semantics_version,
             files: BTreeMap::from([("main.lua".into(), source.into())]),
         };
         let digest = bundle_digest(&bundle);
@@ -703,7 +723,7 @@ impl Harness {
                 },
                 snapshot: RunSnapshot {
                     snapshot_version: 1,
-                    evaluator_version: SEMANTICS_VERSION.into(),
+                    evaluator_version: semantics_version.as_str().into(),
                     bundle_digest: digest,
                     target: WorkflowTarget {
                         executor_id: EXECUTOR.into(),

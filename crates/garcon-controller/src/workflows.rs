@@ -189,7 +189,14 @@ impl WorkflowFeatures {
             .executor_references
             .set(chats.retain_executor_references().clone());
         let live = journal.opened.map(|(journal, opened)| {
-            compose_live(chats, journal, opened, chat_ids, launch.clone())
+            compose_live(
+                chats,
+                journal,
+                opened,
+                chat_ids,
+                launch.clone(),
+                clock.clone(),
+            )
         });
         guard_executor_removal(chats, live.clone());
         let runs = match &live {
@@ -271,6 +278,7 @@ fn compose_live(
     opened: OpenedJournal,
     chat_ids: Rc<ChatIdAllocator>,
     launch: Rc<dyn LaunchContext>,
+    clock: Rc<dyn Clock>,
 ) -> Rc<LiveWorkflows> {
     let observer = ManagedTurnObserver::new(
         chats.registry(),
@@ -289,6 +297,7 @@ fn compose_live(
     let registry = chats.registry();
     let driver = WorkflowDriver::new(DriverDeps {
         journal: journal.clone(),
+        clock,
         managed,
         admission: Rc::new(WorkspaceLaunchAdmission { launch }) as Rc<dyn LaunchAdmission>,
         allocate_chat_id: Rc::new(move || chat_ids.allocate(|id| registry.has_chat(id))),
