@@ -1,8 +1,10 @@
-use crate::{chat_types::AssistantMessage, garcon_workflow_signal::CodeFence};
+use crate::{
+    chat_types::AssistantMessage, garcon_workflow_signal::CodeFence,
+    script::SCRIPT_MAX_SOURCE_BYTES,
+};
 
 const OPEN: &str = "<garcon-script>";
 const CLOSE: &str = "</garcon-script>";
-pub const SCRIPT_SOURCE_MAX_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScriptFrameError {
@@ -124,7 +126,7 @@ pub fn extract_script(message: &AssistantMessage) -> Option<ScriptFrame<'_>> {
     } else {
         raw
     };
-    let source = if source.len() > SCRIPT_SOURCE_MAX_BYTES {
+    let source = if source.len() > SCRIPT_MAX_SOURCE_BYTES {
         Err(ScriptFrameError::TooLarge)
     } else if source.trim().is_empty()
         || source.contains('\0')
@@ -195,7 +197,7 @@ mod tests {
             format!("{OPEN}\n{script}\n{CLOSE}"),
             format!("{OPEN}return 1\n{CLOSE}"),
             format!("{script} trailing"),
-            format!("{OPEN}{}{CLOSE}", "x".repeat(SCRIPT_SOURCE_MAX_BYTES + 1)),
+            format!("{OPEN}{}{CLOSE}", "x".repeat(SCRIPT_MAX_SOURCE_BYTES + 1)),
         ] {
             assert!(extract_script(&assistant(&text)).unwrap().source.is_err());
         }
