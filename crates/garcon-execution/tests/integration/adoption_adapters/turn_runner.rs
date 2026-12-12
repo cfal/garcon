@@ -1269,6 +1269,7 @@ async fn trace(scenario: &str) -> Value {
                 dispatch_deadline: deadline,
                 workflow_input: None,
                 managed_script_origin: false,
+                script_profile: garcon_contract::script_permissions::ScriptTurnProfile::Unattended,
             },
         );
         if scenario == "seed-literal-direct" {

@@ -311,7 +311,11 @@ async fn run_chat(
                 let commands = commands.clone();
                 move |deadline| async move {
                     context.assert_current()?;
-                    commands.submit_direct_run_locked(input, deadline).await
+                    if context.browser_principal().is_some() {
+                        commands.submit_browser_run_locked(input, deadline).await
+                    } else {
+                        commands.submit_direct_run_locked(input, deadline).await
+                    }
                 }
             })
             .await?

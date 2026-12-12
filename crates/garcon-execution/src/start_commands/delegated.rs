@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{
     accepted_input_handler::ExecutionAggregateError,
+    agent_start_selection_service::{DelegatedScriptCeiling, delegated_provider_mode_allowed},
     command_project_path::StartProjectUnavailableError,
     control_state::ScriptControlGuard,
     execution_errors::{execution_domain_error, is_recoverable_preamble_admission_error},
@@ -31,8 +32,9 @@ use garcon_contract::{
     agent_start_progress::AgentStartProgressPhase,
     chat_id::ChatId,
     chat_parentage::{ChatLineage, ChatLineageKind},
+    executors::effective_executor_id,
     garcon_agent_result::AgentPreambleRejectionReason,
-    script_permissions::ScriptPermissions,
+    script_permissions::{ScriptPermissionMode, ScriptPermissions, ScriptTurnProfile},
     start_selection::StartSelectionError,
 };
 use garcon_interface::execution::AgentExecutionAdmission;
@@ -135,7 +137,10 @@ impl StartCommands {
                 guard.check()?;
                 (permissions, Some(guard))
             }
-            None => (parent_policy, None),
+            None => {
+                let guard = self.legacy_delegated_ceiling(&input, &parent_policy)?;
+                (parent_policy, guard)
+            }
         };
         if self
             .transcript_store
@@ -236,6 +241,62 @@ impl StartCommands {
                 let _ = start.send(());
             }),
         })
+    }
+
+    fn legacy_delegated_ceiling(
+        &self,
+        input: &AgentStartRequest<'_>,
+        policy: &ScriptPermissions,
+    ) -> ExecutionOperationResult<Option<ScriptControlGuard>> {
+        let workspace = self
+            .settings
+            .script_policy()
+            .ok_or("Script settings are unavailable")?;
+        if !workspace.scripts_enabled && policy.mode() == ScriptPermissionMode::Global {
+            return Ok(None);
+        }
+        let denied = || {
+            validation(
+                ErrorCode::VALIDATION_FAILED,
+                "The delegated launch cannot widen its parent's provider or script permissions.",
+                403,
+            )
+        };
+        let chat = input.parent_chat_id.to_owned();
+        let parent = self.support.chats.get_chat(&chat).ok_or_else(denied)?;
+        if !delegated_provider_mode_allowed(&parent, input.agent_id, &input.selection) {
+            return Err(denied().into());
+        }
+        let source_id = effective_executor_id(parent.executor_id.as_deref());
+        let target_id = input.executor_id.to_owned();
+        let source = DelegatedScriptCeiling::capture(&self.manager, &workspace, &source_id)
+            .ok_or_else(denied)?;
+        let target = DelegatedScriptCeiling::capture(&self.manager, &workspace, &target_id)
+            .ok_or_else(denied)?;
+        if !source.permits_child(
+            &target,
+            &workspace,
+            policy,
+            ScriptTurnProfile::Unattended,
+            policy,
+        ) {
+            return Err(denied().into());
+        }
+        let (chats, settings, manager) = (
+            self.support.chats.clone(),
+            self.settings.clone(),
+            self.manager.clone(),
+        );
+        Ok(Some(ScriptControlGuard::new(move || {
+            chats.get_chat(&chat).as_ref() == Some(&parent)
+                && settings.script_policy().is_some_and(|current| {
+                    current.policy_revision == workspace.policy_revision
+                        && DelegatedScriptCeiling::capture(&manager, &current, &source_id).as_ref()
+                            == Some(&source)
+                        && DelegatedScriptCeiling::capture(&manager, &current, &target_id).as_ref()
+                            == Some(&target)
+                })
+        })))
     }
 }
 

@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{collections::HashSet, rc::Rc};
 
 use garcon_chats::{
     agent_command_composition::InterAgentMessageComposition,
@@ -10,6 +10,7 @@ use garcon_chats::{
 use garcon_contract::{
     chat_id::ChatId,
     executors::effective_executor_id,
+    garcon_commands::{GARCON_MESSAGE_BODY_MAX_BYTES, MAX_GARCON_MESSAGE_RECIPIENTS},
     script::{
         ScriptCall, ScriptCallResult, ScriptMessageReceipt, ScriptMessageStatus, ScriptSendMessage,
     },
@@ -18,6 +19,7 @@ use garcon_contract::{
         ScriptEffect, ScriptEffectStatus, ScriptErrorPhase, ScriptMessageEffect,
         ScriptMessageEffectStatus, ScriptResultError,
     },
+    ticket_commands::{TicketMutationPayload, TicketReadPayload},
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::store::LedgerKey;
@@ -25,7 +27,7 @@ use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
 use crate::script_permissions::broker::{
-    ScriptApprovalBroker, ScriptOperation, ScriptOrigin, ScriptPolicyError,
+    ScriptApprovalBroker, ScriptAuthorization, ScriptOperation, ScriptOrigin, ScriptPolicyError,
 };
 
 use super::Scope;
@@ -42,9 +44,15 @@ pub(super) struct Operations {
     pub children: Rc<super::children::ChildReplies>,
     pub sessions: Rc<garcon_execution::session_commands::SessionCommands>,
     pub coordinator: Rc<garcon_execution::chat_execution_coordinator::ChatExecutionCoordinator>,
+    pub scheduled: Rc<crate::scheduled_prompts::ScheduledPrompts>,
+    pub tickets: Rc<garcon_stores::tickets::setup::TicketRuntime>,
+    pub search: Rc<dyn garcon_chats::workspace_reads::ChatSearchDep>,
+    pub pages: Rc<dyn garcon_chats::chat_message_reader::TranscriptPageReader>,
+    pub projector: Rc<garcon_chats::chat_list_projector::ChatListProjector>,
 }
 
 mod delegation;
+mod workspace;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 struct MessageTarget {
@@ -52,6 +60,7 @@ struct MessageTarget {
     #[serde(skip)]
     ledger_key: LedgerKey,
     ownership_epoch: String,
+    settings_revision: u64,
     executor_id: String,
     worker_instance_id: String,
     view_id: String,
@@ -62,10 +71,73 @@ struct MessageTarget {
 }
 
 impl Operations {
+    async fn ask(
+        &self,
+        request: &ScriptHostRequest<'_>,
+        source: &ScriptOrigin,
+        operation: &ScriptOperation,
+    ) -> Result<ScriptAuthorization, ScriptResultError> {
+        let function = function_name(&request.call);
+        if Instant::now() >= request.budget.deadline() {
+            return Err(error(
+                request.index,
+                function,
+                "DEADLINE_EXCEEDED",
+                "The script operation exceeded its deadline.",
+            ));
+        }
+        if !self.scope.is_current(&request.invocation.origin) {
+            return Err(policy_error(
+                request.index,
+                function,
+                ScriptPolicyError::Stale,
+            ));
+        }
+        let policy = self
+            .approvals
+            .snapshot(source)
+            .map_err(|error| policy_error(request.index, function, error))?;
+        let permit = self
+            .approvals
+            .authorize(
+                &policy,
+                operation.clone(),
+                request.budget.approval_deadline(),
+                request.signal,
+            )
+            .await
+            .map_err(|error| policy_error(request.index, function, error))?;
+        request.budget.exclude_approval_wait(permit.approval_wait());
+        Ok(permit)
+    }
+
     pub async fn call(&self, request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
         let result = match &request.call {
             ScriptCall::SendMessage(message) => self.send_message(&request, message).await,
             ScriptCall::StartAgent(start) => self.start_agent(&request, start).await,
+            ScriptCall::Schedule(schedule) => self.schedule_prompt(&request, schedule).await,
+            ScriptCall::ListChats(list) => self.list_chats(&request, list, None).await,
+            ScriptCall::Children { limit, offset } => {
+                self.list_chats(
+                    &request,
+                    &garcon_contract::workspace_reads::ListChatsRequest {
+                        filter: None,
+                        limit: *limit,
+                        offset: *offset,
+                    },
+                    Some(request.invocation.origin.ledger_key.chat_id()),
+                )
+                .await
+            }
+            ScriptCall::SearchTranscripts(search) => {
+                self.search_transcripts(&request, search).await
+            }
+            ScriptCall::ReadChat(read) => self.read_chat(&request, read).await,
+            ScriptCall::TicketRead { payload, .. } => self.read_ticket(&request, payload).await,
+            ScriptCall::TicketWrite { reference, payload } => {
+                self.write_ticket(&request, reference.as_deref(), payload)
+                    .await
+            }
             ScriptCall::ResumeAgent(resume) => {
                 self.child_control(
                     &request,
@@ -84,12 +156,16 @@ impl Operations {
             }
             _ => return ScriptHostOutcome::disabled(),
         };
-        result.unwrap_or_else(|error| ScriptHostOutcome {
+        let mut outcome = result.unwrap_or_else(|error| ScriptHostOutcome {
             answer: Err(error),
             effect: None,
             disclosure: None,
             after_result: None,
-        })
+        });
+        if let Err(error) = &mut outcome.answer {
+            error.function = Some(function_name(&request.call).into());
+        }
+        outcome
     }
 
     async fn send_message(
@@ -99,49 +175,34 @@ impl Operations {
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         let origin = &request.invocation.origin;
         let source = to_policy_origin(origin).map_err(|_| refused(request.index))?;
+        if message.body.trim().is_empty()
+            || message.body.len() > GARCON_MESSAGE_BODY_MAX_BYTES
+            || !(1..=MAX_GARCON_MESSAGE_RECIPIENTS).contains(&message.recipients.len())
+            || message.recipients.iter().any(|id| id == &source.chat_id)
+            || message.recipients.iter().collect::<HashSet<_>>().len() != message.recipients.len()
+        {
+            return Err(error(
+                request.index,
+                "send_message",
+                "INVALID_ARGUMENTS",
+                "A message needs a body and distinct recipients other than this chat.",
+            ));
+        }
         let targets = message
             .recipients
             .iter()
             .map(|id| capture_target(&self.scope, id))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| refused(request.index))?;
-        if targets.is_empty()
-            || targets
-                .iter()
-                .any(|target| target.chat_id == source.chat_id)
-        {
-            return Err(refused(request.index));
-        }
-        let operation = ScriptOperation {
-            request_ordinal: request.invocation.ordinal,
-            call_index: request.index,
-            rules: vec![ScriptPermissionKey::SendMessage],
-            exact_digest: digest(&(message, &targets)).map_err(|_| refused(request.index))?,
-            session_scope_digest: None,
-            presentation: ScriptApprovalPresentation {
-                summary: "Send a message to the listed chats".into(),
-                details: targets
-                    .iter()
-                    .map(|target| format!("{} on {}", target.chat_id, target.executor_id))
-                    .chain(std::iter::once(message.body.clone()))
-                    .collect(),
-            },
-        };
-        let policy = self
-            .approvals
-            .snapshot(&source)
-            .map_err(|error| policy_error(request.index, error))?;
-        let approval_started = Instant::now();
-        let permit = self
-            .approvals
-            .authorize(
-                &policy,
-                operation.clone(),
-                request.approval_deadline,
-                request.signal,
-            )
-            .await
-            .map_err(|error| policy_error(request.index, error))?;
+        let operation = message_operation(
+            request.invocation.ordinal,
+            request.index,
+            &source.chat_id,
+            message,
+            &targets,
+        )
+        .map_err(|_| refused(request.index))?;
+        let permit = self.ask(request, &source, &operation).await?;
         if !self.scope.is_current(origin)
             || !targets
                 .iter()
@@ -152,13 +213,13 @@ impl Operations {
         let disclosure = Rc::new(
             self.approvals
                 .recheck(permit, &operation)
-                .map_err(|error| policy_error(request.index, error))?,
+                .map_err(|error| policy_error(request.index, "send_message", error))?,
         );
         let disclosed: ScriptDisclosureGuard = Rc::new({
             let approvals = self.approvals.clone();
             move || approvals.recheck_disclosure(&disclosure).is_ok()
         });
-        let effect_deadline = request.deadline + approval_started.elapsed();
+        let effect_deadline = request.budget.deadline();
         let check = Rc::new({
             let disclosed = disclosed.clone();
             let scope = self.scope.clone();
@@ -232,7 +293,7 @@ impl Operations {
                     "One or more recipients did not receive the message.",
                 )
             };
-            Err(error(request.index, code, message))
+            Err(error(request.index, "send_message", code, message))
         };
         Ok(ScriptHostOutcome {
             answer,
@@ -249,6 +310,7 @@ impl Operations {
 
 fn capture_target(scope: &Scope, chat: &ChatId) -> Option<MessageTarget> {
     let entry = scope.chats.get_chat(chat)?;
+    let authority = scope.chats.script_policy(chat)?;
     if scope.ownership.has_pending(chat) {
         return None;
     }
@@ -257,6 +319,7 @@ fn capture_target(scope: &Scope, chat: &ChatId) -> Option<MessageTarget> {
         chat_id: chat.clone(),
         ledger_key: scope.store.capture_chat_key(chat).ok()?,
         ownership_epoch: entry.agent_ownership_epoch,
+        settings_revision: authority.revision,
         worker_instance_id: scope.executors.instance_id(&executor_id).ok()?,
         view_id: scope
             .store
@@ -293,30 +356,106 @@ fn digest(value: &impl serde::Serialize) -> ExecutorResult<[u8; 32]> {
     Ok(Sha256::digest(garcon_js::json::to_vec(value)?).into())
 }
 
+fn message_operation(
+    ordinal: u64,
+    index: u32,
+    sender: &ChatId,
+    message: &ScriptSendMessage,
+    targets: &[MessageTarget],
+) -> ExecutorResult<ScriptOperation> {
+    let exact_digest = digest(&(sender, message, targets))?;
+    Ok(ScriptOperation {
+        request_ordinal: ordinal,
+        call_index: index,
+        rules: vec![ScriptPermissionKey::SendMessage],
+        exact_digest,
+        session_scope_digest: Some(digest(&("send_message", exact_digest))?),
+        presentation: ScriptApprovalPresentation {
+            summary: "Send a message to the listed chats".into(),
+            details: targets
+                .iter()
+                .map(|target| {
+                    format!(
+                        "{} on {} ({}, {}, {})",
+                        target.chat_id,
+                        target.executor_id,
+                        target.project,
+                        target.route.model,
+                        target.permission_mode.as_str()
+                    )
+                })
+                .chain(std::iter::once(if message.hide_sender {
+                    "Hide the sending chat".into()
+                } else {
+                    format!("Show the sending chat: {sender}")
+                }))
+                .chain(std::iter::once(message.body.clone()))
+                .collect(),
+        },
+    })
+}
+
+fn function_name(call: &ScriptCall) -> &'static str {
+    match call {
+        ScriptCall::ChatId => "chat_id",
+        ScriptCall::SendMessage(_) => "send_message",
+        ScriptCall::StartAgent(_) => "start_agent",
+        ScriptCall::ResumeAgent(_) => "resume_agent",
+        ScriptCall::StopAgent(_) => "stop_agent",
+        ScriptCall::Schedule(_) => "schedule",
+        ScriptCall::Children { .. } => "children",
+        ScriptCall::ListChats(_) => "list_chats",
+        ScriptCall::SearchTranscripts(_) => "search_transcripts",
+        ScriptCall::ReadChat(_) => "read_chat",
+        ScriptCall::TicketRead { payload, .. } => match payload {
+            TicketReadPayload::List { .. } => "tickets.list",
+            TicketReadPayload::Read { .. } => "tickets.read",
+            TicketReadPayload::History { .. } => "tickets.history",
+        },
+        ScriptCall::TicketWrite { payload, .. } => match payload {
+            TicketMutationPayload::Create { .. } => "tickets.create",
+            TicketMutationPayload::Update(_) => "tickets.update",
+            TicketMutationPayload::Claim(_) => "tickets.claim",
+            TicketMutationPayload::Release(_) => "tickets.release",
+            TicketMutationPayload::Reopen(_) => "tickets.reopen",
+            TicketMutationPayload::Close { .. } => "tickets.close",
+            TicketMutationPayload::Comment { .. } => "tickets.comment",
+            TicketMutationPayload::CommentEdit { .. } => "tickets.comment_edit",
+            TicketMutationPayload::CommentDelete { .. } => "tickets.comment_delete",
+            TicketMutationPayload::Link(_) => "tickets.link",
+            TicketMutationPayload::Unlink(_) => "tickets.unlink",
+        },
+    }
+}
+
 fn refused(index: u32) -> ScriptResultError {
     error(
         index,
+        "send_message",
         "DELIVERY_REFUSED",
         "The recipient or its authority changed before delivery.",
     )
 }
 
-fn policy_error(index: u32, policy: ScriptPolicyError) -> ScriptResultError {
+fn policy_error(index: u32, function: &str, policy: ScriptPolicyError) -> ScriptResultError {
     let code = match policy {
         ScriptPolicyError::UserDenied => "USER_DENIED",
         ScriptPolicyError::ApprovalExpired => "APPROVAL_EXPIRED",
         _ => "PERMISSION_DENIED",
     };
-    error(index, code, &policy.to_string())
+    error(index, function, code, &policy.to_string())
 }
 
-fn error(index: u32, code: &str, message: &str) -> ScriptResultError {
+fn error(index: u32, function: &str, code: &str, message: &str) -> ScriptResultError {
     ScriptResultError {
         phase: ScriptErrorPhase::Host,
         code: code.into(),
         message: message.into(),
         line: None,
         call_index: Some(index),
-        function: Some("send_message".into()),
+        function: Some(function.into()),
     }
 }
+
+#[cfg(test)]
+mod tests;

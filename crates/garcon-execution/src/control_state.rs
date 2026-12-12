@@ -7,6 +7,7 @@ use garcon_contract::queue_state::{
     ChatQueueState, QueueEntry, QueueEntryAttachment, QueueEntryKind, QueuePause,
     RecentlyDispatchedQueueEntry,
 };
+use garcon_contract::script_permissions::ScriptTurnProfile;
 use garcon_contract::transcript_notice_details::TranscriptNoticeDetail;
 use garcon_contract::ws_requests::AgentCommandImage;
 use garcon_js::{Number, utf16};
@@ -15,15 +16,35 @@ use serde::Serialize;
 use crate::control_projection::{ClientChatExecutionControlState, ClientQueueEntry};
 
 #[derive(Clone)]
-pub struct ScriptControlGuard(Rc<dyn Fn() -> bool>);
+pub struct ScriptControlGuard {
+    check: Rc<dyn Fn() -> bool>,
+    profile: ScriptTurnProfile,
+    managed: bool,
+}
 
 impl ScriptControlGuard {
     pub fn new(check: impl Fn() -> bool + 'static) -> Self {
-        Self(Rc::new(check))
+        Self::from_turn(ScriptTurnProfile::Unattended, false, check)
+    }
+
+    pub fn from_turn(
+        profile: ScriptTurnProfile,
+        managed: bool,
+        check: impl Fn() -> bool + 'static,
+    ) -> Self {
+        Self {
+            check: Rc::new(check),
+            profile,
+            managed,
+        }
+    }
+
+    pub(crate) fn provenance(&self) -> (ScriptTurnProfile, bool) {
+        (self.profile, self.managed)
     }
 
     pub fn is_current(&self) -> bool {
-        (self.0)()
+        (self.check)()
     }
 
     pub(crate) fn check(&self) -> Result<(), garcon_base::keyed_lock::LockAborted> {
@@ -43,7 +64,7 @@ impl fmt::Debug for ScriptControlGuard {
 
 impl PartialEq for ScriptControlGuard {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+        Rc::ptr_eq(&self.check, &other.check)
     }
 }
 

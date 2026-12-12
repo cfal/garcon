@@ -161,7 +161,7 @@ impl ChildReplies {
         let Some(chain) = reserve_reply(&self.chains, chat, true) else {
             return;
         };
-        let guard = ScriptControlGuard::new({
+        let guard = ScriptControlGuard::from_turn(origin.profile, origin.managed, {
             let scope = self.scope.clone();
             let origin = origin.clone();
             move || !chain.is_cancelled() && disclosure() && scope.is_current(&origin)

@@ -20,8 +20,8 @@ use garcon_contract::{
     script_frame::ScriptFrameError,
     script_permissions::{ScriptPermissions, ScriptTurnProfile},
     script_result::{
-        MAX_SCRIPT_DIAGNOSTIC_BYTES, ScriptEffect, ScriptErrorPhase, ScriptPersistStatus,
-        ScriptResultEnvelope, ScriptResultError,
+        MAX_SCRIPT_DIAGNOSTIC_BYTES, SCRIPT_EFFECT_BYTES, ScriptEffect, ScriptErrorPhase,
+        ScriptPersistStatus, ScriptResultEnvelope, ScriptResultError,
     },
 };
 use garcon_interface::resources::{AgentResourceScope, ExecutorCallOptions, ExecutorResult};
@@ -44,6 +44,7 @@ pub struct ScriptInvocationOrigin {
     pub ownership_epoch: String,
     pub scope: AgentResourceScope,
     pub lifetime: CancellationToken,
+    pub managed: bool,
     pub profile: ScriptTurnProfile,
     pub policy_revision: String,
     pub permissions: ScriptPermissions,
@@ -63,8 +64,7 @@ pub struct ScriptHostRequest<'a> {
     pub invocation: &'a ScriptInvocation,
     pub call: ScriptCall,
     pub index: u32,
-    pub deadline: Instant,
-    pub approval_deadline: Instant,
+    pub budget: &'a ScriptBudget,
     pub signal: &'a CancellationToken,
 }
 
@@ -73,6 +73,37 @@ pub struct ScriptHostOutcome {
     pub effect: Option<ScriptEffect>,
     pub disclosure: Option<ScriptDisclosureGuard>,
     pub after_result: Option<Box<dyn FnOnce()>>,
+}
+
+const MAX_EFFECT_BYTES_PER_CALL: usize = 4096;
+const _: () =
+    assert!(2 + SCRIPT_MAX_CALLS * (MAX_EFFECT_BYTES_PER_CALL + 1) <= SCRIPT_EFFECT_BYTES);
+
+pub struct ScriptBudget {
+    deadline: Cell<Instant>,
+    approval_deadline: Instant,
+}
+
+impl ScriptBudget {
+    fn new(deadline: Instant) -> Self {
+        Self {
+            deadline: Cell::new(deadline),
+            approval_deadline: deadline + Duration::from_secs(300),
+        }
+    }
+
+    pub fn deadline(&self) -> Instant {
+        self.deadline.get()
+    }
+
+    pub fn approval_deadline(&self) -> Instant {
+        self.approval_deadline
+    }
+
+    pub fn exclude_approval_wait(&self, waited: Duration) {
+        self.deadline
+            .set((self.deadline.get() + waited).min(self.approval_deadline));
+    }
 }
 
 impl ScriptHostOutcome {
@@ -365,13 +396,14 @@ impl ScriptInvocations {
         evidence: &mut HostEvidence,
     ) -> (Result<ScriptReturn, ScriptResultError>, ScriptPersistStatus) {
         let origin = &invocation.origin;
+        let budget = ScriptBudget::new(deadline);
         let Some(store) = self
             .persist
             .as_ref()
             .filter(|_| self.ports.allows_persist(origin))
         else {
             let evaluated = self
-                .evaluate(invocation, source, signal, deadline, None, evidence)
+                .evaluate(invocation, source, signal, &budget, None, evidence)
                 .await;
             return (
                 evaluated.map(|(result, _)| result),
@@ -400,7 +432,7 @@ impl ScriptInvocations {
                 invocation,
                 source,
                 signal,
-                deadline,
+                &budget,
                 Some(snapshot.data.clone()),
                 evidence,
             )
@@ -417,6 +449,7 @@ impl ScriptInvocations {
         if data == snapshot.data {
             return (Ok(value), ScriptPersistStatus::Unchanged);
         }
+        let deadline = budget.deadline();
         if Instant::now() >= deadline {
             return (Err(deadline_error()), ScriptPersistStatus::Discarded);
         }
@@ -447,12 +480,11 @@ impl ScriptInvocations {
         invocation: &ScriptInvocation,
         source: &str,
         signal: &CancellationToken,
-        mut deadline: Instant,
+        budget: &ScriptBudget,
         persist: Option<ScriptObject>,
         evidence: &mut HostEvidence,
     ) -> Result<(ScriptReturn, Option<ScriptObject>), ScriptResultError> {
         let origin = &invocation.origin;
-        let approval_deadline = deadline + Duration::from_secs(300);
         let persist_enabled = persist.is_some();
         let mut request = ScriptStepRequest {
             version: SCRIPT_VERSION,
@@ -464,6 +496,7 @@ impl ScriptInvocations {
             answers: Vec::new(),
         };
         loop {
+            let deadline = budget.deadline();
             if signal.is_cancelled()
                 || origin.lifetime.is_cancelled()
                 || !self.ports.is_current(origin)
@@ -534,6 +567,9 @@ impl ScriptInvocations {
                         return Err(invalid_reply());
                     }
                     let digest = call.digest().map_err(|_| invalid_reply())?;
+                    if !script_fits_encoded(&call, SCRIPT_MAX_VALUE_BYTES) {
+                        return Err(invalid_reply());
+                    }
                     let answer = match call {
                         ScriptCall::ChatId if self.ports.allows_chat_id(origin) => {
                             ScriptCallResult::ChatId {
@@ -541,21 +577,30 @@ impl ScriptInvocations {
                             }
                         }
                         other => {
-                            let started = Instant::now();
+                            if !script_fits_encoded(
+                                &evidence.effects,
+                                SCRIPT_EFFECT_BYTES - MAX_EFFECT_BYTES_PER_CALL - 1,
+                            ) {
+                                return Err(diagnostic(
+                                    ScriptErrorPhase::Limit,
+                                    "SCRIPT_EFFECTS_TOO_LARGE",
+                                    "No room remains for another operation receipt.",
+                                ));
+                            }
                             let outcome = self
                                 .ports
                                 .call(ScriptHostRequest {
                                     invocation,
                                     call: other,
                                     index,
-                                    deadline,
-                                    approval_deadline,
+                                    budget,
                                     signal,
                                 })
                                 .await;
-                            deadline = (deadline + started.elapsed()).min(approval_deadline);
                             if let Some(effect) = outcome.effect {
-                                if effect.index() != index {
+                                if effect.index() != index
+                                    || !script_fits_encoded(&effect, MAX_EFFECT_BYTES_PER_CALL)
+                                {
                                     return Err(invalid_reply());
                                 }
                                 evidence.effects.push(effect);
@@ -574,6 +619,15 @@ impl ScriptInvocations {
                         call_digest: digest,
                         outcome: ScriptOutcome::Success(answer),
                     });
+                    if !request.answers.last().is_some_and(|answer| {
+                        script_fits_encoded(&answer.outcome, SCRIPT_MAX_VALUE_BYTES)
+                    }) {
+                        return Err(diagnostic(
+                            ScriptErrorPhase::Limit,
+                            "SCRIPT_ANSWER_TOO_LARGE",
+                            "The host answer exceeds the script data limit.",
+                        ));
+                    }
                 }
                 ScriptStepReply::Done { result, persist } => {
                     if persist.is_some() != persist_enabled

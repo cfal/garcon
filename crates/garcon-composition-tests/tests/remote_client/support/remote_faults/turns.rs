@@ -79,6 +79,7 @@ pub fn start_options() -> StartSessionOptions {
         dispatch_deadline: None,
         workflow_input: None,
         managed_script_origin: false,
+        script_profile: garcon_contract::script_permissions::ScriptTurnProfile::Unattended,
     }
 }
 

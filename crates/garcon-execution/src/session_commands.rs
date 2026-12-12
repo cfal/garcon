@@ -100,6 +100,7 @@ pub type ChatDeletionGuard = dyn Fn(&str) -> Result<(), DomainError>;
 
 enum DirectRunOrigin<'a> {
     Interactive,
+    Unattended,
     Workflow(
         (&'a WorkflowControlIdentity, &'a WorkflowControlTarget),
         WorkflowControlGuard,
@@ -139,6 +140,15 @@ impl SessionCommands {
     }
 
     pub async fn submit_direct_run_locked(
+        &self,
+        input: AgentRunCommandRequest,
+        deadline: f64,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        self.submit_direct_run_locked_with(input, deadline, DirectRunOrigin::Unattended)
+            .await
+    }
+
+    pub async fn submit_browser_run_locked(
         &self,
         input: AgentRunCommandRequest,
         deadline: f64,
@@ -220,7 +230,7 @@ impl SessionCommands {
         match &origin {
             DirectRunOrigin::Workflow(_, guard) => guard.check()?,
             DirectRunOrigin::Script(guard, _) => guard.check()?,
-            DirectRunOrigin::Interactive => {}
+            DirectRunOrigin::Interactive | DirectRunOrigin::Unattended => {}
         }
         let accepted = if let Some(record) = replay_direct(&self.support, existing, &payload)? {
             LedgerAcceptResult::Duplicate { record }
@@ -230,7 +240,11 @@ impl SessionCommands {
         };
         let mut run = direct_http_run(&input, message, Some(deadline));
         match origin {
-            DirectRunOrigin::Interactive => {}
+            DirectRunOrigin::Unattended => {}
+            DirectRunOrigin::Interactive => {
+                run.options.script_profile =
+                    garcon_contract::script_permissions::ScriptTurnProfile::Interactive;
+            }
             DirectRunOrigin::Workflow(_, guard) => {
                 run.options.managed_script_origin = true;
                 run.options.workflow_control_guard = Some(guard);

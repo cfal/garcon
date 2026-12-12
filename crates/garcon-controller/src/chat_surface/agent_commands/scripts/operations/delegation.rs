@@ -5,18 +5,15 @@ use garcon_chats::{
     agent_delegation::is_direct_delegated_child,
     agent_resume_controller::{AgentResumeFailureKind, AgentResumeRequest},
 };
-use garcon_contract::{
-    chat_stop::is_stop_satisfied,
-    script::{
-        ScriptAgentTurn, ScriptResumeAgent, ScriptStartAgent, ScriptStopAgent, ScriptStoppedAgent,
-    },
-    script_permissions::{
-        ExecutorScriptLimits, ScriptTurnProfile, is_script_policy_narrower, resolve_script_policy,
-    },
+use garcon_contract::script::{
+    ScriptAgentTurn, ScriptResumeAgent, ScriptStartAgent, ScriptStopAgent, ScriptStoppedAgent,
 };
 use garcon_execution::{
-    agent_start_selection_service::resolve_script_start_selection,
+    agent_start_selection_service::{
+        DelegatedScriptCeiling, delegated_provider_mode_allowed, resolve_script_start_selection,
+    },
     control_state::ScriptControlGuard,
+    managed_operation::ManagedStopOutcome,
 };
 
 use super::*;
@@ -65,6 +62,13 @@ impl Operations {
         let approved = resolve_script_start_selection(&catalog, start, &defaults, &parent)
             .map_err(|_| refuse())?;
         let selected = &approved.selection;
+        if !delegated_provider_mode_allowed(&parent, &approved.agent_id, selected) {
+            return Err(delegation_error(
+                request.index,
+                "PERMISSION_DENIED",
+                "The delegated provider permission mode is broader than the parent's or cannot be compared.",
+            ));
+        }
         let integration = self
             .directory
             .require(&approved.agent_id, Some(&approved.executor_id))
@@ -81,18 +85,19 @@ impl Operations {
             .script_permissions
             .clone()
             .unwrap_or_else(|| origin.permissions.clone());
-        let effective = |permissions| {
-            resolve_script_policy(
-                true,
-                &workspace.script_defaults,
-                permissions,
-                ExecutorScriptLimits {
-                    allow_workspace_reads: true,
-                },
-                ScriptTurnProfile::Interactive,
-            )
-        };
-        if !is_script_policy_narrower(&effective(&origin.permissions), &effective(&child)) {
+        let source_ceiling =
+            DelegatedScriptCeiling::capture(&self.scope.executors, &workspace, &source.executor_id)
+                .ok_or_else(refuse)?;
+        let target_ceiling =
+            DelegatedScriptCeiling::capture(&self.scope.executors, &workspace, target_executor)
+                .ok_or_else(refuse)?;
+        if !source_ceiling.permits_child(
+            &target_ceiling,
+            &workspace,
+            &origin.permissions,
+            origin.profile,
+            &child,
+        ) {
             return Err(delegation_error(
                 request.index,
                 "PERMISSION_DENIED",
@@ -129,9 +134,22 @@ impl Operations {
                 &parent.project_path,
                 &instance,
                 &chat,
+                &target_ceiling,
             ))
             .map_err(|_| refuse())?,
-            session_scope_digest: None,
+            session_scope_digest: Some(
+                digest(&(
+                    "start_agent",
+                    start,
+                    &approved,
+                    &child,
+                    &parent.project_path,
+                    &instance,
+                    start.fork.then_some(request.invocation.ordinal),
+                    &target_ceiling,
+                ))
+                .map_err(|_| refuse())?,
+            ),
             presentation: ScriptApprovalPresentation {
                 summary: "Start a delegated child".into(),
                 details: vec![
@@ -154,23 +172,8 @@ impl Operations {
                 ],
             },
         };
-        let policy = self
-            .approvals
-            .snapshot(&source)
-            .map_err(|error| policy_error(request.index, error))?;
-        let approval_started = Instant::now();
-        let permit = self
-            .approvals
-            .authorize(
-                &policy,
-                operation.clone(),
-                request.approval_deadline,
-                request.signal,
-            )
-            .await
-            .map_err(|error| policy_error(request.index, error))?;
-        let deadline =
-            (request.deadline + approval_started.elapsed()).min(request.approval_deadline);
+        let permit = self.ask(request, &source, &operation).await?;
+        let deadline = request.budget.deadline();
         let source_key = format!("chat:{}", source.chat_id);
         let target_key = format!("chat:{chat}");
         self.chat_lock
@@ -188,6 +191,13 @@ impl Operations {
                         && !self.scope.chats.has_chat(&chat)
                         && !request.signal.is_cancelled()
                         && Instant::now() < deadline
+                        && DelegatedScriptCeiling::capture(
+                            &self.scope.executors,
+                            &workspace,
+                            target_executor,
+                        )
+                        .as_ref()
+                            == Some(&target_ceiling)
                 };
                 if !current() {
                     return Err(refuse());
@@ -195,7 +205,7 @@ impl Operations {
                 let disclosure = Rc::new(
                     self.approvals
                         .recheck(permit, &operation)
-                        .map_err(|error| policy_error(request.index, error))?,
+                        .map_err(|error| policy_error(request.index, "start_agent", error))?,
                 );
                 let disclosed: ScriptDisclosureGuard = Rc::new({
                     let approvals = self.approvals.clone();
@@ -219,6 +229,13 @@ impl Operations {
                                 .as_ref()
                                 .ok()
                                 == Some(&instance)
+                            && DelegatedScriptCeiling::capture(
+                                &scope.executors,
+                                &workspace,
+                                &target_executor,
+                            )
+                            .as_ref()
+                                == Some(&target_ceiling)
                     }
                 });
                 let outcome = self
@@ -321,10 +338,7 @@ impl Operations {
 }
 
 fn delegation_error(index: u32, code: &str, message: &str) -> ScriptResultError {
-    ScriptResultError {
-        function: Some("start_agent".into()),
-        ..error(index, code, message)
-    }
+    error(index, "start_agent", code, message)
 }
 
 #[derive(Clone, Copy)]
@@ -352,10 +366,7 @@ impl Operations {
                 "Stop a delegated child",
             ),
         };
-        let fail = |code, message| ScriptResultError {
-            function: Some(function.into()),
-            ..error(request.index, code, message)
-        };
+        let fail = |code, message| error(request.index, function, code, message);
         let refuse = || {
             fail(
                 "CHILD_COMMAND_REFUSED",
@@ -371,6 +382,10 @@ impl Operations {
         let origin = &request.invocation.origin;
         let source = to_policy_origin(origin).map_err(|_| refuse())?;
         let target = capture_target(&self.scope, chat).ok_or_else(refuse)?;
+        let stop_turn = match control {
+            ChildControl::Stop(_) => self.coordinator.capture_script_stop_turn(chat),
+            ChildControl::Resume(_) => None,
+        };
         let parent_of = self
             .scope
             .chats
@@ -388,8 +403,10 @@ impl Operations {
             request_ordinal: request.invocation.ordinal,
             call_index: request.index,
             rules: vec![key],
-            exact_digest: digest(&(&request.call, &target)).map_err(|_| refuse())?,
-            session_scope_digest: None,
+            exact_digest: digest(&(&request.call, &target, &stop_turn)).map_err(|_| refuse())?,
+            session_scope_digest: Some(
+                digest(&(function, &request.call, &target)).map_err(|_| refuse())?,
+            ),
             presentation: ScriptApprovalPresentation {
                 summary: summary.into(),
                 details: std::iter::once(format!("{} on {}", target.chat_id, target.executor_id))
@@ -400,23 +417,8 @@ impl Operations {
                     .collect(),
             },
         };
-        let policy = self
-            .approvals
-            .snapshot(&source)
-            .map_err(|error| policy_error(request.index, error))?;
-        let approval_started = Instant::now();
-        let permit = self
-            .approvals
-            .authorize(
-                &policy,
-                operation.clone(),
-                request.approval_deadline,
-                request.signal,
-            )
-            .await
-            .map_err(|error| policy_error(request.index, error))?;
-        let deadline =
-            (request.deadline + approval_started.elapsed()).min(request.approval_deadline);
+        let permit = self.ask(request, &source, &operation).await?;
+        let deadline = request.budget.deadline();
         let (source_key, target_key) = (format!("chat:{}", source.chat_id), format!("chat:{chat}"));
         self.chat_lock.run_exclusive_many(&[&source_key, &target_key], || async {
             let target_current = |scope: &Scope, target: &MessageTarget, parent: &ChatId| {
@@ -427,7 +429,7 @@ impl Operations {
             if !self.scope.is_current(origin) || !target_current(&self.scope, &target, &source.chat_id) {
                 return Err(refuse());
             }
-            let permit = Rc::new(self.approvals.recheck(permit, &operation).map_err(|error| policy_error(request.index, error))?);
+            let permit = Rc::new(self.approvals.recheck(permit, &operation).map_err(|error| policy_error(request.index, function, error))?);
             let disclosed: ScriptDisclosureGuard = Rc::new({
                 let approvals = self.approvals.clone();
                 move || approvals.recheck_disclosure(&permit).is_ok()
@@ -482,12 +484,13 @@ impl Operations {
                     }, after_result)
                 }
                 ChildControl::Stop(_) => {
-                    let stopped = self.coordinator.stop_script_child(chat, guard).await;
-                    let accepted = stopped.is_ok_and(|result| is_stop_satisfied(result.outcome));
-                    let (answer, status, removed) = if accepted {
+                    let stopped = self.coordinator.stop_script_child(chat, stop_turn, guard).await;
+                    let (answer, status, removed) = match stopped {
+                        Ok(ManagedStopOutcome::InterruptRequested | ManagedStopOutcome::AlreadyIdle) => {
                         (Ok(ScriptCallResult::StopAgent(ScriptStoppedAgent { chat_id: chat.clone(), removed: false })), ScriptEffectStatus::Accepted, Some(false))
-                    } else {
-                        (Err(unknown()), ScriptEffectStatus::Unknown, None)
+                        }
+                        Ok(ManagedStopOutcome::NotCurrent) => (Err(refuse()), ScriptEffectStatus::Rejected, None),
+                        _ => (Err(unknown()), ScriptEffectStatus::Unknown, None),
                     };
                     (answer, ScriptEffect::StopAgent { call_index: request.index, status, chat_id: chat.clone(), removed }, None)
                 }

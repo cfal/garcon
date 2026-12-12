@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use garcon_base::{http_body::MalformedJsonError, http_error::json_error};
 use garcon_contract::chat_command_contracts::{
-    PartialChatRelationships, parse_start_chat_command_request,
+    ClientChatStartOrigin, PartialChatRelationships, parse_start_chat_command_request,
 };
 use garcon_execution::start_commands::{StartChatResponse, StartCommands};
 use garcon_stores::api_providers::endpoint_resolver::ModelSelectionError;
@@ -33,6 +33,9 @@ pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> 
             let result: RouteResult = async {
                 let body = read_json_body(request).await?;
                 let mut input = parse_start_chat_command_request(&body).map_err(validation)?;
+                if context.browser_principal().is_none() {
+                    input.origin = ClientChatStartOrigin::Cli;
+                }
                 validate_attachments(&mut input.images)?;
                 context.assert_current()?;
                 let result = commands.submit_start(input.into()).await?;

@@ -129,14 +129,9 @@ pub(crate) fn require_non_widening_fork_mode(
     source: PermissionMode,
     destination: Option<PermissionMode>,
 ) -> ExecutionOperationResult<()> {
-    let rank = |mode| match mode {
-        PermissionMode::Plan => 0,
-        PermissionMode::Default => 1,
-        PermissionMode::AcceptEdits => 2,
-        PermissionMode::ManualBypass => 3,
-        PermissionMode::BypassPermissions => 4,
-    };
-    if destination.is_some_and(|mode| rank(mode) > rank(source)) {
+    if destination.is_some_and(|mode| {
+        !crate::agent_start_selection_service::provider_mode_is_narrower(source, mode)
+    }) {
         return Err(validation(
             ErrorCode::STALE_CHAT_OWNERSHIP,
             "A managed fork cannot widen the current source's permission mode.",

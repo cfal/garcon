@@ -217,6 +217,7 @@ pub struct StartSessionOptions {
     pub dispatch_deadline: Option<f64>,
     pub workflow_input: Option<WorkflowInputJson>,
     pub managed_script_origin: bool,
+    pub script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
 }
 
 #[derive(Clone, Default)]
@@ -251,6 +252,7 @@ pub struct RunAgentTurnOptions {
     pub script_control_guard: Option<crate::control_state::ScriptControlGuard>,
     pub workflow_control_guard: Option<crate::workflow_control::WorkflowControlGuard>,
     pub literal_script_reply: bool,
+    pub script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
 }
 
 impl Default for RunAgentTurnOptions {
@@ -278,6 +280,7 @@ impl Default for RunAgentTurnOptions {
             script_control_guard: None,
             workflow_control_guard: None,
             literal_script_reply: false,
+            script_profile: garcon_contract::script_permissions::ScriptTurnProfile::Unattended,
         }
     }
 }

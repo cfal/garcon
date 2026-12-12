@@ -118,6 +118,13 @@ pub(crate) struct ScriptAuthorization {
     operation: ScriptOperation,
     disclosure: ScriptDisclosure,
     grant_session: bool,
+    approval_wait: Duration,
+}
+
+impl ScriptAuthorization {
+    pub(crate) fn approval_wait(&self) -> Duration {
+        self.approval_wait
+    }
 }
 
 pub(crate) struct ScriptDisclosure {
@@ -214,6 +221,7 @@ impl ScriptApprovalBroker {
         if !operation.bounded() || policy.origin.profile == ScriptTurnProfile::EmitOnly {
             return Err(ScriptPolicyError::PermissionDenied);
         }
+        let mut approval_wait = Duration::ZERO;
         let (session_grant, grant_session) =
             match required_script_permission(&policy.effective, &operation.rules) {
                 ScriptPermissionValue::Deny => return Err(ScriptPolicyError::PermissionDenied),
@@ -227,16 +235,17 @@ impl ScriptApprovalBroker {
                     if let Some(grant) = self.matching_grant(policy, &operation) {
                         (Some(grant), false)
                     } else {
-                        (
-                            None,
-                            self.ask(policy, &operation, deadline, cancellation).await?,
-                        )
+                        let started = Instant::now();
+                        let grant = self.ask(policy, &operation, deadline, cancellation).await?;
+                        approval_wait = started.elapsed();
+                        (None, grant)
                     }
                 }
             };
         Ok(ScriptAuthorization {
             operation,
             grant_session,
+            approval_wait,
             disclosure: ScriptDisclosure {
                 policy: policy.clone(),
                 cancellation: cancellation.clone(),

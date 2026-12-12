@@ -30,6 +30,39 @@ const AT: &str = "2026-11-28T09:00:00.000Z";
 const VIEW: &str = "original-view";
 const REPLACEMENT: &str = "replacement-view";
 
+#[test]
+fn script_control_admission_preserves_unattended_managed_provenance() {
+    use garcon_contract::script_permissions::ScriptTurnProfile;
+
+    let input = DequeuedTurnInput::Control {
+        entry: StoredControlInputEntry {
+            id: "synthetic-input".into(),
+            input: StoredControlInput {
+                content: "Synthetic script result".into(),
+                transcript_view_id: VIEW.into(),
+                created_at: AT.into(),
+                receipt: None,
+            },
+            script_guard: Some(crate::control_state::ScriptControlGuard::from_turn(
+                ScriptTurnProfile::Unattended,
+                true,
+                || true,
+            )),
+        },
+    };
+    let options = options_for_turn(
+        RunAgentTurnOptions {
+            script_profile: ScriptTurnProfile::Interactive,
+            ..Default::default()
+        },
+        &input,
+        &|| "synthetic-identity".into(),
+    );
+    assert_eq!(options.script_profile, ScriptTurnProfile::Unattended);
+    assert!(options.managed_script_origin);
+    assert!(options.literal_script_reply);
+}
+
 struct Harness {
     store: Rc<TranscriptLedgerStore>,
     key: LedgerKey,

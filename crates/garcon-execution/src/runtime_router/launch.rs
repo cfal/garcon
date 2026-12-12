@@ -209,6 +209,7 @@ impl RegisteredTurnRunner {
             api_provider_id: options.api_provider_id,
             model_endpoint_id: options.model_endpoint_id,
             managed_script_origin: options.managed_script_origin,
+            script_profile: options.script_profile,
             ..Default::default()
         };
         self.start(
@@ -570,6 +571,7 @@ impl RegisteredTurnRunner {
                     run,
                     &producer_binding.scope,
                     &entry.agent_ownership_epoch,
+                    options.script_profile,
                     point,
                 )?;
         }

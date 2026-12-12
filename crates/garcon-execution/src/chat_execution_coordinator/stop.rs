@@ -27,16 +27,33 @@ impl InterruptAgentTurnHost for ChatExecutionCoordinator {
 }
 
 impl ChatExecutionCoordinator {
+    pub fn capture_script_stop_turn(&self, chat: &str) -> Option<TurnIdentity> {
+        self.ownership
+            .attempt(chat)
+            .filter(|attempt| !attempt.has_terminal_commit() && !attempt.is_settled())
+            .map(|attempt| attempt.identity())
+    }
+
     pub async fn stop_script_child(
         &self,
         chat: &str,
+        captured: Option<TurnIdentity>,
         guard: crate::control_state::ScriptControlGuard,
-    ) -> ExecutionOperationResult<StopActiveTurnResult> {
+    ) -> ExecutionOperationResult<ManagedStopOutcome> {
         let owner = self.owned();
         let chat = chat.to_owned();
         self.owned_operation(Box::pin(async move {
             guard.check()?;
-            owner.stop(&chat).await
+            let Some(captured) = captured else {
+                return Ok(if owner.capture_script_stop_turn(&chat).is_none() {
+                    ManagedStopOutcome::AlreadyIdle
+                } else {
+                    ManagedStopOutcome::NotCurrent
+                });
+            };
+            owner
+                .stop_exact_turn_checked(&chat, &captured, || Ok(guard.check()?))
+                .await
         }))
         .await
     }
@@ -175,7 +192,7 @@ impl ChatExecutionCoordinator {
         chat_id: &str,
         turn: &TurnIdentity,
     ) -> ExecutionOperationResult<ManagedStopOutcome> {
-        self.stop_exact_turn_with(chat_id, turn, None).await
+        self.stop_exact_turn_checked(chat_id, turn, || Ok(())).await
     }
 
     pub(crate) async fn stop_workflow_turn(
@@ -184,23 +201,22 @@ impl ChatExecutionCoordinator {
         turn: &TurnIdentity,
         guard: &crate::workflow_control::WorkflowControlGuard,
     ) -> ExecutionOperationResult<ManagedStopOutcome> {
-        self.stop_exact_turn_with(chat_id, turn, Some(guard)).await
+        self.stop_exact_turn_checked(chat_id, turn, || guard.check())
+            .await
     }
 
     pub(crate) fn workflow_stop_turn(&self, chat_id: &str) -> Option<String> {
         self.ownership.attempt(chat_id)?.identity().turn_id
     }
 
-    async fn stop_exact_turn_with(
+    async fn stop_exact_turn_checked(
         &self,
         chat_id: &str,
         turn: &TurnIdentity,
-        guard: Option<&crate::workflow_control::WorkflowControlGuard>,
+        check: impl Fn() -> ExecutionOperationResult<()>,
     ) -> ExecutionOperationResult<ManagedStopOutcome> {
         loop {
-            if let Some(guard) = guard {
-                guard.check()?;
-            }
+            check()?;
             let Some(attempt) = self
                 .ownership
                 .attempt(chat_id)

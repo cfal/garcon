@@ -63,6 +63,8 @@ pub(super) struct AgentCommandRuntimeOptions<'a> {
     pub tickets: Rc<TicketRuntime>,
     pub providers: Rc<ApiProviderService>,
     pub script_approvals: Rc<crate::script_permissions::broker::ScriptApprovalBroker>,
+    pub script_search: Rc<dyn garcon_chats::workspace_reads::ChatSearchDep>,
+    pub script_pages: Rc<dyn garcon_chats::chat_message_reader::TranscriptPageReader>,
 }
 
 impl AgentCommandRuntime {
@@ -124,6 +126,10 @@ impl AgentCommandRuntime {
                 starts.clone(),
                 selection.clone(),
                 options.chat_ids.clone(),
+                options.scheduled.clone(),
+                options.tickets.clone(),
+                options.script_search,
+                options.script_pages,
             ))
             .map_err(|_| "Script commands are already initialized")?;
         let queue = Rc::new(AgentCommandQueue(execution.runtime.coordinator.clone()));

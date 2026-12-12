@@ -238,7 +238,7 @@ impl ScriptInvocationPorts for Ports {
         let Some(chain) = self.reserve_reply(chat) else {
             return Ok(());
         };
-        let guard = ScriptControlGuard::new({
+        let guard = ScriptControlGuard::from_turn(origin.profile, origin.managed, {
             let scope = self.scope.clone();
             let origin = origin.clone();
             move || {
@@ -284,6 +284,10 @@ impl ChatScripts {
         starts: Rc<garcon_execution::start_commands::DelegatedStartCommands>,
         selection: Rc<garcon_execution::agent_start_selection_service::AgentStartSelectionService>,
         ids: Rc<garcon_chats::chat_id_allocator::ChatIdAllocator>,
+        scheduled: Rc<crate::scheduled_prompts::ScheduledPrompts>,
+        tickets: Rc<garcon_stores::tickets::setup::TicketRuntime>,
+        search: Rc<dyn garcon_chats::workspace_reads::ChatSearchDep>,
+        pages: Rc<dyn garcon_chats::chat_message_reader::TranscriptPageReader>,
     ) -> Self {
         let chats = execution.session_commands.support.chats.clone();
         let scope = Rc::new(Scope {
@@ -322,6 +326,11 @@ impl ChatScripts {
                 children,
                 sessions: execution.session_commands.clone(),
                 coordinator: execution.runtime.coordinator.clone(),
+                scheduled,
+                tickets,
+                search,
+                pages,
+                projector: execution.command_chat_projection.projector.clone(),
             },
         });
         let driver = ScriptInvocations::with_persist(
@@ -346,10 +355,7 @@ impl ChatScripts {
                 let Some(authority) = ports.scope.chats.script_policy(event.chat_id) else {
                     return Ok(());
                 };
-                if authority.script_permissions.mode() == ScriptPermissionMode::Off
-                    || (event.managed
-                        && authority.script_permissions.mode() == ScriptPermissionMode::Global)
-                {
+                if authority.script_permissions.mode() == ScriptPermissionMode::Off {
                     return Ok(());
                 }
                 let Some(producer) = registry
@@ -366,10 +372,11 @@ impl ChatScripts {
                     ownership_epoch: producer.ownership_epoch.clone(),
                     scope: producer.scope.clone(),
                     lifetime: producer.lifetime.clone(),
+                    managed: event.managed,
                     profile: if event.managed {
                         ScriptTurnProfile::Unattended
                     } else {
-                        ScriptTurnProfile::Interactive
+                        producer.profile
                     },
                     policy_revision: policy.policy_revision,
                     permissions: authority.script_permissions,

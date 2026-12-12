@@ -171,6 +171,18 @@ impl ScheduledPrompts {
     pub fn agent_scheduler(self: &Rc<Self>) -> Rc<dyn AgentCommandScheduler> {
         Rc::new(ScheduledAgentCommands(self.scheduler.clone()))
     }
+
+    pub(crate) async fn schedule_script_prompt(
+        &self,
+        request: ScheduleForChatRequest,
+        admit: impl FnOnce() -> ExecutorResult<()>,
+    ) -> Result<ScheduledPrompt, AgentScheduleError> {
+        schedule_result(
+            self.scheduler
+                .schedule_for_chat_checked(&request, None, admit)
+                .await,
+        )
+    }
 }
 
 struct ScheduledAgentCommands(Rc<ScheduledPromptScheduler>);
@@ -181,20 +193,26 @@ impl AgentCommandScheduler for ScheduledAgentCommands {
         &self,
         request: ScheduleForChatRequest,
     ) -> Result<ScheduledPrompt, AgentScheduleError> {
-        self.0
-            .schedule_for_chat(&request, None)
-            .await
-            .map(|created| created.scheduled_prompt)
-            .map_err(
-                |error| match error.downcast::<ScheduledPromptCreationOutcomeUnknownError>() {
-                    Ok(error) => AgentScheduleError::OutcomeUnknown {
-                        schedule_id: error.schedule_id.clone(),
-                        cause: error.into(),
-                    },
-                    Err(error) => AgentScheduleError::Failed(error),
-                },
-            )
+        schedule_result(self.0.schedule_for_chat(&request, None).await)
     }
+}
+
+fn schedule_result(
+    result: ExecutorResult<
+        garcon_execution::scheduled_prompts::scheduler::ScheduledPromptCreationResult,
+    >,
+) -> Result<ScheduledPrompt, AgentScheduleError> {
+    result
+        .map(|created| created.scheduled_prompt)
+        .map_err(
+            |error| match error.downcast::<ScheduledPromptCreationOutcomeUnknownError>() {
+                Ok(error) => AgentScheduleError::OutcomeUnknown {
+                    schedule_id: error.schedule_id.clone(),
+                    cause: error.into(),
+                },
+                Err(error) => AgentScheduleError::Failed(error),
+            },
+        )
 }
 
 struct Validation {

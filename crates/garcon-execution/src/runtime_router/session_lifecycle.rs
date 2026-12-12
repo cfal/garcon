@@ -54,6 +54,7 @@ pub struct ScriptProducerOrigin {
     pub ownership_epoch: String,
     pub scope: AgentResourceScope,
     pub lifetime: CancellationToken,
+    pub profile: garcon_contract::script_permissions::ScriptTurnProfile,
     admitted: Rc<Cell<usize>>,
 }
 
@@ -205,6 +206,7 @@ impl RuntimeSessions {
         run_id: &str,
         scope: &AgentResourceScope,
         ownership_epoch: &str,
+        profile: garcon_contract::script_permissions::ScriptTurnProfile,
         point: Option<NativePointBinding>,
     ) -> ExecutionOperationResult<()> {
         let mut publications = self.publications.borrow_mut();
@@ -215,6 +217,7 @@ impl RuntimeSessions {
             scope: scope.clone(),
             ownership_epoch: ownership_epoch.into(),
             lifetime: CancellationToken::new(),
+            profile,
             admitted: Rc::default(),
         });
         publication.point = point.map(|binding| PendingNativePoint {
