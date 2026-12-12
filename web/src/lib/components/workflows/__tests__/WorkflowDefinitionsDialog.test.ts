@@ -31,6 +31,22 @@ function api(): WorkflowDefinitionApi {
 }
 
 describe('WorkflowDefinitionsDialog', () => {
+	it('selects an exact revision for recurring consent without invoking ordinary Start', async () => {
+		const onstart = vi.fn();
+		const onconfigureschedule = vi.fn();
+		render(WorkflowDefinitionsDialog, {
+			api: api(), initialDefinitionId: 'definition-synthetic', onstart, onconfigureschedule,
+			onopendraft: vi.fn(), onclose: vi.fn(),
+		});
+		const schedule = await screen.findByRole('button', { name: 'Schedule revision' });
+		expect(schedule).toHaveProperty('disabled', true);
+		await fireEvent.click(await screen.findByRole('radio', { name: /Revision 1/ }));
+		await waitFor(() => expect(schedule).toHaveProperty('disabled', false));
+		await fireEvent.click(schedule);
+		expect(onconfigureschedule).toHaveBeenCalledWith(expect.objectContaining({ revision: revision(1) }));
+		expect(onstart).not.toHaveBeenCalled();
+	});
+
 	it('compares pinned revision bytes without changing the launch selection', async () => {
 		const onstart = vi.fn();
 		render(WorkflowDefinitionsDialog, {

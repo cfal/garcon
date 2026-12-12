@@ -7,7 +7,7 @@
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Search from '@lucide/svelte/icons/search';
 	import type { WorkflowRun, WorkflowRunOriginKind } from '$shared/workflow-types';
-	import { getNotifications, getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
+	import { getAppShell, getNotifications, getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
 	import { appPath } from '$lib/deployment/paths';
 	import * as m from '$lib/paraglide/messages.js';
 	import { workflowDefinitionApi } from '$lib/workflows/definitions/workflow-definition-api.js';
@@ -25,6 +25,7 @@
 
 	let { visible, presentation }: { visible: boolean; presentation: Exclude<PresentationHostId, 'dialog'> } = $props();
 	const workflows = getWorkflowWorkspace();
+	const appShell = getAppShell();
 	const workspace = getWorkspaceCoordinator();
 	const notifications = getNotifications();
 	const runOrigins = ['manual', 'schedule', 'pullRequest'] as const satisfies readonly WorkflowRunOriginKind[];
@@ -33,7 +34,9 @@
 	let selectedDefinitionId = $state<string | null>(null);
 	let launching = $state.raw<WorkflowPreparedRevision | null>(null);
 	let configuringPr = $state.raw<WorkflowPreparedRevision | null>(null);
+	let configuringSchedule = $state.raw<WorkflowPreparedRevision | null>(null);
 	const prTriggerSetup = lazyRenderer(() => import('./WorkflowPullRequestTriggerSetup.svelte'));
+	const scheduleSetup = lazyRenderer(() => import('./WorkflowScheduleDialog.svelte'));
 	let removingDraft = $state<string | null>(null);
 	let draftError = $state<string | null>(null);
 	const templates = $derived(WORKFLOW_TEMPLATES.map((template) => ({
@@ -57,6 +60,7 @@
 			selectedDefinitionId = null;
 			launching = null;
 			configuringPr = null;
+			configuringSchedule = null;
 			removingDraft = null;
 			return;
 		}
@@ -127,6 +131,11 @@
 		launching = null;
 		void workflows.showLatestRuns();
 		openRun(run.runId);
+	}
+
+	function viewSchedule(scheduleId?: string): void {
+		configuringSchedule = null;
+		appShell.openScheduledPrompts(scheduleId);
 	}
 </script>
 
@@ -267,12 +276,17 @@
 {#if visible && selectedDefinitionId}
 	<WorkflowDefinitionsDialog initialDefinitionId={selectedDefinitionId} onopendraft={openAsDraft} onstart={prepareStart}
 		onconfigurepr={(prepared) => { selectedDefinitionId = null; configuringPr = prepared; }}
+		onconfigureschedule={(prepared) => { selectedDefinitionId = null; configuringSchedule = prepared; }}
 		onclose={() => (selectedDefinitionId = null)} />
 {:else if visible && launching}
 	<WorkflowPublishedLaunch prepared={launching} onstarted={started} onclose={() => (launching = null)} />
 {:else if visible && configuringPr}
 	{#await prTriggerSetup() then Setup}
 		<Setup prepared={configuringPr} onclose={() => (configuringPr = null)} />
+	{/await}
+{:else if visible && configuringSchedule}
+	{#await scheduleSetup() then Setup}
+		<Setup prepared={configuringSchedule} onclose={() => (configuringSchedule = null)} onviewschedules={viewSchedule} />
 	{/await}
 {:else if visible && removingDraft}
 	<WorkflowConfirmDialog title={m.workflow_close_draft_title()} description={m.workflow_remove_draft_description()}

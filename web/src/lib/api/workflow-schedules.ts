@@ -18,6 +18,8 @@ export async function previewWorkflowSchedule(config: WorkflowScheduleConfig, si
 
 export async function createWorkflowSchedule(request: CreateWorkflowScheduleRequest): Promise<CreateScheduledPromptResponse> {
 	const value = normalizeCreateScheduledPromptResponse(await apiPost<unknown>(endpoint, request));
-	if (!value) throw new WorkflowDecodeError('workflowSchedule');
+	const target = value?.scheduledPrompt.target;
+	if (!value || target?.type !== 'published-workflow' || target.definitionId !== request.config.definitionId ||
+		target.revision !== request.config.revision) throw new WorkflowDecodeError('workflowSchedule');
 	return value;
 }

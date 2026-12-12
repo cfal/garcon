@@ -18,6 +18,7 @@
 		onopendraft,
 		onstart,
 		onconfigurepr,
+		onconfigureschedule,
 		onclose,
 	}: {
 		api?: WorkflowDefinitionApi;
@@ -25,6 +26,7 @@
 		onopendraft: (prepared: WorkflowPreparedRevision) => void;
 		onstart: (prepared: WorkflowPreparedRevision) => void;
 		onconfigurepr?: (prepared: WorkflowPreparedRevision) => void;
+		onconfigureschedule?: (prepared: WorkflowPreparedRevision) => void;
 		onclose: () => void;
 	} = $props();
 	const browser = new WorkflowDefinitionBrowser(untrack(() => api));
@@ -152,7 +154,7 @@
 		{#if prepared && browser.revisions.length > 1}
 			<label class="flex flex-wrap items-center gap-2 text-xs">
 				<span>{m.workflow_compare_revision()}</span>
-				<select class="workflow-input" value={compareTo ?? ''} onchange={(event) => {
+				<select class="workflow-input text-base" value={compareTo ?? ''} onchange={(event) => {
 					compareTo = Number(event.currentTarget.value) || undefined;
 				}}>
 					<option value="">{m.workflow_compare_revision_none()}</option>
@@ -177,6 +179,10 @@
 			{#if onconfigurepr}
 				<button type="button" class="workflow-button" disabled={!prepared || blocked}
 					data-workflow-configure-pr onclick={() => prepared && onconfigurepr?.(prepared)}>{m.workflow_configure_pr_trigger()}</button>
+			{/if}
+			{#if onconfigureschedule}
+				<button type="button" class="workflow-button" disabled={!prepared?.program || blocked}
+					data-workflow-configure-schedule onclick={() => prepared?.program && !blocked && onconfigureschedule?.(prepared)}>{m.workflow_configure_schedule()}</button>
 			{/if}
 			<button
 				type="button"

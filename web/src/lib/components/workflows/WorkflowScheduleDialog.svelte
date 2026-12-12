@@ -2,7 +2,7 @@
 	import { onDestroy, untrack } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import type { WorkflowTarget } from '$shared/workflow-types';
-	import { MAX_WORKFLOW_SCHEDULE_FIRINGS, MAX_WORKFLOW_SCHEDULE_INPUT_BYTES, normalizeScheduledPromptName, type WorkflowScheduleConfig } from '$shared/scheduled-prompts';
+	import { MAX_WORKFLOW_SCHEDULE_FIRINGS, MAX_WORKFLOW_SCHEDULE_INPUT_BYTES, SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX, normalizeScheduledPromptName, type WorkflowScheduleConfig } from '$shared/scheduled-prompts';
 	import { createWorkflowSchedule, previewWorkflowSchedule } from '$lib/api/workflow-schedules.js';
 	import { getScheduledPrompts } from '$lib/api/scheduled-prompts.js';
 	import { getWorkspaceContext } from '$lib/context';
@@ -16,7 +16,11 @@
 	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
 	import WorkflowTriggerTargetFields from './WorkflowTriggerTargetFields.svelte';
 
-	let { prepared, onclose, oncreated }: { prepared: WorkflowPreparedRevision; onclose: () => void; oncreated: () => void } = $props();
+	let { prepared, onclose, onviewschedules }: {
+		prepared: WorkflowPreparedRevision;
+		onclose: () => void;
+		onviewschedules: (scheduleId?: string) => void;
+	} = $props();
 	const defaultTarget = getWorkspaceContext().current;
 	let target = $state<WorkflowTarget>({ executorId: defaultTarget?.executorId ?? 'local', projectPath: defaultTarget?.projectPath ?? '', agentId: '' });
 	const timezone = browserTimeZoneLabel();
@@ -35,6 +39,7 @@
 	const preview = new WorkflowTriggerPreviewState(previewWorkflowSchedule);
 	const fields = $derived(Object.entries(prepared.program?.inputs ?? {}));
 	const converted = $derived(convertFields(prepared.program?.inputs ?? {}, inputs));
+	const inputSize = $derived(converted.ok ? encoder.encode(JSON.stringify(converted.value)).length : 0);
 	const config = $derived(buildConfig());
 	const approval = $derived(preview.approval(config));
 	let disposed = false;
@@ -43,9 +48,9 @@
 	function buildConfig(): WorkflowScheduleConfig | null {
 		const cadence = workflowScheduleCadence({ type: scheduleType, firstDate, firstTime, intervalMinutes, maxFirings }, Date.now());
 		const title = normalizeScheduledPromptName(name);
-		if (!cadence.ok || !converted.ok || title === null || !target.agentId || !target.projectPath.trim() ||
+		if (!prepared.program || !cadence.ok || !converted.ok || title === null || !target.agentId || !target.projectPath.trim() ||
 			maxLaunches === undefined || !Number.isSafeInteger(maxLaunches) || maxLaunches < 1 ||
-			encoder.encode(JSON.stringify(converted.value)).length > MAX_WORKFLOW_SCHEDULE_INPUT_BYTES) return null;
+			inputSize > MAX_WORKFLOW_SCHEDULE_INPUT_BYTES) return null;
 		return {
 			definitionId: prepared.revision.definitionId, revision: prepared.revision.revision,
 			schedule: cadence.schedule, maxFirings: cadence.maxFirings,
@@ -65,8 +70,8 @@
 			const { revision } = await getScheduledPrompts();
 			if (disposed || preview.approval(buildConfig()) !== accepted) return;
 			dispatched = true;
-			await createWorkflowSchedule({ config: captured, configDigest: accepted.configDigest, expectedRevision: revision });
-			if (!disposed) oncreated();
+			const result = await createWorkflowSchedule({ config: captured, configDigest: accepted.configDigest, expectedRevision: revision });
+			if (!disposed) onviewschedules(result.scheduledPrompt.id);
 		} catch (error) {
 			saveUnknown = dispatched && !isDefiniteWorkflowRejection(error);
 			saveError = saveUnknown ? m.workflow_schedule_outcome_unknown() : error instanceof Error ? error.message : String(error);
@@ -74,6 +79,13 @@
 		} finally {
 			savePending = false;
 		}
+	}
+
+	function previewCurrent(): void {
+		const current = buildConfig();
+		if (!current || savePending || saveUnknown) return;
+		saveError = null;
+		void preview.preview(current);
 	}
 </script>
 
@@ -87,21 +99,23 @@
 			<WorkflowTriggerTargetFields {target} {maxLaunches} disabled={savePending || saveUnknown}
 				ontarget={(value) => { target = value; preview.invalidate(); }} onbudget={(value) => { maxLaunches = value; preview.invalidate(); }} />
 			<fieldset disabled={savePending || saveUnknown} class="grid min-w-0 gap-2 sm:grid-cols-2" oninput={() => preview.invalidate()} onchange={() => preview.invalidate()}>
-				<label class="block"><span>{m.workflow_publish_name()}</span><input class="workflow-input mt-1 w-full" bind:value={name} /></label>
-				<label class="block"><span>{m.workflow_schedule_cadence()}</span><select class="workflow-input mt-1 w-full" bind:value={scheduleType}>
+				<label class="block"><span>{m.workflow_publish_name()}</span><input class="workflow-input text-base mt-1 w-full" bind:value={name} /></label>
+				<label class="block"><span>{m.workflow_schedule_cadence()}</span><select class="workflow-input text-base mt-1 w-full" value={scheduleType}
+					onchange={(event) => { scheduleType = event.currentTarget.value === 'recurring' ? 'recurring' : 'once'; }}>
 					<option value="once">{m.workflow_schedule_once()}</option><option value="recurring">{m.workflow_schedule_recurring()}</option>
 				</select></label>
-				<label class="block"><span>{m.workflow_schedule_date()}</span><input class="workflow-input mt-1 w-full" type="date" bind:value={firstDate} /></label>
-				<label class="block"><span>{m.workflow_schedule_time({ timezone })}</span><input class="workflow-input mt-1 w-full" type="time" bind:value={firstTime} /></label>
+				<label class="block"><span>{m.workflow_schedule_date()}</span><input class="workflow-input text-base mt-1 w-full" type="date" bind:value={firstDate} /></label>
+				<label class="block"><span>{m.workflow_schedule_time({ timezone })}</span><input class="workflow-input text-base mt-1 w-full" type="time" bind:value={firstTime} /></label>
 				{#if scheduleType === 'recurring'}
-					<label class="block"><span>{m.workflow_schedule_interval()}</span><input class="workflow-input mt-1 w-full" type="number" min="1" step="1" bind:value={intervalMinutes} /></label>
-					<label class="block"><span>{m.workflow_trigger_max_firings()}</span><input class="workflow-input mt-1 w-full" type="number" min="1" max={MAX_WORKFLOW_SCHEDULE_FIRINGS} step="1" bind:value={maxFirings} /></label>
+					<label class="block"><span>{m.workflow_schedule_interval()}</span><input class="workflow-input text-base mt-1 w-full" type="number" min="1" max={SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX} step="1" bind:value={intervalMinutes} /></label>
+					<label class="block"><span>{m.workflow_trigger_max_firings()}</span><input class="workflow-input text-base mt-1 w-full" type="number" min="1" max={MAX_WORKFLOW_SCHEDULE_FIRINGS} step="1" bind:value={maxFirings} /></label>
 				{/if}
 				{#each fields as [field, type] (field)}
-					<label class="block"><span>{m.workflow_fixture_field({ name: field, type })}</span><input class="workflow-input mt-1 w-full" bind:value={inputs[field]} /></label>
+					<label class="block"><span>{m.workflow_fixture_field({ name: field, type })}</span><input class="workflow-input text-base mt-1 w-full" bind:value={inputs[field]} /></label>
 				{/each}
 			</fieldset>
-			{#if !converted.ok}<p role="status">{m.workflow_launch_inputs_invalid({ field: converted.field })}</p>{/if}
+			{#if !converted.ok}<p role="status">{m.workflow_launch_inputs_invalid({ field: converted.field })}</p>
+			{:else if inputSize > MAX_WORKFLOW_SCHEDULE_INPUT_BYTES}<p role="status">{m.workflow_schedule_inputs_too_large({ bytes: MAX_WORKFLOW_SCHEDULE_INPUT_BYTES })}</p>{/if}
 			{#if preview.result && config}
 				{@const first = config.schedule.type === 'once' ? config.schedule.runAtUtc : config.schedule.firstRunAtUtc}
 				<p>{m.workflow_schedule_approved_slots({ first, count: config.maxFirings })}</p>
@@ -113,8 +127,9 @@
 		</div>
 		<Dialog.Footer>
 			<button type="button" class="workflow-button" disabled={savePending} onclick={onclose}>{m.workflow_cancel()}</button>
+			{#if saveUnknown}<button type="button" class="workflow-button" onclick={() => onviewschedules()}>{m.workflow_view_schedules()}</button>{/if}
 			<button type="button" class="workflow-button" disabled={!config || preview.loading || savePending || saveUnknown}
-				data-workflow-schedule-preview onclick={() => { const current = buildConfig(); if (current) void preview.preview(current); }}>{m.workflow_launch_preview()}</button>
+				data-workflow-schedule-preview onclick={previewCurrent}>{m.workflow_launch_preview()}</button>
 			<button type="button" class="workflow-button workflow-button-primary" disabled={!approval || savePending || saveUnknown}
 				data-workflow-schedule-save onclick={() => void save()}>{m.workflow_schedule_enable()}</button>
 		</Dialog.Footer>
