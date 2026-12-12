@@ -303,46 +303,6 @@ fn workspace_list_value(
     json!({ "items": items, "page": pagination })
 }
 
-fn workspace_read_value(value: Value, recase: bool, remaining_depth: usize) -> Option<Value> {
-    if remaining_depth == 0 {
-        garcon_js::json::drop_value(value);
-        return None;
-    }
-    Some(match value {
-        Value::Object(fields) => Value::Object(
-            fields
-                .into_iter()
-                .filter(|(_, value)| !value.is_null())
-                .map(|(key, value)| {
-                    let recase_children = recase && key != "message";
-                    let key = if recase {
-                        key.chars()
-                            .fold(String::with_capacity(key.len()), |mut key, ch| {
-                                if ch.is_ascii_uppercase() {
-                                    key.push('_');
-                                }
-                                key.push(ch.to_ascii_lowercase());
-                                key
-                            })
-                    } else {
-                        key
-                    };
-                    workspace_read_value(value, recase_children, remaining_depth - 1)
-                        .map(|value| (key, value))
-                })
-                .collect::<Option<_>>()?,
-        ),
-        Value::Array(items) => Value::Array(
-            items
-                .into_iter()
-                .map(|value| workspace_read_value(value, recase, remaining_depth - 1))
-                .collect::<Option<_>>()?,
-        ),
-        Value::Null => return None,
-        other => other,
-    })
-}
-
 pub(crate) fn observation_kind_name(kind: WorkflowObservationKind) -> &'static str {
     match kind {
         WorkflowObservationKind::Agent => "agent",
@@ -1364,19 +1324,14 @@ impl Engine {
                                 "A workspace read cannot carry a checkpoint.",
                             ));
                         }
-                        let result = match result {
-                            WorkflowWorkspaceResult::ReadChat { window } => {
-                                serde_json::to_value(window)
+                        let value = match (&call, result) {
+                            (_, WorkflowWorkspaceResult::ReadChat { window }) => {
+                                garcon_script::read_window_data(window)
                             }
-                            WorkflowWorkspaceResult::SearchTranscripts { page } => {
-                                serde_json::to_value(page).map(|mut result| {
-                                    if let Some(fields) = result.as_object_mut() {
-                                        fields.remove("mode");
-                                        fields.remove("snippetLimit");
-                                    }
-                                    result
-                                })
-                            }
+                            (
+                                WorkflowWorkspaceCall::SearchTranscripts { request },
+                                WorkflowWorkspaceResult::SearchTranscripts { page },
+                            ) => garcon_script::search_page_data(request, page),
                             _ => {
                                 return Err(Rejection::new(
                                     DiagnosticCode::ObservationRejected,
@@ -1385,17 +1340,6 @@ impl Engine {
                             }
                         }
                         .map_err(|_| {
-                            Rejection::new(
-                                DiagnosticCode::ObservationRejected,
-                                "Could not encode the workspace read result.",
-                            )
-                        })?;
-                        let value = workspace_read_value(
-                            result,
-                            true,
-                            garcon_contract::workflows::WORKFLOW_DATA_MAX_DEPTH,
-                        )
-                        .ok_or_else(|| {
                             Rejection::new(
                                 DiagnosticCode::ObservationRejected,
                                 "The workspace read cannot be represented as workflow data.",
@@ -1419,10 +1363,8 @@ impl Engine {
                             );
                             return Ok(());
                         }
-                        let recipients = serde_json::to_value(recipients)
-                            .ok()
-                            .and_then(|value| workspace_read_value(value, true, 8))
-                            .ok_or_else(|| {
+                        let recipients =
+                            garcon_script::message_receipt_data(recipients).map_err(|_| {
                                 Rejection::new(
                                     DiagnosticCode::ObservationRejected,
                                     "Could not encode the message delivery receipts.",

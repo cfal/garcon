@@ -1,8 +1,8 @@
-use garcon_contract::chat_search::parse_chat_search_response;
+use garcon_contract::chat_search::{ChatSearchResponse, parse_chat_search_response};
 use garcon_contract::chat_types::ChatMessage;
 use garcon_contract::script::{SCRIPT_MAX_DEPTH, ScriptCall, ScriptCallResult};
 use garcon_contract::ticket_commands::TicketReadPayload;
-use garcon_contract::workspace_reads::{ListChatsPage, ReadChatWindow};
+use garcon_contract::workspace_reads::{ListChatsPage, ReadChatWindow, SearchTranscriptsRequest};
 use mlua::{Lua, Value};
 use serde::Serialize;
 use serde_json::{Value as Json, json};
@@ -56,18 +56,17 @@ pub(crate) fn answer_value(
         {
             projected(lua, page)
         }
-        (Call::SearchTranscripts(request), Answer::SearchTranscripts(page)) => {
-            let mut page = serde_json::to_value(page).map_err(mlua::Error::external)?;
-            parse_chat_search_response(&request.index_request(), &page)
-                .map_err(mlua::Error::external)?;
-            if let Some(fields) = page.as_object_mut() {
-                fields.remove("mode");
-                fields.remove("snippetLimit");
-            }
-            to_lua(lua, &project(page), "unexpected null in search result")
-        }
+        (Call::SearchTranscripts(request), Answer::SearchTranscripts(page)) => to_lua(
+            lua,
+            &search_page_data(request, page)?,
+            "unexpected null in search result",
+        ),
         (Call::ReadChat(request), Answer::ReadChat(window)) if window.matches_request(request) => {
-            read_window(lua, window)
+            to_lua(
+                lua,
+                &read_window_data(window)?,
+                "unexpected null in transcript result",
+            )
         }
         (Call::TicketWrite { .. }, Answer::TicketWrite(receipt)) => projected(lua, receipt),
         (
@@ -95,7 +94,20 @@ pub(crate) fn answer_value(
     }
 }
 
-fn read_window(lua: &Lua, window: &ReadChatWindow) -> mlua::Result<Value> {
+pub fn search_page_data(
+    request: &SearchTranscriptsRequest,
+    page: &ChatSearchResponse,
+) -> mlua::Result<Json> {
+    let mut page = serde_json::to_value(page).map_err(mlua::Error::external)?;
+    parse_chat_search_response(&request.index_request(), &page).map_err(mlua::Error::external)?;
+    if let Some(fields) = page.as_object_mut() {
+        fields.remove("mode");
+        fields.remove("snippetLimit");
+    }
+    Ok(project(page))
+}
+
+pub fn read_window_data(window: &ReadChatWindow) -> mlua::Result<Json> {
     let rows = window
         .messages
         .iter()
@@ -134,13 +146,18 @@ fn read_window(lua: &Lua, window: &ReadChatWindow) -> mlua::Result<Value> {
             ))
         })
         .collect::<mlua::Result<Vec<_>>>()?;
-    let data = json!({
+    Ok(json!({
         "chat_id": window.chat_id,
         "transcript_view_id": window.transcript_view_id,
         "messages": rows,
         "truncated": window.truncated,
-    });
-    to_lua(lua, &data, "unexpected null in transcript result")
+    }))
+}
+
+pub fn message_receipt_data(
+    receipts: &[garcon_contract::script_result::ScriptMessageEffect],
+) -> serde_json::Result<Json> {
+    serde_json::to_value(receipts).map(project)
 }
 
 fn plain_data(value: &Json, depth: usize) -> bool {
