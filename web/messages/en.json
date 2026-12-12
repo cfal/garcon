@@ -3741,6 +3741,7 @@
 	"permission_rule_read_tickets": "Read tickets",
 	"permission_rule_write_tickets": "Write tickets",
 	"cli_permissions_title": "CLI permissions",
+	"cli_permissions_edit_named": "CLI permissions: {executor}",
 	"cli_permissions_unavailable": "Could not confirm CLI permissions for this executor.",
 	"cli_permissions_management_off": "CLI Off also disables executor management.",
 	"cli_permissions_defaults": "CLI defaults",

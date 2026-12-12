@@ -52,6 +52,7 @@
 
 <Dialog.Root open {requestClose}>
 	<Dialog.Content
+		data-permission-dialog
 		class="max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 sm:max-w-lg sm:p-6"
 		showCloseButton={!request}
 		onCloseAutoFocus={(event) => {

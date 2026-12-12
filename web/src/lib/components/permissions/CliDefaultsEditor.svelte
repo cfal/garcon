@@ -40,7 +40,6 @@
 </script>
 
 <form class="min-w-0 space-y-3 border-t border-border pt-3" onsubmit={save}>
-	<h3 class="text-sm font-semibold">{m.cli_permissions_defaults()}</h3>
 	<p class="text-xs text-muted-foreground">{m.cli_permissions_defaults_scope()}</p>
 	<label class="grid min-w-0 items-center gap-1 text-sm sm:grid-cols-2 sm:gap-4">
 		<span>{m.cli_permissions_execution_scope()}</span>
