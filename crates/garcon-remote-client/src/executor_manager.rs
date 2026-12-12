@@ -33,6 +33,7 @@ use garcon_contract::{
         effective_executor_id,
     },
     project_resolution::ProjectResolution,
+    script::{ScriptStepReply, ScriptStepRequest},
 };
 use garcon_interface::{
     errors::AgentIntegrationErrorCode,
@@ -139,6 +140,34 @@ impl ManagedRemote {
             .borrow()
             .as_ref()
             .map(|executor| executor.availability())
+    }
+}
+
+pub struct PinnedScriptWorker {
+    executor_id: String,
+    instance: String,
+    runtime: Rc<dyn ExecutionRuntimeApi>,
+}
+
+impl PinnedScriptWorker {
+    pub fn is_current(&self, manager: &ExecutorManager, executor_id: &str) -> bool {
+        executor_id == self.executor_id
+            && manager
+                .ready_instance_id(executor_id)
+                .is_ok_and(|instance| instance == self.instance)
+            && manager
+                .require_executor(executor_id)
+                .is_ok_and(|runtime| Rc::ptr_eq(&runtime, &self.runtime))
+    }
+
+    pub async fn step(
+        &self,
+        request: ScriptStepRequest,
+        options: ExecutorCallOptions,
+    ) -> ExecutorResult<ScriptStepReply> {
+        self.runtime
+            .step_script(&self.instance, request, Some(options))
+            .await
     }
 }
 
@@ -331,6 +360,14 @@ impl ExecutorManager {
                 .and_then(|entry| entry.remote_availability())
         };
         !self.disposed.get() && availability == Some(ExecutorAvailability::Reconnecting)
+    }
+
+    pub fn pin_script_worker(&self, executor_id: &str) -> Result<PinnedScriptWorker, DomainError> {
+        Ok(PinnedScriptWorker {
+            executor_id: executor_id.to_owned(),
+            instance: self.ready_instance_id(executor_id)?,
+            runtime: self.require_executor(executor_id)?,
+        })
     }
 
     pub fn ready_instance_id(&self, executor_id: &str) -> Result<String, DomainError> {

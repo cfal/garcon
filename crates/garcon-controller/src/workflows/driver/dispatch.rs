@@ -11,8 +11,10 @@ use garcon_execution::managed_operation::{
     dispatch::ManagedOperations,
     observer::{ManagedTurnObserver, ManagedTurnWatch, ManagedWatchError},
 };
-use garcon_interface::{execution_runtime::ExecutionRuntimeApi, resources::ExecutorCallOptions};
-use garcon_remote_client::operation_result::ExecutionOperationResult;
+use garcon_interface::resources::ExecutorCallOptions;
+use garcon_remote_client::{
+    executor_manager::PinnedScriptWorker, operation_result::ExecutionOperationResult,
+};
 use tokio_util::sync::CancellationToken;
 
 use super::ports::{ManagedExecution, SignalScriptExecutor, TurnEvents};
@@ -61,13 +63,9 @@ impl ManagedExecution for ManagedExecutionAdapter {
             return None;
         }
         let manager = &self.operations.start.manager;
-        let instance = manager.ready_instance_id(executor_id).ok()?;
-        let runtime = manager.require_executor(executor_id).ok()?;
         Some(Box::new(PinnedSignalExecutor {
             operations: self.operations.clone(),
-            executor_id: executor_id.to_owned(),
-            instance,
-            runtime,
+            worker: manager.pin_script_worker(executor_id).ok()?,
             scripts_enabled: self.scripts_enabled.clone(),
         }))
     }
@@ -93,9 +91,7 @@ impl ManagedExecution for ManagedExecutionAdapter {
 
 struct PinnedSignalExecutor {
     operations: Rc<ManagedOperations>,
-    executor_id: String,
-    instance: String,
-    runtime: Rc<dyn ExecutionRuntimeApi>,
+    worker: PinnedScriptWorker,
     scripts_enabled: Rc<dyn Fn() -> bool>,
 }
 
@@ -105,17 +101,11 @@ impl SignalScriptExecutor for PinnedSignalExecutor {
         let start = &self.operations.start;
         let chat_id = occurrence.turn.chat_id.as_str();
         (self.scripts_enabled)()
-            && occurrence.executor_id == self.executor_id
-            && start
-                .manager
-                .ready_instance_id(&self.executor_id)
-                .is_ok_and(|instance| instance == self.instance)
-            && start
-                .manager
-                .require_executor(&self.executor_id)
-                .is_ok_and(|runtime| Rc::ptr_eq(&runtime, &self.runtime))
+            && self
+                .worker
+                .is_current(&start.manager, &occurrence.executor_id)
             && start.support.chats.get_chat(chat_id).is_some_and(|chat| {
-                effective_executor_id(chat.executor_id.as_deref()) == self.executor_id
+                effective_executor_id(chat.executor_id.as_deref()) == occurrence.executor_id
                     && chat.agent_ownership_epoch == occurrence.agent_ownership_epoch
             })
             && start
@@ -135,15 +125,14 @@ impl SignalScriptExecutor for PinnedSignalExecutor {
         request: ScriptStepRequest,
         cancel: &CancellationToken,
     ) -> ExecutionOperationResult<ScriptStepReply> {
-        self.runtime
-            .step_script(
-                &self.instance,
+        self.worker
+            .step(
                 request,
-                Some(ExecutorCallOptions {
+                ExecutorCallOptions {
                     signal: Some(cancel.clone()),
                     timeout_ms: Some(SIGNAL_SCRIPT_DEADLINE_MS),
                     ..ExecutorCallOptions::default()
-                }),
+                },
             )
             .await
     }
