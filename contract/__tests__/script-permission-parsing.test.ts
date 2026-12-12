@@ -1,10 +1,12 @@
 import { expect, test } from 'bun:test';
 import {
 	parseChatScriptPolicySnapshot,
+	parseExecutorScriptPolicySnapshot,
+	parseWorkspaceScriptPolicySnapshot,
 	parseScriptPermissions,
 	SCRIPT_PERMISSION_BUILT_INS,
 } from '../script-permission-parsing.js';
-import { SCRIPT_PERMISSION_KEYS } from '../script-permissions.js';
+import { CLI_PERMISSION_KEYS, SCRIPT_PERMISSION_KEYS } from '../script-permissions.js';
 
 const operation = { summary: 'Start a child', details: ['Executor: Synthetic host', 'Project: /fixture'] };
 const snapshot = {
@@ -34,6 +36,46 @@ test('preserves exact controller identity, rule constraints, and resolved operat
 	expect(parseChatScriptPolicySnapshot(snapshot)).toEqual(snapshot);
 	expect(parseChatScriptPolicySnapshot({ ...snapshot, approval: null, sessionGrants: [] }))
 		.toMatchObject({ approval: null, sessionGrants: [] });
+});
+
+test('decodes CAS settings snapshots without accepting legacy or extra grant fields', () => {
+	const workspace = {
+		masterEnabled: true,
+		scriptsEnabled: false,
+		scriptDefaults: { remove_agent: 'ask' },
+		localScriptLimits: { allowWorkspaceReads: false },
+		cliDefaults: { rules: { chat_metadata: 'allow' }, scope: 'this-executor' },
+		policyRevision: 'revision-2',
+	};
+	const executor = {
+		executorId: '3502b645-222b-49d2-ac39-1c91f9fb1174',
+		scriptLimits: { allowWorkspaceReads: false },
+		cliPermissions: { mode: 'off' },
+		effectiveCliPermissions: {
+			allowsManagement: false,
+			scope: 'this-executor',
+			rules: Object.fromEntries(CLI_PERMISSION_KEYS.map((key) => [key, 'deny'])),
+		},
+		allowExecutorManagement: true,
+		policyRevision: 'revision-3',
+	};
+	expect(parseWorkspaceScriptPolicySnapshot(workspace)).toEqual(workspace);
+	expect(parseExecutorScriptPolicySnapshot(executor)).toEqual(executor);
+	expect(parseWorkspaceScriptPolicySnapshot({
+		...workspace, scriptDefaults: { chat_id: 'ask' },
+	})).toBeNull();
+	expect(parseWorkspaceScriptPolicySnapshot({
+		...workspace, cliDefaults: { ...workspace.cliDefaults, rules: { control: 'ask' } },
+	})).toBeNull();
+	expect(parseExecutorScriptPolicySnapshot({
+		...executor, allowControllerCli: true,
+	})).toBeNull();
+	expect(parseExecutorScriptPolicySnapshot({
+		...executor, cliPermissions: { mode: 'full', rules: {} },
+	})).toBeNull();
+	expect(parseExecutorScriptPolicySnapshot({
+		...executor, effectiveCliPermissions: { ...executor.effectiveCliPermissions, rules: {} },
+	})).toBeNull();
 });
 
 test('refuses malformed policies and approval scopes rather than exposing a partial grant', () => {

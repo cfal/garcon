@@ -167,11 +167,14 @@ describe('CliPermissionsDialog', () => {
 describe('workspace permission defaults', () => {
 	it('keeps an unsaved script default after failure and writes the independent Local limit', async () => {
 		const onSave = vi.fn().mockRejectedValueOnce(new Error('Synthetic settings error')).mockResolvedValue(undefined);
-		render(ScriptDefaultsEditor, { rules: { stop_agent: 'ask' }, limits: { allowWorkspaceReads: false }, onSave });
+		render(ScriptDefaultsEditor, {
+			rules: { stop_agent: 'ask' }, limits: { allowWorkspaceReads: false }, enabled: false, onSave,
+		});
 		expect(select('Delete direct child').value).toBe('ask');
 		expect(select('Read chat').value).toBe('deny');
 		await fireEvent.change(select('Read chat'), { target: { value: 'ask' } });
 		await fireEvent.click(screen.getByRole('switch', { name: 'Allow workspace reads on Local' }));
+		await fireEvent.click(screen.getByRole('switch', { name: 'Enable scripts' }));
 		expect(onSave).not.toHaveBeenCalled();
 		const save = screen.getByRole('button', { name: 'Save' });
 		await fireEvent.click(save);
@@ -181,6 +184,7 @@ describe('workspace permission defaults', () => {
 		expect(onSave.mock.calls).toEqual(Array(2).fill([
 			{ stop_agent: 'ask', read_chat: 'ask' },
 			{ allowWorkspaceReads: true },
+			true,
 		]));
 	});
 

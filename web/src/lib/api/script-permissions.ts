@@ -1,10 +1,19 @@
 import {
 	type ChatScriptPolicySnapshot,
 	type DecideScriptApprovalRequest,
+	type ExecutorScriptPolicySnapshot,
 	type RevokeScriptGrantRequest,
 	type SetChatScriptPermissionsRequest,
+	type SetExecutorScriptPermissionsRequest,
+	type SetWorkspaceScriptPermissionsRequest,
+	type WorkspaceScriptPolicySnapshot,
 } from '$shared/script-permissions';
-import { parseChatScriptPolicySnapshot } from '$shared/script-permission-parsing';
+import {
+	parseChatScriptPolicySnapshot,
+	parseExecutorScriptPolicySnapshot,
+	parseWorkspaceScriptPolicySnapshot,
+} from '$shared/script-permission-parsing';
+import { isRemoteExecutorId } from '$shared/executors';
 import { apiGet, apiPost, apiPut } from './client.js';
 
 const policyUrl = '/api/v1/chats/script-permissions';
@@ -38,4 +47,49 @@ export async function revokeScriptGrant(
 	signal: AbortSignal,
 ): Promise<ChatScriptPolicySnapshot> {
 	return requireSnapshot(await apiPost<unknown>(`${policyUrl}/revoke`, request, { signal }));
+}
+
+const workspaceUrl = '/api/v1/script-permissions/workspace';
+
+function requireWorkspace(value: unknown): WorkspaceScriptPolicySnapshot {
+	const snapshot = parseWorkspaceScriptPolicySnapshot(value);
+	if (!snapshot) throw new Error('Invalid workspace script permission snapshot');
+	return snapshot;
+}
+
+export async function getWorkspaceScriptPolicy(signal: AbortSignal): Promise<WorkspaceScriptPolicySnapshot> {
+	return requireWorkspace(await apiGet<unknown>(workspaceUrl, { signal }));
+}
+
+export async function setWorkspaceScriptPermissions(
+	request: SetWorkspaceScriptPermissionsRequest,
+	signal: AbortSignal,
+): Promise<WorkspaceScriptPolicySnapshot> {
+	return requireWorkspace(await apiPut<unknown>(workspaceUrl, request, { signal }));
+}
+
+function executorUrl(executorId: string): string {
+	if (!isRemoteExecutorId(executorId)) throw new Error('Invalid remote executor');
+	return `/api/v1/script-permissions/executors/${encodeURIComponent(executorId)}`;
+}
+
+function requireExecutor(value: unknown, executorId: string): ExecutorScriptPolicySnapshot {
+	const snapshot = parseExecutorScriptPolicySnapshot(value);
+	if (!snapshot || snapshot.executorId !== executorId) throw new Error('Invalid executor permission snapshot');
+	return snapshot;
+}
+
+export async function getExecutorScriptPolicy(
+	executorId: string,
+	signal: AbortSignal,
+): Promise<ExecutorScriptPolicySnapshot> {
+	return requireExecutor(await apiGet<unknown>(executorUrl(executorId), { signal }), executorId);
+}
+
+export async function setExecutorScriptPermissions(
+	executorId: string,
+	request: SetExecutorScriptPermissionsRequest,
+	signal: AbortSignal,
+): Promise<ExecutorScriptPolicySnapshot> {
+	return requireExecutor(await apiPut<unknown>(executorUrl(executorId), request, { signal }), executorId);
 }

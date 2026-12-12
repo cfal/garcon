@@ -6,6 +6,7 @@ import type {
 	CliPermissionValue,
 	CliRuleOverride,
 	CliTargetScope,
+	EffectiveCliPermissions,
 } from '$shared/script-permissions';
 import {
 	permissionEditorGroups,
@@ -75,6 +76,7 @@ export function cliPermissionGroups(
 	mode: CliPermissions['mode'],
 	rules: CliPermissions['rules'],
 	defaults: CliDefaults,
+	savedEffective?: EffectiveCliPermissions,
 ): PermissionEditorGroup<CliPermissionKey, CliRuleOverride>[] {
 	return permissionEditorGroups<CliPermissionKey, CliRuleOverride>(cliGroups, (id) => {
 		const inherited = defaults.rules[id] ?? 'deny';
@@ -84,7 +86,7 @@ export function cliPermissionGroups(
 				: mode === 'full' ? 'allow'
 					: mode === 'global' || choice === 'global' ? inherited : choice;
 		return {
-			effective: label(effective),
+			effective: label(savedEffective?.rules[id] ?? effective),
 			selection: mode === 'custom' ? {
 				value: choice,
 				options: [

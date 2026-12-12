@@ -1,17 +1,29 @@
 import { parseChatId } from './chat-id.js';
 import { isRecord } from './json.js';
 import {
+	CLI_PERMISSION_KEYS,
 	SCRIPT_PERMISSION_KEYS,
 	type ChatScriptPolicySnapshot,
+	type CliDefaults,
+	type CliPermissionKey,
+	type CliPermissions,
+	type CliPermissionValue,
+	type CliRuleOverride,
+	type CliTargetScope,
+	type EffectiveCliPermissions,
 	type EffectiveScriptPolicy,
 	type EffectiveScriptRule,
+	type ExecutorScriptLimits,
+	type ExecutorScriptPolicySnapshot,
 	type PendingScriptApproval,
 	type ScriptApprovalPresentation,
+	type ScriptDefaults,
 	type ScriptPermissionKey,
 	type ScriptPermissions,
 	type ScriptPermissionValue,
 	type ScriptRuleOverride,
 	type ScriptSessionGrant,
+	type WorkspaceScriptPolicySnapshot,
 } from './script-permissions.js';
 
 export const SCRIPT_PERMISSION_BUILT_INS = {
@@ -46,9 +58,114 @@ function hasOnly(value: object, keys: readonly string[]): boolean {
 }
 
 const ruleKeys = new Set<string>(SCRIPT_PERMISSION_KEYS);
+const cliKeys = new Set<string>(CLI_PERMISSION_KEYS);
 
 function isRuleKey(key: string): key is ScriptPermissionKey {
 	return ruleKeys.has(key);
+}
+
+function isCliKey(key: string): key is CliPermissionKey {
+	return cliKeys.has(key);
+}
+
+function isCliValue(value: unknown): value is CliPermissionValue {
+	return value === 'allow' || value === 'deny';
+}
+
+function isTargetScope(value: unknown): value is CliTargetScope {
+	return value === 'this-executor' || value === 'all-executors';
+}
+
+export function parseScriptDefaults(value: unknown): ScriptDefaults | null {
+	if (!isRecord(value)) return null;
+	const rules: ScriptDefaults = {};
+	for (const [key, choice] of Object.entries(value)) {
+		if (!isRuleKey(key) || !isValue(choice) ||
+			(choice === 'ask' && !scriptPermissionSupportsAsk(key))) return null;
+		rules[key] = choice;
+	}
+	return rules;
+}
+
+export function parseExecutorScriptLimits(value: unknown): ExecutorScriptLimits | null {
+	if (!isRecord(value) || !hasOnly(value, ['allowWorkspaceReads']) ||
+		typeof value.allowWorkspaceReads !== 'boolean') return null;
+	return { allowWorkspaceReads: value.allowWorkspaceReads };
+}
+
+function parseCliRules(value: unknown): CliDefaults['rules'] | null {
+	if (!isRecord(value)) return null;
+	const rules: CliDefaults['rules'] = {};
+	for (const [key, choice] of Object.entries(value)) {
+		if (!isCliKey(key) || !isCliValue(choice)) return null;
+		rules[key] = choice;
+	}
+	return rules;
+}
+
+export function parseCliDefaults(value: unknown): CliDefaults | null {
+	if (!isRecord(value) || !hasOnly(value, ['scope', 'rules']) || !isTargetScope(value.scope)) return null;
+	const rules = parseCliRules(value.rules);
+	return rules ? { rules, scope: value.scope } : null;
+}
+
+export function parseCliPermissions(value: unknown): CliPermissions | null {
+	if (!isRecord(value) || !hasOnly(value, ['mode', 'rules', 'scope'])) return null;
+	const { mode, rules, scope } = value;
+	if (mode === 'off' || mode === 'global' || mode === 'full') {
+		return Object.hasOwn(value, 'rules') || Object.hasOwn(value, 'scope') ? null : { mode };
+	}
+	if (mode !== 'custom' || (Object.hasOwn(value, 'scope') && !isTargetScope(scope))) return null;
+	const policy: CliPermissions = { mode };
+	if (isTargetScope(scope)) policy.scope = scope;
+	if (Object.hasOwn(value, 'rules')) {
+		if (!isRecord(rules)) return null;
+		const normalized: Partial<Record<CliPermissionKey, CliRuleOverride>> = {};
+		for (const [key, choice] of Object.entries(rules)) {
+			if (!isCliKey(key) || (choice !== 'global' && !isCliValue(choice))) return null;
+			normalized[key] = choice;
+		}
+		policy.rules = normalized;
+	}
+	return policy;
+}
+
+export function parseEffectiveCliPermissions(value: unknown): EffectiveCliPermissions | null {
+	if (!isRecord(value) || !hasOnly(value, ['scope', 'rules', 'allowsManagement']) ||
+		!isTargetScope(value.scope) || typeof value.allowsManagement !== 'boolean') return null;
+	const rules = parseCliRules(value.rules);
+	if (!rules || !CLI_PERMISSION_KEYS.every((key) => rules[key] !== undefined)) return null;
+	return { rules: rules as EffectiveCliPermissions['rules'], scope: value.scope, allowsManagement: value.allowsManagement };
+}
+
+export function parseWorkspaceScriptPolicySnapshot(value: unknown): WorkspaceScriptPolicySnapshot | null {
+	if (!isRecord(value) || !hasOnly(value, [
+		'masterEnabled', 'scriptsEnabled', 'scriptDefaults', 'localScriptLimits', 'cliDefaults', 'policyRevision',
+	])) return null;
+	const { masterEnabled, scriptsEnabled, policyRevision } = value;
+	if (typeof masterEnabled !== 'boolean' || typeof scriptsEnabled !== 'boolean' ||
+		!nonemptyString(policyRevision)) return null;
+	const scriptDefaults = parseScriptDefaults(value.scriptDefaults);
+	const localScriptLimits = parseExecutorScriptLimits(value.localScriptLimits);
+	const cliDefaults = parseCliDefaults(value.cliDefaults);
+	return scriptDefaults && localScriptLimits && cliDefaults
+		? { masterEnabled, scriptsEnabled, policyRevision, scriptDefaults, localScriptLimits, cliDefaults }
+		: null;
+}
+
+export function parseExecutorScriptPolicySnapshot(value: unknown): ExecutorScriptPolicySnapshot | null {
+	if (!isRecord(value) || !hasOnly(value, [
+		'executorId', 'scriptLimits', 'cliPermissions', 'effectiveCliPermissions', 'allowExecutorManagement', 'policyRevision',
+	])) return null;
+	const { executorId, allowExecutorManagement, policyRevision } = value;
+	if (!nonemptyString(executorId) || typeof allowExecutorManagement !== 'boolean' ||
+		!nonemptyString(policyRevision)) return null;
+	const scriptLimits = parseExecutorScriptLimits(value.scriptLimits);
+	const cliPermissions = parseCliPermissions(value.cliPermissions);
+	const effectiveCliPermissions = parseEffectiveCliPermissions(value.effectiveCliPermissions);
+	return scriptLimits && cliPermissions && effectiveCliPermissions
+		? { executorId, allowExecutorManagement, policyRevision, scriptLimits, cliPermissions, effectiveCliPermissions }
+		: null;
 }
 
 export function parseScriptPermissions(value: unknown): ScriptPermissions | null {
