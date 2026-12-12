@@ -1,4 +1,4 @@
-use std::{cell::RefCell, error::Error, future::ready, pin::pin, task::Poll};
+use std::{cell::RefCell, error::Error, future::ready, path::Path, pin::pin, task::Poll};
 
 use garcon_base::json_file_store::JsonFileStore;
 use garcon_contract::auth::{AuthSessionResponse, parse_auth_session_response};
@@ -50,7 +50,7 @@ struct Writer(RefCell<Option<WriteGate>>);
 
 #[async_trait::async_trait(?Send)]
 impl AuthWriter for Writer {
-    async fn write(&self, path: &str, data: &Value) -> Result<(), AuthWriteFailure> {
+    async fn write(&self, path: &Path, data: &Value) -> Result<(), AuthWriteFailure> {
         let gate = self.0.borrow_mut().take();
         AuthWriter::write(&JsonFileStore::default(), path, data).await?;
         if let Some(gate) = gate {

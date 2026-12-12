@@ -469,20 +469,20 @@ async fn bind_controller(
         },
     )
     .await?;
-    let config_dir = config.config_dir.to_string_lossy();
+    let config_dir = &config.config_dir;
     #[cfg(not(test))]
-    let telegram = TelegramSettingsStore::open(&config_dir, clock.clone()).await?;
+    let telegram = TelegramSettingsStore::open(config_dir, clock.clone()).await?;
     #[cfg(test)]
     let telegram = match resources.test.telegram_settings_writes.take() {
         Some(gate) => {
             garcon_stores::telegram_settings_store::testing::open_gated(
-                &config_dir,
+                config_dir,
                 clock.clone(),
                 gate,
             )
             .await?
         }
-        None => TelegramSettingsStore::open(&config_dir, clock.clone()).await?,
+        None => TelegramSettingsStore::open(config_dir, clock.clone()).await?,
     };
     let telegram = Rc::new(telegram);
     let catalogs =
@@ -1973,7 +1973,7 @@ mod tests {
 
             fs::create_dir_all(&config.workspace_dir).await.unwrap();
             open_workspace(Path::new(&config.workspace_dir)).await.unwrap();
-            let settings = SettingsStore::open(&config.workspace_dir.to_string_lossy(), SettingsStoreOptions::default()).await.unwrap();
+            let settings = SettingsStore::open(&config.workspace_dir, SettingsStoreOptions::default()).await.unwrap();
             settings.save_settings(&serde_json::json!({
                 "ui":{"appIdentity":{"title":"  Tool & <Team>  "}},
                 "remoteSettingsVersion": 19,
@@ -2024,7 +2024,7 @@ mod tests {
                 let workspace = PathBuf::from(&config.workspace_dir);
                 fs::create_dir_all(&workspace).await.unwrap();
                 open_workspace(&workspace).await.unwrap();
-                let store = ExecutorConfigStore::open(&config.workspace_dir.to_string_lossy())
+                let store = ExecutorConfigStore::open(&config.workspace_dir)
                     .await
                     .unwrap();
                 let stored = store

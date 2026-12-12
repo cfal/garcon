@@ -75,7 +75,7 @@ pub(crate) struct ScheduledPrompts {
 impl ScheduledPrompts {
     pub(crate) fn initialize(deps: ScheduledPromptDeps<'_>) -> Self {
         let store = Rc::new(ScheduledPromptStore::new(
-            &deps.workspace.to_string_lossy(),
+            deps.workspace,
             ScheduledPromptStoreOptions {
                 retain_executor_references: Some(deps.retain_executor_references),
                 retain_provider_references: deps.retain_provider_references,

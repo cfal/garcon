@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::error::Error;
 use std::future::ready;
+use std::path::Path;
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;
@@ -64,7 +65,7 @@ struct FixtureWriter {
 
 #[async_trait::async_trait(?Send)]
 impl AuthWriter for FixtureWriter {
-    async fn write(&self, path: &str, value: &Value) -> Result<(), AuthWriteFailure> {
+    async fn write(&self, path: &Path, value: &Value) -> Result<(), AuthWriteFailure> {
         let gate = self.gate.borrow_mut().take();
         if let Some(gate) = gate {
             gate.wait().await;

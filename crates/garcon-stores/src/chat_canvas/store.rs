@@ -66,9 +66,9 @@ impl CanvasStore {
         self.persistence.clone()
     }
 
-    pub fn new(workspace_dir: &str, clock: Rc<dyn Clock>) -> Rc<Self> {
+    pub fn new(workspace_dir: impl AsRef<Path>, clock: Rc<dyn Clock>) -> Rc<Self> {
         Rc::new(Self {
-            directory: Path::new(workspace_dir).join("chat-canvases"),
+            directory: workspace_dir.as_ref().join("chat-canvases"),
             clock,
             lock: KeyedLock::new(),
             persistence: Persistence::default(),

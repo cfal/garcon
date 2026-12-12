@@ -43,8 +43,8 @@ pub(super) async fn open_stores<'r>(
         ..
     } = *startup;
     open_workspace(lease.workspace_dir()).await?;
-    let config_dir = config.config_dir.to_string_lossy();
-    let store = AuthAccountStore::open(&config_dir, clock.clone()).await?;
+    let config_dir = &config.config_dir;
+    let store = AuthAccountStore::open(config_dir, clock.clone()).await?;
     let auth = Rc::new(AuthService::new(
         store,
         AuthTokens::new(config.jwt_token_expiry.clone(), clock.clone()),
@@ -56,10 +56,10 @@ pub(super) async fn open_stores<'r>(
         config.auth_disabled,
         config.trust_proxy_enabled,
     )?);
-    let profiles = ProviderProfiles::open(&config_dir, clock.clone()).await?;
+    let profiles = ProviderProfiles::open(config_dir, clock.clone()).await?;
     let executors = slots
         .executors
-        .insert(ExecutorConfigStore::open(&lease.workspace_dir().to_string_lossy()).await?);
+        .insert(ExecutorConfigStore::open(lease.workspace_dir()).await?);
     let providers = slots
         .providers
         .insert(ProviderConfiguration::open(profiles, lease.workspace_dir(), executors).await?);
@@ -81,10 +81,10 @@ pub(super) async fn open_catalogs<'r>(
     canvases: &'r mut Option<Rc<CanvasStore>>,
     catalogs: &'r mut Option<CatalogConfiguration>,
 ) -> Result<OpenedCatalogs<'r>, Box<dyn Error>> {
-    let workspace = startup.lease.workspace_dir().to_string_lossy();
-    let canvases = canvases.insert(CanvasStore::new(&workspace, startup.clock.clone()));
+    let workspace = startup.lease.workspace_dir();
+    let canvases = canvases.insert(CanvasStore::new(workspace, startup.clock.clone()));
     let catalogs =
-        catalogs.insert(CatalogConfiguration::open(&workspace, startup.clock.as_ref()).await?);
+        catalogs.insert(CatalogConfiguration::open(workspace, startup.clock.as_ref()).await?);
     Ok(OpenedCatalogs { canvases, catalogs })
 }
 

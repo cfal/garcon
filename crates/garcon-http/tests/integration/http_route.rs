@@ -1112,9 +1112,7 @@ async fn native_routes_cover_the_original_inventory() {
     let edge_routes = LocalSet::new()
         .run_until(edge_routes("/fixture/build".into(), config.path()))
         .await;
-    let executors = ExecutorConfigStore::open(&config.path().to_string_lossy())
-        .await
-        .unwrap();
+    let executors = ExecutorConfigStore::open(config.path()).await.unwrap();
     let directory = config.path().to_str().unwrap();
     let registry = garcon_chats::store::ChatRegistry::open(config.path())
         .await
