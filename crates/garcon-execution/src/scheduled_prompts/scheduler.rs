@@ -291,7 +291,7 @@ impl ScheduledPromptScheduler {
                 .await?;
             let now = self.deps.clock.now_ms();
             let validated = self.validate_normalized_definition(definition, now)?;
-            self.create_definition(validated, now, expected_revision)
+            self.create_definition(validated, now, expected_revision, || Ok(()))
                 .await
         })
         .await
@@ -323,7 +323,7 @@ impl ScheduledPromptScheduler {
                 }),
                 now,
             )?;
-            self.create_definition(definition, now, self.deps.store.revision())
+            self.create_definition(definition, now, self.deps.store.revision(), || Ok(()))
                 .await
         })
         .await
@@ -333,6 +333,16 @@ impl ScheduledPromptScheduler {
         self: &Rc<Self>,
         request: &ScheduleForChatRequest,
         fixed_now: Option<i64>,
+    ) -> ExecutorResult<ScheduledPromptCreationResult> {
+        self.schedule_for_chat_checked(request, fixed_now, || Ok(()))
+            .await
+    }
+
+    pub async fn schedule_for_chat_checked(
+        self: &Rc<Self>,
+        request: &ScheduleForChatRequest,
+        fixed_now: Option<i64>,
+        admit: impl FnOnce() -> ExecutorResult<()>,
     ) -> ExecutorResult<ScheduledPromptCreationResult> {
         self.with_schedule_lock(|| async {
             let now = fixed_now.unwrap_or_else(|| self.deps.clock.now_ms());
@@ -356,7 +366,7 @@ impl ScheduledPromptScheduler {
                 "target": {"type": "existing-chat", "chatId": request.chat_id, "busyBehavior": request.busy_behavior},
                 "prompt": request.prompt,
             }), now)?;
-            self.create_definition(definition, now, self.deps.store.revision()).await
+            self.create_definition(definition, now, self.deps.store.revision(), admit).await
         }).await
     }
 
@@ -468,13 +478,16 @@ impl ScheduledPromptScheduler {
         definition: ScheduledPromptDefinitionInput,
         now: i64,
         expected_revision: u64,
+        admit: impl FnOnce() -> ExecutorResult<()>,
     ) -> ExecutorResult<ScheduledPromptCreationResult> {
         self.assert_current_selection(&definition.target)?;
         let prompt = prompt_from_definition(Uuid::new_v4().to_string(), definition, now, None)?;
         if let Err(error) = self
             .deps
             .store
-            .create(prompt.clone(), expected_revision)
+            .create_checked(prompt.clone(), expected_revision, || {
+                admit().map_err(Into::into)
+            })
             .await
         {
             let error: Box<dyn std::error::Error> = error.into();

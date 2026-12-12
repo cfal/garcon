@@ -553,6 +553,16 @@ impl ScheduledPromptStore {
     }
 
     pub async fn create(&self, prompt: ScheduledPrompt, expected_revision: u64) -> Result<()> {
+        self.create_checked(prompt, expected_revision, || Ok(()))
+            .await
+    }
+
+    pub async fn create_checked(
+        &self,
+        prompt: ScheduledPrompt,
+        expected_revision: u64,
+        admit: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         self.mutate(Some(expected_revision), &[], &[], |draft| {
             if draft.prompts.len() >= SCHEDULED_PROMPT_MAX_COUNT {
                 return Err(ScheduledPromptDomainError::new(
@@ -572,6 +582,7 @@ impl ScheduledPromptStore {
                 )
                 .into());
             }
+            admit()?;
             draft.prompts.push(prompt);
             Ok((true, ()))
         })

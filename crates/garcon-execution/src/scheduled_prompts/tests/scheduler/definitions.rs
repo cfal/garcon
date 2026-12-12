@@ -303,6 +303,27 @@ async fn captures_literal_selections_for_settings_and_schedule_action_creation_t
 }
 
 #[tokio::test]
+async fn checked_same_chat_schedule_refusal_leaves_no_definition() {
+    let f = Fixture::new().await;
+    let called = Cell::new(false);
+    let request = same_chat_request();
+    let result = f
+        .scheduler
+        .schedule_for_chat_checked(&request, None, || {
+            called.set(true);
+            Err(garcon_base::errors::abort_error())
+        })
+        .await;
+    assert!(called.get());
+    assert!(result.is_err());
+    assert!(f.store.list().is_empty());
+    assert_eq!(f.store.revision(), 0);
+
+    let created = f.scheduler.schedule_for_chat(&request, None).await.unwrap();
+    assert_eq!(f.store.list(), [created.scheduled_prompt]);
+}
+
+#[tokio::test]
 async fn captures_the_current_literal_selection_when_editing_an_unguarded_schedule() {
     let f = Fixture::new().await;
     let original = f.scheduler.create(0, &definition(FIRST)).await.unwrap();

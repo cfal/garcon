@@ -44,6 +44,37 @@ pub fn markup_ticket_context(
     reference: &str,
     payload: &MarkupTicketMutationPayload,
 ) -> Result<TicketMutationContext> {
+    let operation_key = json!(["markup", source.chat_id, reference]).to_string();
+    chat_ticket_context(store_id, source, operation_key, payload)
+}
+
+pub fn script_ticket_context(
+    store_id: String,
+    source: TicketSource,
+    call_index: u32,
+    reference: Option<&str>,
+    payload: &MarkupTicketMutationPayload,
+) -> Result<TicketMutationContext> {
+    if let Some(reference) = reference {
+        return markup_ticket_context(store_id, source, reference, payload);
+    }
+    let operation_key = json!([
+        "script",
+        source.chat_id,
+        source.transcript_view_id,
+        source.ordinal,
+        call_index
+    ])
+    .to_string();
+    chat_ticket_context(store_id, source, operation_key, payload)
+}
+
+fn chat_ticket_context(
+    store_id: String,
+    source: TicketSource,
+    operation_key: String,
+    payload: &MarkupTicketMutationPayload,
+) -> Result<TicketMutationContext> {
     let chat_id = &source.chat_id;
     let caller = TicketCaller {
         authority: TicketAuthority::Chat {
@@ -59,7 +90,7 @@ pub fn markup_ticket_context(
     };
     Ok(TicketMutationContext {
         expected_store_id: store_id,
-        operation_key: json!(["markup", chat_id, reference]).to_string(),
+        operation_key,
         fingerprint: ticket_fingerprint(payload, &caller)?,
         caller,
         source: Some(source),

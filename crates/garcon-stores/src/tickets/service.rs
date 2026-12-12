@@ -5,6 +5,7 @@ use garcon_base::ticket_error::validate_ticket_input;
 use garcon_contract::{
     error_codes::ErrorCode,
     garcon_ticket_result::{TicketResultData, garcon_ticket_result_content},
+    script::ScriptCallResult,
     ticket_commands::{HttpTicketMutationRequest, TicketMutationPayload, TicketReadPayload},
     ticket_query::{
         parse_ticket_comments_query, parse_ticket_history_query, parse_ticket_list_query,
@@ -399,6 +400,47 @@ impl TicketReader {
                     TicketReadPayload::History { query } => {
                         read_ticket_history(database, store.store_id(), query, budget)
                             .map(TicketResultData::History)
+                    }
+                })
+            })
+            .await
+    }
+
+    pub async fn read_script(
+        self,
+        payload: TicketReadPayload,
+        authority: TicketAuthority,
+    ) -> Result<ScriptCallResult> {
+        let revalidate = || -> Result<_> {
+            let payload = match payload {
+                TicketReadPayload::List { query } => TicketReadPayload::List {
+                    query: parse_ticket_list_query(&serde_json::to_value(query)?)?,
+                },
+                TicketReadPayload::Read { query } => TicketReadPayload::Read {
+                    query: parse_ticket_read_query(&serde_json::to_value(query)?)?,
+                },
+                TicketReadPayload::History { query } => TicketReadPayload::History {
+                    query: parse_ticket_history_query(&serde_json::to_value(query)?)?,
+                },
+            };
+            Ok(payload)
+        };
+        let payload = validate_ticket_input(revalidate)?;
+        self.0
+            .read(move |store| {
+                let budget = TicketReadBudget::Script;
+                store.read(|database| match &payload {
+                    TicketReadPayload::List { query } => {
+                        list_tickets(database, store.store_id(), query, budget)
+                            .map(ScriptCallResult::TicketList)
+                    }
+                    TicketReadPayload::Read { query } => {
+                        read_ticket_detail(database, store.store_id(), query, &authority, budget)
+                            .map(|detail| ScriptCallResult::TicketRead(Box::new(detail)))
+                    }
+                    TicketReadPayload::History { query } => {
+                        read_ticket_history(database, store.store_id(), query, budget)
+                            .map(ScriptCallResult::TicketHistory)
                     }
                 })
             })
