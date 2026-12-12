@@ -22,7 +22,7 @@
 		{/each}
 	</Tabs.List>
 	{#each panes as pane (pane.id)}
-		<Tabs.Content value={pane.id} class="flex min-h-0 flex-1 flex-col" forceMount={false}>
+		<Tabs.Content value={pane.id} class="flex min-h-0 flex-1 flex-col">
 			{#if value === pane.id}{@render panel(pane.id)}{/if}
 		</Tabs.Content>
 	{/each}
