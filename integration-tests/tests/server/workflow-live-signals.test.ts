@@ -7,6 +7,7 @@ import type {
 } from '../../../contract/workflow-types.js';
 import { withTimeout } from '../../support/deferred.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
+import { messagesOfType } from '../../support/chat-assertions.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
@@ -71,6 +72,64 @@ test('a managed producer delivers each distinct live signal to both subscribers'
   } finally {
     env.dispose();
   }
+}, 75_000);
+
+test('a trusted workflow reads and sends once with ordinary agent commands disabled', async () => {
+  await withIntegrationFixture('workflow-trusted-send', async fixture => {
+    await fixture.client.updateSettings({ features: { agentCommands: { enabled: false } } });
+    const chatId = fixture.newChatId();
+    const initial = 'Prepare the synthetic target.';
+    const seeded = fixture.fakeProviders.openAi.holdNext({ lastUserText: initial });
+    const started = await fixture.client.startDirectChat({
+      chatId, content: initial, projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi,
+    });
+    await seeded.received;
+    seeded.releaseText('Synthetic target ready.');
+    expect((await fixture.client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
+
+    const data = `
+local proceed = user_decision { name="proceed", prompt="Continue?", choices={{id="yes"}} }
+return workflow { name="Read and send", inputs={recipient="text"}, run=function(wf, inputs)
+  local window = read_chat(inputs.recipient, {limit=2})
+  local delivery = send_message(inputs.recipient, "Synthetic workflow delivery.")
+  proceed:ask({})
+  return {chat_id=window.chat_id, status=delivery.recipients[1].status}
+end }`;
+    const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
+    const intent: WorkflowPreviewRequest = {
+      source: { draft: { bundle: {
+        entry: 'main.lua', files: { 'main.lua': data }, semanticsVersion: 'garcon-workflows/2 lua-5.4',
+      } } }, inputs: { recipient: chatId }, budget: { maxLaunches: 1 },
+      target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
+    };
+    const preview = await post<WorkflowPreviewResponse>('/preview', intent);
+    const delivery = fixture.fakeProviders.openAi.holdNext({
+      matchesLastUserText: text => /Workflow run run-[0-9a-f]{32}:\s+Synthetic workflow delivery\./u.test(text),
+    });
+    try {
+      const { run } = await post<WorkflowRunResponse>('/runs', {
+        ...intent, previewDigest: preview.previewDigest, confirmBypass: false, requestId: crypto.randomUUID(),
+      });
+      const awaiting = await waitForRunDetail(fixture, run.runId, d => d.pending.length === 1);
+      const sent = await withTimeout(delivery.received, 20_000, () => 'No run-attributed workflow delivery reached the synthetic model.');
+      const attributed = `Workflow run ${run.runId}:`;
+      expect(sent.lastUserText).toContain(attributed);
+      delivery.releaseText('Synthetic workflow delivery received.');
+      await post('/runs/decide', {
+        runId: run.runId, operationId: awaiting.pending[0].operationId, requestId: crypto.randomUUID(), choice: 'yes', fields: {},
+      });
+      const done = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'completed');
+      expect(done.result).toEqual({ chat_id: chatId, status: 'queued' });
+      expect(done.budget.launchesUsed).toBe(0);
+      const history = await fixture.client.getMessages(chatId);
+      expect(messagesOfType(history.messages, 'transcript-notice')).toContainEqual(expect.objectContaining({
+        title: `Message from workflow ${run.runId}`, content: 'Synthetic workflow delivery.',
+      }));
+      expect(fixture.fakeProviders.openAi.requests().filter(r => r.lastUserText.includes(attributed))).toHaveLength(1);
+    } finally {
+      delivery.releaseText('Synthetic workflow delivery received.');
+    }
+  }, { serverEnvironment: { GARCON_WORKFLOW_V2_LIVE: '1' } });
 }, 75_000);
 
 const v2Source = `
