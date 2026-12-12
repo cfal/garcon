@@ -6,13 +6,12 @@ export function subscribeScriptPolicyEvents(
 	ws: ScriptPolicyEventPort,
 	chatId: string,
 	invalidate: () => void,
+	onConnection: (connected: boolean) => void,
 ): () => void {
 	const unsubscribe = ws.onMessageType('chat-script-permissions-invalidated', (event) => {
 		if (event.chatId === chatId) invalidate();
 	});
-	const unsubscribeConnection = ws.onConnectionChange((connected) => {
-		if (connected) invalidate();
-	});
+	const unsubscribeConnection = ws.onConnectionChange(onConnection);
 	return () => {
 		unsubscribe();
 		unsubscribeConnection();

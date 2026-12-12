@@ -1,0 +1,141 @@
+import type { ChatScriptPolicySnapshot } from '$shared/script-permissions';
+import * as m from '$lib/paraglide/messages.js';
+
+export type ScriptPolicyTarget = Pick<
+	ChatScriptPolicySnapshot,
+	'chatId' | 'transcriptViewId' | 'agentOwnershipEpoch'
+>;
+
+type ReadPolicy = (chatId: string, signal: AbortSignal) => Promise<ChatScriptPolicySnapshot>;
+type WritePolicy = (
+	snapshot: ChatScriptPolicySnapshot,
+	signal: AbortSignal,
+) => Promise<ChatScriptPolicySnapshot>;
+
+export class ScriptPolicySession {
+	snapshot = $state.raw<ChatScriptPolicySnapshot | null>(null);
+	fresh = $state(false);
+	loading = $state(false);
+	writing = $state(false);
+	error = $state<string | null>(null);
+	#read: AbortController | null = null;
+	#write: AbortController | null = null;
+	#refreshPending = false;
+	#disposed = false;
+	#connected = false;
+
+	constructor(
+		readonly target: ScriptPolicyTarget,
+		private readonly readPolicy: ReadPolicy,
+		private readonly isCurrent: () => boolean,
+	) {}
+
+	setConnected(connected: boolean): void {
+		this.#connected = connected;
+		if (connected) {
+			void this.refresh();
+		} else {
+			this.#cancelRead();
+			this.fresh = false;
+		}
+	}
+
+	async refresh(): Promise<void> {
+		if (!this.#isActive()) return;
+		if (this.#read || this.#write) {
+			this.#refreshPending = true;
+			this.fresh = false;
+			return;
+		}
+		this.#refreshPending = false;
+		const request = new AbortController();
+		this.#read = request;
+		this.loading = true;
+		try {
+			const snapshot = await this.readPolicy(this.target.chatId, request.signal);
+			if (this.#read === request && this.#isActive() && !this.#refreshPending) this.#publish(snapshot);
+		} catch (error) {
+			if (this.#read === request) this.#recordFailure(error);
+		} finally {
+			if (this.#read === request) {
+				this.#read = null;
+				this.loading = false;
+				this.#flushRefresh();
+			}
+		}
+	}
+
+	async mutate(write: WritePolicy, signal?: AbortSignal): Promise<void> {
+		if (!this.#isActive() || this.#write || !this.fresh || !this.snapshot) {
+			throw new Error(m.script_permissions_policy_unavailable());
+		}
+		const operation = new AbortController();
+		const abort = signal ? AbortSignal.any([signal, operation.signal]) : operation.signal;
+		abort.throwIfAborted();
+		this.#cancelRead();
+		this.#write = operation;
+		this.writing = true;
+		this.error = null;
+		let failed = false;
+		try {
+			const snapshot = await write(this.snapshot, abort);
+			abort.throwIfAborted();
+			if (this.#isActive() && !this.#refreshPending) this.#publish(snapshot);
+		} catch (error) {
+			failed = true;
+			if (!this.#disposed) this.#recordFailure(error);
+			throw error;
+		} finally {
+			if (this.#write === operation) {
+				this.#write = null;
+				this.writing = false;
+				if (failed) this.#refreshPending = true;
+				this.#flushRefresh();
+			}
+		}
+	}
+
+	dispose(): void {
+		this.#disposed = true;
+		this.#cancelRead();
+		this.#write?.abort();
+		this.#write = null;
+		this.snapshot = null;
+		this.fresh = false;
+		this.writing = false;
+		this.error = null;
+	}
+
+	#cancelRead(): void {
+		this.#read?.abort();
+		this.#read = null;
+		this.loading = false;
+	}
+
+	#flushRefresh(): void {
+		if (this.#refreshPending) void this.refresh();
+	}
+
+	#isActive(): boolean {
+		return !this.#disposed && this.#connected && this.isCurrent();
+	}
+
+	#publish(snapshot: ChatScriptPolicySnapshot): void {
+		if (
+			snapshot.chatId !== this.target.chatId ||
+			snapshot.transcriptViewId !== this.target.transcriptViewId ||
+			snapshot.agentOwnershipEpoch !== this.target.agentOwnershipEpoch
+		) {
+			this.snapshot = null;
+			throw new Error(m.script_permissions_target_changed());
+		}
+		this.snapshot = snapshot;
+		this.fresh = true;
+		this.error = null;
+	}
+
+	#recordFailure(error: unknown): void {
+		this.fresh = false;
+		this.error = error instanceof Error ? error.message : m.script_permissions_policy_unavailable();
+	}
+}

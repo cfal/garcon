@@ -4,6 +4,7 @@ import { subscribeScriptPolicyEvents } from '../script-policy-events';
 
 it('refreshes only the subscribed chat and reconnect, then unsubscribes both', () => {
 	const invalidate = vi.fn();
+	const onConnection = vi.fn();
 	const removeMessage = vi.fn();
 	const removeConnection = vi.fn();
 	let messageListener: (message: ChatScriptPermissionsInvalidatedMessage) => void = () => {};
@@ -18,13 +19,14 @@ it('refreshes only the subscribed chat and reconnect, then unsubscribes both', (
 			connectionListener = listener;
 			return removeConnection;
 		},
-	}, '1700000000000001', invalidate);
+	}, '1700000000000001', invalidate, onConnection);
 	messageListener(new ChatScriptPermissionsInvalidatedMessage('1700000000000002'));
 	connectionListener(false);
 	expect(invalidate).not.toHaveBeenCalled();
 	messageListener(new ChatScriptPermissionsInvalidatedMessage('1700000000000001'));
 	connectionListener(true);
-	expect(invalidate).toHaveBeenCalledTimes(2);
+	expect(invalidate).toHaveBeenCalledOnce();
+	expect(onConnection.mock.calls).toEqual([[false], [true]]);
 	stop();
 	expect(removeMessage).toHaveBeenCalledOnce();
 	expect(removeConnection).toHaveBeenCalledOnce();
