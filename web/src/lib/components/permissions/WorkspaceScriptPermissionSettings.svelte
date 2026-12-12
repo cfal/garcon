@@ -50,7 +50,7 @@
 		}, lifetime.signal);
 		lifetime.signal.throwIfAborted();
 		snapshot = result;
-		void settings.refreshInBackground();
+		void settings.refreshLatest().catch(() => undefined);
 	}
 </script>
 
