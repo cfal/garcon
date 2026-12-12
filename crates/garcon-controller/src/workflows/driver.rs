@@ -9,9 +9,7 @@ mod recovery;
 mod signal_scripts;
 mod snapshot;
 mod timers;
-mod workspace;
-#[cfg(test)]
-pub(crate) use workspace::{WorkspaceCallContext, WorkspaceEvidence};
+pub(super) mod workspace;
 pub(crate) use workspace::{WorkspaceWorkflowAdapter, WorkspaceWorkflowOperations};
 
 use std::{

@@ -53,7 +53,7 @@ const PANIC_SITES: [(&str, [usize; 6]); 34] = [
     ("garcon-controller", [0, 0, 2, 0, 0, 0]),
     ("garcon-execution", [0, 0, 18, 0, 0, 0]),
     ("garcon-executor", [0, 0, 0, 0, 0, 0]),
-    ("garcon-http", [0, 0, 18, 0, 0, 1]),
+    ("garcon-http", [0, 0, 17, 0, 0, 1]),
     ("garcon-interface", [0, 0, 0, 0, 0, 0]),
     ("garcon-ipc", [0, 0, 0, 0, 0, 0]),
     ("garcon-js", [0, 0, 8, 0, 0, 0]),

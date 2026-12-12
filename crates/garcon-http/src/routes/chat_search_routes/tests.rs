@@ -10,7 +10,9 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_id::ChatId,
-    chat_search::{CHAT_SEARCH_DEFAULT_PAGE_SIZE, ChatSearchIndexStatus, ChatSearchPage},
+    chat_search::{
+        CHAT_SEARCH_DEFAULT_PAGE_SIZE, ChatSearchIndexStatus, ChatSearchPage, ChatSearchResponse,
+    },
 };
 use garcon_js::Number;
 use serde_json::json;

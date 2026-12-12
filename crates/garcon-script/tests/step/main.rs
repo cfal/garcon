@@ -1,3 +1,5 @@
+mod workspace_reads;
+
 use garcon_contract::script::{
     SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptCallResult, ScriptErrorCode, ScriptOutcome,
     ScriptProfile, ScriptReturn, ScriptStepReply, ScriptStepRequest, ScriptValue,

@@ -87,7 +87,7 @@ pub fn parse_search_request(body: &Value) -> Result<NormalizedChatSearchRequest,
         )));
     }
     let compiled_bytes = serde_json::to_vec(&compiled)
-        .expect("serializable search query")
+        .map_err(|_| DomainError::new_validation("search query cannot be encoded"))?
         .len();
     if compiled_bytes > CHAT_SEARCH_MAX_COMPILED_QUERY_BYTES {
         return Err(DomainError::new_validation("search query is too large"));

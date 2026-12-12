@@ -402,6 +402,3 @@ fn current_search_status(index: Option<&dyn ChatSearchDep>) -> TranscriptSearchS
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-use garcon_contract::chat_search::ChatSearchResponse;

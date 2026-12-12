@@ -55,12 +55,12 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     super::evaluation_worker::EvaluationBudget,
-    DriverDeps, WorkflowDriver, WorkspaceCallContext, WorkspaceEvidence,
-    WorkspaceWorkflowOperations,
+    DriverDeps, WorkflowDriver, WorkspaceWorkflowOperations,
     ports::{
         AdmissionGeneration, ApprovedLaunch, LaunchAdmission, LaunchCheck, ManagedExecution,
         SignalScriptExecutor, TurnEvents,
     },
+    workspace::{WorkspaceCallContext, WorkspaceEvidence},
 };
 
 mod bounds;
