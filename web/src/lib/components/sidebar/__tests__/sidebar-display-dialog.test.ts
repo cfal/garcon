@@ -154,13 +154,19 @@ it('hides idle delegates in the preview by default and applies an opt-out', asyn
 	expect(rows()).toHaveLength(3);
 	expect(preview.textContent).not.toContain('Previous release audit');
 	expect(summary()).toContain('Showing 3 of 5 sample chats');
-	expect(summary()).toContain('Failed build (Unread, Chat error)');
+	expect(summary()).toContain('Release audit, parent chat on Local');
+	expect(summary()).toContain(
+		'Failed build (Unread, Chat error), delegate of Release audit on Local',
+	);
+	expect(summary()).toContain('Weekly notes, independent chat on Remote');
 	expect(summary()).not.toContain('Investigate failing tests');
 	const separate = screen.getByRole('checkbox', { name: 'Separate archived branches' });
 	await fireEvent.click(separate);
 	expect(rows()).toHaveLength(4);
 	expect(summary()).toContain('Showing 4 of 5 sample chats');
-	expect(summary()).toContain('Previous release audit');
+	expect(summary()).toContain(
+		'Previous release audit (Archived), delegate of Release audit on Local',
+	);
 	await fireEvent.click(separate);
 	await fireEvent.click(nesting);
 	expect(hideIdle).toHaveProperty('disabled', true);

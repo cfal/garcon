@@ -30,16 +30,25 @@
 		const titles: string[] = [];
 		for (const row of projection.rowModel.rows) {
 			if (row.type !== 'chat') continue;
-			const { title, isUnread, activityStatus } = row.chat;
-			const statuses = [];
+			const { title, parentChatId, executorId, isArchived, isUnread, activityStatus } = row.chat;
+			const statuses: string[] = [];
 			if (isUnread) statuses.push(m.sidebar_chat_unread());
 			if (activityStatus === 'error') statuses.push(m.sidebar_chat_status_error());
-			titles.push(statuses.length ? `${title} (${statuses.join(', ')})` : title);
+			if (isArchived) statuses.push(m.sidebar_chat_archived_status());
+			const label = statuses.length ? `${title} (${statuses.join(', ')})` : title;
+			const parent = SIDEBAR_PREVIEW_CHATS.find((chat) => chat.id === parentChatId);
+			if (parent) {
+				titles.push(m.sidebar_display_preview_delegate({ title: label, parent: parent.title }));
+			} else if (executorId === 'preview-remote') {
+				titles.push(m.sidebar_display_preview_independent({ title: label }));
+			} else {
+				titles.push(m.sidebar_display_preview_parent({ title: label }));
+			}
 		}
 		return m.sidebar_display_preview_summary({
 			count: titles.length,
 			total: SIDEBAR_PREVIEW_CHATS.length,
-			titles: titles.join(', '),
+			titles: titles.join('; '),
 		});
 	});
 </script>
