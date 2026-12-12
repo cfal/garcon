@@ -708,6 +708,8 @@ fn options_for_turn(
     options.client_message_id =
         Some(submission.map_or_else(new_id, |submission| submission.client_message_id.clone()));
     options.turn_id = Some(new_id());
+    options.script_profile =
+        submission.map_or_else(Default::default, |submission| submission.script_profile);
     match input {
         DequeuedTurnInput::Control { entry } => {
             options.script_control_guard = entry.script_guard.clone();

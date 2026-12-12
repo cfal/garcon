@@ -3,12 +3,17 @@ import { access, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
+import type { PreamblesSnapshot } from '../../../contract/preambles.js';
+import { runCli } from '../../support/cli-fixture.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
+import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeRunRequest, liveClaudeStartRequest } from '../../support/live-claude.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
+import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
 
 function resultFromModelInput(input: string): Record<string, unknown> {
   const result = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/u.exec(input);
@@ -37,6 +42,131 @@ async function waitForApproval(read: () => Promise<ChatScriptPolicySnapshot>) {
   } while (Date.now() < end);
   throw new Error('Missing approval for the synthetic operation');
 }
+
+test('browser direct, queued and handoff prompts can Ask; private CLI prompts cannot', async () => {
+  const claude = await startScriptedClaudeTestEnvironment();
+  try {
+    const codex = await startScriptedCodexTestEnvironment();
+    try {
+      await withIntegrationFixture('garcon-script-browser-origin', async (fixture) => {
+        const { client } = fixture;
+        const catalog = await client.get<PreamblesSnapshot>('/api/v1/preambles');
+        const marker = catalog.preambles.find(({ title }) => title === 'Garcon: Script (overlap)');
+        if (!marker) throw new Error('The overlap preamble was not installed');
+        const target = (await client.listAgentCatalog()).agents.find(({ id }) => id === 'codex');
+        if (!target) throw new Error('The scripted handoff target is unavailable');
+        const route = '/api/v1/chats/script-permissions';
+        const script = '<garcon-script>return schedule({after="60m",body="Synthetic future prompt"})</garcon-script>';
+
+        for (const surface of ['direct', 'queued', 'handoff', 'cli'] as const) {
+          const chatId = fixture.newChatId();
+          claude.model.scriptTurn([claudeText('Synthetic initial reply.')]);
+          const started = await client.startChat({
+            ...liveClaudeStartRequest({ chatId, projectPath: fixture.executionDirs.project, command: 'Open the synthetic chat.' }),
+            model: 'haiku', orderedPreambleIds: [],
+          });
+          expect((await client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
+          await client.waitForProcessing(chatId, false);
+          const { selection, transcriptViewId } = await client.get<ChatPreambleSelectionTargetResponse>(`/api/v1/chats/preambles?chatId=${chatId}`);
+          await client.put('/api/v1/chats/preambles', {
+            chatId, transcriptViewId, expectedRevision: selection.revision,
+            clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), orderedPreambleIds: [marker.id],
+          });
+          const cursor = client.markEvents();
+          const prompt = `Synthetic ${surface} schedule request.`;
+          const finished = `Synthetic ${surface} receipt seen.`;
+          let modelInput: string | undefined;
+          let result: Record<string, unknown> | undefined;
+          if (surface === 'handoff') {
+            codex.model.scriptTurn((request) => {
+              modelInput = request.lastUserText;
+              return [codexAssistantMessage(script)];
+            });
+            codex.model.scriptTurn((request) => {
+              result = resultFromModelInput(request.lastUserText);
+              return [codexAssistantMessage(finished)];
+            });
+          } else {
+            claude.model.scriptTurn((request) => {
+              modelInput = claudeModelInputText(request);
+              return [claudeText(script)];
+            });
+            claude.model.scriptTurn((request) => {
+              result = resultFromModelInput(request.lastUserText);
+              return [claudeText(finished)];
+            });
+          }
+
+          switch (surface) {
+            case 'direct':
+              await client.runChat({ ...liveClaudeRunRequest({ chatId, command: prompt }), model: 'haiku' });
+              break;
+            case 'queued': {
+              const { control } = await client.pauseQueue(chatId);
+              const pause = control.queue.pause;
+              if (!pause) throw new Error('The synthetic queue was not paused');
+              expect((await client.enqueueNew(chatId, prompt)).status).toBe('accepted');
+              await client.resumeQueue(chatId, pause.id);
+              break;
+            }
+            case 'handoff': {
+              const source = (await client.listChats()).sessions.find(({ id }) => id === chatId);
+              if (!source) throw new Error('Missing synthetic handoff source');
+              await client.runChat({
+                clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), chatId, command: prompt,
+                handoff: {
+                  expectedAgentOwnershipEpoch: source.agentOwnershipEpoch,
+                  target: {
+                    agentId: target.id, model: target.defaultModel, permissionMode: 'bypassPermissions',
+                    thinkingMode: 'low', agentSettings: target.defaultSettings,
+                  },
+                },
+              });
+              break;
+            }
+            case 'cli': {
+              const receipt = await runCli(fixture, ['resume-async', chatId, prompt], 'controller');
+              expect(receipt.exitCode).toBe(0);
+              break;
+            }
+          }
+
+          const read = () => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
+          if (surface !== 'cli') {
+            const approval = await waitForApproval(read);
+            expect(approval.operation.summary).toBe('Schedule a prompt in this chat');
+            expect(modelInput).toContain('return schedule');
+            await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'deny' });
+          }
+          await client.waitForEvent(
+            (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+              && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === finished),
+            `${surface} model receives correlated refusal`, { afterIndex: cursor },
+          );
+          expect(result).toMatchObject({
+            status: 'error', error: { function: 'schedule', code: surface === 'cli' ? 'PERMISSION_DENIED' : 'USER_DENIED' },
+            effects: [],
+          });
+          if (surface === 'cli') {
+            expect(modelInput).not.toContain('return schedule');
+            expect((await read()).approval ?? null).toBeNull();
+          }
+        }
+        expect((await client.getScheduledPrompts()).prompts).toHaveLength(0);
+        claude.model.assertSettled();
+        codex.model.assertSettled();
+      }, {
+        prepareControllerWorkspace: enableScripts,
+        prepareWorkspace: codex.prepareWorkspace,
+        serverEnvironment: { ...claude.serverEnvironment, ...codex.serverEnvironment },
+      });
+    } finally {
+      await codex.dispose();
+    }
+  } finally {
+    claude.dispose();
+  }
+}, 120_000);
 
 test('committed assistant script returns its captured chat ID to the next provider input', async () => {
   const environment = await startScriptedClaudeTestEnvironment();

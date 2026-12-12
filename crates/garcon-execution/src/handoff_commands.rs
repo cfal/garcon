@@ -12,6 +12,7 @@ use garcon_contract::{
     },
     chat_id::ChatId,
     error_codes::ErrorCode,
+    script_permissions::ScriptTurnProfile,
 };
 use garcon_js::OptionalNullable;
 use garcon_ledger::store::TranscriptReadSignal;
@@ -151,11 +152,30 @@ impl HandoffCommands {
         input: AgentRunCommandRequest,
         authority: Option<AssertAuthority>,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        self.submit_run_with_profile(input, authority, ScriptTurnProfile::Unattended)
+            .await
+    }
+
+    pub async fn submit_browser_run(
+        self: &Rc<Self>,
+        input: AgentRunCommandRequest,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        self.submit_run_with_profile(input, None, ScriptTurnProfile::Interactive)
+            .await
+    }
+
+    async fn submit_run_with_profile(
+        self: &Rc<Self>,
+        input: AgentRunCommandRequest,
+        authority: Option<AssertAuthority>,
+        profile: ScriptTurnProfile,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
         let this = self.clone();
         self.session
             .support
             .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
-                this.submit_run_locked(input, deadline, authority).await
+                this.submit_run_locked(input, deadline, authority, profile)
+                    .await
             })
             .await
     }
@@ -165,6 +185,7 @@ impl HandoffCommands {
         input: AgentRunCommandRequest,
         deadline: f64,
         authority: Option<AssertAuthority>,
+        profile: ScriptTurnProfile,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
         if let Some(check) = &authority {
             check()?;
@@ -173,6 +194,9 @@ impl HandoffCommands {
         let Some(handoff) = &input.handoff else {
             return match authority {
                 Some(check) => session.submit_cli_run_locked(input, deadline, &check).await,
+                None if profile == ScriptTurnProfile::Interactive => {
+                    session.submit_browser_run_locked(input, deadline).await
+                }
                 None => session.submit_direct_run_locked(input, deadline).await,
             };
         };
@@ -314,6 +338,7 @@ impl HandoffCommands {
                         transcript_view_id: Some(input.transcript_view_id.clone()),
                         excluded_resend_ordinals: run_exclusions(&input),
                         command_type: Some(TurnCommandType::AgentRun),
+                        script_profile: profile,
                         ..prepared.options
                     },
                     user_message_presentation: input.user_message_presentation.clone(),

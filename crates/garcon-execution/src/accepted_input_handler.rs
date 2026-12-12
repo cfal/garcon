@@ -301,6 +301,7 @@ impl AcceptedInputHandler {
                             excluded_resend_ordinals: input
                                 .excluded_resend_ordinals
                                 .filter(|list| !list.is_empty()),
+                            script_profile: input.script_profile,
                         }),
                     },
                     input.admission_deadline,

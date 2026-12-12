@@ -16,6 +16,7 @@ use garcon_contract::{
     command_request_validation::CommandChatId,
     error_codes::ErrorCode,
     js_safe_u64::JsSafeU64,
+    script_permissions::ScriptTurnProfile,
     trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_execution::{
@@ -78,11 +79,14 @@ pub fn create_chat_queue_routes(
     });
     let write = |command| {
         let commands = commands.clone();
-        queue_write_route(async move |body| write_queue(&commands, command, body).await)
+        queue_write_route(async move |body, _| write_queue(&commands, command, body).await)
     };
     let create = {
         let commands = commands.clone();
-        queue_entry_create_route(async move |input| commands.create(input).await)
+        queue_entry_create_route(async move |input, profile| match profile {
+            ScriptTurnProfile::Interactive => commands.create_browser(input).await,
+            _ => commands.create(input).await,
+        })
     };
     RouteMap::from([
         ("/api/v1/chats/queue".into(), [(Method::GET, read)].into()),
@@ -114,14 +118,16 @@ pub fn create_chat_queue_routes(
     ])
 }
 
-fn queue_write_route(write: impl AsyncFn(&Value) -> RouteResult + 'static) -> Route {
+fn queue_write_route(
+    write: impl AsyncFn(&Value, &HttpRouteContext) -> RouteResult + 'static,
+) -> Route {
     let write = Rc::new(write);
     Route::new(Default::default(), move |request, _, context| {
         let write = write.clone();
         async move {
             let body = read_json_body(request).await?;
             let reply = match context.assert_current() {
-                Ok(()) => write(&body)
+                Ok(()) => write(&body, &context)
                     .await
                     .or_else(|error| queue_error(error.as_ref())),
                 Err(error) => command_error(&error),
@@ -134,13 +140,24 @@ fn queue_write_route(write: impl AsyncFn(&Value) -> RouteResult + 'static) -> Ro
 }
 
 fn queue_entry_create_route(
-    create: impl AsyncFn(QueueEntryCreateCommandRequest) -> ExecutionOperationResult<QueueEntryResponse>
+    create: impl AsyncFn(
+        QueueEntryCreateCommandRequest,
+        ScriptTurnProfile,
+    ) -> ExecutionOperationResult<QueueEntryResponse>
     + 'static,
 ) -> Route {
-    queue_write_route(async move |body| {
+    queue_write_route(async move |body, context| {
         let mut input: QueueEntryCreateCommandRequest = typed(body)?;
         validate_attachments(&mut input.images)?;
-        Ok(json_response(StatusCode::ACCEPTED, &create(input).await?)?)
+        let profile = if context.browser_principal().is_some() {
+            ScriptTurnProfile::Interactive
+        } else {
+            ScriptTurnProfile::Unattended
+        };
+        Ok(json_response(
+            StatusCode::ACCEPTED,
+            &create(input, profile).await?,
+        )?)
     })
 }
 
@@ -311,9 +328,13 @@ async fn run_chat(
     let include_transcripts = context.chat_list_access().transcript_previews;
     let result = if input.handoff.is_some() {
         context.assert_current()?;
-        handoffs
-            .submit_run_with_authority(input, context.executor_authority())
-            .await?
+        if context.browser_principal().is_some() {
+            handoffs.submit_browser_run(input).await?
+        } else {
+            handoffs
+                .submit_run_with_authority(input, context.executor_authority())
+                .await?
+        }
     } else {
         commands
             .support

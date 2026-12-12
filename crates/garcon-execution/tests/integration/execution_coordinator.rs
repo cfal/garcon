@@ -27,6 +27,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     project_resolution::ProjectUnavailableReason,
     queue_state::{QueuePause, QueuePauseKind},
+    script_permissions::ScriptTurnProfile,
     transcript_notice_details::TranscriptNoticeDetail,
     ws_requests::AgentCommandImage,
 };
@@ -135,6 +136,7 @@ struct Ports {
     selection_lock: Rc<KeyedLock>,
     saved_permission_mode: Cell<Option<PermissionMode>>,
     dispatched_permission_mode: Cell<Option<PermissionMode>>,
+    dispatched_script_profile: Cell<ScriptTurnProfile>,
     effects: RefCell<Vec<Value>>,
     launched: Notify,
     last_turn: RefCell<Option<String>>,
@@ -164,6 +166,7 @@ impl AgentTurnRunnerPort for Ports {
         options: RunAgentTurnOptions,
     ) -> ExecutionOperationResult<()> {
         self.dispatched_permission_mode.set(options.permission_mode);
+        self.dispatched_script_profile.set(options.script_profile);
         self.effect(json!([
             "run",
             content,
@@ -554,6 +557,7 @@ fn fixture_with_settlement(
         selection_lock: Rc::new(KeyedLock::new()),
         saved_permission_mode: Cell::new(None),
         dispatched_permission_mode: Cell::new(None),
+        dispatched_script_profile: Cell::default(),
         effects: RefCell::default(),
         launched: Notify::new(),
         last_turn: RefCell::default(),

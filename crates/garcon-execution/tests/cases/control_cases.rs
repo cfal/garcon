@@ -75,6 +75,7 @@ fn submission(value: &Value) -> Result<StoredQueueSubmissionIdentity, CaseError>
         excluded_resend_ordinals: optional(&value["excludedResendOrdinals"], |ordinals| {
             list(ordinals, |ordinal| typed(ordinal).map(Number))
         })?,
+        script_profile: Default::default(),
     })
 }
 

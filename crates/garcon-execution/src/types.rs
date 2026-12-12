@@ -522,6 +522,7 @@ pub struct AcceptedQueueCreate {
     pub client_message_id: String,
     pub transcript_view_id: String,
     pub excluded_resend_ordinals: Option<Vec<Number>>,
+    pub script_profile: ScriptTurnProfile,
     pub settlement: Rc<dyn CommandSettlementPort>,
     pub admission_deadline: Option<f64>,
 }

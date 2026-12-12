@@ -576,6 +576,7 @@ async fn trace_with_effects(spec: &Value, on_effect: impl Fn(&str) + 'static) ->
                     transcript_view_id: "view".into(),
                     excluded_resend_ordinals: typed::<Option<Vec<f64>>>(&spec["excluded"])
                         .map(|ordinals| ordinals.into_iter().map(Number).collect()),
+                    script_profile: Default::default(),
                     settlement: fake.clone(),
                     admission_deadline: deadline,
                 })

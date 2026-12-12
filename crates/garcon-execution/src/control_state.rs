@@ -97,6 +97,8 @@ pub struct StoredQueueSubmissionIdentity {
     pub transcript_view_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub excluded_resend_ordinals: Option<Vec<Number>>,
+    #[serde(skip)]
+    pub script_profile: ScriptTurnProfile,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
