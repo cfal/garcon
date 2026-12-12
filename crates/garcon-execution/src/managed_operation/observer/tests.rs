@@ -800,7 +800,11 @@ async fn signals_beyond_the_per_turn_byte_limit_make_the_turn_unknown() {
 #[tokio::test]
 async fn an_agent_result_beyond_the_retention_limit_is_not_success() {
     run(async |fixture| {
-        let mut watch = fixture.observer.watch(key()).unwrap();
+        let permissions = ManagedPermissionWatch::new(std::time::Duration::from_secs(30));
+        let mut watch = fixture
+            .observer
+            .watch_turn(key(), ManagedSignalIntake::None, Some(permissions.clone()))
+            .unwrap();
         fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
         fixture.rows(vec![assistant("Large")]);
         fixture.end(
@@ -817,6 +821,7 @@ async fn an_agent_result_beyond_the_retention_limit_is_not_success() {
                 reason: ManagedUnknownReason::ResultTooLarge,
             }
         );
+        assert!(permissions.provider_terminal_committed());
     })
     .await;
 }
@@ -825,7 +830,11 @@ async fn an_agent_result_beyond_the_retention_limit_is_not_success() {
 async fn core_terminals_without_provider_proof_stay_unknown() {
     for interrupt in [false, true] {
         run(async |fixture| {
-            let mut watch = fixture.observer.watch(key()).unwrap();
+            let permissions = ManagedPermissionWatch::new(std::time::Duration::from_secs(30));
+            let mut watch = fixture
+                .observer
+                .watch_turn(key(), ManagedSignalIntake::None, Some(permissions.clone()))
+                .unwrap();
             fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
             fixture.rows(vec![assistant("Partial before the core terminal")]);
             if interrupt {
@@ -857,6 +866,7 @@ async fn core_terminals_without_provider_proof_stay_unknown() {
                     reason: ManagedUnknownReason::CoreTerminal,
                 }
             );
+            assert!(!permissions.provider_terminal_committed());
         })
         .await;
     }

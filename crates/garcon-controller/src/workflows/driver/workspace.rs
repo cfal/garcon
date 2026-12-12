@@ -43,6 +43,7 @@ use garcon_stores::workflows::{
         WorkspaceSettlementRequest,
     },
 };
+use tokio::sync::SemaphorePermit;
 use tokio_util::sync::CancellationToken;
 
 use crate::scheduled_prompts::ScheduledPrompts;
@@ -115,17 +116,15 @@ impl WorkflowDriver {
         data: &WorkflowData,
         snapshot: &RunSnapshot,
     ) -> PassEnd {
-        let permit = tokio::select! {
-            biased;
-            () = self.cancel.cancelled() => return PassEnd::Done,
-            permit = self.workspace_gate.acquire() => permit,
-        };
-        let Ok(_permit) = permit else {
-            return PassEnd::Done;
-        };
-        if !self.wait_unfenced(run_id).await || self.sealed.get() {
-            return PassEnd::Done;
+        let cancel = Rc::new(self.cancel.child_token());
+        {
+            let mut calls = self.workspace_calls.borrow_mut();
+            calls.retain(|_, current| current.strong_count() != 0);
+            calls.insert((run_id.into(), operation_id.into()), Rc::downgrade(&cancel));
         }
+        let Some(_permit) = self.admit_workspace(run_id, &cancel).await else {
+            return PassEnd::Done;
+        };
         let call: WorkflowWorkspaceCall = match serde_json::from_value(serde_json::Value::Object(
             data.clone().into_iter().collect(),
         )) {
@@ -143,12 +142,6 @@ impl WorkflowDriver {
                     .await;
             }
         };
-        let cancel = Rc::new(self.cancel.child_token());
-        {
-            let mut calls = self.workspace_calls.borrow_mut();
-            calls.retain(|_, current| current.strong_count() != 0);
-            calls.insert((run_id.into(), operation_id.into()), Rc::downgrade(&cancel));
-        }
         let end = self
             .execute_workspace(run_id, operation_id, &call, snapshot, &cancel)
             .await;
@@ -159,6 +152,24 @@ impl WorkflowDriver {
             cancel.cancel();
         }
         end
+    }
+
+    async fn admit_workspace(
+        &self,
+        run_id: &str,
+        cancel: &CancellationToken,
+    ) -> Option<SemaphorePermit<'_>> {
+        while self.workspace_current(run_id, cancel).await {
+            let permit = tokio::select! {
+                biased;
+                () = cancel.cancelled() => return None,
+                permit = self.workspace_gate.acquire() => permit.ok()?,
+            };
+            if !self.is_fenced(run_id) && !self.sealed.get() && !cancel.is_cancelled() {
+                return Some(permit);
+            }
+        }
+        None
     }
 
     async fn execute_workspace(

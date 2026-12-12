@@ -508,8 +508,16 @@ impl ManagedTurnObserver {
                 ..
             } => {
                 if let Some(watch) = self.exact(chat_id, run_id) {
-                    if let Some(permissions) = &watch.permissions {
-                        permissions.record_terminal_commit();
+                    if let Some(permissions) = &watch.permissions
+                        && matches!(
+                            &row.data,
+                            LedgerRowData::RunEnded {
+                                origin: RunOrigin::Provider,
+                                ..
+                            }
+                        )
+                    {
+                        permissions.record_provider_terminal_commit();
                     }
                     let epoch = self
                         .chats

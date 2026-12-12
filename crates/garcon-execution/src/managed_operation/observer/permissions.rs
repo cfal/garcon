@@ -21,7 +21,7 @@ struct PermissionState {
     expired: bool,
     observation_lost: bool,
     settled: bool,
-    terminal_committed: bool,
+    provider_terminal_committed: bool,
 }
 
 impl ManagedPermissionWatch {
@@ -78,18 +78,18 @@ impl ManagedPermissionWatch {
         let mut state = self.0.state.borrow_mut();
         state.expire_at(Instant::now());
         state.observation_lost |=
-            uncertain && !state.terminal_committed && !state.unresolved.is_empty();
+            uncertain && !state.provider_terminal_committed && !state.unresolved.is_empty();
         state.settled = true;
         state.unresolved.clear();
         self.0.changed.notify_one();
     }
 
-    pub(super) fn record_terminal_commit(&self) {
-        self.0.state.borrow_mut().terminal_committed = true;
+    pub(super) fn record_provider_terminal_commit(&self) {
+        self.0.state.borrow_mut().provider_terminal_committed = true;
     }
 
-    pub fn terminal_committed(&self) -> bool {
-        self.0.state.borrow().terminal_committed
+    pub fn provider_terminal_committed(&self) -> bool {
+        self.0.state.borrow().provider_terminal_committed
     }
 
     pub fn observation_lost(&self) -> bool {

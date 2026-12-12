@@ -8,9 +8,10 @@ async fn start_pr(
     harness: &Harness,
     source: &str,
     semantics: WorkflowSemanticsVersion,
+    launches: u32,
     head: &str,
 ) {
-    let mut request = harness.start_request(source, 1, semantics);
+    let mut request = harness.start_request(source, launches, semantics);
     if head != "a" {
         request.run_id = "next-review".into();
         request.receipt = receipt("start-next-review");
@@ -78,7 +79,7 @@ fn timed_out_pr_turn_retries_only_exact_stop_and_fences_late_valid_review() {
     on_local(async {
         let harness = Harness::open().await;
         let release_ack = harness.managed.hold_after_acceptance();
-        start_pr(&harness, ONE_AGENT, WorkflowSemanticsVersion::V1, "a").await;
+        start_pr(&harness, ONE_AGENT, WorkflowSemanticsVersion::V1, 1, "a").await;
         harness.driver.wake(RUN);
         harness.until_dispatched(1).await;
         let turn = harness.managed.dispatched(0).turn;
@@ -142,7 +143,7 @@ fn timed_out_pr_turn_retries_only_exact_stop_and_fences_late_valid_review() {
                 .unwrap()
         );
         assert_eq!(reopened.managed.count(), 0);
-        start_pr(&reopened, ONE_AGENT, WorkflowSemanticsVersion::V1, "b").await;
+        start_pr(&reopened, ONE_AGENT, WorkflowSemanticsVersion::V1, 1, "b").await;
         reopened.driver.wake("next-review");
         reopened.until_dispatched(1).await;
         let next_turn = reopened.managed.dispatched(0).turn;
@@ -176,7 +177,7 @@ fn cold_restart_with_a_pending_pr_permission_never_recovers_a_postable_result() 
     for expired in [false, true] {
         on_local(async {
             let harness = Harness::open().await;
-            start_pr(&harness, ONE_AGENT, WorkflowSemanticsVersion::V1, "a").await;
+            start_pr(&harness, ONE_AGENT, WorkflowSemanticsVersion::V1, 1, "a").await;
             harness.driver.wake(RUN);
             harness.until_dispatched(1).await;
             let turn = harness.managed.dispatched(0).turn;
@@ -242,9 +243,10 @@ fn pr_workflows_refuse_detached_agent_start_without_dispatching() {
         let detached = r#"
 local worker = agent { name = "worker", prompt = "Inspect the sample." }
 return workflow { name = "Detached review", run = function()
+  send_message({"1700000000000001"}, "Synthetic message.")
   return start_agent(worker, {}).chat_id
 end }"#;
-        start_pr(&harness, detached, WorkflowSemanticsVersion::V2, "a").await;
+        start_pr(&harness, detached, WorkflowSemanticsVersion::V2, 1, "a").await;
         harness.driver.wake(RUN);
         let run = harness
             .until_run("detached agent refusal", |run| {
@@ -256,6 +258,210 @@ end }"#;
         );
         assert_eq!(harness.managed.count(), 0);
         assert!(harness.managed.stops().is_empty());
+        assert_eq!(harness.workspace.sent.get(), 1);
+        let dispatch = harness.workspace.send_fence.borrow().clone().unwrap();
+        assert!(!dispatch());
         harness.close().await;
     });
+}
+
+#[test]
+fn permission_timeout_revokes_claimed_workspace_write_without_undoing_completed_write() {
+    on_local(async {
+        let harness = Harness::open().await;
+        let source = r#"
+local agent_review = agent { name = "review", prompt = "Inspect the sample." }
+local approval = user_decision { name = "approval", prompt = "Continue?", choices = {{id="yes"}} }
+local function plan(body)
+  return schedule("1700000000000001", {at="2027-01-01T00:00:00Z", busy="skip", body=body})
+end
+return workflow { name = "Review with schedule", run = function(wf)
+  plan("Record the completed schedule.")
+  return wf:parallel {
+    review = function() return agent_review:run({}).text end,
+    workspace = function()
+      approval:ask({})
+      return plan("Do not dispatch this schedule after failure.")
+    end
+  }
+end }"#;
+        let other = r#"
+return workflow { name = "Unrelated schedule", run = function()
+  return schedule("1700000000000002", {at="2027-01-01T00:00:00Z", busy="skip", body="Independent effect."})
+end }"#;
+        start_pr(&harness, source, WorkflowSemanticsVersion::V2, 3, "a").await;
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let turn = harness.managed.dispatched(0).turn;
+        assert_eq!(harness.workspace.scheduled.get(), 1);
+        let operations = harness
+            .until_operations("workspace decision", |ops| {
+                pending_decisions(ops).len() == 1
+            })
+            .await;
+        let (release_write, held_write) = oneshot::channel();
+        harness.workspace.hold.replace(Some(held_write));
+        harness
+            .decide(
+                &pending_decisions(&operations)[0].id,
+                "yes",
+                WorkflowData::new(),
+            )
+            .await;
+        until("second schedule after claim and before dispatch", || {
+            harness.workspace.calls.borrow().len() == 2
+        })
+        .await;
+        let attempts = harness.attempts().await;
+        assert!(attempts.iter().any(
+            |attempt| attempt.reservation.is_none() && attempt.status == AttemptStatus::Claimed
+        ));
+
+        let other_fence = harness.driver.fence("next-review");
+        start_pr(&harness, other, WorkflowSemanticsVersion::V2, 1, "b").await;
+        harness.driver.wake("next-review");
+        until("unrelated workspace call waiting for its own fence", || {
+            harness
+                .driver
+                .workspace_calls
+                .borrow()
+                .keys()
+                .any(|(run, _)| run == "next-review")
+        })
+        .await;
+        let _held_interrupt = harness.managed.hold_first_stop();
+        request_permission(&harness.managed, &turn);
+        advance(Duration::from_secs(30 * 60)).await;
+        until("exact interrupt waiting for a reply", || {
+            harness.managed.stops() == [turn.clone()]
+        })
+        .await;
+        assert!(!harness.driver.is_fenced(RUN));
+        assert_eq!(harness.run().await.summary.status, RunStatus::Failed);
+        release_write.send(()).unwrap();
+        harness
+            .until_attempts("claimed workspace write refused", |attempts| {
+                attempts.iter().any(|attempt| {
+                    attempt.reservation.is_none() && attempt.status == AttemptStatus::Failed
+                })
+            })
+            .await;
+        until(
+            "workspace admission released with interrupt and unrelated fence pending",
+            || {
+                harness.driver.workspace_gate.available_permits()
+                    == super::super::WORKSPACE_CONCURRENCY
+            },
+        )
+        .await;
+        assert_eq!(harness.workspace.scheduled.get(), 1);
+        assert!(
+            harness
+                .journal
+                .has_outstanding_pr_turn(RUN.into())
+                .await
+                .unwrap()
+        );
+        drop(other_fence);
+        until("unrelated schedule unaffected", || {
+            harness.workspace.scheduled.get() == 2
+        })
+        .await;
+        assert_eq!(harness.workspace.calls.borrow().len(), 3);
+        harness.managed.succeed(&turn, "Late synthetic review.");
+        harness.close().await;
+    });
+}
+
+#[test]
+fn worker_loss_during_timeout_interrupt_stays_unknown_until_abandoned() {
+    for stop_result in [
+        ManagedStopOutcome::NotCurrent,
+        ManagedStopOutcome::AlreadyIdle,
+    ] {
+        on_local(async {
+            let harness = Harness::open().await;
+            start_pr(&harness, ONE_AGENT, WorkflowSemanticsVersion::V1, 1, "a").await;
+            let release_stop = harness.managed.hold_first_stop();
+            harness
+                .managed
+                .stop_outcomes
+                .borrow_mut()
+                .push_back(stop_result);
+            harness.driver.wake(RUN);
+            harness.until_dispatched(1).await;
+            let turn = harness.managed.dispatched(0).turn;
+            request_permission(&harness.managed, &turn);
+            advance(Duration::from_secs(30 * 60)).await;
+            until("interrupt waiting on lost worker", || {
+                harness.managed.stops() == [turn.clone()]
+            })
+            .await;
+            harness.managed.emit(
+                &turn,
+                ManagedTurnEvent::Settled {
+                    evidence: ManagedTurnEvidence::Unknown {
+                        reason: ManagedUnknownReason::CoreTerminal,
+                    },
+                },
+            );
+            harness.managed.succeed(
+                &turn,
+                &format!(
+                    "Late synthetic review.\nReviewed commit: {}",
+                    "a".repeat(40)
+                ),
+            );
+            assert!(
+                harness
+                    .journal
+                    .has_outstanding_pr_turn(RUN.into())
+                    .await
+                    .unwrap()
+            );
+            release_stop.send(()).unwrap();
+            advance(Duration::from_secs(31)).await;
+            harness
+                .until_attempts("unknown after executor loss", |attempts| {
+                    attempts[0].status == AttemptStatus::Unknown
+                })
+                .await;
+            assert!(
+                harness
+                    .journal
+                    .has_outstanding_pr_turn(RUN.into())
+                    .await
+                    .unwrap()
+            );
+            let failed = harness.run().await;
+            assert_eq!(failed.summary.status, RunStatus::Failed);
+            assert!(
+                matches!(failed.terminal, Some(RunTerminal::Failed { diagnostic })
+                if diagnostic.code == "pr-review-permission-timeout")
+            );
+            assert!(failed.outstanding.can_abandon);
+            let operation = harness.operations().await.remove(0);
+            let abandoned = harness
+                .journal
+                .abandon(AbandonRequest {
+                    receipt: receipt("abandon-lost-worker-review"),
+                    run_id: RUN.into(),
+                    operation_id: operation.id,
+                    attempt: 1,
+                    expected_version: failed.summary.journal_version,
+                })
+                .await
+                .unwrap();
+            assert_eq!(abandoned.run.status, RunStatus::Abandoned);
+            assert!(
+                !harness
+                    .journal
+                    .has_outstanding_pr_turn(RUN.into())
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(harness.managed.count(), 1);
+            harness.close().await;
+        });
+    }
 }

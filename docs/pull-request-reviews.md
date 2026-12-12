@@ -233,11 +233,15 @@ Managed agent runs and forks in a pull-request workflow give each provider
 permission request 30 minutes from its own arrival. On timeout Garcon fences
 the review result before requesting an interrupt for that exact turn. It
 retries Stop every 30 seconds while the turn remains unsettled. A late
-successful response cannot be posted. If Garcon loses observation of a turn
+successful response cannot be posted. Failure also revokes workspace
+operations from that run that have not dispatched; completed effects
+are not undone. If Garcon loses observation of a turn
 with unresolved permissions, it fences the result rather than assuming
 the permissions were resolved. A restarted controller cannot
-resume or replay an unsettled review; a turn whose outcome remains unknown
-requires explicit abandonment before another head can run. Detached
+resume or replay an unsettled review. A controller-generated terminal
+record after worker loss is not evidence that the provider stopped.
+A turn whose outcome remains unknown requires explicit abandonment
+before another head can run. Detached
 `start_agent` is refused in PR-triggered workflows; use an agent `:run`
 or `:fork` instead. Independently authorized workspace effects are not
 part of the managed review turn and do not supply its result.

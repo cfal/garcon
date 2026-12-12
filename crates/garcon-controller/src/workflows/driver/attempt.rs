@@ -225,8 +225,7 @@ impl WorkflowDriver {
             .then(|| ManagedPermissionWatch::new(PERMISSION_TIMEOUT)),
         };
         if run.pr_review && watched.kind == WorkflowOperationKind::StartAgent {
-            self.close_pr_dispatches(&attempt.run_id);
-            let _fence = self.fence(&attempt.run_id);
+            let _fence = self.fence_pr_failure(&attempt.run_id);
             let failure = PrReviewFailure::DetachedTurn;
             if self.persist_pr_turn_failure(&attempt, failure).await {
                 self.settle(&watched, failed(failure.message())).await;

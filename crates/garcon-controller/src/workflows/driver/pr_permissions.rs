@@ -12,7 +12,7 @@ use garcon_stores::workflows::{
 use tokio::time::Instant;
 
 use super::{
-    WorkflowDriver,
+    RunFence, WorkflowDriver,
     observe::{Recorded, Watched, failed, unknown},
     ports::TurnEvents,
 };
@@ -31,12 +31,15 @@ pub(super) async fn wait_for_expiry(permissions: Option<&ManagedPermissionWatch>
 }
 
 impl WorkflowDriver {
-    pub(super) fn close_pr_dispatches(&self, run_id: &str) {
+    pub(super) fn fence_pr_failure(&self, run_id: &str) -> RunFence {
+        let fence = self.fence(run_id);
+        self.cancel_workspace_call(run_id);
         for ((owner, _), live) in self.attempts.borrow().iter() {
             if owner == run_id {
                 live.close_fence();
             }
         }
+        fence
     }
 
     async fn fail_pr_turn(&self, attempt: &AttemptRef, failure: PrReviewFailure) -> bool {
@@ -79,8 +82,7 @@ impl WorkflowDriver {
         mut events: Box<dyn TurnEvents>,
         recorded: Recorded,
     ) {
-        self.close_pr_dispatches(&attempt.run_id);
-        let fence = self.fence(&attempt.run_id);
+        let fence = self.fence_pr_failure(&attempt.run_id);
         let failure = if watched
             .permissions
             .as_ref()
@@ -90,17 +92,35 @@ impl WorkflowDriver {
         } else {
             PrReviewFailure::PermissionTimeout
         };
-        let fenced = self.fail_pr_turn(attempt, failure).await;
-        let settled = tokio::select! {
+        let persistence = if self.fail_pr_turn(attempt, failure).await {
+            drop(fence);
+            None
+        } else {
+            Some(fence)
+        };
+        let persist = async {
+            let Some(fence) = persistence else {
+                return true;
+            };
+            let confirmed = self.persist_pr_turn_failure(attempt, failure).await;
+            drop(fence);
+            confirmed
+        };
+        let interrupt = async {
+            tokio::select! {
+                biased;
+                () = definite_terminal(events.as_mut(), watched.permissions.as_ref()) => true,
+                () = self.retry_review_interrupt(watched) => false,
+            }
+        };
+        let (fenced, settled) = tokio::select! {
             biased;
             () = self.cancel.cancelled() => return,
-            () = definite_terminal(events.as_mut(), watched.permissions.as_ref()) => true,
-            settled = self.retry_review_interrupt(watched) => settled,
+            result = async { tokio::join!(persist, interrupt) } => result,
         };
-        if !fenced && !self.persist_pr_turn_failure(attempt, failure).await {
+        if !fenced {
             return;
         }
-        drop(fence);
         match (recorded, settled) {
             (Recorded::Claimed, true) => {
                 self.settle(watched, failed(failure.message())).await;
@@ -121,7 +141,7 @@ impl WorkflowDriver {
         }
     }
 
-    async fn retry_review_interrupt(&self, watched: &Watched) -> bool {
+    async fn retry_review_interrupt(&self, watched: &Watched) {
         loop {
             let next = Instant::now() + STOP_RETRY;
             match tokio::time::timeout(
@@ -130,10 +150,9 @@ impl WorkflowDriver {
             )
             .await
             {
-                Ok(Ok(ManagedStopOutcome::AlreadyIdle)) => return true,
-                Ok(Ok(ManagedStopOutcome::NotCurrent)) => {
+                Ok(Ok(ManagedStopOutcome::NotCurrent | ManagedStopOutcome::AlreadyIdle)) => {
                     tokio::time::sleep_until(next).await;
-                    return false;
+                    return;
                 }
                 Ok(Ok(ManagedStopOutcome::InterruptRequested)) => {}
                 _ => self.logger.warn(&format!(
@@ -151,14 +170,20 @@ async fn definite_terminal(
     permissions: Option<&ManagedPermissionWatch>,
 ) {
     while let Some(event) = events.next().await {
-        if permissions.is_some_and(ManagedPermissionWatch::terminal_committed) {
+        if permissions.is_some_and(ManagedPermissionWatch::provider_terminal_committed) {
             return;
         }
         match event {
             ManagedTurnEvent::Settled {
-                evidence: ManagedTurnEvidence::Unknown { .. },
+                evidence: ManagedTurnEvidence::Unknown { .. } | ManagedTurnEvidence::Failed { .. },
             } => break,
-            ManagedTurnEvent::Settled { .. } => return,
+            ManagedTurnEvent::Settled {
+                evidence:
+                    ManagedTurnEvidence::AgentSucceeded { .. }
+                    | ManagedTurnEvidence::CommandSettled { .. }
+                    | ManagedTurnEvidence::Interrupted
+                    | ManagedTurnEvidence::MissingResponse,
+            } => return,
             _ => {}
         }
     }
