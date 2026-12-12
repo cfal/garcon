@@ -26,6 +26,21 @@ pub const WORKFLOW_MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 pub const WORKFLOW_INPUT_JSON_MAX_BYTES: usize = 16 * 1024;
 pub const WORKFLOW_TIMER_ACTION_ID: &str = "wf:sleep_until";
 
+pub fn workflow_run_id(actor: &str, receipt_id: &str) -> String {
+    let digest = workflow_json_digest(serde_json::json!([actor, receipt_id]));
+    let hex = digest.trim_start_matches("sha256:");
+    format!("run-{}", &hex[..hex.len().min(32)])
+}
+
+pub fn is_workflow_run_id(value: &str) -> bool {
+    value.strip_prefix("run-").is_some_and(|hex| {
+        hex.len() == 32
+            && hex
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    })
+}
+
 pub fn workflow_due_at_ms(instant: &str) -> Option<i64> {
     if instant.len() > 40
         || instant
@@ -913,6 +928,18 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn workflow_run_ids_keep_the_receipt_hash_and_are_not_uuids() {
+        let actor = "browser:local";
+        let receipt = "sample-start";
+        let digest = workflow_json_digest(Value::from(vec![actor.to_owned(), receipt.to_owned()]));
+        let run_id = workflow_run_id(actor, receipt);
+        assert_eq!(run_id, format!("run-{}", &digest[7..39]));
+        assert!(is_workflow_run_id(&run_id));
+        assert!(!is_workflow_run_id("00000000-0000-0000-0000-000000000000"));
+        assert!(!is_workflow_run_id("run-synthetic"));
+    }
 
     #[test]
     fn signal_identity_ignores_nested_object_order_but_not_array_order() {

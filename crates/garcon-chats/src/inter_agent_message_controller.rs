@@ -233,7 +233,9 @@ impl InterAgentMessageController {
                 )
             }
             CheckedMessageOrigin::Workflow { run_id } => {
-                uuid::Uuid::parse_str(run_id)?;
+                if !garcon_contract::workflows::is_workflow_run_id(run_id) {
+                    return Err("Invalid workflow run identity".into());
+                }
                 let attributed = format!("Workflow run {run_id}:\n\n{}", input.body);
                 (
                     garcon_message_content(None, &attributed),

@@ -13,7 +13,7 @@ use garcon_contract::{
         WorkflowPreviewResponse, WorkflowProgram, WorkflowPublishRequest, WorkflowRetryRequest,
         WorkflowRun, WorkflowRunCommand, WorkflowRunDetail, WorkflowRunOrigin,
         WorkflowRunsResponse, WorkflowSemanticsVersion, WorkflowSeverity, WorkflowStartRequest,
-        WorkflowTarget, workflow_data_digest, workflow_json_digest,
+        WorkflowTarget, workflow_data_digest, workflow_json_digest, workflow_run_id,
     },
 };
 use garcon_http::routes::workflows::{
@@ -93,7 +93,7 @@ impl PreparedStart {
         consent: RunConsent,
     ) -> StartRunRequest {
         StartRunRequest {
-            run_id: run_id_for(&receipt),
+            run_id: workflow_run_id(&receipt.actor, &receipt.operation_id),
             receipt,
             source: self.source,
             snapshot: RunSnapshot {
@@ -173,15 +173,6 @@ fn run_only_segment(receipt: &Receipt) -> String {
     ]));
     let hex = digest.trim_start_matches("sha256:");
     format!("run-only-{}", &hex[..hex.len().min(24)])
-}
-
-fn run_id_for(receipt: &Receipt) -> String {
-    let digest = workflow_json_digest(Value::from(vec![
-        receipt.actor.clone(),
-        receipt.operation_id.clone(),
-    ]));
-    let hex = digest.trim_start_matches("sha256:");
-    format!("run-{}", &hex[..hex.len().min(32)])
 }
 
 fn check_budget(budget: &WorkflowBudget) -> Result<(), DomainError> {
