@@ -299,7 +299,7 @@ pub(super) fn compose_features<'r>(
     let authority = garcon_http::routes::workflow_approval::TriggerAuthority::new(
         (!config.auth_disabled).then(|| stores.auth.store.clone()),
     );
-    scheduled.bind_workflows(workflows);
+    scheduled.bind_workflows(workflows, authority.clone());
     guard_executor_removal(chats, features, workflows, scheduled);
     let pull_request_triggers = PullRequestTriggers::new(
         &features.reviews(),
