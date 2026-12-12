@@ -67,6 +67,7 @@ use crate::{
     types::{
         AgentTurnRunnerPort, ExecutionOperationResult, PrepareSteerDelivery, PreparedTurnLedger,
     },
+    workflow_control::assert_workflow_conversation,
 };
 use garcon_remote_client::directory::AgentDirectory;
 
@@ -247,6 +248,7 @@ impl RegisteredTurnRunner {
             let entry = require_chat_for_launch(&self.options.chats, chat, options.model.as_deref())?;
             let integration = self.options.directory.require(&entry.agent_id, entry.executor_id.as_deref())?;
             let selection = resolve_execution_selection(&self.options.endpoints, &entry, &options)?;
+            Self::assert_workflow_selection(&options, &integration, &selection.model)?;
             if workflow_input.is_some() && !integration.literal_execution.as_ref().is_some_and(|literal| literal.runs_commands(&selection.model)) {
                 return Err(workflow_input_refused().into());
             }
@@ -287,6 +289,7 @@ impl RegisteredTurnRunner {
             let context = self.context(chat, &entry, &options, &selection, &run_id, &integration, lease, call.clone(), submission).await?;
             let request = AgentStartRequestV5 { context, prompt: outbound_prompt, attachments, carried_context: carryover.context };
             Self::assert_admission(&options)?;
+            Self::assert_workflow_selection(&options, &integration, &request.context.model)?;
             self.options.endpoints.resolve_endpoint_reference(&selection)?;
             state.invoked = true;
             self.options.registry.runtime_sessions().mark_launch_dispatched(chat, &run_id);
@@ -341,6 +344,7 @@ impl RegisteredTurnRunner {
                 .options
                 .directory
                 .require(&entry.agent_id, entry.executor_id.as_deref())?;
+            Self::assert_workflow_selection(&options, &integration, &selection.model)?;
             validate_endpoint(
                 &self.options.endpoints,
                 &integration,
@@ -396,6 +400,7 @@ impl RegisteredTurnRunner {
                 attachments,
             };
             Self::assert_admission(&options)?;
+            Self::assert_workflow_selection(&options, &integration, &request.context.model)?;
             self.options
                 .endpoints
                 .resolve_endpoint_reference(&selection)?;
@@ -435,6 +440,17 @@ impl RegisteredTurnRunner {
         assert_execution_admission_open(options.execution_admission.as_deref(), || {
             Box::new(LockAborted)
         })
+    }
+
+    fn assert_workflow_selection(
+        options: &RunAgentTurnOptions,
+        integration: &AgentIntegration,
+        model: &str,
+    ) -> ExecutionOperationResult<()> {
+        if options.workflow_control_guard.is_some() {
+            assert_workflow_conversation(integration, model)?;
+        }
+        Ok(())
     }
 
     fn capture_launch<'a>(&self, chat: &'a str) -> ExecutionOperationResult<PendingLaunch<'a>> {

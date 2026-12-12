@@ -4,18 +4,21 @@ use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_chats::{
+    agent_command_replies::{ServerControlDisposition, ServerControlInput},
     agent_ownership_journal::{
         AgentOwnershipJournal, OwnershipAgent, OwnershipAgentDirectory, OwnershipLedger,
     },
     chat_list_projector::{ChatListProjector, ChatListProjectorDeps, ChatListSettings},
     chat_tag_mutation_service::ChatTagMutationService,
+    inter_agent_message_controller::{CheckedMessageGuards, InterAgentMessageExecution},
     metadata_store::{MetadataIndex, ledger_transcript_source::LedgerMetadataSource},
     registry_entry_codec::normalize_chat_registry_entry,
-    store::{ChatRegistry, ChatRegistryProjectPathUpdate, NewChatRegistryEntry},
+    store::{ChatRegistry, ChatRegistryPatch, ChatRegistryProjectPathUpdate, NewChatRegistryEntry},
 };
 use garcon_contract::{
     chat_command_contracts::CommandRoutingOverrides,
     chat_id::{ChatId, parse_chat_id},
+    chat_modes::PermissionMode,
     chat_types::parse_chat_message,
     error_codes::ErrorCode,
     executors::AgentExecutionTarget,
@@ -23,6 +26,7 @@ use garcon_contract::{
     ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_execution::{
+    agent_command_ports::AgentCommandQueue,
     catalog_service::AgentCatalogService,
     command_chat_projection::CommandChatProjection,
     command_ledger::{CommandLedger, command_ledger_key},
@@ -43,6 +47,7 @@ use garcon_execution::{
     session_types::{ForkedAgentSessionOutcome, NativeForkCleanup, StartedAgentSession},
     turn_identity::TurnIdentity,
     types::{ChatExecutionCommands, ExecutionOperationResult},
+    workflow_control::{WorkflowChatControls, WorkflowControlFence, WorkflowControlIdentity},
 };
 use garcon_interface::{
     integration::AgentIntegration,
@@ -64,8 +69,9 @@ use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirect
 use garcon_stores::settings::SettingsStore;
 use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet};
+use tokio_util::sync::CancellationToken;
 
-use super::{ChatExecutionCoordinator, Ports, fixture};
+use super::{ChatExecutionCoordinator, Ports, fixture, identity};
 
 const SOURCE: &str = "1783725900000100";
 const CHILD: &str = "1783725900000101";
@@ -489,6 +495,184 @@ fn runs(ports: &Ports) -> usize {
         .iter()
         .filter(|effect| effect[0] == "run")
         .count()
+}
+
+#[tokio::test]
+async fn workflow_conversational_capture_and_guarded_resume_refuse_command_mode() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let harness = harness(root.path(), "checked-not-steerable").await;
+            let (_executor_root, executors, _) =
+                garcon_remote_client::executor_manager_fixture::fixture().await;
+            let controls = WorkflowChatControls::new(
+                harness.commands.session.clone(),
+                harness.queue.clone(),
+                executors.clone(),
+                harness.commands.fork.ownership.clone(),
+            );
+            let fence = || WorkflowControlFence {
+                deadline: 1000.0,
+                signal: CancellationToken::new(),
+                is_current: Rc::new(|| true),
+            };
+            let target = controls
+                .capture_conversational_target(id(SOURCE), &fence())
+                .await
+                .unwrap();
+            for (model, permission_mode) in [
+                ("command-model", PermissionMode::Default),
+                ("test-model", PermissionMode::BypassPermissions),
+            ] {
+                harness
+                    .chats
+                    .update_chat(
+                        SOURCE,
+                        ChatRegistryPatch {
+                            model: Some(model.into()),
+                            permission_mode: Some(permission_mode),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    controls
+                        .capture_conversational_target(id(SOURCE), &fence())
+                        .await
+                        .is_err()
+                );
+                assert!(
+                    controls
+                        .capture_message_guard(id(SOURCE), &fence())
+                        .await
+                        .is_err()
+                );
+                assert!(controls.capture_target(id(SOURCE), &fence()).await.is_ok());
+                let caller = WorkflowControlIdentity {
+                    run_id: "run-00000000000000000000000000000001".into(),
+                    operation_id: "synthetic-operation".into(),
+                    attempt: 1,
+                    approved_by: "browser:local".into(),
+                };
+                let outcome = controls
+                    .resume(
+                        caller.clone(),
+                        target.clone(),
+                        "Synthetic prompt".into(),
+                        fence(),
+                    )
+                    .await;
+                assert!(matches!(outcome, Err(ManagedDispatchError::Refused(_))));
+                assert!(
+                    controls
+                        .accepted_resume_turn(&caller, &target, "Synthetic prompt")
+                        .await
+                        .is_none()
+                );
+                assert!(!harness.queue.owns_execution(SOURCE));
+                assert_eq!(runs(&harness.ports), 0);
+            }
+            executors.dispose().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn workflow_message_command_mode_change_refuses_admission_and_discards_queued_input() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let harness = harness(root.path(), "checked-not-steerable").await;
+            let (_executor_root, executors, _) =
+                garcon_remote_client::executor_manager_fixture::fixture().await;
+            let controls = WorkflowChatControls::new(
+                harness.commands.session.clone(),
+                harness.queue.clone(),
+                executors.clone(),
+                harness.commands.fork.ownership.clone(),
+            );
+            let fence = WorkflowControlFence {
+                deadline: 1000.0,
+                signal: CancellationToken::new(),
+                is_current: Rc::new(|| true),
+            };
+            let guard = controls
+                .capture_message_guard(id(SOURCE), &fence)
+                .await
+                .unwrap();
+            let view = transcript_view_id(SOURCE_VIEW).unwrap();
+            let queue = AgentCommandQueue(harness.queue.clone());
+            let offer = || {
+                queue.offer_checked_message(
+                    SOURCE,
+                    ServerControlInput {
+                        content: "Synthetic workflow message".into(),
+                        transcript_view_id: view.clone(),
+                        created_at: AT.into(),
+                        receipt: None,
+                    },
+                    &fence.signal,
+                    fence.deadline,
+                    CheckedMessageGuards {
+                        admission: Rc::new(|| true),
+                        workflow: Some(guard.clone()),
+                    },
+                )
+            };
+            let change_model = |model: &str| {
+                harness
+                    .chats
+                    .update_chat(
+                        SOURCE,
+                        ChatRegistryPatch {
+                            model: Some(model.into()),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap()
+                    .unwrap();
+            };
+            let active = harness
+                .queue
+                .reserve_direct_turn(SOURCE, &identity("first"))
+                .unwrap();
+            change_model("command-model");
+            assert!(!guard.allows(SOURCE, &view));
+            assert!(offer().await.is_err());
+            assert!(
+                harness
+                    .queue
+                    .read_chat_execution_control(SOURCE)
+                    .await
+                    .unwrap()
+                    .control_entries
+                    .is_empty()
+            );
+            change_model("test-model");
+            assert!(guard.allows(SOURCE, &view));
+            assert_eq!(offer().await.unwrap(), ServerControlDisposition::Queued);
+            change_model("command-model");
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                harness.queue.release_direct_turn(&active),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert!(
+                harness
+                    .queue
+                    .read_chat_execution_control(SOURCE)
+                    .await
+                    .unwrap()
+                    .control_entries
+                    .is_empty()
+            );
+            assert!(harness.ports.effects.borrow().is_empty());
+            executors.dispose().await.unwrap();
+        })
+        .await;
 }
 
 impl Harness {

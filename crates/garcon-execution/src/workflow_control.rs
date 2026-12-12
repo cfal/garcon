@@ -15,9 +15,10 @@ use garcon_contract::{
     executors::effective_executor_id,
     garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES,
 };
+use garcon_interface::integration::AgentIntegration;
 use garcon_js::OptionalNullable;
 use garcon_ledger::contracts::transcript_view_id;
-use garcon_remote_client::executor_manager::ExecutorManager;
+use garcon_remote_client::{directory::AgentDirectory, executor_manager::ExecutorManager};
 use garcon_stores::workflows::limits::MAX_ID_BYTES;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -40,6 +41,36 @@ use crate::{
 
 #[cfg(test)]
 mod tests;
+
+pub fn require_workflow_conversation(
+    directory: &AgentDirectory,
+    agent_id: &str,
+    executor_id: Option<&str>,
+    model: &str,
+) -> ExecutionOperationResult<()> {
+    let integration = directory.require(agent_id, executor_id)?;
+    assert_workflow_conversation(&integration, model)
+}
+
+pub(crate) fn assert_workflow_conversation(
+    integration: &AgentIntegration,
+    model: &str,
+) -> ExecutionOperationResult<()> {
+    if model.is_empty()
+        || integration
+            .literal_execution
+            .as_ref()
+            .is_some_and(|literal| literal.runs_commands(model))
+    {
+        return Err(DomainError::new(
+            ErrorCode::VALIDATION_FAILED,
+            "This workflow operation requires an existing conversational chat, not a literal command mode.",
+            422,
+            false,
+        ).into());
+    }
+    Ok(())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -222,14 +253,25 @@ impl WorkflowChatControls {
         self.coordinator.workflow_stop_turn(&target.chat_id)
     }
 
+    pub async fn capture_conversational_target(
+        &self,
+        chat_id: ChatId,
+        fence: &WorkflowControlFence,
+    ) -> ExecutionOperationResult<WorkflowControlTarget> {
+        let target = self.capture_target(chat_id, fence).await?;
+        self.check_target(&target, TargetUse::Conversation)?;
+        Ok(target)
+    }
+
     pub async fn capture_message_guard(
         self: &Rc<Self>,
         chat_id: ChatId,
         fence: &WorkflowControlFence,
     ) -> ExecutionOperationResult<WorkflowMessageGuard> {
-        let target = self.capture_target(chat_id.clone(), fence).await?;
+        let target = self
+            .capture_conversational_target(chat_id.clone(), fence)
+            .await?;
         let view = transcript_view_id(&target.transcript_view_id)?;
-        self.check_target(&target, NonBypass::Required)?;
         let controls = Rc::downgrade(self);
         let signal = fence.signal.clone();
         let is_current = fence.is_current.clone();
@@ -237,7 +279,9 @@ impl WorkflowChatControls {
             !signal.is_cancelled()
                 && is_current()
                 && controls.upgrade().is_some_and(|controls| {
-                    controls.check_target(&target, NonBypass::Required).is_ok()
+                    controls
+                        .check_target(&target, TargetUse::Conversation)
+                        .is_ok()
                 })
         }))
     }
@@ -261,7 +305,7 @@ impl WorkflowChatControls {
         let chat_id = target.chat_id.clone();
         let key = command_ledger_key("agent-run", &chat_id, &request_id);
         let deadline = fence.deadline;
-        let guard = self.guard(target.clone(), fence);
+        let guard = self.guard(target.clone(), fence, TargetUse::Conversation);
         let commands = self.commands.clone();
         let receipt_identity = workflow.clone();
         let outcome = self
@@ -320,7 +364,7 @@ impl WorkflowChatControls {
             ));
         }
         let chat_id = target.chat_id.clone();
-        let guard = self.guard(target, fence);
+        let guard = self.guard(target, fence, TargetUse::Stop);
         let coordinator = self.coordinator.clone();
         let turn = TurnIdentity {
             turn_id: Some(turn_id.clone()),
@@ -354,18 +398,19 @@ impl WorkflowChatControls {
         self: &Rc<Self>,
         target: WorkflowControlTarget,
         fence: WorkflowControlFence,
+        usage: TargetUse,
     ) -> WorkflowControlGuard {
         let controls = self.clone();
         WorkflowControlGuard::new(move || {
             fence.check((controls.commands.support.now)())?;
-            controls.check_target(&target, NonBypass::ExistingPolicy)
+            controls.check_target(&target, usage)
         })
     }
 
     fn check_target(
         &self,
         target: &WorkflowControlTarget,
-        mode: NonBypass,
+        usage: TargetUse,
     ) -> ExecutionOperationResult<()> {
         if self.ownership.has_pending(&target.chat_id) {
             return Err(DomainError::new_ownership_transfer_pending().into());
@@ -387,19 +432,25 @@ impl WorkflowChatControls {
             )
             .into());
         }
-        if matches!(mode, NonBypass::Required)
-            && matches!(
+        if matches!(usage, TargetUse::Conversation) {
+            if matches!(
                 chat.permission_mode,
                 PermissionMode::ManualBypass | PermissionMode::BypassPermissions
-            )
-        {
-            return Err(DomainError::new(
-                ErrorCode::EXPLICIT_BYPASS_REQUIRED,
-                "A queued workflow message cannot use bypass permissions",
-                422,
-                false,
-            )
-            .into());
+            ) {
+                return Err(DomainError::new(
+                    ErrorCode::EXPLICIT_BYPASS_REQUIRED,
+                    "A workflow conversational operation cannot use saved bypass permissions",
+                    422,
+                    false,
+                )
+                .into());
+            }
+            require_workflow_conversation(
+                &self.commands.directory,
+                &chat.agent_id,
+                chat.executor_id.as_deref(),
+                &chat.model,
+            )?;
         }
         let current = self
             .commands
@@ -421,9 +472,10 @@ impl WorkflowChatControls {
     }
 }
 
-enum NonBypass {
-    Required,
-    ExistingPolicy,
+#[derive(Clone, Copy)]
+enum TargetUse {
+    Conversation,
+    Stop,
 }
 
 async fn accepted_resume_turn(
