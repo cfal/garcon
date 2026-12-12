@@ -2,10 +2,11 @@ import { expect, test } from 'bun:test';
 import { access, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
+import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
-import { liveClaudeStartRequest } from '../../support/live-claude.js';
+import { liveClaudeRunRequest, liveClaudeStartRequest } from '../../support/live-claude.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 
@@ -147,3 +148,75 @@ for (const sample of cases) {
     }
   }, 90_000);
 }
+
+test('deleting a direct child requires separate approval and cannot use a session grant', async () => {
+  const environment = await startScriptedClaudeTestEnvironment();
+  try {
+    await withIntegrationFixture('garcon-script-child-delete', async (fixture) => {
+      const parent = fixture.newChatId();
+      const child = fixture.newChatId();
+      const start = async (chatId: string, parentChatId?: string) => {
+        environment.model.scriptTurn([claudeText('Synthetic chat initialized.')]);
+        const started = await fixture.client.startChat({
+          ...liveClaudeStartRequest({
+            chatId, projectPath: fixture.executionDirs.project, command: 'Initialize the synthetic chat.',
+          }),
+          model: 'haiku',
+          parentChatId,
+        });
+        expect((await fixture.client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
+      };
+      await start(parent);
+      await start(child, parent);
+      const route = '/api/v1/chats/script-permissions';
+      const policy = () => fixture.client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${parent}`);
+      const decide = (approvalId: string, decision: 'deny' | 'allow-once') =>
+        fixture.client.post<ChatScriptPolicySnapshot>(`${route}/decision`, { chatId: parent, approvalId, decision });
+      const remove = async (decision: 'deny' | 'allow-once') => {
+        const cursor = fixture.client.markEvents();
+        environment.model.scriptTurn([claudeText(
+          `<garcon-script>return stop_agent("${child}", {remove=true})</garcon-script>`,
+        )]);
+        let reply: Record<string, unknown> | undefined;
+        environment.model.scriptTurn((request) => {
+          reply = resultFromModelInput(claudeModelInputText(request));
+          return [claudeText('Synthetic deletion receipt received.')];
+        });
+        const turn = await fixture.client.runChat({
+          ...liveClaudeRunRequest({ chatId: parent, command: 'Attempt to remove the child.' }),
+          model: 'haiku',
+        });
+        await fixture.client.waitForTurnTerminal(parent, turn.turnId);
+        const end = Date.now() + 10_000;
+        let pending = (await policy()).approval;
+        while (!pending && Date.now() < end) {
+          await Bun.sleep(25);
+          pending = (await policy()).approval;
+        }
+        if (!pending) throw new Error('Missing approval for delegated deletion');
+        expect(pending.allowsSession).toBe(false);
+        expect(pending.operation.details.join('\n')).toContain(child);
+        expect((await fixture.client.listChats()).sessions.some(({ id }) => id === child)).toBe(true);
+        await decide(pending.approvalId, decision);
+        await fixture.client.waitForEvent(
+          (event) => event.type === 'chat-messages' && event.chatId === parent
+            && event.messages.some(({ message }) => message.type === 'assistant-message'
+              && message.content === 'Synthetic deletion receipt received.'),
+          'scripted model receives deletion result', { afterIndex: cursor },
+        );
+        return reply;
+      };
+      expect(await remove('deny')).toMatchObject({
+        status: 'error', error: { code: 'USER_DENIED', function: 'stop_agent' }, effects: [],
+      });
+      expect(await remove('allow-once')).toMatchObject({
+        status: 'ok', effects: [{ kind: 'stop_agent', chatId: child, status: 'accepted', removed: true }],
+      });
+      expect((await fixture.client.listChats()).sessions.some(({ id }) => id === child)).toBe(false);
+      expect(environment.model.requests()).toHaveLength(6);
+      environment.model.assertSettled();
+    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: enableScripts });
+  } finally {
+    environment.dispose();
+  }
+}, 90_000);

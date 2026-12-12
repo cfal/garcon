@@ -461,11 +461,19 @@ impl AgentOwnershipJournal {
     }
 
     pub async fn delete(self: &Rc<Self>, chat_id: &str) -> Result<(), BoxError> {
+        self.delete_checked(chat_id, || Ok(())).await
+    }
+
+    pub async fn delete_checked(
+        self: &Rc<Self>,
+        chat_id: &str,
+        check: impl FnOnce() -> Result<(), BoxError> + 'static,
+    ) -> Result<(), BoxError> {
         let journal = self.clone();
         let chat_id = chat_id.to_owned();
         self.deletes
             .push(&self.tasks, &self.persistence, async move {
-                journal.delete_now(&chat_id).await
+                journal.delete_now(&chat_id, check).await
             })
             .await?
     }
@@ -512,7 +520,11 @@ impl AgentOwnershipJournal {
         self.persistence.clone()
     }
 
-    async fn delete_now(self: &Rc<Self>, chat_id: &str) -> Result<(), BoxError> {
+    async fn delete_now(
+        self: &Rc<Self>,
+        chat_id: &str,
+        check: impl FnOnce() -> Result<(), BoxError>,
+    ) -> Result<(), BoxError> {
         let current = self.registry.get_chat(chat_id);
         let executor_id = current
             .as_ref()
@@ -520,6 +532,7 @@ impl AgentOwnershipJournal {
         let Some((stored, intent)) = self
             .mutate(executor_id, |journal| {
                 assert_available(journal, chat_id, ErrorCode::SESSION_BUSY)?;
+                check()?;
                 let Some(current) = &current else {
                     return Ok((None, None));
                 };

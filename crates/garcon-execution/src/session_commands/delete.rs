@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use crate::{
     command_validation_error::CommandValidationError,
+    control_state::ScriptControlGuard,
     types::{ExecutionOperationResult, contained_result},
 };
 
@@ -53,8 +54,33 @@ impl SessionCommands {
         ownership: &Rc<AgentOwnershipJournal>,
         settings: &SettingsStore,
     ) -> ExecutionOperationResult<DeleteChatCommandResponse> {
+        self.delete_chat_locked_checked(chat_id, ownership, settings, None)
+            .await
+    }
+
+    pub async fn delete_script_child_locked(
+        &self,
+        chat_id: ChatId,
+        ownership: &Rc<AgentOwnershipJournal>,
+        settings: &SettingsStore,
+        guard: ScriptControlGuard,
+    ) -> ExecutionOperationResult<DeleteChatCommandResponse> {
+        self.delete_chat_locked_checked(chat_id, ownership, settings, Some(guard))
+            .await
+    }
+
+    async fn delete_chat_locked_checked(
+        &self,
+        chat_id: ChatId,
+        ownership: &Rc<AgentOwnershipJournal>,
+        settings: &SettingsStore,
+        guard: Option<ScriptControlGuard>,
+    ) -> ExecutionOperationResult<DeleteChatCommandResponse> {
         self.support.require_chat(&chat_id)?;
         (self.deletion_guard)(&chat_id)?;
+        if let Some(guard) = &guard {
+            guard.check()?;
+        }
         let logger = create_logger("commands:sessions");
         self.ledger.begin_chat_deletion(&chat_id);
         let rollback = defer(|| self.abandon_deletion(&chat_id));
@@ -79,7 +105,14 @@ impl SessionCommands {
         test_fault::maybe_panic("execution.deletion.retired");
         let deleted = contain_future("execution.deletion.journal", async {
             test_fault::maybe_panic("execution.deletion.journal");
-            ownership.delete(&chat_id).await
+            ownership
+                .delete_checked(&chat_id, move || {
+                    if let Some(guard) = &guard {
+                        guard.check()?;
+                    }
+                    Ok(())
+                })
+                .await
         })
         .await;
         test_fault::maybe_panic("execution.deletion.settle");

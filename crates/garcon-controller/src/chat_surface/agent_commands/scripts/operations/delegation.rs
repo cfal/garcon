@@ -1,3 +1,4 @@
+use garcon_base::interactive_deadline::read_before;
 use garcon_chats::agent_start_controller::{
     AgentStartFailureKind, AgentStartRequest, AgentStartSnapshot,
 };
@@ -10,7 +11,8 @@ use garcon_contract::script::{
 };
 use garcon_execution::{
     agent_start_selection_service::{
-        DelegatedScriptCeiling, delegated_provider_mode_allowed, resolve_script_start_selection,
+        DelegatedScriptCeiling, delegated_provider_mode_allowed, provider_mode_is_narrower,
+        resolve_script_start_selection,
     },
     control_state::ScriptControlGuard,
     managed_operation::ManagedStopOutcome,
@@ -53,11 +55,13 @@ impl Operations {
             .executors
             .ready_instance_id(target_executor)
             .map_err(|_| refuse())?;
-        let catalog = self
-            .selection
-            .catalog(target_agent, Some(target_executor))
-            .await
-            .map_err(|_| refuse())?;
+        let catalog = tokio::time::timeout_at(
+            request.budget.deadline(),
+            self.selection.catalog(target_agent, Some(target_executor)),
+        )
+        .await
+        .map_err(|_| refuse())?
+        .map_err(|_| refuse())?;
         let defaults = self.scope.settings.snapshot().execution_defaults.clone();
         let approved = resolve_script_start_selection(&catalog, start, &defaults, &parent)
             .map_err(|_| refuse())?;
@@ -80,6 +84,25 @@ impl Operations {
         {
             return Err(refuse());
         }
+        let project = tokio::time::timeout_at(
+            request.budget.deadline(),
+            garcon_execution::command_project_path::resolve_start_project_path(
+                &parent.project_path,
+                |path| {
+                    self.scope.executors.inspect_project(
+                        path,
+                        Some(target_executor),
+                        Some(read_before(
+                            Some(dispatch_deadline_ms(request.budget.deadline())),
+                            Some(request.signal.clone()),
+                        )),
+                    )
+                },
+            ),
+        )
+        .await
+        .map_err(|_| refuse())?
+        .map_err(|_| refuse())?;
         let workspace = self.scope.policy().ok_or_else(refuse)?;
         let child = start
             .script_permissions
@@ -131,7 +154,7 @@ impl Operations {
                 start,
                 &approved,
                 &child,
-                &parent.project_path,
+                &project,
                 &instance,
                 &chat,
                 &target_ceiling,
@@ -143,7 +166,7 @@ impl Operations {
                     start,
                     &approved,
                     &child,
-                    &parent.project_path,
+                    &project,
                     &instance,
                     start.fork.then_some(request.invocation.ordinal),
                     &target_ceiling,
@@ -154,7 +177,7 @@ impl Operations {
                 summary: "Start a delegated child".into(),
                 details: vec![
                     format!("{} on {}", approved.agent_id, approved.executor_id),
-                    parent.project_path.clone(),
+                    project.clone(),
                     format!(
                         "{} / {}",
                         selected.model_selection.model,
@@ -251,7 +274,7 @@ impl Operations {
                             client_request_id: uuid::Uuid::new_v4().to_string(),
                             client_message_id: uuid::Uuid::new_v4().to_string(),
                             command: &start.prompt,
-                            project_path: &parent.project_path,
+                            project_path: &project,
                             title: start.title.as_deref(),
                             transcript_snapshot: start.fork.then_some(AgentStartSnapshot {
                                 source_chat_id: &source.chat_id,
@@ -262,11 +285,7 @@ impl Operations {
                         child,
                         guard,
                         request.signal,
-                        garcon_js::performance_now_ms()
-                            + deadline
-                                .saturating_duration_since(Instant::now())
-                                .as_secs_f64()
-                                * 1000.0,
+                        dispatch_deadline_ms(deadline),
                     )
                     .await;
                 let mut after_result = None;
@@ -341,6 +360,14 @@ fn delegation_error(index: u32, code: &str, message: &str) -> ScriptResultError 
     error(index, "start_agent", code, message)
 }
 
+fn dispatch_deadline_ms(deadline: Instant) -> f64 {
+    garcon_js::performance_now_ms()
+        + deadline
+            .saturating_duration_since(Instant::now())
+            .as_secs_f64()
+            * 1000.0
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum ChildControl<'a> {
     Resume(&'a ScriptResumeAgent),
@@ -354,6 +381,7 @@ impl Operations {
         chat: &ChatId,
         control: ChildControl<'_>,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
+        let removing = matches!(control, ChildControl::Stop(stop) if stop.remove);
         let (function, key, summary) = match control {
             ChildControl::Resume(_) => (
                 "resume_agent",
@@ -363,7 +391,11 @@ impl Operations {
             ChildControl::Stop(_) => (
                 "stop_agent",
                 ScriptPermissionKey::StopAgent,
-                "Stop a delegated child",
+                if removing {
+                    "Stop and delete a delegated child"
+                } else {
+                    "Stop a delegated child"
+                },
             ),
         };
         let fail = |code, message| error(request.index, function, code, message);
@@ -373,15 +405,14 @@ impl Operations {
                 "The directly delegated child is unavailable.",
             )
         };
-        if matches!(control, ChildControl::Stop(stop) if stop.remove) {
-            return Err(fail(
-                "PERMISSION_DENIED",
-                "Removing a delegated child is not enabled.",
-            ));
-        }
         let origin = &request.invocation.origin;
         let source = to_policy_origin(origin).map_err(|_| refuse())?;
+        let source_target = capture_target(&self.scope, &source.chat_id).ok_or_else(refuse)?;
         let target = capture_target(&self.scope, chat).ok_or_else(refuse)?;
+        let is_resume = matches!(control, ChildControl::Resume(_));
+        if is_resume && !supports_conversation(&self.directory, &target) {
+            return Err(refuse());
+        }
         let stop_turn = match control {
             ChildControl::Stop(_) => self.coordinator.capture_script_stop_turn(chat),
             ChildControl::Resume(_) => None,
@@ -399,22 +430,51 @@ impl Operations {
         } else {
             None
         };
+        let mut rules = vec![key];
+        if removing {
+            rules.push(ScriptPermissionKey::RemoveAgent);
+        }
+        if is_resume
+            && (target.executor_id != source_target.executor_id
+                || target.agent_id != source_target.agent_id
+                || target.project != source_target.project
+                || target.route != source_target.route
+                || !provider_mode_is_narrower(
+                    source_target.permission_mode,
+                    target.permission_mode,
+                ))
+        {
+            rules.push(ScriptPermissionKey::ChangeTarget);
+        }
         let operation = ScriptOperation {
             request_ordinal: request.invocation.ordinal,
             call_index: request.index,
-            rules: vec![key],
-            exact_digest: digest(&(&request.call, &target, &stop_turn)).map_err(|_| refuse())?,
-            session_scope_digest: Some(
-                digest(&(function, &request.call, &target)).map_err(|_| refuse())?,
-            ),
+            rules,
+            exact_digest: digest(&(&request.call, &source_target, &target, &stop_turn))
+                .map_err(|_| refuse())?,
+            session_scope_digest: if removing {
+                None
+            } else {
+                Some(
+                    digest(&(function, &request.call, &source_target, &target))
+                        .map_err(|_| refuse())?,
+                )
+            },
             presentation: ScriptApprovalPresentation {
                 summary: summary.into(),
-                details: std::iter::once(format!("{} on {}", target.chat_id, target.executor_id))
-                    .chain(match control {
-                        ChildControl::Resume(resume) => Some(resume.prompt.clone()),
-                        ChildControl::Stop(_) => None,
-                    })
-                    .collect(),
+                details: std::iter::once(format!(
+                    "{} on {} ({}, {}, {})",
+                    target.chat_id,
+                    target.executor_id,
+                    target.project,
+                    target.route.model,
+                    target.permission_mode.as_str()
+                ))
+                .chain(match control {
+                    ChildControl::Resume(resume) => Some(resume.prompt.clone()),
+                    ChildControl::Stop(_) => None,
+                })
+                .collect(),
             },
         };
         let permit = self.ask(request, &source, &operation).await?;
@@ -436,10 +496,13 @@ impl Operations {
             });
             let guard = ScriptControlGuard::new({
                 let scope = self.scope.clone();
+                let directory = self.directory.clone();
                 let origin = origin.clone();
                 let disclosed = disclosed.clone();
                 let parent = source.chat_id.clone();
                 move || disclosed() && scope.is_current(&origin) && Instant::now() < deadline
+                    && capture_target(&scope, &parent).as_ref() == Some(&source_target)
+                    && (!is_resume || supports_conversation(&directory, &target))
                     && target_current(&scope, &target, &parent)
             });
             let unknown = || fail("CHILD_OUTCOME_UNKNOWN", "The delegated child may have been affected.");
@@ -482,6 +545,25 @@ impl Operations {
                         call_index: request.index, status, chat_id: chat.clone(),
                         reference: resume.reference.clone(), turn_id,
                     }, after_result)
+                }
+                ChildControl::Stop(_) if removing => {
+                    if !guard.is_current() || self.coordinator.capture_script_stop_turn(chat) != stop_turn {
+                        return Err(refuse());
+                    }
+                    self.handoffs.cancel_preparation(chat);
+                    let removed = self.sessions.delete_script_child_locked(
+                        chat.clone(), &self.scope.ownership, &self.scope.settings, guard,
+                    ).await;
+                    let (answer, status, removed) = match removed {
+                        Ok(_) => (Ok(ScriptCallResult::StopAgent(ScriptStoppedAgent {
+                            chat_id: chat.clone(), removed: true,
+                        })), ScriptEffectStatus::Accepted, Some(true)),
+                        Err(error) if error.is::<garcon_base::keyed_lock::LockAborted>()
+                            || error.is::<garcon_execution::command_validation_error::CommandValidationError>() =>
+                            (Err(refuse()), ScriptEffectStatus::Rejected, None),
+                        Err(_) => (Err(unknown()), ScriptEffectStatus::Unknown, None),
+                    };
+                    (answer, ScriptEffect::StopAgent { call_index: request.index, status, chat_id: chat.clone(), removed }, None)
                 }
                 ChildControl::Stop(_) => {
                     let stopped = self.coordinator.stop_script_child(chat, stop_turn, guard).await;

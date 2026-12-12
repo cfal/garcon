@@ -43,6 +43,7 @@ pub(super) struct Operations {
     pub directory: Rc<garcon_remote_client::directory::AgentDirectory>,
     pub children: Rc<super::children::ChildReplies>,
     pub sessions: Rc<garcon_execution::session_commands::SessionCommands>,
+    pub handoffs: Rc<garcon_execution::agent_handoff_service::AgentHandoffService>,
     pub coordinator: Rc<garcon_execution::chat_execution_coordinator::ChatExecutionCoordinator>,
     pub scheduled: Rc<crate::scheduled_prompts::ScheduledPrompts>,
     pub tickets: Rc<garcon_stores::tickets::setup::TicketRuntime>,
@@ -191,7 +192,10 @@ impl Operations {
         let targets = message
             .recipients
             .iter()
-            .map(|id| capture_target(&self.scope, id))
+            .map(|id| {
+                capture_target(&self.scope, id)
+                    .filter(|target| supports_conversation(&self.directory, target))
+            })
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| refused(request.index))?;
         let operation = message_operation(
@@ -223,6 +227,7 @@ impl Operations {
         let check = Rc::new({
             let disclosed = disclosed.clone();
             let scope = self.scope.clone();
+            let directory = self.directory.clone();
             let origin = origin.clone();
             move || {
                 Instant::now() < effect_deadline
@@ -230,6 +235,7 @@ impl Operations {
                     && scope.is_current(&origin)
                     && targets.iter().all(|target| {
                         capture_target(&scope, &target.chat_id).as_ref() == Some(target)
+                            && supports_conversation(&directory, target)
                     })
             }
         });
@@ -339,6 +345,20 @@ fn capture_target(scope: &Scope, chat: &ChatId) -> Option<MessageTarget> {
         },
         permission_mode: entry.permission_mode,
     })
+}
+
+fn supports_conversation(
+    directory: &garcon_remote_client::directory::AgentDirectory,
+    target: &MessageTarget,
+) -> bool {
+    directory
+        .require(&target.agent_id, Some(&target.executor_id))
+        .is_ok_and(|integration| {
+            !integration
+                .literal_execution
+                .as_ref()
+                .is_some_and(|literal| literal.runs_commands(&target.route.model))
+        })
 }
 
 fn to_policy_origin(origin: &ScriptInvocationOrigin) -> ExecutorResult<ScriptOrigin> {

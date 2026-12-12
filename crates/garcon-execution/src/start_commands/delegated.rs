@@ -132,6 +132,7 @@ impl StartCommands {
             .script_policy(input.parent_chat_id)
             .ok_or("The parent script policy is unavailable")?
             .script_permissions;
+        let was_explicitly_approved = approved.is_some();
         let (script_permissions, guard) = match approved {
             Some((permissions, guard)) => {
                 guard.check()?;
@@ -178,6 +179,26 @@ impl StartCommands {
             })
             .transpose()?;
         let selection = input.selection;
+        if was_explicitly_approved
+            && !self
+                .directory
+                .require(input.agent_id, Some(input.executor_id))
+                .is_ok_and(|integration| {
+                    !integration
+                        .literal_execution
+                        .as_ref()
+                        .is_some_and(|literal| {
+                            literal.runs_commands(&selection.model_selection.model)
+                        })
+                })
+        {
+            return Err(validation(
+                ErrorCode::OPERATION_UNSUPPORTED,
+                "A delegated chat script cannot launch literal command mode",
+                403,
+            )
+            .into());
+        }
         let request = ChatStartInput {
             origin: ChatStartOrigin::AgentCommand,
             title: input.title.map(str::to_owned),
@@ -215,6 +236,14 @@ impl StartCommands {
         let normalized = self
             .normalize_start(request, deadline, snapshot, None)
             .await?;
+        if was_explicitly_approved && normalized.project_path != normalized.input.project_path {
+            return Err(validation(
+                ErrorCode::STALE_CHAT_OWNERSHIP,
+                "The approved delegated project changed before admission",
+                409,
+            )
+            .into());
+        }
         check_signal(Some(signal))?;
         let (start, ready) = oneshot::channel();
         let record = self

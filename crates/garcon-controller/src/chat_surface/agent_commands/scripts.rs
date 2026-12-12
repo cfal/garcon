@@ -345,6 +345,7 @@ impl ChatScripts {
                 directory: execution.runtime.directory.clone(),
                 children,
                 sessions: execution.session_commands.clone(),
+                handoffs: execution.handoffs.clone(),
                 coordinator: execution.runtime.coordinator.clone(),
                 scheduled,
                 tickets,

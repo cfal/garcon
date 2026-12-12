@@ -62,7 +62,7 @@ pub fn delegated_provider_mode_allowed(
         && provider_mode_is_narrower(source.permission_mode, target.permission_mode)
 }
 
-pub(crate) fn provider_mode_is_narrower(source: PermissionMode, target: PermissionMode) -> bool {
+pub fn provider_mode_is_narrower(source: PermissionMode, target: PermissionMode) -> bool {
     let rank = |mode| match mode {
         PermissionMode::Plan => 0,
         PermissionMode::Default => 1,
