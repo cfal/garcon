@@ -20,7 +20,7 @@
 	const owner = $derived(target.agentOwnershipEpoch);
 
 	$effect(() => {
-		if (!active || !chatId || !view || !owner) return;
+		if (!active || !chatId || view === '' || !owner) return;
 		const captured = { chatId, transcriptViewId: view, agentOwnershipEpoch: owner };
 		const session = new ScriptPolicySession(captured, getChatScriptPolicy, () =>
 			active && chatId === captured.chatId && view === captured.transcriptViewId &&

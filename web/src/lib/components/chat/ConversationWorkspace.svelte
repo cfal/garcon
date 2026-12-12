@@ -579,10 +579,10 @@
 		const chat = sessions.selectedChat;
 		if (!isVisible || !isPresented || !commands?.enabled || !commands.scriptsEnabled ||
 			chat?.status !== 'running' || !chat.agentOwnershipEpoch ||
-			chatState.activeChatId !== chat.id || !chatState.transcriptViewId) return;
+			chatState.activeChatId !== chat.id) return;
 		return {
 			chatId: chat.id,
-			transcriptViewId: chatState.transcriptViewId,
+			transcriptViewId: chatState.transcriptViewId || null,
 			agentOwnershipEpoch: chat.agentOwnershipEpoch,
 		};
 	});

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
 	import ScriptPolicyScope from '$lib/components/permissions/ScriptPolicyScope.svelte';
-	import type { ScriptPolicySession, ScriptPolicyTarget } from '$lib/chat/conversation/script-policy-session.svelte.js';
+	import type { ScriptPolicySession, LiveScriptPolicyTarget } from '$lib/chat/conversation/script-policy-session.svelte.js';
 	import ScriptApprovalRequest from './ScriptApprovalRequest.svelte';
 	import ConversationFeedVirtualRow from './ConversationFeedVirtualRow.svelte';
 	import type { PendingPermissionRequest } from '$lib/types/chat';
@@ -67,7 +67,7 @@
 		) => void;
 		onExitPlanMode?: (permissionOccurrenceId: string, choice: string, plan: string) => void;
 		pendingPermissionRequests?: readonly PendingPermissionRequest[];
-		scriptPolicyTarget?: ScriptPolicyTarget;
+		scriptPolicyTarget?: LiveScriptPolicyTarget;
 		onRetry?: () => void;
 		onLoadEarlier?: () => void;
 		onLoadLater?: () => void;

@@ -24,6 +24,12 @@ function requireSnapshot(value: unknown): ChatScriptPolicySnapshot {
 	return snapshot;
 }
 
+function requireLiveSnapshot(value: unknown): ChatScriptPolicySnapshot {
+	const snapshot = requireSnapshot(value);
+	if (snapshot.transcriptViewId === null) throw new Error('Invalid live script approval snapshot');
+	return snapshot;
+}
+
 export async function getChatScriptPolicy(chatId: string, signal: AbortSignal): Promise<ChatScriptPolicySnapshot> {
 	return requireSnapshot(await apiGet<unknown>(`${policyUrl}?${new URLSearchParams({ chatId })}`, { signal }));
 }
@@ -39,14 +45,14 @@ export async function decideScriptApproval(
 	request: DecideScriptApprovalRequest,
 	signal: AbortSignal,
 ): Promise<ChatScriptPolicySnapshot> {
-	return requireSnapshot(await apiPost<unknown>(`${policyUrl}/decision`, request, { signal }));
+	return requireLiveSnapshot(await apiPost<unknown>(`${policyUrl}/decision`, request, { signal }));
 }
 
 export async function revokeScriptGrant(
 	request: RevokeScriptGrantRequest,
 	signal: AbortSignal,
 ): Promise<ChatScriptPolicySnapshot> {
-	return requireSnapshot(await apiPost<unknown>(`${policyUrl}/revoke`, request, { signal }));
+	return requireLiveSnapshot(await apiPost<unknown>(`${policyUrl}/revoke`, request, { signal }));
 }
 
 const workspaceUrl = '/api/v1/script-permissions/workspace';

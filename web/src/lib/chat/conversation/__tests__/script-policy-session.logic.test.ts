@@ -65,6 +65,27 @@ it('never publishes or writes after switching view and aborts on dispose', async
 	expect(session.fresh).toBe(false);
 });
 
+it('does not accept a changed view in an edit reply while an invalidation is pending', async () => {
+	const absent = { ...snapshot('1'), transcriptViewId: null };
+	const loaded = Promise.withResolvers<ChatScriptPolicySnapshot>();
+	const read = vi.fn().mockResolvedValueOnce(absent).mockReturnValueOnce(loaded.promise);
+	const session = new ScriptPolicySession({ ...target, transcriptViewId: null }, read, () => true);
+	session.setConnected(true);
+	await Promise.resolve();
+	expect(session.fresh).toBe(true);
+	const reply = Promise.withResolvers<ChatScriptPolicySnapshot>();
+	const write = session.mutate(() => reply.promise);
+	await session.refresh();
+	reply.resolve(snapshot('2', 'live'));
+	await expect(write).rejects.toThrow(/The chat changed/);
+	expect(session.snapshot).toBeNull();
+	expect(session.fresh).toBe(false);
+	loaded.resolve(snapshot('2', 'live'));
+	await loaded.promise;
+	expect(session.snapshot).toBeNull();
+	expect(session.canDecide('live')).toBe(false);
+});
+
 it('does not reuse an old approval after disconnect, write, and reconnect', async () => {
 	const writeResult = Promise.withResolvers<ChatScriptPolicySnapshot>();
 	const updated = Promise.withResolvers<ChatScriptPolicySnapshot>();

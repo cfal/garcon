@@ -38,7 +38,7 @@
 
 	async function revoke(grantId: string): Promise<void> {
 		const session = current;
-		if (!session || session.writing || !session.fresh) return;
+		if (!session || session.target.transcriptViewId === null || session.writing || !session.fresh) return;
 		revokeError = null;
 		try {
 			await session.mutate((snapshot, signal) => {
@@ -69,7 +69,7 @@
 	{getFocusReturnTarget}
 >
 	{#snippet approvals(saving)}
-		{@const grants = current?.snapshot?.sessionGrants ?? []}
+		{@const grants = current?.target.transcriptViewId ? current.snapshot?.sessionGrants ?? [] : []}
 		{#if grants.length}
 			<section class="min-w-0 space-y-2 border-t border-border pt-3">
 				<h3 class="text-sm font-semibold">{m.script_permissions_session_grants()}</h3>

@@ -9,6 +9,7 @@ export type ScriptPolicyTarget = Pick<
 	ChatScriptPolicySnapshot,
 	'chatId' | 'transcriptViewId' | 'agentOwnershipEpoch'
 >;
+export type LiveScriptPolicyTarget = ScriptPolicyTarget & { transcriptViewId: string };
 
 type ReadPolicy = (chatId: string, signal: AbortSignal) => Promise<ChatScriptPolicySnapshot>;
 type WritePolicy = (
@@ -40,7 +41,8 @@ export class ScriptPolicySession {
 	}
 
 	canDecide(approvalId: string): boolean {
-		return this.#isActive() && this.fresh && !this.writing && this.#decidedApproval !== approvalId &&
+		return this.target.transcriptViewId !== null &&
+			this.#isActive() && this.fresh && !this.writing && this.#decidedApproval !== approvalId &&
 			this.snapshot?.approval?.approvalId === approvalId;
 	}
 
@@ -108,7 +110,7 @@ export class ScriptPolicySession {
 		try {
 			const snapshot = await write(this.snapshot, abort);
 			abort.throwIfAborted();
-			if (this.#isActive() && !this.#refreshPending) this.#publish(snapshot);
+			this.#publish(snapshot);
 		} catch (error) {
 			failed = true;
 			if (!this.#disposed) this.#recordFailure(error);
@@ -158,6 +160,7 @@ export class ScriptPolicySession {
 			this.snapshot = null;
 			throw new Error(m.script_permissions_target_changed());
 		}
+		if (!this.#isActive() || this.#refreshPending) return;
 		this.snapshot = snapshot;
 		this.fresh = true;
 		this.error = null;

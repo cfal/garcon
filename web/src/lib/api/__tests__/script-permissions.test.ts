@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { SCRIPT_PERMISSION_BUILT_INS } from '$shared/script-permission-parsing';
 import { SCRIPT_PERMISSION_KEYS } from '$shared/script-permissions';
 import { apiGet, apiPost, apiPut } from '../client.js';
@@ -21,6 +21,7 @@ const row = {
 	approval: null,
 	sessionGrants: [],
 };
+beforeEach(() => vi.resetAllMocks());
 
 it('sends captured identities and carries the caller abort signal on all chat operations', async () => {
 	vi.mocked(apiGet).mockResolvedValue(row);
@@ -49,4 +50,22 @@ it('rejects a response missing the scoped policy instead of assuming it saved', 
 		{ ...target, scriptPermissions: { mode: 'off' } },
 		new AbortController().signal,
 	)).rejects.toThrow('Invalid script permission snapshot');
+});
+
+it('accepts null only for reads and saves of chat policy', async () => {
+	const snapshot = { ...row, transcriptViewId: null };
+	vi.mocked(apiGet).mockResolvedValue(snapshot);
+	vi.mocked(apiPut).mockResolvedValue(snapshot);
+	vi.mocked(apiPost).mockResolvedValue(snapshot);
+	const { signal } = new AbortController();
+	const write = { ...target, transcriptViewId: null, scriptPermissions: { mode: 'off' as const } };
+	await expect(getChatScriptPolicy(target.chatId, signal)).resolves.toEqual(snapshot);
+	await expect(setChatScriptPermissions(write, signal)).resolves.toEqual(snapshot);
+	expect(apiPut).toHaveBeenCalledExactlyOnceWith('/api/v1/chats/script-permissions', write, { signal });
+	await expect(decideScriptApproval({
+		chatId: target.chatId, approvalId: 'request-1', decision: 'deny',
+	}, signal)).rejects.toThrow('Invalid live script approval snapshot');
+	await expect(revokeScriptGrant({
+		chatId: target.chatId, grantId: 'grant-1',
+	}, signal)).rejects.toThrow('Invalid live script approval snapshot');
 });
