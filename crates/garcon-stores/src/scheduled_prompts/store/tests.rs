@@ -871,6 +871,53 @@ async fn counts_missed_occurrences_exactly_when_the_downtime_is_a_whole_number_o
 }
 
 #[tokio::test]
+async fn recurring_slot_claim_is_durable_and_is_not_claimed_again_after_restart() {
+    let workspace = tempfile::tempdir().unwrap();
+    let writer = store(&workspace);
+    writer.init().await.unwrap();
+    writer
+        .create(recurring("repeat", FIRST, 1), 0)
+        .await
+        .unwrap();
+    let claim = writer
+        .claim_occurrence("repeat", FIRST)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(next_run_at(&claim.scheduled_prompt.schedule), FIRST);
+    assert_eq!(
+        next_run_at(&claim.next_scheduled_prompt.unwrap().schedule),
+        SECOND
+    );
+    drop(writer);
+
+    let reopened = store(&workspace);
+    reopened.init().await.unwrap();
+    assert!(
+        reopened
+            .claim_occurrence("repeat", FIRST)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(reopened.revision(), 2);
+    let after = parse_iso_timestamp(SECOND).unwrap() + MINUTE_MS;
+    let missed = reopened.reconcile_missed(after, false).await.unwrap();
+    assert!(missed.changed);
+    assert!(
+        reopened
+            .claim_occurrence("repeat", SECOND)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        next_run_at(&reopened.get("repeat").unwrap().schedule),
+        to_iso_string(after).unwrap()
+    );
+}
+
+#[tokio::test]
 async fn rejects_a_reorder_that_would_drop_a_prompt() {
     for ordered in [
         vec!["a", "c", "foreign"],
