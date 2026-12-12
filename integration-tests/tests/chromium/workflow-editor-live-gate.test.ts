@@ -159,7 +159,13 @@ test('the editable Auto-review template previews a connected PR without enabling
     const source = draft.locator('.cm-content');
     await expect(source).toContainText('Review the supplied pull request');
     const original = await source.innerText();
-    await replaceSource(page, draft, original.replace('Review the supplied pull request', 'Check the selected pull request'));
+    const reviewer = integration.directAgents.openAi;
+    const settings = `agent {
+  model = ${JSON.stringify(reviewer.provider.model)},
+  api_provider_id = ${JSON.stringify(reviewer.provider.providerId)},
+  model_endpoint_id = ${JSON.stringify(reviewer.provider.endpointId)},
+  permission_mode = "default",`;
+    await replaceSource(page, draft, original.replace('agent {', settings).replace('Review the supplied pull request', 'Check the selected pull request'));
     await expect(draft.locator('[data-workflow-validation-status]')).toHaveText('No problems');
     await draft.getByRole('button', { name: 'Publish', exact: true }).click();
     const publish = page.getByRole('dialog', { name: 'Publish workflow' });
@@ -171,9 +177,12 @@ test('the editable Auto-review template previews a connected PR without enabling
     await page.locator('[data-workflow-revision="1"]').check();
     await page.locator('[data-workflow-configure-pr]').click();
     const setup = page.locator('[data-workflow-pr-trigger]');
-    await setup.getByLabel('Agent', { exact: true }).selectOption(integration.directAgents.openAi.agentId);
+    await setup.getByLabel('Agent', { exact: true }).selectOption(reviewer.agentId);
     await expect(setup.getByRole('combobox', { name: 'Source for observed_head', exact: true })).toHaveValue('observedHead');
+    const previewing = page.waitForResponse(response => new URL(response.url()).pathname === `${repo}/triggers/preview`);
     await setup.locator('[data-workflow-pr-trigger-preview]').click();
+    const previewReply = await previewing;
+    bunExpect({ status: previewReply.status(), body: await previewReply.json() }).toMatchObject({ status: 200 });
     await expect(setup.locator('[data-workflow-pr-trigger-matches]')).toContainText('#7');
     const enable = setup.locator('[data-workflow-pr-trigger-enable]');
     await expect(enable).toBeDisabled();
