@@ -191,6 +191,7 @@ source of truth, and this table must change in the same commit as they do.
 | Windows | `garcon-executor` | `--lib` | |
 | Windows | `garcon-executor` | `--test integration managed_local::` | 1 passed |
 | Windows | `garcon-ledger` | `--lib blocking_store::tests::` | 25 passed |
+| Windows | `garcon-ledger` | `--lib`, six exact migration barrier, WAL and recovery cases | 6 passed |
 | Windows | `garcon-runtime` | `--lib terminals::pty::thread_refusal_tests` | 6 passed |
 | Windows | `garcon-base` | `--lib path_boundary::windows_tests::` | 3 passed |
 | Windows | `garcon-base` | `--lib private_file::windows_tests::` | 5 passed |
