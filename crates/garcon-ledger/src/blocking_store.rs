@@ -46,6 +46,10 @@ impl LedgerKey {
     pub fn chat_id(&self) -> &str {
         &self.chat_id
     }
+
+    pub fn incarnation_id(&self) -> &str {
+        &self.incarnation.0
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

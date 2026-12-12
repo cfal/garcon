@@ -420,7 +420,6 @@ impl ChatScripts {
         scheduled: Rc<crate::scheduled_prompts::ScheduledPrompts>,
         tickets: Rc<garcon_stores::tickets::setup::TicketRuntime>,
         search: Rc<dyn garcon_chats::workspace_reads::ChatSearchDep>,
-        pages: Rc<dyn garcon_chats::chat_message_reader::TranscriptPageReader>,
     ) -> Self {
         let chats = execution.session_commands.support.chats.clone();
         let scope = Rc::new(Scope {
@@ -464,7 +463,6 @@ impl ChatScripts {
                 scheduled,
                 tickets,
                 search,
-                pages,
                 projector: execution.command_chat_projection.projector.clone(),
             },
         });

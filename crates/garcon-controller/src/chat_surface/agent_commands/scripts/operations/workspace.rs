@@ -12,10 +12,12 @@ use garcon_chats::{
 use garcon_contract::{
     script::ScriptSchedule,
     ticket_commands::{MarkupTicketMutationPayload, TicketMutationPayload, TicketReadPayload},
-    workspace_reads::{ListChatsRequest, ReadChatRequest, SearchTranscriptsRequest},
+    workspace_reads::{ListChatsRequest, SearchTranscriptsRequest},
 };
 
 use super::*;
+
+mod read_chat;
 
 struct Authorized {
     approvals: Rc<ScriptApprovalBroker>,
@@ -153,71 +155,6 @@ impl Operations {
         Ok(ScriptHostOutcome {
             answer,
             disclosure: authority.proof.take(),
-            after_result: None,
-            effect: None,
-        })
-    }
-
-    pub(super) async fn read_chat(
-        &self,
-        request: &ScriptHostRequest<'_>,
-        input: &ReadChatRequest,
-    ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        let captured =
-            capture_target(&self.scope, &input.chat_id).ok_or_else(|| read_error(request.index))?;
-        let mut input = input.clone();
-        if input
-            .transcript_view_id
-            .as_ref()
-            .is_some_and(|view| view != &captured.view_id)
-        {
-            return Err(read_error(request.index));
-        }
-        input.transcript_view_id = Some(captured.view_id.clone());
-        let authority = self
-            .read_authority(
-                request,
-                ScriptPermissionKey::ReadChat,
-                "Read a window in the selected chat",
-                &(&input, &captured),
-            )
-            .await?;
-        let still_captured =
-            || capture_target(&self.scope, &input.chat_id).as_ref() == Some(&captured);
-        if !still_captured() {
-            return Err(read_error(request.index));
-        }
-        let result = tokio::time::timeout_at(
-            authority.deadline,
-            workspace_reads::read_chat(
-                &self.scope.chats,
-                self.pages.as_ref(),
-                &input,
-                ChatListAccess {
-                    executor_id: Some(&captured.executor_id),
-                    transcript_previews: true,
-                },
-                garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
-                request.signal,
-            ),
-        )
-        .await
-        .ok()
-        .and_then(Result::ok);
-        let answer = result
-            .filter(|_| still_captured())
-            .ok_or_else(|| read_error(request.index))
-            .map(ScriptCallResult::ReadChat);
-        let proof = authority.proof.take().map(|proof| {
-            let scope = self.scope.clone();
-            let guard: ScriptDisclosureGuard = Rc::new(move || {
-                proof() && capture_target(&scope, &captured.chat_id).as_ref() == Some(&captured)
-            });
-            guard
-        });
-        Ok(ScriptHostOutcome {
-            answer,
-            disclosure: proof,
             after_result: None,
             effect: None,
         })

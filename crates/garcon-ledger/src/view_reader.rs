@@ -154,23 +154,15 @@ impl TranscriptViewReader {
             if let Some(expected) = expected_view_id.filter(|expected| !expected.is_empty()) {
                 assert_expected_view(chat_id, expected, &view.view_id)?;
             }
-            let _pin = self.pin_current_view(&key, &view.view_id, signal).await?;
-            let high = self.store.high_watermark(chat_id)?.ordinal;
-            let before = before.map_or(high + 1, |ordinal| (ordinal as u64).min(high + 1));
+            let pin = self.pin_current_view(&key, &view.view_id, signal).await?;
             check_signal(signal)?;
-            let raw = self
-                .store
-                .page(chat_id, &view.view_id, limit as u64, Some(before))?;
-            let messages = ledger_rows_to_transcript_messages(chat_id, &raw.rows);
-            Ok(TranscriptPage {
-                transcript_view_id: view.view_id.to_string(),
-                page_oldest_ordinal: messages.first().map_or(0, |entry| entry.ordinal.0 as u64),
-                messages,
-                last_ordinal: high,
-                page_newest_ordinal: before - 1,
-                next_before_ordinal: raw.next_before,
-                has_more: raw.next_before.is_some(),
-            })
+            self.store.read_pinned_transcript_page(
+                &key,
+                &pin,
+                &view.view_id,
+                limit as u64,
+                before.map(|ordinal| ordinal as u64),
+            )
         }
         .await;
         result.map_err(translate_read_fence)
@@ -440,6 +432,38 @@ impl TranscriptViewReader {
             })
         };
         read().map_err(translate_read_fence)
+    }
+}
+
+impl TranscriptLedgerStore {
+    pub fn read_pinned_transcript_page(
+        &self,
+        key: &LedgerKey,
+        pin: &LedgerPin,
+        expected_view_id: &TranscriptViewId,
+        limit: u64,
+        before: Option<u64>,
+    ) -> LedgerResult<TranscriptPage> {
+        let chat_id = key.chat_id();
+        let current = self.current_view_for_pin(key, pin)?.ok_or_else(|| {
+            LedgerError::ViewNotInitialized {
+                chat_id: chat_id.into(),
+            }
+        })?;
+        assert_expected_view(chat_id, expected_view_id.as_str(), &current.view_id)?;
+        let high = self.high_watermark(chat_id)?.ordinal;
+        let before = before.map_or(high + 1, |ordinal| ordinal.min(high + 1));
+        let raw = self.page(chat_id, expected_view_id, limit, Some(before))?;
+        let messages = ledger_rows_to_transcript_messages(chat_id, &raw.rows);
+        Ok(TranscriptPage {
+            transcript_view_id: expected_view_id.to_string(),
+            page_oldest_ordinal: messages.first().map_or(0, |entry| entry.ordinal.0 as u64),
+            messages,
+            last_ordinal: high,
+            page_newest_ordinal: before - 1,
+            next_before_ordinal: raw.next_before,
+            has_more: raw.next_before.is_some(),
+        })
     }
 }
 

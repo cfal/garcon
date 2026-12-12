@@ -51,7 +51,6 @@ pub(super) struct Operations {
     pub scheduled: Rc<crate::scheduled_prompts::ScheduledPrompts>,
     pub tickets: Rc<garcon_stores::tickets::setup::TicketRuntime>,
     pub search: Rc<dyn garcon_chats::workspace_reads::ChatSearchDep>,
-    pub pages: Rc<dyn garcon_chats::chat_message_reader::TranscriptPageReader>,
     pub projector: Rc<garcon_chats::chat_list_projector::ChatListProjector>,
 }
 

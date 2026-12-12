@@ -611,7 +611,6 @@ impl StartedChatSurface {
                 providers,
                 script_approvals: self.script_permissions.broker.clone(),
                 script_search: self.search.index.clone(),
-                script_pages: self.reader.clone(),
             })?);
         Ok(())
     }
