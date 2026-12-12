@@ -80,7 +80,7 @@ describe('WorkflowEditorToolbar', () => {
 	});
 
 	it('surfaces a draft that could not be saved in this browser', async () => {
-		const draft = session(() => false);
+		const draft = session(() => 'failed');
 		render(WorkflowEditorToolbarTestHost, { session: draft, visible: true });
 		draft.persistNow();
 		expect((await screen.findByRole('alert')).textContent).toContain('could not be saved');
@@ -91,7 +91,7 @@ describe('WorkflowEditorToolbar', () => {
 describe('WorkflowEditorToolbar capture status', () => {
 	it('reports a missing or failed capture instead of a permanent check', async () => {
 		const capture = Promise.withResolvers<never>();
-		const draft = session(() => true, {
+		const draft = session(() => 'saved', {
 			capture: () => capture.promise,
 			resolveRoot: async () => '/synthetic',
 			documents: () => [],
@@ -143,7 +143,7 @@ describe('WorkflowEditorToolbar publish recovery', () => {
 
 	it('retries an unknown publish only with its original name and after reopening', async () => {
 		const server = committingPublisher([new ApiError(503, 'Store unavailable', 'WORKFLOW_STORE_UNAVAILABLE')]);
-		const draft = session(() => true, undefined, { publishDefinition: server.publishDefinition });
+		const draft = session(() => 'saved', undefined, { publishDefinition: server.publishDefinition });
 		const rendered = render(WorkflowEditorToolbarTestHost, { session: draft, visible: true });
 		const name = await openPublish(draft);
 		await fireEvent.input(name, { target: { value: 'Synthetic review' } });
@@ -173,7 +173,7 @@ describe('WorkflowEditorToolbar publish recovery', () => {
 		const server = committingPublisher([]);
 		const receiptStorage = new MemoryIntentReceiptStorage();
 		receiptStorage.refuseWrites = true;
-		const draft = session(() => true, undefined, {
+		const draft = session(() => 'saved', undefined, {
 			publishDefinition: server.publishDefinition,
 			receiptStorage,
 		});
@@ -195,7 +195,7 @@ describe('WorkflowEditorToolbar publish recovery', () => {
 		});
 		const receiptStorage = new MemoryIntentReceiptStorage();
 		receiptStorage.refuseWrites = true;
-		const draft = session(() => true, undefined, { publishDefinition, receiptStorage });
+		const draft = session(() => 'saved', undefined, { publishDefinition, receiptStorage });
 		render(WorkflowEditorToolbarTestHost, { session: draft, visible: true });
 		const name = await openPublish(draft);
 		await fireEvent.input(name, { target: { value: 'Synthetic review' } });
