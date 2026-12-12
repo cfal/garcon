@@ -76,6 +76,7 @@ impl ChildReplies {
             .wait_for_turn_terminal(child, turn, signal.clone());
         let owner = self.clone();
         let at = request.invocation.at.clone();
+        let legacy = request.legacy_child.cloned();
         let (child, turn, ordinal, index) = (
             child.to_string(),
             turn.to_owned(),
@@ -105,7 +106,9 @@ impl ChildReplies {
                     reference,
                     outcome: terminal_outcome(receipt, child),
                 };
-                owner.deliver(origin, result, at, signal, disclosure).await;
+                owner
+                    .deliver(origin, result, at, signal, disclosure, legacy)
+                    .await;
             });
         }))
     }
@@ -117,16 +120,21 @@ impl ChildReplies {
         at: String,
         signal: CancellationToken,
         disclosure: ScriptDisclosureGuard,
+        legacy: Option<garcon_contract::garcon_agent_request::GarconAgentRequestOptions>,
     ) {
         let chat = origin.ledger_key.chat_id();
         let current = || !signal.is_cancelled() && disclosure() && self.scope.is_current(&origin);
         if !current() {
             return;
         }
-        let Some(content) = result.to_control_input() else {
-            return;
+        let output = match legacy {
+            Some(legacy) => super::legacy::child_terminal(&result, legacy),
+            None => result.to_control_input().and_then(|content| {
+                let (summary, detail) = parse_script_child_result_notice(&content)?;
+                Some(("Garcon Script child", summary, detail, content))
+            }),
         };
-        let Some((summary, detail)) = parse_script_child_result_notice(&content) else {
+        let Some((title, summary, detail, content)) = output else {
             return;
         };
         let Ok(Some(pin)) = self
@@ -146,7 +154,7 @@ impl ChildReplies {
                 chat,
                 &origin.view_id,
                 TranscriptNoticeInput {
-                    title: Some("Garcon Script child"),
+                    title: Some(title),
                     content: &summary,
                     detail: Some(&detail),
                     at: None,

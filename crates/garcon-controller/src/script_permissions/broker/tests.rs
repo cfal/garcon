@@ -61,6 +61,7 @@ impl Fixture {
             executor_id: "executor-a".into(),
             turn_id: "turn-a".into(),
             profile: ScriptTurnProfile::Interactive,
+            legacy: false,
         };
         Self {
             broker,

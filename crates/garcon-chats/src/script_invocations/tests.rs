@@ -66,6 +66,16 @@ impl ScriptInvocationPorts for Fake {
             .unwrap_or_else(ScriptHostOutcome::disabled)
     }
 
+    async fn legacy(
+        &self,
+        _: &ScriptInvocation,
+        _: garcon_contract::garcon_commands::GarconEdgeCommand,
+        _: &ScriptBudget,
+        _: &CancellationToken,
+    ) -> ExecutorResult<()> {
+        Err("No legacy command expected in this fixture".into())
+    }
+
     async fn step(
         &self,
         origin: &ScriptInvocationOrigin,
@@ -296,6 +306,7 @@ fn origin(run: &str) -> ScriptInvocationOrigin {
         lifetime: CancellationToken::new(),
         reply_chain: Rc::default(),
         managed: false,
+        legacy: false,
         profile: ScriptTurnProfile::Interactive,
         policy_revision: "1".into(),
         permissions: ScriptPermissions::default(),

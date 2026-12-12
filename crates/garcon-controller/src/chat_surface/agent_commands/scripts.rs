@@ -9,14 +9,16 @@ use garcon_base::{keyed_lock::LockAborted, subscription::Subscription};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     script_invocations::{
-        ScriptDisclosureGuard, ScriptHostOutcome, ScriptHostRequest, ScriptInvocation,
-        ScriptInvocationOrigin, ScriptInvocationPorts, ScriptInvocations, ScriptReplyChain,
+        ScriptBudget, ScriptDisclosureGuard, ScriptHostOutcome, ScriptHostRequest,
+        ScriptInvocation, ScriptInvocationOrigin, ScriptInvocationPorts, ScriptInvocations,
+        ScriptReplyChain,
     },
     script_state::ScriptStateStore,
     store::{ChatRegistry, RegistryEvent},
 };
 use garcon_contract::{
     executors::effective_executor_id,
+    garcon_commands::GarconEdgeCommand,
     script::{ScriptStepReply, ScriptStepRequest},
     script_permissions::{
         ExecutorScriptLimits, ScriptPermissionKey, ScriptPermissionMode, ScriptPermissionValue,
@@ -25,13 +27,14 @@ use garcon_contract::{
     script_result::ScriptResultEnvelope,
 };
 use garcon_execution::{
-    chat_execution_coordinator::ChatExecutionCoordinator,
+    agent_registry::AgentRegistry, chat_execution_coordinator::ChatExecutionCoordinator,
     control_input_delivery::ControlInputSignal, control_state::ScriptControlGuard,
     types::ServerControlInput,
 };
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 use garcon_ledger::{
-    contracts::{RunOrigin, RunOutcome},
+    contracts::{RunOrigin, RunOutcome, TranscriptViewId},
+    garcon_command_publication::{CommittedLegacyCommand, CommittedScript, GarconCommandDispatch},
     service::{
         TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService, TranscriptNoticeInput,
     },
@@ -45,6 +48,7 @@ use crate::execution::ExecutionHandles;
 use crate::script_permissions::broker::ScriptApprovalBroker;
 
 mod children;
+mod legacy;
 mod operations;
 use operations::Operations;
 
@@ -113,17 +117,17 @@ struct Scope {
 }
 
 impl Scope {
-    fn policy(&self) -> Option<WorkspaceScriptPolicySnapshot> {
+    fn policy(&self, legacy: bool) -> Option<WorkspaceScriptPolicySnapshot> {
         self.settings
             .script_policy()
-            .filter(|policy| policy.master_enabled && policy.scripts_enabled)
+            .filter(|policy| policy.master_enabled && (policy.scripts_enabled || legacy))
     }
 
     fn allows(&self, origin: &ScriptInvocationOrigin, key: ScriptPermissionKey) -> bool {
         if !self.is_current(origin) {
             return false;
         }
-        let Some(policy) = self.policy() else {
+        let Some(policy) = self.policy(origin.legacy) else {
             return false;
         };
         let effective = resolve_script_policy(
@@ -140,7 +144,7 @@ impl Scope {
 
     fn is_current(&self, origin: &ScriptInvocationOrigin) -> bool {
         let chat = origin.ledger_key.chat_id();
-        self.policy()
+        self.policy(origin.legacy)
             .is_some_and(|policy| policy.policy_revision == origin.policy_revision)
             && !origin.lifetime.is_cancelled()
             && !origin.reply_chain.lifetime().is_cancelled()
@@ -178,6 +182,82 @@ struct Ports {
     operations: Operations,
 }
 
+impl Ports {
+    fn capture_origin(
+        &self,
+        registry: &AgentRegistry,
+        chat: &str,
+        view: &TranscriptViewId,
+        run: Option<&str>,
+        managed: bool,
+        legacy: bool,
+    ) -> Option<(
+        ScriptInvocationOrigin,
+        garcon_execution::runtime_router::session_lifecycle::ScriptProducerOrigin,
+    )> {
+        let run = run?;
+        let policy = self.scope.policy(legacy)?;
+        let authority = self.scope.chats.script_policy(chat)?;
+        if authority.script_permissions.mode() == ScriptPermissionMode::Off {
+            return None;
+        }
+        let producer = registry
+            .runtime_sessions()
+            .script_producer_origin(chat, run)?;
+        let key = self.scope.store.capture_chat_key(chat).ok()?;
+        let reply_chain = producer.reserve_reply_chain(|| self.chains.acquire(chat))?;
+        let origin = ScriptInvocationOrigin {
+            ledger_key: key,
+            view_id: view.clone(),
+            run_id: run.into(),
+            ownership_epoch: producer.ownership_epoch.clone(),
+            scope: producer.scope.clone(),
+            lifetime: producer.lifetime.clone(),
+            reply_chain,
+            managed,
+            legacy,
+            profile: if managed {
+                ScriptTurnProfile::Unattended
+            } else {
+                producer.profile
+            },
+            policy_revision: policy.policy_revision,
+            permissions: authority.script_permissions,
+        };
+        Some((origin, producer))
+    }
+
+    fn legacy_compatibility(&self, chat: &str) -> bool {
+        self.scope.settings.script_policy().is_some_and(|policy| {
+            !policy.scripts_enabled && policy.script_defaults == Default::default()
+        }) && self
+            .scope
+            .chats
+            .script_policy(chat)
+            .is_some_and(|policy| policy.script_permissions.mode() == ScriptPermissionMode::Global)
+    }
+}
+
+enum CommittedOperation<'a> {
+    Script(&'a CommittedScript<'a>),
+    Legacy(&'a CommittedLegacyCommand<'a>),
+}
+
+fn merge_operations<'a>(
+    scripts: &'a [CommittedScript<'a>],
+    legacy: &'a [CommittedLegacyCommand<'a>],
+) -> impl Iterator<Item = CommittedOperation<'a>> {
+    let mut scripts = scripts.iter().peekable();
+    let mut legacy = legacy.iter().peekable();
+    std::iter::from_fn(move || match (scripts.peek(), legacy.peek()) {
+        (Some(script), Some(command)) if command.request_ordinal < script.request_ordinal => {
+            legacy.next().map(CommittedOperation::Legacy)
+        }
+        (Some(_), _) => scripts.next().map(CommittedOperation::Script),
+        (None, _) => legacy.next().map(CommittedOperation::Legacy),
+    })
+}
+
 #[async_trait(?Send)]
 impl ScriptInvocationPorts for Ports {
     fn is_current(&self, origin: &ScriptInvocationOrigin) -> bool {
@@ -194,6 +274,17 @@ impl ScriptInvocationPorts for Ports {
 
     async fn call(&self, request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
         self.operations.call(request).await
+    }
+
+    async fn legacy(
+        &self,
+        invocation: &ScriptInvocation,
+        command: GarconEdgeCommand,
+        budget: &ScriptBudget,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<()> {
+        self.deliver_legacy(invocation, command, budget, signal)
+            .await
     }
 
     async fn step(
@@ -364,59 +455,44 @@ impl ChatScripts {
             let driver = driver.clone();
             let registry = registry.clone();
             move |event| {
-                if event.emit_only || event.scripts.is_empty() {
+                if event.emit_only {
                     return Ok(());
                 }
-                let Some(policy) = ports.scope.policy() else {
-                    return Ok(());
+                let legacy = if event.managed || ports.legacy_compatibility(event.chat_id) {
+                    &[][..]
+                } else {
+                    &event.legacy_commands
                 };
-                let Some(run_id) = event.run_id else {
-                    return Ok(());
-                };
-                let Some(authority) = ports.scope.chats.script_policy(event.chat_id) else {
-                    return Ok(());
-                };
-                if authority.script_permissions.mode() == ScriptPermissionMode::Off {
-                    return Ok(());
-                }
-                let Some(producer) = registry
-                    .runtime_sessions()
-                    .script_producer_origin(event.chat_id, run_id)
-                else {
-                    return Ok(());
-                };
-                let Some(reply_chain) =
-                    producer.reserve_reply_chain(|| ports.chains.acquire(event.chat_id))
-                else {
-                    return Ok(());
-                };
-                let key = ports.scope.store.capture_chat_key(event.chat_id)?;
-                let origin = ScriptInvocationOrigin {
-                    ledger_key: key,
-                    view_id: event.view_id.clone(),
-                    run_id: run_id.into(),
-                    ownership_epoch: producer.ownership_epoch.clone(),
-                    scope: producer.scope.clone(),
-                    lifetime: producer.lifetime.clone(),
-                    reply_chain,
-                    managed: event.managed,
-                    profile: if event.managed {
-                        ScriptTurnProfile::Unattended
-                    } else {
-                        producer.profile
-                    },
-                    policy_revision: policy.policy_revision,
-                    permissions: authority.script_permissions,
-                };
-                for script in &event.scripts {
-                    if !producer.admit()
-                        || !driver.enqueue(
+                for operation in merge_operations(&event.scripts, legacy) {
+                    let is_legacy = matches!(operation, CommittedOperation::Legacy(_));
+                    let Some((origin, producer)) = ports.capture_origin(
+                        &registry,
+                        event.chat_id,
+                        event.view_id,
+                        event.run_id,
+                        event.managed,
+                        is_legacy,
+                    ) else {
+                        continue;
+                    };
+                    if !producer.admit() {
+                        break;
+                    }
+                    let queued = match operation {
+                        CommittedOperation::Script(script) => driver.enqueue(
                             &origin,
                             script.request_ordinal,
                             script.at,
                             script.source,
-                        )
-                    {
+                        ),
+                        CommittedOperation::Legacy(command) => driver.enqueue_legacy(
+                            &origin,
+                            command.request_ordinal,
+                            command.at,
+                            command.command.clone(),
+                        ),
+                    };
+                    if !queued {
                         break;
                     }
                 }
@@ -472,6 +548,7 @@ impl ChatScripts {
         let stop = execution.runtime.coordinator.on_stop_requested({
             let driver = driver.clone();
             let ports = ports.clone();
+            let registry = registry.clone();
             move |chat| {
                 if let Some(run) = ports.ledger.active_run_id(chat) {
                     registry
@@ -495,6 +572,16 @@ impl ChatScripts {
         }
     }
 
+    pub(super) fn legacy_compatibility(&self, dispatch: &GarconCommandDispatch<'_>) -> bool {
+        let chat = match dispatch {
+            GarconCommandDispatch::Request { source, .. } => source.chat_id,
+            GarconCommandDispatch::ChatIdRequest { chat_id, .. }
+            | GarconCommandDispatch::Rejected { chat_id, .. } => chat_id,
+            GarconCommandDispatch::InterAgentMessage { source_chat_id, .. } => source_chat_id,
+        };
+        self.ports.legacy_compatibility(chat)
+    }
+
     pub(super) fn shutdown(&self) {
         self.driver.shutdown();
         self.ports.operations.children.shutdown();
@@ -510,6 +597,30 @@ impl ChatScripts {
 #[cfg(test)]
 mod reply_chain_tests {
     use super::*;
+
+    #[test]
+    fn legacy_and_script_requests_are_offered_in_committed_ordinal_order() {
+        let scripts = [2, 4].map(|request_ordinal| CommittedScript {
+            request_ordinal,
+            at: "synthetic-time",
+            source: Ok("return chat_id()"),
+        });
+        let legacy = [1, 3, 5].map(|request_ordinal| CommittedLegacyCommand {
+            request_ordinal,
+            at: "synthetic-time",
+            command: &GarconEdgeCommand::GetChatId,
+        });
+        let observed: Vec<_> = merge_operations(&scripts, &legacy)
+            .map(|operation| match operation {
+                CommittedOperation::Script(script) => (script.request_ordinal, false),
+                CommittedOperation::Legacy(command) => (command.request_ordinal, true),
+            })
+            .collect();
+        assert_eq!(
+            observed,
+            [(1, true), (2, false), (3, true), (4, false), (5, true)]
+        );
+    }
 
     #[test]
     fn sequential_finished_chats_do_not_exhaust_live_chain_capacity() {

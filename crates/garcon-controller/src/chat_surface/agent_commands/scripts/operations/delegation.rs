@@ -103,7 +103,7 @@ impl Operations {
         .await
         .map_err(|_| refuse())?
         .map_err(|_| refuse())?;
-        let workspace = self.scope.policy().ok_or_else(refuse)?;
+        let workspace = self.scope.policy(origin.legacy).ok_or_else(refuse)?;
         let child = start
             .script_permissions
             .clone()
@@ -240,6 +240,11 @@ impl Operations {
                     let parent = parent.clone();
                     let disclosed = disclosed.clone();
                     let target_executor = target_executor.to_owned();
+                    let target = chat.clone();
+                    let project = project.clone();
+                    let agent = approved.agent_id.clone();
+                    let selection = approved.selection.clone();
+                    let child = child.clone();
                     move || {
                         disclosed()
                             && scope.is_current(&origin)
@@ -259,6 +264,23 @@ impl Operations {
                             )
                             .as_ref()
                                 == Some(&target_ceiling)
+                            && scope.chats.get_chat(&target).is_none_or(|entry| {
+                                entry.parent_chat_id.as_deref() == Some(origin.ledger_key.chat_id())
+                                    && effective_executor_id(entry.executor_id.as_deref())
+                                        == target_executor
+                                    && entry.project_path == project
+                                    && entry.agent_id == agent
+                                    && entry.model == selection.model_selection.model
+                                    && entry.api_provider_id
+                                        == selection.model_selection.api_provider_id
+                                    && entry.model_endpoint_id
+                                        == selection.model_selection.model_endpoint_id
+                                    && entry.model_protocol
+                                        == selection.model_selection.model_protocol
+                                    && entry.permission_mode == selection.permission_mode
+                                    && entry.thinking_mode == selection.thinking_mode
+                                    && entry.script_permissions == child
+                            })
                     }
                 });
                 let outcome = self

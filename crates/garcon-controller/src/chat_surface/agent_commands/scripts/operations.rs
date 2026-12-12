@@ -20,6 +20,7 @@ use garcon_contract::{
         ScriptMessageEffectStatus, ScriptResultError,
     },
     ticket_commands::{TicketMutationPayload, TicketReadPayload},
+    transcript_notice_details::InterAgentMessageResult,
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::store::LedgerKey;
@@ -174,6 +175,69 @@ impl Operations {
         request: &ScriptHostRequest<'_>,
         message: &ScriptSendMessage,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
+        let (receipts, disclosed) = self.send_checked(request, message).await?;
+        let effects: Vec<ScriptMessageEffect> = receipts.into_iter().map(Into::into).collect();
+        let successful: Vec<_> = effects
+            .iter()
+            .filter_map(|effect| {
+                let status = match effect.status {
+                    ScriptMessageEffectStatus::Delivered => ScriptMessageStatus::Delivered,
+                    ScriptMessageEffectStatus::Queued => ScriptMessageStatus::Queued,
+                    _ => return None,
+                };
+                Some(ScriptMessageReceipt {
+                    chat_id: effect.chat_id.clone(),
+                    status,
+                })
+            })
+            .collect();
+        let status = if effects
+            .iter()
+            .any(|effect| effect.status == ScriptMessageEffectStatus::Unknown)
+        {
+            ScriptEffectStatus::Unknown
+        } else if successful.len() == effects.len() {
+            ScriptEffectStatus::Accepted
+        } else if successful.is_empty() {
+            ScriptEffectStatus::Rejected
+        } else {
+            ScriptEffectStatus::Partial
+        };
+        let answer = if status == ScriptEffectStatus::Accepted {
+            Ok(ScriptCallResult::SendMessage {
+                recipients: successful,
+            })
+        } else {
+            let (code, message) = if status == ScriptEffectStatus::Unknown {
+                (
+                    "DELIVERY_UNKNOWN",
+                    "A recipient may have received the message.",
+                )
+            } else {
+                (
+                    "DELIVERY_REFUSED",
+                    "One or more recipients did not receive the message.",
+                )
+            };
+            Err(error(request.index, "send_message", code, message))
+        };
+        Ok(ScriptHostOutcome {
+            answer,
+            effect: Some(ScriptEffect::SendMessage {
+                call_index: request.index,
+                status,
+                recipients: effects,
+            }),
+            disclosure: Some(disclosed),
+            after_result: None,
+        })
+    }
+
+    pub(super) async fn send_checked(
+        &self,
+        request: &ScriptHostRequest<'_>,
+        message: &ScriptSendMessage,
+    ) -> Result<(Vec<InterAgentMessageResult>, ScriptDisclosureGuard), ScriptResultError> {
         let origin = &request.invocation.origin;
         let source = to_policy_origin(origin).map_err(|_| refused(request.index))?;
         if message.body.trim().is_empty()
@@ -256,61 +320,7 @@ impl Operations {
             )
             .await
             .map_err(|_| refused(request.index))?;
-        let effects: Vec<ScriptMessageEffect> = receipts.into_iter().map(Into::into).collect();
-        let successful: Vec<_> = effects
-            .iter()
-            .filter_map(|effect| {
-                let status = match effect.status {
-                    ScriptMessageEffectStatus::Delivered => ScriptMessageStatus::Delivered,
-                    ScriptMessageEffectStatus::Queued => ScriptMessageStatus::Queued,
-                    _ => return None,
-                };
-                Some(ScriptMessageReceipt {
-                    chat_id: effect.chat_id.clone(),
-                    status,
-                })
-            })
-            .collect();
-        let status = if effects
-            .iter()
-            .any(|effect| effect.status == ScriptMessageEffectStatus::Unknown)
-        {
-            ScriptEffectStatus::Unknown
-        } else if successful.len() == effects.len() {
-            ScriptEffectStatus::Accepted
-        } else if successful.is_empty() {
-            ScriptEffectStatus::Rejected
-        } else {
-            ScriptEffectStatus::Partial
-        };
-        let answer = if status == ScriptEffectStatus::Accepted {
-            Ok(ScriptCallResult::SendMessage {
-                recipients: successful,
-            })
-        } else {
-            let (code, message) = if status == ScriptEffectStatus::Unknown {
-                (
-                    "DELIVERY_UNKNOWN",
-                    "A recipient may have received the message.",
-                )
-            } else {
-                (
-                    "DELIVERY_REFUSED",
-                    "One or more recipients did not receive the message.",
-                )
-            };
-            Err(error(request.index, "send_message", code, message))
-        };
-        Ok(ScriptHostOutcome {
-            answer,
-            effect: Some(ScriptEffect::SendMessage {
-                call_index: request.index,
-                status,
-                recipients: effects,
-            }),
-            disclosure: Some(disclosed),
-            after_result: None,
-        })
+        Ok((receipts, disclosed))
     }
 }
 
@@ -369,6 +379,7 @@ fn to_policy_origin(origin: &ScriptInvocationOrigin) -> ExecutorResult<ScriptOri
         executor_id: origin.scope.executor_id.clone(),
         turn_id: origin.run_id.clone(),
         profile: origin.profile,
+        legacy: origin.legacy,
     })
 }
 

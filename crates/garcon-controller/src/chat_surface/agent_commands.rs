@@ -93,6 +93,13 @@ impl AgentCommandRuntime {
                 if instrumentation::withholds_request(&command, &runtime.workspace) {
                     return Ok(());
                 }
+                if runtime
+                    .scripts
+                    .get()
+                    .is_none_or(|script| !script.legacy_compatibility(&command))
+                {
+                    return Ok(());
+                }
                 runtime.commands.dispatch(command)?;
             }
             Ok(())
@@ -154,7 +161,13 @@ impl AgentCommandRuntime {
             clock: options.clock,
             settings: Rc::new({
                 let settings = options.settings.clone();
-                move || settings.feature_settings().agent_commands
+                move || {
+                    let mut features = settings.feature_settings().agent_commands;
+                    features.enabled &= settings.script_policy().is_some_and(|policy| {
+                        !policy.scripts_enabled && policy.script_defaults == Default::default()
+                    });
+                    features
+                }
             }),
             execution_defaults: Rc::new({
                 let settings = options.settings.clone();
@@ -194,7 +207,9 @@ impl AgentCommandRuntime {
         })?;
         let runtime = Rc::downgrade(self);
         let removed = chats.subscribe(Rc::new(move |event| {
-            if let RegistryEvent::ChatRemoved(chat, _) = event
+            if let RegistryEvent::ChatRemoved(chat, _)
+            | RegistryEvent::ChatScriptPermissionsUpdated(chat)
+            | RegistryEvent::ChatScriptAuthorityUpdated(chat) = event
                 && let Some(runtime) = runtime.upgrade()
             {
                 runtime.commands.discard_source(chat);

@@ -119,6 +119,7 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
         executor_id: "executor-1".into(),
         turn_id: "turn-1".into(),
         profile: ScriptTurnProfile::Interactive,
+        legacy: false,
     };
     let signal = CancellationToken::new();
     let policy = broker.snapshot(&origin).unwrap();

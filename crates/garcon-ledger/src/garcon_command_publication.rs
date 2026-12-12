@@ -46,7 +46,30 @@ pub struct CommittedScript<'a> {
     pub source: Result<&'a str, ScriptFrameError>,
 }
 
+pub struct CommittedLegacyCommand<'a> {
+    pub request_ordinal: u64,
+    pub at: &'a str,
+    pub command: &'a GarconEdgeCommand,
+}
+
 impl ProducerPublication {
+    pub(crate) fn committed_legacy_commands<'a>(
+        &'a self,
+        rows: &'a [LedgerRow],
+    ) -> LedgerResult<Vec<CommittedLegacyCommand<'a>>> {
+        self.commands
+            .iter()
+            .map(|item| {
+                let row = committed_request_row(rows, item.request_draft_index)?;
+                Ok(CommittedLegacyCommand {
+                    request_ordinal: row.ordinal,
+                    at: &row.at,
+                    command: &item.command,
+                })
+            })
+            .collect()
+    }
+
     pub(crate) fn committed_scripts<'a>(
         &'a self,
         rows: &'a [LedgerRow],
@@ -66,6 +89,12 @@ impl ProducerPublication {
             })
             .collect()
     }
+}
+
+fn committed_request_row(rows: &[LedgerRow], index: usize) -> LedgerResult<&LedgerRow> {
+    rows.get(index)
+        .filter(|row| matches!(row.data, LedgerRowData::Notice { .. }))
+        .ok_or_else(|| missing_evidence("Committed Garcon request row is missing"))
 }
 
 #[derive(Debug)]
@@ -305,10 +334,7 @@ pub fn dispatch_garcon_commands<'a>(
         request_draft_index,
     } in &publication.commands
     {
-        let row = committed_rows
-            .get(*request_draft_index)
-            .filter(|row| matches!(row.data, LedgerRowData::Notice { .. }))
-            .ok_or_else(|| missing_evidence("Committed Garcon request row is missing"))?;
+        let row = committed_request_row(committed_rows, *request_draft_index)?;
         let request = match command {
             GetChatId => GarconCommandDispatch::ChatIdRequest {
                 chat_id,

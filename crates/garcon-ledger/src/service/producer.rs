@@ -25,8 +25,8 @@ use crate::{
     },
     errors::{LedgerError, TranscriptSinkClosedError},
     garcon_command_publication::{
-        CommittedScript, CommittedWorkflowSignal, GarconCommandDispatch, ProducerPublication,
-        canonicalize_garcon_producer_rows, canonicalize_managed_producer_rows,
+        CommittedLegacyCommand, CommittedScript, CommittedWorkflowSignal, GarconCommandDispatch,
+        ProducerPublication, canonicalize_garcon_producer_rows, canonicalize_managed_producer_rows,
         committed_workflow_signals, dispatch_garcon_commands,
     },
     garcon_command_request::notice,
@@ -60,6 +60,7 @@ pub struct ProviderRowsCommitEvent<'a> {
     pub workflow_signals: Vec<CommittedWorkflowSignal<'a>>,
     pub workflow_signal_rejected: bool,
     pub scripts: Vec<CommittedScript<'a>>,
+    pub legacy_commands: Vec<CommittedLegacyCommand<'a>>,
     pub managed: bool,
     pub emit_only: bool,
 }
@@ -681,6 +682,11 @@ impl TranscriptLedgerService {
             workflow_signals: committed_workflow_signals(publication, rows)?,
             workflow_signal_rejected: publication.workflow_signal_rejected,
             scripts: publication.committed_scripts(rows)?,
+            legacy_commands: if managed {
+                Vec::new()
+            } else {
+                publication.committed_legacy_commands(rows)?
+            },
             managed,
             emit_only: publication.emit_only,
         };

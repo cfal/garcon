@@ -71,6 +71,7 @@ pub struct ScriptInvocationOrigin {
     pub lifetime: CancellationToken,
     pub reply_chain: Rc<ScriptReplyChain>,
     pub managed: bool,
+    pub legacy: bool,
     pub profile: ScriptTurnProfile,
     pub policy_revision: String,
     pub permissions: ScriptPermissions,
@@ -81,7 +82,6 @@ pub struct ScriptInvocation {
     pub origin: ScriptInvocationOrigin,
     pub ordinal: u64,
     pub at: String,
-    pub source: Result<String, ScriptFrameError>,
 }
 
 pub type ScriptDisclosureGuard = Rc<dyn Fn() -> bool>;
@@ -92,6 +92,7 @@ pub struct ScriptHostRequest<'a> {
     pub index: u32,
     pub budget: &'a ScriptBudget,
     pub signal: &'a CancellationToken,
+    pub legacy_child: Option<&'a garcon_contract::garcon_agent_request::GarconAgentRequestOptions>,
 }
 
 pub struct ScriptHostOutcome {
@@ -170,6 +171,14 @@ pub trait ScriptInvocationPorts {
         ScriptHostOutcome::disabled()
     }
 
+    async fn legacy(
+        &self,
+        invocation: &ScriptInvocation,
+        command: garcon_contract::garcon_commands::GarconEdgeCommand,
+        budget: &ScriptBudget,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<()>;
+
     async fn step(
         &self,
         origin: &ScriptInvocationOrigin,
@@ -188,7 +197,13 @@ pub trait ScriptInvocationPorts {
 
 struct Pending {
     invocation: ScriptInvocation,
+    input: InvocationInput,
     deadline: Instant,
+}
+
+enum InvocationInput {
+    Script(Result<String, ScriptFrameError>),
+    Legacy(Box<garcon_contract::garcon_commands::GarconEdgeCommand>),
 }
 
 #[derive(Default)]
@@ -232,6 +247,37 @@ impl ScriptInvocations {
         at: &str,
         source: Result<&str, ScriptFrameError>,
     ) -> bool {
+        let source = source.and_then(|value| {
+            if value.len() > SCRIPT_MAX_SOURCE_BYTES {
+                return Err(ScriptFrameError::TooLarge);
+            }
+            Ok(value.to_owned())
+        });
+        self.enqueue_input(origin, ordinal, at, InvocationInput::Script(source))
+    }
+
+    pub fn enqueue_legacy(
+        self: &Rc<Self>,
+        origin: &ScriptInvocationOrigin,
+        ordinal: u64,
+        at: &str,
+        command: garcon_contract::garcon_commands::GarconEdgeCommand,
+    ) -> bool {
+        self.enqueue_input(
+            origin,
+            ordinal,
+            at,
+            InvocationInput::Legacy(Box::new(command)),
+        )
+    }
+
+    fn enqueue_input(
+        self: &Rc<Self>,
+        origin: &ScriptInvocationOrigin,
+        ordinal: u64,
+        at: &str,
+        input: InvocationInput,
+    ) -> bool {
         if self.closed.get() || self.count.get() >= MAX_REQUESTS || !self.ports.is_current(origin) {
             return false;
         }
@@ -242,19 +288,13 @@ impl ScriptInvocations {
         if fifo.pending.len() + usize::from(fifo.active.is_some()) >= MAX_CHAT_REQUESTS {
             return false;
         }
-        let source = source.and_then(|value| {
-            if value.len() > SCRIPT_MAX_SOURCE_BYTES {
-                return Err(ScriptFrameError::TooLarge);
-            }
-            Ok(value.to_owned())
-        });
         fifo.pending.push_back(Pending {
             invocation: ScriptInvocation {
                 origin: origin.clone(),
                 ordinal,
                 at: at.to_owned(),
-                source,
             },
+            input,
             deadline: Instant::now() + INVOCATION_TIMEOUT,
         });
         self.count.set(self.count.get() + 1);
@@ -353,6 +393,7 @@ impl ScriptInvocations {
     async fn run_one(&self, pending: Pending, signal: &CancellationToken) -> ExecutorResult<()> {
         let Pending {
             invocation,
+            input,
             deadline,
         } = pending;
         let origin = &invocation.origin;
@@ -364,8 +405,17 @@ impl ScriptInvocations {
         if !current() {
             return Ok(());
         }
+        let source = match input {
+            InvocationInput::Script(source) => source,
+            InvocationInput::Legacy(command) => {
+                return self
+                    .ports
+                    .legacy(&invocation, *command, &ScriptBudget::new(deadline), signal)
+                    .await;
+            }
+        };
         let mut evidence = HostEvidence::default();
-        let (mut result, persist) = match invocation.source.as_deref() {
+        let (mut result, persist) = match source.as_deref() {
             Ok(source) => {
                 self.evaluate_with_persist(&invocation, source, signal, deadline, &mut evidence)
                     .await
@@ -621,6 +671,7 @@ impl ScriptInvocations {
                                     index,
                                     budget,
                                     signal,
+                                    legacy_child: None,
                                 })
                                 .await;
                             if let Some(effect) = outcome.effect {

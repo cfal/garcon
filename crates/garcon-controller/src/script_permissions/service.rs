@@ -214,6 +214,7 @@ impl ScriptPermissionService {
             executor_id: chat.executor_id.clone(),
             turn_id: String::new(),
             profile: ScriptTurnProfile::Interactive,
+            legacy: false,
         };
         let policy = self
             .authority
@@ -289,7 +290,7 @@ impl Authority {
         }
         let executor_generation = format!("{}:{executor_generation}", instance.unwrap_or_default());
         let effective = resolve_script_policy(
-            workspace.master_enabled && workspace.scripts_enabled,
+            workspace.master_enabled && (workspace.scripts_enabled || origin.legacy),
             &workspace.script_defaults,
             &chat.script_permissions,
             limits,

@@ -31,6 +31,7 @@ pub(crate) struct ScriptOrigin {
     pub executor_id: String,
     pub turn_id: String,
     pub profile: ScriptTurnProfile,
+    pub legacy: bool,
 }
 
 impl ScriptOrigin {

@@ -614,6 +614,7 @@ impl StartCommands {
             dispatch_deadline: (!delegated_start).then_some(deadline),
             workflow_input: start.workflow_input.clone(),
             managed_script_origin: managed.is_some() || input.origin == ChatStartOrigin::Scheduled,
+            script_control_guard: delegated.as_ref().and_then(|launch| launch.guard.clone()),
             script_profile: if managed.is_none() && input.origin == ChatStartOrigin::Interactive {
                 garcon_contract::script_permissions::ScriptTurnProfile::Interactive
             } else {
@@ -621,7 +622,7 @@ impl StartCommands {
             },
         };
         let signal = delegated.as_ref().map(|launch| launch.signal.clone());
-        let script_guard = delegated.as_ref().and_then(|launch| launch.guard.clone());
+        let script_guard = start_options.script_control_guard.clone();
         let (fence, project_check) = match managed {
             Some(attempt) => (
                 Some(attempt.fence),

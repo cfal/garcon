@@ -209,6 +209,7 @@ impl RegisteredTurnRunner {
             api_provider_id: options.api_provider_id,
             model_endpoint_id: options.model_endpoint_id,
             managed_script_origin: options.managed_script_origin,
+            script_control_guard: options.script_control_guard,
             script_profile: options.script_profile,
             ..Default::default()
         };
@@ -294,7 +295,7 @@ impl RegisteredTurnRunner {
                 .start_with_admission(request, Some(call), options.execution_admission.clone())
                 .await;
             self.launch_settled(chat, &entry.agent_id, &run_id, outcome).await?;
-            Self::assert_admission(&options)?;
+            assert_execution_admission_open(options.execution_admission.as_deref(), || Box::new(LockAborted))?;
             let exists = if integration.literal_execution.is_some() { self.options.chats.has_chat(chat) } else {
                 self.options.chats.update_chat(chat, ChatRegistryPatch {
                     model: Some(selection.model), api_provider_id: Some(selection.api_provider_id), model_endpoint_id: Some(selection.endpoint_id), model_protocol: Some(selection.protocol), ..Default::default()

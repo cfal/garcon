@@ -28,6 +28,16 @@ async function enableScripts({ workspace }: { workspace: string }): Promise<void
   }));
 }
 
+async function waitForApproval(read: () => Promise<ChatScriptPolicySnapshot>) {
+  const end = Date.now() + 10_000;
+  do {
+    const pending = (await read()).approval;
+    if (pending) return pending;
+    await Bun.sleep(25);
+  } while (Date.now() < end);
+  throw new Error('Missing approval for the synthetic operation');
+}
+
 test('committed assistant script returns its captured chat ID to the next provider input', async () => {
   const environment = await startScriptedClaudeTestEnvironment();
   try {
@@ -187,13 +197,7 @@ test('deleting a direct child requires separate approval and cannot use a sessio
           model: 'haiku',
         });
         await fixture.client.waitForTurnTerminal(parent, turn.turnId);
-        const end = Date.now() + 10_000;
-        let pending = (await policy()).approval;
-        while (!pending && Date.now() < end) {
-          await Bun.sleep(25);
-          pending = (await policy()).approval;
-        }
-        if (!pending) throw new Error('Missing approval for delegated deletion');
+        const pending = await waitForApproval(policy);
         expect(pending.allowsSession).toBe(false);
         expect(pending.operation.details.join('\n')).toContain(child);
         expect((await fixture.client.listChats()).sessions.some(({ id }) => id === child)).toBe(true);
@@ -216,6 +220,60 @@ test('deleting a direct child requires separate approval and cannot use a sessio
       expect(environment.model.requests()).toHaveLength(6);
       environment.model.assertSettled();
     }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: enableScripts });
+  } finally {
+    environment.dispose();
+  }
+}, 90_000);
+
+test('legacy scheduling uses the script approval and still returns a legacy receipt', async () => {
+  const environment = await startScriptedClaudeTestEnvironment();
+  try {
+    await withIntegrationFixture('garcon-script-legacy-approval', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const route = '/api/v1/chats/script-permissions';
+      const cursor = fixture.client.markEvents();
+      environment.model.scriptTurn([claudeText('<garcon-schedule in="60m">Synthetic future prompt.</garcon-schedule>')]);
+      let input: string | undefined;
+      environment.model.scriptTurn((request) => {
+        input = claudeModelInputText(request);
+        return [claudeText('Synthetic schedule receipt received.')];
+      });
+      const turn = await fixture.client.startChat({
+        ...liveClaudeStartRequest({
+          chatId, projectPath: fixture.executionDirs.project, command: 'Request the synthetic schedule.',
+        }),
+        model: 'haiku',
+      });
+      await fixture.client.waitForTurnTerminal(chatId, turn.turnId);
+      const pending = await waitForApproval(() =>
+        fixture.client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
+      expect(pending.operation.summary).toBe('Schedule a prompt in this chat');
+      expect(pending.operation.details.join('\n')).toContain('Synthetic future prompt.');
+      expect((await fixture.client.getScheduledPrompts()).prompts).toHaveLength(0);
+      await fixture.client.post(`${route}/decision`, { chatId, approvalId: pending.approvalId, decision: 'allow-once' });
+      await fixture.client.waitForEvent(
+        (event) => event.type === 'chat-messages' && event.chatId === chatId
+          && event.messages.some(({ message }) => message.type === 'assistant-message'
+            && message.content === 'Synthetic schedule receipt received.'),
+        'scripted model receives legacy schedule result', { afterIndex: cursor },
+      );
+      expect(input).toMatch(/<garcon-schedule-result [^>]*status="created"/u);
+      expect(input).not.toContain('<garcon-script-result>');
+      expect((await fixture.client.getScheduledPrompts()).prompts).toHaveLength(1);
+      expect(environment.model.requests()).toHaveLength(2);
+      environment.model.assertSettled();
+    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: async (dirs) => {
+      await seedCurrentWorkspace(dirs.workspace);
+      await writeFile(join(dirs.workspace, 'project-settings.json'), JSON.stringify({
+        features: { agentCommands: { schedule: false } },
+        scriptPermissions: {
+          scriptsEnabled: true,
+          scriptDefaults: {},
+          localScriptLimits: { allowWorkspaceReads: false },
+          cliDefaults: { rules: {}, scope: 'this-executor' },
+        },
+      }));
+    } });
   } finally {
     environment.dispose();
   }

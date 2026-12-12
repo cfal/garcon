@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use garcon_base::{interactive_deadline::read_before, keyed_lock::LockAborted};
+use garcon_base::keyed_lock::LockAborted;
 use garcon_chats::{
     agent_schedule_controller::AgentScheduleError,
     script_operations::{
@@ -10,7 +10,6 @@ use garcon_chats::{
     workspace_reads::{self, ChatListAccess},
 };
 use garcon_contract::{
-    project_resolution::ProjectResolution,
     script::ScriptSchedule,
     ticket_commands::{MarkupTicketMutationPayload, TicketMutationPayload, TicketReadPayload},
     workspace_reads::{ListChatsRequest, ReadChatRequest, SearchTranscriptsRequest},
@@ -421,34 +420,19 @@ impl Operations {
             .ok_or_else(|| ticket_unavailable(request.index))?;
         let infer_project = matches!(payload, TicketMutationPayload::Create { input } if input.project.project.is_none());
         let inspected = async || -> ExecutorResult<String> {
-            let result = self
-                .scope
-                .executors
-                .inspect_project(
-                    source.project_path.clone(),
-                    Some(&origin.scope.executor_id),
-                    Some(read_before(
-                        Some(
-                            garcon_js::performance_now_ms()
-                                + request
-                                    .budget
-                                    .deadline()
-                                    .saturating_duration_since(Instant::now())
-                                    .as_secs_f64()
-                                    * 1000.0,
-                        ),
-                        Some(request.signal.clone()),
-                    )),
-                )
-                .await?;
-            match result {
-                ProjectResolution::Available {
-                    effective_project_key,
-                } => Ok(effective_project_key),
-                ProjectResolution::Unavailable { .. } => {
-                    Err("Ticket project is unavailable".into())
-                }
-            }
+            let signal =
+                garcon_interface::abort_signal::AbortSignal::from_token(request.signal.clone());
+            Ok(tokio::time::timeout_at(
+                request.budget.deadline(),
+                garcon_execution::ticket_project::resolve_ticket_project(
+                    &self.scope.executors,
+                    &origin.scope.executor_id,
+                    &source.project_path,
+                    &signal,
+                ),
+            )
+            .await??
+            .project)
         };
         let project = if infer_project {
             Some(

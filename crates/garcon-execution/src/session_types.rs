@@ -217,6 +217,7 @@ pub struct StartSessionOptions {
     pub dispatch_deadline: Option<f64>,
     pub workflow_input: Option<WorkflowInputJson>,
     pub managed_script_origin: bool,
+    pub script_control_guard: Option<crate::control_state::ScriptControlGuard>,
     pub script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
 }
 
