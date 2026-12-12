@@ -7,9 +7,11 @@ import type { AgentRunFailedMessage, AgentRunFinishedMessage, ChatMessagesMessag
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { ApiProviderCatalogEntry } from '../../../contract/api-providers.js';
 import type { ChatScriptPolicySnapshot, WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import { effectiveExecutorId } from '../../../contract/executors.js';
 import { garconCommandResultContent, parseGarconCommandResult, type AgentCommandOutcomeNoticeDetail } from '../../../contract/garcon-command-results.js';
 import { assistantContents, messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
+import { FakeOpenAiServer } from '../../support/fake-openai-server.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 import { INTEGRATION_OPENAI_API_KEY } from '../../support/openai-test-contract.js';
@@ -140,6 +142,74 @@ describe('assistant start and schedule commands', () => {
       expect(await scheduledIds()).toEqual([created.scheduleId]);
     });
   }, 45_000);
+
+  test('gates legacy provider-model delegation through ChangeTarget after policy cutover', async () => {
+    const alternate = FakeOpenAiServer.start();
+    try {
+      await withIntegrationFixture('legacy-provider-model-change-target', async (fixture) => {
+        const { client, directAgents, fakeProviders, executionDirs } = fixture;
+        const agent = directAgents.openAi;
+        const target = await client.createOpenAiProvider(alternate.baseUrl);
+        const workspacePath = '/api/v1/script-permissions/workspace';
+        const { masterEnabled, scriptPolicyConfigured, ...policy } = await client.get<WorkspaceScriptPolicySnapshot>(workspacePath);
+        expect(masterEnabled).toBe(true);
+        expect(scriptPolicyConfigured).toBe(false);
+        const saved = await client.put<WorkspaceScriptPolicySnapshot>(workspacePath, {
+          ...policy, configureScriptPolicy: true,
+        });
+        expect(saved).toMatchObject({ scriptPolicyConfigured: true, scriptsEnabled: false });
+
+        const parent = fixture.newChatId();
+        const prompt = 'Evaluate synthetic legacy provider-model delegation.';
+        const childPrompt = 'Synthetic child task through the alternate provider.';
+        const held = fakeProviders.openAi.holdNext({ lastUserText: prompt });
+        const cursor = client.markEvents();
+        const started = await client.startDirectChat({ chatId: parent, content: prompt, projectPath: executionDirs.project, agent });
+        expect((await held.received).body.model).toBe(agent.provider.model);
+        expect(held.releaseText(`<garcon-start-agent ref="provider-model" async="true" provider="${target.providerId}" model="${target.model}">${childPrompt}</garcon-start-agent>`)).toBe(true);
+        expect((await client.waitForTurnTerminal(parent, started.turnId, { afterIndex: cursor })).type).toBe('agent-run-finished');
+        await client.waitForEvent(
+          (event): event is ChatScriptPermissionsInvalidatedMessage =>
+            event.type === 'chat-script-permissions-invalidated' && event.chatId === parent,
+          'legacy provider-model ChangeTarget approval', { afterIndex: cursor },
+        );
+        const chatPath = '/api/v1/chats/script-permissions';
+        const { approval, effective } = await client.get<ChatScriptPolicySnapshot>(`${chatPath}?chatId=${parent}`);
+        if (!approval) throw new Error('Missing ChangeTarget approval for the legacy provider-model route');
+        expect(effective.start_agent.value).toBe('allow');
+        expect(effective.change_target.value).toBe('ask');
+        expect(approval.operation.summary).toBe('Start a delegated child');
+        expect(approval.operation.details).toEqual(expect.arrayContaining([
+          `${agent.agentId} on ${client.executorId}`, `${target.model} / default`, childPrompt,
+        ]));
+        expect((await client.listChats()).sessions.map(({ id }) => id)).toEqual([parent]);
+        expect(alternate.requests()).toHaveLength(0);
+        expect(fakeProviders.openAi.requests().some(({ lastUserText }) => lastUserText === childPrompt)).toBe(false);
+        await client.post(`${chatPath}/decision`, { chatId: parent, approvalId: approval.approvalId, decision: 'allow-once' });
+
+        const outcome = await waitForOutcome(fixture, parent, 'agent-start-outcome', cursor);
+        expect(outcome).toMatchObject({ ref: 'provider-model', status: 'accepted', async: true });
+        if (outcome.type !== 'agent-start-outcome' || outcome.status !== 'accepted') throw new Error('Missing legacy child receipt');
+        expect((await alternate.waitForRequest({ lastUserText: childPrompt })).body.model).toBe(target.model);
+        const { chat } = await client.getChatSnapshot(outcome.chatId);
+        expect(effectiveExecutorId(chat.executorId)).toBe(client.executorId);
+        expect(chat).toMatchObject({
+          agentId: agent.agentId, apiProviderId: target.providerId, modelEndpointId: target.endpointId,
+          modelProtocol: target.protocol, model: target.model, permissionMode: 'default',
+        });
+        expect((await client.listChats()).sessions.filter(({ parentChatId }) => parentChatId === parent).map(({ id }) => id)).toEqual([outcome.chatId]);
+        expect((await client.waitForTurnTerminal(outcome.chatId, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
+        const result = garconCommandResultContent(outcome);
+        await fakeProviders.openAi.waitForRequest({ lastUserText: result });
+        await waitForAssistantTerminal(fixture, parent, `echo:${result}`, cursor);
+        expect(alternate.requests()).toHaveLength(1);
+        expect(fakeProviders.openAi.requests().some(({ lastUserText }) => lastUserText === childPrompt)).toBe(false);
+        alternate.assertNoProtocolViolations();
+      });
+    } finally {
+      alternate.stop();
+    }
+  }, 60_000);
 
   test.each(['inherited', 'model-only', 'provider-model', 'native-only'])('resolves delegated %s selection through the server and persistence', async (selection) => {
     await withIntegrationFixture(`agent-command-selection-${selection}`, async (fixture) => {

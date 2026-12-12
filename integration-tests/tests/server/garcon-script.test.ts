@@ -5,10 +5,13 @@ import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../cont
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
+import { effectiveExecutorId } from '../../../contract/executors.js';
 import { runCli } from '../../support/cli-fixture.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
+import { withTimeout } from '../../support/deferred.js';
 import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
+import { FakeOpenAiServer } from '../../support/fake-openai-server.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeRunRequest, liveClaudeStartRequest } from '../../support/live-claude.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
@@ -433,6 +436,107 @@ test('legacy scheduling uses the script approval and still returns a legacy rece
     } });
   } finally {
     environment.dispose();
+  }
+}, 90_000);
+
+test.each(['provider', 'agent'] as const)('Lua delegation gates a cross-%s route through ChangeTarget', async (change) => {
+  const alternate = change === 'provider' ? FakeOpenAiServer.start() : undefined;
+  try {
+    await withIntegrationFixture(`garcon-script-change-${change}`, async (fixture) => {
+      const { client, directAgents, fakeProviders, executionDirs } = fixture;
+      const parentModel = fakeProviders.openAi;
+      const childModel = alternate ?? fakeProviders.openAiResponses;
+      const target = alternate
+        ? { ...directAgents.openAi, provider: await client.createOpenAiProvider(alternate.baseUrl) }
+        : directAgents.openAiResponses;
+      const route = '/api/v1/chats/script-permissions';
+
+      for (const decision of ['deny', 'allow-once', 'widen'] as const) {
+        if (decision === 'widen' && change !== 'agent') continue;
+        const chatIds = async () => (await client.listChats()).sessions.map(({ id }) => id).sort();
+        const existing = await chatIds();
+        const parent = fixture.newChatId();
+        const prompt = `Evaluate synthetic ${change} delegation (${decision}).`;
+        const childPrompt = `Synthetic ${change} child task (${decision}).`;
+        const ref = `change-${change}-${decision}`;
+        const mode = decision === 'widen' ? 'bypassPermissions' : 'default';
+        const request = parentModel.holdNext({ lastUserText: prompt });
+        const followUp = parentModel.holdNext({ matchesLastUserText: (text) => text.startsWith('<garcon-script-result>') });
+        const cursor = client.markEvents();
+        const started = await client.startDirectChat({
+          chatId: parent, content: prompt, projectPath: executionDirs.project, agent: directAgents.openAi,
+        });
+        expect((await request.received).body.model).toBe(directAgents.openAi.provider.model);
+        const script = [
+          '<garcon-script>',
+          `return start_agent({prompt="${childPrompt}", agent_id="${target.agentId}",`,
+          `  provider_id="${target.provider.providerId}", model="${target.provider.model}",`,
+          `  permission_mode="${mode}", ref="${ref}"})`,
+          '</garcon-script>',
+        ].join('\n');
+        expect(request.releaseText(script)).toBe(true);
+        expect((await client.waitForTurnTerminal(parent, started.turnId, { afterIndex: cursor })).type).toBe('agent-run-finished');
+
+        const read = () => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${parent}`);
+        const children = async () => (await client.listChats()).sessions.filter(({ parentChatId }) => parentChatId === parent);
+        const expectNoLaunch = async () => {
+          expect(await chatIds()).toEqual([...existing, parent].sort());
+          for (const model of [parentModel, childModel]) {
+            expect(model.requests().filter(({ lastUserText }) => lastUserText === childPrompt)).toEqual([]);
+          }
+        };
+        if (decision !== 'widen') {
+          const approval = await waitForApproval(read);
+          const { effective } = await read();
+          expect(effective.start_agent.value).toBe('allow');
+          expect(effective.change_target.value).toBe('ask');
+          expect(approval.operation.summary).toBe('Start a delegated child');
+          expect(approval.operation.details).toEqual(expect.arrayContaining([
+            `${target.agentId} on ${client.executorId}`, `${target.provider.model} / default`, childPrompt,
+          ]));
+          await expectNoLaunch();
+          await client.post(`${route}/decision`, { chatId: parent, approvalId: approval.approvalId, decision });
+        }
+
+        const receipt = await withTimeout(followUp.received, 15_000, () => `Missing script result for cross-${change} ${decision}`);
+        const result = resultFromModelInput(receipt.lastUserText);
+        const followUpCursor = client.markEvents();
+        expect(followUp.releaseText('Synthetic delegation result received.')).toBe(true);
+        expect((await client.waitForTurnTerminal(parent, undefined, { afterIndex: followUpCursor })).type).toBe('agent-run-finished');
+        expect((await read()).approval).toBeNull();
+        if (decision !== 'allow-once') {
+          expect(result).toMatchObject({
+            status: 'error', error: { function: 'start_agent', code: decision === 'deny' ? 'USER_DENIED' : 'PERMISSION_DENIED' },
+            effects: [],
+          });
+          await expectNoLaunch();
+          continue;
+        }
+
+        expect((await childModel.waitForRequest({ lastUserText: childPrompt })).body.model).toBe(target.provider.model);
+        const delegated = await children();
+        expect(delegated).toHaveLength(1);
+        const child = delegated[0]!;
+        expect(await chatIds()).toEqual([...existing, parent, child.id].sort());
+        const { chat } = await client.getChatSnapshot(child.id);
+        expect(effectiveExecutorId(chat.executorId)).toBe(client.executorId);
+        expect(chat).toMatchObject({
+          agentId: target.agentId, apiProviderId: target.provider.providerId, modelEndpointId: target.provider.endpointId,
+          modelProtocol: target.provider.protocol, model: target.provider.model, permissionMode: 'default',
+        });
+        const terminal = await client.waitForTurnTerminal(child.id, undefined, { afterIndex: cursor });
+        expect(terminal.type).toBe('agent-run-finished');
+        expect(result).toMatchObject({
+          status: 'ok', value: { chat_id: child.id, turn_id: terminal.turnId },
+          effects: [{ kind: 'start_agent', status: 'accepted', chatId: child.id, ref }],
+        });
+        expect(childModel.requests().filter(({ lastUserText }) => lastUserText === childPrompt)).toHaveLength(1);
+        expect(parentModel.requests().some(({ lastUserText }) => lastUserText === childPrompt)).toBe(false);
+      }
+      alternate?.assertNoProtocolViolations();
+    }, { prepareControllerWorkspace: enableScripts });
+  } finally {
+    alternate?.stop();
   }
 }, 90_000);
 
