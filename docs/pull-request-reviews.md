@@ -222,6 +222,13 @@ is only reconciled against a matching comment from the approved account. It
 is never automatically sent again. Workflow posting status is available at
 `/api/v1/pull-requests/triggers/post-status?runId=<id>`.
 
+If the comment cannot be confirmed, a browser operator can abandon that
+exact workflow post with `POST /api/v1/pull-requests/triggers/post-abandon`
+and `{runId, confirm: true}`. Wait for any active send to finish first. The
+comment may already exist; abandonment neither deletes nor resends it.
+Garcon retains the posting actor and abandonment time and admits later
+eligible heads under the unchanged trigger and remaining allowance.
+
 Connection, grant, claim and posting records live in the private pull request
 SQLite database; the workflow journal still owns runs and their start receipts.
 

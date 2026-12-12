@@ -4,6 +4,7 @@ import { chmod, copyFile, mkdir, readFile, symlink, writeFile } from 'node:fs/pr
 import { join } from 'node:path';
 import type { PullRequestBrowserList, PullRequestConnectionResponse } from '../../../contract/pull-request-browser.js';
 import type {
+  AbandonPullRequestWorkflowPostRequest,
   PullRequestTriggerConfig, PullRequestTriggerPreviewResponse, PullRequestTriggerResponse,
   PullRequestWorkflowPostResponse,
 } from '../../../contract/pull-request-trigger.js';
@@ -176,29 +177,31 @@ end }` } },
   }, fixtureOptions);
 }, 100_000);
 
-for (const scenario of ['unconfirmed comment', 'moved head'] as const) {
-  test(`posting keeps workflow success separate from a ${scenario}`, async () => {
+for (const scenario of ['unconfirmed comment', 'moved head', 'crash before comment'] as const) {
+  test(`posting keeps workflow success separate from ${scenario}`, async () => {
     await withIntegrationFixture('pull-request-workflow-post', async fixture => {
       const { client, executionDirs } = fixture;
       const projectPath = executionDirs.project;
       await initializeFixtureRepository(projectPath);
-      const seed = (isDraft: boolean, headRefOid = head) =>
+      const crashBeforePost = scenario === 'crash before comment';
+      const seed = (isDraft: boolean, headRefOid = head, holdPostingActor = crashBeforePost) =>
         writeFile(join(projectPath, 'gh-fixture.json'), JSON.stringify({
           label: 'synthetic-post', pulls: [{ number: 7, headRefOid, isDraft }],
+          holdPostingActor,
           ...(scenario === 'unconfirmed comment' ? { commentFailureAfterWrite: 'HTTP 500: synthetic lost acknowledgement' } : {}),
         }));
       await seed(true);
       const { connection } = await client.post<PullRequestConnectionResponse>(browser + '/connections', {
         executorId: client.executorId, projectPath,
       });
-      const review = `Synthetic result.\nReviewed commit: ${head}`;
+      const review = (sha: string) => `Synthetic result.\nReviewed commit: ${sha}`;
       const definition = await client.post<WorkflowDefinition>(workflows + '/definitions/publish', {
         name: 'Synthetic post consent', requestId: crypto.randomUUID(), definitionId: crypto.randomUUID(),
         bundle: { entry: 'main.lua', files: { 'main.lua': `
 local prepare = shell { id = "prepare", script = [[printf 'synthetic']] }
-return workflow { name = "Synthetic post consent", inputs = {}, run = function()
+return workflow { name = "Synthetic post consent", inputs = { sha = "text" }, run = function(wf, input)
   prepare:run({})
-  return [[${review}]]
+  return "Synthetic result.\\nReviewed commit: " .. input.sha
 end }` } },
       });
       const config: PullRequestTriggerConfig = {
@@ -206,17 +209,17 @@ end }` } },
         definitionId: definition.definitionId,
         revision: definition.revision,
         target: { executorId: client.executorId, projectPath, agentId: 'shell' },
-        budget: { maxLaunches: 1 }, fixedInputs: {}, eventInputs: {},
+        budget: { maxLaunches: 1 }, fixedInputs: {}, eventInputs: { sha: 'observedHead' },
         filters: { skipDrafts: true, trustedAuthorsOnly: true, onlyWhenReviewRequested: false },
-        debounceMinutes: 0, dailyLimit: 1, maxFirings: 1, postToGithub: true,
+        debounceMinutes: 0, dailyLimit: crashBeforePost ? 2 : 1, maxFirings: crashBeforePost ? 2 : 1, postToGithub: true,
       };
       const query = '?connectionId=' + encodeURIComponent(connection.id);
-      const status = () => client.get<PullRequestTriggerResponse>(triggers + query);
-      const list = () => client.get<PullRequestBrowserList>(browser + '/list' + query);
-      const runs = () => client.get<WorkflowRunsResponse>(workflows + '/runs?origin=pullRequest');
+      const status = () => fixture.client.get<PullRequestTriggerResponse>(triggers + query);
+      const list = () => fixture.client.get<PullRequestBrowserList>(browser + '/list' + query);
+      const runs = () => fixture.client.get<WorkflowRunsResponse>(workflows + '/runs?origin=pullRequest');
       const scan = async () => {
         const before = (await list()).connection.scan.scannedAt;
-        await client.post(browser + '/scan', { connectionId: connection.id });
+        await fixture.client.post(browser + '/scan', { connectionId: connection.id });
         await waitFor(list, snapshot => snapshot.connection.scan.scannedAt !== before);
       };
       const preview = await client.post<PullRequestTriggerPreviewResponse>(triggers + '/preview', config);
@@ -229,8 +232,8 @@ end }` } },
       await scan();
       const { runs: [run] } = await waitFor(runs, value => value.runs.length === 1);
       if (!run) throw new Error('Missing PR workflow run');
-      expect((await waitForRunDetail(fixture, run.runId, view => view.run.status === 'completed')).result).toBe(review);
-      const post = () => client.get<PullRequestWorkflowPostResponse>(triggers + '/post-status?runId=' + encodeURIComponent(run.runId));
+      expect((await waitForRunDetail(fixture, run.runId, view => view.run.status === 'completed')).result).toBe(review(head));
+      const post = (runId = run.runId) => fixture.client.get<PullRequestWorkflowPostResponse>(triggers + '/post-status?runId=' + encodeURIComponent(runId));
       const commentsPath = join(projectPath, 'gh-comments.json');
       expect(await post()).toEqual({ post: null });
       if (scenario === 'moved head') {
@@ -238,7 +241,7 @@ end }` } },
         await scan();
         await waitFor(post, value => value.post?.status === 'stale');
         expect(await Bun.file(commentsPath).exists()).toBe(false);
-      } else {
+      } else if (scenario === 'unconfirmed comment') {
         await scan();
         await waitFor(post, value => value.post?.status === 'unknown');
         await waitFor(() => Bun.file(commentsPath).exists(), exists => exists);
@@ -247,11 +250,67 @@ end }` } },
         expect(settled.post?.actor).toEqual(preview.postingActor);
         const comments = JSON.parse(await readFile(commentsPath, 'utf8'));
         expect(comments).toMatchObject([{
-          number: 7, body: `${review}\n\n<!-- garcon-review synthetic-post/repository#7 ${head} -->`,
+          number: 7, body: `${review(head)}\n\n<!-- garcon-review synthetic-post/repository#7 ${head} -->`,
         }]);
         expect(comments).toHaveLength(1);
+      } else {
+        const request: AbandonPullRequestWorkflowPostRequest = { runId: run.runId, confirm: true };
+        const abandon = (body: unknown = request) =>
+          fixture.client.post<PullRequestWorkflowPostResponse>(triggers + '/post-abandon', body);
+        const startedPath = join(projectPath, 'gh-actor-started');
+        const releasePath = join(projectPath, 'gh-actor-release');
+        const nextHead = 'c'.repeat(40);
+        try {
+          await scan();
+          await waitFor(() => Bun.file(startedPath).exists(), exists => exists);
+          expect((await post()).post?.status).toBe('unknown');
+          expect(await Bun.file(commentsPath).exists()).toBe(false);
+          expect(await rejectionOf(abandon())).toMatchObject({
+            status: 409, body: { message: expect.stringContaining('still being sent') },
+          });
+          await fixture.crashAndRestartGarcon({
+            beforeStart: async () => {
+              await writeFile(releasePath, 'release');
+              await seed(false, nextHead, false);
+            },
+          });
+        } finally {
+          await writeFile(releasePath, 'release');
+        }
+        await scan();
+        expect((await post()).post?.status).toBe('unknown');
+        expect(await Bun.file(commentsPath).exists()).toBe(false);
+        expect((await runs()).runs.map(item => item.runId)).toEqual([run.runId]);
+        expect((await fetch(fixture.garcon.baseUrl + triggers + '/post-abandon', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
+        })).status).toBe(401);
+        expect(await rejectionOf(abandon({ ...request, confirm: false }))).toMatchObject({ status: 400 });
+        expect(await rejectionOf(abandon({ ...request, runId: 'not-the-run' }))).toMatchObject({ status: 409 });
+        expect((await post()).post?.status).toBe('unknown');
+        expect((await abandon()).post).toMatchObject({
+          status: 'abandoned', actor: preview.postingActor, abandonedAt: expect.any(String),
+        });
+        expect(await rejectionOf(abandon())).toMatchObject({ status: 409 });
+        const { trigger } = await status();
+        expect(trigger).toMatchObject({ enabled: true, generation: 1, remainingFirings: 1 });
+
+        await scan();
+        const next = (await waitFor(runs, value => value.runs.length === 2)).runs.find(item => item.runId !== run.runId);
+        if (!next) throw new Error('The next eligible PR did not run');
+        expect(next.origin).toMatchObject({ kind: 'pullRequest', observedHead: nextHead });
+        expect((await waitForRunDetail(fixture, next.runId, view => view.run.status === 'completed')).result).toBe(review(nextHead));
+        await scan();
+        await waitFor(() => post(next.runId), value => value.post?.status === 'posted');
+        expect(await rejectionOf(abandon())).toMatchObject({ status: 409 });
+        expect((await post()).post?.status).toBe('abandoned');
+        expect((await post(next.runId)).post?.status).toBe('posted');
+        const comments = JSON.parse(await readFile(commentsPath, 'utf8'));
+        expect(comments).toHaveLength(1);
+        expect(comments).toMatchObject([{ number: 7, body: `${review(nextHead)}\n\n<!-- garcon-review synthetic-post/repository#7 ${nextHead} -->` }]);
+        expect((await runs()).runs.find(item => item.runId === run.runId)?.status).toBe('completed');
+        return;
       }
       expect((await runs()).runs).toMatchObject([{ runId: run.runId, status: 'completed' }]);
     }, fixtureOptions);
-  }, 60_000);
+  }, 100_000);
 }

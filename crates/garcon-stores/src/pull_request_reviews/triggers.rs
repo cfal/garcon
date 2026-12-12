@@ -984,11 +984,33 @@ mod tests {
                 .enable_pull_request_trigger(grant.clone(), Some(trigger.generation))
                 .is_err()
         );
+        assert!(
+            reopened
+                .abandon_pull_request_workflow_post("not-the-run", NOW + 3)
+                .is_err()
+        );
+        let abandoned = reopened
+            .abandon_pull_request_workflow_post("run", NOW + 3)
+            .unwrap();
+        assert_eq!(abandoned.status, PullRequestReviewPostStatus::Abandoned);
+        assert_eq!(abandoned.actor, post.actor);
+        assert_eq!(
+            abandoned.abandoned_at,
+            Some(garcon_js::clock::to_iso_string(NOW + 3).unwrap())
+        );
+        assert!(
+            reopened
+                .abandon_pull_request_workflow_post("run", NOW + 4)
+                .is_err()
+        );
         post.status = PullRequestReviewPostStatus::Posted;
         reopened
             .finish_pull_request_workflow_post(&claim.id, &post)
             .unwrap();
-        assert_eq!(reopened.workflow_post_for_run("run").unwrap(), Some(post));
+        assert_eq!(
+            reopened.workflow_post_for_run("run").unwrap(),
+            Some(abandoned)
+        );
         assert!(
             reopened
                 .enable_pull_request_trigger(grant, Some(trigger.generation))
