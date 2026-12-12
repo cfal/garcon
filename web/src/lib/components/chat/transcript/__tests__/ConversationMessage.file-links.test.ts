@@ -145,6 +145,7 @@ describe('ConversationMessage file links', () => {
 	it.each([
 		['file:///workspace/shared/preview%20one.png', '/workspace', 'shared/preview one.png', undefined],
 		['FILE:///workspace/src/main.ts#L42', '/workspace', 'src/main.ts', 42],
+		['file:///workspace/report%23v1%3F.md#L7', '/workspace', 'report#v1?.md', 7],
 		['file:///C:/workspace/src/main.ts:12', 'C:/workspace', 'src/main.ts', 12],
 	] as const)('opens %s from the executor root', async (href, root, path, line) => {
 		const openAuto = vi.fn();
@@ -155,10 +156,9 @@ describe('ConversationMessage file links', () => {
 			chatProjectPath: `${root}/current`,
 		});
 
-		const link = screen.getByRole('link', { name: 'file' });
-		expect(link.getAttribute('href')).toBe(href.slice('file://'.length));
-		expect(link.getAttribute('target')).toBeNull();
-		await fireEvent.click(link);
+		const action = screen.getByRole('button', { name: 'file' });
+		expect(action.closest('a[href]')).toBeNull();
+		await fireEvent.click(action);
 		expect(openAuto).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
 			executorId: 'local', fileRootPath: root, relativePath: path, line, mode: 'auto',
 		}));
@@ -420,7 +420,7 @@ describe('ConversationMessage local images', () => {
 	it.each([
 		['capture.png', 'project/capture.png'],
 		['/worker/shared/capture.png', 'shared/capture.png'],
-		['file:///worker/shared/capture%20one.png', 'shared/capture one.png'],
+		['file:///worker/shared/capture%20%231.png', 'shared/capture #1.png'],
 	])(
 		'loads %s from the owning executor, not the selected Local executor',
 		async (href, filePath) => {

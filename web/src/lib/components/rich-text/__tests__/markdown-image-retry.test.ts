@@ -243,19 +243,28 @@ describe('Markdown image recovery', () => {
 		expect(focusTarget.hasAttribute('tabindex')).toBe(false);
 	});
 
-	it.each(['capture.png', 'https://example.com/capture.png'])(
-		'keeps later failures of a recovered image at %s passive',
-		async (href) => {
+	it.each([
+		['capture.png', 'guide.md', 'link'],
+		['https://example.com/capture.png', 'guide.md', 'link'],
+		['capture.png', 'file:///workspace/guide.md', 'button'],
+	])(
+		'keeps later failures of a recovered image at %s linked to %s passive',
+		async (href, destination, role) => {
 			vi.mocked(filesApi.readContent).mockRejectedValueOnce(new Error('Not found'));
-			render(Markdown, { source: `[![Capture](${href})](guide.md)`, resolveImageFile });
+			render(Markdown, {
+				source: `[![Capture](${href})](${destination})`,
+				resolveImageFile,
+				onLinkNavigate: vi.fn(),
+			});
 			if (href.startsWith('https:')) await fireEvent.error(screen.getByRole('img'));
 			const retry = await screen.findByRole('button', { name: 'Retry image Capture' });
 			retry.focus();
 			await fireEvent.click(retry);
 			const image = await screen.findByAltText('Capture');
 			await fireEvent.load(image);
-			const link = screen.getByRole('link');
+			const link = screen.getByRole(role);
 			expect(document.activeElement).toBe(link);
+			expect(link.hasAttribute('tabindex')).toBe(false);
 			await fireEvent.error(image);
 			await screen.findByRole('button', { name: 'Retry image Capture' });
 			expect(screen.queryByRole('alert')).toBeNull();

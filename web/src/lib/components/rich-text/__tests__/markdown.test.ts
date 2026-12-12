@@ -285,6 +285,12 @@ describe('Markdown', () => {
 			expect(resolveImageFile).not.toHaveBeenCalled();
 		});
 
+		it('leaves file URLs inert without file navigation', async () => {
+			const { container } = render(Markdown, { source: '[file](file:///workspace/report.md)' });
+			await fireEvent.click(screen.getByText('file'));
+			expect(container.querySelector('a[href], button, [role="alert"]')).toBeNull();
+		});
+
 		it('explains an out-of-root file URL without opening it', async () => {
 			const onLinkNavigate = vi.fn();
 			render(Markdown, {
@@ -292,7 +298,7 @@ describe('Markdown', () => {
 				fileLinkBasePath: '/workspace',
 				onLinkNavigate,
 			});
-			await fireEvent.click(screen.getByRole('link', { name: 'file' }));
+			await fireEvent.click(screen.getByRole('button', { name: 'file' }));
 			expect(onLinkNavigate).not.toHaveBeenCalled();
 			expect(screen.getByRole('alert').textContent).toContain(
 				'outside the accessible folder /workspace',
@@ -501,6 +507,21 @@ describe('Markdown', () => {
 		const chatId = '1788592720180699';
 		const resolution = { title: 'Chat links design', isCurrent: false } as const;
 		const resolveChatReference = vi.fn(() => resolution);
+
+		it('keeps file URLs distinct from explicit chat references', async () => {
+			const onLinkNavigate = vi.fn();
+			const resolve = vi.fn(() => resolution);
+			render(Markdown, {
+				source: `[file](file:///chat/${chatId})`,
+				chatReferencePolicy: 'explicit',
+				resolveChatReference: resolve,
+				fileLinkBasePath: '/',
+				onLinkNavigate,
+			});
+			expect(resolve).not.toHaveBeenCalled();
+			await fireEvent.click(screen.getByRole('button', { name: 'file' }));
+			expect(onLinkNavigate).toHaveBeenCalledWith({ kind: 'file', rawHref: `/chat/${chatId}` });
+		});
 
 		it('keeps exact chat destinations on the previous absolute-path path by default', () => {
 			render(Markdown, { source: `[${chatId}](/chat/${chatId})` });

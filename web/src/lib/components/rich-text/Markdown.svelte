@@ -38,7 +38,7 @@
 	const hostlessFileUrlPrefix = /^file:\/\/\/(?![/\\\t\r\n]|%2f|%5c)/i;
 	const sanitizeMarkdownUrl: SanitizeUrlFn = (url, context) => {
 		if (context.type === 'image' && /^[A-Za-z]:[/\\]/.test(url)) return url;
-		if (context.type !== 'html') url = url.replace(hostlessFileUrlPrefix, '/');
+		if (context.type !== 'html' && hostlessFileUrlPrefix.test(url)) return url;
 		return defaultSanitizeUrl(url, context);
 	};
 </script>
@@ -183,6 +183,16 @@
 		onLinkNavigate?.({ rawHref, kind: 'file' });
 	}
 
+	function activateFileLink(parsed: ParsedFileLink): void {
+		const { rawHref, kind, blockedReason } = parsed;
+		blockedLink = null;
+		if (kind === 'file') {
+			onLinkNavigate?.({ rawHref, kind });
+		} else if (blockedReason) {
+			blockedLink = { href: rawHref, source, basePath: fileLinkBasePath, reason: blockedReason };
+		}
+	}
+
 	function stopParentContextTriggerGesture(event: PointerEvent | MouseEvent): void {
 		event.stopPropagation();
 	}
@@ -215,7 +225,7 @@
 
 		{#snippet image({ href, title, text })}
 			<MarkdownImage
-				{href}
+				href={href?.replace(hostlessFileUrlPrefix, '/')}
 				{title}
 				{text}
 				{resolveImageFile}
@@ -235,7 +245,23 @@
 		{#snippet link({ href, title, text, children })}
 			<MarkdownLinkActions>
 				{@const chatId = chatReferencePolicy === 'disabled' ? null : parseChatReferenceHref(href)}
-				{#if chatId}
+				{#if href && hostlessFileUrlPrefix.test(href)}
+					{#if onLinkNavigate}
+						{@const path = href.replace(hostlessFileUrlPrefix, '/')}
+						<button
+							type="button"
+							{title}
+							class={`${styles.link} cursor-pointer text-start underline`}
+							onpointerdowncapture={stopParentContextTriggerGesture}
+							oncontextmenu={stopParentContextTriggerGesture}
+							onclick={() => activateFileLink(parseFileLink(path, parserOptions))}
+						>
+							{@render children?.()}
+						</button>
+					{:else}
+						{@render children?.()}
+					{/if}
+				{:else if chatId}
 					<ChatReference
 						{chatId}
 						resolution={resolveChatReference?.(chatId) ?? null}
@@ -264,17 +290,7 @@
 						onclick={isFile || isAbsPath
 							? (event: MouseEvent) => {
 									event.preventDefault();
-									blockedLink = null;
-									if (isFile) {
-										onLinkNavigate?.({ rawHref: href ?? '', kind: parsed.kind });
-									} else {
-										blockedLink = {
-											href: href ?? '',
-											source,
-											basePath: fileLinkBasePath,
-											reason: parsed.blockedReason,
-										};
-									}
+									activateFileLink(parsed);
 								}
 							: undefined}
 					>
