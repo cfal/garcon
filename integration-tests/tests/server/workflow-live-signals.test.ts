@@ -371,6 +371,60 @@ test.each([
   }
 }, 75_000);
 
+test.each([17, 64, 65])('a v2 producer applies the live block bound to %i emissions atomically', async count => {
+  const env = await startScriptedClaudeTestEnvironment();
+  env.model.scriptTurn([claudeText([
+    'Completed.', '<garcon-script>',
+    `for i = 1, ${count} do emit_signal("finding", "F-" .. i, {claim="sample-" .. i}) end`,
+    '</garcon-script>',
+  ].join('\n'))]);
+  try {
+    await withIntegrationFixture(`workflow-v2-signal-bound-${count}`, async fixture => {
+      const { client } = fixture;
+      const policyPath = '/api/v1/script-permissions/workspace';
+      const { masterEnabled, ...policy } = await client.get<WorkspaceScriptPolicySnapshot>(policyPath);
+      expect(masterEnabled).toBe(true);
+      await client.put(policyPath, { ...policy, scriptsEnabled: true });
+      const data = `
+local research = agent { name="research", prompt="Return findings.", signals={finding={claim="text"}} }
+return workflow { name="Bounded findings", run=function()
+  return {findings=research:collect_signals("finding", {})}
+end }`;
+      const post = <T>(path: string, body: unknown) => client.post<T>('/api/v1/workflows' + path, body);
+      const intent: WorkflowPreviewRequest = {
+        source: { draft: { bundle: {
+          entry: 'main.lua', files: { 'main.lua': data }, semanticsVersion: 'garcon-workflows/2 lua-5.4',
+        } } }, inputs: {}, budget: { maxLaunches: 1 },
+        target: { executorId: client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
+      };
+      const preview = await post<WorkflowPreviewResponse>('/preview', intent);
+      expect(preview.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+      const { run } = await post<WorkflowRunResponse>('/runs', {
+        ...intent, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation,
+        requestId: crypto.randomUUID(),
+      });
+      const detail = await waitForRunDetail(fixture, run.runId, d =>
+        d.run.status === 'completed' || d.run.status === 'needs-attention');
+      expect(detail.trace).toHaveLength(1);
+      expect(detail.budget.launchesUsed).toBe(1);
+      if (count <= 64) {
+        expect(detail.run.status).toBe('completed');
+        expect(detail.result).toEqual({ findings: Array.from({ length: count }, (_, i) => ({
+          key: `F-${i + 1}`, data: { claim: `sample-${i + 1}` },
+        })) });
+      } else {
+        expect(detail.run.status).toBe('needs-attention');
+        expect(detail.trace[0]?.status).toBe('failed');
+        expect(detail.result).toBeUndefined();
+      }
+      expect(env.model.requests()).toHaveLength(1);
+      env.model.assertSettled();
+    }, { projectRoots: 'separate', serverEnvironment: { ...env.serverEnvironment, GARCON_WORKFLOW_V2_LIVE: '1' } });
+  } finally {
+    env.dispose();
+  }
+}, 75_000);
+
 function consumersOf(detail: WorkflowRunDetail, key: string) {
   return detail.trace.filter(op => op.actionId === 'check' && signalCause(op).itemKey === key);
 }
