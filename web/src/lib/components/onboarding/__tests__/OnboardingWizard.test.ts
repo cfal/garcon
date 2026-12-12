@@ -246,9 +246,11 @@ describe('OnboardingWizard', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 		const preview = document.querySelector('[data-sidebar-display-preview]');
 		expect(preview).toBeTruthy();
-		const visibility = screen.getByRole('combobox', { name: 'Show idle delegated chats when' });
-		expect(visibility).toHaveProperty('value', 'unread-errors');
-		await fireEvent.change(visibility, { target: { value: 'unread' } });
+		expect(screen.getByRole('radio', { name: 'Unread with errors' })).toHaveProperty(
+			'checked',
+			true,
+		);
+		await fireEvent.click(screen.getByRole('radio', { name: 'Unread' }));
 		expect(localSettings.sidebarIdleDelegateVisibility).toBe('unread');
 		for (const [layout, label] of [
 			['compact', 'Compact'],

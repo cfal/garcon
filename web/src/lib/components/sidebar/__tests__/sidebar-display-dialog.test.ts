@@ -6,8 +6,9 @@ import SidebarDisplayDialogHost from './SidebarDisplayDialogHost.svelte';
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);
 
-function idleVisibility() {
-	return screen.getByRole('combobox', { name: 'Show idle delegated chats when' });
+function idleVisibility(name: string) {
+	const group = screen.getByRole('group', { name: 'Show idle delegated chats when' });
+	return within(group).getByRole('radio', { name });
 }
 
 it('previews drafts without writes and discards Cancel', async () => {
@@ -108,7 +109,7 @@ it('resets only the draft and keeps inactive options disabled', async () => {
 		'disabled',
 		true,
 	);
-	expect(idleVisibility()).toHaveProperty('value', 'unread-errors');
+	expect(idleVisibility('Unread with errors')).toHaveProperty('checked', true);
 	expect(settings.sidebarIdleDelegateVisibility).toBe('never');
 	expect(within(screen.getByRole('dialog')).queryByRole('radio', { name: 'Manual' })).toBeNull();
 	await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
@@ -171,12 +172,12 @@ it('hides idle delegates in the preview by default and applies an opt-out', asyn
 	await fireEvent.click(nesting);
 	expect(hideIdle).toHaveProperty('disabled', true);
 	expect(hideIdle).toHaveProperty('checked', true);
-	expect(idleVisibility()).toHaveProperty('disabled', true);
+	expect(idleVisibility('Unread with errors')).toHaveProperty('disabled', true);
 	expect(rows()).toHaveLength(5);
 	expect(summary()).toContain('Showing 5 of 5 sample chats');
 	await fireEvent.click(nesting);
 	await fireEvent.click(hideIdle);
-	expect(idleVisibility()).toHaveProperty('disabled', true);
+	expect(idleVisibility('Unread with errors')).toHaveProperty('disabled', true);
 	expect(rows()).toHaveLength(5);
 	expect(preview.textContent).toContain('Previous release audit');
 	expect(summary()).toContain('Showing 5 of 5 sample chats');
@@ -192,15 +193,15 @@ it('hides idle delegates in the preview by default and applies an opt-out', asyn
 it('previews each idle delegate choice and keeps it when the master switch is off', async () => {
 	const settings = createLocalSettingsStore();
 	render(SidebarDisplayDialogHost, { settings });
-	const choice = idleVisibility();
+	const unread = idleVisibility('Unread');
 	const preview = document.querySelector('[data-sidebar-display-preview]')!;
 	const hideIdle = screen.getByRole('checkbox', { name: 'Hide idle delegated chats' });
-	expect(choice).toHaveProperty('value', 'unread-errors');
+	expect(idleVisibility('Unread with errors')).toHaveProperty('checked', true);
 	expect(preview.querySelector('[data-status="error"]')).toBeTruthy();
-	await fireEvent.change(choice, { target: { value: 'never' } });
+	await fireEvent.click(idleVisibility('Never'));
 	expect(preview.querySelector('[data-status="error"]')).toBeNull();
 	expect(preview.textContent).toContain('Showing 2 of 5 sample chats');
-	await fireEvent.change(choice, { target: { value: 'unread' } });
+	await fireEvent.click(unread);
 	expect(preview.textContent).toContain('Investigate failing tests');
 	const summary = preview.querySelector(':scope > .sr-only')?.textContent;
 	expect(summary).toContain('Investigate failing tests (Unread)');
@@ -208,8 +209,8 @@ it('previews each idle delegate choice and keeps it when the master switch is of
 	expect(preview.querySelector('[data-status="error"]')).toBeTruthy();
 	expect(preview.textContent).toContain('Showing 4 of 5 sample chats');
 	await fireEvent.click(hideIdle);
-	expect(choice).toHaveProperty('disabled', true);
-	expect(choice).toHaveProperty('value', 'unread');
+	expect(unread).toHaveProperty('disabled', true);
+	expect(unread).toHaveProperty('checked', true);
 	expect(settings.sidebarIdleDelegateVisibility).toBe('unread-errors');
 	await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 	const restored = createLocalSettingsStore();
@@ -222,7 +223,7 @@ it('previews each idle delegate choice and keeps it when the master switch is of
 it('discards an idle delegate opt-out on Cancel', async () => {
 	const settings = createLocalSettingsStore();
 	render(SidebarDisplayDialogHost, { settings });
-	await fireEvent.change(idleVisibility(), { target: { value: 'never' } });
+	await fireEvent.click(idleVisibility('Never'));
 	await fireEvent.click(screen.getByRole('checkbox', { name: 'Hide idle delegated chats' }));
 	await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 	expect(settings.sidebarHideIdleDelegatedChats).toBe(true);

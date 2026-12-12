@@ -6,10 +6,7 @@
 	import { SIDEBAR_INACTIVITY_DURATION_VALUES } from '$lib/stores/local-settings.svelte';
 	import type { SidebarGroupingField } from '$lib/sidebar/display/sidebar-preferences';
 	import type { SidebarDisplayPreferences } from '$lib/sidebar/display/sidebar-display-options';
-	import {
-		IDLE_DELEGATE_VISIBILITY_OPTIONS,
-		parseIdleDelegateVisibility,
-	} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
+	import { IDLE_DELEGATE_VISIBILITY_OPTIONS } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import { idleDelegateLabels } from './sidebar-idle-delegate-labels';
 	import * as m from '$lib/paraglide/messages.js';
 
@@ -94,23 +91,23 @@
 			/>
 			{m.sidebar_hide_idle_delegated_chats()}
 		</label>
-		<label class="mt-2 flex flex-col gap-2 text-sm min-[22rem]:pl-7">
-			{m.sidebar_idle_delegate_visibility()}
-			<select
-				class="select-native select-native-surface h-11 w-full text-base"
-				disabled={!value.sidebarNestDelegatedChats || !value.sidebarHideIdleDelegatedChats}
-				value={value.sidebarIdleDelegateVisibility}
-				onchange={(event) =>
-					onChange({
-						...value,
-						sidebarIdleDelegateVisibility: parseIdleDelegateVisibility(event.currentTarget.value),
-					})}
-			>
-				{#each IDLE_DELEGATE_VISIBILITY_OPTIONS as mode (mode)}
-					<option value={mode}>{idleDelegateLabels[mode]()}</option>
-				{/each}
-			</select>
-		</label>
+		<fieldset class="mt-2 min-w-0 pl-7 text-sm">
+			<legend class="font-medium">{m.sidebar_idle_delegate_visibility()}</legend>
+			{#each IDLE_DELEGATE_VISIBILITY_OPTIONS as mode (mode)}
+				<label class="flex min-h-10 items-center gap-3">
+					<input
+						type="radio"
+						class="size-4 shrink-0"
+						name="idle-delegate-visibility"
+						value={mode}
+						disabled={!value.sidebarNestDelegatedChats || !value.sidebarHideIdleDelegatedChats}
+						checked={value.sidebarIdleDelegateVisibility === mode}
+						onchange={() => onChange({ ...value, sidebarIdleDelegateVisibility: mode })}
+					/>
+					{idleDelegateLabels[mode]()}
+				</label>
+			{/each}
+		</fieldset>
 	</div>
 	<fieldset>
 		<legend class="mb-2 text-sm font-medium">{m.sidebar_group_heading()}</legend>
