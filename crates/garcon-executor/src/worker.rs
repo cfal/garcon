@@ -212,9 +212,17 @@ impl ExecutionRuntimeApi for ExecutorApi {
 
     async fn step_script(
         &self,
+        expected_instance_id: &str,
         request: ScriptStepRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ScriptStepReply> {
+        if self.info.instance_id != expected_instance_id {
+            return Err(AgentCallError::new(
+                AgentDeliveryOutcome::NotDispatched,
+                "The executor restarted before the script step was sent.",
+            )
+            .into());
+        }
         self.lifetime.available(options.as_ref())?;
         self.scripts.step(request, options).await
     }

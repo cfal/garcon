@@ -228,7 +228,7 @@ impl ExecutorRpcServer {
                     .map_err(|_| rejected("Invalid script step request"))?;
                 let reply = self
                     .api
-                    .step_script(request, options(signal))
+                    .step_script(&self.api.info().instance_id, request, options(signal))
                     .await
                     .map_err(Rc::from)?;
                 Ok(Some(encode_script_reply(&reply).map_err(shared_error)?))

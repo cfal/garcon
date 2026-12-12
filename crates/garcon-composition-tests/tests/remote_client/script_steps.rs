@@ -22,7 +22,7 @@ use crate::{
     remote_fault_test,
     support::remote_faults::{
         NativeProvider, assistant_row, context, in_both_directions,
-        in_both_directions_with_provider, start,
+        in_both_directions_with_provider, in_both_directions_with_restarts, start,
     },
 };
 
@@ -41,6 +41,7 @@ fn request(source: &str) -> ScriptStepRequest {
 remote_fault_test! {
 async fn step_round_trips_use_bulk_while_primary_keeps_serving() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
+        let instance_id = fixture.client.get_info(None).await.unwrap().instance_id;
         let integration = fixture.integration().await;
         let context = context(&integration, &fixture.project, "script-stream").await;
         integration.execution.start(start(context), None).await.unwrap();
@@ -64,7 +65,7 @@ async fn step_round_trips_use_bulk_while_primary_keeps_serving() {
             ])),
         };
         let call = async {
-            let reply = fixture.client.step_script(first.clone(), None).await.unwrap();
+            let reply = fixture.client.step_script(&instance_id, first.clone(), None).await.unwrap();
             assert_eq!(reply, ScriptStepReply::Need { index: 0, call: ScriptCall::ChatId });
         };
         let interleave = async {
@@ -87,7 +88,7 @@ async fn step_round_trips_use_bulk_while_primary_keeps_serving() {
             outcome: ScriptOutcome::Success(ScriptCallResult::ChatId { chat_id: "123".into() }),
         });
         drop(replies);
-        let completed = fixture.client.step_script(first, None).await.unwrap();
+        let completed = fixture.client.step_script(&instance_id, first, None).await.unwrap();
         assert_eq!(completed, ScriptStepReply::Done {
             result: ScriptReturn::Value(ScriptValue::Object(ScriptObject::from([
                 ("id".into(), ScriptValue::String("123".into())),
@@ -104,10 +105,11 @@ async fn step_round_trips_use_bulk_while_primary_keeps_serving() {
 remote_fault_test! {
 async fn script_bulk_loss_does_not_replay_or_interrupt_primary() {
     in_both_directions(async |fixture| {
+        let instance_id = fixture.client.get_info(None).await.unwrap().instance_id;
         let primary = fixture.controller.current().unwrap();
         let mut requests = fixture.from_controller.observe("request", "script.step");
         let mut replies = fixture.from_worker.hold_bulk("result", "script.step");
-        let call = fixture.client.step_script(request("return 7"), None);
+        let call = fixture.client.step_script(&instance_id, request("return 7"), None);
         let loss = async {
             let sent = requests.recv().await.unwrap();
             assert_eq!(sent.session.lane, RpcLane::Bulk);
@@ -124,7 +126,7 @@ async fn script_bulk_loss_does_not_replay_or_interrupt_primary() {
         fixture.round_trip().await;
         assert_eq!(fixture.controller.current().unwrap().id, primary.id);
         assert!(requests.try_recv().is_err(), "a sent step was replayed");
-        let next = fixture.client.step_script(request("return false"), None).await.unwrap();
+        let next = fixture.client.step_script(&instance_id, request("return false"), None).await.unwrap();
         assert_eq!(next, ScriptStepReply::Done {
             result: ScriptReturn::Value(ScriptValue::Bool(false)), persist: None,
         });
@@ -135,6 +137,7 @@ async fn script_bulk_loss_does_not_replay_or_interrupt_primary() {
 remote_fault_test! {
 async fn script_rejects_forged_replies_without_disturbing_other_calls() {
     in_both_directions(async |fixture| {
+        let instance_id = fixture.client.get_info(None).await.unwrap().instance_id;
         let mut replies = fixture.from_worker.hold_bulk("result", "script.step");
         for value in [
             json!(r#"{"kind":"need","index":1,"call":{"kind":"chat_id"}}"#),
@@ -142,7 +145,7 @@ async fn script_rejects_forged_replies_without_disturbing_other_calls() {
             json!(r#"{"kind":"need","index":0,"call":{"kind":"chat_id","origin":"forged"}}"#),
             json!(" ".repeat(SCRIPT_MAX_STEP_BYTES + 1)),
         ] {
-            let call = fixture.client.step_script(request("return 1"), None);
+            let call = fixture.client.step_script(&instance_id, request("return 1"), None);
             let corrupt = async {
                 replies.recv().await.unwrap().release_edited(|frame| frame["value"] = value);
             };
@@ -154,7 +157,7 @@ async fn script_rejects_forged_replies_without_disturbing_other_calls() {
         drop(replies);
         fixture.round_trip().await;
         assert!(matches!(
-            fixture.client.step_script(request("return 1"), None).await.unwrap(),
+            fixture.client.step_script(&instance_id, request("return 1"), None).await.unwrap(),
             ScriptStepReply::Done { .. }
         ));
     }).await;
@@ -164,9 +167,10 @@ async fn script_rejects_forged_replies_without_disturbing_other_calls() {
 remote_fault_test! {
 async fn cancellation_drops_the_step_even_when_a_reply_is_in_flight() {
     in_both_directions(async |fixture| {
+        let instance_id = fixture.client.get_info(None).await.unwrap().instance_id;
         let signal = CancellationToken::new();
         let mut replies = fixture.from_worker.hold_bulk("result", "script.step");
-        let call = fixture.client.step_script(request("return 1"), Some(ExecutorCallOptions {
+        let call = fixture.client.step_script(&instance_id, request("return 1"), Some(ExecutorCallOptions {
             signal: Some(signal.clone()),
             ..Default::default()
         }));
@@ -184,12 +188,13 @@ async fn cancellation_drops_the_step_even_when_a_reply_is_in_flight() {
 remote_fault_test! {
 async fn waiting_for_bulk_cannot_move_a_step_to_a_replacement_parent() {
     in_both_directions(async |fixture| {
+        let instance_id = fixture.client.get_info(None).await.unwrap().instance_id;
         let old = fixture.controller.current().unwrap();
         let mut negotiation = fixture.from_controller.hold_bulk("request", "calls.reconcile");
         fixture.controller.bulk().unwrap().close(None);
         let held = negotiation.recv().await.unwrap();
         let mut requests = fixture.from_controller.observe("request", "script.step");
-        let mut step = Box::pin(fixture.client.step_script(request("return 3"), None));
+        let mut step = Box::pin(fixture.client.step_script(&instance_id, request("return 3"), None));
         assert!(futures::poll!(&mut step).is_pending());
         old.close(None);
         drop(held);
@@ -200,6 +205,35 @@ async fn waiting_for_bulk_cannot_move_a_step_to_a_replacement_parent() {
         let error = step.await.unwrap_err();
         assert_eq!(as_agent_call_error(error.as_ref()).unwrap().outcome, AgentDeliveryOutcome::NotDispatched);
         assert!(requests.try_recv().is_err(), "a step crossed the captured primary generation");
+    }).await;
+}
+}
+
+remote_fault_test! {
+async fn script_step_pinned_before_worker_restart_never_reaches_replacement() {
+    in_both_directions_with_restarts(|_, _| (), async |fixture, ()| {
+        let old = fixture.controller.current().unwrap();
+        let pinned = fixture.client.get_info(None).await.unwrap().instance_id;
+        let mut requests = fixture.from_controller.observe("request", "script.step");
+        fixture.stop_worker_for_restart().await;
+        let replacement = fixture.start_replacement_worker(|_, _| {}).await;
+        fixture.ready_after(Some(&old.id)).await;
+        let current = fixture.client.get_info(None).await.unwrap().instance_id;
+        assert_ne!(pinned, current);
+
+        let error = fixture.client.step_script(&pinned, request("return 17"), None).await.unwrap_err();
+        assert_eq!(as_agent_call_error(error.as_ref()).unwrap().outcome, AgentDeliveryOutcome::NotDispatched);
+        assert!(requests.try_recv().is_err(), "the replacement received the stale step");
+        assert_eq!(
+            fixture.client.step_script(&current, request("return 23"), None).await.unwrap(),
+            ScriptStepReply::Done {
+                result: ScriptReturn::Value(ScriptValue::Number(23.into())),
+                persist: None,
+            },
+        );
+        assert_eq!(requests.recv().await.unwrap().session.lane, RpcLane::Bulk);
+        assert!(requests.try_recv().is_err());
+        replacement.dispose().await;
     }).await;
 }
 }

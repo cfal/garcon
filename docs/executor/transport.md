@@ -516,9 +516,11 @@ queued in addition to the running step. A step uses a fresh VM and prior
 answers, never a saved continuation. The step deadline is at most ten seconds
 including controller acquisition, wire and worker waits. Cancellation,
 deadline expiry, lane loss and shutdown interrupt evaluation and release the
-VM. A reply is valid only for the captured worker and the Primary and Bulk
-sessions used to send it. The controller rejects replies with an unexpected
-profile, call index, state field or data size. No sent step is retried or
+VM. The caller supplies the worker instance it captured. The client rejects
+a mismatch before request encoding or Bulk acquisition. A reply is valid
+only for that worker and the Primary and Bulk sessions used to send it.
+The controller rejects replies with an unexpected profile, call index, state
+field or data size. No sent step is retried or
 reconciled on a replacement session, and there is no Primary or Local fallback.
 
 Every request carries a per-session sequence number, and the worker records the

@@ -684,6 +684,7 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
 
     async fn step_script(
         &self,
+        expected_instance_id: &str,
         request: ScriptStepRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ScriptStepReply> {
@@ -710,6 +711,11 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
             .filter(|session| session.rpc.active())
             .cloned()
             .ok_or_else(|| not_dispatched("Script step requires an active primary session"))?;
+        if primary.info.instance_id != expected_instance_id {
+            return Err(
+                not_dispatched("The executor restarted before the script step was sent.").into(),
+            );
+        }
         let signal = options
             .signal
             .as_ref()
@@ -722,7 +728,7 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
             signal: Some(signal),
             timeout_ms: Some((deadline - performance_now_ms()).ceil().max(1.0)),
             dispatch_deadline: Some(dispatch_deadline),
-            instance_id: Some(primary.info.instance_id.clone()),
+            instance_id: Some(expected_instance_id.to_owned()),
         };
         let mut bulk = self.sessions.acquire(RpcLane::Bulk, &held_options).await?;
         if !self.sessions.owns_script_sessions(&primary, &bulk.backing) {

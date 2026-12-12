@@ -116,6 +116,7 @@ pub trait ExecutionRuntimeApi {
     async fn get_info(&self, options: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo>;
     async fn step_script(
         &self,
+        _expected_instance_id: &str,
         _request: ScriptStepRequest,
         _options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ScriptStepReply> {
