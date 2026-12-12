@@ -152,7 +152,8 @@ coerced_names!(ChatSearchSnippetRole { User => "user", Assistant => "assistant",
 coerced_names!(ChatSearchFailureStage { Adoption => "adoption", Ledger => "ledger", Indexing => "indexing" });
 coerced_names!(ChatSearchFailureRecovery { SourceRequired => "source-required", IndexRetry => "index-retry", Unknown => "unknown" });
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ChatSearchSnippet {
     pub ordinal: u64,
     pub role: ChatSearchSnippetRole,
@@ -175,8 +176,8 @@ pub struct ChatSearchNavigateResponse {
     pub ordinal: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChatSearchResult {
     pub chat_id: String,
     pub transcript_view_id: String,
@@ -185,8 +186,8 @@ pub struct ChatSearchResult {
     pub snippets: Vec<ChatSearchSnippet>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChatSearchIndexStatus {
     pub indexed_chat_count: u64,
     pub pending_chat_count: u64,
@@ -198,8 +199,8 @@ pub struct ChatSearchIndexStatus {
     pub failed_chats_omitted_count: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChatSearchFailedChat {
     pub chat_id: String,
     pub transcript_view_id: Option<String>,
@@ -233,8 +234,8 @@ pub fn classify_chat_search_failure_recovery(
     ChatSearchFailureRecovery::Unknown
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChatSearchPage {
     pub offset: u64,
     pub limit: u64,
@@ -243,8 +244,8 @@ pub struct ChatSearchPage {
     pub next_offset: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChatSearchResponse {
     pub query: String,
     pub mode: ChatSearchResultMode,

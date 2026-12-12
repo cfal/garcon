@@ -161,13 +161,81 @@ pub struct ReadChatRequest {
     pub transcript_view_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", try_from = "ReadChatWindowInput")]
 pub struct ReadChatWindow {
     pub chat_id: ChatId,
     pub transcript_view_id: String,
     pub messages: Vec<TranscriptMessage>,
     pub truncated: bool,
+}
+
+impl ReadChatWindow {
+    pub fn matches_request(&self, request: &ReadChatRequest) -> bool {
+        let mut before = 0;
+        let mut after = 0;
+        let mut anchor = false;
+        let mut previous = 0.0;
+        for message in &self.messages {
+            let ordinal = message.ordinal.0;
+            if !garcon_js::is_safe_integer(ordinal) || ordinal <= previous {
+                return false;
+            }
+            previous = ordinal;
+            if let Some(target) = request.ordinal {
+                match (ordinal as u64).cmp(&target) {
+                    std::cmp::Ordering::Less => before += 1,
+                    std::cmp::Ordering::Equal => anchor = true,
+                    std::cmp::Ordering::Greater => after += 1,
+                }
+            }
+        }
+        self.chat_id == request.chat_id
+            && !self.transcript_view_id.is_empty()
+            && self.transcript_view_id.len() <= 512
+            && request
+                .transcript_view_id
+                .as_ref()
+                .is_none_or(|view| view == &self.transcript_view_id)
+            && if request.ordinal.is_some() {
+                anchor && before <= request.before && after <= request.after
+            } else {
+                self.messages.len() <= request.limit.unwrap_or(20) as usize
+            }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReadChatWindowInput {
+    chat_id: ChatId,
+    transcript_view_id: String,
+    messages: garcon_js::json::Opaque,
+    truncated: bool,
+}
+
+impl TryFrom<ReadChatWindowInput> for ReadChatWindow {
+    type Error = InvalidHistoryPage;
+
+    fn try_from(input: ReadChatWindowInput) -> Result<Self, Self::Error> {
+        let invalid = || InvalidHistoryPage::Field("window".into());
+        if input.transcript_view_id.is_empty()
+            || input.transcript_view_id.len() > 512
+            || input
+                .messages
+                .as_array()
+                .is_none_or(|items| items.len() > (2 * READ_CHAT_MAX_CONTEXT + 1) as usize)
+        {
+            return Err(invalid());
+        }
+        let messages = parse_transcript_messages(input.messages.as_value())?.ok_or_else(invalid)?;
+        Ok(Self {
+            chat_id: input.chat_id,
+            transcript_view_id: input.transcript_view_id,
+            messages,
+            truncated: input.truncated,
+        })
+    }
 }
 
 pub fn parse_read_chat_window(

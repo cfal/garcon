@@ -1,9 +1,11 @@
-use garcon_contract::script::{ScriptCall, ScriptCallResult};
+use garcon_contract::chat_search::parse_chat_search_response;
+use garcon_contract::chat_types::ChatMessage;
+use garcon_contract::script::{SCRIPT_MAX_DEPTH, ScriptCall, ScriptCallResult};
 use garcon_contract::ticket_commands::TicketReadPayload;
-use garcon_contract::workspace_reads::ListChatsPage;
+use garcon_contract::workspace_reads::{ListChatsPage, ReadChatWindow};
 use mlua::{Lua, Value};
 use serde::Serialize;
-use serde_json::Value as Json;
+use serde_json::{Value as Json, json};
 
 use crate::codec::to_lua;
 
@@ -54,6 +56,19 @@ pub(crate) fn answer_value(
         {
             projected(lua, page)
         }
+        (Call::SearchTranscripts(request), Answer::SearchTranscripts(page)) => {
+            let mut page = serde_json::to_value(page).map_err(mlua::Error::external)?;
+            parse_chat_search_response(&request.index_request(), &page)
+                .map_err(mlua::Error::external)?;
+            if let Some(fields) = page.as_object_mut() {
+                fields.remove("mode");
+                fields.remove("snippetLimit");
+            }
+            to_lua(lua, &project(page), "unexpected null in search result")
+        }
+        (Call::ReadChat(request), Answer::ReadChat(window)) if window.matches_request(request) => {
+            read_window(lua, window)
+        }
         (Call::TicketWrite { .. }, Answer::TicketWrite(receipt)) => projected(lua, receipt),
         (
             Call::TicketRead {
@@ -77,6 +92,68 @@ pub(crate) fn answer_value(
             Answer::TicketHistory(page),
         ) => projected(lua, page),
         _ => Err(mlua::Error::runtime("host result does not match its call")),
+    }
+}
+
+fn read_window(lua: &Lua, window: &ReadChatWindow) -> mlua::Result<Value> {
+    let rows = window
+        .messages
+        .iter()
+        .map(|row| {
+            let mut message = serde_json::to_value(&row.message).map_err(mlua::Error::external)?;
+            if let Some(fields) = message.as_object_mut() {
+                match &row.message {
+                    ChatMessage::CommandOutput(output) if output.context.is_none() => {
+                        fields.remove("context");
+                    }
+                    ChatMessage::CommandResult(command) => {
+                        if let Some(result) = fields.get_mut("result").and_then(Json::as_object_mut)
+                        {
+                            if command.result.exit_code.is_none() {
+                                result.remove("exitCode");
+                            }
+                            if command.result.signal.is_none() {
+                                result.remove("signal");
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !plain_data(&message, 3) {
+                garcon_js::json::drop_value(message);
+                return Err(mlua::Error::runtime(
+                    "transcript result cannot be represented as script data",
+                ));
+            }
+            let ordinal = serde_json::to_value(row.ordinal).map_err(mlua::Error::external)?;
+            Ok(Json::Object(
+                [("ordinal".into(), ordinal), ("message".into(), message)]
+                    .into_iter()
+                    .collect(),
+            ))
+        })
+        .collect::<mlua::Result<Vec<_>>>()?;
+    let data = json!({
+        "chat_id": window.chat_id,
+        "transcript_view_id": window.transcript_view_id,
+        "messages": rows,
+        "truncated": window.truncated,
+    });
+    to_lua(lua, &data, "unexpected null in transcript result")
+}
+
+fn plain_data(value: &Json, depth: usize) -> bool {
+    match value {
+        Json::Array(items) => {
+            depth < SCRIPT_MAX_DEPTH && items.iter().all(|v| plain_data(v, depth + 1))
+        }
+        Json::Object(fields) => {
+            depth < SCRIPT_MAX_DEPTH && fields.values().all(|v| plain_data(v, depth + 1))
+        }
+        Json::Null => false,
+        Json::Number(number) => !number.is_u64() || number.as_i64().is_some(),
+        Json::Bool(_) | Json::String(_) => true,
     }
 }
 

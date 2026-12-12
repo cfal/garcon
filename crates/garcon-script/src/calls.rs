@@ -1,5 +1,8 @@
 use garcon_contract::chat_id::ChatId;
 use garcon_contract::chat_row_contracts::parse_chat_row_title;
+use garcon_contract::chat_search::{
+    CHAT_SEARCH_DEFAULT_PAGE_SIZE, CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT, ChatSearchSort,
+};
 use garcon_contract::executors::is_executor_id;
 use garcon_contract::garcon_agent_request::is_agent_reference;
 use garcon_contract::garcon_commands::{
@@ -9,7 +12,8 @@ use garcon_contract::garcon_schedule::parse_garcon_schedule_fields;
 use garcon_contract::garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES;
 use garcon_contract::script::{
     SCRIPT_MAX_DEPTH, SCRIPT_MAX_VALUE_BYTES, ScriptCall, ScriptResumeAgent, ScriptSchedule,
-    ScriptSendMessage, ScriptStartAgent, ScriptStopAgent, script_fits_encoded,
+    ScriptSendMessage, ScriptStartAgent, ScriptStopAgent, accepts_script_read,
+    accepts_script_search, script_fits_encoded,
 };
 use garcon_contract::ticket_commands::{
     TicketAction, TicketReadPayload, parse_markup_ticket_mutation_payload,
@@ -18,7 +22,9 @@ use garcon_contract::ticket_query::{
     parse_ticket_history_query, parse_ticket_list_query, parse_ticket_read_query,
 };
 use garcon_contract::ticket_validation::ticket_ref;
-use garcon_contract::workspace_reads::{LIST_CHATS_MAX_LIMIT, ListChatsRequest};
+use garcon_contract::workspace_reads::{
+    LIST_CHATS_MAX_LIMIT, ListChatsRequest, ReadChatRequest, SearchTranscriptsRequest,
+};
 use mlua::{AnyUserData, Lua, MultiValue, UserData, Value};
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
@@ -34,6 +40,8 @@ pub(crate) const CALLS: &[&str] = &[
     "schedule",
     "children",
     "list_chats",
+    "search_transcripts",
+    "read_chat",
 ];
 
 pub(crate) struct Clear;
@@ -176,6 +184,36 @@ pub(crate) fn parse_call(lua: &Lua, name: &str, mut args: MultiValue) -> Option<
                 offset: page.offset,
             })
         }
+        "search_transcripts" if (1..=2).contains(&args.len()) => {
+            let query = string(args.pop_front()?, 16 << 10)?;
+            let opts: SearchOptions = options(lua, args.pop_front())?;
+            let request = SearchTranscriptsRequest {
+                query,
+                filter: opts.filter,
+                sort: ChatSearchSort::Relevance,
+                offset: opts.offset,
+                limit: opts.limit,
+                snippet_limit: opts.snippet_limit,
+            };
+            ScriptCall::SearchTranscripts(accepts_script_search(&request).then_some(request)?)
+        }
+        "read_chat" if (1..=2).contains(&args.len()) => {
+            let chat_id = chat_id(args.pop_front()?)?;
+            let opts: ReadOptions = options(lua, args.pop_front())?;
+            if opts.ordinal.is_none() && (opts.before.is_some() || opts.after.is_some()) {
+                return None;
+            }
+            let request = ReadChatRequest {
+                chat_id,
+                ordinal: opts.ordinal,
+                before: opts.before.unwrap_or(0),
+                after: opts.after.unwrap_or(0),
+                limit: opts.limit,
+                included_categories: Vec::new(),
+                transcript_view_id: opts.transcript_view_id,
+            };
+            ScriptCall::ReadChat(accepts_script_read(&request).then_some(request)?)
+        }
         _ if args.len() == 1 => {
             let verb = name.strip_prefix("tickets.")?;
             let action = TicketAction::from_wire(&verb.replace('_', "-"))?;
@@ -299,6 +337,36 @@ struct ListOptions {
 
 fn default_limit() -> u32 {
     50
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SearchOptions {
+    filter: Option<String>,
+    #[serde(default)]
+    offset: u64,
+    #[serde(default = "default_search_limit")]
+    limit: u32,
+    #[serde(default = "default_snippet_limit")]
+    snippet_limit: u32,
+}
+
+fn default_search_limit() -> u32 {
+    CHAT_SEARCH_DEFAULT_PAGE_SIZE as u32
+}
+
+fn default_snippet_limit() -> u32 {
+    CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT as u32
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadOptions {
+    ordinal: Option<u64>,
+    before: Option<u32>,
+    after: Option<u32>,
+    limit: Option<u32>,
+    transcript_view_id: Option<String>,
 }
 
 fn ticket_call(lua: &Lua, action: TicketAction, args: Value) -> Option<ScriptCall> {

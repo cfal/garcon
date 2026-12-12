@@ -164,6 +164,11 @@ pub enum ScriptCall {
         offset: u64,
     },
     ListChats(crate::workspace_reads::ListChatsRequest),
+    SearchTranscripts(
+        #[serde(deserialize_with = "search_transcripts")]
+        crate::workspace_reads::SearchTranscriptsRequest,
+    ),
+    ReadChat(#[serde(deserialize_with = "read_chat")] crate::workspace_reads::ReadChatRequest),
     TicketWrite {
         #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
         reference: Option<String>,
@@ -183,6 +188,65 @@ fn ticket_mutation<'de, D: Deserializer<'de>>(
     let value = serde_json::Value::deserialize(deserializer)?;
     crate::ticket_commands::parse_markup_ticket_mutation_payload(&value)
         .map_err(serde::de::Error::custom)
+}
+
+pub fn accepts_script_search(input: &crate::workspace_reads::SearchTranscriptsRequest) -> bool {
+    use crate::chat_search::{
+        CHAT_SEARCH_MAX_OFFSET, CHAT_SEARCH_MAX_PAGE_SIZE, CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT,
+        ChatSearchSort,
+    };
+    input.query.len() <= 16 << 10
+        && input.query.encode_utf16().count() <= 4096
+        && !garcon_js::trim(&input.query).is_empty()
+        && input
+            .filter
+            .as_ref()
+            .is_none_or(|filter| filter.len() <= 4096)
+        && input.sort == ChatSearchSort::Relevance
+        && input.offset <= CHAT_SEARCH_MAX_OFFSET
+        && (1..=CHAT_SEARCH_MAX_PAGE_SIZE).contains(&u64::from(input.limit))
+        && (1..=CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT).contains(&(input.snippet_limit as usize))
+}
+
+fn search_transcripts<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<crate::workspace_reads::SearchTranscriptsRequest, D::Error> {
+    let input = crate::workspace_reads::SearchTranscriptsRequest::deserialize(deserializer)?;
+    accepts_script_search(&input)
+        .then_some(input)
+        .ok_or_else(|| serde::de::Error::custom("invalid script transcript search"))
+}
+
+pub fn accepts_script_read(input: &crate::workspace_reads::ReadChatRequest) -> bool {
+    use crate::workspace_reads::READ_CHAT_MAX_CONTEXT;
+    input.included_categories.is_empty()
+        && input.transcript_view_id.as_ref().is_none_or(|view| {
+            !view.trim().is_empty() && view.len() <= 512 && !view.chars().any(char::is_control)
+        })
+        && match input.ordinal {
+            Some(ordinal) => {
+                (1..9_007_199_254_740_991).contains(&ordinal)
+                    && input.limit.is_none()
+                    && input.before <= READ_CHAT_MAX_CONTEXT
+                    && input.after <= READ_CHAT_MAX_CONTEXT
+            }
+            None => {
+                input.before == 0
+                    && input.after == 0
+                    && input
+                        .limit
+                        .is_none_or(|limit| (1..=READ_CHAT_MAX_CONTEXT).contains(&limit))
+            }
+        }
+}
+
+fn read_chat<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<crate::workspace_reads::ReadChatRequest, D::Error> {
+    let input = crate::workspace_reads::ReadChatRequest::deserialize(deserializer)?;
+    accepts_script_read(&input)
+        .then_some(input)
+        .ok_or_else(|| serde::de::Error::custom("invalid script transcript window"))
 }
 
 impl ScriptCall {
@@ -231,6 +295,8 @@ pub enum ScriptCallResult {
     Schedule(ScriptScheduledPrompt),
     Children(crate::workspace_reads::ListChatsPage),
     ListChats(crate::workspace_reads::ListChatsPage),
+    SearchTranscripts(Box<crate::chat_search::ChatSearchResponse>),
+    ReadChat(crate::workspace_reads::ReadChatWindow),
     TicketWrite(crate::garcon_ticket_result::TicketMutationReceipt),
     TicketList(crate::tickets::TicketPage),
     TicketRead(Box<crate::tickets::TicketDetail>),
