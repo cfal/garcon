@@ -619,7 +619,7 @@ pub struct ReconcileRequest {
     pub settlement: Settlement,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WorkspaceSettlementRequest {
     pub run_id: String,
     pub operation_id: String,

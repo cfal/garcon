@@ -1,7 +1,5 @@
 use garcon_contract::workflow_workspace::{
-    MAX_WORKFLOW_CHAT_PAGE, MAX_WORKFLOW_WORKSPACE_RESULT_BYTES,
-    WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID, WORKFLOW_LIST_CHATS_ACTION_ID, WorkflowWorkspaceCall,
-    WorkflowWorkspaceResult,
+    MAX_WORKFLOW_WORKSPACE_RESULT_BYTES, WorkflowWorkspaceCall, WorkflowWorkspaceResult,
 };
 
 use super::{
@@ -11,18 +9,9 @@ use super::{
 };
 
 pub(super) fn call(action_id: &str, encoded: &str) -> FaultResult<WorkflowWorkspaceCall> {
-    let call = garcon_js::json::from_str(encoded)
+    let call: WorkflowWorkspaceCall = garcon_js::json::from_str(encoded)
         .map_err(|_| invalid("A workspace operation requires a supported typed call."))?;
-    let valid = match &call {
-        WorkflowWorkspaceCall::ListChats { limit, .. } => {
-            action_id == WORKFLOW_LIST_CHATS_ACTION_ID
-                && (1..=MAX_WORKFLOW_CHAT_PAGE).contains(limit)
-        }
-        WorkflowWorkspaceCall::CaptureCheckpoint { .. } => {
-            action_id == WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID
-        }
-    };
-    if !valid {
+    if action_id != call.action_id() || !call.is_valid() {
         return Err(invalid(
             "The workspace call does not match the operation name or limits.",
         ));
@@ -40,7 +29,12 @@ pub(super) fn settlement(
         ));
     }
     match (&request.result, &request.checkpoint) {
-        (WorkflowWorkspaceResult::ListChats { .. }, None) => {}
+        (
+            WorkflowWorkspaceResult::ListChats { .. }
+            | WorkflowWorkspaceResult::SearchTranscripts { .. }
+            | WorkflowWorkspaceResult::ReadChat { .. },
+            None,
+        ) => {}
         (
             WorkflowWorkspaceResult::CaptureCheckpoint {
                 chat_id,

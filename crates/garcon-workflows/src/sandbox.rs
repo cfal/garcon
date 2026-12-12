@@ -4,17 +4,22 @@ use std::rc::Rc;
 
 use garcon_contract::{
     chat_id::ChatId,
+    chat_search::{
+        CHAT_SEARCH_DEFAULT_PAGE_SIZE, CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT, ChatSearchSort,
+    },
     workflow_workspace::{MAX_WORKFLOW_CHAT_PAGE, WorkflowWorkspaceCall},
     workflows::{
         WORKFLOW_INPUT_JSON_MAX_BYTES, WorkflowActionKind, WorkflowData, WorkflowSourceRef,
         workflow_data_json, workflow_due_at_ms,
     },
+    workspace_reads::{ReadChatRequest, SearchTranscriptsRequest},
 };
 use garcon_script::budget::{Budget, VmLimits};
 use garcon_script::keys::{EntriesError, sorted_entries};
 use garcon_script::sandbox::{load_prelude, new_lua, prelude_functions};
 use mlua::AnyUserData;
 use mlua::{Function, Lua, Table, UserData, UserDataFields, Value as LuaValue};
+use serde::Deserialize;
 
 use crate::bundle::Bundle;
 use crate::data::{Converter, Purpose};
@@ -358,6 +363,13 @@ fn capture_function(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Function> {
                         source: host.source_ref(lua),
                     }
                 }
+                "read_chat" | "search_transcripts" if !host.bundle.semantics_version().is_v1() => {
+                    host.require_phase(lua, Phase::Run, &method)?;
+                    Request::Workspace {
+                        call: capture_workspace_read(lua, &host, &method, &first, &second)?,
+                        source: host.source_ref(lua),
+                    }
+                }
                 "checkpoint" if !host.bundle.semantics_version().is_v1() => {
                     host.require_phase(lua, Phase::Run, "wf:checkpoint")?;
                     run_receiver(lua, &host, &receiver, "checkpoint")?;
@@ -421,6 +433,79 @@ fn capture_list_chats(
         limit,
         offset,
     })
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadOptions {
+    ordinal: Option<u64>,
+    before: Option<u32>,
+    after: Option<u32>,
+    limit: Option<u32>,
+    transcript_view_id: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SearchOptions {
+    filter: Option<String>,
+    offset: Option<u64>,
+    limit: Option<u32>,
+    snippet_limit: Option<u32>,
+}
+
+fn capture_workspace_read(
+    lua: &Lua,
+    host: &Host,
+    method: &str,
+    first: &LuaValue,
+    second: &LuaValue,
+) -> mlua::Result<WorkflowWorkspaceCall> {
+    let invalid = || host.located(lua, format!("invalid {method} arguments"));
+    let LuaValue::String(text) = first else {
+        return Err(invalid());
+    };
+    if text.as_bytes().len() > 16 * 1024 {
+        return Err(invalid());
+    }
+    let text = text.to_str().map_err(|_| invalid())?;
+    let options = serde_json::Value::Object(
+        host.convert_record(lua, second, method)?
+            .into_iter()
+            .collect(),
+    );
+    let call = if method == "read_chat" {
+        let opts: ReadOptions = serde_json::from_value(options).map_err(|_| invalid())?;
+        if opts.ordinal.is_none() && (opts.before.is_some() || opts.after.is_some()) {
+            return Err(invalid());
+        }
+        WorkflowWorkspaceCall::ReadChat {
+            request: ReadChatRequest {
+                chat_id: ChatId::parse_str(&text).map_err(|_| invalid())?,
+                ordinal: opts.ordinal,
+                before: opts.before.unwrap_or(0),
+                after: opts.after.unwrap_or(0),
+                limit: opts.limit,
+                transcript_view_id: opts.transcript_view_id,
+                included_categories: Vec::new(),
+            },
+        }
+    } else {
+        let opts: SearchOptions = serde_json::from_value(options).map_err(|_| invalid())?;
+        WorkflowWorkspaceCall::SearchTranscripts {
+            request: SearchTranscriptsRequest {
+                query: text.to_string(),
+                filter: opts.filter,
+                sort: ChatSearchSort::Relevance,
+                offset: opts.offset.unwrap_or(0),
+                limit: opts.limit.unwrap_or(CHAT_SEARCH_DEFAULT_PAGE_SIZE as u32),
+                snippet_limit: opts
+                    .snippet_limit
+                    .unwrap_or(CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT as u32),
+            },
+        }
+    };
+    call.is_valid().then_some(call).ok_or_else(invalid)
 }
 
 fn run_receiver(lua: &Lua, host: &Host, receiver: &LuaValue, method: &str) -> mlua::Result<()> {
@@ -726,6 +811,14 @@ if host.workflow_v2 then
   end
   env.list_chats = function(options)
     capture("list_chats", nil, options, nil)
+    return yield()
+  end
+  env.read_chat = function(chat_id, options)
+    capture("read_chat", nil, chat_id, options)
+    return yield()
+  end
+  env.search_transcripts = function(query, options)
+    capture("search_transcripts", nil, query, options)
     return yield()
   end
 end

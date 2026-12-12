@@ -1,12 +1,21 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{chat_id::ChatId, chat_types::ChatProcessingPhase, executors::ExecutorId};
+use crate::{
+    chat_id::ChatId,
+    chat_search::{ChatSearchResponse, parse_chat_search_response},
+    chat_types::ChatProcessingPhase,
+    executors::ExecutorId,
+    script::{accepts_script_read, accepts_script_search},
+    workspace_reads::{ReadChatRequest, ReadChatWindow, SearchTranscriptsRequest},
+};
 
 pub const MAX_WORKFLOW_CHAT_PAGE: u32 = 100;
 pub const MAX_WORKFLOW_CHAT_FILTER_BYTES: usize = 512;
 pub const MAX_WORKFLOW_WORKSPACE_RESULT_BYTES: usize = 64 * 1024;
 pub const WORKFLOW_LIST_CHATS_ACTION_ID: &str = "workspace:list_chats";
 pub const WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID: &str = "wf:checkpoint";
+pub const WORKFLOW_SEARCH_ACTION_ID: &str = "workspace:search_transcripts";
+pub const WORKFLOW_READ_ACTION_ID: &str = "workspace:read_chat";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -25,9 +34,15 @@ pub enum WorkflowWorkspaceCall {
     CaptureCheckpoint {
         chat_id: ChatId,
     },
+    SearchTranscripts {
+        request: SearchTranscriptsRequest,
+    },
+    ReadChat {
+        request: ReadChatRequest,
+    },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -42,6 +57,12 @@ pub enum WorkflowWorkspaceResult {
     CaptureCheckpoint {
         chat_id: ChatId,
         checkpoint_id: String,
+    },
+    SearchTranscripts {
+        page: Box<ChatSearchResponse>,
+    },
+    ReadChat {
+        window: ReadChatWindow,
     },
 }
 
@@ -68,7 +89,33 @@ pub struct WorkflowPage {
 }
 
 impl WorkflowWorkspaceCall {
+    pub fn action_id(&self) -> &'static str {
+        match self {
+            Self::ListChats { .. } => WORKFLOW_LIST_CHATS_ACTION_ID,
+            Self::CaptureCheckpoint { .. } => WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID,
+            Self::SearchTranscripts { .. } => WORKFLOW_SEARCH_ACTION_ID,
+            Self::ReadChat { .. } => WORKFLOW_READ_ACTION_ID,
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::ListChats { limit, filter, .. } => {
+                (1..=MAX_WORKFLOW_CHAT_PAGE).contains(limit)
+                    && filter
+                        .as_ref()
+                        .is_none_or(|filter| filter.len() <= MAX_WORKFLOW_CHAT_FILTER_BYTES)
+            }
+            Self::CaptureCheckpoint { .. } => true,
+            Self::SearchTranscripts { request } => accepts_script_search(request),
+            Self::ReadChat { request } => accepts_script_read(request),
+        }
+    }
+
     pub fn accepts(&self, result: &WorkflowWorkspaceResult) -> bool {
+        if !self.is_valid() {
+            return false;
+        }
         match (self, result) {
             (
                 Self::ListChats { limit, offset, .. },
@@ -79,8 +126,7 @@ impl WorkflowWorkspaceCall {
                 };
                 let end = offset.saturating_add(count);
                 let page_end = offset.saturating_add(*limit);
-                (1..=MAX_WORKFLOW_CHAT_PAGE).contains(limit)
-                    && page.limit == *limit
+                page.limit == *limit
                     && page.offset == *offset
                     && count <= *limit
                     && count <= page.total.saturating_sub(*offset)
@@ -99,6 +145,15 @@ impl WorkflowWorkspaceCall {
                     checkpoint_id,
                 },
             ) => chat_id == actual && !checkpoint_id.is_empty() && checkpoint_id.len() <= 1024,
+            (Self::ReadChat { request }, WorkflowWorkspaceResult::ReadChat { window }) => {
+                window.matches_request(request)
+            }
+            (
+                Self::SearchTranscripts { request },
+                WorkflowWorkspaceResult::SearchTranscripts { page },
+            ) => serde_json::to_value(page).is_ok_and(|value| {
+                parse_chat_search_response(&request.index_request(), &value).is_ok()
+            }),
             _ => false,
         }
     }

@@ -45,6 +45,12 @@ Capture is refused if there is no exact forkable point. Both operations record
 their result once; replay does not re-list chats or capture a newer tip.
 Simulation needs explicit workspace fixtures for both.
 
+`search_transcripts(query, options)` uses the workspace search index and
+returns a bounded page with index coverage. `read_chat(chat_id, options)`
+returns a bounded tail or a window around `ordinal`, with the exact
+`transcript_view_id`. You can pin that view in the request. Replay uses the
+recorded page or window even if the transcript or search index changes.
+
 `start_agent(declared_agent, data)` starts the declared agent with its
 approved settings and charges one launch. Unlike `:run`, it returns
 `{chat_id, turn_id}` as soon as the exact admission is recorded, not when

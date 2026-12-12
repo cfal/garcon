@@ -665,6 +665,42 @@ end }"#;
 }
 
 #[test]
+fn v2_transcript_read_replays_only_the_requested_view() {
+    let source = r#"
+return workflow { name = "Stored window", run = function()
+  local window = read_chat("1700000000000001", {limit=1, transcript_view_id="sample-view"})
+  return {view = window.transcript_view_id, count = #window.messages}
+end }"#;
+    let scenario = |view| {
+        let mut input = request(
+            source,
+            json!({}),
+            json!([fixture(
+                &[],
+                "workspace:read_chat",
+                1,
+                json!({
+                    "workspace":{"result":{"kind":"readChat","window":{
+                        "chatId":"1700000000000001", "transcriptViewId":view, "messages":[], "truncated":false,
+                    }}}
+                })
+            )]),
+        );
+        input.bundle.semantics_version = WorkflowSemanticsVersion::V2;
+        input
+    };
+    let result = simulate(&scenario("sample-view"));
+    assert_status(&result.response, WorkflowSimulationStatus::Completed);
+    assert_eq!(
+        result.response.result,
+        Some(json!({"view":"sample-view","count":0}))
+    );
+    let other = simulate(&scenario("different-view"));
+    assert_status(&other.response, WorkflowSimulationStatus::Invalid);
+    assert!(other.response.result.is_none());
+}
+
+#[test]
 fn v2_admission_only_uses_synthetic_receipts_and_no_checkpoint() {
     let mut scenario = request(
         r#"

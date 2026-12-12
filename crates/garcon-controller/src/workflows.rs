@@ -323,6 +323,8 @@ fn compose_live(
             registry: registry.clone(),
             projector: chats.execution.start_commands.projector.projector.clone(),
             forks: chats.fork_handoff.fork.clone(),
+            pages: chats.transcript_reader(),
+            search: chats.workflow_search_index(),
         }),
         managed,
         admission: Rc::new(WorkspaceLaunchAdmission { launch }) as Rc<dyn LaunchAdmission>,

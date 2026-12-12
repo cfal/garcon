@@ -4,8 +4,9 @@ use async_trait::async_trait;
 use garcon_base::domain_error::DomainError;
 use garcon_chats::{
     chat_list_projector::ChatListProjector,
+    chat_message_reader::TranscriptPageReader,
     store::ChatRegistry,
-    workspace_reads::{ChatListAccess, list_chats},
+    workspace_reads::{ChatListAccess, ChatSearchDep, list_chats, read_chat, search_transcripts},
 };
 use garcon_contract::{
     executors::effective_executor_id,
@@ -45,7 +46,15 @@ pub(crate) struct WorkspaceWorkflowAdapter {
     pub(crate) registry: Rc<ChatRegistry>,
     pub(crate) projector: Rc<ChatListProjector>,
     pub(crate) forks: Rc<ForkCommands>,
+    pub(crate) pages: Rc<dyn TranscriptPageReader>,
+    pub(crate) search: Rc<dyn ChatSearchDep>,
 }
+
+const WORKSPACE_READ_LIMIT: usize = MAX_WORKFLOW_WORKSPACE_RESULT_BYTES - 64;
+const WORKSPACE_READ_ACCESS: ChatListAccess<'static> = ChatListAccess {
+    executor_id: None,
+    transcript_previews: false,
+};
 
 impl WorkflowDriver {
     pub(super) async fn drive_workspace(
@@ -215,11 +224,8 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                         limit: *limit,
                         offset: u64::from(*offset),
                     },
-                    ChatListAccess {
-                        executor_id: None,
-                        transcript_previews: false,
-                    },
-                    MAX_WORKFLOW_WORKSPACE_RESULT_BYTES - 64,
+                    WORKSPACE_READ_ACCESS,
+                    WORKSPACE_READ_LIMIT,
                     signal,
                 )
                 .await?;
@@ -267,6 +273,34 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                         checkpoint_id: checkpoint_id.into(),
                     },
                     Some(capture),
+                ))
+            }
+            WorkflowWorkspaceCall::ReadChat { request } => {
+                let window = read_chat(
+                    &self.registry,
+                    self.pages.as_ref(),
+                    request,
+                    WORKSPACE_READ_ACCESS,
+                    WORKSPACE_READ_LIMIT,
+                    signal,
+                )
+                .await?;
+                Ok((WorkflowWorkspaceResult::ReadChat { window }, None))
+            }
+            WorkflowWorkspaceCall::SearchTranscripts { request } => {
+                let result = search_transcripts(
+                    (&self.registry, &self.projector, self.search.as_ref()),
+                    request,
+                    WORKSPACE_READ_ACCESS,
+                    WORKSPACE_READ_LIMIT,
+                    signal,
+                )
+                .await?;
+                Ok((
+                    WorkflowWorkspaceResult::SearchTranscripts {
+                        page: Box::new(result.search),
+                    },
+                    None,
                 ))
             }
         }

@@ -650,6 +650,12 @@ impl StartedChatSurface {
         self.reader.clone()
     }
 
+    pub(crate) fn workflow_search_index(
+        &self,
+    ) -> Rc<dyn garcon_chats::workspace_reads::ChatSearchDep> {
+        self.search.index.clone()
+    }
+
     pub(crate) fn repair_metadata(&self, workspace: &Path) {
         let wiring = self.wiring.clone();
         let logger = self.logger.clone();

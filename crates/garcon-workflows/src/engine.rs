@@ -5,7 +5,7 @@ use garcon_contract::garcon_workflow_signal::{WORKFLOW_SIGNAL_KEY_MAX_BYTES, is_
 use garcon_contract::script::script_fits_encoded;
 use garcon_contract::workflow_workspace::{
     MAX_WORKFLOW_WORKSPACE_RESULT_BYTES, WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID,
-    WORKFLOW_LIST_CHATS_ACTION_ID, WorkflowWorkspaceCall, WorkflowWorkspaceResult,
+    WorkflowWorkspaceCall, WorkflowWorkspaceResult,
 };
 use garcon_contract::workflows::{
     WORKFLOW_TIMER_ACTION_ID, WorkflowActionKind, WorkflowCause, WorkflowData, WorkflowDiagnostic,
@@ -301,6 +301,46 @@ fn workspace_list_value(
         pagination["next_offset"] = json!(next);
     }
     json!({ "items": items, "page": pagination })
+}
+
+fn workspace_read_value(value: Value, recase: bool, remaining_depth: usize) -> Option<Value> {
+    if remaining_depth == 0 {
+        garcon_js::json::drop_value(value);
+        return None;
+    }
+    Some(match value {
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .filter(|(_, value)| !value.is_null())
+                .map(|(key, value)| {
+                    let recase_children = recase && key != "message";
+                    let key = if recase {
+                        key.chars()
+                            .fold(String::with_capacity(key.len()), |mut key, ch| {
+                                if ch.is_ascii_uppercase() {
+                                    key.push('_');
+                                }
+                                key.push(ch.to_ascii_lowercase());
+                                key
+                            })
+                    } else {
+                        key
+                    };
+                    workspace_read_value(value, recase_children, remaining_depth - 1)
+                        .map(|value| (key, value))
+                })
+                .collect::<Option<_>>()?,
+        ),
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|value| workspace_read_value(value, recase, remaining_depth - 1))
+                .collect::<Option<_>>()?,
+        ),
+        Value::Null => return None,
+        other => other,
+    })
 }
 
 pub(crate) fn observation_kind_name(kind: WorkflowObservationKind) -> &'static str {
@@ -825,12 +865,7 @@ impl Engine {
                 );
             }
             Request::Workspace { call, source } => {
-                let action_id = match call {
-                    WorkflowWorkspaceCall::ListChats { .. } => WORKFLOW_LIST_CHATS_ACTION_ID,
-                    WorkflowWorkspaceCall::CaptureCheckpoint { .. } => {
-                        WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID
-                    }
-                };
+                let action_id = call.action_id();
                 let data = match serde_json::to_value(call) {
                     Ok(Value::Object(data)) => data.into_iter().collect(),
                     _ => {
@@ -1320,6 +1355,53 @@ impl Engine {
                             attempt,
                             workspace_list_value(items, page),
                         )
+                    }
+                    WorkflowWorkspaceResult::ReadChat { .. }
+                    | WorkflowWorkspaceResult::SearchTranscripts { .. } => {
+                        if entry.checkpoint.is_some() {
+                            return Err(Rejection::new(
+                                DiagnosticCode::ObservationRejected,
+                                "A workspace read cannot carry a checkpoint.",
+                            ));
+                        }
+                        let result = match result {
+                            WorkflowWorkspaceResult::ReadChat { window } => {
+                                serde_json::to_value(window)
+                            }
+                            WorkflowWorkspaceResult::SearchTranscripts { page } => {
+                                serde_json::to_value(page).map(|mut result| {
+                                    if let Some(fields) = result.as_object_mut() {
+                                        fields.remove("mode");
+                                        fields.remove("snippetLimit");
+                                    }
+                                    result
+                                })
+                            }
+                            _ => {
+                                return Err(Rejection::new(
+                                    DiagnosticCode::ObservationRejected,
+                                    "Unexpected workspace read result.",
+                                ));
+                            }
+                        }
+                        .map_err(|_| {
+                            Rejection::new(
+                                DiagnosticCode::ObservationRejected,
+                                "Could not encode the workspace read result.",
+                            )
+                        })?;
+                        let value = workspace_read_value(
+                            result,
+                            true,
+                            garcon_contract::workflows::WORKFLOW_DATA_MAX_DEPTH,
+                        )
+                        .ok_or_else(|| {
+                            Rejection::new(
+                                DiagnosticCode::ObservationRejected,
+                                "The workspace read cannot be represented as workflow data.",
+                            )
+                        })?;
+                        self.complete_host_operation(index, attempt, value)
                     }
                     WorkflowWorkspaceResult::CaptureCheckpoint {
                         chat_id,

@@ -1,4 +1,6 @@
 import type { JsonObject, JsonValue } from './json.js';
+import type { ChatSearchResponse } from './chat-search.js';
+import type { ChatMessage } from './chat-types.js';
 import type { PermissionMode, ThinkingMode } from './chat-modes.js';
 import type { ScriptPermissions } from './script-permissions.js';
 
@@ -93,7 +95,14 @@ export type WorkflowWorkspaceResult = {
   kind: 'listChats';
   items: WorkflowWorkspaceChat[];
   page: WorkflowWorkspacePage;
-} | { kind: 'captureCheckpoint'; chatId: string; checkpointId: string };
+} | { kind: 'captureCheckpoint'; chatId: string; checkpointId: string }
+  | { kind: 'searchTranscripts'; page: ChatSearchResponse }
+  | { kind: 'readChat'; window: {
+      chatId: string;
+      transcriptViewId: string;
+      messages: { ordinal: number; message: ChatMessage }[];
+      truncated: boolean;
+    } };
 
 export type WorkflowObservation =
   | { agent: { text: string } }
