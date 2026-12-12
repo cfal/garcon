@@ -107,6 +107,31 @@ pub async fn publish_atomic_bytes(
     signal: Option<&CancellationToken>,
     random_uuid: impl FnOnce() -> Uuid,
 ) -> Result<(), CliError> {
+    reserve_document(input, temporary_suffix, random_uuid)
+        .await?
+        .publish(content, force, signal)
+        .await
+}
+
+pub(crate) struct ReservedDocument<'a> {
+    input: DocumentOutput<'a>,
+    file: fs::File,
+    temporary_path: TemporaryPath,
+}
+
+struct TemporaryPath(String);
+
+impl Drop for TemporaryPath {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+pub(crate) async fn reserve_document<'a>(
+    input: DocumentOutput<'a>,
+    temporary_suffix: &str,
+    random_uuid: impl FnOnce() -> Uuid,
+) -> Result<ReservedDocument<'a>, CliError> {
     let temporary_path = native::join(&[
         &native::dirname(input.output_path),
         &format!(
@@ -115,50 +140,60 @@ pub async fn publish_atomic_bytes(
             random_uuid()
         ),
     ]);
-    let result = publish(input, content, force, &temporary_path, signal).await;
-    let _ = fs::remove_file(&temporary_path).await;
-    result
-}
-
-async fn publish(
-    input: DocumentOutput<'_>,
-    content: &[u8],
-    force: bool,
-    temporary_path: &str,
-    signal: Option<&CancellationToken>,
-) -> Result<(), CliError> {
-    let failed = |error: io::Error| {
-        CliError::new(
-            input.phase,
-            format!(
-                "failed to write {}: {}: {error}",
-                input.noun, input.output_path
-            ),
-            CliExitCode::ConnectionFailure,
-        )
-        .with_cause(error)
-    };
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     options.mode(0o600);
-    let mut file = options.open(temporary_path).await.map_err(failed)?;
-    file.write_all(content).await.map_err(failed)?;
-    file.flush().await.map_err(failed)?;
-    drop(file);
-    if signal.is_some_and(CancellationToken::is_cancelled) {
-        return Err(CliError::new(
-            input.phase,
-            "terminal interrupted",
-            CliExitCode::Interrupted,
-        ));
-    }
-    if force {
-        fs::rename(temporary_path, input.output_path)
-            .await
-            .map_err(failed)
-    } else {
-        match fs::hard_link(temporary_path, input.output_path).await {
+    let file = options
+        .open(&temporary_path)
+        .await
+        .map_err(|error| write_failed(input, error))?;
+    Ok(ReservedDocument {
+        input,
+        file,
+        temporary_path: TemporaryPath(temporary_path),
+    })
+}
+
+fn write_failed(input: DocumentOutput<'_>, error: io::Error) -> CliError {
+    CliError::new(
+        input.phase,
+        format!(
+            "failed to write {}: {}: {error}",
+            input.noun, input.output_path
+        ),
+        CliExitCode::ConnectionFailure,
+    )
+    .with_cause(error)
+}
+
+impl ReservedDocument<'_> {
+    pub(crate) async fn publish(
+        self,
+        content: &[u8],
+        force: bool,
+        signal: Option<&CancellationToken>,
+    ) -> Result<(), CliError> {
+        let input = self.input;
+        let temporary_path = &self.temporary_path.0;
+        let failed = |error| write_failed(input, error);
+        let mut file = self.file;
+        file.write_all(content).await.map_err(failed)?;
+        file.flush().await.map_err(failed)?;
+        drop(file);
+        if signal.is_some_and(CancellationToken::is_cancelled) {
+            return Err(CliError::new(
+                input.phase,
+                "terminal interrupted",
+                CliExitCode::Interrupted,
+            ));
+        }
+        if force {
+            fs::rename(temporary_path, input.output_path)
+                .await
+                .map_err(failed)
+        } else {
+            match fs::hard_link(temporary_path, input.output_path).await {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 Err(already_exists(input))
@@ -176,6 +211,7 @@ async fn publish(
             )
             .with_cause(error)),
             Err(error) => Err(failed(error)),
+        }
         }
     }
 }

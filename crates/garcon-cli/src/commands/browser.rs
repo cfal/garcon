@@ -26,8 +26,8 @@ use crate::{
     output::{
         CliOutput,
         atomic_document::{
-            DocumentOutput, publish_atomic_bytes, refuse_directory_output,
-            refuse_existing_document_output,
+            DocumentOutput, refuse_directory_output, refuse_existing_document_output,
+            reserve_document,
         },
         terminal::{terminal_body, terminal_line},
         text_table::format_text_table,
@@ -180,16 +180,16 @@ pub async fn run_browser_command(
                 executor_id,
                 tab_id,
             };
-            return screenshot(target, output_path, *force, client, output, json, signal).await;
-        }
-        BrowserOperation::Automate { tab_id, action } if !command.operation.mutates() => {
-            let request = BrowserTarget {
-                executor_id,
-                tab_id,
-            }
-            .automate(action.clone());
-            let response = client.automate_browser_tab(&request, signal).await?;
-            return write_automation(output, &response, json);
+            return screenshot(
+                target,
+                (output_path, *force),
+                client,
+                output,
+                json,
+                signal,
+                on_submission,
+            )
+            .await;
         }
         _ => {}
     }
@@ -352,7 +352,7 @@ async fn mutate(
             write_automation(output, &response, json)
         }
         BrowserOperation::Tabs | BrowserOperation::Screenshot { .. } => {
-            Err(browser_error("this browser command does not change a tab").into())
+            Err(browser_error("this browser command requires separate output handling").into())
         }
     }
 }
@@ -373,12 +373,12 @@ fn unknown_outcome(error: GarconClientError) -> GarconClientError {
 
 async fn screenshot(
     target: BrowserTarget<'_>,
-    output_path: &str,
-    force: bool,
+    (output_path, force): (&str, bool),
     client: &dyn BrowserCommandClient,
     output: &mut CliOutput<impl Write, impl Write>,
     json: bool,
     signal: Option<&CancellationToken>,
+    on_submission: impl FnOnce(),
 ) -> Result<(), GarconClientError> {
     let document = DocumentOutput {
         output_path,
@@ -391,12 +391,18 @@ async fn screenshot(
     } else {
         refuse_existing_document_output(document).await?;
     }
+    let reserved = reserve_document(document, "garcon-screenshot", Uuid::new_v4).await?;
+    if signal.is_some_and(CancellationToken::is_cancelled) {
+        return Err(interrupted());
+    }
+    on_submission();
     let response = client
         .automate_browser_tab(
             &target.automate(BrowserAutomationAction::Screenshot),
             signal,
         )
-        .await?;
+        .await
+        .map_err(unknown_outcome)?;
     let BrowserAutomationResult::Screenshot {
         png_base64,
         width,
@@ -413,15 +419,7 @@ async fn screenshot(
     if signal.is_some_and(CancellationToken::is_cancelled) {
         return Err(interrupted());
     }
-    publish_atomic_bytes(
-        document,
-        &png,
-        force,
-        "garcon-screenshot",
-        signal,
-        Uuid::new_v4,
-    )
-    .await?;
+    reserved.publish(&png, force, signal).await?;
     if json {
         return write_json(
             output,
@@ -525,9 +523,8 @@ fn write_automation(
             text, truncated, ..
         } => (
             format!("{tab}\n\n{}", terminal_body(text)),
-            truncated.then_some(
-                "the snapshot was truncated at 20,000 characters; scroll or narrow the page and take another snapshot",
-            ),
+            truncated
+                .then_some("the snapshot was truncated; use evaluate to inspect omitted content"),
         ),
         BrowserAutomationResult::Evaluated {
             value_json,

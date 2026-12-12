@@ -82,14 +82,7 @@ pub enum BrowserOperation {
 
 impl BrowserOperation {
     pub fn mutates(&self) -> bool {
-        match self {
-            Self::Tabs | Self::Screenshot { .. } => false,
-            Self::Automate { action, .. } => !matches!(
-                action,
-                BrowserAutomationAction::Snapshot | BrowserAutomationAction::Wait { .. }
-            ),
-            _ => true,
-        }
+        !matches!(self, Self::Tabs)
     }
 }
 
@@ -251,7 +244,7 @@ pub fn parse_browser_cli_command(
                     .transpose()
             };
             let (delta_x, delta_y) = (delta("dx")?, delta("dy")?);
-            if delta_x.is_none() && delta_y.is_none() {
+            if delta_x.is_none() && delta_y.is_none() && parsed.text("ref").is_none() {
                 return Err(argument_error("browser scroll requires --dx or --dy"));
             }
             automate(

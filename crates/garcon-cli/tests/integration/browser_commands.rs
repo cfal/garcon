@@ -326,7 +326,7 @@ async fn uncertain_mutations_report_an_unknown_outcome_but_confirmed_rejections_
 }
 
 #[tokio::test]
-async fn snapshots_are_reads_and_print_the_tree_with_truncation_on_stderr() {
+async fn snapshots_submit_and_print_the_tree_with_truncation_on_stderr() {
     let client = FakeBrowser::replying(automation(json!({
         "kind": "snapshot", "text": "- button \"Sign in\" [ref=e1]", "truncated": true, "refCount": 1,
     })));
@@ -334,9 +334,9 @@ async fn snapshots_are_reads_and_print_the_tree_with_truncation_on_stderr() {
         tab_id: "t1".into(),
         action: BrowserAutomationAction::Snapshot,
     };
-    let outcome = run(&command(None, snapshot.clone()), &client, "/work").await;
+    let outcome = run(&command(None, snapshot), &client, "/work").await;
     outcome.result.unwrap();
-    assert!(!outcome.submitted);
+    assert!(outcome.submitted);
     assert!(
         outcome
             .stdout
@@ -345,13 +345,49 @@ async fn snapshots_are_reads_and_print_the_tree_with_truncation_on_stderr() {
         outcome.stdout
     );
     assert!(outcome.stderr.contains("truncated"));
+    assert!(!outcome.stderr.contains("scroll"));
+}
 
-    let client = FakeBrowser::replying(Reply::Transport);
-    let error = run(&command(None, snapshot), &client, "/work")
-        .await
-        .result
-        .unwrap_err();
-    assert!(matches!(error, GarconClientError::Transport(_)));
+#[tokio::test]
+async fn lost_direct_and_forwarded_automation_replies_warn_without_retrying() {
+    let dir = tempfile::tempdir().unwrap();
+    for operation in [
+        BrowserOperation::Automate {
+            tab_id: "t1".into(),
+            action: BrowserAutomationAction::Snapshot,
+        },
+        BrowserOperation::Automate {
+            tab_id: "t1".into(),
+            action: BrowserAutomationAction::Wait {
+                text: Some("ready".into()),
+                url_includes: None,
+                timeout_ms: 1000,
+            },
+        },
+        BrowserOperation::Screenshot {
+            tab_id: "t1".into(),
+            output_path: dir.path().join("lost.png").display().to_string(),
+            force: false,
+        },
+    ] {
+        for reply in [
+            Reply::Transport,
+            Reply::Rejected(503, "CLI_OUTCOME_UNKNOWN"),
+        ] {
+            let client = FakeBrowser::replying(reply);
+            let outcome = run(&command(None, operation.clone()), &client, "/work").await;
+            assert!(outcome.submitted && operation.mutates());
+            assert!(
+                outcome
+                    .result
+                    .unwrap_err()
+                    .diagnostic()
+                    .message
+                    .contains("may have run")
+            );
+            assert_eq!(client.requests.take().len(), 1);
+        }
+    }
 }
 
 #[tokio::test]
@@ -378,10 +414,9 @@ async fn screenshots_are_written_atomically_and_never_overwrite_without_force() 
     );
 
     let client = FakeBrowser::replying(reply());
-    let error = run(&command(None, screenshot(false)), &client, "/work")
-        .await
-        .result
-        .unwrap_err();
+    let outcome = run(&command(None, screenshot(false)), &client, "/work").await;
+    assert!(!outcome.submitted);
+    let error = outcome.result.unwrap_err();
     assert_eq!(error.diagnostic().exit_code, CliExitCode::InvalidArguments);
     assert!(client.requests.take().is_empty());
 
@@ -438,6 +473,21 @@ async fn screenshots_refuse_a_directory_and_report_why_a_write_failed() {
     }
 
     let missing = dir.path().join("missing").join("page.png");
+    let parent_file = dir.path().join("file");
+    std::fs::write(&parent_file, []).unwrap();
+    for path in [&missing, &parent_file.join("page.png")] {
+        for force in [false, true] {
+            let client = FakeBrowser::replying(reply());
+            let operation = screenshot(path.to_str().unwrap().to_owned(), force);
+            assert!(
+                run(&command(None, operation), &client, "/work")
+                    .await
+                    .result
+                    .is_err()
+            );
+            assert!(client.requests.take().is_empty());
+        }
+    }
     let client = FakeBrowser::replying(reply());
     let error = run(
         &command(
