@@ -18,6 +18,14 @@ import {
 } from '$lib/workflows/__tests__/workflow-fixtures.js';
 
 describe('workflow boundary decoders', () => {
+	it('requires a timestamp for a recorded workflow post abandonment', () => {
+		const post = { status: 'abandoned', actor: { id: '1001', login: 'synthetic-reviewer' }, commentUrl: null, postedAt: null, message: 'Reply lost' };
+		const recorded = { post: { ...post, abandonedAt: '2026-12-11T01:00:00Z' } };
+		expect(decodePullRequestWorkflowPost(recorded)).toEqual(recorded);
+		expect(() => decodePullRequestWorkflowPost({ post })).toThrow('post.abandonedAt');
+		expect(() => decodePullRequestWorkflowPost({ post: { ...post, abandonedAt: 'invalid' } })).toThrow('post.abandonedAt');
+	});
+
 	it('preserves one-off schedule receipts and uncertainty without accepting recurring or queued outcomes', () => {
 		const id = '00000000-0000-4000-8000-000000000001';
 		const call = { kind: 'schedulePrompt', chatId: '1700000000000001' };

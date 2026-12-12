@@ -1,4 +1,5 @@
 import type {
+	AbandonPullRequestWorkflowPostRequest,
 	EnablePullRequestTriggerRequest,
 	PausePullRequestTriggerRequest,
 	PullRequestTriggerConfig,
@@ -6,8 +7,9 @@ import type {
 	PullRequestTriggerResponse,
 	PullRequestWorkflowPostResponse,
 } from '$shared/pull-request-trigger';
+import type { PullRequestReviewPost } from '$shared/pull-request-reviews';
 import { apiGet, apiPost } from './client.js';
-import { decodePullRequestTriggerPreview, decodePullRequestTriggerResponse, decodePullRequestWorkflowPost } from './workflow-decoders.js';
+import { decodePullRequestTriggerPreview, decodePullRequestTriggerResponse, decodePullRequestWorkflowPost, WorkflowDecodeError } from './workflow-decoders.js';
 
 const endpoint = '/api/v1/pull-requests/triggers';
 
@@ -30,4 +32,10 @@ export async function pausePullRequestTrigger(request: PausePullRequestTriggerRe
 
 export async function getPullRequestWorkflowPost(runId: string, signal: AbortSignal): Promise<PullRequestWorkflowPostResponse> {
 	return decodePullRequestWorkflowPost(await apiGet<unknown>(`${endpoint}/post-status?${new URLSearchParams({ runId })}`, { signal }));
+}
+
+export async function abandonPullRequestWorkflowPost(request: AbandonPullRequestWorkflowPostRequest): Promise<PullRequestReviewPost> {
+	const { post } = decodePullRequestWorkflowPost(await apiPost<unknown>(`${endpoint}/post-abandon`, request));
+	if (post?.status !== 'abandoned') throw new WorkflowDecodeError('pullRequestWorkflowPost.post.status');
+	return post;
 }

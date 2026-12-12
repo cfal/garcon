@@ -709,10 +709,14 @@ export function decodePullRequestWorkflowPost(value: unknown): PullRequestWorkfl
 	if (source.post === null) return { post: null };
 	const path = 'pullRequestWorkflowPost.post';
 	const post = record(source.post, path);
+	const status = oneOf(['none', 'posted', 'too-long', 'stale', 'failed', 'unknown', 'abandoned'] as const)(post.status, `${path}.status`);
 	const abandonedAt = optional(post.abandonedAt, `${path}.abandonedAt`, text);
+	if (status === 'abandoned' && (abandonedAt === undefined || !Number.isFinite(Date.parse(abandonedAt)))) {
+		throw new WorkflowDecodeError(`${path}.abandonedAt`);
+	}
 	return { post: {
 		actor: post.actor === null ? null : githubActor(post.actor, `${path}.actor`),
-		status: oneOf(['none', 'posted', 'too-long', 'stale', 'failed', 'unknown', 'abandoned'] as const)(post.status, `${path}.status`),
+		status,
 		commentUrl: post.commentUrl === null ? null : text(post.commentUrl, `${path}.commentUrl`),
 		postedAt: post.postedAt === null ? null : text(post.postedAt, `${path}.postedAt`),
 		message: post.message === null ? null : text(post.message, `${path}.message`),

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PullRequestConnection } from '$shared/pull-request-browser';
 import type { EnablePullRequestTriggerRequest, PullRequestTriggerPreviewResponse, PullRequestWorkflowPostResponse } from '$shared/pull-request-trigger';
@@ -199,25 +199,93 @@ describe('workflow pull request consent', () => {
 });
 
 describe('workflow pull request posting status', () => {
+	const origin = { kind: 'pullRequest', triggerId: 'trigger-test', claimId: 'claim-test', repoId: connection.id, prNumber: 42, observedHead: 'a'.repeat(40) } as const;
+	const unknown: NonNullable<PullRequestWorkflowPostResponse['post']> = {
+		status: 'unknown', actor: response.postingActor, message: 'Reply lost', postedAt: null, commentUrl: null,
+	};
+	const abandoned: NonNullable<PullRequestWorkflowPostResponse['post']> = {
+		...unknown, status: 'abandoned', abandonedAt: '2026-12-11T01:00:00Z',
+	};
+	const props = { runId: 'run-test', origin, journalVersion: 2 };
+	const abandonLabel = 'Abandon unresolved post';
+	const statusUrl = `${endpoint}/post-status?runId=${props.runId}`;
+	const refreshButton = () => screen.getByRole('button', { name: 'Refresh posting status' });
+	const abandonButton = () => screen.getByRole('button', { name: abandonLabel });
+	const requests = () => fetcher.mock.calls.map(([url, init]) => [url, init.method ?? 'GET']);
+
+	async function openConfirmation(): Promise<HTMLElement> {
+		await fireEvent.click(await screen.findByRole('button', { name: abandonLabel }));
+		return screen.findByRole('dialog', { name: abandonLabel });
+	}
+
 	it('can read again for an unknown post but cannot resend it', async () => {
-		const unknown: PullRequestWorkflowPostResponse = { post: {
-			status: 'unknown', actor: response.postingActor, message: null, postedAt: null, commentUrl: null,
-		} };
 		const posted: PullRequestWorkflowPostResponse = { post: {
 			status: 'posted', actor: response.postingActor, message: null,
 			postedAt: '2026-12-11T00:00:00Z', commentUrl: 'https://github.example.test/example/project/pull/42#comment-1',
 		} };
-		fetcher.mockResolvedValueOnce(Response.json(unknown)).mockResolvedValueOnce(Response.json(posted));
-		render(WorkflowPullRequestPostStatus, { runId: 'run-test', journalVersion: 2 });
+		fetcher.mockResolvedValueOnce(Response.json({ post: unknown })).mockResolvedValueOnce(Response.json(posted));
+		render(WorkflowPullRequestPostStatus, props);
 		await screen.findByText('Posting outcome unknown; will not resend');
-		const refresh = screen.getByRole('button', { name: 'Refresh posting status' });
-		expect(screen.getAllByRole('button')).toEqual([refresh]);
-		await fireEvent.click(refresh);
+		expect(screen.getAllByRole('button')).toEqual([refreshButton(), abandonButton()]);
+		await fireEvent.click(refreshButton());
 		const link = await screen.findByRole('link', { name: 'Open GitHub comment' });
 		expect(link.getAttribute('href')).toBe(posted.post?.commentUrl);
-		expect(fetcher.mock.calls.map(([url, init]) => [url, init.method ?? 'GET'])).toEqual([
-			[`${endpoint}/post-status?runId=run-test`, 'GET'],
-			[`${endpoint}/post-status?runId=run-test`, 'GET'],
-		]);
+		expect(requests()).toEqual([[statusUrl, 'GET'], [statusUrl, 'GET']]);
+		expect(screen.queryByRole('button', { name: abandonLabel })).toBeNull();
+	});
+
+	it('abandons only the displayed claim after confirmation and preserves the receipt evidence', async () => {
+		fetcher.mockResolvedValueOnce(Response.json({ post: unknown })).mockResolvedValueOnce(Response.json({ post: abandoned }));
+		render(WorkflowPullRequestPostStatus, props);
+		let dialog = await openConfirmation();
+		expect(dialog.textContent).toContain(`#42 at ${origin.observedHead}`);
+		expect(dialog.textContent).toContain('will not delete or resend');
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+		expect(requests()).toEqual([[statusUrl, 'GET']]);
+		dialog = await openConfirmation();
+		await fireEvent.click(within(dialog).getByRole('button', { name: abandonLabel }));
+		await screen.findByText('Posting abandoned');
+		expect(screen.getByText(abandoned.abandonedAt!)).toBeTruthy();
+		expect(screen.getByText('Reply lost')).toBeTruthy();
+		expect(screen.getByText('GitHub account: test-reviewer (ID actor-a)')).toBeTruthy();
+		expect(JSON.parse(String(fetcher.mock.calls[1][1].body))).toEqual({ runId: props.runId, confirm: true });
+		expect(requests()).toEqual([[statusUrl, 'GET'], [`${endpoint}/post-abandon`, 'POST']]);
+		expect(screen.queryByRole('button', { name: abandonLabel })).toBeNull();
+	});
+
+	it('reloads posting status on a conflict and does not replay the abandonment', async () => {
+		const posted = { ...unknown, status: 'posted', postedAt: '2026-12-11T01:00:00Z' };
+		fetcher.mockResolvedValueOnce(Response.json({ post: unknown }))
+			.mockResolvedValueOnce(Response.json({ error: 'Already settled' }, { status: 409 }))
+			.mockResolvedValueOnce(Response.json({ post: posted }));
+		render(WorkflowPullRequestPostStatus, props);
+		await fireEvent.click(within(await openConfirmation()).getByRole('button', { name: abandonLabel }));
+		await screen.findByText('Posted');
+		expect(requests()).toEqual([[statusUrl, 'GET'], [`${endpoint}/post-abandon`, 'POST'], [statusUrl, 'GET']]);
+		expect(screen.queryByRole('button', { name: abandonLabel })).toBeNull();
+	});
+
+	it('requires a read-only status check after an unconfirmed abandonment', async () => {
+		fetcher.mockResolvedValueOnce(Response.json({ post: unknown }))
+			.mockRejectedValueOnce(new TypeError('Lost reply'))
+			.mockResolvedValueOnce(Response.json({ post: abandoned }));
+		render(WorkflowPullRequestPostStatus, props);
+		await fireEvent.click(within(await openConfirmation()).getByRole('button', { name: abandonLabel }));
+		await screen.findByText(/Garcon could not confirm the abandonment/);
+		expect(abandonButton()).toHaveProperty('disabled', true);
+		expect(fetcher).toHaveBeenCalledTimes(2);
+		await fireEvent.click(refreshButton());
+		await screen.findByText('Posting abandoned');
+		expect(requests()).toEqual([[statusUrl, 'GET'], [`${endpoint}/post-abandon`, 'POST'], [statusUrl, 'GET']]);
+	});
+
+	it('does not carry an open confirmation to another run or claim', async () => {
+		fetcher.mockResolvedValueOnce(Response.json({ post: unknown })).mockResolvedValueOnce(Response.json({ post: unknown }));
+		const rendered = render(WorkflowPullRequestPostStatus, props);
+		const original = within(await openConfirmation()).getByRole('button', { name: abandonLabel });
+		await rendered.rerender({ ...props, runId: 'run-other', origin: { ...origin, claimId: 'claim-other' } });
+		await fireEvent.click(original);
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: abandonLabel })).toBeNull());
+		expect(requests()).toEqual([[statusUrl, 'GET'], [`${endpoint}/post-status?runId=run-other`, 'GET']]);
 	});
 });

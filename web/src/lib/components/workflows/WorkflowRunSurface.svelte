@@ -282,7 +282,9 @@
 				{m.workflow_run_pr_evidence({ number: run.origin.prNumber, head: run.origin.observedHead })}
 				<a href={appPath(workflowOriginHref(origin))} class="workflow-button">{m.workflow_open_pull_request()}</a>
 			</div>
-			{#if visible}<WorkflowPullRequestPostStatus {runId} journalVersion={run.journalVersion} />{/if}
+			{#if visible}
+				{#key runId}<WorkflowPullRequestPostStatus {runId} {origin} journalVersion={run.journalVersion} />{/key}
+			{/if}
 		{/if}
 		<WorkflowPaneTabs panes={[{ id: 'trace', label: m.workflow_pane_trace() }, { id: 'source', label: m.workflow_pane_pinned_source() }] as const}
 			value={session.pane} onchange={(pane) => session.setPane(pane)}>
