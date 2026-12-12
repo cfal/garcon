@@ -6,6 +6,7 @@ import { setLocalStorageWithCacheRecovery } from '$lib/utils/local-storage-cache
 import {
 	LOCAL_STORAGE_PREFIXES,
 	getLocalStorageItem,
+	localStorageKeysWithPrefix,
 	removeLocalStorageItem,
 	removeLocalStorageItemsWithPrefix,
 	workflowDraftStorageKey,
@@ -52,6 +53,7 @@ export interface PersistedWorkflowDraft {
 export const WORKFLOW_PERSISTED_CAPTURE_BYTES = 256 * 1024;
 
 export interface WorkflowDraftStorage {
+	listIds?(): readonly string[];
 	read(draftId: string): PersistedWorkflowDraft | null;
 	write(draft: PersistedWorkflowDraft): boolean;
 	remove(draftId: string): void;
@@ -135,6 +137,7 @@ export function boundedDraft(draft: PersistedWorkflowDraft): PersistedWorkflowDr
 }
 
 export const browserWorkflowDraftStorage: WorkflowDraftStorage = {
+	listIds: () => localStorageKeysWithPrefix(LOCAL_STORAGE_PREFIXES.workflowDraft),
 	read(draftId) {
 		return parsePersistedWorkflowDraft(draftId, getLocalStorageItem(workflowDraftStorageKey(draftId)));
 	},

@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import FileCode from '@lucide/svelte/icons/file-code';
+	import Copy from '@lucide/svelte/icons/copy';
+	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import GitPullRequest from '@lucide/svelte/icons/git-pull-request';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Search from '@lucide/svelte/icons/search';
@@ -14,6 +16,7 @@
 	import { workflowRunHref } from '$lib/workflows/runs/workflow-run-link.js';
 	import { workflowEditorSurface, workflowRunSurface, type PresentationHostId } from '$lib/workspace/surface-types.js';
 	import WorkflowDefinitionsDialog from './WorkflowDefinitionsDialog.svelte';
+	import WorkflowConfirmDialog from './WorkflowConfirmDialog.svelte';
 	import WorkflowPublishedLaunch from './WorkflowPublishedLaunch.svelte';
 	import { runOriginLabel, runStatusLabel, statusTone } from './workflow-labels.js';
 	import './workflows.css';
@@ -27,13 +30,18 @@
 	let search = $state('');
 	let selectedDefinitionId = $state<string | null>(null);
 	let launching = $state.raw<WorkflowPreparedRevision | null>(null);
+	let removingDraft = $state<string | null>(null);
+	let draftError = $state<string | null>(null);
 	const templates = $derived(WORKFLOW_TEMPLATES.map((template) => ({
 		template,
 		name: template.id === 'auto-review' ? m.workflow_template_auto_review() : m.workflow_template_release_note(),
 	})));
 	const searchText = $derived(search.trim().toLocaleLowerCase());
 	const shownTemplates = $derived(templates.filter(({ name }) => matches(name, searchText)));
-	const shownDrafts = $derived(Object.values(workflows.drafts).filter((draft) => matches(draft.displayName || m.workflow_untitled(), searchText)));
+	const shownDrafts = $derived([
+		...Object.values(workflows.drafts).map((draft) => ({ id: draft.id, title: draft.displayName, edited: draft.dirty, open: true, canCopy: draft.canCheck })),
+		...workflows.storedDrafts.filter((draft) => !workflows.drafts[draft.id]).map((draft) => ({ ...draft, open: false, canCopy: true })),
+	].filter((draft) => matches(draft.title || m.workflow_untitled(), searchText)));
 	const shownDefinitions = $derived(catalog.definitions.filter((definition) => matches(definition.name, searchText)));
 	const shownRuns = $derived(workflows.runList.filter((run) => matches(run.name, searchText)));
 	const windowId = $derived(presentation === 'mobile' ? undefined : presentation);
@@ -43,6 +51,7 @@
 		if (!visible) {
 			selectedDefinitionId = null;
 			launching = null;
+			removingDraft = null;
 			return;
 		}
 		if (workflows.ownerReady) untrack(refresh);
@@ -53,12 +62,33 @@
 	}
 
 	function refresh(): void {
+		workflows.refreshStoredDrafts();
 		void catalog.loadDefinitions();
 		void workflows.refreshRunList();
 	}
 
 	function openDraft(draftId: string): void {
+		if (!workflows.openDraft(draftId)) {
+			draftError = m.workflow_draft_unavailable();
+			return;
+		}
+		draftError = null;
 		void workspace.openWorkflowSurface(workflowEditorSurface(draftId), windowId).catch(reportFailure);
+	}
+
+	function duplicateDraft(draftId: string): void {
+		const copy = workflows.duplicateDraft(draftId);
+		if (copy) openDraft(copy.id);
+		else draftError = m.workflow_draft_unavailable();
+	}
+
+	async function removeDraft(): Promise<boolean> {
+		if (!removingDraft || !workflows.removeClosedDraft(removingDraft)) {
+			notifications.error(m.workflow_draft_remove_failed());
+			return false;
+		}
+		draftError = null;
+		return true;
 	}
 
 	function openRun(runId: string): void {
@@ -107,6 +137,7 @@
 	</header>
 	<div class="min-h-0 flex-1 overflow-auto px-4 py-3">
 		<div class="mx-auto grid max-w-4xl gap-5 pb-5">
+			{#if draftError}<p class="text-xs text-destructive" role="alert">{draftError}</p>{/if}
 			{#if shownTemplates.length > 0}
 				<section aria-label={m.workflow_templates_title()}>
 					<h2 class="mb-1 text-xs font-semibold text-muted-foreground">{m.workflow_templates_title()}</h2>
@@ -131,10 +162,18 @@
 					<h2 class="mb-1 text-xs font-semibold text-muted-foreground">{m.workflow_library_drafts()}</h2>
 					<ul class="divide-y divide-border border-y border-border">
 						{#each shownDrafts as draft (draft.id)}
-							<li><button type="button" class="library-row" onclick={() => openDraft(draft.id)}>
-								<span class="min-w-0 break-words">{draft.displayName || m.workflow_untitled()}</span>
-								{#if draft.dirty}<span class="text-xs text-muted-foreground">{m.workflow_library_draft_edited()}</span>{/if}
-							</button></li>
+							<li class="flex items-center gap-1">
+								<button type="button" class="library-row min-w-0 flex-1" onclick={() => openDraft(draft.id)} data-workflow-library-draft={draft.id}>
+									<span class="min-w-0 break-words">{draft.title || m.workflow_untitled()}</span>
+									{#if draft.edited}<span class="text-xs text-muted-foreground">{m.workflow_library_draft_edited()}</span>{/if}
+								</button>
+								<button type="button" class="workflow-button" disabled={!draft.canCopy} onclick={() => duplicateDraft(draft.id)}
+									title={m.workflow_duplicate_draft()} aria-label={m.workflow_duplicate_draft()}><Copy class="size-3.5" aria-hidden="true" /></button>
+								{#if !draft.open}
+									<button type="button" class="workflow-button" onclick={() => (removingDraft = draft.id)}
+										title={m.workflow_remove_draft()} aria-label={m.workflow_remove_draft()}><Trash2 class="size-3.5" aria-hidden="true" /></button>
+								{/if}
+							</li>
 						{/each}
 					</ul>
 				</section>
@@ -204,6 +243,9 @@
 		onclose={() => (selectedDefinitionId = null)} />
 {:else if visible && launching}
 	<WorkflowPublishedLaunch prepared={launching} onstarted={started} onclose={() => (launching = null)} />
+{:else if visible && removingDraft}
+	<WorkflowConfirmDialog title={m.workflow_close_draft_title()} description={m.workflow_remove_draft_description()}
+		confirmLabel={m.workflow_remove_draft()} destructive onconfirm={removeDraft} onclose={() => (removingDraft = null)} />
 {/if}
 
 <style>

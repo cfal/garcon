@@ -41,6 +41,10 @@ describe('WorkflowFixtureForm', () => {
 		await fireEvent.input(input, { target: { value: JSON.stringify(result) } });
 		await fireEvent.click(submit);
 		expect(onsubmit).toHaveBeenCalledWith({ workspace: { result } });
+		const checkpoint = { kind: 'captureCheckpoint', chatId: 'sim:chat', checkpointId: 'sim:checkpoint' };
+		await fireEvent.input(input, { target: { value: JSON.stringify(checkpoint) } });
+		await fireEvent.click(submit);
+		expect(onsubmit).toHaveBeenLastCalledWith({ workspace: { result: checkpoint } });
 	});
 
 	it('names a decision field whose JSON contains null and submits once it is valid', async () => {

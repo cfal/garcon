@@ -10,6 +10,8 @@ Run a second simulation to compare it with the previous trace in the same editor
 
 The editor outline lists files and validated actions. When validation supplies a declaration location, select the action to jump there. **Insert Lua snippet** adds ordinary source at the caret and can be undone in one step. In the revision picker, **Compare with revision** displays the source changes without changing which revision Start would use. A linked draft can also compare its source with the pinned revision when publishing.
 
+Closing the editor keeps the saved draft in the Workflows library. Reopen or duplicate it there, or delete it after closing the editor. Drafts and scenarios are local to this browser and cleared on logout; published revisions and run evidence remain on the controller.
+
 ## Workflow versions
 
 A bundle without `semanticsVersion` uses `garcon-workflows/1 lua-5.4`.

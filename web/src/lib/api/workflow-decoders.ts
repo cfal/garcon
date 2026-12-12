@@ -375,7 +375,10 @@ function bundle(value: unknown, path: string): WorkflowBundle {
 
 export function decodeWorkflowWorkspaceResult(value: unknown, path = 'workspace.result'): WorkflowWorkspaceResult {
 	const source = record(value, path);
-	const kind = oneOf(['listChats'] as const)(source.kind, `${path}.kind`);
+	const kind = oneOf(['listChats', 'captureCheckpoint'] as const)(source.kind, `${path}.kind`);
+	if (kind === 'captureCheckpoint') {
+		return { kind, chatId: text(source.chatId, `${path}.chatId`), checkpointId: text(source.checkpointId, `${path}.checkpointId`) };
+	}
 	const page = record(source.page, `${path}.page`);
 	const nextOffset = optional(page.nextOffset, `${path}.page.nextOffset`, integer);
 	return {

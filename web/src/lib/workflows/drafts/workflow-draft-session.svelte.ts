@@ -96,7 +96,7 @@ function parsePublishIntent(value: unknown): WorkflowPublishIntent | null {
 	};
 }
 
-function draftReceiptScope(ownerKey: string | null, draftId: string, intent: 'start' | 'publish'): string {
+export function draftReceiptScope(ownerKey: string | null, draftId: string, intent: 'start' | 'publish'): string {
 	return JSON.stringify([ownerKey, 'draft', draftId, intent]);
 }
 

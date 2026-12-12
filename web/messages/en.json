@@ -3428,7 +3428,7 @@
 	"workflow_cause_join": "Join {group} ({count} results)",
 	"workflow_cause_signal": "{source} emitted {signal} {key}",
 	"workflow_close_draft_confirm": "Discard draft",
-	"workflow_close_draft_description": "This workflow draft has changes that are not published. Closing it discards the draft from this browser.",
+	"workflow_close_draft_description": "This draft could not be saved in this browser. Closing the editor may lose your changes.",
 	"workflow_close_draft_title": "Discard workflow draft?",
 	"workflow_decide_submit": "Record decision",
 	"workflow_decide_title": "Decision",
@@ -3847,5 +3847,10 @@
 	"workflow_diff_unavailable": "The source comparison is unavailable.",
 	"workflow_diff_no_source_changes": "No file contents changed.",
 	"workflow_compare_revision": "Compare with revision",
-	"workflow_compare_revision_none": "No comparison"
+	"workflow_compare_revision_none": "No comparison",
+	"workflow_timer_deadline": "Scheduled deadline (UTC)",
+	"workflow_duplicate_draft": "Duplicate draft",
+	"workflow_remove_draft": "Delete draft",
+	"workflow_remove_draft_description": "Delete this draft and its scenario from this browser. Published revisions and runs are not affected.",
+	"workflow_draft_remove_failed": "The draft could not be deleted. Close its editor and try again."
 }

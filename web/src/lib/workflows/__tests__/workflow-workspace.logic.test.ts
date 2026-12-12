@@ -26,6 +26,7 @@ function harness() {
 	const receiptStorage = new MemoryIntentReceiptStorage();
 	const receipts = receiptStorage.entries;
 	const draftStorage: WorkflowDraftStorage = {
+		listIds: () => [...drafts.keys()],
 		read: (draftId) => parsePersistedWorkflowDraft(draftId, drafts.get(draftId) ?? null),
 		write: (draft) => {
 			drafts.set(draft.draftId, JSON.stringify(draft));
@@ -301,6 +302,38 @@ describe('workflow workspace run list pages', () => {
 });
 
 describe('workflow source import', () => {
+	it('reopens a closed browser draft including edits and scenario, only for its owner', () => {
+		const { workspace, deps } = harness();
+		workspace.setOwner('owner-a');
+		const draft = workspace.createDraft();
+		draft.setTitle('Saved sample');
+		draft.source.replaceContent('return workflow {}');
+		draft.scenario.setInput('topic', 'Saved scenario');
+		const surface = workflowEditorSurface(draft.id);
+		expect(workspace.needsCloseConfirmation(surface)).toBe(false);
+		workspace.disposeSurface(surface);
+		expect(workspace.draft(draft.id)).toBeNull();
+		expect(workspace.storedDrafts).toEqual([{ id: draft.id, title: 'Saved sample', edited: true }]);
+		const reloaded = new WorkflowWorkspace(deps);
+		reloaded.setOwner('owner-a');
+		const reopened = reloaded.openDraft(draft.id);
+		expect(reopened?.source.content).toBe('return workflow {}');
+		expect(reopened?.scenario.inputs.topic).toBe('Saved scenario');
+		expect(reloaded.removeClosedDraft(draft.id)).toBe(false);
+		reloaded.disposeSurface(surface);
+		const other = new WorkflowWorkspace(deps);
+		other.setOwner('owner-b');
+		other.refreshStoredDrafts();
+		expect(other.storedDrafts).toEqual([]);
+		expect(other.openDraft(draft.id)).toBeNull();
+		expect(other.removeClosedDraft(draft.id)).toBe(false);
+		expect(reloaded.removeClosedDraft(draft.id)).toBe(true);
+		expect(reloaded.openDraft(draft.id)).toBeNull();
+		other.destroy();
+		reloaded.destroy();
+		workspace.destroy();
+	});
+
 	it('creates independent template drafts with a scenario but does not open a run', () => {
 		const { workspace } = harness();
 		workspace.setOwner('owner-a');

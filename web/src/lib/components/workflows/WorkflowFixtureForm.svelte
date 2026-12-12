@@ -133,7 +133,7 @@
 				return { close: { signalId } };
 			case 'timer-fired': {
 				const dueAtMs = timerDeadline ?? Number(timerMs);
-				if (!timerMs.trim() || !Number.isSafeInteger(dueAtMs)) return m.workflow_fixture_invalid_timer();
+				if ((timerDeadline === undefined && !timerMs.trim()) || !Number.isSafeInteger(dueAtMs)) return m.workflow_fixture_invalid_timer();
 				return { timerFired: { dueAtMs } };
 			}
 			case 'workspace': {
@@ -240,7 +240,11 @@
 	{:else if kind === 'timer-fired'}
 		<label class="block">
 			<span class="text-muted-foreground">{m.workflow_fixture_timer_ms()}</span>
-			<input class="workflow-input mt-1 block w-full" inputmode="numeric" bind:value={timerMs} readonly={timerDeadline !== undefined} />
+			{#if timerDeadline !== undefined}
+				<input class="workflow-input mt-1 block w-full" value={timerDeadline} readonly />
+			{:else}
+				<input class="workflow-input mt-1 block w-full" inputmode="numeric" bind:value={timerMs} />
+			{/if}
 		</label>
 	{:else if kind === 'workspace'}
 		<label class="block">

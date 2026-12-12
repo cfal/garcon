@@ -32,6 +32,12 @@
 
 	const node = $derived(viewState.selectedId ? (model.byId.get(viewState.selectedId) ?? null) : null);
 	const inputsText = $derived(node ? bounded(JSON.stringify(node.operation.data, null, 2)) : '');
+	const timerDeadline = $derived.by(() => {
+		const value = node?.kind === 'timer' ? node.operation.data.dueAtMs : null;
+		if (typeof value !== 'number') return null;
+		const date = new Date(value);
+		return Number.isNaN(date.getTime()) ? null : date.toISOString();
+	});
 	const resultText = $derived.by(() => {
 		if (!node) return null;
 		if (node.resultText !== null) return bounded(node.resultText);
@@ -94,6 +100,10 @@
 			</p>
 		</header>
 		<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 px-3 py-2">
+			{#if timerDeadline}
+				<dt class="text-muted-foreground">{m.workflow_timer_deadline()}</dt>
+				<dd><time datetime={timerDeadline}>{timerDeadline}</time></dd>
+			{/if}
 			<dt class="text-muted-foreground">{m.workflow_inspector_branch()}</dt>
 			<dd>{operationBranchLabel(node.branchPath)}</dd>
 			<dt class="text-muted-foreground">{m.workflow_inspector_cause()}</dt>

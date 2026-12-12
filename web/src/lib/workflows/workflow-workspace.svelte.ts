@@ -18,6 +18,7 @@ import type {
 } from '$lib/workspace/surface-types.js';
 import {
 	WorkflowDraftSession,
+	draftReceiptScope,
 	type WorkflowDraftSessionDeps,
 } from './drafts/workflow-draft-session.svelte.js';
 import type { PersistedWorkflowDraft, WorkflowDraftStorage } from './drafts/workflow-draft-storage.js';
@@ -49,6 +50,7 @@ export class WorkflowWorkspace {
 	runListLoading = $state(false);
 	runOrigin = $state<WorkflowRunOriginKind | undefined>(undefined);
 	ownerReady = $state(false);
+	storedDrafts = $state.raw<readonly { id: string; title: string; edited: boolean }[]>([]);
 	#owner: string | null = null;
 	#pendingRestore: WorkflowSurfaceDescriptor[] = [];
 	#editorThemeId = $state<RendererThemeId>('standard-light');
@@ -75,6 +77,48 @@ export class WorkflowWorkspace {
 
 	draft(draftId: string): WorkflowDraftSession | null {
 		return this.drafts[draftId] ?? null;
+	}
+
+	refreshStoredDrafts(): void {
+		if (!this.ownerReady) return;
+		this.storedDrafts = (this.deps.draftStorage.listIds?.() ?? []).flatMap((id) => {
+			if (this.drafts[id]) return [];
+			const record = this.deps.draftStorage.read(id);
+			return record?.ownerKey === this.#owner
+				? [{ id, title: record.title, edited: record.content !== record.baseline }]
+				: [];
+		});
+	}
+
+	openDraft(draftId: string): WorkflowDraftSession | null {
+		const existing = this.draft(draftId);
+		if (existing) return existing;
+		const record = this.ownerReady ? this.deps.draftStorage.read(draftId) : null;
+		if (!record || record.ownerKey !== this.#owner) return null;
+		return this.#createDraftSession(record);
+	}
+
+	duplicateDraft(draftId: string): WorkflowDraftSession | null {
+		const active = this.draft(draftId);
+		if (active) {
+			return active.canCheck ? this.#createBundleDraft(active.bundle, active.displayName, null, active.scenario.snapshot()) : null;
+		}
+		const record = this.ownerReady ? this.deps.draftStorage.read(draftId) : null;
+		if (!record || record.ownerKey !== this.#owner) return null;
+		const copy = this.#createDraftSession({ ...record, draftId: createRandomId(), published: null });
+		copy.persistNow();
+		return copy;
+	}
+
+	removeClosedDraft(draftId: string): boolean {
+		if (!this.ownerReady || this.draft(draftId)) return false;
+		const record = this.deps.draftStorage.read(draftId);
+		if (!record || record.ownerKey !== this.#owner) return false;
+		this.deps.draftStorage.remove(draftId);
+		if (this.deps.draftStorage.read(draftId)) return false;
+		this.#forgetDraftReceipts(record);
+		this.refreshStoredDrafts();
+		return true;
 	}
 
 	run(runId: string): WorkflowRunSession | null {
@@ -203,11 +247,11 @@ export class WorkflowWorkspace {
 	disposeSurface(surface: WorkflowSurfaceDescriptor): void {
 		if (surface.type === 'workflow-editor') {
 			const session = this.drafts[surface.draftId];
-			if (session) session.discard();
-			else this.deps.draftStorage.remove(surface.draftId);
+			session?.dispose();
 			const next = { ...this.drafts };
 			delete next[surface.draftId];
 			this.drafts = next;
+			this.refreshStoredDrafts();
 			return;
 		}
 		const session = this.runs[surface.runId];
@@ -219,7 +263,10 @@ export class WorkflowWorkspace {
 
 	needsCloseConfirmation(surface: WorkflowSurfaceDescriptor): boolean {
 		if (surface.type !== 'workflow-editor') return false;
-		return this.drafts[surface.draftId]?.dirty ?? false;
+		const draft = this.draft(surface.draftId);
+		if (!draft) return false;
+		draft.persistNow();
+		return draft.persistFailed;
 	}
 
 	setThemePresentation(presentation: ThemeRendererPresentation): void {
@@ -300,6 +347,7 @@ export class WorkflowWorkspace {
 		for (const session of Object.values(this.drafts)) session.dispose();
 		for (const session of Object.values(this.runs)) session.dispose();
 		this.drafts = {};
+		this.storedDrafts = [];
 		this.runs = {};
 		this.runList = [];
 		this.runOrigin = undefined;
@@ -312,6 +360,12 @@ export class WorkflowWorkspace {
 		this.#publishedStartReceipts.clear();
 		this.deps.receiptStorage.removeAll();
 		this.#receipts.removeAll();
+	}
+
+	#forgetDraftReceipts(record: Pick<PersistedWorkflowDraft, 'ownerKey' | 'draftId'>): void {
+		for (const kind of ['start', 'publish'] as const) {
+			this.deps.receiptStorage.remove(draftReceiptScope(record.ownerKey, record.draftId, kind));
+		}
 	}
 
 	suspendRequests(): void {
