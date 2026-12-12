@@ -17,6 +17,7 @@
 		value: SidebarDisplayPreferences;
 		onChange: (value: SidebarDisplayPreferences) => void;
 	} = $props();
+	const fieldsId = $props.id();
 	let announcement = $state('');
 	const labels: Record<SidebarGroupingField, () => string> = {
 		executor: m.sidebar_group_executor,
@@ -98,7 +99,7 @@
 					<input
 						type="radio"
 						class="size-4 shrink-0"
-						name="idle-delegate-visibility"
+						name={`${fieldsId}-idle-delegate-visibility`}
 						value={mode}
 						disabled={!value.sidebarNestDelegatedChats || !value.sidebarHideIdleDelegatedChats}
 						checked={value.sidebarIdleDelegateVisibility === mode}
@@ -201,7 +202,7 @@
 					<input
 						type="radio"
 						class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-						name="sidebar-display-layout"
+						name={`${fieldsId}-sidebar-display-layout`}
 						checked={value.sidebarChatItemLayout === layout.value}
 						onchange={() => onChange({ ...value, sidebarChatItemLayout: layout.value })}
 					/>{layout.label()}

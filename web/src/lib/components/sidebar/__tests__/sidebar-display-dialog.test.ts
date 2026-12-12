@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte';
+import { defaultSidebarDisplayPreferences } from '$lib/sidebar/display/sidebar-display-options';
+import SidebarDisplayFields from '../SidebarDisplayFields.svelte';
 import SidebarDisplayDialogHost from './SidebarDisplayDialogHost.svelte';
 
 beforeEach(() => localStorage.clear());
@@ -10,6 +12,22 @@ function idleVisibility(name: string) {
 	const group = screen.getByRole('group', { name: 'Show idle delegated chats when' });
 	return within(group).getByRole('radio', { name });
 }
+
+it('keeps display and onboarding radio selections independent when both are mounted', async () => {
+	const value = defaultSidebarDisplayPreferences();
+	const dialog = render(SidebarDisplayFields, { value, onChange: vi.fn() });
+	const onboarding = render(SidebarDisplayFields, { value, onChange: vi.fn() });
+	for (const [original, alternative] of [
+		['Unread with errors', 'Never'],
+		['Single-line', 'Detailed'],
+	]) {
+		await fireEvent.click(within(onboarding.container).getByRole('radio', { name: alternative }));
+		expect(within(dialog.container).getByRole('radio', { name: original })).toHaveProperty(
+			'checked',
+			true,
+		);
+	}
+});
 
 it('previews drafts without writes and discards Cancel', async () => {
 	const settings = createLocalSettingsStore();
