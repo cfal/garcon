@@ -50,4 +50,10 @@ export const THINKING_MODES: ThinkingModeOption[] = [
 		description: 'Highest Codex reasoning effort',
 		color: 'text-foreground',
 	},
+	{
+		id: 'persistent',
+		name: 'Persistent',
+		description: 'Keep working on long tasks. May use more tokens.',
+		color: 'text-foreground',
+	},
 ];

@@ -98,10 +98,12 @@ export class ModelSelectorState {
 		return this.#options.mode;
 	}
 
+	get supportedThinkingModes(): readonly ThinkingMode[] {
+		return this.modelCatalog.getThinkingModes(this.agentId, this.draftSelection.modelValue);
+	}
+
 	get effortSelectionEnabled(): boolean {
-		return (
-			this.mode.effort === 'select' && this.modelCatalog.getThinkingModes(this.agentId).length > 1
-		);
+		return this.mode.effort === 'select' && this.supportedThinkingModes.length > 1;
 	}
 
 	get selectionLabel(): string {
@@ -114,7 +116,7 @@ export class ModelSelectorState {
 	}
 
 	get thinkingModeOptions() {
-		const supported = new Set(this.modelCatalog.getThinkingModes(this.agentId));
+		const supported = new Set(this.supportedThinkingModes);
 		return buildThinkingModeOptions().filter((option) => supported.has(option.id));
 	}
 
@@ -666,6 +668,9 @@ export class ModelSelectorState {
 	): void {
 		this.draftAgentId = agentId;
 		this.draftModelValue = modelValue;
+		if (this.draftThinkingMode === 'persistent' && !this.supportedThinkingModes.includes('persistent')) {
+			this.draftThinkingMode = 'none';
+		}
 		this.activeSourceKey = sourceKey;
 	}
 

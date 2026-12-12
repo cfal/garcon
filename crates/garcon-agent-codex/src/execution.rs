@@ -19,13 +19,15 @@ use garcon_agents_common::{
 use garcon_contract::{
     agent_execution::{AgentAttachment, AgentEndpointSelection},
     api_providers::ApiProtocol,
+    chat_modes::ThinkingMode,
+    models::GPT_6_3_ASTRA_MODEL,
     transcript_seed::{CarriedContext, receipt_for_carried_context},
 };
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     execution::{
-        AgentRunningSession, AgentSessionConfiguration, AgentSessionConfigurationUpdate,
-        AgentSessionConfigurationUpdates,
+        AgentConfigurationValidation, AgentRunningSession, AgentSessionConfiguration,
+        AgentSessionConfigurationUpdate, AgentSessionConfigurationUpdates,
     },
     host::AgentHost,
     producer::AgentEstablishedSession,
@@ -59,6 +61,19 @@ use crate::{
     service_tier::{CodexSpeed, codex_speed},
 };
 
+pub(crate) fn validate_effort(model: &str, mode: ThinkingMode) -> ExecutorResult<()> {
+    if mode == ThinkingMode::Persistent && model.rsplit(':').next() != Some(GPT_6_3_ASTRA_MODEL) {
+        return Err(AgentIntegrationError::new(
+            Code::INVALID_SETTINGS,
+            "Persistent reasoning requires GPT-6.3-Astra. Select another effort before switching models.",
+            false,
+            None,
+        )
+        .into());
+    }
+    Ok(())
+}
+
 pub(crate) struct CodexExecution {
     pub(crate) host: Rc<AgentHost>,
     pub(crate) runtime: CodexAppServerRuntime,
@@ -67,6 +82,17 @@ pub(crate) struct CodexExecution {
     pub(crate) auth: Rc<CodexAuthStatusResolver>,
     pub(crate) model_catalog: Mutex<Option<CompiledCodexModelCatalog>>,
     pub(crate) model_catalog_closed: Cell<bool>,
+}
+
+#[async_trait(?Send)]
+impl AgentConfigurationValidation for CodexExecution {
+    async fn validate(
+        &self,
+        configuration: AgentSessionConfiguration,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        validate_effort(&configuration.model, configuration.thinking_mode)
+    }
 }
 
 #[async_trait(?Send)]
@@ -202,6 +228,7 @@ impl CodexExecution {
         &self,
         context: &AgentRuntimeExecutionContext,
     ) -> ExecutorResult<CodexRuntimeConfiguration> {
+        validate_effort(&context.model, context.thinking_mode)?;
         let admission = context.admission.as_ref();
         let signal = admission.signal();
         let endpoint = self

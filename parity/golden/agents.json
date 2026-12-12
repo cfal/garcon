@@ -252,7 +252,8 @@
                   "high",
                   "xhigh",
                   "max",
-                  "ultra"
+                  "ultra",
+                  "persistent"
                 ],
                 "supportsCompact": true,
                 "supportsFork": true,
@@ -1123,7 +1124,8 @@
                   "high",
                   "xhigh",
                   "max",
-                  "ultra"
+                  "ultra",
+                  "persistent"
                 ],
                 "supportsCompact": true,
                 "supportsFork": true,
@@ -3250,7 +3252,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "13867",
+          "content-length": "13880",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -3533,7 +3535,8 @@
                   "high",
                   "xhigh",
                   "max",
-                  "ultra"
+                  "ultra",
+                  "persistent"
                 ],
                 "supportsCompact": true,
                 "supportsFork": true,
@@ -4444,7 +4447,8 @@
                   "high",
                   "xhigh",
                   "max",
-                  "ultra"
+                  "ultra",
+                  "persistent"
                 ],
                 "supportsCompact": true,
                 "supportsFork": true,
@@ -5123,7 +5127,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "13867",
+          "content-length": "13880",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -5490,7 +5494,8 @@
                   "high",
                   "xhigh",
                   "max",
-                  "ultra"
+                  "ultra",
+                  "persistent"
                 ],
                 "supportsCompact": true,
                 "supportsFork": true,

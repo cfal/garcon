@@ -9,6 +9,7 @@ import {
 } from '../../support/integration-fixture.js';
 import { waitForVisibleResponse } from '../../support/live-agent.js';
 import { liveCodexRunRequest, liveCodexStartRequest } from '../../support/live-codex.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   startScriptedCodexTestEnvironment,
   type ScriptedCodexTestEnvironment,
@@ -155,6 +156,47 @@ describe('Codex scripted default effort model switching', () => {
           await configureReasoningEffort(directories, configuredEffort);
         }
       },
+    });
+  }, 120_000);
+
+  test('limits Persistent to Astra 6.3 and restores Default on the next turn', async () => {
+    if (!environment) throw new Error('Scripted Codex environment was not initialized.');
+    const testEnvironment = environment;
+    await withIntegrationFixture('codex-scripted-persistent', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const before = testEnvironment.model.requests().length;
+      expect(await rejectionOf(fixture.client.startChat({
+        ...liveCodexStartRequest({ chatId, projectPath: fixture.dirs.project, command: 'Invalid effort.' }),
+        model: 'gpt-6.2-astra',
+        thinkingMode: 'persistent',
+      }))).toMatchObject({ status: 422, body: { errorCode: 'VALIDATION_FAILED' } });
+      expect(await rejectionOf(fixture.client.getChatSnapshot(chatId))).toMatchObject({ status: 404 });
+      expect(testEnvironment.model.requests()).toHaveLength(before);
+
+      const turn = { fixture, testEnvironment, chatId, model: 'gpt-6.3-astra' } as const;
+      await runScriptedTurn({
+        ...turn,
+        command: 'Work on this task.',
+        start: true,
+        thinkingMode: 'persistent',
+        expectedEffort: 'disabled',
+        expectedRequestText: 'Be extremely persistent.',
+      });
+      const rejected = await fixture.client.fetch('/api/v1/chats/model', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chatId, model: 'gpt-6.2-astra' }),
+      });
+      expect(rejected.status).toBe(422);
+      expect((await fixture.client.listChats()).sessions.find(({ id }) => id === chatId))
+        .toMatchObject({ model: turn.model, thinkingMode: 'persistent' });
+      await runScriptedTurn({ ...turn, command: 'Use the default.', expectedEffort: 'low' });
+      testEnvironment.model.assertSettled();
+    }, {
+      serverEnvironment: { ...testEnvironment.serverEnvironment, OPENAI_API_KEY: 'garcon-scripted-catalog-key' },
+      prepareWorkspace: (directories) => testEnvironment.prepareWorkspace(directories, {
+        useFixtureModelCatalog: false,
+      }),
     });
   }, 120_000);
 
@@ -362,7 +404,7 @@ async function runScriptedTurn(options: {
   command: string;
   start?: boolean;
   observeStartupPreferences?: boolean;
-  thinkingMode?: 'none' | 'high' | 'max' | 'ultra';
+  thinkingMode?: 'none' | 'high' | 'max' | 'ultra' | 'persistent';
   expectedEffort: string;
   expectedRequestText?: string;
   unexpectedRequestText?: string;

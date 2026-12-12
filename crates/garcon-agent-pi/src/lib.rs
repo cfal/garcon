@@ -49,7 +49,7 @@ use garcon_contract::{
         AgentConfigurationDescriptor, AgentConfigurationSource, AgentDescriptor,
         AgentSettingsEnvelope,
     },
-    chat_modes::{PERMISSION_MODE_VALUES, PermissionMode, THINKING_MODE_VALUES},
+    chat_modes::{PERMISSION_MODE_VALUES, PermissionMode, standard_thinking_modes},
     models::PI_MODELS,
 };
 use garcon_interface::{
@@ -241,7 +241,7 @@ fn descriptor() -> AgentDescriptor {
             .copied()
             .filter(|mode| *mode != PermissionMode::Plan)
             .collect(),
-        supported_thinking_modes: THINKING_MODE_VALUES.to_vec(),
+        supported_thinking_modes: standard_thinking_modes(),
         supports_images: false,
         supports_project_path_update: true,
         requires_native_path_for_project_path_update: true,

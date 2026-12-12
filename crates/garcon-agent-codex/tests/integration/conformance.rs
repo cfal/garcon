@@ -4,6 +4,7 @@ use garcon_agent_codex::CodexAgentIntegration;
 use garcon_contract::{agent_integration::AgentSettingsEnvelope, chat_modes::ThinkingMode};
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+    execution::AgentSessionConfiguration,
     host::AgentEnvironmentReader,
     integration::AgentIntegrationClass,
     resources::ExecutorResult,
@@ -107,6 +108,42 @@ async fn defaults_new_and_generated_codex_work_to_gpt_6_sol() {
                 "value": "gpt-6.1-terra", "label": "GPT-6.1-Terra", "supportsImages": true,
             })
     }));
+}
+
+#[tokio::test]
+async fn persistent_effort_requires_astra_6_3() {
+    let root = tempfile::tempdir().unwrap();
+    let integration = CodexAgentIntegration.create(conformance_host("codex", root.path()).unwrap());
+    assert!(
+        integration
+            .descriptor
+            .supported_thinking_modes
+            .contains(&ThinkingMode::Persistent)
+    );
+    let validation = integration.configuration_validation.unwrap();
+    let configuration = |model: &str| AgentSessionConfiguration {
+        model: model.into(),
+        permission_mode: garcon_contract::chat_modes::PermissionMode::Default,
+        thinking_mode: ThinkingMode::Persistent,
+        settings: integration.settings.defaults().unwrap(),
+        endpoint: None,
+    };
+    for model in ["gpt-6.3-astra", "endpoint:gpt-6.3-astra"] {
+        validation
+            .validate(configuration(model), None)
+            .await
+            .unwrap();
+    }
+    for model in ["gpt-6.2-astra", "not-gpt-6.3-astra", "endpoint:gpt-6-sol"] {
+        let error = validation
+            .validate(configuration(model), None)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<AgentIntegrationError>().unwrap().code,
+            AgentIntegrationErrorCode::INVALID_SETTINGS
+        );
+    }
 }
 
 #[tokio::test]

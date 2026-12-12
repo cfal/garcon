@@ -80,7 +80,7 @@ use crate::{
         CodexForking, ForkPaginated, codex_rollout_has_content, is_codex_thread_not_found,
     },
     config::{CodexConfig, home_directory},
-    execution::{CodexExecution, endpoint_id},
+    execution::{CodexExecution, endpoint_id, validate_effort},
     fork_target_path::create_codex_fork_target_path,
     fork_transcript::create_codex_fork_transcript_rewriter,
     history_profile::{
@@ -344,7 +344,7 @@ fn create_integration(
         native_history_import: Some(Rc::new(native_history_import)),
         native_activity: Some(Rc::new(native_activity)),
         native_sessions: Some(evidence),
-        configuration_validation: None,
+        configuration_validation: Some(execution.clone()),
         session_configuration: Some(execution),
         project_path_updates: None,
         usage_history: Some(usage_history),
@@ -562,6 +562,7 @@ impl AgentSingleQuery for CodexSingleQuery {
             .get("model")
             .and_then(|value| value.as_str())
             .map_or_else(|| request.model.clone(), str::to_owned);
+        validate_effort(&model, request.thinking_mode)?;
         let execution = self.0.clone();
         with_single_query_control(
             SingleQueryControlOptions {

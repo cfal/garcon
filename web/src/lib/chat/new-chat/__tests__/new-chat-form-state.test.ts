@@ -220,9 +220,9 @@ const mockModelCatalog = {
 			? ['default', 'acceptEdits', 'manualBypass', 'bypassPermissions', 'plan']
 			: ['default', 'acceptEdits', 'manualBypass', 'bypassPermissions'],
 	),
-	getThinkingModes: vi.fn((agentId: string) =>
+	getThinkingModes: vi.fn((agentId: string, model?: string) =>
 		agentId === 'codex'
-			? ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+			? ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', ...(model === 'gpt-6.3-astra' ? ['persistent'] : [])]
 			: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
 	),
 	getModels: vi.fn(modelsForAgent),
@@ -291,6 +291,15 @@ describe('NewChatFormState', () => {
 
 		formState.selectAgent('claude');
 
+		expect(formState.thinkingMode).toBe('none');
+	});
+
+	it('clears Persistent when switching away from Astra in a new chat', () => {
+		formState.selectAgent('codex');
+		formState.selectModel('gpt-6.3-astra');
+		formState.setThinkingMode('persistent');
+		expect(formState.thinkingMode).toBe('persistent');
+		formState.selectModel('gpt-6.2-sol');
 		expect(formState.thinkingMode).toBe('none');
 	});
 

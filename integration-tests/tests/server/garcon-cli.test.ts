@@ -124,6 +124,19 @@ function controlArguments(fixture: IntegrationFixture, command: string[]): strin
 }
 
 describe('garcon-cli', () => {
+  test('lists Persistent only for Codex', async () => {
+    await withCliFixture('garcon-cli-persistent', async (fixture) => {
+      for (const agent of ['codex', fixture.directAgents.openAi.agentId]) {
+        const result = await runCli([
+          ...cliConnectionArguments(fixture),
+          'list', 'reasoning-efforts', '--agent', agent, '--json',
+        ]);
+        expect(result).toMatchObject({ exitCode: 0, stderr: '' });
+        expect(JSON.parse(result.stdout).reasoningEfforts.includes('persistent')).toBe(agent === 'codex');
+      }
+    });
+  });
+
   test('resolves provider names in catalog queries and starts, rejecting duplicate names', async () => {
     await withCliFixture('garcon-cli-provider-names', async (fixture) => {
       const agent = fixture.directAgents.openAi;
