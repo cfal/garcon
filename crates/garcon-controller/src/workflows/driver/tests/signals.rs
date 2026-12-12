@@ -326,6 +326,82 @@ fn draining_does_not_wait_for_a_transient_signal_fence_to_release() {
     });
 }
 
+#[test]
+fn seal_before_drain_keeps_a_queued_success_unknown_when_its_script_cannot_be_recorded() {
+    on_local(async {
+        let harness = Harness::open().await;
+        let producer = v2_producer(&harness).await;
+        let (release, held) = oneshot::channel();
+        let steps = &harness.managed.signal_scripts;
+        steps.hold.replace(Some(held));
+        steps.replies.borrow_mut().push_back(
+            serde_json::from_value(json!({
+                "kind": "emitted",
+                "items": [{"name":"finding","key":"A","data":{"claim":"one"}}],
+            }))
+            .unwrap(),
+        );
+        queue_signal_script(&harness, &producer);
+        until("the held script", || steps.calls.borrow().len() == 1).await;
+        harness
+            .managed
+            .succeed(&producer, "Final answer queued before shutdown");
+        harness.driver.seal();
+        release.send(()).unwrap();
+        until(
+            "the observer handles the queued terminal before drain",
+            || harness.managed.watches.borrow().is_empty(),
+        )
+        .await;
+        assert!(steps.replies.borrow().is_empty());
+        assert_eq!(harness.attempts().await[0].status, AttemptStatus::Unknown);
+        assert_only_signal_gap(&harness).await;
+
+        let (reopened, opened) = harness.restart().await;
+        reopened.driver.recover(&opened).await;
+        until("the recovery pass finishes", || {
+            reopened.driver.passes.borrow().is_empty()
+        })
+        .await;
+        assert_eq!(reopened.attempts().await[0].status, AttemptStatus::Unknown);
+        assert_only_signal_gap(&reopened).await;
+        assert_eq!(reopened.managed.count(), 0);
+        assert!(pending_decisions(&reopened.operations().await).is_empty());
+        reopened.close().await;
+    });
+}
+
+#[test]
+fn sealed_legacy_intake_cannot_certify_a_success_after_discarding_a_signal() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(FAN_OUT, 1).await;
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let producer = harness.managed.dispatched(0).turn;
+        harness.driver.seal();
+        harness.managed.signal(&producer, "A", r#"{"claim":"one"}"#);
+        harness
+            .managed
+            .succeed(&producer, "Final answer during shutdown");
+        until(
+            "the legacy observer handles its terminal before drain",
+            || harness.managed.watches.borrow().is_empty(),
+        )
+        .await;
+        assert_eq!(harness.attempts().await[0].status, AttemptStatus::Unknown);
+        assert_only_signal_gap(&harness).await;
+        harness.close().await;
+    });
+}
+
+async fn assert_only_signal_gap(harness: &Harness) {
+    let evidence = events(harness).await;
+    assert!(matches!(evidence.as_slice(), [entry]
+        if matches!(&entry.event, JournalEventKind::Unknown { reason, .. }
+            if reason == "Some workflow signals from this turn could not be recorded.")));
+}
+
 fn intake_closed(events: &[garcon_stores::workflows::records::JournalEvent]) -> bool {
     events
         .iter()

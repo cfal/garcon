@@ -109,21 +109,24 @@ impl WorkflowDriver {
         }
     }
 
-    pub(super) async fn wait_signal_admission(&self, watched: &Watched) -> bool {
-        let Some(live) = &watched.live else {
-            return false;
+    pub(super) async fn wait_signal_admission(
+        &self,
+        watched: &Watched,
+        intake: &mut Intake,
+    ) -> bool {
+        let admitted = match &watched.live {
+            Some(live) if self.dispatch_barrier(watched).is_none() => tokio::select! {
+                biased;
+                () = live.cancelling.cancelled() => false,
+                () = wait_for_expiry(watched.permissions.as_ref()) => false,
+                unfenced = self.wait_unfenced(&watched.run_id) => {
+                    unfenced && self.dispatch_barrier(watched).is_none()
+                }
+            },
+            _ => false,
         };
-        if self.dispatch_barrier(watched).is_some() {
-            return false;
-        }
-        tokio::select! {
-            biased;
-            () = live.cancelling.cancelled() => false,
-            () = wait_for_expiry(watched.permissions.as_ref()) => false,
-            unfenced = self.wait_unfenced(&watched.run_id) => {
-                unfenced && self.dispatch_barrier(watched).is_none()
-            }
-        }
+        intake.gap |= !admitted;
+        admitted
     }
 
     async fn accept_signal(
@@ -143,16 +146,13 @@ impl WorkflowDriver {
         let Some(spec) = &watched.intake else {
             return;
         };
-        if !self.wait_signal_admission(watched).await {
+        if spec.signal != occurrence.signal || !self.wait_signal_admission(watched, intake).await {
             return;
         }
         let Some(action) = spec.run.action(spec.action_index) else {
             intake.invalid = Some(INVALID_SIGNAL);
             return;
         };
-        if spec.signal != occurrence.signal {
-            return;
-        }
         let Some(data) = signal_data(&occurrence.payload_json) else {
             intake.invalid = Some(INVALID_SIGNAL);
             return;

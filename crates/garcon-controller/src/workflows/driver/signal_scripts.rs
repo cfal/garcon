@@ -46,7 +46,7 @@ impl WorkflowDriver {
             intake.gap = true;
             return;
         }
-        if !self.wait_signal_admission(watched).await {
+        if !self.wait_signal_admission(watched, intake).await {
             return;
         }
         if !executor.is_current(&occurrence) {
@@ -75,7 +75,7 @@ impl WorkflowDriver {
             }, &cancel) => reply.ok(),
         };
         cancel.cancel();
-        if !self.wait_signal_admission(watched).await {
+        if !self.wait_signal_admission(watched, intake).await {
             return;
         }
         if !executor.is_current(&occurrence) {
@@ -181,7 +181,7 @@ impl WorkflowDriver {
             }
             Ok(_) => {}
             Err(error) => {
-                if !self.wait_signal_admission(watched).await {
+                if !self.wait_signal_admission(watched, intake).await {
                     return;
                 }
                 if matches!(
