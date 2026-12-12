@@ -5,7 +5,8 @@ use garcon_contract::{
     gh::{GetPullRequestRequest, PullRequestDetail},
     git_execution::GH_DETAIL_TIMEOUT_MS,
     pull_request_browser::{
-        ConnectPullRequestRepository, PullRequestBrowserList, PullRequestConnection,
+        ConnectPullRequestRepository, HandoverPullRequestRepository, PullRequestBrowserList,
+        PullRequestConnection,
     },
 };
 use garcon_http::routes::pull_request_browser::PullRequestBrowserRoutes;
@@ -49,6 +50,76 @@ impl PullRequestBrowserRoutes for PullRequestReviewsRuntime {
             .repositories
             .connect_browser(access, input)
             .await
+    }
+
+    async fn handover_repository(
+        &self,
+        access: &ReviewRequest,
+        input: HandoverPullRequestRepository,
+    ) -> ExecutorResult<PullRequestConnection> {
+        let service = self.service()?;
+        if !input.confirm || input.expected_updated_at.len() > 32 {
+            return Err(
+                review_invalid("Confirm handover of the recorded repository revision.").into(),
+            );
+        }
+        let connection = read(&service.store, access, NormalPayload::Small, {
+            let id = input.connection_id.clone();
+            move |store| store.require_pull_request_connection(&id)
+        })
+        .await?;
+        access.assert_current()?;
+        if input.expected_updated_at != connection.updated_at {
+            return Err(
+                review_conflict("The repository changed. Refresh before moving it.").into(),
+            );
+        }
+        if !connection.legacy_review {
+            return Err(
+                review_conflict("This repository is not a legacy review connection.").into(),
+            );
+        }
+        let deps = service.repositories.dependencies();
+        let list = scan_repository_pulls(
+            deps.executors.as_ref(),
+            &connection.executor_id,
+            connection.project_path.clone(),
+            Some(connection.repository.clone()),
+            Some(access.signal().clone()),
+        )
+        .await?;
+        let gate = tokio::select! {
+            biased;
+            () = deps.store.db().public_shutdown().cancelled() => return Err(review_storage_unavailable().into()),
+            () = access.signal().cancelled() => return Err(garcon_base::errors::abort_error()),
+            guard = service.poster.lock_reservations() => guard,
+        };
+        let payload = NormalPayload::Large(pull_bytes(&list.pulls));
+        let permit = deps
+            .store
+            .db()
+            .reserve_public(payload, access.signal())
+            .await?;
+        access.assert_current()?;
+        let retained = deps
+            .retain_executor_references
+            .as_ref()
+            .map(|retain| retain(std::slice::from_ref(&connection.executor_id), &[]))
+            .transpose()?;
+        let posting = service.poster.is_posting_repository(&connection.id);
+        let now = deps.clock.now_ms();
+        let reply = permit.write_references(move |store, delta| {
+            store.handover_legacy_repository(connection, list, now, posting, delta)
+        })?;
+        let scanner = service.scanner.clone();
+        deps.store
+            .retain_through_settlement(reply, retained.into_iter().collect(), move |result| {
+                drop(gate);
+                if let Ok(connection) = result {
+                    scanner.request_repository_scan(&connection.id);
+                }
+            })
+            .await?
     }
 
     async fn pulls(

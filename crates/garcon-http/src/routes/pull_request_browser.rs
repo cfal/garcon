@@ -5,8 +5,9 @@ use garcon_contract::{
     error_codes::ErrorCode,
     gh::PullRequestDetail,
     pull_request_browser::{
-        ConnectPullRequestRepository, PullRequestBrowserList, PullRequestConnection,
-        PullRequestConnectionResponse, PullRequestConnectionsResponse, ScanPullRequestRepository,
+        ConnectPullRequestRepository, HandoverPullRequestRepository, PullRequestBrowserList,
+        PullRequestConnection, PullRequestConnectionResponse, PullRequestConnectionsResponse,
+        ScanPullRequestRepository,
     },
 };
 use garcon_interface::resources::ExecutorResult;
@@ -36,6 +37,11 @@ pub trait PullRequestBrowserRoutes {
         access: &ReviewRequest,
         input: ConnectPullRequestRepository,
     ) -> ExecutorResult<PullRequestConnection>;
+    async fn handover_repository(
+        &self,
+        access: &ReviewRequest,
+        input: HandoverPullRequestRepository,
+    ) -> ExecutorResult<PullRequestConnection>;
     async fn pulls(
         &self,
         access: &ReviewRequest,
@@ -54,6 +60,7 @@ pub trait PullRequestBrowserRoutes {
 enum Action {
     Connections,
     Connect,
+    Handover,
     List,
     Detail,
     Scan,
@@ -66,6 +73,7 @@ pub fn create_pull_request_browser_routes(
     for (path, method, action) in [
         ("", Method::GET, Action::Connections),
         ("/connections", Method::POST, Action::Connect),
+        ("/connections/handover", Method::POST, Action::Handover),
         ("/list", Method::GET, Action::List),
         ("/detail", Method::GET, Action::Detail),
         ("/scan", Method::POST, Action::Scan),
@@ -93,6 +101,11 @@ pub fn create_pull_request_browser_routes(
                 }
             }
         });
+        let route = if mutation {
+            route.workspace_mutation()
+        } else {
+            route
+        };
         routes
             .entry(format!("/api/v1/pull-requests{path}"))
             .or_default()
@@ -119,6 +132,15 @@ async fn handle(
         Action::Connect => {
             let body = read_json_request(request, code).await?;
             let connection = browser.connect_repository(access, body).await?;
+            json_response(
+                StatusCode::OK,
+                &PullRequestConnectionResponse { connection },
+            )?
+        }
+        Action::Handover => {
+            let mut body: HandoverPullRequestRepository = read_json_request(request, code).await?;
+            body.connection_id = connection_id(body.connection_id)?;
+            let connection = browser.handover_repository(access, body).await?;
             json_response(
                 StatusCode::OK,
                 &PullRequestConnectionResponse { connection },

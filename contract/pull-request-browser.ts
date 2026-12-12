@@ -11,6 +11,12 @@ export interface ScanPullRequestRepository {
   connectionId: string;
 }
 
+export interface HandoverPullRequestRepository {
+  connectionId: string;
+  expectedUpdatedAt: string;
+  confirm: true;
+}
+
 export interface PullRequestConnection {
   id: string;
   executorId: string;
@@ -19,6 +25,7 @@ export interface PullRequestConnection {
   url: string;
   viewerLogin: string | null;
   updatedAt: string;
+  legacyReview?: true;
   scan: PullRequestReviewScan;
 }
 

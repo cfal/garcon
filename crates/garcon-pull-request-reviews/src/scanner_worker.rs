@@ -352,8 +352,13 @@ impl PullRequestReviewScanner {
                 let browser = store.browser_connections()?;
                 Ok(legacy
                     .into_iter()
+                    .filter(|repository| {
+                        !browser
+                            .iter()
+                            .any(|connection| connection.id == repository.id)
+                    })
                     .map(ScanRepository::Legacy)
-                    .chain(browser.into_iter().map(ScanRepository::Browser))
+                    .chain(browser.iter().cloned().map(ScanRepository::Browser))
                     .collect::<Vec<_>>())
             })
             .await?;

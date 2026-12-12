@@ -439,8 +439,13 @@ fn assert_no_legacy_repository(
     connection: &PullRequestConnection,
 ) -> StoreResult<()> {
     let legacy = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM review_repositories WHERE repository_host = ? AND repository_name = ?)",
-        params![connection.repository.host, connection.repository.name_with_owner],
+        "SELECT EXISTS(SELECT 1 FROM review_repositories
+         WHERE repository_host = ? AND repository_name = ? AND id != ?)",
+        params![
+            connection.repository.host,
+            connection.repository.name_with_owner,
+            connection.id
+        ],
         |row| row.get::<_, bool>(0),
     )?;
     if legacy {

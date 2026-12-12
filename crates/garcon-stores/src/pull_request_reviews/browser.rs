@@ -16,17 +16,20 @@ use crate::error::StoreResult;
 use super::{
     database::ReferenceDelta,
     errors::{review_conflict, review_invalid, review_not_found},
+    schema::PENDING_REVIEW_POST_RECOVERY,
     store::{PullRequestReviewStore, StoredRepository, json_column, rows},
 };
 
 impl PullRequestReviewStore {
     pub fn pull_request_connections(&self) -> StoreResult<Vec<PullRequestConnection>> {
+        let browser = self.browser_connections()?;
         let mut connections: Vec<_> = self
             .list_repositories()?
             .into_iter()
+            .filter(|legacy| !browser.iter().any(|connection| legacy.id == connection.id))
             .map(legacy_connection)
             .collect::<StoreResult<_>>()?;
-        connections.extend(self.browser_connections()?);
+        connections.extend(browser);
         Ok(connections)
     }
 
@@ -106,6 +109,7 @@ impl PullRequestReviewStore {
             url: found.url,
             viewer_login: list.viewer_login,
             updated_at: now.clone(),
+            legacy_review: false,
             scan: PullRequestReviewScan {
                 status: PullRequestReviewScanStatus::Ok,
                 scanned_at: Some(now),
@@ -122,7 +126,7 @@ impl PullRequestReviewStore {
                 return Err(review_conflict("This repository is already connected on the selected executor.").into());
             }
             let count: i64 = db.query_row(
-                "SELECT (SELECT count(*) FROM pr_connections) + (SELECT count(*) FROM review_repositories)",
+                "SELECT count(*) FROM (SELECT id FROM pr_connections UNION SELECT id FROM review_repositories)",
                 [], |row| row.get(0),
             )?;
             if usize::try_from(count).unwrap_or(usize::MAX) >= PULL_REQUEST_REVIEW_MAX_REPOSITORIES {
@@ -139,6 +143,139 @@ impl PullRequestReviewStore {
             executor: connection.executor_id.clone(),
         });
         Ok(connection)
+    }
+
+    pub fn assert_legacy_repository_active(&self, id: &str) -> StoreResult<()> {
+        if self.browser_connection(id)?.is_some() {
+            return Err(review_conflict("The repository moved to independent pull request browsing. Its review history is read-only.").into());
+        }
+        Ok(())
+    }
+
+    pub fn handover_legacy_repository(
+        &self,
+        expected: PullRequestConnection,
+        list: PullRequestListResult,
+        now: i64,
+        posting: bool,
+        delta: &mut Option<ReferenceDelta>,
+    ) -> StoreResult<PullRequestConnection> {
+        if let Some(current) = self.browser_connection(&expected.id)? {
+            if current.updated_at == expected.updated_at
+                && current.repository == expected.repository
+            {
+                return Ok(current);
+            }
+            return Err(
+                review_conflict("The repository already moved to independent browsing.").into(),
+            );
+        }
+        let legacy = self.require_repository(&expected.id)?;
+        if legacy.updated_at != expected.updated_at
+            || legacy.input.settings.auto_review
+            || legacy.input.settings.auto_post
+        {
+            return Err(review_conflict("Disable legacy automatic review and posting, then refresh the repository before moving it.").into());
+        }
+        let current = legacy_connection(legacy)?;
+        if (
+            current.executor_id,
+            current.project_path,
+            current.repository,
+            current.viewer_login,
+        ) != (
+            expected.executor_id.clone(),
+            expected.project_path.clone(),
+            expected.repository.clone(),
+            expected.viewer_login.clone(),
+        ) {
+            return Err(review_conflict("The repository target changed during handover.").into());
+        }
+        self.require_no_unsettled_post(&expected.id, posting)?;
+        if self.read(|db| {
+            Ok(db.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM review_runs WHERE repository_id = ? AND {PENDING_REVIEW_POST_RECOVERY})"),
+                [&expected.id], |row| row.get::<_, bool>(0),
+            )?)
+        })? {
+            return Err(review_conflict("Reconcile legacy review posts before moving the repository.").into());
+        }
+        if self.has_unsettled_legacy_review(&expected.id)? {
+            return Err(review_conflict(
+                "Stop queued and active reviews before moving the repository.",
+            )
+            .into());
+        }
+        let found = list
+            .repo
+            .filter(|repo| identity_matches(&expected.repository, &repo.name_with_owner, &repo.url))
+            .ok_or_else(|| {
+                review_conflict("The live checkout differs from the recorded review repository.")
+            })?;
+        let viewer = list
+            .viewer_login
+            .filter(|viewer| !viewer.is_empty())
+            .ok_or_else(|| {
+                review_conflict(
+                    "Sign in to GitHub on the selected executor before moving this repository.",
+                )
+            })?;
+        if expected
+            .viewer_login
+            .as_ref()
+            .is_some_and(|current| current != &viewer)
+        {
+            return Err(review_conflict(
+                "The GitHub account changed. Verify your connection before moving this repository.",
+            )
+            .into());
+        }
+        let scanned_at = to_iso_string(now)?;
+        let connection = PullRequestConnection {
+            url: found.url,
+            viewer_login: Some(viewer),
+            legacy_review: false,
+            scan: PullRequestReviewScan {
+                status: PullRequestReviewScanStatus::Ok,
+                scanned_at: Some(scanned_at),
+                message: None,
+            },
+            ..expected
+        };
+        self.write(|db| {
+            if db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM review_repositories
+                    WHERE id != ?1 AND repository_host = ?2 AND repository_name = ?3)
+                 OR EXISTS(SELECT 1 FROM pr_connections
+                    WHERE repository_host = ?2 AND repository_name = ?3)",
+                params![connection.id, connection.repository.host, connection.repository.name_with_owner],
+                |row| row.get::<_, bool>(0),
+            )? {
+                return Err(review_conflict("The repository is also connected elsewhere. Resolve duplicate connections before moving it.").into());
+            }
+            db.execute(
+                "INSERT INTO pr_connections (id, payload_json, pulls_json, executor_id, repository_host, repository_name)
+                 VALUES (?, ?, ?, ?, ?, ?)",
+                params![connection.id, serde_json::to_string(&connection)?, serde_json::to_string(&list.pulls)?, connection.executor_id, connection.repository.host, connection.repository.name_with_owner],
+            )?;
+            Ok(())
+        })?;
+        *delta = Some(ReferenceDelta::BrowserConnection {
+            repository: connection.id.clone(),
+            executor: connection.executor_id.clone(),
+        });
+        Ok(connection)
+    }
+
+    fn has_unsettled_legacy_review(&self, id: &str) -> StoreResult<bool> {
+        self.read(|db| {
+            Ok(db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM review_runs WHERE repository_id = ?
+                 AND state IN ('queued','reviewing','needs-input'))",
+                [id],
+                |row| row.get(0),
+            )?)
+        })
     }
 
     pub fn apply_browser_scan(
@@ -257,6 +394,7 @@ fn legacy_connection(
         viewer_login: repository.viewer_login,
         updated_at: repository.updated_at,
         scan,
+        legacy_review: true,
     })
 }
 
@@ -369,5 +507,70 @@ mod tests {
             PullRequestReviewScanStatus::Ok
         );
         assert_eq!(current.pulls[0].head_ref_oid, "ccc");
+    }
+
+    #[test]
+    fn explicit_handover_preserves_legacy_records_and_fences_old_admission() {
+        let workspace = tempfile::tempdir().unwrap();
+        let store = PullRequestReviewStore::open(workspace.path()).unwrap();
+        let mut legacy = repository("legacy");
+        legacy.input.settings.auto_review = true;
+        store
+            .insert_repository(&legacy, &pending_scan(), &[pull(42, "aaa")])
+            .unwrap();
+        let attempt = |store: &PullRequestReviewStore, posting| {
+            let current = store.require_pull_request_connection("legacy").unwrap();
+            store.handover_legacy_repository(
+                current,
+                snapshot("legacy", "bbb"),
+                NOW,
+                posting,
+                &mut None,
+            )
+        };
+        assert!(attempt(&store, false).is_err());
+        assert!(store.browser_connections().unwrap().is_empty());
+        legacy.input.settings.auto_review = false;
+        assert!(store.update_repository(&legacy).unwrap());
+        assert!(attempt(&store, true).is_err());
+        let queued = store
+            .queue_review("legacy", garcon_js::Number(42.0), NOW)
+            .unwrap();
+        assert!(attempt(&store, false).is_err());
+        store.stop_or_inspect(&queued.id, NOW).unwrap();
+        store
+            .update_run(
+                &queued.id,
+                |mut run| {
+                    run.payload.post.status =
+                        garcon_contract::pull_request_reviews::PullRequestReviewPostStatus::Unknown;
+                    Some(run)
+                },
+                None,
+            )
+            .unwrap();
+        assert!(attempt(&store, false).is_err());
+        store.update_run(&queued.id, |mut run| {
+            run.payload.post.status = garcon_contract::pull_request_reviews::PullRequestReviewPostStatus::Abandoned;
+            Some(run)
+        }, None).unwrap();
+        let old = store.require_repository("legacy").unwrap();
+        let old_run = store.get_run(&queued.id).unwrap().unwrap();
+        let moved = attempt(&store, false).unwrap();
+        assert_eq!(moved.id, "legacy");
+        assert!(!moved.legacy_review);
+        assert_eq!(store.require_repository("legacy").unwrap(), old);
+        assert_eq!(
+            store.get_run(&queued.id).unwrap().unwrap().run.payload.post,
+            old_run.run.payload.post
+        );
+        assert_eq!(store.pull_request_connections().unwrap(), vec![moved]);
+        assert!(
+            store
+                .queue_review("legacy", garcon_js::Number(42.0), NOW)
+                .is_err()
+        );
+        assert!(store.update_repository(&legacy).is_err());
+        assert!(store.delete_repository("legacy").is_err());
     }
 }

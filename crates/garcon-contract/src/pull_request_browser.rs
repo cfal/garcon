@@ -20,6 +20,14 @@ pub struct ScanPullRequestRepository {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HandoverPullRequestRepository {
+    pub connection_id: String,
+    pub expected_updated_at: String,
+    pub confirm: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestConnection {
     pub id: String,
@@ -30,6 +38,8 @@ pub struct PullRequestConnection {
     pub viewer_login: Option<String>,
     pub updated_at: String,
     pub scan: PullRequestReviewScan,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_review: bool,
 }
 
 #[derive(Debug, Serialize)]

@@ -731,6 +731,7 @@ fn prepare_post(store: &PullRequestReviewStore, id: &str) -> StoreResult<Prepare
         })
         .ok_or_else(finished_only)?;
     let run = detail.run;
+    store.assert_legacy_repository_active(&run.repository_id)?;
     let review = detail
         .review
         .filter(|review| !review.is_empty())

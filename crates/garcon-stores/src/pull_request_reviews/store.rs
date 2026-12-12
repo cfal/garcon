@@ -315,7 +315,7 @@ impl PullRequestReviewStore {
         pulls: &[PullRequestSummary],
     ) -> Result<()> {
         self.write(|db| {
-            let count = db.query_row("SELECT (SELECT count(*) FROM review_repositories) + (SELECT count(*) FROM pr_connections)", [], |row| unsigned(row, 0))?;
+            let count = db.query_row("SELECT count(*) FROM (SELECT id FROM review_repositories UNION SELECT id FROM pr_connections)", [], |row| unsigned(row, 0))?;
             if count >= PULL_REQUEST_REVIEW_MAX_REPOSITORIES as u64 {
                 return Err(review_conflict(format!("At most {PULL_REQUEST_REVIEW_MAX_REPOSITORIES} repositories can be connected.")).into());
             }
@@ -328,6 +328,7 @@ impl PullRequestReviewStore {
     }
 
     pub fn update_repository(&self, repository: &StoredRepository) -> Result<bool> {
+        self.assert_legacy_repository_active(&repository.id)?;
         self.write(|db| {
             let executor = repository.executor_id();
             let identity = assert_identity(db, repository, &executor)?;
@@ -337,6 +338,7 @@ impl PullRequestReviewStore {
     }
 
     pub fn delete_repository(&self, id: &str) -> Result<bool> {
+        self.assert_legacy_repository_active(id)?;
         let deleted = self.write(|db| {
             Ok(db.execute("DELETE FROM review_repositories WHERE id = ?", [id])? > 0)
         })?;
@@ -352,6 +354,7 @@ impl PullRequestReviewStore {
         scan: &PullRequestReviewScan,
         pulls: Option<&[PullRequestSummary]>,
     ) -> Result<bool> {
+        self.assert_legacy_repository_active(id)?;
         self.write(|db| {
             let encoded = serde_json::to_string(scan)?;
             let Some(pulls) = pulls else {
@@ -832,9 +835,10 @@ fn assert_identity(
     }
     if exists(
         db,
-        "SELECT 1 FROM pr_workflow_triggers AS trigger
-         JOIN pr_connections AS connected ON connected.id = trigger.connection_id
-         WHERE connected.repository_host = ?1 AND connected.repository_name = ?2",
+        "SELECT 1 FROM pr_connections AS connected
+         WHERE connected.repository_host = ?1 AND connected.repository_name = ?2
+         AND (EXISTS(SELECT 1 FROM pr_workflow_triggers WHERE connection_id = connected.id)
+              OR EXISTS(SELECT 1 FROM review_repositories WHERE id = connected.id))",
         params![identity.host, identity.name_with_owner],
     )? {
         return Err(review_conflict(
