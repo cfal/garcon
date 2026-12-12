@@ -6,6 +6,7 @@ import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 
 function resultFromModelInput(input: string): Record<string, unknown> {
@@ -137,7 +138,8 @@ for (const sample of cases) {
           }
         }
         expect(environment.model.requests()).toHaveLength(expectedFollowUp ? 2 : 1);
-        await expect(access(join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'script_state.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+        const path = join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'script_state.json');
+        expect(await rejectionOf(access(path))).toMatchObject({ code: 'ENOENT' });
         environment.model.assertSettled();
       }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: enableScripts });
     } finally {
