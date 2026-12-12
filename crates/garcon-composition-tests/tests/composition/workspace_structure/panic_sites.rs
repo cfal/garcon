@@ -33,7 +33,7 @@ const PANIC_SITE_KINDS: [&str; 6] = [
     "unreachable!",
 ];
 
-const PANIC_SITES: [(&str, [usize; 6]); 33] = [
+const PANIC_SITES: [(&str, [usize; 6]); 34] = [
     ("garcon-agent-amp", [0, 0, 0, 0, 0, 0]),
     ("garcon-agent-antigravity", [0, 0, 2, 0, 0, 0]),
     ("garcon-agent-claude", [0, 0, 5, 0, 0, 0]),
