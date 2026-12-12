@@ -2,6 +2,7 @@ import { untrack } from 'svelte';
 import { page } from '$app/state';
 import { appPathname } from '$lib/deployment/paths';
 import {
+	getAppShell,
 	getChatSessions,
 	getNotifications,
 	getSingletonSurfaces,
@@ -11,6 +12,7 @@ import {
 import * as m from '$lib/paraglide/messages.js';
 import { selectedTicketFromUrl } from '$lib/tickets/catalog/ticket-deep-link.js';
 import { selectedWorkflowRunFromUrl } from '$lib/workflows/runs/workflow-run-link.js';
+import { workflowOriginFromUrl } from '$lib/workflows/runs/workflow-origin-link.js';
 import { workflowRunSurface } from '$lib/workspace/surface-types.js';
 import { restoreChatIdForBareRoute, selectedChatIdFromRoute } from './app-shell-route';
 import { shouldSynchronizeFocusedChat } from './app-shell-chat-navigation';
@@ -22,10 +24,29 @@ export function bindAppShellRoute(chatNavigation: AppShellChatNavigationControll
 	const workspace = getWorkspaceCoordinator();
 	const singletonSurfaces = getSingletonSurfaces();
 	const workflows = getWorkflowWorkspace();
+	const appShell = getAppShell();
 	const routeTicketId = $derived(selectedTicketFromUrl(page.url));
 	const routeWorkflowRunId = $derived(selectedWorkflowRunFromUrl(page.url));
+	const routeOrigin = $derived(workflowOriginFromUrl(page.url.searchParams));
+	let handledOrigin: string | null = null;
 	let handledWorkflowRun: string | null = null;
 	let handledTicketLink: string | null = null;
+
+	$effect(() => {
+		const origin = routeOrigin;
+		if (!origin || routeTicketId || routeWorkflowRunId) {
+			handledOrigin = null;
+			return;
+		}
+		const key = JSON.stringify(origin);
+		if (handledOrigin === key) return;
+		handledOrigin = key;
+		untrack(() => {
+			if (origin.kind === 'schedule') appShell.openScheduledPrompts(origin.scheduleId);
+			else void workspace.openSingletonAsTab('pull-requests', workspace.currentWindowId).catch((error) =>
+				notifications.error(error instanceof Error ? error.message : m.workspace_open_failed()));
+		});
+	});
 
 	$effect(() => {
 		const id = routeWorkflowRunId;
@@ -67,7 +88,7 @@ export function bindAppShellRoute(chatNavigation: AppShellChatNavigationControll
 	});
 
 	$effect(() => {
-		if (routeTicketId || routeWorkflowRunId) return;
+		if (routeTicketId || routeWorkflowRunId || routeOrigin) return;
 		const chatId = page.params.id as string | undefined;
 		const selectedChatId = selectedChatIdFromRoute(appPathname(page.url.pathname), chatId);
 		if (selectedChatId === undefined) return;
@@ -75,7 +96,7 @@ export function bindAppShellRoute(chatNavigation: AppShellChatNavigationControll
 	});
 
 	$effect(() => {
-		if (routeTicketId || routeWorkflowRunId) return;
+		if (routeTicketId || routeWorkflowRunId || routeOrigin) return;
 		const lastSelectedChatId = sessions.lastSelectedChatId;
 		const target = restoreChatIdForBareRoute({
 			pathname: appPathname(page.url.pathname),

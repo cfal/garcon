@@ -52,6 +52,7 @@
 		currentTime: Date;
 		disabled?: boolean;
 		toggling?: boolean;
+		focal?: boolean;
 		onToggle: () => void;
 		onEdit: () => void;
 		onRemove: () => void;
@@ -71,6 +72,7 @@
 		currentTime,
 		disabled = false,
 		toggling = false,
+		focal = false,
 		onToggle,
 		onEdit,
 		onRemove,
@@ -106,6 +108,10 @@
 	);
 	const workflowTarget = $derived(scheduledPrompt.target.type === 'published-workflow' ? scheduledPrompt.target : null);
 	const exhausted = $derived(workflowTarget?.remainingFirings === 0);
+	let row = $state<HTMLElement | null>(null);
+	$effect(() => {
+		if (focal && row) row.scrollIntoView({ block: 'nearest' });
+	});
 	let projectName = $derived(
 		newChatTarget
 			? newChatTarget.projectPath.split(/[\\/]/).filter(Boolean).at(-1) || newChatTarget.projectPath
@@ -130,6 +136,9 @@
 </script>
 
 <article
+	bind:this={row}
+	class:ring-2={focal}
+	class:ring-ring={focal}
 	class="rounded-lg border border-border bg-card p-3 transition-colors sm:p-4"
 	data-enabled={enabled}
 	aria-labelledby={headingId}

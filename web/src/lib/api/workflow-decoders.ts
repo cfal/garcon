@@ -7,7 +7,8 @@ import {
 import type { JsonObject, JsonValue } from '$shared/json';
 import { CHAT_SEARCH_RESULT_MODES, parseChatSearchResponse } from '$shared/chat-search';
 import { parseChatMessage } from '$shared/chat-types';
-import type { PullRequestTriggerConfig, PullRequestTriggerPreviewResponse, PullRequestTriggerResponse } from '$shared/pull-request-trigger';
+import type { PullRequestTriggerConfig, PullRequestTriggerPreviewResponse, PullRequestTriggerResponse, PullRequestWorkflowPostResponse } from '$shared/pull-request-trigger';
+import type { GhActorIdentity } from '$shared/gh';
 import { SCRIPT_PERMISSION_KEYS, type ScriptPermissions } from '$shared/script-permissions';
 import { isWorkflowSemanticsVersion } from '$lib/workflows/source/workflow-semantics.js';
 import type {
@@ -379,7 +380,15 @@ function bundle(value: unknown, path: string): WorkflowBundle {
 
 export function decodeWorkflowWorkspaceResult(value: unknown, path = 'workspace.result'): WorkflowWorkspaceResult {
 	const source = record(value, path);
-	const kind = oneOf(['listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'sendMessage'] as const)(source.kind, `${path}.kind`);
+	const kind = oneOf(['listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'sendMessage', 'resumeAgent', 'stopAgent'] as const)(source.kind, `${path}.kind`);
+	if (kind === 'resumeAgent' || kind === 'stopAgent') {
+		const chatId = text(source.chatId, `${path}.chatId`);
+		const turnId = optional(source.turnId, `${path}.turnId`, text);
+		const target = { chatId, ...(turnId === undefined ? {} : { turnId }) };
+		return kind === 'resumeAgent'
+			? { kind, ...target, uncertain: flag(source.uncertain, `${path}.uncertain`) }
+			: { kind, ...target, outcome: oneOf(['not-current', 'already-idle', 'interrupt-requested', 'failed'] as const)(source.outcome, `${path}.outcome`) };
+	}
 	if (kind === 'sendMessage') {
 		const status = oneOf(['delivered', 'queued', 'rejected', 'unknown'] as const);
 		return { kind, recipients: list(source.recipients, `${path}.recipients`, (value, itemPath) => {
@@ -589,6 +598,7 @@ function pullRequestTriggerConfig(value: unknown, path: string): PullRequestTrig
 	const filters = record(source.filters, `${path}.filters`);
 	const fields = record(source.eventInputs, `${path}.eventInputs`);
 	const eventType = oneOf(['repository', 'number', 'observedHead'] as const);
+	const postToGithub = optional(source.postToGithub, `${path}.postToGithub`, flag);
 	return {
 		connectionId: text(source.connectionId, `${path}.connectionId`),
 		definitionId: text(source.definitionId, `${path}.definitionId`),
@@ -609,7 +619,13 @@ function pullRequestTriggerConfig(value: unknown, path: string): PullRequestTrig
 		debounceMinutes: integer(source.debounceMinutes, `${path}.debounceMinutes`),
 		dailyLimit: integer(source.dailyLimit, `${path}.dailyLimit`),
 		maxFirings: integer(source.maxFirings, `${path}.maxFirings`),
+		...(postToGithub === undefined ? {} : { postToGithub }),
 	};
+}
+
+function githubActor(value: unknown, path: string): GhActorIdentity {
+	const actor = record(value, path);
+	return { id: text(actor.id, `${path}.id`), login: text(actor.login, `${path}.login`) };
 }
 
 export function decodePullRequestTriggerPreview(value: unknown): PullRequestTriggerPreviewResponse {
@@ -619,6 +635,7 @@ export function decodePullRequestTriggerPreview(value: unknown): PullRequestTrig
 	return {
 		configDigest: text(source.configDigest, `${path}.configDigest`),
 		preview: decodePreviewResponse(source.preview),
+		postingActor: source.postingActor === null ? null : githubActor(source.postingActor, `${path}.postingActor`),
 		pulls: list(source.pulls, `${path}.pulls`, (raw, itemPath) => {
 			const item = record(raw, itemPath);
 			return {
@@ -628,6 +645,22 @@ export function decodePullRequestTriggerPreview(value: unknown): PullRequestTrig
 			};
 		}),
 	};
+}
+
+export function decodePullRequestWorkflowPost(value: unknown): PullRequestWorkflowPostResponse {
+	const source = record(value, 'pullRequestWorkflowPost');
+	if (source.post === null) return { post: null };
+	const path = 'pullRequestWorkflowPost.post';
+	const post = record(source.post, path);
+	const abandonedAt = optional(post.abandonedAt, `${path}.abandonedAt`, text);
+	return { post: {
+		actor: post.actor === null ? null : githubActor(post.actor, `${path}.actor`),
+		status: oneOf(['none', 'posted', 'too-long', 'stale', 'failed', 'unknown', 'abandoned'] as const)(post.status, `${path}.status`),
+		commentUrl: post.commentUrl === null ? null : text(post.commentUrl, `${path}.commentUrl`),
+		postedAt: post.postedAt === null ? null : text(post.postedAt, `${path}.postedAt`),
+		message: post.message === null ? null : text(post.message, `${path}.message`),
+		...(abandonedAt === undefined ? {} : { abandonedAt }),
+	} };
 }
 
 export function decodePullRequestTriggerResponse(value: unknown): PullRequestTriggerResponse {

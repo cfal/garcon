@@ -6,6 +6,8 @@
 	import X from '@lucide/svelte/icons/x';
 	import type { WorkflowObservation, WorkflowSourceRef } from '$shared/workflow-types';
 	import { getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
+	import { appPath } from '$lib/deployment/paths';
+	import { workflowOriginHref } from '$lib/workflows/runs/workflow-origin-link.js';
 	import { startVisibilityPolling } from '$lib/components/shared/visibility-polling';
 	import { CompositeRendererProvider } from '$lib/workspace/composite-renderer-provider.js';
 	import { getSurfaceFrameBridge } from '$lib/workspace/surface-frame-context.js';
@@ -21,6 +23,7 @@
 	import WorkflowFixtureForm from './WorkflowFixtureForm.svelte';
 	import WorkflowRunAdditionForms from './WorkflowRunAdditionForms.svelte';
 	import WorkflowPaneTabs from './WorkflowPaneTabs.svelte';
+	import WorkflowPullRequestPostStatus from './WorkflowPullRequestPostStatus.svelte';
 	import WorkflowSourceEditor from './WorkflowSourceEditor.svelte';
 	import WorkflowTrace from './WorkflowTrace.svelte';
 	import { runActionErrorText, runOriginLabel, runStatusLabel, statusTone } from './workflow-labels.js';
@@ -268,13 +271,18 @@
 			</div>
 		{/if}
 		{#if run?.origin.kind === 'schedule'}
-			<p class="border-b border-border px-3 py-1 text-xs text-muted-foreground">
+			{@const origin = run.origin}
+			<div class="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1 text-xs text-muted-foreground">
 				{m.workflow_run_schedule_evidence({ id: run.origin.scheduleId, slot: run.origin.slotUtc })}
-			</p>
+				<a href={appPath(workflowOriginHref(origin))} class="workflow-button">{m.workflow_open_schedule()}</a>
+			</div>
 		{:else if run?.origin.kind === 'pullRequest'}
-			<p class="break-all border-b border-border px-3 py-1 text-xs text-muted-foreground">
+			{@const origin = run.origin}
+			<div class="flex flex-wrap items-center gap-2 break-all border-b border-border px-3 py-1 text-xs text-muted-foreground">
 				{m.workflow_run_pr_evidence({ number: run.origin.prNumber, head: run.origin.observedHead })}
-			</p>
+				<a href={appPath(workflowOriginHref(origin))} class="workflow-button">{m.workflow_open_pull_request()}</a>
+			</div>
+			{#if visible}<WorkflowPullRequestPostStatus {runId} journalVersion={run.journalVersion} />{/if}
 		{/if}
 		<WorkflowPaneTabs panes={[{ id: 'trace', label: m.workflow_pane_trace() }, { id: 'source', label: m.workflow_pane_pinned_source() }] as const}
 			value={session.pane} onchange={(pane) => session.setPane(pane)}>

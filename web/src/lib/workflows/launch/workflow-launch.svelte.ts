@@ -147,6 +147,7 @@ export class WorkflowLaunchState {
 		return (
 			preview !== null &&
 			this.previewCurrent &&
+			!this.previewing &&
 			!this.starting &&
 			this.recovery !== 'blocked' &&
 			previewApproved(preview.response, this.confirmBypass)
@@ -159,6 +160,7 @@ export class WorkflowLaunchState {
 		this.#controller?.abort();
 		const controller = new AbortController();
 		this.#controller = controller;
+		this.preview = null;
 		this.previewing = true;
 		this.error = null;
 		this.refusal = null;

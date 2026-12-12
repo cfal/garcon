@@ -45,6 +45,8 @@
 </script>
 
 <script lang="ts">
+	import { page } from '$app/state';
+	import { workflowOriginFromUrl } from '$lib/workflows/runs/workflow-origin-link.js';
 	import {
 		getChatSessions,
 		getTicketSourceNavigation,
@@ -197,9 +199,11 @@
 	{:else if surface.type === 'singleton' && surface.kind === 'pull-requests'}
 		{@const controller = singletonSurfaces.pullRequests()}
 		{#await pullRequestsRenderer() then PullRequestsPanel}
+			{@const origin = visible ? workflowOriginFromUrl(page.url.searchParams) : null}
 			<PullRequestsPanel
 				{controller}
 				isMobile={presentation === 'mobile'}
+				focusPull={origin?.kind === 'pullRequest' ? origin : null}
 			/>
 		{/await}
 	{:else if surface.type === 'singleton' && surface.kind === 'commit'}

@@ -3,6 +3,8 @@ import {
 	decodeBundleResponse,
 	decodeCaptureResponse,
 	decodePreviewResponse,
+	decodePullRequestTriggerPreview,
+	decodePullRequestWorkflowPost,
 	decodeRunDetail,
 	decodeSimulateResponse,
 	decodeValidateResponse,
@@ -16,6 +18,27 @@ import {
 } from '$lib/workflows/__tests__/workflow-fixtures.js';
 
 describe('workflow boundary decoders', () => {
+	it('preserves resume and Stop uncertainty / exact turn evidence', () => {
+		const resume = { kind: 'resumeAgent', chatId: '1700000000000001', uncertain: true };
+		const stop = { kind: 'stopAgent', chatId: resume.chatId, turnId: 'turn-a', outcome: 'interrupt-requested' };
+		expect(decodeWorkflowWorkspaceResult(resume)).toEqual(resume);
+		expect(decodeWorkflowWorkspaceResult(stop)).toEqual(stop);
+		expect(() => decodeWorkflowWorkspaceResult({ ...stop, outcome: 'stopped' })).toThrow('workspace.result.outcome');
+	});
+
+	it('keeps a posting actor in the exact preview and keeps unknown status separate', () => {
+		const actor = { id: '1001', login: 'synthetic-reviewer' };
+		const preview = {
+			previewDigest: 'sha256:plan', bundleDigest: 'sha256:bundle', inputsDigest: 'sha256:inputs',
+			semanticsVersion: 'garcon-workflows/1 lua-5.4', actions: [], forkPairs: [], requiresBypassConfirmation: false,
+			budget: { maxLaunches: 1 }, diagnostics: [],
+		};
+		const approval = { configDigest: 'sha256:config', preview, postingActor: actor, pulls: [] };
+		expect(decodePullRequestTriggerPreview(approval)).toEqual(approval);
+		expect(() => decodePullRequestTriggerPreview({ ...approval, postingActor: { login: actor.login } })).toThrow('postingActor.id');
+		const post = { actor, status: 'unknown', commentUrl: null, postedAt: null, message: 'No acknowledgement' };
+		expect(decodePullRequestWorkflowPost({ post })).toEqual({ post });
+	});
 	it('accepts typed synthetic read and search results without accessing a transcript', () => {
 		const window = {
 			chatId: '1700000000000001', transcriptViewId: 'view-synthetic', truncated: false,

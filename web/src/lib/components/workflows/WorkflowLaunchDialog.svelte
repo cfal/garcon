@@ -61,11 +61,10 @@
 	);
 	const agents = $derived(modelCatalog.forExecutor(launch.executorId).getSelectableAgents());
 	const preview = $derived(launch.preview?.response ?? null);
-	const simulationOnly = $derived(preview?.semanticsVersion === 'garcon-workflows/2 lua-5.4');
+	const noLivePreview = $derived(preview !== null && !preview.previewDigest.trim());
 	const inputsResult = $derived(currentInputs());
 
 	async function start(): Promise<void> {
-		if (simulationOnly) return;
 		const run = await launch.start();
 		if (run) onstarted(run);
 	}
@@ -164,7 +163,7 @@
 					<p role="status" class="text-status-warning-foreground">{m.workflow_launch_preview_stale()}</p>
 				{/if}
 				<WorkflowPreviewSummary {preview} {lastSimulationDigest} />
-				{#if simulationOnly}
+				{#if noLivePreview && preview.semanticsVersion === 'garcon-workflows/2 lua-5.4'}
 					<p role="status" class="text-status-warning-foreground">{m.workflow_launch_version_simulation_only()}</p>
 				{/if}
 				{#if preview.requiresBypassConfirmation}
@@ -210,7 +209,7 @@
 			<button
 				type="button"
 				class="workflow-button workflow-button-primary"
-				disabled={!launch.canStart || simulationOnly}
+				disabled={!launch.canStart}
 				onclick={() => void start()}
 				data-workflow-start
 			>

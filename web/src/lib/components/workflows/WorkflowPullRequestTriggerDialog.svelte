@@ -27,6 +27,8 @@
 	let skipDrafts = $state(true);
 	let trustedAuthorsOnly = $state(true);
 	let onlyWhenReviewRequested = $state(false);
+	let postToGithub = $state(false);
+	let confirmPosting = $state(false);
 	let fixed = $state<Record<string, string>>({});
 	let mapping = $state<Partial<Record<string, PullRequestEventField>>>({});
 	let trigger = $state.raw<PullRequestTriggerView | null>(null);
@@ -45,6 +47,7 @@
 	const inputs = $derived(workflowPullRequestInputs(schema, fixed, mapping));
 	const config = $derived(buildConfig());
 	const approval = $derived(preview.approval(config));
+	const canEnable = $derived(Boolean(approval && (!postToGithub || (confirmPosting && approval.postingActor))));
 
 	$effect(() => {
 		const id = connectionId;
@@ -53,7 +56,7 @@
 		const controller = new AbortController();
 		loadedFor = null;
 		loadingError = null;
-		preview.invalidate();
+		invalidate();
 		void getPullRequestTrigger(id, controller.signal).then((response) => {
 			if (controller.signal.aborted || generation !== reload || id !== connectionId) return;
 			if (response.trigger && response.trigger.config.connectionId !== id) throw new Error(m.workflow_trigger_invalid_response());
@@ -79,12 +82,18 @@
 			connectionId, definitionId: prepared.revision.definitionId, revision: prepared.revision.revision,
 			target, budget: { maxLaunches }, ...inputs.value,
 			filters: { skipDrafts, trustedAuthorsOnly, onlyWhenReviewRequested }, debounceMinutes, dailyLimit, maxFirings,
+			...(postToGithub ? { postToGithub: true } : {}),
 		};
+	}
+
+	function invalidate(): void {
+		confirmPosting = false;
+		preview.invalidate();
 	}
 
 	function selectConnection(id: string): void {
 		if (id === connectionId) return;
-		preview.invalidate();
+		invalidate();
 		agentId = '';
 		trigger = null;
 		connectionId = id;
@@ -93,7 +102,7 @@
 
 	function selectTarget(value: WorkflowTarget): void {
 		agentId = value.agentId;
-		preview.invalidate();
+		invalidate();
 	}
 
 	const exclusionLabel = {
@@ -108,12 +117,14 @@
 		const captured = config;
 		const consent = preview.approval(captured);
 		if (pending || unknown || loadedFor !== id) return;
-		if (action === 'enable' ? !captured || !consent : !current?.enabled) return;
+		const githubConsent = captured?.postToGithub === true && confirmPosting && Boolean(consent?.postingActor);
+		if (action === 'enable' ? !captured || !consent || (captured.postToGithub && !githubConsent) : !current?.enabled) return;
 		pending = true;
 		actionError = null;
 		try {
 			const response = action === 'enable' && captured && consent
 				? await enablePullRequestTrigger({ config: captured, configDigest: consent.configDigest,
+					...(githubConsent ? { confirmGithubPosting: true } : {}),
 					...(current ? { expectedGeneration: current.generation } : {}) })
 				: current && await pausePullRequestTrigger({ triggerId: current.id, expectedGeneration: current.generation });
 			if (disposed || connectionId !== id) return;
@@ -125,7 +136,7 @@
 			actionError = unknown ? m.workflow_pr_trigger_outcome_unknown() : error instanceof Error ? error.message : String(error);
 		} finally {
 			pending = false;
-			preview.invalidate();
+			invalidate();
 		}
 	}
 </script>
@@ -159,11 +170,12 @@
 			{/if}
 			{#if target}
 				<WorkflowTriggerTargetFields {target} {maxLaunches} fixedCheckout disabled={pending || unknown || trigger?.enabled === true}
-					ontarget={selectTarget} onbudget={(value) => { maxLaunches = value; preview.invalidate(); }} />
-				<fieldset disabled={pending || unknown || trigger?.enabled === true} class="grid gap-2 sm:grid-cols-2" oninput={() => preview.invalidate()} onchange={() => preview.invalidate()}>
+					ontarget={selectTarget} onbudget={(value) => { maxLaunches = value; invalidate(); }} />
+				<fieldset disabled={pending || unknown || trigger?.enabled === true} class="grid gap-2 sm:grid-cols-2" oninput={invalidate} onchange={invalidate}>
 					<label><input type="checkbox" bind:checked={skipDrafts} /> {m.workflow_pr_trigger_skip_drafts()}</label>
 					<label><input type="checkbox" bind:checked={trustedAuthorsOnly} /> {m.workflow_pr_trigger_trusted()}</label>
 					<label><input type="checkbox" bind:checked={onlyWhenReviewRequested} /> {m.workflow_pr_trigger_requested()}</label>
+					<label><input type="checkbox" bind:checked={postToGithub} data-workflow-pr-post-option /> {m.workflow_pr_trigger_post_option()}</label>
 					<label class="block"><span>{m.workflow_pr_trigger_debounce()}</span><input class="workflow-input mt-1 w-full" type="number" min="0" max="120" bind:value={debounceMinutes} /></label>
 					<label class="block"><span>{m.workflow_pr_trigger_daily()}</span><input class="workflow-input mt-1 w-full" type="number" min="1" max="100" bind:value={dailyLimit} /></label>
 					<label class="block"><span>{m.workflow_trigger_max_firings()}</span><input class="workflow-input mt-1 w-full" type="number" min="1" max="1000" bind:value={maxFirings} /></label>
@@ -190,6 +202,15 @@
 				</ul>
 				<label class="flex items-start gap-2"><input type="checkbox" checked={preview.confirmed} disabled={pending || unknown}
 					onchange={(event) => preview.confirm(event.currentTarget.checked)} />{m.workflow_pr_trigger_confirm()}</label>
+				{#if postToGithub}
+					{#if preview.result.postingActor}
+						{@const actor = preview.result.postingActor}
+						<p>{m.workflow_pr_post_actor({ login: actor.login, id: actor.id })}</p>
+						<label class="flex items-start gap-2"><input type="checkbox" bind:checked={confirmPosting} disabled={pending || unknown} data-workflow-pr-post-consent />{m.workflow_pr_post_consider()}</label>
+					{:else}
+						<p role="status">{m.workflow_pr_post_actor_missing()}</p>
+					{/if}
+				{/if}
 			{/if}
 			{#if loadingError || actionError || preview.error}<p role="alert" class="text-destructive">{loadingError ?? actionError ?? preview.error}</p>{/if}
 		</div>
@@ -198,8 +219,8 @@
 			{#if loadingError || unknown}<button type="button" class="workflow-button" onclick={() => { reload += 1; actionError = null; }}>{m.workflow_refresh()}</button>{/if}
 			{#if trigger?.enabled}<button type="button" class="workflow-button" disabled={pending || unknown} onclick={() => void changeTrigger('pause')}>{m.workflow_pr_trigger_pause()}</button>{/if}
 			<button type="button" class="workflow-button" disabled={!config || pending || unknown || preview.loading}
-				data-workflow-pr-trigger-preview onclick={() => { if (config) void preview.preview(config); }}>{m.workflow_launch_preview()}</button>
-			<button type="button" class="workflow-button workflow-button-primary" disabled={!approval || pending || unknown}
+				data-workflow-pr-trigger-preview onclick={() => { invalidate(); if (config) void preview.preview(config); }}>{m.workflow_launch_preview()}</button>
+			<button type="button" class="workflow-button workflow-button-primary" disabled={!canEnable || pending || unknown}
 				data-workflow-pr-trigger-enable onclick={() => void changeTrigger('enable')}>{m.workflow_pr_trigger_enable()}</button>
 		</Dialog.Footer>
 	</Dialog.Content>

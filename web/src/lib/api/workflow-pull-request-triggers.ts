@@ -4,9 +4,10 @@ import type {
 	PullRequestTriggerConfig,
 	PullRequestTriggerPreviewResponse,
 	PullRequestTriggerResponse,
+	PullRequestWorkflowPostResponse,
 } from '$shared/pull-request-trigger';
 import { apiGet, apiPost } from './client.js';
-import { decodePullRequestTriggerPreview, decodePullRequestTriggerResponse } from './workflow-decoders.js';
+import { decodePullRequestTriggerPreview, decodePullRequestTriggerResponse, decodePullRequestWorkflowPost } from './workflow-decoders.js';
 
 const endpoint = '/api/v1/pull-requests/triggers';
 
@@ -25,4 +26,8 @@ export async function enablePullRequestTrigger(request: EnablePullRequestTrigger
 
 export async function pausePullRequestTrigger(request: PausePullRequestTriggerRequest): Promise<PullRequestTriggerResponse> {
 	return decodePullRequestTriggerResponse(await apiPost<unknown>(`${endpoint}/pause`, request));
+}
+
+export async function getPullRequestWorkflowPost(runId: string, signal: AbortSignal): Promise<PullRequestWorkflowPostResponse> {
+	return decodePullRequestWorkflowPost(await apiGet<unknown>(`${endpoint}/post-status?${new URLSearchParams({ runId })}`, { signal }));
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { getMinuteClock } from '$lib/context';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import GitPullRequest from '@lucide/svelte/icons/git-pull-request';
@@ -28,9 +29,31 @@
 	interface PullRequestsPanelProps {
 		controller: PullRequestsStore;
 		isMobile?: boolean;
+		focusPull?: { connectionId: string; number: number } | null;
 	}
 
-	let { controller: pullRequests, isMobile = false }: PullRequestsPanelProps = $props();
+	let { controller: pullRequests, isMobile = false, focusPull = null }: PullRequestsPanelProps = $props();
+	let handledPull: string | null = null;
+	let missingPull = $state(false);
+	$effect(() => {
+		const focus = focusPull;
+		if (!focus) {
+			handledPull = null;
+			missingPull = false;
+			return;
+		}
+		const key = `${focus.connectionId}:${focus.number}`;
+		if (handledPull === key || !pullRequests.ready || pullRequests.refreshing) return;
+		handledPull = key;
+		const connected = pullRequests.connections.some((item) => item.id === focus.connectionId);
+		const entry = pullRequests.entries.find((item) => item.repositoryId === focus.connectionId && item.pull.number === focus.number);
+		untrack(() => {
+			if (connected) pullRequests.repositoryFilter = focus.connectionId;
+			if (entry) pullRequests.select(entry);
+			else pullRequests.clearSelection();
+		});
+		missingPull = !entry;
+	});
 
 	const groups = $derived(pullRequests.groups.filter((group) => group.entries.length > 0));
 	const isFiltered = $derived(
@@ -101,6 +124,7 @@
 	data-pr-layout={containerPresentation}
 	{@attach observePanelWidth}
 >
+	{#if missingPull}<p role="status" class="border-b border-border px-3 py-1 text-xs">{m.workflow_run_pr_not_listed()}</p>{/if}
 	<div class="flex shrink-0 items-center gap-1 border-b border-border px-3 py-2">
 		<h2 class="min-w-0 truncate text-base font-semibold text-foreground">
 			{m.pull_requests_title()}

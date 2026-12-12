@@ -81,6 +81,23 @@ function launch(
 }
 
 describe('workflow launch receipts', () => {
+	it('does not dispatch simulation-only v2, then starts the exact approved v2 digest with bypass consent', async () => {
+		const server = committingServer([]);
+		const receipt = startReceipt();
+		let response = preview({ semanticsVersion: 'garcon-workflows/2 lua-5.4', previewDigest: '' });
+		const current = launch(server, receipt, () => response);
+		await current.runPreview();
+		expect(current.canStart).toBe(false);
+		expect(await current.start()).toBeNull();
+		expect(receipt.pending).toBeNull();
+		expect(server.start).not.toHaveBeenCalled();
+		response = preview({ ...response, previewDigest: 'sha256:approved-v2', requiresBypassConfirmation: true });
+		await current.runPreview();
+		expect(await current.start()).toBeNull();
+		current.confirmBypass = true;
+		expect(await current.start()).not.toBeNull();
+		expect(server.requests[0]).toMatchObject({ previewDigest: 'sha256:approved-v2', confirmBypass: true });
+	});
 	it('returns the committed run when a coded 503 lost the start reply and the identical intent is retried', async () => {
 		const server = committingServer([new ApiError(503, 'Store unavailable', 'WORKFLOW_STORE_UNAVAILABLE')]);
 		const receipt = startReceipt();
