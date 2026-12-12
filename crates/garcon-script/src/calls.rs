@@ -11,8 +11,8 @@ use garcon_contract::garcon_commands::{
 use garcon_contract::garcon_schedule::parse_garcon_schedule_fields;
 use garcon_contract::garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES;
 use garcon_contract::script::{
-    SCRIPT_MAX_DEPTH, SCRIPT_MAX_VALUE_BYTES, ScriptCall, ScriptResumeAgent, ScriptSchedule,
-    ScriptSendMessage, ScriptStartAgent, ScriptStopAgent, accepts_script_read,
+    SCRIPT_MAX_DEPTH, SCRIPT_MAX_VALUE_BYTES, ScriptCall, ScriptFunction, ScriptResumeAgent,
+    ScriptSchedule, ScriptSendMessage, ScriptStartAgent, ScriptStopAgent, accepts_script_read,
     accepts_script_search, script_fits_encoded,
 };
 use garcon_contract::ticket_commands::{
@@ -31,27 +31,19 @@ use serde_json::{Map, Value as Json, json};
 
 use crate::codec::Converter;
 
-pub(crate) const CALLS: &[&str] = &[
-    "chat_id",
-    "start_agent",
-    "resume_agent",
-    "stop_agent",
-    "send_message",
-    "schedule",
-    "children",
-    "list_chats",
-    "search_transcripts",
-    "read_chat",
-];
-
 pub(crate) struct Clear;
 
 impl UserData for Clear {}
 
-pub(crate) fn parse_call(lua: &Lua, name: &str, mut args: MultiValue) -> Option<ScriptCall> {
-    let call = match name {
-        "chat_id" if args.is_empty() => ScriptCall::ChatId,
-        "start_agent" if args.len() == 1 => {
+pub(crate) fn parse_call(
+    lua: &Lua,
+    function: ScriptFunction,
+    mut args: MultiValue,
+) -> Option<ScriptCall> {
+    use ScriptFunction as Function;
+    let call = match function {
+        Function::ChatId if args.is_empty() => ScriptCall::ChatId,
+        Function::StartAgent if args.len() == 1 => {
             let opts = record(lua, args.pop_front()?, false)?;
             let mut start: ScriptStartAgent = serde_json::from_value(Json::Object(opts)).ok()?;
             if !valid_prompt(&start.prompt)
@@ -79,7 +71,7 @@ pub(crate) fn parse_call(lua: &Lua, name: &str, mut args: MultiValue) -> Option<
                 .map(str::to_owned);
             ScriptCall::StartAgent(Box::new(start))
         }
-        "resume_agent" if (2..=3).contains(&args.len()) => {
+        Function::ResumeAgent if (2..=3).contains(&args.len()) => {
             let chat_id = chat_id(args.pop_front()?)?;
             let prompt = string(args.pop_front()?, GARCON_START_PROMPT_MAX_BYTES)?;
             if !valid_prompt(&prompt) {
@@ -96,7 +88,7 @@ pub(crate) fn parse_call(lua: &Lua, name: &str, mut args: MultiValue) -> Option<
                 reference: opts.reference,
             })
         }
-        "stop_agent" if (1..=2).contains(&args.len()) => {
+        Function::StopAgent if (1..=2).contains(&args.len()) => {
             let chat_id = chat_id(args.pop_front()?)?;
             let opts: StopOptions = options(lua, args.pop_front())?;
             ScriptCall::StopAgent(ScriptStopAgent {
@@ -104,7 +96,7 @@ pub(crate) fn parse_call(lua: &Lua, name: &str, mut args: MultiValue) -> Option<
                 remove: opts.remove,
             })
         }
-        "send_message" if (2..=3).contains(&args.len()) => {
+        Function::SendMessage if (2..=3).contains(&args.len()) => {
             let targets = args.pop_front()?;
             let recipients = if matches!(targets, Value::String(_)) {
                 vec![chat_id(targets)?]
@@ -134,7 +126,7 @@ pub(crate) fn parse_call(lua: &Lua, name: &str, mut args: MultiValue) -> Option<
                 hide_sender: opts.hide_sender,
             })
         }
-        "schedule" if args.len() == 1 => {
+        Function::Schedule if args.len() == 1 => {
             let config: ScheduleOptions =
                 serde_json::from_value(Json::Object(record(lua, args.pop_front()?, false)?))
                     .ok()?;
@@ -154,7 +146,7 @@ pub(crate) fn parse_call(lua: &Lua, name: &str, mut args: MultiValue) -> Option<
                 body: schedule.body,
             })
         }
-        "children" if args.len() <= 1 => {
+        Function::Children if args.len() <= 1 => {
             let page: PageOptions = options(lua, args.pop_front())?;
             if !page.valid() {
                 return None;
@@ -164,7 +156,7 @@ pub(crate) fn parse_call(lua: &Lua, name: &str, mut args: MultiValue) -> Option<
                 offset: page.offset,
             }
         }
-        "list_chats" if args.len() <= 1 => {
+        Function::ListChats if args.len() <= 1 => {
             let request: ListOptions = options(lua, args.pop_front())?;
             let page = PageOptions {
                 limit: request.limit,
@@ -184,7 +176,7 @@ pub(crate) fn parse_call(lua: &Lua, name: &str, mut args: MultiValue) -> Option<
                 offset: page.offset,
             })
         }
-        "search_transcripts" if (1..=2).contains(&args.len()) => {
+        Function::SearchTranscripts if (1..=2).contains(&args.len()) => {
             let query = string(args.pop_front()?, 16 << 10)?;
             let opts: SearchOptions = options(lua, args.pop_front())?;
             let request = SearchTranscriptsRequest {
@@ -197,7 +189,7 @@ pub(crate) fn parse_call(lua: &Lua, name: &str, mut args: MultiValue) -> Option<
             };
             ScriptCall::SearchTranscripts(accepts_script_search(&request).then_some(request)?)
         }
-        "read_chat" if (1..=2).contains(&args.len()) => {
+        Function::ReadChat if (1..=2).contains(&args.len()) => {
             let chat_id = chat_id(args.pop_front()?)?;
             let opts: ReadOptions = options(lua, args.pop_front())?;
             if opts.ordinal.is_none() && (opts.before.is_some() || opts.after.is_some()) {
@@ -214,9 +206,7 @@ pub(crate) fn parse_call(lua: &Lua, name: &str, mut args: MultiValue) -> Option<
             };
             ScriptCall::ReadChat(accepts_script_read(&request).then_some(request)?)
         }
-        _ if args.len() == 1 => {
-            let verb = name.strip_prefix("tickets.")?;
-            let action = TicketAction::from_wire(&verb.replace('_', "-"))?;
+        Function::Ticket(action) if args.len() == 1 => {
             return ticket_call(lua, action, args.pop_front()?);
         }
         _ => return None,

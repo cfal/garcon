@@ -2,6 +2,7 @@ pub mod agent_child_turn_replies;
 pub mod agent_command_composition;
 pub mod agent_command_rejections;
 pub mod agent_command_replies;
+mod agent_command_usage;
 pub mod agent_delegation;
 pub mod agent_ownership_journal;
 pub mod agent_ownership_journal_format;

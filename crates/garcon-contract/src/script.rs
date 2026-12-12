@@ -3,8 +3,11 @@ use std::io::{self, Write};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
+mod functions;
 mod operations;
+pub mod preamble;
 mod value;
+pub use functions::ScriptFunction;
 pub use operations::*;
 pub use value::{ScriptObject, ScriptValue, object_depth_is_valid};
 

@@ -134,6 +134,7 @@ struct Controllers {
 
 #[derive(Default)]
 pub struct AgentCommandComposition {
+    legacy_usage: crate::agent_command_usage::LegacyCommandUsage,
     pub inter_agent_messages: InterAgentMessageComposition,
     controllers: OnceCell<Controllers>,
     tasks: TaskTracker,
@@ -228,6 +229,7 @@ impl AgentCommandComposition {
     }
 
     pub fn dispatch(&self, input: GarconCommandDispatch<'_>) -> LedgerResult<()> {
+        self.legacy_usage.observe(&input);
         let ready = |message| self.controllers.get().ok_or(message);
         match input {
             GarconCommandDispatch::Request { source, command } => {

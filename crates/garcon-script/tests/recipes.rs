@@ -202,7 +202,16 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
                 end_at: c.end_at.clone(),
                 busy: c.busy,
             }),
-            json!({"schedule_id":"synthetic-schedule","next_run_at":"2034-01-01T00:05:00.000Z","interval_minutes":10,"end_at":"2035-01-01T00:00:00.000Z","busy":"skip"}),
+            {
+                let mut fields = json!({"schedule_id":"synthetic-schedule","next_run_at":"2034-01-01T00:05:00.000Z","busy":c.busy});
+                if let Some(interval) = c.interval_minutes {
+                    fields["interval_minutes"] = json!(interval);
+                }
+                if let Some(end_at) = &c.end_at {
+                    fields["end_at"] = json!(end_at);
+                }
+                fields
+            },
         ),
         ScriptCall::TicketWrite { .. } => {
             let receipt = serde_json::from_value(json!({
@@ -259,8 +268,47 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
                 }),
             )
         }
-        _ => panic!("not a legacy recipe: {call:?}"),
+        ScriptCall::Children { limit, offset } => {
+            let page = page(*limit, *offset);
+            (ScriptCallResult::Children(serde_json::from_value(page.0).unwrap()), page.1)
+        }
+        ScriptCall::ListChats(request) => {
+            let page = page(request.limit, request.offset);
+            (ScriptCallResult::ListChats(serde_json::from_value(page.0).unwrap()), page.1)
+        }
+        ScriptCall::SearchTranscripts(request) => {
+            let page = page(request.limit, request.offset);
+            let wire = json!({
+                "query":request.query,"mode":"page","snippetLimit":request.snippet_limit,
+                "results":[],"page":page.0["page"],
+                "index":{"indexedChatCount":1,"pendingChatCount":0,"failedChatCount":0,
+                    "unindexedChatCount":0,"unsupportedChatCount":0,"resultsTruncated":false,
+                    "failedChats":[],"failedChatsOmittedCount":0},
+                "removedStaleResultCount":0
+            });
+            let lua = json!({
+                "query":request.query,"results":[],"page":page.1["page"],
+                "index":{"indexed_chat_count":1,"pending_chat_count":0,"failed_chat_count":0,
+                    "unindexed_chat_count":0,"unsupported_chat_count":0,"results_truncated":false,
+                    "failed_chats":[],"failed_chats_omitted_count":0},
+                "removed_stale_result_count":0
+            });
+            (ScriptCallResult::SearchTranscripts(Box::new(serde_json::from_value(wire).unwrap())), lua)
+        }
+        ScriptCall::ReadChat(request) => (
+            ScriptCallResult::ReadChat(serde_json::from_value(json!({
+                "chatId":request.chat_id,"transcriptViewId":"synthetic-view","messages":[],"truncated":false
+            })).unwrap()),
+            json!({"chat_id":request.chat_id,"transcript_view_id":"synthetic-view","messages":[],"truncated":false}),
+        ),
     }
+}
+
+fn page(limit: u32, offset: u64) -> (Value, Value) {
+    (
+        json!({"items":[],"page":{"limit":limit,"offset":offset,"total":0,"hasMore":false}}),
+        json!({"items":[],"page":{"limit":limit,"offset":offset,"total":0,"has_more":false}}),
+    )
 }
 
 fn run_recipe(recipe: Recipe) {
@@ -360,4 +408,90 @@ fn max_plain_text_payloads_are_bound_as_data_not_lua() {
         lua: "return start_agent(args)",
         args: json!({"ref":"long","prompt":prompt,"notify":true}),
     });
+}
+
+#[test]
+fn every_bundled_script_example_executes_against_a_typed_host() {
+    use garcon_contract::script::{ScriptFunction, preamble::render_script_preamble};
+    use garcon_contract::script_permissions::{
+        EffectiveScriptRule, ScriptPermissionKey, ScriptPermissionValue, ScriptTurnProfile,
+    };
+    let policy = ScriptPermissionKey::ALL
+        .into_iter()
+        .map(|key| {
+            (
+                key,
+                EffectiveScriptRule {
+                    value: ScriptPermissionValue::Allow,
+                    global_value: ScriptPermissionValue::Allow,
+                    constraint: None,
+                },
+            )
+        })
+        .collect();
+    let text = render_script_preamble(
+        &policy,
+        ScriptTurnProfile::Interactive,
+        &ScriptPermissionKey::ALL,
+    )
+    .unwrap();
+    let examples: Vec<_> = text
+        .split("~~~lua\n")
+        .skip(1)
+        .map(|fence| fence.split_once("\n~~~").unwrap().0)
+        .collect();
+    assert_eq!(examples.len(), ScriptFunction::all().count() + 2);
+    for source in examples {
+        let mut request = ScriptStepRequest {
+            version: SCRIPT_VERSION,
+            source: source.to_owned(),
+            profile: ScriptProfile::Interactive {
+                persist: Some(ScriptObject::new()),
+                args: None,
+            },
+            answers: Vec::new(),
+        };
+        let interrupt = Interrupt::new();
+        if source == "persist.checked = true" {
+            assert_eq!(
+                step(&request, &interrupt),
+                ScriptStepReply::Done {
+                    result: ScriptReturn::Silent,
+                    persist: Some(ScriptObject::from([(
+                        "checked".into(),
+                        ScriptValue::Bool(true)
+                    )])),
+                }
+            );
+            continue;
+        }
+        let first = step(&request, &interrupt);
+        let ScriptStepReply::Need { index: 0, call } = first else {
+            panic!("{source}: {first:?}")
+        };
+        let (answer, value) = fake_host(&call);
+        request.answers.push(ScriptAnswer {
+            index: 0,
+            call_digest: call.digest().unwrap(),
+            outcome: ScriptOutcome::Success(answer),
+        });
+        let expected = ScriptStepReply::Done {
+            result: if source.starts_with("return ") {
+                ScriptReturn::Value(serde_json::from_value(value).unwrap())
+            } else {
+                ScriptReturn::Silent
+            },
+            persist: Some(ScriptObject::new()),
+        };
+        assert_eq!(step(&request, &interrupt), expected, "{source}");
+        assert_eq!(step(&request, &interrupt), expected, "{source}");
+        request.answers[0].call_digest = "0".repeat(64);
+        assert!(matches!(
+            step(&request, &interrupt),
+            ScriptStepReply::Failed {
+                code: ScriptErrorCode::HistoryMismatch,
+                ..
+            }
+        ));
+    }
 }

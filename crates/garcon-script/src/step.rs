@@ -9,9 +9,9 @@ use garcon_contract::garcon_workflow_signal::{
 use garcon_contract::script::{
     SCRIPT_MAX_CALLS, SCRIPT_MAX_DEPTH, SCRIPT_MAX_EMITTED_BYTES, SCRIPT_MAX_PREFIX_BYTES,
     SCRIPT_MAX_SOURCE_BYTES, SCRIPT_MAX_STEP_BYTES, SCRIPT_MAX_VALUE_BYTES, SCRIPT_VERSION,
-    ScriptAnswer, ScriptCall, ScriptCallResult, ScriptErrorCode as Code, ScriptObject,
-    ScriptOutcome, ScriptProfile, ScriptReturn, ScriptSignal, ScriptStepReply, ScriptStepRequest,
-    ScriptValue, object_depth_is_valid, script_encoded_len, script_fits_encoded,
+    ScriptAnswer, ScriptCall, ScriptCallResult, ScriptErrorCode as Code, ScriptFunction,
+    ScriptObject, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptSignal, ScriptStepReply,
+    ScriptStepRequest, ScriptValue, object_depth_is_valid, script_encoded_len, script_fits_encoded,
 };
 use mlua::chunk::ChunkMode;
 use mlua::thread::ThreadStatus;
@@ -19,7 +19,7 @@ use mlua::{Function, Lua, MultiValue, Table, Value};
 use serde_json::Value as Json;
 
 use crate::budget::{Budget, Interrupt, Termination, VmLimits};
-use crate::calls::{CALLS, Clear, parse_call};
+use crate::calls::{Clear, parse_call};
 use crate::codec::{Converter, object_table, to_lua};
 use crate::sandbox::{error_message, load_prelude, new_lua, prelude_functions, root_error};
 
@@ -323,13 +323,13 @@ fn environment(lua: &Lua, bindings: Table, replaced: Rc<Cell<bool>>) -> mlua::Re
 }
 
 fn install_calls(lua: &Lua, env: &Table, wrap: &Function, captured: &Captured) -> mlua::Result<()> {
-    let bind = |name: String| {
+    let bind = |function: ScriptFunction| {
         let captured = Rc::clone(captured);
         let capture = lua.create_function(move |lua, args: MultiValue| {
-            *captured.borrow_mut() = Some(parse_call(lua, &name, args).ok_or_else(|| {
+            *captured.borrow_mut() = Some(parse_call(lua, function, args).ok_or_else(|| {
                 Failure::new(
                     Code::InvalidArgument,
-                    format!("Invalid arguments for {name}."),
+                    format!("Invalid arguments for {}.", function.lua_name()),
                 )
                 .located(source_line(lua))
             }));
@@ -337,13 +337,14 @@ fn install_calls(lua: &Lua, env: &Table, wrap: &Function, captured: &Captured) -
         })?;
         wrap.call::<Function>(capture)
     };
-    for &name in CALLS {
-        env.raw_set(name, bind(name.to_owned())?)?;
-    }
     let tickets = lua.create_table()?;
-    for action in garcon_contract::ticket_commands::TICKET_ACTIONS {
-        let name = action.replace('-', "_");
-        tickets.raw_set(name.as_str(), bind(format!("tickets.{name}"))?)?;
+    for function in ScriptFunction::all() {
+        let namespace = if matches!(function, ScriptFunction::Ticket(_)) {
+            &tickets
+        } else {
+            env
+        };
+        namespace.raw_set(function.lua_name(), bind(function)?)?;
     }
     tickets.raw_set("clear", lua.create_userdata(Clear)?)?;
     env.raw_set("tickets", tickets)
