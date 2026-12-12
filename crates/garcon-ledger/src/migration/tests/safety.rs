@@ -861,70 +861,95 @@ async fn inline_attachments_and_a_late_content_start_migrate_byte_for_byte() {
     .await;
 }
 
-struct DivergingWhileTheSourceMoves {
-    next_ordinal: u64,
-    first: AtomicBool,
+struct FailingVerifier {
+    append_at: Option<u64>,
+    failure: MigrationFailure,
+    attempts: AtomicU64,
 }
 
-impl MigrationVerifier for DivergingWhileTheSourceMoves {
+impl MigrationVerifier for FailingVerifier {
     fn verify(
         &self,
         request: &crate::migration::BuildRequest,
         built: &BuiltLedger,
         control: &BuildControl,
     ) -> Result<(), MigrationFailure> {
-        if self.first.swap(false, Ordering::AcqRel) {
-            let db = Connection::open(request.files.legacy()).unwrap();
-            insert_rows(
-                &db,
-                "moving-view",
-                self.next_ordinal,
-                &[assistant("appended while verifying")],
-            );
-            db.close().unwrap();
-            return Err(MigrationFailure::parity(
-                "synthetic divergence observed while the source moved",
-            ));
+        if self.attempts.fetch_add(1, Ordering::AcqRel) == 0 {
+            if let Some(next) = self.append_at {
+                let db = Connection::open(request.files.legacy()).unwrap();
+                insert_rows(
+                    &db,
+                    "moving-view",
+                    next,
+                    &[assistant("appended while verifying")],
+                );
+                db.close().unwrap();
+            }
+            return Err(self.failure.clone());
         }
         IndependentVerifier.verify(request, built, control)
     }
 }
 
 #[tokio::test]
-async fn a_parity_result_while_the_source_moved_is_retried_as_a_source_change() {
+async fn verification_rechecks_the_source_before_halting_or_skipping() {
     run_local(async {
-        let root = tempfile::tempdir().unwrap();
-        let path = write_legacy(
-            root.path(),
-            "moving",
-            "moving-view",
-            &transcript("moving-view", 2),
-        );
-        let before = legacy_rows(&path).len();
-        let store = new_store(root.path());
-        registered(&store, &["moving"]);
-        let migration = LedgerMigration::start(
-            &store,
-            Default::default(),
-            LedgerMigrationOptions {
-                verifier: Arc::new(DivergingWhileTheSourceMoves {
-                    next_ordinal: before as u64 + 1,
-                    first: AtomicBool::new(true),
-                }),
-                ..quick_options()
-            },
-        );
-        until("migration", || migration.is_idle()).await;
-        assert!(!migration.is_halted());
-        assert_eq!(migration.progress().migrated, 1);
-        let directory = root.path().join("moving");
-        assert!(!directory.join(LEGACY_LEDGER_FILENAME).exists());
-        assert_eq!(
-            v4_rows(&directory.join(V4_LEDGER_FILENAME)).len(),
-            before + 1
-        );
-        migration.close().await;
-        store.close_for_test().await.unwrap();
+        let corrupt = MigrationFailure::from_source(&LedgerError::Schema("invalid source".into()));
+        for (failure, moving) in [
+            (MigrationFailure::parity("synthetic divergence"), true),
+            (corrupt.clone(), true),
+            (corrupt, false),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let path = write_legacy(
+                root.path(),
+                "moving",
+                "moving-view",
+                &transcript("moving-view", 2),
+            );
+            let before = legacy_rows(&path).len();
+            let store = new_store(root.path());
+            registered(&store, &["moving"]);
+            let verifier = Arc::new(FailingVerifier {
+                append_at: moving.then_some(before as u64 + 1),
+                failure,
+                attempts: AtomicU64::new(0),
+            });
+            let migration = LedgerMigration::start(
+                &store,
+                Default::default(),
+                LedgerMigrationOptions {
+                    verifier: verifier.clone(),
+                    ..quick_options()
+                },
+            );
+            until("migration", || migration.is_idle()).await;
+            assert!(!migration.is_halted());
+            let directory = root.path().join("moving");
+            if moving {
+                assert_eq!(verifier.attempts.load(Ordering::Acquire), 2);
+                assert_eq!(migration.progress().migrated, 1);
+                assert!(!path.exists());
+                let rows = v4_rows(&directory.join(V4_LEDGER_FILENAME));
+                assert_eq!(rows.len(), before + 1);
+                assert!(
+                    rows.last()
+                        .unwrap()
+                        .payload_json
+                        .contains("appended while verifying")
+                );
+                let key = store.capture_chat_key("moving").unwrap();
+                let _pin = store.ensure_open_pinned(&key).await.unwrap();
+                appended(&store, "moving", 1);
+            } else {
+                assert_eq!(verifier.attempts.load(Ordering::Acquire), 1);
+                assert_eq!(migration.progress().skipped, 1);
+                assert_eq!(legacy_rows(&path).len(), before);
+                assert!(!directory.join(V4_LEDGER_FILENAME).exists());
+            }
+            migration.close().await;
+            store.close_for_test().await.unwrap();
+        }
     })
     .await;
 }

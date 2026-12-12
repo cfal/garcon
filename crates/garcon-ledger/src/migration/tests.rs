@@ -273,8 +273,8 @@ pub(super) fn legacy_rows(path: &Path) -> Vec<StoredLedgerRow> {
     rows
 }
 
-pub(super) fn v4_rows(path: &Path) -> Vec<StoredLedgerRow> {
-    let db = Connection::open(path).unwrap();
+pub(crate) fn v4_rows(path: &Path) -> Vec<StoredLedgerRow> {
+    let db = crate::connection_setup::open_read_only(path).unwrap();
     let view: String = db
         .query_row(
             "SELECT view_id FROM transcript_views WHERE status = 'current'",
@@ -493,29 +493,97 @@ async fn uncheckpointed_wal_frames_are_recovered_before_migration() {
 }
 
 #[tokio::test]
-async fn a_schema_v2_ledger_is_upgraded_during_prepare_and_migrates() {
+async fn prepare_upgrades_both_legacy_schemas_with_commits_in_the_wal() {
+    run_local(async {
+        for version in [1, 2] {
+            let root = tempfile::tempdir().unwrap();
+            let path = write_legacy(
+                root.path(),
+                "older",
+                "older-view",
+                &transcript("older-view", 3),
+            );
+            let db = Connection::open(&path).unwrap();
+            db.set_db_config(
+                rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+                true,
+            )
+            .unwrap();
+            db.execute_batch("DROP INDEX transcript_session_rows")
+                .unwrap();
+            if version == 1 {
+                db.execute_batch("DROP INDEX transcript_ticket_outcome_correlation")
+                    .unwrap();
+            }
+            db.pragma_update(None, "user_version", version).unwrap();
+            let preceding = legacy_rows(&path).len() as u64;
+            insert_rows(
+                &db,
+                "older-view",
+                preceding + 1,
+                &[session("wal-only"), ticket("older-view", json!(7))],
+            );
+            db.close().unwrap();
+            let rows = legacy_rows(&path);
+            assert!(std::fs::metadata(files::wal(&path)).unwrap().len() > 0);
+            let store = new_store(root.path());
+            registered(&store, &["older"]);
+            let migration = LedgerMigration::start(&store, Default::default(), quick_options());
+            until("migration", || migration.is_idle()).await;
+            assert_eq!(migration.progress().migrated, 1);
+            assert_eq!(
+                v4_rows(&root.path().join("older").join(V4_LEDGER_FILENAME)),
+                rows
+            );
+            let pin = store.pin_chat_for_test("older").await.unwrap();
+            let view = store.current_view("older").unwrap().unwrap();
+            assert_eq!(
+                store.current_session("older").unwrap().unwrap().ordinal,
+                preceding + 1
+            );
+            assert_eq!(
+                store
+                    .ticket_outcome_ordinal("older", &view.view_id, 7)
+                    .unwrap(),
+                Some(preceding + 2)
+            );
+            drop(pin);
+            migration.close().await;
+            store.close_for_test().await.unwrap();
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_held_legacy_reader_prevents_migration_until_all_wal_frames_can_be_checkpointed() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
-        let path = write_legacy(
-            root.path(),
-            "older",
-            "older-view",
-            &transcript("older-view", 3),
-        );
-        let db = Connection::open(&path).unwrap();
-        db.execute_batch("DROP INDEX transcript_session_rows; PRAGMA user_version = 2")
-            .unwrap();
-        db.close().unwrap();
-        let rows = legacy_rows(&path);
-        let store = new_store(root.path());
-        registered(&store, &["older"]);
-        let migration = LedgerMigration::start(&store, Default::default(), quick_options());
-        until("migration", || migration.is_idle()).await;
-        assert_eq!(migration.progress().migrated, 1);
+        let path = write_legacy(root.path(), "held", "view", &[assistant("first")]);
+        let files = ChatFiles::new(root.path().join("held"));
+        let reader = crate::connection_setup::open_read_only(&path).unwrap();
+        let pin = reader.unchecked_transaction().unwrap();
         assert_eq!(
-            v4_rows(&root.path().join("older").join(V4_LEDGER_FILENAME)),
-            rows
+            pin.query_row("SELECT COUNT(*) FROM transcript_rows", [], |row| row
+                .get::<_, u64>(0))
+                .unwrap(),
+            1
         );
+        let writer = Connection::open(&path).unwrap();
+        insert_rows(&writer, "view", 2, &[assistant("committed after reader")]);
+        let expected = legacy_rows(&path);
+        assert_eq!(expected.len(), 2);
+        let failure =
+            prepare_source(&files, &BuildControl::new(100), &files::fsync_directory).unwrap_err();
+        assert_eq!(failure.kind, FailureKind::Transient);
+        assert!(failure.message.contains("checkpoint"), "{failure}");
+        assert!(!files.v4().exists());
+        assert_eq!(legacy_rows(&path), expected);
+        pin.commit().unwrap();
+        drop(reader);
+        drop(writer);
+        let (store, migration) = restart_and_migrate(root.path(), "held").await;
+        assert_eq!(v4_rows(&files.v4()), expected);
         migration.close().await;
         store.close_for_test().await.unwrap();
     })
@@ -564,9 +632,11 @@ pub(super) fn build_request(directory: &Path) -> BuildRequest {
     else {
         panic!("the legacy ledger was not ready to migrate");
     };
+    let temporary = files.new_temporary();
+    create_exclusive(&temporary).unwrap();
     BuildRequest {
         chat_id: "crash".into(),
-        temporary: files.new_temporary(),
+        temporary,
         files,
         source: generation,
         migrated_at: AT.into(),
@@ -1112,7 +1182,7 @@ impl MigrationBuilder for Stalling {
         request: &BuildRequest,
         control: &BuildControl,
     ) -> Result<BuiltLedger, MigrationFailure> {
-        create_exclusive(&request.temporary).unwrap();
+        assert!(request.temporary.is_file());
         self.started.store(true, Ordering::Release);
         while !control.is_cancelled() {
             std::thread::sleep(Duration::from_millis(2));

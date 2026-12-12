@@ -13,9 +13,10 @@ use tokio::sync::oneshot;
 use super::{
     builder::{BuildRequest, MigrationBuilder, ReceiptRecord},
     control::BuildControl,
-    failure::{FailureKind, MigrationFailure, TEMPORARY_NOT_CREATED},
+    failure::{FailureKind, MigrationFailure},
     files::{
-        non_empty_size, remove_database, remove_if_exists, sha256_file_paced, sqlite_sidecars, wal,
+        create_exclusive, non_empty_size, remove_database, remove_if_exists, sha256_file_paced,
+        sqlite_sidecars, wal,
     },
     verifier::MigrationVerifier,
 };
@@ -81,10 +82,22 @@ fn run(
         reply,
     }: BuildJob,
 ) {
-    let result = contained(|| build(steps, &request, &control));
-    if result
-        .as_ref()
-        .is_err_and(|failure| failure.code != TEMPORARY_NOT_CREATED)
+    let mut created = false;
+    let result = contained(|| {
+        control.check()?;
+        let required = request.source.legacy.size + FREE_SPACE_HEADROOM_BYTES;
+        let available = (steps.free_space)(&request.files.directory)?;
+        if available <= required {
+            return Err(MigrationFailure::low_disk(available, required));
+        }
+        control.check()?;
+        create_exclusive(&request.temporary)
+            .map_err(|error| MigrationFailure::temporary_not_created(&error))?;
+        created = true;
+        build(steps, &request, &control)
+    });
+    if created
+        && result.is_err()
         && let Err(error) = remove_database(&request.temporary)
     {
         super::LOGGER.warn(&format!(
@@ -109,29 +122,24 @@ fn build(
     request: &BuildRequest,
     control: &BuildControl,
 ) -> Result<VerifiedLedger, MigrationFailure> {
-    control.check()?;
-    let required = request.source.legacy.size + FREE_SPACE_HEADROOM_BYTES;
-    let available = (steps.free_space)(&request.files.directory)?;
-    if available <= required {
-        return Err(MigrationFailure::low_disk(available, required));
-    }
     let stable = || request.files.source_stable(&request.source);
     let changed = || MigrationFailure::source_changed("Legacy ledger changed during migration");
-    let built = match steps.builder.build(request, control) {
-        Ok(built) => built,
-        Err(failure) if failure.kind == FailureKind::SourceCorrupt && !stable()? => {
+    let built = steps.builder.build(request, control).and_then(|built| {
+        control.check()?;
+        steps.verifier.verify(request, &built, control)?;
+        Ok(built)
+    });
+    let built = match built {
+        Err(failure)
+            if matches!(
+                failure.kind,
+                FailureKind::SourceCorrupt | FailureKind::ParityMismatch
+            ) && !stable()? =>
+        {
             return Err(changed());
         }
-        Err(failure) => return Err(failure),
+        result => result?,
     };
-    control.check()?;
-    match steps.verifier.verify(request, &built, control) {
-        Ok(()) => {}
-        Err(failure) if failure.kind == FailureKind::ParityMismatch && !stable()? => {
-            return Err(changed());
-        }
-        Err(failure) => return Err(failure),
-    }
     control.check()?;
     if !stable()? {
         return Err(changed());

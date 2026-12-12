@@ -16,7 +16,7 @@ use super::{
     control::BuildControl,
     digest::{LookupFacts, RowDigest},
     failure::MigrationFailure,
-    files::{ChatFiles, SourceGeneration, create_exclusive, non_empty_size, sync_file},
+    files::{ChatFiles, SourceGeneration, non_empty_size, sync_file},
 };
 
 #[derive(Debug, Clone)]
@@ -88,8 +88,6 @@ impl MigrationBuilder for LegacyLedgerBuilder {
         control: &BuildControl,
     ) -> Result<BuiltLedger, MigrationFailure> {
         control.check()?;
-        create_exclusive(&request.temporary)
-            .map_err(|error| MigrationFailure::temporary_not_created(&error))?;
         let expected = inspect_source(request, control)?;
         let reader = LegacyLedgerReader::open(&request.files.legacy())
             .map_err(|error| MigrationFailure::from_source(error.as_ref()))?;

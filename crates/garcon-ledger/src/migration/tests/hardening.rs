@@ -796,20 +796,60 @@ async fn withdrawal_removes_disposable_sidecars_durably_before_the_main_name() {
     .await;
 }
 
+struct FullOnFirstBuild(AtomicBool);
+
+impl MigrationBuilder for FullOnFirstBuild {
+    fn build(
+        &self,
+        request: &BuildRequest,
+        control: &BuildControl,
+    ) -> Result<BuiltLedger, MigrationFailure> {
+        if self.0.load(Ordering::Acquire) {
+            return LegacyLedgerBuilder.build(request, control);
+        }
+        let mut source = LegacyLedgerReader::open(&request.files.legacy())
+            .unwrap()
+            .unwrap();
+        let mut target =
+            crate::ledger_v4::LedgerV4BulkWriter::create(&request.temporary, request.synchronous)
+                .unwrap();
+        target.begin_view(source.view()).unwrap();
+        let db = target.connection();
+        let pages: i64 = db
+            .pragma_query_value(None, "page_count", |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            db.pragma_update_and_check(None, "max_page_count", pages, |row| row.get::<_, i64>(0))
+                .unwrap(),
+            pages
+        );
+        let rows = source.next_page().unwrap().unwrap();
+        let error = target.append(&rows).unwrap_err();
+        let failure = MigrationFailure::from_target(error.as_ref());
+        assert_eq!(failure.kind, FailureKind::LowDisk);
+        assert_eq!(failure.code, "SQLITE_FULL");
+        self.0.store(true, Ordering::Release);
+        Err(failure)
+    }
+}
+
 #[tokio::test]
-async fn low_disk_refuses_a_write_as_retryable_and_the_next_write_can_migrate() {
+async fn low_disk_before_and_during_a_build_allows_explicit_retry() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
-        let (_, path, legacy) = legacy_chat(root.path());
+        let (directory, path, legacy) = legacy_chat(root.path());
+        let original = legacy_rows(&path);
         let store = new_store(root.path());
         registered(&store, &[CHAT]);
         let free = Arc::new(AtomicBool::new(false));
+        let builder = Arc::new(FullOnFirstBuild(AtomicBool::new(false)));
         let migration = LedgerMigration::start(
             &store,
             Default::default(),
             LedgerMigrationOptions {
                 startup_delay: Duration::from_secs(3600),
                 low_disk_pause: Duration::from_secs(3600),
+                builder: builder.clone(),
                 free_space: {
                     let free = free.clone();
                     Arc::new(move |_| {
@@ -824,26 +864,38 @@ async fn low_disk_refuses_a_write_as_retryable_and_the_next_write_can_migrate() 
             },
         );
         let key = store.capture_chat_key(CHAT).unwrap();
-        let error = store.ensure_open_pinned(&key).await.err().unwrap();
-        let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
-        assert_eq!(domain.status, 503);
-        assert!(domain.retryable);
-        assert_eq!(
-            domain.code,
-            garcon_contract::error_codes::ErrorCode::TRANSCRIPT_UNAVAILABLE
-        );
-        assert!(matches!(
-            error.source().and_then(|cause| cause.downcast_ref()),
-            Some(LedgerError::LegacyLedgerReadOnly { .. })
-        ));
-        assert_eq!(fs::read(&path).unwrap(), legacy);
-        free.store(true, Ordering::Release);
+        for reached_writer in [false, true] {
+            free.store(reached_writer, Ordering::Release);
+            let error = store.ensure_open_pinned(&key).await.err().unwrap();
+            let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
+            assert_eq!(domain.status, 503);
+            assert!(domain.retryable);
+            assert_eq!(
+                domain.code,
+                garcon_contract::error_codes::ErrorCode::TRANSCRIPT_UNAVAILABLE
+            );
+            assert!(matches!(
+                error.source().and_then(|cause| cause.downcast_ref()),
+                Some(LedgerError::LegacyLedgerReadOnly { .. })
+            ));
+            assert_eq!(fs::read(&path).unwrap(), legacy);
+            assert_eq!(builder.0.load(Ordering::Acquire), reached_writer);
+            assert_eq!(legacy_rows(&path), original);
+            assert!(fs::read_dir(&directory).unwrap().all(|entry| {
+                !entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(V4_LEDGER_FILENAME)
+            }));
+        }
         let pin = store.ensure_open_pinned(&key).await.unwrap();
         assert_eq!(
             store.ledger_format_for_pin(&key, &pin).unwrap(),
             LedgerFormat::V4
         );
         drop(pin);
+        assert_eq!(v4_rows(&directory.join(V4_LEDGER_FILENAME)), original);
         migration.close().await;
         store.close_for_test().await.unwrap();
     })
@@ -1332,27 +1384,45 @@ async fn migration_never_removes_a_temporary_name_it_did_not_generate() {
 }
 
 #[tokio::test]
-async fn the_worker_keeps_a_temporary_name_whose_exclusive_creation_failed() {
+async fn the_worker_never_cleans_up_a_temporary_it_did_not_create() {
     let root = tempfile::tempdir().unwrap();
     let (directory, _, _) = legacy_chat(root.path());
     let request = build_request(&directory);
     fs::write(&request.temporary, b"synthetic occupant").unwrap();
-    let worker = MigrationWorker::spawn(WorkerSteps {
-        builder: Arc::new(LegacyLedgerBuilder),
-        verifier: Arc::new(IndependentVerifier),
-        free_space: Arc::new(|_: &Path| Ok(u64::MAX)),
-    })
-    .unwrap();
-    let (reply, outcome) = tokio::sync::oneshot::channel();
-    assert!(worker.submit(BuildJob {
-        request: request.clone(),
-        control: Arc::new(BuildControl::new(100)),
-        reply,
-    }));
-    let failure = outcome.await.unwrap().unwrap_err();
-    assert_eq!(failure.code, TEMPORARY_NOT_CREATED);
-    assert_eq!(fs::read(&request.temporary).unwrap(), b"synthetic occupant");
-    worker.join().await;
+    for path in sqlite_sidecars(&request.temporary) {
+        fs::write(path, b"occupied").unwrap();
+    }
+    for (cancel, available) in [(false, u64::MAX), (true, u64::MAX), (false, 0)] {
+        let control = Arc::new(BuildControl::new(100));
+        if cancel {
+            control.cancel();
+        }
+        let worker = MigrationWorker::spawn(WorkerSteps {
+            builder: Arc::new(LegacyLedgerBuilder),
+            verifier: Arc::new(IndependentVerifier),
+            free_space: Arc::new(move |_: &Path| Ok(available)),
+        })
+        .unwrap();
+        let (reply, outcome) = tokio::sync::oneshot::channel();
+        assert!(worker.submit(BuildJob {
+            request: request.clone(),
+            control,
+            reply,
+        }));
+        let failure = outcome.await.unwrap().unwrap_err();
+        if cancel {
+            assert_eq!(failure.kind, FailureKind::Cancelled);
+        } else if available == 0 {
+            assert_eq!(failure.kind, FailureKind::LowDisk);
+        } else {
+            assert_eq!(failure.code, TEMPORARY_NOT_CREATED);
+        }
+        assert_eq!(fs::read(&request.temporary).unwrap(), b"synthetic occupant");
+        for path in sqlite_sidecars(&request.temporary) {
+            assert_eq!(fs::read(path).unwrap(), b"occupied");
+        }
+        worker.join().await;
+    }
 }
 
 struct PausedAfterBuild {
