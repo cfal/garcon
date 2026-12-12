@@ -386,6 +386,12 @@ impl PullRequestReviewStore {
                 for (number, observation) in current {
                     if baseline.get(&number) == Some(&observation.head)
                         || now.saturating_sub(observation.since) < debounce
+                        || db.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM review_runs
+                             WHERE repository_id = ? AND number = ? AND head_sha = ?
+                             AND json_extract(payload_json, '$.startedAt') IS NOT NULL)",
+                            params![connection_id, number, observation.head], |row| row.get::<_, bool>(0),
+                        )?
                     {
                         continue;
                     }
@@ -749,6 +755,51 @@ mod tests {
                 .insert_repository(&legacy, &pending_scan(), &[])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_handed_over_repository_never_reclaims_a_head_already_started_by_legacy_reviews() {
+        use crate::pull_request_reviews::test_fixtures::{pending_scan, repository};
+
+        let root = tempfile::tempdir().unwrap();
+        let store = PullRequestReviewStore::open(root.path()).unwrap();
+        let head = "a".repeat(40);
+        let ready = pull(7, &head);
+        let legacy = repository("repo");
+        store
+            .insert_repository(&legacy, &pending_scan(), std::slice::from_ref(&ready))
+            .unwrap();
+        let started = store
+            .queue_review("repo", garcon_js::Number(7.0), NOW)
+            .unwrap();
+        store
+            .update_run(
+                &started.id,
+                |mut run| {
+                    run.state =
+                        garcon_contract::pull_request_reviews::PullRequestReviewRunState::Completed;
+                    run.payload.started_at = Some(garcon_js::clock::to_iso_string(NOW).unwrap());
+                    Some(run)
+                },
+                None,
+            )
+            .unwrap();
+        let captured = store.require_pull_request_connection("repo").unwrap();
+        let mut draft = ready.clone();
+        draft.is_draft = true;
+        let connection = store
+            .handover_legacy_repository(captured, list(vec![draft.clone()]), NOW, false, &mut None)
+            .unwrap();
+        let mut config = config();
+        config.target.project_path = connection.project_path.clone();
+        store
+            .enable_pull_request_trigger(approve(&connection, config), None)
+            .unwrap();
+        assert!(observe(&store, NOW + 1, list(vec![draft])).is_none());
+        assert!(observe(&store, NOW + 2, list(vec![ready])).is_none());
+        let next_head = "b".repeat(40);
+        let claim = observe(&store, NOW + 3, list(vec![pull(7, &next_head)])).unwrap();
+        assert_eq!(claim.event.head, next_head);
     }
 
     #[test]
