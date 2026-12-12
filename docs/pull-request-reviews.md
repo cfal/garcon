@@ -189,6 +189,42 @@ starts from the new-chat default; which mode lets each agent run `gh` and
   [Git contract](./executor/git.md).
 - No CLI commands.
 
+## Independent Browsing And Workflows
+
+`/api/v1/pull-requests` lists repository connections independently of review
+settings or the workflow journal. Connecting does not configure a reviewer
+or start any work. List and detail stay on the selected executor. Both
+connections and existing review repositories use the same scanner; an
+unavailable executor keeps its last successful list.
+
+Legacy review history stays where it was. The browser-only connection
+handover requires explicit confirmation and the recorded connection revision.
+Both legacy automatic settings must be off, and queued reviews, active reviews
+and unresolved posts must settle first. Handover checks the live checkout and
+account, preserves the connection ID and historical records, and prevents
+legacy starts and posting for that connection. It does not enable a workflow.
+
+Automatic workflow runs require a separate, previewed grant for one published
+revision, checkout, approving principal and finite budget. Only open,
+eligible pull requests on the verified repository can supply the approved
+input fields. The first successful scan establishes a future-only baseline.
+A later head or eligibility change can consume one firing, but a repeat scan
+cannot claim that same pull request and head again. A paused or changed grant
+does not admit new runs. Completed runs and charged claims remain recorded;
+an unsettled claim is reconciled using its original receipt, not launched again.
+
+An unattended workflow saves its result in Garcon unless GitHub posting was
+separately approved for the pinned GitHub account. The native poster checks
+the review's exact commit, live open state, current head, account and checkout.
+Posting waits for another successful scan; it does not change the completed
+workflow's status. An unconfirmed post is durably recorded before sending and
+is only reconciled against a matching comment from the approved account. It
+is never automatically sent again. Workflow posting status is available at
+`/api/v1/pull-requests/triggers/post-status?runId=<id>`.
+
+Connection, grant, claim and posting records live in the private pull request
+SQLite database; the workflow journal still owns runs and their start receipts.
+
 ## Not Yet
 
 Findings parsed from the review, inline GitHub review comments, a reaction for
