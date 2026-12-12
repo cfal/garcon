@@ -223,13 +223,13 @@ describe('WorkflowRunSurface', () => {
 		try {
 			session.traceView.select('op-stop');
 			await screen.findByText('The turn could not be stopped.');
-			expect(screen.queryByRole('button', { name: 'Retry', exact: true })).toBeNull();
+			expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
 			expect(await session.retry('op-stop', 1)).toBe(false);
 			expect(await session.retry('op-read', 1)).toBe(false);
 			expect(retry).not.toHaveBeenCalled();
 
 			session.traceView.select('op-read');
-			await fireEvent.click(await screen.findByRole('button', { name: 'Retry', exact: true }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
 			expect(retry).toHaveBeenCalledExactlyOnceWith({
 				runId: 'run-synthetic',
 				operationId: 'op-read',
