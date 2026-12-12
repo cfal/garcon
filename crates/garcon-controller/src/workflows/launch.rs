@@ -268,6 +268,58 @@ impl LaunchPlan {
         }))
     }
 
+    pub(crate) fn trigger_preview_digest(
+        &self,
+        definition_id: &str,
+        revision: u32,
+        bundle_digest: &str,
+        target: &WorkflowTarget,
+        budget: &WorkflowBudget,
+    ) -> Result<String, serde_json::Error> {
+        let identity = launch_identity_digest(
+            self.semantics,
+            bundle_digest,
+            None,
+            target,
+            &self.preview.resolved,
+            &self.preview.fork_capabilities,
+        )?;
+        Ok(workflow_json_digest(serde_json::json!({
+            "definitionId": definition_id,
+            "revision": revision,
+            "target": target,
+            "launchIdentity": identity,
+            "maxLaunches": budget.max_launches,
+        })))
+    }
+
+    pub(crate) fn is_trigger_safe(&self) -> bool {
+        let selection = self
+            .preview
+            .resolved
+            .iter()
+            .filter_map(|action| {
+                (action.target.kind == WorkflowActionKind::Agent)
+                    .then_some(action.target.agent.as_ref()?.selection.permission_mode)
+            })
+            .collect::<Vec<_>>();
+        self.is_launchable()
+            && !self.preview.requires_bypass_confirmation
+            && selection
+                .first()
+                .is_none_or(|first| selection.iter().all(|mode| mode == first))
+            && self.preview.resolved.iter().all(|action| {
+                action
+                    .target
+                    .script_permissions
+                    .as_ref()
+                    .is_none_or(|permissions| {
+                        permissions.mode()
+                            == garcon_contract::script_permissions::ScriptPermissionMode::Off
+                    })
+            })
+    }
+
     pub(crate) fn extension_digest(
         &self,
         run_id: &str,
@@ -356,7 +408,7 @@ pub(crate) async fn plan_launch(
     let launch_identity = launch_identity_digest(
         request.semantics,
         request.bundle_digest,
-        &inputs_digest,
+        Some(&inputs_digest),
         request.target,
         &preview.resolved,
         &preview.fork_capabilities,
@@ -626,7 +678,8 @@ fn agent_targets(program: &WorkflowProgram, target: &WorkflowTarget) -> BTreeSet
 struct LaunchIdentity<'a> {
     semantics_version: &'a str,
     bundle_digest: &'a str,
-    inputs_digest: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inputs_digest: Option<&'a str>,
     target_executor_id: &'a str,
     target_agent_id: &'a str,
     actions: Vec<ActionIdentity<'a>>,
@@ -650,7 +703,7 @@ struct ActionIdentity<'a> {
 fn launch_identity_digest(
     semantics: WorkflowSemanticsVersion,
     bundle_digest: &str,
-    inputs_digest: &str,
+    inputs_digest: Option<&str>,
     target: &WorkflowTarget,
     resolved: &[ResolvedAction],
     fork_capabilities: &ForkCapabilities,

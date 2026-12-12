@@ -7,13 +7,13 @@ use garcon_contract::{
     workflows::{
         WorkflowAbandonRequest, WorkflowActionKind, WorkflowAddOperationRequest, WorkflowBudget,
         WorkflowBudgetPreviewRequest, WorkflowBundle, WorkflowBundleResponse, WorkflowCause,
-        WorkflowDecideRequest, WorkflowDefinition, WorkflowDefinitionResponse,
+        WorkflowData, WorkflowDecideRequest, WorkflowDefinition, WorkflowDefinitionResponse,
         WorkflowDefinitionsResponse, WorkflowDiagnostic, WorkflowExtendBudgetRequest,
         WorkflowItemRequest, WorkflowLaunchSource, WorkflowOperationKind, WorkflowPreviewRequest,
         WorkflowPreviewResponse, WorkflowProgram, WorkflowPublishRequest, WorkflowRetryRequest,
-        WorkflowRun, WorkflowRunCommand, WorkflowRunDetail, WorkflowRunsResponse,
-        WorkflowSemanticsVersion, WorkflowSeverity, WorkflowStartRequest, WorkflowTarget,
-        workflow_json_digest,
+        WorkflowRun, WorkflowRunCommand, WorkflowRunDetail, WorkflowRunOrigin,
+        WorkflowRunsResponse, WorkflowSemanticsVersion, WorkflowSeverity, WorkflowStartRequest,
+        WorkflowTarget, workflow_data_digest, workflow_json_digest,
     },
 };
 use garcon_http::routes::workflows::{
@@ -34,11 +34,12 @@ use garcon_stores::workflows::{
 };
 use garcon_workflows::check_signal;
 use serde_json::Value;
+use tokio_util::sync::CancellationToken;
 
 use super::{
     driver::WorkflowDriver,
     errors::{conflict, consent_required, invalid, not_found, preview_changed, store_error},
-    launch::{LaunchContext, LaunchRequest, plan_launch, verified_snapshot_plan},
+    launch::{LaunchContext, LaunchPlan, LaunchRequest, plan_launch, verified_snapshot_plan},
     program::ProgramValidator,
     projection::{
         decode_cursor, definition_summary_view, definition_view, encode_cursor, run_page_view,
@@ -52,6 +53,59 @@ pub(crate) struct WorkflowRunService {
     pub(crate) programs: Rc<ProgramValidator>,
     pub(crate) launch: Rc<dyn LaunchContext>,
     pub(crate) clock: Rc<dyn Clock>,
+}
+
+pub(crate) struct TriggeredWorkflowStart {
+    pub(crate) definition_id: String,
+    pub(crate) revision: u32,
+    pub(crate) target: WorkflowTarget,
+    pub(crate) inputs: WorkflowData,
+    pub(crate) budget: WorkflowBudget,
+    pub(crate) preview_digest: String,
+    pub(crate) actor: String,
+    pub(crate) origin: WorkflowRunOrigin,
+    pub(crate) receipt: Receipt,
+}
+
+struct PreparedStart {
+    source: RunSource,
+    program: WorkflowProgram,
+    semantics: WorkflowSemanticsVersion,
+    bundle_digest: String,
+    plan: LaunchPlan,
+}
+
+impl PreparedStart {
+    fn request(
+        self,
+        receipt: Receipt,
+        target: WorkflowTarget,
+        inputs: WorkflowData,
+        budget: WorkflowBudget,
+        consent: RunConsent,
+    ) -> StartRunRequest {
+        StartRunRequest {
+            run_id: run_id_for(&receipt),
+            receipt,
+            source: self.source,
+            snapshot: RunSnapshot {
+                snapshot_version: 1,
+                evaluator_version: self.semantics.as_str().to_owned(),
+                bundle_digest: self.bundle_digest,
+                target,
+                name: self.program.name.clone(),
+                inputs,
+                inputs_digest: self.plan.inputs_digest.clone(),
+                program: self.program,
+                consent,
+                targets: self.plan.targets(),
+                budget: RunBudget {
+                    launches: budget.max_launches,
+                    per_action: Default::default(),
+                },
+            },
+        }
+    }
 }
 
 enum SourceKind {
@@ -157,10 +211,10 @@ impl WorkflowRunService {
 
     async fn program(
         &self,
-        request: &WorkflowRequest,
+        signal: &CancellationToken,
         bundle: WorkflowBundle,
     ) -> ExecutorResult<(Program, WorkflowBundle)> {
-        let (validated, bundle) = self.programs.validate(bundle, request.signal()).await?;
+        let (validated, bundle) = self.programs.validate(bundle, signal).await?;
         let valid = first_error(&validated.diagnostics).is_none();
         Ok((
             Program {
@@ -170,6 +224,131 @@ impl WorkflowRunService {
             },
             bundle,
         ))
+    }
+
+    async fn prepare_start(
+        &self,
+        source: WorkflowLaunchSource,
+        target: &WorkflowTarget,
+        inputs: &WorkflowData,
+        inputs_digest: &str,
+        budget: &WorkflowBudget,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<PreparedStart> {
+        check_budget(budget)?;
+        let (source, bundle) = self.source(source).await?;
+        let (program, bundle) = self.program(signal, bundle).await?;
+        let semantics = bundle.semantics_version;
+        let source_program = program.program.ok_or_else(preview_changed)?;
+        let generation = self.launch.generation();
+        let plan = plan_launch(
+            self.launch.as_ref(),
+            &LaunchRequest {
+                program: &source_program,
+                semantics,
+                bundle_digest: &program.bundle_digest,
+                inputs_digest,
+                target,
+                inputs,
+                budget,
+            },
+        )
+        .await?;
+        if generation != self.launch.generation() || !plan.is_launchable() {
+            return Err(preview_changed().into());
+        }
+        Ok(PreparedStart {
+            source: source.pin(bundle, &program.bundle_digest),
+            program: source_program,
+            semantics,
+            bundle_digest: program.bundle_digest,
+            plan,
+        })
+    }
+
+    pub(crate) async fn start_triggered(
+        &self,
+        request: TriggeredWorkflowStart,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<WorkflowRun> {
+        if request.actor != request.receipt.actor || request.origin == WorkflowRunOrigin::Manual {
+            return Err(invalid(
+                "A triggered start requires the approved actor and an automatic origin.",
+            )
+            .into());
+        }
+        if let Some(started) = self
+            .journal
+            .recorded_triggered_start(
+                request.receipt.clone(),
+                request.definition_id.clone(),
+                request.revision,
+                request.origin.clone(),
+            )
+            .await
+            .map_err(store_error)?
+        {
+            return self.run_view(&started.run_id).await;
+        }
+        if signal.is_cancelled() {
+            return Err(conflict("Workflow trigger admission was cancelled.").into());
+        }
+        let prepared = self
+            .prepare_start(
+                WorkflowLaunchSource::Published {
+                    definition_id: request.definition_id.clone(),
+                    revision: request.revision,
+                },
+                &request.target,
+                &request.inputs,
+                &workflow_data_digest(&request.inputs),
+                &request.budget,
+                signal,
+            )
+            .await?;
+        if !prepared.plan.is_trigger_safe()
+            || prepared.plan.trigger_preview_digest(
+                &request.definition_id,
+                request.revision,
+                &prepared.bundle_digest,
+                &request.target,
+                &request.budget,
+            )? != request.preview_digest
+        {
+            return Err(preview_changed().into());
+        }
+        if !prepared.semantics.is_v1() {
+            return Err(conflict(
+                "This workflow semantics version is available only in simulation.",
+            )
+            .into());
+        }
+        if signal.is_cancelled() {
+            return Err(conflict("Workflow trigger admission was cancelled.").into());
+        }
+        let consent = RunConsent {
+            preview_digest: prepared.plan.preview_digest(&request.budget),
+            bypass_confirmed: false,
+            confirmed_by: request.actor,
+            confirmed_at: self.now()?,
+        };
+        let started = self
+            .journal
+            .start_triggered_run(
+                prepared.request(
+                    request.receipt,
+                    request.target,
+                    request.inputs,
+                    request.budget,
+                    consent,
+                ),
+                request.origin,
+                signal,
+            )
+            .await
+            .map_err(store_error)?;
+        self.driver.wake(&started.result.run_id);
+        Ok(run_view(&started.run))
     }
 
     async fn published_revision(
@@ -311,7 +490,7 @@ impl WorkflowRuns for WorkflowRunService {
         {
             return Ok(definition_view(&recorded));
         }
-        let (program, bundle) = self.program(request, body.bundle).await?;
+        let (program, bundle) = self.program(request.signal(), body.bundle).await?;
         if program.program.is_none() {
             let message = first_error(&program.diagnostics)
                 .map_or("The workflow source is invalid.", |diagnostic| {
@@ -364,7 +543,7 @@ impl WorkflowRuns for WorkflowRunService {
         let inputs_digest = data_digest.ok_or_else(missing_inputs_digest)?;
         check_budget(&body.budget)?;
         let (_, bundle) = self.source(body.source).await?;
-        let (program, bundle) = self.program(request, bundle).await?;
+        let (program, bundle) = self.program(request.signal(), bundle).await?;
         let semantics = bundle.semantics_version;
         let Some(source_program) = &program.program else {
             return Ok(WorkflowPreviewResponse {
@@ -419,67 +598,36 @@ impl WorkflowRuns for WorkflowRunService {
             return self.run_view(&started.run_id).await;
         }
         let inputs_digest = data_digest.ok_or_else(missing_inputs_digest)?;
-        check_budget(&body.budget)?;
-        let (source, bundle) = self.source(body.source).await?;
-        if !bundle.semantics_version.is_v1() {
+        let prepared = self
+            .prepare_start(
+                body.source,
+                &body.target,
+                &body.inputs,
+                &inputs_digest,
+                &body.budget,
+                request.signal(),
+            )
+            .await?;
+        if !prepared.semantics.is_v1() {
             return Err(conflict(
                 "This workflow semantics version is available only in simulation.",
             )
             .into());
         }
-        let (program, bundle) = self.program(request, bundle).await?;
-        let Some(source_program) = program.program else {
-            return Err(preview_changed().into());
-        };
-        let semantics = bundle.semantics_version;
-        let plan = plan_launch(
-            self.launch.as_ref(),
-            &LaunchRequest {
-                program: &source_program,
-                semantics,
-                bundle_digest: &program.bundle_digest,
-                inputs_digest: &inputs_digest,
-                target: &body.target,
-                inputs: &body.inputs,
-                budget: &body.budget,
-            },
-        )
-        .await?;
-        if !plan.is_launchable() || plan.preview_digest(&body.budget) != body.preview_digest {
+        if prepared.plan.preview_digest(&body.budget) != body.preview_digest {
             return Err(preview_changed().into());
         }
-        if plan.preview.requires_bypass_confirmation && !body.confirm_bypass {
+        if prepared.plan.preview.requires_bypass_confirmation && !body.confirm_bypass {
             return Err(consent_required().into());
         }
-        let run_id = run_id_for(&receipt);
         let consent = self.consent(
             request,
             body.preview_digest.clone(),
-            plan.preview.requires_bypass_confirmation,
+            prepared.plan.preview.requires_bypass_confirmation,
         )?;
         let started = self
             .journal
-            .start_run(StartRunRequest {
-                receipt,
-                run_id,
-                source: source.pin(bundle, &program.bundle_digest),
-                snapshot: RunSnapshot {
-                    snapshot_version: 1,
-                    evaluator_version: semantics.as_str().to_owned(),
-                    bundle_digest: program.bundle_digest,
-                    target: body.target,
-                    name: source_program.name.clone(),
-                    inputs: body.inputs,
-                    inputs_digest: plan.inputs_digest.clone(),
-                    program: source_program,
-                    consent,
-                    targets: plan.targets(),
-                    budget: RunBudget {
-                        launches: body.budget.max_launches,
-                        per_action: Default::default(),
-                    },
-                },
-            })
+            .start_run(prepared.request(receipt, body.target, body.inputs, body.budget, consent))
             .await
             .map_err(store_error)?;
         self.driver.wake(&started.result.run_id);

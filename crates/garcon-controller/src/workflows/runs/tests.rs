@@ -678,6 +678,93 @@ fn published_source(revision: u32) -> WorkflowLaunchSource {
 }
 
 #[tokio::test]
+async fn a_trigger_pins_the_launch_plan_but_journals_the_actual_captured_inputs() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            service
+                .publish(
+                    &browser(),
+                    intent(WorkflowPublishRequest {
+                        request_id: "publish-1".into(),
+                        definition_id: "definition-a".into(),
+                        expected_revision: None,
+                        name: "Synthetic".into(),
+                        bundle: revision_bundle(1),
+                    }),
+                )
+                .await
+                .unwrap();
+            let signal = CancellationToken::new();
+            let target = target();
+            let budget = WorkflowBudget { max_launches: 2 };
+            let sample = inputs("synthetic sample");
+            let prepared = service
+                .prepare_start(
+                    published_source(1),
+                    &target,
+                    &sample,
+                    &workflow_data_digest(&sample),
+                    &budget,
+                    &signal,
+                )
+                .await
+                .unwrap();
+            let approved = prepared
+                .plan
+                .trigger_preview_digest(
+                    "definition-a",
+                    1,
+                    &prepared.bundle_digest,
+                    &target,
+                    &budget,
+                )
+                .unwrap();
+            let captured = inputs("synthetic captured event");
+            let new = || TriggeredWorkflowStart {
+                definition_id: "definition-a".into(),
+                revision: 1,
+                target: target.clone(),
+                inputs: captured.clone(),
+                budget: budget.clone(),
+                preview_digest: approved.clone(),
+                actor: "account:synthetic".into(),
+                origin: WorkflowRunOrigin::PullRequest {
+                    trigger_id: "trigger-1".into(),
+                    claim_id: "claim-1".into(),
+                    repo_id: "connection-1".into(),
+                    pr_number: 1,
+                    observed_head: "a".repeat(40),
+                },
+                receipt: Receipt {
+                    actor: "account:synthetic".into(),
+                    operation_id: "receipt-1".into(),
+                    intent_digest: "sha256:synthetic".into(),
+                },
+            };
+            let run = service.start_triggered(new(), &signal).await.unwrap();
+            let detail = service.run_detail_record(&run.run_id).await.unwrap();
+            assert_eq!(detail.snapshot.inputs, captured);
+            assert_ne!(
+                detail.snapshot.consent.preview_digest,
+                prepared.plan.preview_digest(&budget)
+            );
+            assert_eq!(run.origin, new().origin);
+
+            signal.cancel();
+            let replayed = service.start_triggered(new(), &signal).await.unwrap();
+            assert_eq!(replayed.run_id, run.run_id);
+            let mut changed = new();
+            changed.actor = "account:other".into();
+            assert!(service.start_triggered(changed, &signal).await.is_err());
+            assert_eq!(run_count(service).await, 1);
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn reads_published_revisions_and_replayed_runs_by_key() {
     LocalSet::new()
         .run_until(async {
