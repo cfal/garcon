@@ -2,6 +2,42 @@ use super::*;
 
 const VIEW: &str = "41a9eae5-d032-4acd-97d9-411408afc8ae";
 
+#[test]
+fn child_terminal_frame_is_correlated_and_projects_no_output() {
+    use crate::garcon_agent_result::{
+        AgentChildCompleteness, AgentChildOutput, AgentChildTerminalOutcome,
+    };
+    let result = ScriptChildResult {
+        request_view_id: VIEW.into(),
+        request_ordinal: 72,
+        call_index: 0,
+        kind: ScriptChildKind::StartAgent,
+        turn_id: "41a9eae5-d032-4acd-97d9-411408afc8af".into(),
+        reference: Some("synthetic-ref".into()),
+        outcome: AgentChildTerminalOutcome::Completed {
+            chat_id: "1796000000000001".into(),
+            output: AgentChildOutput::Available {
+                text: "Private </garcon-child-result>".into(),
+                completeness: AgentChildCompleteness::Complete,
+            },
+        },
+    };
+    let encoded = result.to_control_input().unwrap();
+    assert_eq!(encoded.matches("</garcon-child-result>").count(), 1);
+    let (summary, detail) = parse_script_child_result_notice(&encoded).unwrap();
+    assert_eq!(summary, "Script child completed.");
+    assert!(matches!(
+        detail,
+        TranscriptNoticeDetail::ScriptOutcome {
+            request_ordinal: 72,
+            status: ScriptNoticeStatus::Ok,
+            ..
+        }
+    ));
+    let duplicated = encoded.replace("\"callIndex\":0", "\"callIndex\":0,\"callIndex\":1");
+    assert!(parse_script_child_result_notice(&duplicated).is_none());
+}
+
 fn success(value: ScriptReturn) -> ScriptResultEnvelope {
     ScriptResultEnvelope::success(VIEW.into(), 72, value, ScriptPersistStatus::Unchanged)
 }

@@ -98,6 +98,15 @@ pub struct ScheduleAcceptedHttpRun {
 
 pub type ChatDeletionGuard = dyn Fn(&str) -> Result<(), DomainError>;
 
+enum DirectRunOrigin<'a> {
+    Interactive,
+    Workflow(&'a WorkflowControlIdentity, WorkflowControlGuard),
+    Script(
+        crate::control_state::ScriptControlGuard,
+        Box<dyn FnOnce(&str) + 'a>,
+    ),
+}
+
 pub struct SessionCommands {
     pub support: CommandSupport,
     pub queue: Rc<dyn ChatExecutionCommands>,
@@ -131,7 +140,7 @@ impl SessionCommands {
         input: AgentRunCommandRequest,
         deadline: f64,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
-        self.submit_direct_run_locked_with(input, deadline, None)
+        self.submit_direct_run_locked_with(input, deadline, DirectRunOrigin::Interactive)
             .await
     }
 
@@ -142,15 +151,34 @@ impl SessionCommands {
         workflow: &WorkflowControlIdentity,
         guard: WorkflowControlGuard,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
-        self.submit_direct_run_locked_with(input, deadline, Some((workflow, guard)))
-            .await
+        self.submit_direct_run_locked_with(
+            input,
+            deadline,
+            DirectRunOrigin::Workflow(workflow, guard),
+        )
+        .await
+    }
+
+    pub(crate) async fn submit_script_resume_locked(
+        &self,
+        input: AgentRunCommandRequest,
+        deadline: f64,
+        guard: crate::control_state::ScriptControlGuard,
+        before_dispatch: Box<dyn FnOnce(&str) + '_>,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        self.submit_direct_run_locked_with(
+            input,
+            deadline,
+            DirectRunOrigin::Script(guard, before_dispatch),
+        )
+        .await
     }
 
     async fn submit_direct_run_locked_with(
         &self,
         input: AgentRunCommandRequest,
         deadline: f64,
-        workflow: Option<(&WorkflowControlIdentity, WorkflowControlGuard)>,
+        origin: DirectRunOrigin<'_>,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
         if input.handoff.is_some() {
             return Err(RunRequiresHandoff.into());
@@ -177,25 +205,50 @@ impl SessionCommands {
         let payload = attributed_run_payload(
             &input,
             message,
-            workflow.as_ref().map(|(identity, _)| *identity),
+            match &origin {
+                DirectRunOrigin::Workflow(identity, _) => Some(*identity),
+                _ => None,
+            },
         )?;
         let existing = self
             .ledger
             .get_record(&command_ledger_key("agent-run", chat_id, request))
             .await;
+        match &origin {
+            DirectRunOrigin::Workflow(_, guard) => guard.check()?,
+            DirectRunOrigin::Script(guard, _) => guard.check()?,
+            DirectRunOrigin::Interactive => {}
+        }
         let accepted = if let Some(record) = replay_direct(&self.support, existing, &payload)? {
             LedgerAcceptResult::Duplicate { record }
         } else {
             self.assert_run_selection(&input)?;
-            if let Some((_, guard)) = &workflow {
-                guard.check()?;
-            }
             self.accept_http_run(&input, request, payload).await?
         };
         let mut run = direct_http_run(&input, message, Some(deadline));
-        if let Some((_, guard)) = workflow {
-            run.options.managed_script_origin = true;
-            run.options.workflow_control_guard = Some(guard);
+        match origin {
+            DirectRunOrigin::Interactive => {}
+            DirectRunOrigin::Workflow(_, guard) => {
+                run.options.managed_script_origin = true;
+                run.options.workflow_control_guard = Some(guard);
+            }
+            DirectRunOrigin::Script(guard, before_dispatch) => {
+                let record = match &accepted {
+                    LedgerAcceptResult::Accepted { record }
+                    | LedgerAcceptResult::Duplicate { record } => record,
+                    _ => {
+                        return Err(
+                            "The delegated resume did not obtain an exact turn identity".into()
+                        );
+                    }
+                };
+                let turn_id = record
+                    .turn_id
+                    .as_deref()
+                    .ok_or("The delegated resume has no turn identity")?;
+                before_dispatch(turn_id);
+                run.options.script_control_guard = Some(guard);
+            }
         }
         let accepted = self
             .schedule_accepted_http_run_locked(accepted, run)

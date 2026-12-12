@@ -270,7 +270,7 @@ impl LaunchTranscript<'_> {
             });
         }
         let signal = retry_signal(options.execution_admission.as_deref());
-        let prompt = if options.script_control_guard.is_some() {
+        let prompt = if options.literal_script_reply {
             prompt
         } else {
             retry_after_session_loss(

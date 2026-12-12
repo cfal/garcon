@@ -52,6 +52,26 @@ impl AgentResumeCommands for SessionCommands {
     }
 }
 
+impl SessionCommands {
+    pub async fn submit_script_resume_locked(
+        &self,
+        input: AgentResumeRequest<'_>,
+        signal: &CancellationToken,
+        deadline: f64,
+        guard: crate::control_state::ScriptControlGuard,
+        before_dispatch: Box<dyn FnOnce(&str) + '_>,
+    ) -> Result<String, AgentResumeFailure> {
+        let input = prepare_resume(&self.support, &self.transcripts, input, signal)
+            .await
+            .map_err(resume_failure)?;
+        let result = self
+            .submit_script_resume_locked(input, deadline, guard, before_dispatch)
+            .await
+            .map_err(resume_failure)?;
+        Ok(result.accepted.turn_id)
+    }
+}
+
 async fn prepare_resume(
     support: &CommandSupport,
     transcripts: &TranscriptLedgerStore,

@@ -704,6 +704,7 @@ fn options_for_turn(
     match input {
         DequeuedTurnInput::Control { entry } => {
             options.script_control_guard = entry.script_guard.clone();
+            options.literal_script_reply = entry.script_guard.is_some();
             options.transcript_view_id = Some(entry.input.transcript_view_id.clone());
             options.command_type = Some(TurnCommandType::AgentRun);
             options.created_at = Some(entry.input.created_at.clone());

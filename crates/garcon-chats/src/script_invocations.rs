@@ -72,6 +72,7 @@ pub struct ScriptHostOutcome {
     pub answer: Result<ScriptCallResult, ScriptResultError>,
     pub effect: Option<ScriptEffect>,
     pub disclosure: Option<ScriptDisclosureGuard>,
+    pub after_result: Option<Box<dyn FnOnce()>>,
 }
 
 impl ScriptHostOutcome {
@@ -84,6 +85,7 @@ impl ScriptHostOutcome {
             )),
             effect: None,
             disclosure: None,
+            after_result: None,
         }
     }
 }
@@ -92,6 +94,7 @@ impl ScriptHostOutcome {
 struct HostEvidence {
     effects: Vec<ScriptEffect>,
     disclosures: Vec<ScriptDisclosureGuard>,
+    after_result: Vec<Box<dyn FnOnce()>>,
 }
 
 impl HostEvidence {
@@ -341,9 +344,16 @@ impl ScriptInvocations {
             ),
         }
         .with_effects(evidence.effects);
-        self.ports
+        let finished = self
+            .ports
             .finish(&invocation, result, evidence.disclosures, signal)
-            .await
+            .await;
+        if current() {
+            for notify in evidence.after_result {
+                notify();
+            }
+        }
+        finished
     }
 
     async fn evaluate_with_persist(
@@ -551,6 +561,9 @@ impl ScriptInvocations {
                             }
                             if let Some(disclosure) = outcome.disclosure {
                                 evidence.disclosures.push(disclosure);
+                            }
+                            if let Some(notify) = outcome.after_result {
+                                evidence.after_result.push(notify);
                             }
                             outcome.answer?
                         }

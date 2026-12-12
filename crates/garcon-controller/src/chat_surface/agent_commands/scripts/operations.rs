@@ -39,6 +39,9 @@ pub(super) struct Operations {
     pub ids: Rc<garcon_chats::chat_id_allocator::ChatIdAllocator>,
     pub chat_lock: Rc<garcon_base::keyed_lock::KeyedLock>,
     pub directory: Rc<garcon_remote_client::directory::AgentDirectory>,
+    pub children: Rc<super::children::ChildReplies>,
+    pub sessions: Rc<garcon_execution::session_commands::SessionCommands>,
+    pub coordinator: Rc<garcon_execution::chat_execution_coordinator::ChatExecutionCoordinator>,
 }
 
 mod delegation;
@@ -53,6 +56,9 @@ struct MessageTarget {
     worker_instance_id: String,
     view_id: String,
     project: String,
+    agent_id: String,
+    route: garcon_contract::start_selection::ResolvedModelSelection,
+    permission_mode: garcon_contract::chat_modes::PermissionMode,
 }
 
 impl Operations {
@@ -60,12 +66,29 @@ impl Operations {
         let result = match &request.call {
             ScriptCall::SendMessage(message) => self.send_message(&request, message).await,
             ScriptCall::StartAgent(start) => self.start_agent(&request, start).await,
+            ScriptCall::ResumeAgent(resume) => {
+                self.child_control(
+                    &request,
+                    &resume.chat_id,
+                    delegation::ChildControl::Resume(resume),
+                )
+                .await
+            }
+            ScriptCall::StopAgent(stop) => {
+                self.child_control(
+                    &request,
+                    &stop.chat_id,
+                    delegation::ChildControl::Stop(stop),
+                )
+                .await
+            }
             _ => return ScriptHostOutcome::disabled(),
         };
         result.unwrap_or_else(|error| ScriptHostOutcome {
             answer: Err(error),
             effect: None,
             disclosure: None,
+            after_result: None,
         })
     }
 
@@ -219,6 +242,7 @@ impl Operations {
                 recipients: effects,
             }),
             disclosure: Some(disclosed),
+            after_result: None,
         })
     }
 }
@@ -243,6 +267,14 @@ fn capture_target(scope: &Scope, chat: &ChatId) -> Option<MessageTarget> {
             .to_string(),
         executor_id,
         project: entry.project_path,
+        agent_id: entry.agent_id,
+        route: garcon_contract::start_selection::ResolvedModelSelection {
+            model: entry.model,
+            api_provider_id: entry.api_provider_id,
+            model_endpoint_id: entry.model_endpoint_id,
+            model_protocol: entry.model_protocol,
+        },
+        permission_mode: entry.permission_mode,
     })
 }
 

@@ -20,6 +20,8 @@ struct Fake {
     stale: Cell<bool>,
     gate: Notify,
     signal: RefCell<Option<CancellationToken>>,
+    host_outcome: RefCell<Option<ScriptHostOutcome>>,
+    finish_gate: RefCell<Option<Rc<Notify>>>,
 }
 
 #[async_trait(?Send)]
@@ -34,6 +36,12 @@ impl ScriptInvocationPorts for Fake {
 
     fn allows_persist(&self, _origin: &ScriptInvocationOrigin) -> bool {
         false
+    }
+
+    async fn call(&self, _request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
+        self.host_outcome
+            .take()
+            .unwrap_or_else(ScriptHostOutcome::disabled)
     }
 
     async fn step(
@@ -66,8 +74,65 @@ impl ScriptInvocationPorts for Fake {
     ) -> ExecutorResult<()> {
         self.results.borrow_mut().push((invocation.ordinal, result));
         self.next.notify_one();
+        let gate = self.finish_gate.take();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn early_child_evidence_waits_until_parent_result_delivery_settles() {
+    use garcon_contract::{
+        chat_id::ChatId,
+        script::{ScriptStopAgent, ScriptStoppedAgent},
+        script_result::ScriptEffectStatus,
+    };
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(Fake::default());
+            let target = ChatId::parse_str("1796000000000002").unwrap();
+            let gate = Rc::new(Notify::new());
+            ports.finish_gate.replace(Some(gate.clone()));
+            let notified = Rc::new(Cell::new(false));
+            ports.host_outcome.replace(Some(ScriptHostOutcome {
+                answer: Ok(ScriptCallResult::StopAgent(ScriptStoppedAgent {
+                    chat_id: target.clone(),
+                    removed: false,
+                })),
+                effect: Some(ScriptEffect::StopAgent {
+                    call_index: 0,
+                    status: ScriptEffectStatus::Accepted,
+                    chat_id: target.clone(),
+                    removed: Some(false),
+                }),
+                disclosure: None,
+                after_result: Some(Box::new({
+                    let notified = notified.clone();
+                    move || notified.set(true)
+                })),
+            }));
+            ports.replies.borrow_mut().extend([
+                ScriptStepReply::Need {
+                    index: 0,
+                    call: ScriptCall::StopAgent(ScriptStopAgent {
+                        chat_id: target,
+                        remove: false,
+                    }),
+                },
+                done(ScriptReturn::Value(ScriptValue::Bool(true))),
+            ]);
+            let scripts = ScriptInvocations::new(ports.clone());
+            assert!(scripts.enqueue(&origin("run"), 1, "", Ok("return true")));
+            wait_for(&ports, || ports.results.borrow().len() == 1).await;
+            assert!(!notified.get());
+            gate.notify_one();
+            scripts.tasks.close();
+            scripts.drain().await;
+            assert!(notified.get());
+        })
+        .await;
 }
 
 fn origin(run: &str) -> ScriptInvocationOrigin {

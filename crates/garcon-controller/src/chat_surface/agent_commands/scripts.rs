@@ -40,6 +40,7 @@ use tokio_util::sync::CancellationToken;
 use crate::execution::ExecutionHandles;
 use crate::script_permissions::broker::ScriptApprovalBroker;
 
+mod children;
 mod operations;
 use operations::Operations;
 
@@ -51,6 +52,8 @@ struct ReplyChain {
     replies: usize,
     lifetime: CancellationToken,
 }
+
+type ReplyChains = Rc<RefCell<HashMap<String, ReplyChain>>>;
 
 pub(super) struct ChatScripts {
     driver: Rc<ScriptInvocations>,
@@ -127,22 +130,13 @@ struct Ports {
     scope: Rc<Scope>,
     ledger: Rc<TranscriptLedgerService>,
     coordinator: Rc<ChatExecutionCoordinator>,
-    chains: RefCell<HashMap<String, ReplyChain>>,
+    chains: ReplyChains,
     operations: Operations,
 }
 
 impl Ports {
     fn reserve_reply(&self, chat: &str) -> Option<CancellationToken> {
-        let mut chains = self.chains.borrow_mut();
-        if chains.len() >= MAX_REPLY_CHAINS && !chains.contains_key(chat) {
-            return None;
-        }
-        let chain = chains.entry(chat.to_owned()).or_default();
-        if chain.replies >= MAX_FOLLOW_UPS {
-            return None;
-        }
-        chain.replies += 1;
-        Some(chain.lifetime.clone())
+        reserve_reply(&self.chains, chat, true)
     }
 
     fn discard_chain(&self, chat: &str) {
@@ -150,6 +144,19 @@ impl Ports {
             chain.lifetime.cancel();
         }
     }
+}
+
+fn reserve_reply(chains: &ReplyChains, chat: &str, charge: bool) -> Option<CancellationToken> {
+    let mut chains = chains.borrow_mut();
+    if chains.len() >= MAX_REPLY_CHAINS && !chains.contains_key(chat) {
+        return None;
+    }
+    let chain = chains.entry(chat.to_owned()).or_default();
+    if charge && chain.replies >= MAX_FOLLOW_UPS {
+        return None;
+    }
+    chain.replies += usize::from(charge);
+    Some(chain.lifetime.clone())
 }
 
 #[async_trait(?Send)]
@@ -286,11 +293,19 @@ impl ChatScripts {
             executors: execution.runtime.manager.clone(),
             settings,
         });
+        let chains = ReplyChains::default();
+        let children = Rc::new(children::ChildReplies::new(
+            scope.clone(),
+            ledger.clone(),
+            execution.runtime.coordinator.clone(),
+            execution.runtime.command_ledger.clone(),
+            chains.clone(),
+        ));
         let ports = Rc::new(Ports {
             scope: scope.clone(),
             ledger: ledger.clone(),
             coordinator: execution.runtime.coordinator.clone(),
-            chains: RefCell::default(),
+            chains,
             operations: Operations {
                 scope,
                 approvals,
@@ -304,6 +319,9 @@ impl ChatScripts {
                     .chat_mutation_lock
                     .clone(),
                 directory: execution.runtime.directory.clone(),
+                children,
+                sessions: execution.session_commands.clone(),
+                coordinator: execution.runtime.coordinator.clone(),
             },
         });
         let driver = ScriptInvocations::with_persist(
@@ -446,6 +464,7 @@ impl ChatScripts {
 
     pub(super) fn shutdown(&self) {
         self.driver.shutdown();
+        self.ports.operations.children.shutdown();
         for (_, chain) in self.ports.chains.borrow_mut().drain() {
             chain.lifetime.cancel();
         }
@@ -453,5 +472,6 @@ impl ChatScripts {
 
     pub(super) async fn drain(&self) {
         self.driver.drain().await;
+        self.ports.operations.children.drain().await;
     }
 }

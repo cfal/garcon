@@ -344,6 +344,17 @@ impl ChatExecutionCoordinator {
                 }
             }
         }
+        self.queue_script_control_input(chat_id, input, guard, signal)
+            .await
+    }
+
+    pub async fn queue_script_control_input(
+        &self,
+        chat_id: &str,
+        input: ServerControlInput,
+        guard: crate::control_state::ScriptControlGuard,
+        signal: ControlInputSignal<'_>,
+    ) -> ExecutionOperationResult<ServerControlDisposition> {
         guard.check()?;
         self.check_server_control(chat_id, signal)?;
         let owner = self.owned();

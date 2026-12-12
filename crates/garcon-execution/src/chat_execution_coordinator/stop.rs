@@ -27,6 +27,20 @@ impl InterruptAgentTurnHost for ChatExecutionCoordinator {
 }
 
 impl ChatExecutionCoordinator {
+    pub async fn stop_script_child(
+        &self,
+        chat: &str,
+        guard: crate::control_state::ScriptControlGuard,
+    ) -> ExecutionOperationResult<StopActiveTurnResult> {
+        let owner = self.owned();
+        let chat = chat.to_owned();
+        self.owned_operation(Box::pin(async move {
+            guard.check()?;
+            owner.stop(&chat).await
+        }))
+        .await
+    }
+
     pub fn begin_shutdown(&self) -> Vec<String> {
         self.shutting_down.set(true);
         self.ownership.begin_shutdown(&shutdown_reason())

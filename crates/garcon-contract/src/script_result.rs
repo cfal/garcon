@@ -8,7 +8,9 @@ use crate::{
     transcript_notice_details::{ScriptNoticeStatus, TranscriptNoticeDetail},
 };
 
+mod child;
 mod effects;
+pub use child::{ScriptChildKind, ScriptChildResult, parse_script_child_result_notice};
 pub use effects::{
     ScriptEffect, ScriptEffectStatus, ScriptMessageEffect, ScriptMessageEffectStatus,
 };
@@ -246,13 +248,7 @@ impl ScriptResultEnvelope {
         if !self.is_valid() || (self.status == ScriptResultStatus::Ok && is_silent(&self.value)) {
             return None;
         }
-        let json = serde_json::to_string(self)
-            .ok()?
-            .replace('<', "\\u003c")
-            .replace('>', "\\u003e")
-            .replace('&', "\\u0026");
-        let text = format!("{OPEN}\n{json}\n{CLOSE}");
-        (text.len() <= MAX_ENVELOPE_BYTES).then_some(text)
+        encode_frame(OPEN, CLOSE, self, MAX_ENVELOPE_BYTES)
     }
 
     pub fn notice(&self) -> (String, TranscriptNoticeDetail) {
@@ -275,6 +271,16 @@ impl ScriptResultEnvelope {
             },
         )
     }
+}
+
+fn encode_frame(open: &str, close: &str, value: &impl Serialize, max: usize) -> Option<String> {
+    let json = serde_json::to_string(value)
+        .ok()?
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026");
+    let text = format!("{open}\n{json}\n{close}");
+    (text.len() <= max).then_some(text)
 }
 
 pub fn parse_script_result_notice(text: &str) -> Option<(String, TranscriptNoticeDetail)> {
