@@ -7,6 +7,7 @@ import type {
 	WorkflowSourceRef,
 	WorkflowTraceOperation,
 } from '$shared/workflow-types';
+import { liveWorkflowChatId } from './workflow-live-chat-id.js';
 
 export const WORKFLOW_GRAPH_NODE_BUDGET = 400;
 export const WORKFLOW_GRAPH_LAYER_SPACING = 128;
@@ -135,11 +136,14 @@ function liveCapabilities(
 	awaiting: boolean,
 	context: WorkflowLiveTraceContext,
 ): WorkflowTraceCapabilities {
-	const confirmedChat = [...operation.attempts].reverse().find((attempt) => attempt.chatId);
+	let confirmedChat = null;
+	for (let index = operation.attempts.length - 1; index >= 0 && !confirmedChat; index -= 1) {
+		confirmedChat = liveWorkflowChatId(operation.attempts[index].chatId);
+	}
 	const latest = operation.attempts.at(-1);
 	return {
 		kind: 'live',
-		chatId: confirmedChat?.chatId ?? null,
+		chatId: confirmedChat,
 		canDecide: context.runActive && awaiting && operation.kind === 'user_decision',
 		retryAttempt:
 			context.runActive && operation.status === 'failed' && latest?.status === 'failed'

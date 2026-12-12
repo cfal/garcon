@@ -198,12 +198,15 @@ describe('workflow boundary decoders', () => {
 			trace: [
 				{
 					...simulateResponse().trace[0],
-					attempts: [{ number: 1, status: 'completed', chatId: 'chat-synthetic' }],
+					attempts: [{ number: 1, status: 'completed', chatId: '1700000000000001' }],
 				},
 			],
 			pending: [pendingDecision('op-review-1', 1)],
 		};
 		expect(decodeRunDetail(detail)).toEqual(detail);
+		expect(() => decodeRunDetail({ ...detail, trace: [{
+			...detail.trace[0], attempts: [{ number: 1, status: 'completed', chatId: 'sim:sim/1:1' }],
+		}] })).toThrow('runDetail.trace[0].attempts[0].chatId');
 		for (const origin of [
 			{ kind: 'schedule', scheduleId: 'schedule-a', slotUtc: '2027-01-12T09:00:00.000Z' },
 			{ kind: 'pullRequest', triggerId: 'trigger-a', claimId: 'claim-a', repoId: 'repo-a', prNumber: 2, observedHead: 'a'.repeat(40) },

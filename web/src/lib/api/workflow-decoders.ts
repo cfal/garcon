@@ -15,6 +15,7 @@ import type { PullRequestTriggerConfig, PullRequestTriggerPreviewResponse, PullR
 import type { GhActorIdentity } from '$shared/gh';
 import { SCRIPT_PERMISSION_KEYS, type ScriptPermissions } from '$shared/script-permissions';
 import { isWorkflowSemanticsVersion } from '$lib/workflows/source/workflow-semantics.js';
+import { liveWorkflowChatId } from '$lib/workflows/trace/workflow-live-chat-id.js';
 import type {
 	WorkflowCaptureResponse,
 	WorkflowCapturedFile,
@@ -325,7 +326,7 @@ function cause(value: unknown, path: string): WorkflowCause {
 	}
 }
 
-function traceOperation(value: unknown, path: string): WorkflowTraceOperation {
+function traceOperation(value: unknown, path: string, chatIdDecoder: Decoder<string>): WorkflowTraceOperation {
 	const source = record(value, path);
 	const forkFrom = optional(source.forkFrom, `${path}.forkFrom`, text);
 	const ref = optional(source.source, `${path}.source`, sourceRef);
@@ -341,7 +342,7 @@ function traceOperation(value: unknown, path: string): WorkflowTraceOperation {
 		...(result !== undefined ? { result } : {}),
 		attempts: list(source.attempts ?? [], `${path}.attempts`, (raw, attemptPath) => {
 			const attempt = record(raw, attemptPath);
-			const chatId = optional(attempt.chatId, `${attemptPath}.chatId`, text);
+			const chatId = optional(attempt.chatId, `${attemptPath}.chatId`, chatIdDecoder);
 			const reason = optional(attempt.reason, `${attemptPath}.reason`, text);
 			return {
 				number: integer(attempt.number, `${attemptPath}.number`),
@@ -354,6 +355,12 @@ function traceOperation(value: unknown, path: string): WorkflowTraceOperation {
 		...(forkFrom ? { forkFrom } : {}),
 		...(ref ? { source: ref } : {}),
 	};
+}
+
+function liveChatId(value: unknown, path: string): string {
+	const id = liveWorkflowChatId(value);
+	if (!id) throw new WorkflowDecodeError(path);
+	return id;
 }
 
 function pendingFixture(value: unknown, path: string): WorkflowPendingFixture {
@@ -606,7 +613,7 @@ export function decodeSimulateResponse(value: unknown): WorkflowSimulateResponse
 		scenarioDigest: text(source.scenarioDigest, 'simulate.scenarioDigest'),
 		status: simulationStatus(source.status, 'simulate.status'),
 		pending: list(source.pending ?? [], 'simulate.pending', pendingFixture),
-		trace: list(source.trace ?? [], 'simulate.trace', traceOperation),
+		trace: list(source.trace ?? [], 'simulate.trace', (value, path) => traceOperation(value, path, text)),
 		diagnostics: list(source.diagnostics ?? [], 'simulate.diagnostics', diagnostic),
 		unusedFixtures: list(source.unusedFixtures ?? [], 'simulate.unusedFixtures', (raw, path) => {
 			const entry = record(raw, path);
@@ -827,7 +834,7 @@ export function decodeRunDetail(value: unknown): WorkflowRunDetail {
 			};
 		})(),
 		outstanding: runOutstanding(source.outstanding, 'runDetail.outstanding'),
-		trace: list(source.trace ?? [], 'runDetail.trace', traceOperation),
+		trace: list(source.trace ?? [], 'runDetail.trace', (value, path) => traceOperation(value, path, liveChatId)),
 		pending: list(source.pending ?? [], 'runDetail.pending', pendingFixture),
 		...(pendingTruncated ? { pendingTruncated } : {}),
 		...(additions ? { additions } : {}),

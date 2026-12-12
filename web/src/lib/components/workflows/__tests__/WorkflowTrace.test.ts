@@ -37,6 +37,24 @@ describe('WorkflowTrace', () => {
 		).toBe(true);
 	});
 
+	it('keeps simulator-issued chat and turn addresses visible as inert evidence', () => {
+		const trace = reviewLoopTrace();
+		const chatId = 'sim:sim/1:1';
+		const turnId = 'sim-turn:sim/1:1';
+		trace[0] = { ...trace[0], kind: 'start-agent', result: { chat_id: chatId, turn_id: turnId },
+			attempts: [{ number: 1, status: 'completed', chatId }] };
+		const model = buildWorkflowTraceModel('simulation', trace, []);
+		const viewState = new WorkflowTraceViewState({ view: 'list', selectedId: 'op-write', camera: null });
+		const onOpenChat = vi.fn();
+		render(WorkflowTrace, { model, viewState, visible: true, traceId: 'trace-sim', onOpenChat });
+		const inspector = screen.getByRole('region', { name: 'Operation details' });
+		expect(inspector.textContent).toContain(chatId);
+		expect(inspector.textContent).toContain(turnId);
+		expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+		expect(screen.queryByRole('link')).toBeNull();
+		expect(onOpenChat).not.toHaveBeenCalled();
+	});
+
 	it('marks simulation output and offers no chat or live controls', () => {
 		const model = buildWorkflowTraceModel('simulation', reviewLoopTrace(), [
 			pendingDecision('op-review-3', 3),
@@ -56,8 +74,8 @@ describe('WorkflowTrace', () => {
 		trace[0] = {
 			...trace[0],
 			attempts: [
-				{ number: 1, status: 'failed' },
-				{ number: 2, status: 'completed', chatId: 'chat-synthetic' },
+				{ number: 1, status: 'failed', chatId: 'sim:sim/1:1' },
+				{ number: 2, status: 'completed', chatId: '1700000000000001' },
 			],
 		};
 		const model = buildWorkflowTraceModel('live', trace, [], { runActive: true, runAbandonable: true });
@@ -67,7 +85,7 @@ describe('WorkflowTrace', () => {
 		const buttons = screen.getAllByRole('button', { name: 'Open chat' });
 		expect(buttons).toHaveLength(1);
 		await fireEvent.click(buttons[0]);
-		expect(onOpenChat).toHaveBeenCalledWith('chat-synthetic');
+		expect(onOpenChat).toHaveBeenCalledExactlyOnceWith('1700000000000001');
 	});
 
 	it('renders no graph, list or inspector while hidden', () => {

@@ -44,7 +44,7 @@ describe('workflow trace model', () => {
 			...trace[0],
 			attempts: [
 				{ number: 1, status: 'failed' },
-				{ number: 2, status: 'completed', chatId: 'chat-synthetic-1' },
+				{ number: 2, status: 'completed', chatId: '1700000000000001' },
 			],
 		};
 		trace[1] = { ...trace[1], status: 'unknown', attempts: [{ number: 1, status: 'unknown' }] };
@@ -54,7 +54,7 @@ describe('workflow trace model', () => {
 		const active = buildWorkflowTraceModel('live', trace, pending, { runActive: true, runAbandonable: true });
 		expect(active.byId.get('op-write')?.capabilities).toMatchObject({
 			kind: 'live',
-			chatId: 'chat-synthetic-1',
+			chatId: '1700000000000001',
 		});
 		expect(active.byId.get('op-review-1')?.capabilities).toMatchObject({ abandonAttempt: 1, retryAttempt: null });
 		expect(active.byId.get('op-fix-1')?.capabilities).toMatchObject({ retryAttempt: 1, chatId: null });

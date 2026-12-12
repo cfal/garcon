@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { liveWorkflowChatId } from '$lib/workflows/trace/workflow-live-chat-id.js';
 	import type { Snippet } from 'svelte';
 	import type { WorkflowCause, WorkflowSourceRef } from '$shared/workflow-types';
 	import type {
@@ -177,6 +178,7 @@
 				<h4 class="mb-1 font-medium">{m.workflow_inspector_attempts()}</h4>
 				<ul class="space-y-1">
 					{#each node.operation.attempts as attempt (attempt.number)}
+						{@const chatId = liveWorkflowChatId(attempt.chatId)}
 						<li class="flex flex-wrap items-center gap-x-2">
 							<span>{m.workflow_attempt_label({ number: attempt.number })}</span>
 							<span class="text-muted-foreground">{operationStatusLabel(attempt.status)}</span>
@@ -185,8 +187,7 @@
 									>{attempt.reason}</span
 								>
 							{/if}
-							{#if attempt.chatId && onOpenChat}
-								{@const chatId = attempt.chatId}
+							{#if chatId && onOpenChat}
 								<button
 									type="button"
 									class="rounded border border-border px-1.5 py-0.5 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
