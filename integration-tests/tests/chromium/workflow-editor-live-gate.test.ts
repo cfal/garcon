@@ -1,9 +1,12 @@
 import { expect as bunExpect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Locator, type Page } from 'playwright/test';
-import type { WorkflowDefinitionsResponse, WorkflowRunDetail, WorkflowRunsResponse } from '../../../contract/workflow-types.js';
+import type { WorkflowDefinition, WorkflowDefinitionsResponse, WorkflowRunDetail, WorkflowRunsResponse } from '../../../contract/workflow-types.js';
+import type { PullRequestBrowserList, PullRequestConnectionResponse } from '../../../contract/pull-request-browser.js';
+import type { PullRequestTriggerResponse } from '../../../contract/pull-request-trigger.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { FAKE_GH_CLI, initializeFixtureRepository } from '../../support/git-fixture.js';
 
 const CHOICE_SOURCE = `local check = user_decision { id = "choose", prompt = "Continue?", choices = { { id = "yes" }, { id = "no" } } }
 return workflow { name = "Synthetic choice", inputs = {}, run = function() return check:ask({}).choice end }
@@ -98,6 +101,104 @@ test('the Workflows library creates an editable sample and publishes without lau
     assertNoBrowserErrors();
   });
 }, 180_000);
+
+test('a published workflow schedule enrolls the selected revision without firing', async () => {
+  await withChromiumFixture('workflow-schedule-enrollment', async ({ page, integration }) => {
+    const { client, executionDirs } = integration;
+    const definition = await client.post<WorkflowDefinition>('/api/v1/workflows/definitions/publish', {
+      requestId: crypto.randomUUID(), definitionId: crypto.randomUUID(), name: 'Synthetic scheduled workflow',
+      bundle: { entry: 'main.lua', files: { 'main.lua': CHOICE_SOURCE } },
+    });
+    await openWorkspace(page, integration.garcon.baseUrl);
+    await page.locator('[data-workflow-library-open]').click();
+    const library = page.locator('[data-workflow-library]');
+    await library.locator(`[data-workflow-library-definition="${definition.definitionId}"]`).click();
+    await page.locator('[data-workflow-revision="1"]').check();
+    await page.locator('[data-workflow-configure-schedule]').click();
+    const dialog = page.locator('[data-workflow-schedule-dialog]');
+    await dialog.getByLabel('Folder', { exact: true }).fill(executionDirs.project);
+    await dialog.getByLabel('Agent', { exact: true }).selectOption('shell');
+    await dialog.getByLabel('Cadence', { exact: true }).selectOption('recurring');
+    await dialog.getByLabel('First date', { exact: true }).fill('2099-02-02');
+    await dialog.getByLabel(/^Time \(/).fill('09:15');
+    await dialog.getByLabel('Maximum firings', { exact: true }).fill('2');
+    const save = dialog.locator('[data-workflow-schedule-save]');
+    await expect(save).toBeDisabled();
+    await dialog.locator('[data-workflow-schedule-preview]').click();
+    await expect(dialog.locator('[data-workflow-preview-summary]')).toContainText(definition.bundleDigest);
+    bunExpect((await client.getScheduledPrompts()).prompts).toEqual([]);
+    await expect(save).toBeDisabled();
+    await dialog.getByRole('checkbox', { name: /^Approve this schedule/ }).check();
+    await save.click();
+    const schedules = page.getByRole('dialog', { name: 'Scheduled Prompts' });
+    await expect(schedules.getByRole('article').filter({ hasText: 'Synthetic scheduled workflow' })).toContainText('Workflow revision 1');
+    const snapshot = await client.getScheduledPrompts();
+    bunExpect(snapshot.prompts).toMatchObject([{
+      enabled: true, schedule: { type: 'recurring', intervalMinutes: 1440 },
+      target: { type: 'published-workflow', definitionId: definition.definitionId, revision: 1, remainingFirings: 2 },
+    }]);
+    bunExpect(snapshot.runLog).toEqual([]);
+    bunExpect((await client.get<WorkflowRunsResponse>('/api/v1/workflows/runs')).runs).toEqual([]);
+  }, undefined, { executionBackend: 'local' });
+}, 120_000);
+
+test('the editable Auto-review template previews a connected PR without enabling or launching', async () => {
+  await withChromiumFixture('workflow-pr-template-preview', async ({ page, integration }) => {
+    const { client, executionDirs } = integration;
+    const repo = '/api/v1/pull-requests';
+    const { connection } = await client.post<PullRequestConnectionResponse>(`${repo}/connections`, {
+      executorId: client.executorId, projectPath: executionDirs.project,
+    });
+    const query = `?connectionId=${encodeURIComponent(connection.id)}`;
+    await expect.poll(async () => (await client.get<PullRequestBrowserList>(`${repo}/list${query}`)).connection.scan.status).toBe('ok');
+    await openWorkspace(page, integration.garcon.baseUrl);
+    await page.locator('[data-workflow-library-open]').click();
+    const library = page.locator('[data-workflow-library]');
+    await library.locator('[data-workflow-template="auto-review"]').click();
+    const draft = page.locator('[data-workflow-editor-surface]');
+    const source = draft.locator('.cm-content');
+    await expect(source).toContainText('Review the supplied pull request');
+    const original = await source.innerText();
+    await replaceSource(page, draft, original.replace('Review the supplied pull request', 'Check the selected pull request'));
+    await expect(draft.locator('[data-workflow-validation-status]')).toHaveText('No problems');
+    await draft.getByRole('button', { name: 'Publish', exact: true }).click();
+    const publish = page.getByRole('dialog', { name: 'Publish workflow' });
+    await publish.getByLabel('Name', { exact: true }).fill('Synthetic PR preview');
+    await publish.getByRole('button', { name: 'Publish', exact: true }).click();
+    await expect(publish).toHaveCount(0);
+    await page.locator('[data-workflow-library-open]').click();
+    await library.locator('[data-workflow-library-definition]').filter({ hasText: 'Synthetic PR preview' }).click();
+    await page.locator('[data-workflow-revision="1"]').check();
+    await page.locator('[data-workflow-configure-pr]').click();
+    const setup = page.locator('[data-workflow-pr-trigger]');
+    await setup.getByLabel('Agent', { exact: true }).selectOption(integration.directAgents.openAi.agentId);
+    await expect(setup.getByLabel('Source for observed_head', { exact: true })).toHaveValue('observedHead');
+    await setup.locator('[data-workflow-pr-trigger-preview]').click();
+    await expect(setup.locator('[data-workflow-pr-trigger-matches]')).toContainText('#7');
+    const enable = setup.locator('[data-workflow-pr-trigger-enable]');
+    await expect(enable).toBeDisabled();
+    await setup.getByRole('checkbox', { name: /^Approve future eligible heads/ }).check();
+    await expect(enable).toBeEnabled();
+    bunExpect(await client.get<PullRequestTriggerResponse>(`${repo}/triggers${query}`)).toEqual({ trigger: null });
+    bunExpect((await client.get<WorkflowRunsResponse>('/api/v1/workflows/runs')).runs).toEqual([]);
+    bunExpect((await client.listChats()).sessions).toEqual([]);
+    bunExpect(await Bun.file(join(executionDirs.project, 'gh-comments.json')).exists()).toBe(false);
+  }, undefined, {
+    executionBackend: 'local',
+    resolveServerEnvironment: dirs => ({ PATH: `${join(dirs.root, 'gh-bin')}:${process.env.PATH}` }),
+    prepareWorkspace: async dirs => {
+      const bin = join(dirs.root, 'gh-bin');
+      await mkdir(bin);
+      await copyFile(FAKE_GH_CLI, join(bin, 'gh'));
+      await chmod(join(bin, 'gh'), 0o755);
+      await symlink(process.execPath, join(bin, 'bun'));
+      await initializeFixtureRepository(dirs.project);
+      await writeFile(join(dirs.project, 'gh-fixture.json'), JSON.stringify({
+        label: 'synthetic-reviewer', pulls: [{ number: 7, title: 'Synthetic pull request', headRefOid: 'a'.repeat(40) }],
+      }));
+    },
+  });
+}, 120_000);
 
 test('a decision-only draft validates, simulates, previews and starts one distinct live run', async () => {
   await withChromiumFixture('workflow-editor-live-gate', async ({ page, integration, assertNoBrowserErrors }) => {
