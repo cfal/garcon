@@ -6,6 +6,7 @@ import {
 	decodeRunDetail,
 	decodeSimulateResponse,
 	decodeValidateResponse,
+	decodeWorkflowWorkspaceResult,
 	WorkflowDecodeError,
 } from '../workflow-decoders.js';
 import {
@@ -15,15 +16,35 @@ import {
 } from '$lib/workflows/__tests__/workflow-fixtures.js';
 
 describe('workflow boundary decoders', () => {
-	it('decodes timer and workspace operations and their pending observation selectors', () => {
+	it('accepts typed synthetic read and search results without accessing a transcript', () => {
+		const window = {
+			chatId: '1700000000000001', transcriptViewId: 'view-synthetic', truncated: false,
+			messages: [{ ordinal: 4, message: { type: 'assistant-message', content: 'Synthetic example', timestamp: '2027-01-01T12:00:00Z' } }],
+		};
+		expect(decodeWorkflowWorkspaceResult({ kind: 'readChat', window })).toEqual({ kind: 'readChat', window });
+		expect(() => decodeWorkflowWorkspaceResult({ kind: 'readChat', window: { ...window, messages: [{ ordinal: 4, message: {} }] } }))
+			.toThrow('window.messages[0].message');
+		const page = {
+			query: 'synthetic', mode: 'page', snippetLimit: 1, results: [], removedStaleResultCount: 0,
+			page: { offset: 0, limit: 5, total: 0, hasMore: false, nextOffset: null },
+			index: {
+				indexedChatCount: 0, pendingChatCount: 0, failedChatCount: 0, unindexedChatCount: 0,
+				unsupportedChatCount: 0, resultsTruncated: false, failedChats: [], failedChatsOmittedCount: 0,
+			},
+		};
+		expect(decodeWorkflowWorkspaceResult({ kind: 'searchTranscripts', page })).toEqual({ kind: 'searchTranscripts', page });
+	});
+	it('decodes timer, workspace and agent admission operations with their observation selectors', () => {
 		const response = simulateResponse();
 		const trace = [
 			{ ...response.trace[0], id: 'timer', kind: 'timer', data: { dueAtMs: 1_800_000_000_000 } },
 			{ ...response.trace[0], id: 'workspace', kind: 'workspace', data: { kind: 'listChats', limit: 1 } },
+			{ ...response.trace[0], id: 'admission', kind: 'start-agent', data: {} },
 		];
 		const pending = [
 			{ ...pendingDecision('timer', 1), kind: 'timer', choices: [], accepts: ['timer-fired'] },
 			{ ...pendingDecision('workspace', 1), kind: 'workspace', choices: [], accepts: ['workspace'] },
+			{ ...pendingDecision('admission', 1), kind: 'start-agent', choices: [], accepts: ['agent-started'] },
 		];
 		const decoded = decodeSimulateResponse({ ...response, trace, pending });
 		expect(decoded.trace).toEqual(trace);

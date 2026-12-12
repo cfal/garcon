@@ -1,6 +1,7 @@
 import {
 	SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX,
 	SCHEDULED_PROMPT_INTERVAL_MINUTES_MIN,
+	MAX_WORKFLOW_SCHEDULE_FIRINGS,
 	type ScheduledPromptScheduleInput,
 } from '$shared/scheduled-prompts';
 import { localDateTimeToUtcIso } from '$lib/scheduling/local-schedule';
@@ -27,7 +28,7 @@ export function workflowScheduleCadence(input: WorkflowScheduleCadenceInput, now
 		intervalMinutes < SCHEDULED_PROMPT_INTERVAL_MINUTES_MIN || intervalMinutes > SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX) {
 		return { ok: false, issue: 'interval' };
 	}
-	if (maxFirings === undefined || !Number.isSafeInteger(maxFirings) || maxFirings < 1) {
+	if (maxFirings === undefined || !Number.isSafeInteger(maxFirings) || maxFirings < 1 || maxFirings > MAX_WORKFLOW_SCHEDULE_FIRINGS) {
 		return { ok: false, issue: 'firings' };
 	}
 	return { ok: true, schedule: { type: 'recurring', firstRunAtUtc: first, intervalMinutes, endAtUtc: null }, maxFirings };

@@ -5,6 +5,9 @@ import {
 	type ThinkingMode,
 } from '$shared/chat-modes';
 import type { JsonObject, JsonValue } from '$shared/json';
+import { CHAT_SEARCH_RESULT_MODES, parseChatSearchResponse } from '$shared/chat-search';
+import { parseChatMessage } from '$shared/chat-types';
+import type { PullRequestTriggerConfig, PullRequestTriggerPreviewResponse, PullRequestTriggerResponse } from '$shared/pull-request-trigger';
 import { SCRIPT_PERMISSION_KEYS, type ScriptPermissions } from '$shared/script-permissions';
 import { isWorkflowSemanticsVersion } from '$lib/workflows/source/workflow-semantics.js';
 import type {
@@ -127,7 +130,7 @@ const fieldType = oneOf<WorkflowFieldType>(['text', 'number', 'boolean', 'json']
 const permissionMode = oneOf<PermissionMode>(PERMISSION_MODE_VALUES);
 const thinkingMode = oneOf<ThinkingMode>(THINKING_MODE_VALUES);
 const actionKind = oneOf<WorkflowActionKind>(['agent', 'shell', 'user_decision']);
-const operationKind = oneOf<WorkflowOperationKind>(['agent', 'shell', 'user_decision', 'fork', 'timer', 'workspace']);
+const operationKind = oneOf<WorkflowOperationKind>(['agent', 'shell', 'user_decision', 'fork', 'start-agent', 'timer', 'workspace']);
 const operationStatus = oneOf<WorkflowOperationStatus>([
 	'pending',
 	'running',
@@ -159,6 +162,7 @@ const simulationStatus = oneOf<WorkflowSimulateResponse['status']>([
 ]);
 const observationKind = oneOf<WorkflowObservationKind>([
 	'agent',
+	'agent-started',
 	'shell',
 	'decision',
 	'signal',
@@ -375,9 +379,35 @@ function bundle(value: unknown, path: string): WorkflowBundle {
 
 export function decodeWorkflowWorkspaceResult(value: unknown, path = 'workspace.result'): WorkflowWorkspaceResult {
 	const source = record(value, path);
-	const kind = oneOf(['listChats', 'captureCheckpoint'] as const)(source.kind, `${path}.kind`);
+	const kind = oneOf(['listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat'] as const)(source.kind, `${path}.kind`);
 	if (kind === 'captureCheckpoint') {
 		return { kind, chatId: text(source.chatId, `${path}.chatId`), checkpointId: text(source.checkpointId, `${path}.checkpointId`) };
+	}
+	if (kind === 'searchTranscripts') {
+		const body = record(source.page, `${path}.page`);
+		const cursor = record(body.page, `${path}.page.page`);
+		return { kind, page: parseChatSearchResponse({
+			query: text(body.query, `${path}.page.query`),
+			mode: oneOf(CHAT_SEARCH_RESULT_MODES)(body.mode, `${path}.page.mode`),
+			snippetLimit: integer(body.snippetLimit, `${path}.page.snippetLimit`),
+			offset: integer(cursor.offset, `${path}.page.page.offset`),
+			limit: integer(cursor.limit, `${path}.page.page.limit`),
+		}, body) };
+	}
+	if (kind === 'readChat') {
+		const location = `${path}.window`;
+		const window = record(source.window, location);
+		return { kind, window: {
+			chatId: text(window.chatId, `${location}.chatId`),
+			transcriptViewId: text(window.transcriptViewId, `${location}.transcriptViewId`),
+			messages: list(window.messages, `${location}.messages`, (value, itemPath) => {
+				const entry = record(value, itemPath);
+				if (!parseChatMessage(entry.message)) throw new WorkflowDecodeError(`${itemPath}.message`);
+				const message = entry.message as NonNullable<ReturnType<typeof parseChatMessage>>;
+				return { ordinal: integer(entry.ordinal, `${itemPath}.ordinal`), message };
+			}),
+			truncated: flag(window.truncated, `${location}.truncated`),
+		} };
 	}
 	const page = record(source.page, `${path}.page`);
 	const nextOffset = optional(page.nextOffset, `${path}.page.nextOffset`, integer);
@@ -534,6 +564,70 @@ export function decodeBundleResponse(value: unknown): WorkflowBundleResponse {
 		bundleDigest: text(source.bundleDigest, 'bundle.bundleDigest'),
 		bundle: bundle(source.bundle, 'bundle.bundle'),
 	};
+}
+
+function pullRequestTriggerConfig(value: unknown, path: string): PullRequestTriggerConfig {
+	const source = record(value, path);
+	const target = record(source.target, `${path}.target`);
+	const budget = record(source.budget, `${path}.budget`);
+	const filters = record(source.filters, `${path}.filters`);
+	const fields = record(source.eventInputs, `${path}.eventInputs`);
+	const eventType = oneOf(['repository', 'number', 'observedHead'] as const);
+	return {
+		connectionId: text(source.connectionId, `${path}.connectionId`),
+		definitionId: text(source.definitionId, `${path}.definitionId`),
+		revision: integer(source.revision, `${path}.revision`),
+		target: {
+			executorId: text(target.executorId, `${path}.target.executorId`),
+			projectPath: text(target.projectPath, `${path}.target.projectPath`),
+			agentId: text(target.agentId, `${path}.target.agentId`),
+		},
+		budget: { maxLaunches: integer(budget.maxLaunches, `${path}.budget.maxLaunches`) },
+		fixedInputs: jsonObject(source.fixedInputs, `${path}.fixedInputs`),
+		eventInputs: Object.fromEntries(Object.entries(fields).map(([key, raw]) => [key, eventType(raw, `${path}.eventInputs.${key}`)])),
+		filters: {
+			skipDrafts: flag(filters.skipDrafts, `${path}.filters.skipDrafts`),
+			trustedAuthorsOnly: flag(filters.trustedAuthorsOnly, `${path}.filters.trustedAuthorsOnly`),
+			onlyWhenReviewRequested: flag(filters.onlyWhenReviewRequested, `${path}.filters.onlyWhenReviewRequested`),
+		},
+		debounceMinutes: integer(source.debounceMinutes, `${path}.debounceMinutes`),
+		dailyLimit: integer(source.dailyLimit, `${path}.dailyLimit`),
+		maxFirings: integer(source.maxFirings, `${path}.maxFirings`),
+	};
+}
+
+export function decodePullRequestTriggerPreview(value: unknown): PullRequestTriggerPreviewResponse {
+	const path = 'pullRequestTriggerPreview';
+	const source = record(value, path);
+	const exclusion = oneOf(['draft', 'fork', 'untrustedAuthor', 'reviewNotRequested', 'invalidEvent'] as const);
+	return {
+		configDigest: text(source.configDigest, `${path}.configDigest`),
+		preview: decodePreviewResponse(source.preview),
+		pulls: list(source.pulls, `${path}.pulls`, (raw, itemPath) => {
+			const item = record(raw, itemPath);
+			return {
+				number: integer(item.number, `${itemPath}.number`),
+				observedHead: text(item.observedHead, `${itemPath}.observedHead`),
+				exclusion: item.exclusion === null ? null : exclusion(item.exclusion, `${itemPath}.exclusion`),
+			};
+		}),
+	};
+}
+
+export function decodePullRequestTriggerResponse(value: unknown): PullRequestTriggerResponse {
+	const source = record(value, 'pullRequestTrigger');
+	if (source.trigger === null) return { trigger: null };
+	const path = 'pullRequestTrigger.trigger';
+	const trigger = record(source.trigger, path);
+	return { trigger: {
+		id: text(trigger.id, `${path}.id`),
+		config: pullRequestTriggerConfig(trigger.config, `${path}.config`),
+		generation: integer(trigger.generation, `${path}.generation`),
+		enabled: flag(trigger.enabled, `${path}.enabled`),
+		baselineEstablished: flag(trigger.baselineEstablished, `${path}.baselineEstablished`),
+		pendingClaim: flag(trigger.pendingClaim, `${path}.pendingClaim`),
+		remainingFirings: integer(trigger.remainingFirings, `${path}.remainingFirings`),
+	} };
 }
 
 export function decodePreviewResponse(value: unknown): WorkflowPreviewResponse {

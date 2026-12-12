@@ -15,6 +15,7 @@ export interface WorkflowScenarioSnapshot {
 
 const OBSERVATION_KEYS = new Set([
 	'agent',
+	'agentStarted',
 	'shell',
 	'decision',
 	'signal',
@@ -79,7 +80,9 @@ export function fixtureKey(fixture: Pick<WorkflowFixture, 'branchPath' | 'action
 }
 
 export function observationKind(observation: WorkflowObservation): WorkflowObservationKind {
-	return ('timerFired' in observation ? 'timer-fired' : Object.keys(observation)[0]) as WorkflowObservationKind;
+	if ('timerFired' in observation) return 'timer-fired';
+	if ('agentStarted' in observation) return 'agent-started';
+	return Object.keys(observation)[0] as WorkflowObservationKind;
 }
 
 export class WorkflowScenarioState {

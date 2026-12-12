@@ -3,10 +3,11 @@
 	import type { WorkflowBudget, WorkflowTarget } from '$shared/workflow-types';
 	import * as m from '$lib/paraglide/messages.js';
 
-	let { target, maxLaunches, disabled, ontarget, onbudget }: {
+	let { target, maxLaunches, disabled, fixedCheckout = false, ontarget, onbudget }: {
 		target: WorkflowTarget;
 		maxLaunches: number | undefined;
 		disabled: boolean;
+		fixedCheckout?: boolean;
 		ontarget: (target: WorkflowTarget) => void;
 		onbudget: (value: WorkflowBudget['maxLaunches'] | undefined) => void;
 	} = $props();
@@ -23,7 +24,7 @@
 <fieldset {disabled} class="grid min-w-0 gap-2 sm:grid-cols-2">
 	<label class="block min-w-0">
 		<span>{m.workflow_launch_executor()}</span>
-		<select class="workflow-input mt-1 w-full" value={target.executorId} onchange={(event) => selectExecutor(event.currentTarget.value)}>
+		<select class="workflow-input mt-1 w-full" value={target.executorId} disabled={fixedCheckout} onchange={(event) => selectExecutor(event.currentTarget.value)}>
 			{#if !executors.executors.some((executor) => executor.id === target.executorId)}
 				<option value={target.executorId} disabled>{target.executorId}</option>
 			{/if}
@@ -42,7 +43,7 @@
 	</label>
 	<label class="block min-w-0">
 		<span>{m.workflow_launch_folder()}</span>
-		<input class="workflow-input mt-1 w-full" value={target.projectPath}
+		<input class="workflow-input mt-1 w-full" value={target.projectPath} readonly={fixedCheckout}
 			oninput={(event) => ontarget({ ...target, projectPath: event.currentTarget.value })} />
 	</label>
 	<label class="block min-w-0">

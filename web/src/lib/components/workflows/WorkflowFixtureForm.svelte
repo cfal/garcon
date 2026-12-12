@@ -76,6 +76,8 @@
 		switch (value) {
 			case 'agent':
 				return m.workflow_observation_agent();
+			case 'agent-started':
+				return m.workflow_observation_agent_started();
 			case 'shell':
 				return m.workflow_observation_shell();
 			case 'decision':
@@ -101,6 +103,8 @@
 		switch (kind) {
 			case 'agent':
 				return { agent: { text } };
+			case 'agent-started':
+				return { agentStarted: {} };
 			case 'shell': {
 				const code = Number(exitCode.trim());
 				if (exitCode.trim() === '' || !Number.isInteger(code)) return m.workflow_fixture_invalid_exit();
@@ -191,6 +195,8 @@
 			<span class="text-muted-foreground">{m.workflow_fixture_agent_text()}</span>
 			<textarea class="workflow-input mt-1 block min-h-16 w-full" bind:value={text}></textarea>
 		</label>
+	{:else if kind === 'agent-started'}
+		<p class="text-muted-foreground">{m.workflow_observation_agent_started()}</p>
 	{:else if kind === 'shell'}
 		<div class="flex flex-wrap items-center gap-3">
 			<label class="flex items-center gap-2">

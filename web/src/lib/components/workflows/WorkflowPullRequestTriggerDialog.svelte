@@ -1,0 +1,200 @@
+<script lang="ts">
+	import { untrack } from 'svelte';
+	import * as Dialog from '$lib/components/ui/dialog';
+	import type { PullRequestConnection } from '$shared/pull-request-browser';
+	import type { PullRequestEventField, PullRequestTriggerConfig, PullRequestTriggerExclusion, PullRequestTriggerView } from '$shared/pull-request-trigger';
+	import type { WorkflowTarget } from '$shared/workflow-types';
+	import { enablePullRequestTrigger, getPullRequestTrigger, pausePullRequestTrigger, previewPullRequestTrigger } from '$lib/api/workflow-pull-request-triggers.js';
+	import { isDefiniteWorkflowRejection } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
+	import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
+	import { compatiblePullRequestInputs, workflowPullRequestInputs } from '$lib/workflows/triggers/workflow-pr-inputs.js';
+	import { WorkflowTriggerPreviewState } from '$lib/workflows/triggers/workflow-trigger-preview.svelte.js';
+	import * as m from '$lib/paraglide/messages.js';
+	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
+	import WorkflowTriggerTargetFields from './WorkflowTriggerTargetFields.svelte';
+
+	let { prepared, connections, onclose }: {
+		prepared: WorkflowPreparedRevision;
+		connections: readonly PullRequestConnection[];
+		onclose: () => void;
+	} = $props();
+	let connectionId = $state(untrack(() => connections[0]?.id ?? ''));
+	let agentId = $state('');
+	let maxLaunches = $state<number | undefined>(1);
+	let maxFirings = $state<number | undefined>(10);
+	let dailyLimit = $state<number | undefined>(2);
+	let debounceMinutes = $state<number | undefined>(5);
+	let skipDrafts = $state(true);
+	let trustedAuthorsOnly = $state(true);
+	let onlyWhenReviewRequested = $state(false);
+	let fixed = $state<Record<string, string>>({});
+	let mapping = $state<Partial<Record<string, PullRequestEventField>>>({});
+	let trigger = $state.raw<PullRequestTriggerView | null>(null);
+	let loadedFor = $state<string | null>(null);
+	let loadingError = $state<string | null>(null);
+	let actionError = $state<string | null>(null);
+	let pending = $state(false);
+	let unknown = $state(false);
+	let reload = $state(0);
+	const preview = new WorkflowTriggerPreviewState(previewPullRequestTrigger);
+	const connection = $derived(connections.find((entry) => entry.id === connectionId));
+	const target = $derived(connection ? { executorId: connection.executorId, projectPath: connection.projectPath, agentId } : null);
+	const schema = $derived(prepared.program?.inputs ?? {});
+	const inputs = $derived(workflowPullRequestInputs(schema, fixed, mapping));
+	const config = $derived(buildConfig());
+	const approval = $derived(preview.approval(config));
+
+	$effect(() => {
+		const id = connectionId;
+		if (!id) return;
+		const generation = reload;
+		const controller = new AbortController();
+		loadedFor = null;
+		loadingError = null;
+		preview.invalidate();
+		void getPullRequestTrigger(id, controller.signal).then((response) => {
+			if (controller.signal.aborted || generation !== reload || id !== connectionId) return;
+			if (response.trigger && response.trigger.config.connectionId !== id) throw new Error(m.workflow_trigger_invalid_response());
+			trigger = response.trigger;
+			loadedFor = id;
+			unknown = false;
+		}).catch((error: unknown) => {
+			if (!controller.signal.aborted) loadingError = error instanceof Error ? error.message : String(error);
+		});
+		return () => { controller.abort(); preview.invalidate(); };
+	});
+
+	function whole(value: number | undefined, min: number, max: number): value is number {
+		return value !== undefined && Number.isSafeInteger(value) && value >= min && value <= max;
+	}
+
+	function buildConfig(): PullRequestTriggerConfig | null {
+		if (loadedFor !== connectionId || !connection?.viewerLogin || connection.scan.status !== 'ok' ||
+			!target?.agentId || !inputs.ok || trigger?.pendingClaim ||
+			!whole(maxLaunches, 1, Number.MAX_SAFE_INTEGER) || !whole(maxFirings, 1, 1000) ||
+			!whole(dailyLimit, 1, Math.min(maxFirings, 100)) || !whole(debounceMinutes, 0, 120)) return null;
+		return {
+			connectionId, definitionId: prepared.revision.definitionId, revision: prepared.revision.revision,
+			target, budget: { maxLaunches }, ...inputs.value,
+			filters: { skipDrafts, trustedAuthorsOnly, onlyWhenReviewRequested }, debounceMinutes, dailyLimit, maxFirings,
+		};
+	}
+
+	function selectConnection(id: string): void {
+		if (id === connectionId) return;
+		preview.invalidate();
+		agentId = '';
+		trigger = null;
+		connectionId = id;
+		actionError = null;
+	}
+
+	function selectTarget(value: WorkflowTarget): void {
+		agentId = value.agentId;
+		preview.invalidate();
+	}
+
+	const exclusionLabel = {
+		draft: m.workflow_pr_exclusion_draft, fork: m.workflow_pr_exclusion_fork,
+		untrustedAuthor: m.workflow_pr_exclusion_untrusted, reviewNotRequested: m.workflow_pr_exclusion_not_requested,
+		invalidEvent: m.workflow_pr_exclusion_invalid,
+	} satisfies Record<PullRequestTriggerExclusion, () => string>;
+
+	async function changeTrigger(action: 'enable' | 'pause'): Promise<void> {
+		const id = connectionId;
+		const current = trigger;
+		const captured = config;
+		const consent = preview.approval(captured);
+		if (pending || unknown || loadedFor !== id) return;
+		if (action === 'enable' ? !captured || !consent : !current?.enabled) return;
+		pending = true;
+		actionError = null;
+		try {
+			const response = action === 'enable' && captured && consent
+				? await enablePullRequestTrigger({ config: captured, configDigest: consent.configDigest,
+					...(current ? { expectedGeneration: current.generation } : {}) })
+				: current && await pausePullRequestTrigger({ triggerId: current.id, expectedGeneration: current.generation });
+			if (!response?.trigger || response.trigger.config.connectionId !== id) throw new Error(m.workflow_trigger_invalid_response());
+			trigger = response.trigger;
+		} catch (error) {
+			unknown = !isDefiniteWorkflowRejection(error);
+			actionError = unknown ? m.workflow_pr_trigger_outcome_unknown() : error instanceof Error ? error.message : String(error);
+		} finally {
+			pending = false;
+			preview.invalidate();
+		}
+	}
+</script>
+
+<Dialog.Root open onOpenChange={(open) => { if (!open && !pending) onclose(); }}>
+	<Dialog.Content class="max-h-[90dvh] overflow-auto sm:max-w-3xl" data-workflow-pr-trigger>
+		<Dialog.Header>
+			<Dialog.Title>{m.workflow_pr_trigger_title({ name: prepared.revision.name, revision: prepared.revision.revision })}</Dialog.Title>
+			<Dialog.Description>{m.workflow_pr_trigger_description()}</Dialog.Description>
+		</Dialog.Header>
+		<div class="grid gap-3 text-xs">
+			<label class="block"><span>{m.workflow_pr_trigger_repository()}</span>
+				<select class="workflow-input mt-1 block w-full" value={connectionId} disabled={pending || unknown}
+					onchange={(event) => selectConnection(event.currentTarget.value)}>
+					{#each connections as item (item.id)}<option value={item.id}>{item.repository.host}/{item.repository.nameWithOwner} · {item.executorId}</option>{/each}
+				</select>
+			</label>
+			{#if !connection}
+				<p role="status">{m.workflow_pr_trigger_no_connections()}</p>
+			{:else if connection.viewerLogin}
+				<p>{m.workflow_pr_trigger_viewer({ login: connection.viewerLogin })}</p>
+			{/if}
+			{#if connection && connection.scan.status !== 'ok'}<p role="status">{m.workflow_pr_trigger_scan_required()}</p>{/if}
+			{#if trigger && loadedFor === connectionId}
+				<p role="status" data-workflow-pr-trigger-status>
+					{trigger.enabled ? trigger.baselineEstablished ? m.workflow_pr_trigger_waiting() : m.workflow_pr_trigger_setting_up() : m.workflow_pr_trigger_paused()}
+					· {m.workflow_revision_label({ revision: trigger.config.revision })} · {m.workflow_pr_trigger_remaining({ count: trigger.remainingFirings })}
+				</p>
+				{#if trigger.pendingClaim}<p role="status">{m.workflow_pr_trigger_pending_claim()}</p>{/if}
+			{/if}
+			{#if target}
+				<WorkflowTriggerTargetFields {target} {maxLaunches} fixedCheckout disabled={pending || unknown}
+					ontarget={selectTarget} onbudget={(value) => { maxLaunches = value; preview.invalidate(); }} />
+				<fieldset disabled={pending || unknown} class="grid gap-2 sm:grid-cols-2" oninput={() => preview.invalidate()} onchange={() => preview.invalidate()}>
+					<label><input type="checkbox" bind:checked={skipDrafts} /> {m.workflow_pr_trigger_skip_drafts()}</label>
+					<label><input type="checkbox" bind:checked={trustedAuthorsOnly} /> {m.workflow_pr_trigger_trusted()}</label>
+					<label><input type="checkbox" bind:checked={onlyWhenReviewRequested} /> {m.workflow_pr_trigger_requested()}</label>
+					<label class="block"><span>{m.workflow_pr_trigger_debounce()}</span><input class="workflow-input mt-1 w-full" type="number" min="0" max="120" bind:value={debounceMinutes} /></label>
+					<label class="block"><span>{m.workflow_pr_trigger_daily()}</span><input class="workflow-input mt-1 w-full" type="number" min="1" max="100" bind:value={dailyLimit} /></label>
+					<label class="block"><span>{m.workflow_trigger_max_firings()}</span><input class="workflow-input mt-1 w-full" type="number" min="1" max="1000" bind:value={maxFirings} /></label>
+					{#each Object.entries(schema) as [field, type] (field)}
+						<div class="min-w-0">
+							<label class="block"><span>{m.workflow_pr_trigger_map_input({ field })}</span>
+								<select class="workflow-input mt-1 w-full" bind:value={mapping[field]}>
+									<option value={undefined}>{m.workflow_pr_trigger_fixed_input()}</option>
+									{#each compatiblePullRequestInputs(type) as event (event)}<option value={event}>{event}</option>{/each}
+								</select>
+							</label>
+							{#if !mapping[field]}<label class="block"><span>{m.workflow_fixture_field({ name: field, type })}</span><input class="workflow-input mt-1 w-full" bind:value={fixed[field]} /></label>{/if}
+						</div>
+					{/each}
+				</fieldset>
+			{/if}
+			{#if preview.result}
+				<WorkflowPreviewSummary preview={preview.result.preview} />
+				<ul class="max-h-36 overflow-auto" data-workflow-pr-trigger-matches>
+					{#each preview.result.pulls as pull (pull.number)}
+						<li>#{pull.number} · {pull.observedHead.slice(0, 12)} · {pull.exclusion ? exclusionLabel[pull.exclusion]() : m.workflow_pr_trigger_match()}</li>
+					{/each}
+				</ul>
+				<label class="flex items-start gap-2"><input type="checkbox" checked={preview.confirmed} disabled={pending || unknown}
+					onchange={(event) => preview.confirm(event.currentTarget.checked)} />{m.workflow_pr_trigger_confirm()}</label>
+			{/if}
+			{#if loadingError || actionError || preview.error}<p role="alert" class="text-destructive">{loadingError ?? actionError ?? preview.error}</p>{/if}
+		</div>
+		<Dialog.Footer>
+			<button type="button" class="workflow-button" disabled={pending} onclick={onclose}>{m.workflow_cancel()}</button>
+			{#if loadingError || unknown}<button type="button" class="workflow-button" onclick={() => { reload += 1; actionError = null; }}>{m.workflow_refresh()}</button>{/if}
+			{#if trigger?.enabled}<button type="button" class="workflow-button" disabled={pending || unknown} onclick={() => void changeTrigger('pause')}>{m.workflow_pr_trigger_pause()}</button>{/if}
+			<button type="button" class="workflow-button" disabled={!config || pending || unknown || preview.loading}
+				data-workflow-pr-trigger-preview onclick={() => { if (config) void preview.preview(config); }}>{m.workflow_launch_preview()}</button>
+			<button type="button" class="workflow-button workflow-button-primary" disabled={!approval || pending || unknown}
+				data-workflow-pr-trigger-enable onclick={() => void changeTrigger('enable')}>{m.workflow_pr_trigger_enable()}</button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>

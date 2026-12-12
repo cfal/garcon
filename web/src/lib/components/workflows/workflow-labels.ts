@@ -50,6 +50,8 @@ export function operationKindLabel(kind: WorkflowOperationKind): string {
 	switch (kind) {
 		case 'agent':
 			return m.workflow_kind_agent();
+		case 'start-agent':
+			return m.workflow_kind_start_agent();
 		case 'fork':
 			return m.workflow_kind_fork();
 		case 'shell':
@@ -64,8 +66,16 @@ export function operationKindLabel(kind: WorkflowOperationKind): string {
 }
 
 export function operationLabel(node: Pick<WorkflowTraceNode, 'actionId' | 'occurrence'>): string {
-	return m.workflow_operation_label({ action: node.actionId, occurrence: node.occurrence });
+	const action = workspaceActions.get(node.actionId)?.() ?? node.actionId;
+	return m.workflow_operation_label({ action, occurrence: node.occurrence });
 }
+
+const workspaceActions = new Map<string, () => string>([
+	['workspace:list_chats', m.workflow_workspace_list_chats],
+	['wf:checkpoint', m.workflow_workspace_capture_checkpoint],
+	['workspace:search_transcripts', m.workflow_workspace_search_transcripts],
+	['workspace:read_chat', m.workflow_workspace_read_chat],
+]);
 
 export function operationBranchLabel(branchPath: readonly string[]): string {
 	return branchPath.length === 0 ? m.workflow_branch_root() : branchLabel(branchPath);

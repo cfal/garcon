@@ -13,6 +13,13 @@ function nested(levels: number): JsonValue {
 }
 
 describe('WorkflowFixtureForm', () => {
+	it('submits an admission-only fixture without a synthetic completion', async () => {
+		const onsubmit = vi.fn();
+		render(WorkflowFixtureForm, { formId: 'admission', accepts: ['agent-started'], choices: [], submitLabel: 'Continue', onsubmit });
+		expect(screen.queryByRole('textbox')).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+		expect(onsubmit).toHaveBeenCalledWith({ agentStarted: {} });
+	});
 	it('uses the simulated deadline without consulting the clock', async () => {
 		const onsubmit = vi.fn();
 		render(WorkflowFixtureForm, {

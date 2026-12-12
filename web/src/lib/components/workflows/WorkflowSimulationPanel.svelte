@@ -55,6 +55,7 @@
 	}
 
 	function observationSummary(fixture: WorkflowFixture): string {
+		if ('agentStarted' in fixture.observation) return m.workflow_observation_agent_started();
 		if ('timerFired' in fixture.observation) return m.workflow_fixture_timer_summary({ deadline: fixture.observation.timerFired.dueAtMs });
 		if ('workspace' in fixture.observation) return m.workflow_kind_workspace();
 		const observation = fixture.observation as Record<string, Record<string, unknown>>;
@@ -87,6 +88,7 @@
 	function acceptsFor(fixture: WorkflowFixture) {
 		const action = program?.actions.find((entry) => entry.id === fixture.actionId);
 		const kind = observationKind(fixture.observation);
+		if (kind === 'agent-started') return [kind] as const;
 		if (!action) return [kind] as const;
 		if (action.kind === 'user_decision') return ['decision', 'failure', 'unknown', 'stopped'] as const;
 		if (action.kind === 'shell') return ['shell', 'failure', 'unknown', 'stopped'] as const;
