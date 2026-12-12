@@ -17,12 +17,14 @@
 		initialDefinitionId,
 		onopendraft,
 		onstart,
+		onconfigurepr,
 		onclose,
 	}: {
 		api?: WorkflowDefinitionApi;
 		initialDefinitionId?: string;
 		onopendraft: (prepared: WorkflowPreparedRevision) => void;
 		onstart: (prepared: WorkflowPreparedRevision) => void;
+		onconfigurepr?: (prepared: WorkflowPreparedRevision) => void;
 		onclose: () => void;
 	} = $props();
 	const browser = new WorkflowDefinitionBrowser(untrack(() => api));
@@ -172,6 +174,10 @@
 				data-workflow-open-draft
 				onclick={() => prepared && onopendraft(prepared)}>{m.workflow_open_as_draft()}</button
 			>
+			{#if onconfigurepr}
+				<button type="button" class="workflow-button" disabled={!prepared || blocked}
+					data-workflow-configure-pr onclick={() => prepared && onconfigurepr?.(prepared)}>{m.workflow_configure_pr_trigger()}</button>
+			{/if}
 			<button
 				type="button"
 				class="workflow-button workflow-button-primary"

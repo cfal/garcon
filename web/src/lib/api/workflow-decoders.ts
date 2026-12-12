@@ -379,7 +379,18 @@ function bundle(value: unknown, path: string): WorkflowBundle {
 
 export function decodeWorkflowWorkspaceResult(value: unknown, path = 'workspace.result'): WorkflowWorkspaceResult {
 	const source = record(value, path);
-	const kind = oneOf(['listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat'] as const)(source.kind, `${path}.kind`);
+	const kind = oneOf(['listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'sendMessage'] as const)(source.kind, `${path}.kind`);
+	if (kind === 'sendMessage') {
+		const status = oneOf(['delivered', 'queued', 'rejected', 'unknown'] as const);
+		return { kind, recipients: list(source.recipients, `${path}.recipients`, (value, itemPath) => {
+			const entry = record(value, itemPath);
+			const reason = optional(entry.reason, `${itemPath}.reason`, text);
+			return {
+				chatId: text(entry.chatId, `${itemPath}.chatId`), status: status(entry.status, `${itemPath}.status`),
+				...(reason === undefined ? {} : { reason }),
+			};
+		}) };
+	}
 	if (kind === 'captureCheckpoint') {
 		return { kind, chatId: text(source.chatId, `${path}.chatId`), checkpointId: text(source.checkpointId, `${path}.checkpointId`) };
 	}
@@ -473,11 +484,16 @@ function runOrigin(value: unknown, path: string): WorkflowRunOrigin {
 
 function run(value: unknown, path: string): WorkflowRun {
 	const source = record(value, path);
+	const published = optional(source.published, `${path}.published`, (value, location) => {
+		const identity = record(value, location);
+		return { definitionId: text(identity.definitionId, `${location}.definitionId`), revision: integer(identity.revision, `${location}.revision`) };
+	});
 	return {
 		runId: text(source.runId, `${path}.runId`),
 		name: text(source.name, `${path}.name`),
 		status: runStatus(source.status, `${path}.status`),
 		origin: runOrigin(source.origin, `${path}.origin`),
+		...(published ? { published } : {}),
 		archived: flag(source.archived, `${path}.archived`),
 		bundleDigest: text(source.bundleDigest, `${path}.bundleDigest`),
 		journalVersion: integer(source.journalVersion, `${path}.journalVersion`),

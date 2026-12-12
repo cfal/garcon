@@ -14,10 +14,12 @@
 	import { WorkflowDefinitionBrowser, type WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 	import { WORKFLOW_TEMPLATES, type WorkflowTemplate } from '$lib/workflows/simulation/workflow-templates.js';
 	import { workflowRunHref } from '$lib/workflows/runs/workflow-run-link.js';
+	import { groupAutomaticWorkflowRuns } from '$lib/workflows/runs/workflow-run-groups.js';
 	import { workflowEditorSurface, workflowRunSurface, type PresentationHostId } from '$lib/workspace/surface-types.js';
 	import WorkflowDefinitionsDialog from './WorkflowDefinitionsDialog.svelte';
 	import WorkflowConfirmDialog from './WorkflowConfirmDialog.svelte';
 	import WorkflowPublishedLaunch from './WorkflowPublishedLaunch.svelte';
+	import { lazyRenderer } from '$lib/utils/lazy-renderer.js';
 	import { runOriginLabel, runStatusLabel, statusTone } from './workflow-labels.js';
 	import './workflows.css';
 
@@ -30,6 +32,8 @@
 	let search = $state('');
 	let selectedDefinitionId = $state<string | null>(null);
 	let launching = $state.raw<WorkflowPreparedRevision | null>(null);
+	let configuringPr = $state.raw<WorkflowPreparedRevision | null>(null);
+	const prTriggerSetup = lazyRenderer(() => import('./WorkflowPullRequestTriggerSetup.svelte'));
 	let removingDraft = $state<string | null>(null);
 	let draftError = $state<string | null>(null);
 	const templates = $derived(WORKFLOW_TEMPLATES.map((template) => ({
@@ -44,6 +48,7 @@
 	].filter((draft) => matches(draft.title || m.workflow_untitled(), searchText)));
 	const shownDefinitions = $derived(catalog.definitions.filter((definition) => matches(definition.name, searchText)));
 	const shownRuns = $derived(workflows.runList.filter((run) => matches(run.name, searchText)));
+	const runGroups = $derived(groupAutomaticWorkflowRuns(shownRuns));
 	const windowId = $derived(presentation === 'mobile' ? undefined : presentation);
 
 	onMount(() => () => catalog.dispose());
@@ -51,6 +56,7 @@
 		if (!visible) {
 			selectedDefinitionId = null;
 			launching = null;
+			configuringPr = null;
 			removingDraft = null;
 			return;
 		}
@@ -123,6 +129,23 @@
 		openRun(run.runId);
 	}
 </script>
+
+{#snippet runRow(run: WorkflowRun)}
+	<li><a href={appPath(workflowRunHref(run.runId))} class="library-row" data-workflow-library-run={run.runId}
+		onclick={(event) => {
+			if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+			event.preventDefault();
+			openRun(run.runId);
+		}}>
+		<span class="min-w-0 break-words">{run.name}</span>
+		<span class="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+			<span>{runOriginLabel(run.origin.kind)}</span>
+			{#if run.published}<span>{m.workflow_revision_label({ revision: run.published.revision })}</span>{/if}
+			{#if run.isDraftTest}<span>{m.workflow_run_draft_test()}</span>{/if}
+			<span class="flex items-center gap-1.5"><span class="workflow-status-shape" data-tone={statusTone(run.status)} aria-hidden="true"></span>{runStatusLabel(run.status)}</span>
+		</span>
+	</a></li>
+{/snippet}
 
 <section class="flex h-full min-w-0 flex-col bg-background" aria-label={m.workflow_sidebar_title()} data-workflow-library>
 	<header class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
@@ -216,20 +239,20 @@
 				{:else if workflows.runList.length === 0}<p class="text-xs text-muted-foreground">{m.workflow_runs_page_empty()}</p>
 				{:else if shownRuns.length === 0}<p class="text-xs text-muted-foreground">{m.workflow_library_no_matches()}</p>{/if}
 				<ul class="divide-y divide-border border-y border-border" class:hidden={shownRuns.length === 0}>
-					{#each shownRuns as run (run.runId)}
-						<li><a href={appPath(workflowRunHref(run.runId))} class="library-row" data-workflow-library-run={run.runId}
-							onclick={(event) => {
-								if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-								event.preventDefault();
-								openRun(run.runId);
-							}}>
-							<span class="min-w-0 break-words">{run.name}</span>
-							<span class="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-								<span>{runOriginLabel(run.origin.kind)}</span>
-								{#if run.isDraftTest}<span>{m.workflow_run_draft_test()}</span>{/if}
-								<span class="flex items-center gap-1.5"><span class="workflow-status-shape" data-tone={statusTone(run.status)} aria-hidden="true"></span>{runStatusLabel(run.status)}</span>
-							</span>
-						</a></li>
+					{#each runGroups.individual as run (run.runId)}
+						{@render runRow(run)}
+					{/each}
+					{#each runGroups.automatic as group (group.definitionId)}
+						<li>
+							<details data-workflow-automatic-runs={group.definitionId} open={Boolean(workflows.runOrigin && workflows.runOrigin !== 'manual')}>
+								<summary class="cursor-pointer break-words px-2 py-2 text-sm focus-visible:ring-2 focus-visible:ring-ring">
+									{m.workflow_automatic_run_group({ name: group.name, count: group.runs.length })}
+								</summary>
+								<ul class="divide-y divide-border border-t border-border ps-3">
+									{#each group.runs as run (run.runId)}{@render runRow(run)}{/each}
+								</ul>
+							</details>
+						</li>
 					{/each}
 				</ul>
 				<div class="mt-2 flex flex-wrap gap-2">
@@ -243,9 +266,14 @@
 
 {#if visible && selectedDefinitionId}
 	<WorkflowDefinitionsDialog initialDefinitionId={selectedDefinitionId} onopendraft={openAsDraft} onstart={prepareStart}
+		onconfigurepr={(prepared) => { selectedDefinitionId = null; configuringPr = prepared; }}
 		onclose={() => (selectedDefinitionId = null)} />
 {:else if visible && launching}
 	<WorkflowPublishedLaunch prepared={launching} onstarted={started} onclose={() => (launching = null)} />
+{:else if visible && configuringPr}
+	{#await prTriggerSetup() then Setup}
+		<Setup prepared={configuringPr} onclose={() => (configuringPr = null)} />
+	{/await}
 {:else if visible && removingDraft}
 	<WorkflowConfirmDialog title={m.workflow_close_draft_title()} description={m.workflow_remove_draft_description()}
 		confirmLabel={m.workflow_remove_draft()} destructive onconfirm={removeDraft} onclose={() => (removingDraft = null)} />

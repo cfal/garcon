@@ -75,6 +75,7 @@ const workspaceActions = new Map<string, () => string>([
 	['wf:checkpoint', m.workflow_workspace_capture_checkpoint],
 	['workspace:search_transcripts', m.workflow_workspace_search_transcripts],
 	['workspace:read_chat', m.workflow_workspace_read_chat],
+	['workspace:send_message', m.workflow_workspace_send_message],
 ]);
 
 export function operationBranchLabel(branchPath: readonly string[]): string {

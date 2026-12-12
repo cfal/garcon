@@ -34,13 +34,14 @@
 	let saveError = $state<string | null>(null);
 	const preview = new WorkflowTriggerPreviewState(previewWorkflowSchedule);
 	const fields = $derived(Object.entries(prepared.program?.inputs ?? {}));
+	const converted = $derived(convertFields(prepared.program?.inputs ?? {}, inputs));
 	const config = $derived(buildConfig());
 	const approval = $derived(preview.approval(config));
-	onDestroy(() => preview.invalidate());
+	let disposed = false;
+	onDestroy(() => { disposed = true; preview.invalidate(); });
 
 	function buildConfig(): WorkflowScheduleConfig | null {
 		const cadence = workflowScheduleCadence({ type: scheduleType, firstDate, firstTime, intervalMinutes, maxFirings }, Date.now());
-		const converted = convertFields(prepared.program?.inputs ?? {}, inputs);
 		const title = normalizeScheduledPromptName(name);
 		if (!cadence.ok || !converted.ok || title === null || !target.agentId || !target.projectPath.trim() ||
 			maxLaunches === undefined || !Number.isSafeInteger(maxLaunches) || maxLaunches < 1 ||
@@ -62,9 +63,10 @@
 		let dispatched = false;
 		try {
 			const { revision } = await getScheduledPrompts();
+			if (disposed || preview.approval(buildConfig()) !== accepted) return;
 			dispatched = true;
 			await createWorkflowSchedule({ config: captured, configDigest: accepted.configDigest, expectedRevision: revision });
-			oncreated();
+			if (!disposed) oncreated();
 		} catch (error) {
 			saveUnknown = dispatched && !isDefiniteWorkflowRejection(error);
 			saveError = saveUnknown ? m.workflow_schedule_outcome_unknown() : error instanceof Error ? error.message : String(error);
@@ -99,6 +101,7 @@
 					<label class="block"><span>{m.workflow_fixture_field({ name: field, type })}</span><input class="workflow-input mt-1 w-full" bind:value={inputs[field]} /></label>
 				{/each}
 			</fieldset>
+			{#if !converted.ok}<p role="status">{m.workflow_launch_inputs_invalid({ field: converted.field })}</p>{/if}
 			{#if preview.result && config}
 				{@const first = config.schedule.type === 'once' ? config.schedule.runAtUtc : config.schedule.firstRunAtUtc}
 				<p>{m.workflow_schedule_approved_slots({ first, count: config.maxFirings })}</p>

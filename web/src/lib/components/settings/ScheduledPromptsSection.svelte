@@ -106,6 +106,7 @@
 	}
 
 	function openEdit(scheduledPrompt: ScheduledPrompt): void {
+		if (scheduledPrompt.target.type === 'published-workflow') return;
 		editingPrompt = scheduledPrompt;
 		operationError = null;
 		formOpen = true;
@@ -145,6 +146,7 @@
 
 	async function toggle(scheduledPrompt: ScheduledPrompt): Promise<void> {
 		if (togglingPromptId || movingPromptId) return;
+		if (scheduledPrompt.target.type === 'published-workflow' && scheduledPrompt.target.remainingFirings === 0) return;
 		togglingPromptId = scheduledPrompt.id;
 		operationError = null;
 		try {

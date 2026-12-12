@@ -3915,5 +3915,13 @@
 	"workflow_workspace_list_chats": "List chats",
 	"workflow_workspace_capture_checkpoint": "Capture checkpoint",
 	"workflow_workspace_search_transcripts": "Search transcripts",
-	"workflow_workspace_read_chat": "Read chat"
+	"workflow_workspace_read_chat": "Read chat",
+	"workflow_workspace_send_message": "Send message",
+	"workflow_automatic_run_group": "{name} · Automatic runs ({count})",
+	"workflow_configure_pr_trigger": "Pull request trigger",
+	"workflow_pr_trigger_pause_to_replace": "Pause the current trigger before approving a replacement.",
+	"workflow_schedule_started": "Started workflow",
+	"workflow_open_run": "Open workflow run",
+	"workflow_schedule_target": "Workflow revision {revision} · {count} firings left",
+	"workflow_schedule_exhausted": "Firing allowance exhausted"
 }

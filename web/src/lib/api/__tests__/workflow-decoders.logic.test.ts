@@ -34,6 +34,16 @@ describe('workflow boundary decoders', () => {
 		};
 		expect(decodeWorkflowWorkspaceResult({ kind: 'searchTranscripts', page })).toEqual({ kind: 'searchTranscripts', page });
 	});
+
+	it('preserves ordered message receipts including definite and unknown outcomes', () => {
+		const result = { kind: 'sendMessage', recipients: [
+			{ chatId: '1700000000000001', status: 'queued' },
+			{ chatId: '1700000000000002', status: 'unknown', reason: 'Synthetic reply lost' },
+		] };
+		expect(decodeWorkflowWorkspaceResult(result)).toEqual(result);
+		expect(() => decodeWorkflowWorkspaceResult({ ...result, recipients: [{ chatId: '1700000000000001', status: 'yes' }] }))
+			.toThrow('workspace.result.recipients[0].status');
+	});
 	it('decodes timer, workspace and agent admission operations with their observation selectors', () => {
 		const response = simulateResponse();
 		const trace = [

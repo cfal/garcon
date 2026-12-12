@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import type { PullRequestConnection } from '$shared/pull-request-browser';
 	import type { PullRequestEventField, PullRequestTriggerConfig, PullRequestTriggerExclusion, PullRequestTriggerView } from '$shared/pull-request-trigger';
@@ -36,6 +36,8 @@
 	let pending = $state(false);
 	let unknown = $state(false);
 	let reload = $state(0);
+	let disposed = false;
+	onDestroy(() => { disposed = true; });
 	const preview = new WorkflowTriggerPreviewState(previewPullRequestTrigger);
 	const connection = $derived(connections.find((entry) => entry.id === connectionId));
 	const target = $derived(connection ? { executorId: connection.executorId, projectPath: connection.projectPath, agentId } : null);
@@ -70,7 +72,7 @@
 
 	function buildConfig(): PullRequestTriggerConfig | null {
 		if (loadedFor !== connectionId || !connection?.viewerLogin || connection.scan.status !== 'ok' ||
-			!target?.agentId || !inputs.ok || trigger?.pendingClaim ||
+			!target?.agentId || !inputs.ok || trigger?.pendingClaim || trigger?.enabled ||
 			!whole(maxLaunches, 1, Number.MAX_SAFE_INTEGER) || !whole(maxFirings, 1, 1000) ||
 			!whole(dailyLimit, 1, Math.min(maxFirings, 100)) || !whole(debounceMinutes, 0, 120)) return null;
 		return {
@@ -114,9 +116,11 @@
 				? await enablePullRequestTrigger({ config: captured, configDigest: consent.configDigest,
 					...(current ? { expectedGeneration: current.generation } : {}) })
 				: current && await pausePullRequestTrigger({ triggerId: current.id, expectedGeneration: current.generation });
+			if (disposed || connectionId !== id) return;
 			if (!response?.trigger || response.trigger.config.connectionId !== id) throw new Error(m.workflow_trigger_invalid_response());
 			trigger = response.trigger;
 		} catch (error) {
+			if (disposed || connectionId !== id) return;
 			unknown = !isDefiniteWorkflowRejection(error);
 			actionError = unknown ? m.workflow_pr_trigger_outcome_unknown() : error instanceof Error ? error.message : String(error);
 		} finally {
@@ -151,11 +155,12 @@
 					· {m.workflow_revision_label({ revision: trigger.config.revision })} · {m.workflow_pr_trigger_remaining({ count: trigger.remainingFirings })}
 				</p>
 				{#if trigger.pendingClaim}<p role="status">{m.workflow_pr_trigger_pending_claim()}</p>{/if}
+				{#if trigger.enabled}<p role="status">{m.workflow_pr_trigger_pause_to_replace()}</p>{/if}
 			{/if}
 			{#if target}
-				<WorkflowTriggerTargetFields {target} {maxLaunches} fixedCheckout disabled={pending || unknown}
+				<WorkflowTriggerTargetFields {target} {maxLaunches} fixedCheckout disabled={pending || unknown || trigger?.enabled === true}
 					ontarget={selectTarget} onbudget={(value) => { maxLaunches = value; preview.invalidate(); }} />
-				<fieldset disabled={pending || unknown} class="grid gap-2 sm:grid-cols-2" oninput={() => preview.invalidate()} onchange={() => preview.invalidate()}>
+				<fieldset disabled={pending || unknown || trigger?.enabled === true} class="grid gap-2 sm:grid-cols-2" oninput={() => preview.invalidate()} onchange={() => preview.invalidate()}>
 					<label><input type="checkbox" bind:checked={skipDrafts} /> {m.workflow_pr_trigger_skip_drafts()}</label>
 					<label><input type="checkbox" bind:checked={trustedAuthorsOnly} /> {m.workflow_pr_trigger_trusted()}</label>
 					<label><input type="checkbox" bind:checked={onlyWhenReviewRequested} /> {m.workflow_pr_trigger_requested()}</label>
@@ -174,6 +179,7 @@
 						</div>
 					{/each}
 				</fieldset>
+				{#if !inputs.ok}<p role="status">{m.workflow_launch_inputs_invalid({ field: inputs.field })}</p>{/if}
 			{/if}
 			{#if preview.result}
 				<WorkflowPreviewSummary preview={preview.result.preview} />
