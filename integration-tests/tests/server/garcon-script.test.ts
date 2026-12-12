@@ -189,7 +189,7 @@ test('deleting a direct child requires separate approval and cannot use a sessio
         )]);
         let reply: Record<string, unknown> | undefined;
         environment.model.scriptTurn((request) => {
-          reply = resultFromModelInput(claudeModelInputText(request));
+          reply = resultFromModelInput(request.lastUserText);
           return [claudeText('Synthetic deletion receipt received.')];
         });
         const turn = await fixture.client.runChat({
@@ -207,6 +207,10 @@ test('deleting a direct child requires separate approval and cannot use a sessio
             && event.messages.some(({ message }) => message.type === 'assistant-message'
               && message.content === 'Synthetic deletion receipt received.'),
           'scripted model receives deletion result', { afterIndex: cursor },
+        );
+        await fixture.client.waitForEvent(
+          (event) => event.type === 'agent-run-finished' && event.chatId === parent && event.turnId !== turn.turnId,
+          'scripted deletion result turn settled', { afterIndex: cursor },
         );
         return reply;
       };
