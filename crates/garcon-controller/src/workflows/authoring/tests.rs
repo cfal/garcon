@@ -68,6 +68,7 @@ impl WorkflowEvaluator for RecordingEvaluator {
 fn bundle(files: usize, bytes_per_file: usize) -> WorkflowBundle {
     WorkflowBundle {
         entry: "file-0.lua".into(),
+        semantics_version: Default::default(),
         files: (0..files)
             .map(|index| (format!("file-{index}.lua"), "x".repeat(bytes_per_file)))
             .collect::<BTreeMap<_, _>>(),

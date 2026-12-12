@@ -515,6 +515,7 @@ async fn captures_exact_source_bytes_and_bound_unsaved_buffers_into_one_bundle()
             response.bundle,
             WorkflowBundle {
                 entry: "main.lua".into(),
+                semantics_version: Default::default(),
                 files: BTreeMap::from([
                     ("lib/helper.lua".into(), "local x = 1\n".into()),
                     ("main.lua".into(), "\u{feff}return 1\r\n".into()),

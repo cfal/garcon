@@ -678,6 +678,7 @@ impl Harness {
     async fn start(&self, source: &str, launches: u32) {
         let bundle = WorkflowBundle {
             entry: "main.lua".into(),
+            semantics_version: Default::default(),
             files: BTreeMap::from([("main.lua".into(), source.into())]),
         };
         let digest = bundle_digest(&bundle);

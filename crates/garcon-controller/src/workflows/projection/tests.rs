@@ -75,6 +75,7 @@ fn review_choices() -> Vec<WorkflowChoice> {
 fn draft_bundle() -> WorkflowBundle {
     WorkflowBundle {
         entry: "main.lua".into(),
+        semantics_version: Default::default(),
         files: BTreeMap::from([("main.lua".into(), "return 1".into())]),
     }
 }

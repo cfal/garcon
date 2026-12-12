@@ -24,6 +24,7 @@ return workflow {
 fn every_evaluation_releases_its_lua_state_and_host() {
     let source = WorkflowBundle {
         entry: "main.lua".into(),
+        semantics_version: Default::default(),
         files: BTreeMap::from([("main.lua".into(), SOURCE.into())]),
     };
     let bundle = Bundle::capture(&source, &Limits::SERVER).expect("the bundle is valid");

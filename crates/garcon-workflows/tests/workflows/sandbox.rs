@@ -16,6 +16,7 @@ use crate::support::*;
 fn bundle_of(files: &[(&str, &str)]) -> WorkflowBundle {
     WorkflowBundle {
         entry: "main.lua".into(),
+        semantics_version: Default::default(),
         files: files
             .iter()
             .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
@@ -578,6 +579,7 @@ fn bundles_are_bounded_and_pinned() {
     let rejected = Bundle::capture(
         &WorkflowBundle {
             entry: "main.lua".into(),
+            semantics_version: Default::default(),
             files,
         },
         &Limits::SERVER,

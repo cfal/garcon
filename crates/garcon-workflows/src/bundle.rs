@@ -25,6 +25,13 @@ impl Bundle {
         let limits = limits.clamped();
         let digest = source.digest();
         let mut diagnostics = Vec::new();
+        if !source.semantics_version.is_v1() {
+            diagnostics.push(error(
+                DiagnosticCode::UnsupportedSemantics,
+                "This controller does not support the bundle's workflow semantics.",
+                None,
+            ));
+        }
         if source.files.len() > limits.max_source_files {
             diagnostics.push(error(
                 DiagnosticCode::BundleTooLarge,

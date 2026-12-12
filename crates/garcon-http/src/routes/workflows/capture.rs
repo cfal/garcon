@@ -222,6 +222,7 @@ impl Sources<'_> {
         let root_path = self.resolve_root(&request).await?;
         let mut bundle = WorkflowBundle {
             entry: request.entry,
+            semantics_version: Default::default(),
             files: BTreeMap::new(),
         };
         let captured = self.read(&root_path, request.files, &mut bundle).await?;

@@ -237,6 +237,7 @@ fn a_changed_program_halts_on_recorded_history_instead_of_issuing_a_different_ca
     let changed: WorkflowSimulateRequest = WorkflowSimulateRequest {
         bundle: WorkflowBundle {
             entry: "main.lua".into(),
+            semantics_version: original.bundle.semantics_version,
             files: [("main.lua".to_owned(), changed_source)].into(),
         },
         ..original.clone()
@@ -340,6 +341,46 @@ fn a_live_run_uses_its_own_identities_and_checkpoint_references() {
     let foreign = replay(&scenario, other_run, &prefix);
     assert_eq!(foreign.status, EvaluationStatus::Invalid);
     assert_eq!(foreign.diagnostics[0].code, "history-mismatch");
+}
+
+#[test]
+fn v1_preserves_result_shape_and_requires_declared_fork_sources() {
+    let source = r#"
+local writer = agent {id = "write", prompt = "Draft."}
+local reviewer = agent {id = "review", prompt = "Review."}
+return workflow {
+  name = "V1",
+  inputs = { fork = "boolean" },
+  run = function(wf, inputs)
+    local draft = writer:run {}
+    if inputs.fork then return reviewer:fork(draft.checkpoint, {}).text end
+    return { text = draft.text, chat_id = draft.chat_id, run_id = wf.run_id }
+  end
+}"#;
+    let fixture = fixture(&[], "write", 1, agent("Drafted"));
+    let plain = simulate(&request(source, json!({"fork": false}), json!([fixture])));
+    assert_status(&plain.response, WorkflowSimulationStatus::Completed);
+    assert_eq!(plain.response.result, Some(json!({"text": "Drafted"})));
+
+    let forking = request(source, json!({"fork": true}), json!([]));
+    let refused = live_step(
+        &forking,
+        &mut ReplayPrefix::default(),
+        "write",
+        agent("Drafted"),
+        Some("checkpoint-a"),
+    );
+    assert_eq!(refused.operations.len(), 1);
+    assert_eq!(
+        refused.operations[0].trace.result,
+        Some(json!({"text": "Drafted"}))
+    );
+    assert!(
+        refused
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("declares no fork_sources"))
+    );
 }
 
 #[test]

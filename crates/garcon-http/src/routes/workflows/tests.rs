@@ -196,6 +196,7 @@ impl WorkflowRuns for Recorder {
             bundle_digest: digest,
             bundle: WorkflowBundle {
                 entry: "main.lua".into(),
+                semantics_version: Default::default(),
                 files: BTreeMap::from([("main.lua".into(), source)]),
             },
         })

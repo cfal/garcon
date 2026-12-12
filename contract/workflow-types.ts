@@ -1,9 +1,12 @@
 import type { JsonObject, JsonValue } from './json.js';
 import type { PermissionMode, ThinkingMode } from './chat-modes.js';
 
+export type WorkflowSemanticsVersion = 'garcon-workflows/1 lua-5.4' | 'garcon-workflows/2 lua-5.4';
+
 export interface WorkflowBundle {
   entry: string;
   files: Record<string, string>;
+  semanticsVersion?: WorkflowSemanticsVersion;
 }
 
 export interface WorkflowSourceRef {

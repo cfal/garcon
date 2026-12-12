@@ -116,6 +116,7 @@ fn source() -> WorkflowLaunchSource {
     WorkflowLaunchSource::Draft {
         bundle: WorkflowBundle {
             entry: "main.lua".into(),
+            semantics_version: Default::default(),
             files: BTreeMap::from([("main.lua".into(), "return workflow {}".into())]),
         },
     }
@@ -659,6 +660,7 @@ async fn refuses_a_start_whose_folder_moved_after_preview_without_consenting() {
 fn revision_bundle(revision: u32) -> WorkflowBundle {
     WorkflowBundle {
         entry: "main.lua".into(),
+        semantics_version: Default::default(),
         files: BTreeMap::from([(
             "main.lua".into(),
             format!("return workflow {{ name = \"r{revision}\" }}"),

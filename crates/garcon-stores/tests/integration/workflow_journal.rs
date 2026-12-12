@@ -171,6 +171,7 @@ fn receipt_for(operation: &str, intent: &str) -> Receipt {
 fn bundle(source: &str) -> PinnedBundle {
     let bundle = WorkflowBundle {
         entry: "main.lua".into(),
+        semantics_version: Default::default(),
         files: BTreeMap::from([("main.lua".into(), source.into())]),
     };
     PinnedBundle {

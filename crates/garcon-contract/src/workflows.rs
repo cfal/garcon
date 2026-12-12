@@ -66,11 +66,35 @@ fn bounded_depth(value: &Value, remaining: usize) -> bool {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorkflowSemanticsVersion {
+    #[default]
+    #[serde(rename = "garcon-workflows/1 lua-5.4")]
+    V1,
+    #[serde(rename = "garcon-workflows/2 lua-5.4")]
+    V2,
+}
+
+impl WorkflowSemanticsVersion {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::V1 => "garcon-workflows/1 lua-5.4",
+            Self::V2 => "garcon-workflows/2 lua-5.4",
+        }
+    }
+
+    pub const fn is_v1(&self) -> bool {
+        matches!(self, Self::V1)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowBundle {
     pub entry: String,
     pub files: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "WorkflowSemanticsVersion::is_v1")]
+    pub semantics_version: WorkflowSemanticsVersion,
 }
 
 impl WorkflowBundle {
@@ -92,7 +116,16 @@ impl WorkflowBundle {
                 )
             })
             .collect();
-        let manifest = serde_json::json!({ "entry": self.entry, "files": files });
+        let manifest = match self.semantics_version {
+            WorkflowSemanticsVersion::V1 => {
+                serde_json::json!({ "entry": self.entry, "files": files })
+            }
+            version => serde_json::json!({
+                "entry": self.entry,
+                "files": files,
+                "semanticsVersion": version,
+            }),
+        };
         format!(
             "sha256:{:x}",
             Sha256::digest(manifest.to_string().as_bytes())
@@ -791,6 +824,7 @@ mod tests {
     fn bundle_identity_pins_entry_path_and_original_source_bytes() {
         let mut bundle = WorkflowBundle {
             entry: "draft.lua".into(),
+            semantics_version: WorkflowSemanticsVersion::V1,
             files: BTreeMap::from([
                 ("input.txt".into(), "topic".into()),
                 ("draft.lua".into(), "return 2\r\n".into()),
@@ -816,6 +850,24 @@ mod tests {
             assert!(validate_workflow_relative_path(invalid).is_err());
         }
         assert!(validate_workflow_relative_path("lib/review.lua").is_ok());
+    }
+
+    #[test]
+    fn bundle_semantics_are_pinned_without_changing_v1_bytes() {
+        let original = json!({"entry": "main.lua", "files": {"main.lua": "return 1"}});
+        let legacy: WorkflowBundle = serde_json::from_value(original.clone()).unwrap();
+        assert_eq!(legacy.semantics_version, WorkflowSemanticsVersion::V1);
+        assert_eq!(serde_json::to_value(&legacy).unwrap(), original);
+
+        let mut explicit = original.clone();
+        explicit["semanticsVersion"] = json!(WorkflowSemanticsVersion::V2.as_str());
+        let versioned: WorkflowBundle = serde_json::from_value(explicit.clone()).unwrap();
+        assert_eq!(versioned.semantics_version, WorkflowSemanticsVersion::V2);
+        assert_eq!(serde_json::to_value(&versioned).unwrap(), explicit);
+        assert_ne!(legacy.digest(), versioned.digest());
+
+        explicit["semanticsVersion"] = json!("garcon-workflows/3 lua-5.4");
+        assert!(serde_json::from_value::<WorkflowBundle>(explicit).is_err());
     }
 
     #[test]
