@@ -14,34 +14,17 @@ const PROTOCOL_RELATIVE_RE = /^\/\//;
 const ABSOLUTE_UNIX_RE = /^\//;
 const DRIVE_LETTER_RE = /^[A-Za-z]:[/\\]/;
 
-function extractLineInfo(path: string): { cleanPath: string; line?: number; col?: number } {
-	const hashMatch = path.match(/#L(\d+)(?:-L\d+)?$/);
-	if (hashMatch) {
-		return {
-			cleanPath: path.slice(0, path.indexOf('#')),
-			line: parseInt(hashMatch[1], 10),
-		};
-	}
-
-	const colonMatch = path.match(/:(\d+)(?::(\d+))?$/);
-	if (colonMatch) {
-		return {
-			cleanPath: path.slice(0, path.indexOf(colonMatch[0])),
-			line: parseInt(colonMatch[1], 10),
-			col: colonMatch[2] ? parseInt(colonMatch[2], 10) : undefined,
-		};
-	}
-
-	return { cleanPath: path };
-}
-
-function stripQueryAndHash(href: string): string {
-	const queryIdx = href.indexOf('?');
-	const hashIdx = href.indexOf('#');
-	let end = href.length;
-	if (queryIdx !== -1) end = Math.min(end, queryIdx);
-	if (hashIdx !== -1) end = Math.min(end, hashIdx);
-	return href.slice(0, end);
+function decodeFileHref(href: string) {
+	const [, path, query, fragment] = /^([^?#]*)(\?[^#]*)?(#.*)?$/s.exec(href)!;
+	if (query) decodeURIComponent(query);
+	const hashMatch = fragment && decodeURIComponent(fragment).match(/^#L(\d+)(?:-L\d+)?$/);
+	const colonMatch = !query && !fragment ? path.match(/:(\d+)(?::(\d+))?$/) : null;
+	const line = hashMatch?.[1] ?? colonMatch?.[1];
+	return {
+		pathOnly: decodeURIComponent(path.slice(0, colonMatch?.index)),
+		line: line ? Number(line) : undefined,
+		col: colonMatch?.[2] ? Number(colonMatch[2]) : undefined,
+	};
 }
 
 function normalizePath(raw: string): string {
@@ -97,10 +80,9 @@ export function parseFileLink(
 
 	if (SCHEME_RE.test(href) && !DRIVE_LETTER_RE.test(href)) return ignored(href);
 
-	const { cleanPath, line, col } = extractLineInfo(href);
-	let pathOnly: string;
+	let decoded;
 	try {
-		pathOnly = decodeURIComponent(stripQueryAndHash(cleanPath));
+		decoded = decodeFileHref(href);
 	} catch {
 		if (PROTOCOL_RELATIVE_RE.test(href) && !matchesUncBasePath(href, options?.projectBasePath)) {
 			return ignored(href);
@@ -110,6 +92,7 @@ export function parseFileLink(
 		}
 		return ignored(href);
 	}
+	const { pathOnly, line, col } = decoded;
 	if (SCHEME_RE.test(pathOnly) && !DRIVE_LETTER_RE.test(pathOnly)) return ignored(href);
 	if (
 		PROTOCOL_RELATIVE_RE.test(pathOnly) &&

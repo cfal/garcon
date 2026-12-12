@@ -146,6 +146,8 @@ describe('ConversationMessage file links', () => {
 		['file:///workspace/shared/preview%20one.png', '/workspace', 'shared/preview one.png', undefined],
 		['FILE:///workspace/src/main.ts#L42', '/workspace', 'src/main.ts', 42],
 		['file:///workspace/report%23v1%3F.md#L7', '/workspace', 'report#v1?.md', 7],
+		['file:///workspace/report.md#L%37', '/workspace', 'report.md', 7],
+		['file:///workspace/log:12/report.md:12', '/workspace', 'log:12/report.md', 12],
 		['file:///C:/workspace/src/main.ts:12', 'C:/workspace', 'src/main.ts', 12],
 	] as const)('opens %s from the executor root', async (href, root, path, line) => {
 		const openAuto = vi.fn();
@@ -461,6 +463,19 @@ describe('ConversationMessage local images', () => {
 			}));
 		},
 	);
+
+	it.each(['?tag=%ZZ', '#%FF'])('rejects malformed file URL suffix %s', async (suffix) => {
+		const openAuto = vi.fn();
+		const href = `file:///workspace/preview.png${suffix}`;
+		render(ConversationMessageHost, {
+			message: new AssistantMessage(TS, `[file](${href})\n\n![Preview](${href})`),
+			openAuto,
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'file' }));
+		expect(openAuto).not.toHaveBeenCalled();
+		expect(filesApi.readContent).not.toHaveBeenCalled();
+		expect(screen.getByRole('alert').textContent).toContain('valid file path');
+	});
 
 	it.each(['/outside/capture.png', '../../capture.png', 'file:///workspace/../outside.png'])(
 		'does not request an image outside the configured root: %s',
