@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use garcon_contract::workflows::{
-    WorkflowBundle, WorkflowDiagnostic, validate_workflow_relative_path,
+    WorkflowBundle, WorkflowDiagnostic, WorkflowSemanticsVersion, validate_workflow_relative_path,
 };
 
 use crate::diagnostics::{DiagnosticCode, error};
@@ -12,6 +12,7 @@ pub struct Bundle {
     entry: String,
     files: BTreeMap<String, String>,
     digest: String,
+    semantics_version: WorkflowSemanticsVersion,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -25,13 +26,6 @@ impl Bundle {
         let limits = limits.clamped();
         let digest = source.digest();
         let mut diagnostics = Vec::new();
-        if !source.semantics_version.is_v1() {
-            diagnostics.push(error(
-                DiagnosticCode::UnsupportedSemantics,
-                "This controller does not support the bundle's workflow semantics.",
-                None,
-            ));
-        }
         if source.files.len() > limits.max_source_files {
             diagnostics.push(error(
                 DiagnosticCode::BundleTooLarge,
@@ -94,6 +88,7 @@ impl Bundle {
             entry: source.entry.clone(),
             files: source.files.clone(),
             digest,
+            semantics_version: source.semantics_version,
         })
     }
 
@@ -118,6 +113,10 @@ impl Bundle {
 
     pub fn digest(&self) -> &str {
         &self.digest
+    }
+
+    pub fn semantics_version(&self) -> WorkflowSemanticsVersion {
+        self.semantics_version
     }
 
     pub fn entry(&self) -> &str {

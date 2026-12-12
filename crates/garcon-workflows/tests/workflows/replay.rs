@@ -1,9 +1,12 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use garcon_contract::workflows::{
-    WorkflowBundle, WorkflowObservation, WorkflowObservationKind, WorkflowOperationStatus,
-    WorkflowSimulateRequest, WorkflowSimulationStatus,
+use garcon_contract::{
+    chat_id::ChatId,
+    workflows::{
+        WorkflowBundle, WorkflowObservation, WorkflowObservationKind, WorkflowOperationStatus,
+        WorkflowSemanticsVersion, WorkflowSimulateRequest, WorkflowSimulationStatus,
+    },
 };
 use garcon_workflows::{
     Bundle, CheckpointOrigin, Domain, Evaluation, EvaluationRequest, EvaluationStatus, Interrupt,
@@ -272,6 +275,7 @@ fn live_step(
         intent: target.intent.clone(),
         attempt: target.next_attempt,
         observation: observation(observed),
+        agent_chat_id: None,
         checkpoint: checkpoint.map(str::to_owned),
         occurrence_id: None,
     });
@@ -323,6 +327,7 @@ fn a_live_run_uses_its_own_identities_and_checkpoint_references() {
         intent: write.intent.clone(),
         attempt: 1,
         observation: observation(agent("A")),
+        agent_chat_id: None,
         checkpoint: None,
         occurrence_id: None,
     });
@@ -381,6 +386,166 @@ return workflow {
             .iter()
             .any(|diagnostic| diagnostic.message.contains("declares no fork_sources"))
     );
+}
+
+const NAMED_FORK: &str = r#"
+local writer = agent {name = "write", prompt = "Draft."}
+local reviewer = agent {name = "review", prompt = "Review."}
+return workflow {
+  name = "V2",
+  run = function(wf)
+    local first = writer:run { phase = "first" }
+    local second = writer:run { phase = "second" }
+    local fork = reviewer:fork(first.checkpoint, {})
+    return { run_id = wf.run_id, first = first.chat_id, second = second.chat_id, fork = fork.chat_id }
+  end
+}"#;
+
+#[test]
+fn v2_simulation_has_distinct_synthetic_addresses_and_exact_forks() {
+    let mut scenario = request(
+        NAMED_FORK,
+        json!({}),
+        json!([
+            fixture(&[], "write", 1, agent("First")),
+            fixture(&[], "write", 2, agent("Second")),
+            fixture(&[], "review", 1, agent("Review")),
+        ]),
+    );
+    scenario.bundle.semantics_version = WorkflowSemanticsVersion::V2;
+    let run = simulate(&scenario);
+    assert_status(&run.response, WorkflowSimulationStatus::Completed);
+    assert_eq!(
+        run.response.result,
+        Some(
+            json!({"run_id": "sim", "first": "sim:sim/1:1", "second": "sim:sim/2:1", "fork": "sim:sim/3:1"})
+        )
+    );
+    assert_eq!(
+        operation(&run.response, "sim/3").fork_from.as_deref(),
+        Some("sim/1")
+    );
+    assert_same_history(
+        &run.evaluation,
+        &replay(&scenario, Domain::Simulation, &run.prefix),
+    );
+}
+
+#[test]
+fn v2_live_replay_requires_and_returns_the_recorded_chat_ids() {
+    let mut scenario = request(NAMED_FORK, json!({}), json!([]));
+    scenario.bundle.semantics_version = WorkflowSemanticsVersion::V2;
+    let mut prefix = ReplayPrefix::default();
+    for (position, chat_id) in ["1700000000000001", "1700000000000002", "1700000000000003"]
+        .into_iter()
+        .enumerate()
+    {
+        let step = replay(&scenario, live(), &prefix);
+        let op = step.frontier().next().expect("next live turn");
+        if position == 2 {
+            let source = op.request.fork_source.as_ref().expect("exact fork");
+            assert_eq!(source.operation.sequence, 1);
+            assert_eq!(
+                source.origin,
+                CheckpointOrigin::Live {
+                    run_id: "run-1".into(),
+                    reference: "point-0".into()
+                }
+            );
+        }
+        prefix.intents.insert(op.key.clone(), op.intent.clone());
+        prefix.journal.push(JournalEntry {
+            operation: op.key.clone(),
+            intent: op.intent.clone(),
+            attempt: 1,
+            observation: observation(agent("Synthetic")),
+            agent_chat_id: Some(ChatId::parse_str(chat_id).unwrap()),
+            checkpoint: Some(format!("point-{position}")),
+            occurrence_id: None,
+        });
+    }
+    let result = replay(&scenario, live(), &prefix);
+    assert_eq!(
+        result.result,
+        Some(json!({
+            "run_id": "run-1", "first": "1700000000000001",
+            "second": "1700000000000002", "fork": "1700000000000003",
+        }))
+    );
+    prefix.journal[0].agent_chat_id = None;
+    let refused = replay(&scenario, live(), &prefix);
+    assert_eq!(refused.status, EvaluationStatus::Invalid);
+    assert_eq!(refused.diagnostics[0].code, "observation-rejected");
+}
+
+#[test]
+fn v2_signal_helpers_keep_each_producers_intake_order() {
+    let source = r#"
+local researcher = agent { name = "research", prompt = "Find.", signals = { finding = { claim = "text" } } }
+local verifier = agent { name = "verify", prompt = "Verify." }
+return workflow {
+  name = "Signals",
+  run = function()
+    local batch = researcher:collect_signals("finding", {})
+    local checked = researcher:each_signal("finding", {}, function(item)
+      return verifier:run(item.data).text
+    end)
+    return { batch = batch, checked = checked }
+  end
+}"#;
+    let mut scenario = request(
+        source,
+        json!({}),
+        json!([
+            fixture(
+                &[],
+                "research",
+                1,
+                signal("finding", "B", json!({"claim": "b"}))
+            ),
+            fixture(
+                &[],
+                "research",
+                1,
+                signal("finding", "A", json!({"claim": "a"}))
+            ),
+            fixture(&[], "research", 1, agent("First search")),
+            fixture(&[], "research", 1, close("finding")),
+            fixture(
+                &[],
+                "research",
+                2,
+                signal("finding", "A", json!({"claim": "independent"}))
+            ),
+            fixture(
+                &[],
+                "research",
+                2,
+                signal("finding", "B", json!({"claim": "also independent"}))
+            ),
+            fixture(&["2:item:B"], "verify", 1, agent("Second completed first")),
+            fixture(&["2:item:A"], "verify", 1, agent("First completed second")),
+            fixture(&[], "research", 2, agent("Second search")),
+            fixture(&[], "research", 2, close("finding")),
+        ]),
+    );
+    scenario.bundle.semantics_version = WorkflowSemanticsVersion::V2;
+    let run = simulate(&scenario);
+    assert_status(&run.response, WorkflowSimulationStatus::Completed);
+    assert_eq!(
+        run.response.result,
+        Some(json!({
+            "batch": [
+                {"key":"B","data":{"claim":"b"}},
+                {"key":"A","data":{"claim":"a"}},
+            ],
+            "checked": [
+                {"key":"A","value":"First completed second"},
+                {"key":"B","value":"Second completed first"},
+            ],
+        }))
+    );
+    assert_eq!(run.response.trace.len(), 4);
 }
 
 #[test]

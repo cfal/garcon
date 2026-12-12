@@ -76,6 +76,12 @@ pub enum WorkflowSemanticsVersion {
 }
 
 impl WorkflowSemanticsVersion {
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        [Self::V1, Self::V2]
+            .into_iter()
+            .find(|version| version.as_str() == tag)
+    }
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::V1 => "garcon-workflows/1 lua-5.4",

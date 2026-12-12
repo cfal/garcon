@@ -439,6 +439,12 @@ impl WorkflowRuns for WorkflowRunService {
         let inputs_digest = data_digest.ok_or_else(missing_inputs_digest)?;
         check_budget(&body.budget)?;
         let (source, bundle) = self.source(body.source).await?;
+        if !bundle.semantics_version.is_v1() {
+            return Err(conflict(
+                "This workflow semantics version is available only in simulation.",
+            )
+            .into());
+        }
         let (program, bundle) = self.program(request, bundle).await?;
         let Some(source_program) = program.program else {
             return Err(preview_changed().into());

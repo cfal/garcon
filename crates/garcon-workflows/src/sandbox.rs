@@ -253,12 +253,21 @@ impl Sandbox {
             move |data| describe_handle(&describing_host, data),
         )?;
         functions.set("capture", capture_function(&lua, &host)?)?;
+        functions.set("workflow_v2", !bundle.semantics_version().is_v1())?;
         declarations::register(&lua, &host, &functions)?;
 
         let prelude = load_prelude(&lua, functions, WORKFLOW_PRELUDE)?;
         let env: Table = prelude.get("env")?;
         lua.set_named_registry_value(ACTION_METHODS, prelude.get::<Table>("action_methods")?)?;
-        lua.set_named_registry_value(RUN_METHODS, prelude.get::<Table>("run_methods")?)?;
+        let run_methods: Table = prelude.get("run_methods")?;
+        if !bundle.semantics_version().is_v1() {
+            let run_id = match &host.domain {
+                Domain::Simulation => "sim",
+                Domain::Live { run_id, .. } => run_id,
+            };
+            run_methods.raw_set("run_id", run_id)?;
+        }
+        lua.set_named_registry_value(RUN_METHODS, run_methods)?;
         let run_branch: Function = prelude.get("run_branch")?;
         *host.env.borrow_mut() = Some(env.clone());
 
@@ -309,6 +318,10 @@ fn capture_function(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Function> {
                 "each" => {
                     host.require_phase(lua, Phase::Run, "wf:each")?;
                     run_receiver(lua, &host, &receiver, "each")?;
+                    capture_each(lua, &host, &first)?
+                }
+                "each_signal" if !host.bundle.semantics_version().is_v1() => {
+                    host.require_phase(lua, Phase::Run, "agent:each_signal")?;
                     capture_each(lua, &host, &first)?
                 }
                 _ => return Err(host.located(lua, format!("unknown workflow method {method}"))),
@@ -365,7 +378,11 @@ fn capture_action(
     let method = match (method, kind) {
         ("run", WorkflowActionKind::Agent | WorkflowActionKind::Shell) => Method::Run,
         ("ask", WorkflowActionKind::UserDecision) => Method::Ask,
-        ("fork", WorkflowActionKind::Agent) if !fork_sources.is_empty() => Method::Fork,
+        ("fork", WorkflowActionKind::Agent)
+            if !host.bundle.semantics_version().is_v1() || !fork_sources.is_empty() =>
+        {
+            Method::Fork
+        }
         ("fork", WorkflowActionKind::Agent) => {
             return Err(host.located(
                 lua,
@@ -402,7 +419,9 @@ fn capture_action(
             if !checkpoint.belongs_to(&host.domain) {
                 return Err(host.located(lua, "the checkpoint does not belong to this run"));
             }
-            if !fork_sources.contains(&checkpoint.action_id) {
+            if host.bundle.semantics_version().is_v1()
+                && !fork_sources.contains(&checkpoint.action_id)
+            {
                 return Err(host.located(
                     lua,
                     format!(
@@ -567,6 +586,24 @@ local action_methods = {
     return yield()
   end,
 }
+
+if host.workflow_v2 then
+  local each_signal = function(self, signal, data, callback)
+    capture("each_signal", self, {
+      producer = self, signal = signal, data = data, consumers = { item = callback },
+    }, nil)
+    return yield().item
+  end
+  action_methods.each_signal = each_signal
+  action_methods.collect_signals = function(self, signal, data)
+    local items = each_signal(self, signal, data, function(item) return item.data end)
+    for index = 1, #items do
+      local item = items[index]
+      items[index] = { key = item.key, data = item.value }
+    end
+    return items
+  end
+end
 
 local run_methods = {
   parallel = function(self, spec)

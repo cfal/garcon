@@ -7,7 +7,6 @@ use garcon_contract::workflows::{
 };
 use serde_json::json;
 
-use crate::SEMANTICS_VERSION;
 use crate::bundle::{Bundle, bundle_digest};
 use crate::canonical::digest_of;
 use crate::data::record_value;
@@ -44,7 +43,7 @@ pub fn scenario_digest(request: &WorkflowSimulateRequest) -> String {
     let scenario = serde_json::to_value(&request.scenario).unwrap_or_default();
     let limits = serde_json::to_value(&request.limits).unwrap_or_default();
     digest_of(&json!({
-        "semantics": SEMANTICS_VERSION,
+        "semantics": request.bundle.semantics_version.as_str(),
         "inputs": record_value(&request.inputs),
         "scenario": scenario,
         "limits": limits,
@@ -167,6 +166,7 @@ fn simulate_fixtures(
             intent,
             attempt,
             observation: fixture.observation.clone(),
+            agent_chat_id: None,
             checkpoint: None,
             occurrence_id: None,
         };

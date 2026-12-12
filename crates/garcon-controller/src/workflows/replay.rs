@@ -1,8 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use garcon_contract::workflows::{
-    WorkflowDiagnostic, WorkflowObservation, WorkflowOperationKind, WorkflowOperationStatus,
-    WorkflowSeverity,
+use garcon_contract::{
+    chat_id::ChatId,
+    workflows::{
+        WorkflowDiagnostic, WorkflowObservation, WorkflowOperationKind, WorkflowOperationStatus,
+        WorkflowSeverity,
+    },
 };
 use garcon_stores::workflows::records::{
     JournalCommit, JournalEvent, JournalEventKind, NewDelivery, NewOperation, NewSubscription,
@@ -214,11 +217,29 @@ pub(super) fn history<'a>(
             JournalEventKind::BudgetExtended { .. } => continue,
         };
         if op.origin == OperationOrigin::Program {
+            let agent_chat_id = match &row.event {
+                JournalEventKind::Succeeded { result, .. }
+                    if matches!(
+                        op.kind,
+                        WorkflowOperationKind::Agent | WorkflowOperationKind::Fork
+                    ) =>
+                {
+                    result
+                        .get("chat_id")
+                        .map(|value| serde_json::from_value::<ChatId>(value.clone()))
+                        .transpose()
+                        .map_err(|_| {
+                            mismatch("The successful attempt has an invalid chat identity.")
+                        })?
+                }
+                _ => None,
+            };
             prefix.journal.push(JournalEntry {
                 operation: key(op),
                 intent: IntentDigest(op.intent_digest.clone()),
                 attempt,
                 observation,
+                agent_chat_id,
                 checkpoint,
                 occurrence_id,
             });

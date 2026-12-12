@@ -13,7 +13,6 @@ use mlua::thread::ThreadStatus;
 use mlua::{Function, MultiValue, Table, Value as LuaValue};
 use serde_json::{Map, Value, json};
 
-use crate::SEMANTICS_VERSION;
 use crate::bundle::Bundle;
 use crate::canonical::digest_of;
 use crate::data::{Converter, Purpose, record_to_lua, record_value, to_lua};
@@ -302,7 +301,12 @@ fn checkpoint_value(checkpoint: &Checkpoint) -> Value {
     })
 }
 
-fn intent_digest(domain: &Domain, declaration: &str, request: &OperationRequest) -> IntentDigest {
+fn intent_digest(
+    semantics: &str,
+    domain: &Domain,
+    declaration: &str,
+    request: &OperationRequest,
+) -> IntentDigest {
     let domain = match domain {
         Domain::Simulation => json!("simulation"),
         Domain::Live {
@@ -314,7 +318,7 @@ fn intent_digest(domain: &Domain, declaration: &str, request: &OperationRequest)
         json!({ "signal": subscription.signal_id, "subscribers": subscription.subscribers })
     });
     IntentDigest(digest_of(&json!({
-        "semantics": SEMANTICS_VERSION,
+        "semantics": semantics,
         "domain": domain,
         "kind": kind_name(request.kind),
         "action": request.action_id,
@@ -795,7 +799,12 @@ impl Engine {
         ) {
             return;
         }
-        let intent = intent_digest(&self.domain, &declaration, &request);
+        let intent = intent_digest(
+            self.sandbox.host.bundle.semantics_version().as_str(),
+            &self.domain,
+            &declaration,
+            &request,
+        );
         if let Some(expected) = self.expected.get(&key)
             && *expected != intent
         {
@@ -1143,7 +1152,36 @@ impl Engine {
         }
         match &entry.observation {
             WorkflowObservation::Agent { text } => {
-                match SuccessfulOutput::Agent(text).bounded_result(self.limits.max_value_bytes) {
+                let simulated;
+                let output = match (
+                    self.sandbox.host.bundle.semantics_version().is_v1(),
+                    &self.domain,
+                    &entry.agent_chat_id,
+                ) {
+                    (true, _, None) => SuccessfulOutput::Agent(text),
+                    (false, Domain::Live { .. }, Some(chat_id)) => {
+                        SuccessfulOutput::AgentWithChat {
+                            text,
+                            chat_id: chat_id.as_str(),
+                        }
+                    }
+                    (false, Domain::Simulation, None) => {
+                        simulated = format!("sim:{id}:{attempt}");
+                        SuccessfulOutput::AgentWithChat {
+                            text,
+                            chat_id: &simulated,
+                        }
+                    }
+                    _ => {
+                        return Err(Rejection::new(
+                            DiagnosticCode::ObservationRejected,
+                            format!(
+                                "The chat identity for {id} does not match its workflow semantics or domain."
+                            ),
+                        ));
+                    }
+                };
+                match output.bounded_result(self.limits.max_value_bytes) {
                     Ok(result) => self.apply_agent(index, attempt, result, entry),
                     Err(reason) => {
                         self.settle_problem(

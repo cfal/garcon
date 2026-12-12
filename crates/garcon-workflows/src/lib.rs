@@ -12,8 +12,8 @@ mod sandbox;
 mod simulation;
 
 use garcon_contract::workflows::{
-    WorkflowData, WorkflowProgram, WorkflowSimulateRequest, WorkflowSimulateResponse,
-    WorkflowValidateRequest, WorkflowValidateResponse,
+    WorkflowData, WorkflowProgram, WorkflowSemanticsVersion, WorkflowSimulateRequest,
+    WorkflowSimulateResponse, WorkflowValidateRequest, WorkflowValidateResponse,
 };
 
 pub use bundle::{Bundle, BundleRejected, bundle_digest};
@@ -34,7 +34,7 @@ pub use simulation::{
 
 use engine::Engine;
 
-pub const SEMANTICS_VERSION: &str = "garcon-workflows/1 lua-5.4";
+pub const SEMANTICS_VERSION: &str = WorkflowSemanticsVersion::V1.as_str();
 
 pub fn check_signal(
     program: &WorkflowProgram,

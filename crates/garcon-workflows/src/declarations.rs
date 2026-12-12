@@ -52,8 +52,23 @@ const AGENT_FIELDS: [&str; 12] = [
     "api_provider_id",
     "model_endpoint_id",
 ];
+const AGENT_V2_FIELDS: [&str; 11] = [
+    "name",
+    "prompt",
+    "signals",
+    "executor_id",
+    "project_path",
+    "agent_id",
+    "model",
+    "permission_mode",
+    "thinking_mode",
+    "api_provider_id",
+    "model_endpoint_id",
+];
 const SHELL_FIELDS: [&str; 4] = ["id", "script", "executor_id", "project_path"];
+const SHELL_V2_FIELDS: [&str; 4] = ["name", "script", "executor_id", "project_path"];
 const DECISION_FIELDS: [&str; 3] = ["id", "prompt", "choices"];
+const DECISION_V2_FIELDS: [&str; 3] = ["name", "prompt", "choices"];
 const WORKFLOW_FIELDS: [&str; 3] = ["name", "inputs", "run"];
 const MAX_NAME_BYTES: usize = 64;
 const MAX_DECLARATIONS: usize = 256;
@@ -150,11 +165,24 @@ impl<'a> Spec<'a> {
     }
 
     fn id(&self) -> mlua::Result<String> {
-        let id = self.required_text("id")?;
+        self.identifier("id")
+    }
+
+    fn action_id(&self) -> mlua::Result<String> {
+        let field = if self.host.bundle.semantics_version().is_v1() {
+            "id"
+        } else {
+            "name"
+        };
+        self.identifier(field)
+    }
+
+    fn identifier(&self, field: &str) -> mlua::Result<String> {
+        let id = self.required_text(field)?;
         if !is_action_id(&id) {
-            return Err(self.fail(
-                "id must start with a letter and use only letters, digits, '_' and '-' (at most 64)",
-            ));
+            return Err(self.fail(format!(
+                "{field} must start with a letter and use only letters, digits, '_' and '-' (at most 64)"
+            )));
         }
         Ok(id)
     }
@@ -326,8 +354,14 @@ fn declare(lua: &Lua, host: &Host, action: WorkflowAction) -> mlua::Result<Actio
 
 fn agent(lua: &Lua, host: &Host, value: LuaValue) -> mlua::Result<ActionHandle> {
     host.require_phase(lua, Phase::Load, "agent{...}")?;
-    let spec = Spec::open(lua, host, value, "agent", &AGENT_FIELDS)?;
-    let id = spec.id()?;
+    let legacy = host.bundle.semantics_version().is_v1();
+    let fields: &[&str] = if legacy {
+        &AGENT_FIELDS
+    } else {
+        &AGENT_V2_FIELDS
+    };
+    let spec = Spec::open(lua, host, value, "agent", fields)?;
+    let id = spec.action_id()?;
     let prompt = spec.required_text("prompt")?;
     let mut fork_sources = Vec::new();
     for item in spec.sequence("fork_sources")? {
@@ -382,8 +416,13 @@ fn agent(lua: &Lua, host: &Host, value: LuaValue) -> mlua::Result<ActionHandle> 
 
 fn shell(lua: &Lua, host: &Host, value: LuaValue) -> mlua::Result<ActionHandle> {
     host.require_phase(lua, Phase::Load, "shell{...}")?;
-    let spec = Spec::open(lua, host, value, "shell", &SHELL_FIELDS)?;
-    let id = spec.id()?;
+    let fields = if host.bundle.semantics_version().is_v1() {
+        &SHELL_FIELDS
+    } else {
+        &SHELL_V2_FIELDS
+    };
+    let spec = Spec::open(lua, host, value, "shell", fields)?;
+    let id = spec.action_id()?;
     let script = spec.required_text("script")?;
     let settings = settings(&spec, WorkflowActionKind::Shell)?;
     declare(
@@ -404,8 +443,13 @@ fn shell(lua: &Lua, host: &Host, value: LuaValue) -> mlua::Result<ActionHandle> 
 
 fn user_decision(lua: &Lua, host: &Host, value: LuaValue) -> mlua::Result<ActionHandle> {
     host.require_phase(lua, Phase::Load, "user_decision{...}")?;
-    let spec = Spec::open(lua, host, value, "user_decision", &DECISION_FIELDS)?;
-    let id = spec.id()?;
+    let fields = if host.bundle.semantics_version().is_v1() {
+        &DECISION_FIELDS
+    } else {
+        &DECISION_V2_FIELDS
+    };
+    let spec = Spec::open(lua, host, value, "user_decision", fields)?;
+    let id = spec.action_id()?;
     let prompt = spec.required_text("prompt")?;
     let mut choices: Vec<WorkflowChoice> = Vec::new();
     for item in spec.sequence("choices")? {

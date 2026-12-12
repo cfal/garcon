@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use garcon_contract::chat_id::ChatId;
 use garcon_contract::workflows::{
     WorkflowData, WorkflowObservation, WorkflowOperationKind, WorkflowOperationStatus,
     WorkflowTraceOperation,
@@ -17,6 +18,7 @@ pub struct JournalEntry {
     pub intent: IntentDigest,
     pub attempt: u32,
     pub observation: WorkflowObservation,
+    pub agent_chat_id: Option<ChatId>,
     pub checkpoint: Option<String>,
     pub occurrence_id: Option<String>,
 }
