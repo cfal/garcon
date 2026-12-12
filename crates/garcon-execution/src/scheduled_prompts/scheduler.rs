@@ -667,23 +667,24 @@ impl ScheduledPromptScheduler {
     ) -> ExecutorResult<ScheduledPromptCreationResult> {
         self.assert_current_selection(&definition.target)?;
         let prompt = prompt_from_definition(Uuid::new_v4().to_string(), definition, now, None)?;
-        let admit = || {
-            if self.stopped.get() {
-                return Err(validation_error("The scheduler is stopping.").into());
-            }
-            admit().map_err(Into::into)
-        };
         let persisted = match workflow_grant {
             Some(grant) => {
                 self.deps
                     .store
-                    .create_workflow_prompt(prompt.clone(), expected_revision, grant, admit)
+                    .create_workflow_prompt(prompt.clone(), expected_revision, grant, || {
+                        if self.stopped.get() {
+                            return Err(validation_error("The scheduler is stopping.").into());
+                        }
+                        admit().map_err(Into::into)
+                    })
                     .await
             }
             None => {
                 self.deps
                     .store
-                    .create_checked(prompt.clone(), expected_revision, admit)
+                    .create_checked(prompt.clone(), expected_revision, || {
+                        admit().map_err(Into::into)
+                    })
                     .await
             }
         };

@@ -428,7 +428,7 @@ async fn a_workflow_prompt_stays_one_off_skip_and_never_falls_back_to_an_ordinar
     assert_eq!(f.store.revision(), 0);
     let id = f
         .scheduler
-        .schedule_workflow_prompt(&request, grant, || Ok(()))
+        .schedule_workflow_prompt(&request, grant.clone(), || Ok(()))
         .await
         .unwrap()
         .scheduled_prompt
@@ -436,6 +436,15 @@ async fn a_workflow_prompt_stays_one_off_skip_and_never_falls_back_to_an_ordinar
     assert!(f.store.references_workflow_executor(REMOTE));
     assert!(f.store.references_api_provider(PROVIDER));
     f.scheduler.stop();
+    let stopped = f
+        .scheduler
+        .schedule_workflow_prompt(&request, grant, || {
+            panic!("a stopped scheduler cannot admit a new workflow prompt")
+        })
+        .await
+        .unwrap_err();
+    assert!(stopped.to_string().contains("scheduler is stopping"));
+    assert_eq!(f.store.revision(), 1);
     let Fixture {
         workspace, clock, ..
     } = f;
