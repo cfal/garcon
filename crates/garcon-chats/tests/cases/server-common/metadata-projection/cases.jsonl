@@ -134,6 +134,7 @@
 {"id":"resolveChatTitle#53","fn":"resolveChatTitle","args":[" ","﻿ First \r\nSecond"],"result":"New Session","origin":"trap:nbsp@$.args[0]"}
 {"id":"resolveChatTitle#54","fn":"resolveChatTitle","args":[""," "],"result":"New Session","origin":"trap:nbsp@$.args[1]"}
 {"id":"resolveChatTitle#56","fn":"resolveChatTitle","args":[{"$":"undefined"},"K"],"result":"K","origin":"trap:kelvin@$.args[1]"}
+{"id":"resolveChatTitle#58","fn":"resolveChatTitle","args":["__proto__","first"],"result":"__proto__","origin":"trap:object-proto@$.args[0]"}
 {"id":"resolveChatTitle#60","fn":"resolveChatTitle","args":[{"$":"repeat","value":[["x",10000]]},"﻿ First \r\nSecond"],"result":{"$":"repeat","value":[["x",10000]]},"origin":"trap:long@$.args[0]"}
 {"id":"resolveChatTitle#61","fn":"resolveChatTitle","args":["",{"$":"repeat","value":[["x",10000]]}],"result":{"$":"repeat","value":[["x",10000]]},"origin":"trap:long@$.args[1]"}
 {"id":"resolveChatTitle#63","fn":"resolveChatTitle","args":[{"$":"undefined"}," "],"result":"New Session","origin":"trap:nbsp@$.args[1]"}
