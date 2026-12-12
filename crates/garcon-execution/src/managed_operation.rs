@@ -211,6 +211,7 @@ pub struct ManagedPointFork {
     pub expected_source_agent_id: String,
     pub expected_source_model: ResolvedModelSelection,
     pub script_permissions: Option<ScriptPermissions>,
+    pub permission_policy: ManagedForkPermissionPolicy,
     pub executor_id: ExecutorId,
     pub project_path: String,
     pub requested_project_path: String,
@@ -221,6 +222,13 @@ pub struct ManagedPointFork {
     pub command: String,
     pub settings: ManagedForkSettings,
     pub fence: ManagedAttemptFence,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ManagedForkPermissionPolicy {
+    SourceCeiling,
+    ApprovedDestination,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

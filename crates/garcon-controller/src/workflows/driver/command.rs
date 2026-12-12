@@ -142,6 +142,8 @@ fn point_fork(
     let launch = dispatch.launch;
     let reservation = dispatch.reservation;
     Ok(ManagedRequest::Fork(Box::new(ManagedPointFork {
+        permission_policy:
+            garcon_execution::managed_operation::ManagedForkPermissionPolicy::SourceCeiling,
         expected_source_agent_id: launch.agent_id.clone(),
         expected_source_model: launch.selection.model_selection.clone(),
         script_permissions: launch.script_permissions.clone(),

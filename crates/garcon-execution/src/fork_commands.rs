@@ -44,7 +44,8 @@ use crate::{
         stale_managed_fork_project,
     },
     managed_operation::{
-        ManagedAttemptFence, ManagedCheckpoint, ManagedPointFork, ManagedStartKind,
+        ManagedAttemptFence, ManagedCheckpoint, ManagedForkPermissionPolicy, ManagedPointFork,
+        ManagedStartKind,
     },
     runtime_router::session_lifecycle::NativeCheckpointProof,
     session_commands::{ScheduleAcceptedHttpRun, SessionCommands},
@@ -90,6 +91,7 @@ struct ManagedForkRun {
     expected_source_agent_id: String,
     expected_source_model: garcon_contract::start_selection::ResolvedModelSelection,
     script_permissions: Option<garcon_contract::script_permissions::ScriptPermissions>,
+    permission_policy: ManagedForkPermissionPolicy,
     executor_id: ExecutorId,
     project_path: String,
     requested_project_path: String,
@@ -283,6 +285,7 @@ impl ForkCommands {
             expected_source_agent_id,
             expected_source_model,
             script_permissions,
+            permission_policy,
             executor_id,
             project_path,
             requested_project_path,
@@ -322,6 +325,7 @@ impl ForkCommands {
                         expected_source_agent_id,
                         expected_source_model,
                         script_permissions,
+                        permission_policy,
                         executor_id,
                         project_path,
                         requested_project_path,
@@ -396,10 +400,12 @@ impl ForkCommands {
                 .await?;
             if let Some(managed) = &managed {
                 selection.require_native_point(managed)?;
-                crate::fork_chat::require_non_widening_fork_mode(
-                    selection.source.permission_mode,
-                    input.permission_mode,
-                )?;
+                if managed.permission_policy == ManagedForkPermissionPolicy::SourceCeiling {
+                    crate::fork_chat::require_non_widening_fork_mode(
+                        selection.source.permission_mode,
+                        input.permission_mode,
+                    )?;
+                }
                 let source = &selection.source;
                 let integration = session
                     .directory
@@ -435,6 +441,7 @@ impl ForkCommands {
                 already_created,
                 fence: managed.as_ref().map(|managed| managed.fence.clone()),
                 project: managed.as_ref().map(|managed| ManagedForkProject {
+                    permission_policy: managed.permission_policy,
                     inspector: self.project_inspector.clone(),
                     executor_id: managed.executor_id.clone(),
                     requested: managed.requested_project_path.clone(),
@@ -690,6 +697,7 @@ fn fork_run_payload(
                 "scriptPermissions".into(),
                 json!(managed.script_permissions),
             );
+            payload.insert("permissionPolicy".into(), json!(managed.permission_policy));
             payload.insert("executorId".into(), json!(managed.executor_id));
             payload.insert("projectPath".into(), json!(managed.project_path));
             payload.insert(

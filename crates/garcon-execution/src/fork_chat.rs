@@ -58,6 +58,7 @@ use crate::{
     command_support::validation,
     command_validation_error::CommandValidationError,
     fork_native_history_reader::ForkNativeHistoryInput,
+    managed_operation::ManagedForkPermissionPolicy,
     session_types::{ForkedAgentSessionOutcome, NativeForkCleanup, StartedAgentSession},
     types::ExecutionOperationResult,
 };
@@ -121,6 +122,7 @@ pub(crate) struct ManagedForkProject {
     pub(crate) expected_model: ResolvedModelSelection,
     pub(crate) permission_mode: Option<PermissionMode>,
     pub(crate) script_permissions: ScriptPermissions,
+    pub(crate) permission_policy: ManagedForkPermissionPolicy,
 }
 
 pub(crate) fn require_non_widening_fork_mode(
@@ -195,8 +197,12 @@ impl LockedForkProject<'_> {
                 &approval.expected_agent_id,
                 &approval.expected_model,
             )?;
-            require_non_widening_fork_mode(current.permission_mode, approval.permission_mode)?;
-            if approval.script_permissions.mode() != ScriptPermissionMode::Off {
+            if approval.permission_policy == ManagedForkPermissionPolicy::SourceCeiling {
+                require_non_widening_fork_mode(current.permission_mode, approval.permission_mode)?;
+            }
+            if approval.permission_policy == ManagedForkPermissionPolicy::SourceCeiling
+                && approval.script_permissions.mode() != ScriptPermissionMode::Off
+            {
                 let workspace = settings
                     .script_policy()
                     .ok_or_else(stale_managed_fork_project)?;

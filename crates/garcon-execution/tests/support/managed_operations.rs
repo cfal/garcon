@@ -282,6 +282,8 @@ fn checkpoint() -> ManagedCheckpoint {
 
 fn request(fence: &ManagedAttemptFence) -> ManagedPointFork {
     ManagedPointFork {
+        permission_policy:
+            garcon_execution::managed_operation::ManagedForkPermissionPolicy::SourceCeiling,
         checkpoint: checkpoint(),
         expected_source_agent_id: "test".into(),
         expected_source_model: garcon_contract::start_selection::ResolvedModelSelection {
