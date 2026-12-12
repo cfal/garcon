@@ -56,7 +56,7 @@ test('committed assistant script returns its captured chat ID to the next provid
         throw new Error('Missing script outcome notice');
       }
       await fixture.client.waitForEvent(
-        (event) => event.type === 'chat-messages' && event.chatId === chatId
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
           && event.messages.some(({ message }) => message.type === 'assistant-message'
             && message.content.includes('Synthetic script result received.')),
         'script follow-up assistant response', { afterIndex: eventIndex },
@@ -121,7 +121,7 @@ for (const sample of cases) {
         expect(notice.detail.effectCount).toBe(0);
         if (expectedFollowUp) {
           await fixture.client.waitForEvent(
-            (next) => next.type === 'chat-messages' && next.chatId === chatId
+            (next): next is ChatMessagesMessage => next.type === 'chat-messages' && next.chatId === chatId
               && next.messages.some(({ message }) => message.type === 'assistant-message' && message.content === 'Synthetic result received.'),
             'script model response', { afterIndex: cursor },
           );
