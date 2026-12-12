@@ -1,5 +1,4 @@
 pub mod bounded_text_stream;
-pub mod chat_board_error;
 pub mod concurrency;
 pub mod detached_failures;
 pub mod domain_error;

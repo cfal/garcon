@@ -20,7 +20,6 @@ use garcon_js::{InvalidTimeValue, json::to_js_string};
 use serde_json::Value;
 
 use crate::{
-    chat_board_error::ChatBoardDomainError,
     domain_error::{DomainError, TranscriptHistoryUnavailableError},
     executor_disconnect::ExecutorSessionLostError,
     http_body::MalformedJsonError,
@@ -136,7 +135,6 @@ pub fn error_metadata<'a>(error: &'a (dyn Error + 'static)) -> ErrorMetadata<'a>
         DomainError,
         TicketDomainError,
         TranscriptHistoryUnavailableError,
-        ChatBoardDomainError,
         ExecutorSessionLostError,
         LockHeldError,
         WorkspaceInUseError,

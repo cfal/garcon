@@ -2,7 +2,6 @@ use std::path::Path;
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{
-    chat_board_error::ChatBoardDomainError,
     json_file_store::{AtomicBytesWriter, JsonFileStore},
     persistence::{Persistence, WriteGuard},
     stored_json::parse_stored_json,
@@ -22,7 +21,10 @@ use crate::revisioned_catalog::{
     CatalogPolicy, RevisionedCatalog, reordered_by_id, serialize_pretty_json_bytes,
 };
 
-use super::{Result, errors::ChatBoardCatalogCommittedUnknownError};
+use super::{
+    Result,
+    errors::{ChatBoardCatalogCommittedUnknownError, ChatBoardDomainError},
+};
 
 const VERSION: u8 = 1;
 
