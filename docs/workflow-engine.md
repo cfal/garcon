@@ -51,6 +51,11 @@ returns a bounded tail or a window around `ordinal`, with the exact
 `transcript_view_id`. You can pin that view in the request. Replay uses the
 recorded page or window even if the transcript or search index changes.
 
+`send_message(chat_id_or_ids, body)` delivers or queues a message as the
+workflow run. The result contains one ordered receipt per recipient.
+Definite partial delivery can be inspected by the workflow; uncertain
+delivery pauses it with the receipts retained. Replay does not send again.
+
 `start_agent(declared_agent, data)` starts the declared agent with its
 approved settings and charges one launch. Unlike `:run`, it returns
 `{chat_id, turn_id}` as soon as the exact admission is recorded, not when

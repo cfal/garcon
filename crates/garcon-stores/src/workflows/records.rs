@@ -874,6 +874,8 @@ pub enum JournalEventKind {
         operation_id: String,
         attempt: u32,
         reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workspace_result: Option<WorkflowWorkspaceResult>,
     },
     Decided {
         operation_id: String,

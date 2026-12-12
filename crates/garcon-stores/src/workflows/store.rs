@@ -264,6 +264,7 @@ fn recover_claimed_attempts(
                 operation_id: operation_id.clone(),
                 attempt: number,
                 reason: RESTART_REASON.to_owned(),
+                workspace_result: None,
             },
             false,
         )?;

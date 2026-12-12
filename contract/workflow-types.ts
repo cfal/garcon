@@ -102,7 +102,14 @@ export type WorkflowWorkspaceResult = {
       transcriptViewId: string;
       messages: { ordinal: number; message: ChatMessage }[];
       truncated: boolean;
-    } };
+    } }
+  | { kind: 'sendMessage'; recipients: WorkflowMessageReceipt[] };
+
+export interface WorkflowMessageReceipt {
+  chatId: string;
+  status: 'delivered' | 'queued' | 'rejected' | 'unknown';
+  reason?: string;
+}
 
 export type WorkflowObservation =
   | { agent: { text: string } }

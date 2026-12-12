@@ -3,6 +3,7 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use garcon_base::domain_error::DomainError;
 use garcon_chats::{
+    agent_command_composition::InterAgentMessageComposition,
     chat_list_projector::ChatListProjector,
     chat_message_reader::TranscriptPageReader,
     store::ChatRegistry,
@@ -20,6 +21,7 @@ use garcon_contract::{
 };
 use garcon_execution::fork_commands::{CapturedNativeCheckpoint, ForkCommands};
 use garcon_interface::resources::ExecutorResult;
+use garcon_js::clock::to_iso_string;
 use garcon_stores::workflows::{
     errors::WorkflowStoreErrorKind,
     identity::checkpoint_id,
@@ -37,9 +39,16 @@ pub(crate) trait WorkspaceWorkflowOperations {
     async fn execute(
         &self,
         call: &WorkflowWorkspaceCall,
-        checkpoint_id: &str,
-        signal: &CancellationToken,
+        context: WorkspaceCallContext<'_>,
     ) -> ExecutorResult<WorkspaceEvidence>;
+}
+
+pub(crate) struct WorkspaceCallContext<'a> {
+    pub(crate) run_id: &'a str,
+    pub(crate) checkpoint_id: &'a str,
+    pub(crate) at_ms: i64,
+    pub(crate) signal: &'a CancellationToken,
+    pub(crate) dispatch_allowed: Rc<dyn Fn() -> bool>,
 }
 
 pub(crate) struct WorkspaceEvidence {
@@ -62,6 +71,7 @@ pub(crate) struct WorkspaceWorkflowAdapter {
     pub(crate) forks: Rc<ForkCommands>,
     pub(crate) pages: Rc<dyn TranscriptPageReader>,
     pub(crate) search: Rc<dyn ChatSearchDep>,
+    pub(crate) messages: InterAgentMessageComposition,
 }
 
 const WORKSPACE_READ_LIMIT: usize = MAX_WORKFLOW_WORKSPACE_RESULT_BYTES - 64;
@@ -140,16 +150,40 @@ impl WorkflowDriver {
                 run_id,
                 operation_id,
                 attempt.number,
-                failed("The workspace read was cancelled before dispatch."),
+                failed("The workspace call was cancelled before dispatch."),
             )
             .await;
             return PassEnd::Done;
         }
         let reference = checkpoint_id(operation_id, attempt.number);
-        let evidence = self.deps.workspace.execute(call, &reference, cancel).await;
+        let dispatch_allowed = Rc::new({
+            let run_id = run_id.to_owned();
+            let driver = self.this.clone();
+            let cancel = cancel.clone();
+            move || {
+                !cancel.is_cancelled()
+                    && driver
+                        .upgrade()
+                        .is_some_and(|driver| !driver.sealed.get() && !driver.is_fenced(&run_id))
+            }
+        });
+        let evidence = self
+            .deps
+            .workspace
+            .execute(
+                call,
+                WorkspaceCallContext {
+                    run_id,
+                    checkpoint_id: &reference,
+                    at_ms: self.deps.clock.now_ms(),
+                    signal: cancel,
+                    dispatch_allowed,
+                },
+            )
+            .await;
         match evidence {
             Ok(WorkspaceEvidence { result, capture })
-                if self.workspace_current(run_id, cancel).await =>
+                if call.writes() || self.workspace_current(run_id, cancel).await =>
             {
                 let (checkpoint, lease) = capture.unzip();
                 let outcome = self
@@ -178,6 +212,18 @@ impl WorkflowDriver {
                 PassEnd::Done
             }
             Err(error) => {
+                if call.writes() {
+                    self.record_settlement(
+                        run_id,
+                        operation_id,
+                        attempt.number,
+                        unknown(&format!(
+                            "The workspace write outcome is uncertain: {error}"
+                        )),
+                    )
+                    .await;
+                    return PassEnd::Done;
+                }
                 if cancel.is_cancelled() {
                     self.record_settlement(
                         run_id,
@@ -236,9 +282,15 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
     async fn execute(
         &self,
         call: &WorkflowWorkspaceCall,
-        checkpoint_id: &str,
-        signal: &CancellationToken,
+        context: WorkspaceCallContext<'_>,
     ) -> ExecutorResult<WorkspaceEvidence> {
+        let WorkspaceCallContext {
+            run_id,
+            checkpoint_id,
+            at_ms,
+            signal,
+            dispatch_allowed,
+        } = context;
         match call {
             WorkflowWorkspaceCall::ListChats {
                 filter,
@@ -328,6 +380,23 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 .await?;
                 Ok(WorkflowWorkspaceResult::SearchTranscripts {
                     page: Box::new(result.search),
+                }
+                .into())
+            }
+            WorkflowWorkspaceCall::SendMessage { recipients, body } => {
+                let receipts = self
+                    .messages
+                    .send_from_workflow(
+                        run_id,
+                        recipients.clone(),
+                        body.clone(),
+                        to_iso_string(at_ms)?,
+                        signal,
+                        dispatch_allowed,
+                    )
+                    .await?;
+                Ok(WorkflowWorkspaceResult::SendMessage {
+                    recipients: receipts.into_iter().map(Into::into).collect(),
                 }
                 .into())
             }

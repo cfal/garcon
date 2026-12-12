@@ -5,7 +5,9 @@ use crate::{
     chat_search::{ChatSearchResponse, parse_chat_search_response},
     chat_types::ChatProcessingPhase,
     executors::ExecutorId,
+    garcon_commands::{GARCON_MESSAGE_BODY_MAX_BYTES, MAX_GARCON_MESSAGE_RECIPIENTS},
     script::{accepts_script_read, accepts_script_search},
+    script_result::{ScriptMessageEffect, ScriptMessageEffectStatus},
     workspace_reads::{ReadChatRequest, ReadChatWindow, SearchTranscriptsRequest},
 };
 
@@ -16,6 +18,7 @@ pub const WORKFLOW_LIST_CHATS_ACTION_ID: &str = "workspace:list_chats";
 pub const WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID: &str = "wf:checkpoint";
 pub const WORKFLOW_SEARCH_ACTION_ID: &str = "workspace:search_transcripts";
 pub const WORKFLOW_READ_ACTION_ID: &str = "workspace:read_chat";
+pub const WORKFLOW_SEND_ACTION_ID: &str = "workspace:send_message";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -39,6 +42,10 @@ pub enum WorkflowWorkspaceCall {
     },
     ReadChat {
         request: ReadChatRequest,
+    },
+    SendMessage {
+        recipients: Vec<ChatId>,
+        body: String,
     },
 }
 
@@ -64,6 +71,16 @@ pub enum WorkflowWorkspaceResult {
     ReadChat {
         window: ReadChatWindow,
     },
+    SendMessage {
+        recipients: Vec<ScriptMessageEffect>,
+    },
+}
+
+impl WorkflowWorkspaceResult {
+    pub fn has_uncertain_effect(&self) -> bool {
+        matches!(self, Self::SendMessage { recipients } if recipients.iter()
+            .any(|receipt| receipt.status == ScriptMessageEffectStatus::Unknown))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,7 +112,12 @@ impl WorkflowWorkspaceCall {
             Self::CaptureCheckpoint { .. } => WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID,
             Self::SearchTranscripts { .. } => WORKFLOW_SEARCH_ACTION_ID,
             Self::ReadChat { .. } => WORKFLOW_READ_ACTION_ID,
+            Self::SendMessage { .. } => WORKFLOW_SEND_ACTION_ID,
         }
+    }
+
+    pub fn writes(&self) -> bool {
+        matches!(self, Self::SendMessage { .. })
     }
 
     pub fn is_valid(&self) -> bool {
@@ -109,6 +131,15 @@ impl WorkflowWorkspaceCall {
             Self::CaptureCheckpoint { .. } => true,
             Self::SearchTranscripts { request } => accepts_script_search(request),
             Self::ReadChat { request } => accepts_script_read(request),
+            Self::SendMessage { recipients, body } => {
+                (1..=MAX_GARCON_MESSAGE_RECIPIENTS).contains(&recipients.len())
+                    && (1..=GARCON_MESSAGE_BODY_MAX_BYTES).contains(&body.len())
+                    && !body.trim().is_empty()
+                    && recipients
+                        .iter()
+                        .enumerate()
+                        .all(|(index, chat)| !recipients[..index].contains(chat))
+            }
         }
     }
 
@@ -154,6 +185,34 @@ impl WorkflowWorkspaceCall {
             ) => serde_json::to_value(page).is_ok_and(|value| {
                 parse_chat_search_response(&request.index_request(), &value).is_ok()
             }),
+            (
+                Self::SendMessage { recipients, .. },
+                WorkflowWorkspaceResult::SendMessage {
+                    recipients: receipts,
+                },
+            ) => {
+                receipts.len() == recipients.len()
+                    && receipts.iter().zip(recipients).all(|(receipt, chat)| {
+                        &receipt.chat_id == chat
+                            && match receipt.status {
+                                ScriptMessageEffectStatus::Delivered
+                                | ScriptMessageEffectStatus::Queued => receipt.reason.is_none(),
+                                ScriptMessageEffectStatus::Unknown => {
+                                    receipt.reason.as_deref() == Some("delivery-unknown")
+                                }
+                                ScriptMessageEffectStatus::Rejected => {
+                                    receipt.reason.as_ref().is_some_and(|reason| {
+                                        !reason.is_empty()
+                                            && reason.len() <= 64
+                                            && reason != "delivery-unknown"
+                                            && reason.bytes().all(|byte| {
+                                                byte.is_ascii_lowercase() || byte == b'-'
+                                            })
+                                    })
+                                }
+                            }
+                    })
+            }
             _ => false,
         }
     }

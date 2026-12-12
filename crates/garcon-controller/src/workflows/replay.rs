@@ -132,6 +132,7 @@ pub(super) fn history<'a>(
                 operation_id,
                 attempt,
                 reason,
+                ..
             } => (
                 lookup(operation_id)?,
                 *attempt,

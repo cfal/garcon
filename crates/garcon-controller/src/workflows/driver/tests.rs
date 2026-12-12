@@ -55,7 +55,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     super::evaluation_worker::EvaluationBudget,
-    DriverDeps, WorkflowDriver, WorkspaceEvidence, WorkspaceWorkflowOperations,
+    DriverDeps, WorkflowDriver, WorkspaceCallContext, WorkspaceEvidence,
+    WorkspaceWorkflowOperations,
     ports::{
         AdmissionGeneration, ApprovedLaunch, LaunchAdmission, LaunchCheck, ManagedExecution,
         SignalScriptExecutor, TurnEvents,
@@ -630,6 +631,8 @@ struct Composed {
 pub(crate) struct FakeWorkspace {
     calls: RefCell<Vec<WorkflowWorkspaceCall>>,
     hold: RefCell<Option<oneshot::Receiver<()>>>,
+    sent: Cell<usize>,
+    uncertain_send: Cell<bool>,
 }
 
 #[async_trait(?Send)]
@@ -637,13 +640,44 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
     async fn execute(
         &self,
         call: &WorkflowWorkspaceCall,
-        _: &str,
-        _: &CancellationToken,
+        context: WorkspaceCallContext<'_>,
     ) -> ExecutionOperationResult<WorkspaceEvidence> {
         self.calls.borrow_mut().push(call.clone());
         let hold = self.hold.borrow_mut().take();
         if let Some(hold) = hold {
             let _ = hold.await;
+        }
+        if let WorkflowWorkspaceCall::SendMessage { recipients, .. } = call {
+            use garcon_contract::script_result::{
+                ScriptMessageEffect, ScriptMessageEffectStatus as Status,
+            };
+            let allowed = (context.dispatch_allowed)();
+            if allowed {
+                self.sent.set(self.sent.get() + 1);
+            }
+            return Ok(WorkflowWorkspaceResult::SendMessage {
+                recipients: recipients
+                    .iter()
+                    .enumerate()
+                    .map(|(index, chat_id)| {
+                        let (status, reason) = if !allowed {
+                            (Status::Rejected, Some("target-unavailable".into()))
+                        } else if index == 0 {
+                            (Status::Queued, None)
+                        } else if self.uncertain_send.get() {
+                            (Status::Unknown, Some("delivery-unknown".into()))
+                        } else {
+                            (Status::Rejected, Some("target-not-found".into()))
+                        };
+                        ScriptMessageEffect {
+                            chat_id: chat_id.clone(),
+                            status,
+                            reason,
+                        }
+                    })
+                    .collect(),
+            }
+            .into());
         }
         let WorkflowWorkspaceCall::ListChats { limit, offset, .. } = call else {
             return Err(revoked().into());

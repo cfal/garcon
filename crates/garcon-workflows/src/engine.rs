@@ -1403,6 +1403,37 @@ impl Engine {
                         })?;
                         self.complete_host_operation(index, attempt, value)
                     }
+                    WorkflowWorkspaceResult::SendMessage { recipients } => {
+                        if entry.checkpoint.is_some() {
+                            return Err(Rejection::new(
+                                DiagnosticCode::ObservationRejected,
+                                "A workspace send cannot carry a checkpoint.",
+                            ));
+                        }
+                        if result.has_uncertain_effect() {
+                            self.settle_problem(
+                                index,
+                                attempt,
+                                WorkflowOperationStatus::Unknown,
+                                "One or more workspace message deliveries are uncertain.",
+                            );
+                            return Ok(());
+                        }
+                        let recipients = serde_json::to_value(recipients)
+                            .ok()
+                            .and_then(|value| workspace_read_value(value, true, 8))
+                            .ok_or_else(|| {
+                                Rejection::new(
+                                    DiagnosticCode::ObservationRejected,
+                                    "Could not encode the message delivery receipts.",
+                                )
+                            })?;
+                        self.complete_host_operation(
+                            index,
+                            attempt,
+                            json!({"recipients": recipients}),
+                        )
+                    }
                     WorkflowWorkspaceResult::CaptureCheckpoint {
                         chat_id,
                         checkpoint_id,

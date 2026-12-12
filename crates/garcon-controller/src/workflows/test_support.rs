@@ -216,8 +216,7 @@ impl super::driver::WorkspaceWorkflowOperations for RefusingManagedExecution {
     async fn execute(
         &self,
         _: &garcon_contract::workflow_workspace::WorkflowWorkspaceCall,
-        _: &str,
-        _: &tokio_util::sync::CancellationToken,
+        _: super::driver::WorkspaceCallContext<'_>,
     ) -> garcon_interface::resources::ExecutorResult<super::driver::WorkspaceEvidence> {
         Err(garcon_base::domain_error::DomainError::new_validation(
             "Unexpected workflow workspace operation",

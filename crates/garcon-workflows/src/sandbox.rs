@@ -370,6 +370,13 @@ fn capture_function(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Function> {
                         source: host.source_ref(lua),
                     }
                 }
+                "send_message" if !host.bundle.semantics_version().is_v1() => {
+                    host.require_phase(lua, Phase::Run, &method)?;
+                    Request::Workspace {
+                        call: capture_send_message(lua, &host, &first, &second)?,
+                        source: host.source_ref(lua),
+                    }
+                }
                 "checkpoint" if !host.bundle.semantics_version().is_v1() => {
                     host.require_phase(lua, Phase::Run, "wf:checkpoint")?;
                     run_receiver(lua, &host, &receiver, "checkpoint")?;
@@ -504,6 +511,43 @@ fn capture_workspace_read(
                     .unwrap_or(CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT as u32),
             },
         }
+    };
+    call.is_valid().then_some(call).ok_or_else(invalid)
+}
+
+fn capture_send_message(
+    lua: &Lua,
+    host: &Host,
+    recipients: &LuaValue,
+    body: &LuaValue,
+) -> mlua::Result<WorkflowWorkspaceCall> {
+    let invalid = || {
+        host.located(
+            lua,
+            "send_message requires distinct chat IDs and a bounded nonempty message",
+        )
+    };
+    let recipients = match recipients {
+        LuaValue::String(chat) if chat.as_bytes().len() <= 32 => {
+            vec![ChatId::parse_str(&chat.to_str().map_err(|_| invalid())?).map_err(|_| invalid())?]
+        }
+        LuaValue::Table(_) => {
+            let ids = Converter::new(lua, Purpose::Data, &host.domain, 1024)
+                .value(recipients, 0)
+                .map_err(|_| invalid())?;
+            serde_json::from_value(ids).map_err(|_| invalid())?
+        }
+        _ => return Err(invalid()),
+    };
+    let LuaValue::String(body) = body else {
+        return Err(invalid());
+    };
+    if body.as_bytes().len() > garcon_contract::garcon_commands::GARCON_MESSAGE_BODY_MAX_BYTES {
+        return Err(invalid());
+    }
+    let call = WorkflowWorkspaceCall::SendMessage {
+        recipients,
+        body: body.to_str().map_err(|_| invalid())?.to_string(),
     };
     call.is_valid().then_some(call).ok_or_else(invalid)
 }
@@ -819,6 +863,10 @@ if host.workflow_v2 then
   end
   env.search_transcripts = function(query, options)
     capture("search_transcripts", nil, query, options)
+    return yield()
+  end
+  env.send_message = function(recipients, body)
+    capture("send_message", nil, recipients, body)
     return yield()
   end
 end

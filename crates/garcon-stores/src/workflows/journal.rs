@@ -852,6 +852,40 @@ pub(crate) fn settle_workspace(
     let call = workspace::call(&operation.action_id, &encoded)?;
     let settlement = workspace::settlement(&call, request)?;
     let fenced = state.archived || state.status != RunStatus::Active;
+    if request.result.has_uncertain_effect() {
+        if status == AttemptStatus::Unknown {
+            return Ok(SettleOutcome::AlreadySettled { status });
+        }
+        let reason = "One or more workspace message deliveries are uncertain.";
+        finish_attempt(db, key, AttemptStatus::Unknown, Some(reason), now)?;
+        let operation_status = if fenced {
+            WorkflowOperationStatus::Stopped
+        } else {
+            WorkflowOperationStatus::Unknown
+        };
+        set_operation_status(db, key.0, key.1, operation_status)?;
+        let (_, version) = append_event(
+            db,
+            key.0,
+            now,
+            Some(key.1),
+            &JournalEventKind::Unknown {
+                operation_id: key.1.into(),
+                attempt: key.2,
+                reason: reason.into(),
+                workspace_result: Some(request.result.clone()),
+            },
+            false,
+        )?;
+        return if fenced {
+            Ok(SettleOutcome::RecordedLate)
+        } else {
+            Ok(SettleOutcome::Recorded {
+                version,
+                checkpoint_id: None,
+            })
+        };
+    }
     if status == AttemptStatus::Unknown {
         return reconcile_settlement(db, changes, fenced, key, &settlement, now);
     }
@@ -1130,6 +1164,7 @@ pub(crate) fn settle(
                     operation_id: key.1.to_owned(),
                     attempt: key.2,
                     reason: reason.clone(),
+                    workspace_result: None,
                 },
                 false,
             )?;

@@ -11,7 +11,7 @@ mod snapshot;
 mod timers;
 mod workspace;
 #[cfg(test)]
-pub(crate) use workspace::WorkspaceEvidence;
+pub(crate) use workspace::{WorkspaceCallContext, WorkspaceEvidence};
 pub(crate) use workspace::{WorkspaceWorkflowAdapter, WorkspaceWorkflowOperations};
 
 use std::{

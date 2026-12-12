@@ -14,9 +14,9 @@ use crate::inter_agent_message_controller::{
     InterAgentMessageControllerOptions, InterAgentMessageRequest,
 };
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct InterAgentMessageComposition {
-    controller: OnceCell<Rc<InterAgentMessageController>>,
+    controller: Rc<OnceCell<Rc<InterAgentMessageController>>>,
 }
 
 impl InterAgentMessageComposition {

@@ -1,5 +1,121 @@
 use super::*;
 
+const SEND: &str = r#"
+local next_step = user_decision { name = "continue", prompt = "Continue?", choices = {{id="yes"}} }
+return workflow { name = "Send", run = function()
+  local delivery = send_message({"1700000000000001", "1700000000000002"}, "Synthetic message.")
+  next_step:ask({})
+  return {first = delivery.recipients[1].status, second = delivery.recipients[2].status}
+end }"#;
+
+#[test]
+fn a_partial_send_replays_ordered_receipts_without_sending_again() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness
+            .start_version(SEND, 0, WorkflowSemanticsVersion::V2)
+            .await;
+        harness.driver.wake(RUN);
+        let operations = harness
+            .until_operations("decision after send", |ops| {
+                pending_decisions(ops).len() == 1
+            })
+            .await;
+        assert_eq!(harness.workspace.sent.get(), 1);
+        let (harness, opened) = harness.restart().await;
+        harness.driver.recover(&opened).await;
+        harness
+            .decide(
+                &pending_decisions(&operations)[0].id,
+                "yes",
+                WorkflowData::new(),
+            )
+            .await;
+        let run = harness
+            .until_run("completion", |run| {
+                run.summary.status == RunStatus::Completed
+            })
+            .await;
+        assert_eq!(
+            run.terminal,
+            Some(RunTerminal::Completed {
+                result: json!({"first":"queued", "second":"rejected"})
+            })
+        );
+        assert_eq!(harness.workspace.sent.get(), 0);
+        assert_eq!(run.summary.budget.launches_used, 0);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn an_unknown_send_keeps_all_receipts_does_not_retry_or_advance() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.workspace.uncertain_send.set(true);
+        harness
+            .start_version(SEND, 0, WorkflowSemanticsVersion::V2)
+            .await;
+        harness.driver.wake(RUN);
+        let attempts = harness
+            .until_attempts("unknown delivery", |attempts| {
+                attempts
+                    .first()
+                    .is_some_and(|attempt| attempt.status == AttemptStatus::Unknown)
+            })
+            .await;
+        assert_eq!(attempts.len(), 1);
+        let events = harness.journal.events(RUN.into(), None).await.unwrap();
+        assert!(events.events.iter().any(|item| matches!(&item.event,
+            JournalEventKind::Unknown { workspace_result: Some(WorkflowWorkspaceResult::SendMessage { recipients }), .. }
+                if recipients.len() == 2
+                    && recipients[0].status == garcon_contract::script_result::ScriptMessageEffectStatus::Queued
+                    && recipients[1].status == garcon_contract::script_result::ScriptMessageEffectStatus::Unknown)));
+        assert!(pending_decisions(&harness.operations().await).is_empty());
+        assert_eq!(harness.workspace.sent.get(), 1);
+        let (harness, opened) = harness.restart().await;
+        harness.driver.recover(&opened).await;
+        harness.driver.wake(RUN);
+        until("driver idle after replay", || {
+            !harness.driver.passes.borrow().contains_key(RUN)
+        })
+        .await;
+        assert!(harness.workspace.calls.borrow().is_empty());
+        assert!(pending_decisions(&harness.operations().await).is_empty());
+        harness.close().await;
+    });
+}
+
+#[test]
+fn durable_stop_fences_a_send_waiting_for_destination_custody() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness
+            .start_version(SEND, 0, WorkflowSemanticsVersion::V2)
+            .await;
+        let (release, held) = oneshot::channel();
+        harness.workspace.hold.replace(Some(held));
+        harness.driver.wake(RUN);
+        until("the held delivery", || {
+            harness.workspace.calls.borrow().len() == 1
+        })
+        .await;
+        let fence = harness.driver.fence(RUN);
+        harness.stop().await;
+        harness.driver.cancel_workspace_call(RUN);
+        drop(fence);
+        release.send(()).unwrap();
+        until("driver idle after Stop", || {
+            !harness.driver.passes.borrow().contains_key(RUN)
+        })
+        .await;
+        assert_eq!(harness.workspace.sent.get(), 0);
+        assert!(pending_decisions(&harness.operations().await).is_empty());
+        assert_eq!(harness.run().await.summary.status, RunStatus::Stopped);
+        harness.close().await;
+    });
+}
+
 #[test]
 fn admission_only_records_one_charged_launch_without_waiting_for_the_terminal() {
     on_local(async {
