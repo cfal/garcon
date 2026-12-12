@@ -18,6 +18,7 @@ export interface LiveCodexProtocolProbe {
   readTurnClients(): Promise<Map<string, number>>;
   readClientExits(): Promise<Map<number, number>>;
   waitForApprovalRequest(count?: number): Promise<string>;
+  waitForTurnCompletion(timeoutMs: number): Promise<void>;
 }
 
 export interface LiveCodexApprovalRequest {
@@ -30,7 +31,7 @@ export interface LiveCodexApprovalRequest {
 }
 
 interface LiveCodexProbeEntry {
-  type: 'approval-request' | 'command-item' | 'completed-command-item' | 'approval-resolved' | 'turn-started' | 'client-exit';
+  type: 'approval-request' | 'command-item' | 'completed-command-item' | 'approval-resolved' | 'turn-started' | 'turn-completed' | 'client-exit';
   approvalIndex?: number;
   method?: string;
   requestIdDigest?: string;
@@ -63,7 +64,7 @@ async function readProbeEntries(path: string): Promise<LiveCodexProbeEntry[]> {
 
 export function createLiveCodexProtocolProbe(
   serverEnvironment: Record<string, string>,
-  options: { chatIdSteerAfterCommandStarts?: readonly string[] } = {},
+  options: { chatIdSteerAfterCommandStarts?: readonly string[]; observeTerminal?: boolean } = {},
 ): LiveCodexProtocolProbe {
   const realBinary = serverEnvironment.GARCON_CODEX_CLI;
   if (!realBinary) throw new Error('Live Codex protocol probe requires the Codex binary.');
@@ -99,6 +100,7 @@ exec "$GARCON_LIVE_CODEX_BUN_BINARY" "$GARCON_LIVE_CODEX_FORWARDER" "$@"
       serverEnvironment.GARCON_LIVE_CODEX_FORWARDER = FORWARDER_PATH;
       serverEnvironment.GARCON_LIVE_CODEX_REAL_BINARY = realBinary;
       serverEnvironment.GARCON_LIVE_CODEX_APPROVAL_PATH = approvalPath;
+      if (options.observeTerminal) serverEnvironment.GARCON_LIVE_CODEX_OBSERVE_TERMINAL = '1';
       if (options.chatIdSteerAfterCommandStarts?.length) {
         serverEnvironment.GARCON_LIVE_CODEX_CHAT_ID_STEER_GATES = JSON.stringify(options.chatIdSteerAfterCommandStarts);
       }
@@ -149,6 +151,14 @@ exec "$GARCON_LIVE_CODEX_BUN_BINARY" "$GARCON_LIVE_CODEX_FORWARDER" "$@"
         await Bun.sleep(25);
       }
       throw new Error('Timed out waiting for a live Codex approval request.');
+    },
+    async waitForTurnCompletion(timeoutMs) {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if ((await readProbeEntries(approvalPath)).some(entry => entry.type === 'turn-completed')) return;
+        await Bun.sleep(25);
+      }
+      throw new Error('Timed out waiting for a live Codex terminal frame.');
     },
   };
 }

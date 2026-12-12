@@ -83,6 +83,9 @@ function observe(line: string, end: string): void {
       type: 'turn-started', threadId: params.threadId, pid: child.pid,
     })}\n`);
   }
+  if (process.env.GARCON_LIVE_CODEX_OBSERVE_TERMINAL === '1' && message.method === 'turn/completed') {
+    appendFileSync(approvalPath, `${JSON.stringify({ type: 'turn-completed' })}\n`);
+  }
   if (
     message.method === 'serverRequest/resolved'
     && (typeof params.requestId === 'string' || typeof params.requestId === 'number')

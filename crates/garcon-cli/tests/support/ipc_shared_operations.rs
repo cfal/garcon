@@ -32,47 +32,41 @@ pub(super) async fn invoke(
     input: &str,
 ) -> Result<()> {
     let raw_operation = match operation {
+        "steer" => Some((Method::POST, "/api/v1/chats/steer")),
         "stale-schedule-delete" => Some((Method::DELETE, "/api/v1/scheduled-prompts")),
         "malformed-ticket" => Some((Method::POST, "/api/v1/tickets/mutate")),
         "unlisted-password-change" => Some((Method::PATCH, "/api/v1/auth/password")),
         "unlisted-effective-generation" => Some((Method::GET, "/api/v1/app/generation/effective")),
         _ => None,
     };
-    let raw_endpoint = if raw_operation.is_some() {
+    let value = if let Some((method, path)) = raw_operation {
+        let input: RawBody = from_str(input)?;
         let endpoint = Endpoint::resolve(Path::new(config), kind).await?;
         let generation = endpoint.connect(None).await?.generation;
-        Some((endpoint, generation))
+        let instance = match (operation, input.instance) {
+            ("steer", Some(instance)) => instance,
+            (_, instance) => {
+                let client = discover_client(config, runtime).await?;
+                instance.unwrap_or_else(|| client.server_instance_id().to_owned())
+            }
+        };
+        raw_request(&endpoint, generation, method, path, &instance, input.body).await?
     } else {
-        None
+        let client = discover_client(config, runtime).await?;
+        shipped_operation(&client, operation, input).await?
     };
+    super::report(value)?;
+    Ok(())
+}
+
+async fn discover_client(config: &str, runtime: RuntimeSelection) -> Result<GarconClient> {
     let discovered = discover_runtime(RuntimeDiscoveryOptions {
         config_dir: config,
         runtime,
         signal: None,
     })
     .await?;
-    let client = GarconClient::new(discovered.connection);
-    let value = if let (Some((method, path)), Some((endpoint, generation))) =
-        (raw_operation, raw_endpoint)
-    {
-        let input: RawBody = from_str(input)?;
-        raw_request(
-            &endpoint,
-            generation,
-            method,
-            path,
-            input
-                .instance
-                .as_deref()
-                .unwrap_or(client.server_instance_id()),
-            input.body,
-        )
-        .await?
-    } else {
-        shipped_operation(&client, operation, input).await?
-    };
-    super::report(value)?;
-    Ok(())
+    Ok(GarconClient::new(discovered.connection))
 }
 
 fn response(value: impl Serialize) -> Result<Value> {

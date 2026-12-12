@@ -13,7 +13,10 @@ use garcon_base::{
     event_loop_stalls::ActivityTracker,
 };
 use garcon_cases::{CaseError, replay, unknown};
-use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::{
+    error_codes::ErrorCode,
+    script_permissions::{CliDefaults, CliPermissions},
+};
 use garcon_link::{
     cli_protocol::{CLI_REPLY_BYTES, CLI_SMALL_REPLY_BYTES, CliHttpRequest},
     message_session::{SessionError, SessionSocket},
@@ -116,6 +119,56 @@ fn record_guard() -> (Rc<RefCell<Option<RpcReplyGuard>>>, GuardRpcReply) {
             writable.replace(Some(guard));
         }),
     )
+}
+
+#[tokio::test]
+async fn forwarded_steer_queue_fallback_is_denied_before_the_route_is_invoked() {
+    LocalSet::new()
+        .run_until(async {
+            let calls = Rc::new(Cell::new(0));
+            let service = dispatcher(Fixture({
+                let calls = calls.clone();
+                move |_: CliHttpRequest, _: DelegatedCliContext| {
+                    calls.set(calls.get() + 1);
+                    async { Some(response(200, "{}", None)) }
+                }
+            }));
+            let bulk = endpoint(RpcLane::Bulk, "bulk");
+            let control: CliPermissions = serde_json::from_value(json!({
+                "mode":"custom", "rules":{"control":"allow", "execution":"deny"}
+            }))
+            .unwrap();
+            let access = access(&bulk).with_effective_permissions(Rc::new(move || {
+                Ok(control.resolve(&CliDefaults::default(), false))
+            }));
+            let steer = "POST /api/v1/chats/steer";
+            let body = |policy: &str| {
+                json!({
+                    "chatId": "1234567890123456",
+                    "transcriptViewId": "synthetic-view",
+                    "clientRequestId": "synthetic-request",
+                    "clientMessageId": "synthetic-message",
+                    "content": "Synthetic steering input",
+                    "whenTurnUnavailable": policy,
+                })
+            };
+            let error = service
+                .request(&request(steer, body("queue")), &access, &discard_guard())
+                .await
+                .unwrap_err();
+            assert_eq!(code(error.as_ref()), ErrorCode::CLI_ACCESS_DENIED);
+            assert_eq!(calls.get(), 0);
+            assert_eq!(
+                service
+                    .request(&request(steer, body("reject")), &access, &discard_guard(),)
+                    .await
+                    .unwrap()
+                    .status,
+                200
+            );
+            assert_eq!(calls.get(), 1);
+        })
+        .await;
 }
 
 #[tokio::test]

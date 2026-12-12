@@ -1,16 +1,23 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import type { SteerCommandRequest } from '../../../contract/chat-command-contracts.js';
 import { userContents } from '../../support/chat-assertions.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
-import { cliConnectionArguments, spawnCli, withCliFixture } from '../../support/cli-fixture.js';
+import { cliConfigDir, cliConnectionArguments, setExecutorCliPolicy, spawnCli, withCliFixture } from '../../support/cli-fixture.js';
+import { withTimeout } from '../../support/deferred.js';
+import { controllerToWorkerDirection } from '../../support/executor-bulk-fixture.js';
+import { executionBackend } from '../../support/execution-backend.js';
+import { invokeCliProbe } from '../../support/ipc-cli-probe.js';
 import { expectFinished, LIVE_TURN_TIMEOUT_MS } from '../../support/live-agent.js';
 import { liveCodexStartRequest } from '../../support/live-codex.js';
+import { createLiveCodexProtocolProbe } from '../../support/live-codex-protocol-probe.js';
 import {
   startScriptedCodexTestEnvironment,
   type ScriptedCodexTestEnvironment,
 } from '../../support/scripted-codex.js';
+import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const WORKSPACE = 'cli-scripted-steer';
@@ -139,6 +146,111 @@ describe('scripted Codex CLI steering', () => {
       prepareWorkspace: testEnvironment.prepareWorkspace,
       namedWorkspace: WORKSPACE,
     });
+  }, 120_000);
+
+  test.skipIf(executionBackend() === 'local')('forwarded Steer cannot queue into a settling or idle bypass chat', async () => {
+    if (!environment) throw new Error('Scripted Codex environment was not initialized.');
+    const backend = executionBackend();
+    if (backend === 'local') throw new Error('Expected a remote executor lane.');
+    const { model, prepareWorkspace } = environment;
+    const serverEnvironment = { ...environment.serverEnvironment };
+    const protocol = createLiveCodexProtocolProbe(serverEnvironment, { observeTerminal: true });
+    const prompt = marker('QUEUE_GUARD_PROMPT');
+    const requestCursor = model.markRequests();
+    const held = model.scriptHeldTurn([codexAssistantMessage(marker('QUEUE_GUARD_REPLY'))]);
+    let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
+    try {
+      await withCliFixture('garcon-cli-steer-queue-denied', async fixture => {
+        const { client, executionDirs } = fixture;
+        const policy = await setExecutorCliPolicy(client, client.executorId, {
+          mode: 'custom', scope: 'this-executor', rules: { control: 'allow', execution: 'deny' },
+        });
+        expect(policy.effectiveCliPermissions.rules).toMatchObject({ control: 'allow', execution: 'deny' });
+        const chatId = fixture.newChatId();
+        const cursor = client.markEvents();
+        const started = await client.startChat(liveCodexStartRequest({
+          chatId, projectPath: executionDirs.project, command: prompt, permissionMode: 'bypassPermissions',
+        }));
+        if (!started.turnId) throw new Error('Codex start did not return a turn identity.');
+        await withTimeout(held.requested, LIVE_TURN_TIMEOUT_MS, () => 'Codex did not enter the held turn');
+        const before = await client.getChatSnapshot(chatId);
+        expect(before.chat).toMatchObject({ agentId: 'codex', permissionMode: 'bypassPermissions' });
+        expect(before.processingPhase).toBe('running');
+        if (before.transcript.availability !== 'available') throw new Error('Expected a bound transcript.');
+
+        const steer: SteerCommandRequest = {
+          chatId, transcriptViewId: before.transcript.transcriptViewId,
+          clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+          content: marker('FORWARDED_QUEUE_FALLBACK'), whenTurnUnavailable: 'queue',
+        };
+        const invoke = (role: 'executor' | 'controller', input: SteerCommandRequest) => invokeCliProbe<{
+          status: number; body: unknown;
+        }>(cliConfigDir(fixture, role), role, 'steer', {
+          instance: before.control.serverInstanceId, body: JSON.stringify(input),
+        }, 5_000);
+        const assertDenied = async (phase: string, input: SteerCommandRequest) => {
+          const result = await invoke('executor', input);
+          expect(result, phase).toMatchObject({ status: 403, body: {
+            errorCode: 'CLI_ACCESS_DENIED', error: 'Forwarded CLI steering cannot queue input', retryable: false,
+          } });
+          expect(await client.getExecutionControl(chatId)).toEqual(before.control);
+          expect(userContents((await client.getMessages(chatId)).messages)).toEqual([prompt]);
+        };
+        const terminals = () => client.eventsSince(cursor).flatMap(event =>
+          (event.type === 'agent-run-finished' || event.type === 'agent-run-failed') && event.chatId === chatId
+            ? [event.turnId] : [],
+        );
+
+        expect(proxy?.activeConnectionIds).toEqual([1, 2]);
+        const primary = proxy!.capture(1);
+        primary.hold(controllerToWorkerDirection(backend) === 'toTarget' ? 'fromTarget' : 'toTarget');
+        try {
+          held.release();
+          await protocol.waitForTurnCompletion(7_000);
+          expect(terminals()).toEqual([]);
+          expect((await client.getChatSnapshot(chatId, 0)).processingPhase).toBe('running');
+          await assertDenied('settling', steer);
+        } finally {
+          primary.restore();
+        }
+
+        expectFinished((await client.waitForTurnTerminal(chatId, started.turnId, { afterIndex: cursor })).type);
+        await client.waitForProcessing(chatId, false, { afterIndex: cursor });
+        await assertDenied('idle', {
+          ...steer, clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+        });
+        const strict = await invoke('executor', { ...steer, whenTurnUnavailable: 'reject' });
+        expect(strict).toMatchObject({ status: 409, body: { errorCode: 'STEER_TURN_UNAVAILABLE' } });
+        expect(await client.getExecutionControl(chatId)).toEqual(before.control);
+        await client.ping();
+        expect(terminals()).toEqual([started.turnId]);
+        expect(model.requestsSince(requestCursor)).toHaveLength(1);
+        model.assertSettled();
+
+        await client.pauseQueue(chatId);
+        expect(await invoke('controller', { ...steer, clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID() }))
+          .toMatchObject({ status: 202, body: { delivery: 'queued' } });
+        const browserSteer = { ...steer, clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+          content: marker('BROWSER_QUEUED_STEER') };
+        expect(await client.steer(browserSteer)).toMatchObject({ delivery: 'queued' });
+        expect((await client.getExecutionControl(chatId)).queue.entries.map(entry => entry.content))
+          .toEqual([steer.content, browserSteer.content]);
+      }, {
+        serverEnvironment,
+        async prepareWorkspace(directories) {
+          await prepareWorkspace(directories);
+          await protocol.prepareWorkspace(directories);
+        },
+        async interceptExecutorConnection(url) {
+          proxy = await tcpLinkProxy(url);
+          return proxy.url;
+        },
+      });
+    } finally {
+      held.release();
+      model.reset();
+      await proxy?.close();
+    }
   }, 120_000);
 });
 
