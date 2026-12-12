@@ -18,6 +18,7 @@ use crate::{
     start_commands::StartCommands,
     workflow_control::{
         WorkflowControlFence, WorkflowControlGuard, WorkflowControlIdentity, WorkflowControlTarget,
+        require_workflow_conversation,
     },
 };
 
@@ -140,7 +141,12 @@ fn assert_workflow_prompt(
     {
         return Err(stale_workflow_prompt().into());
     }
-    Ok(())
+    require_workflow_conversation(
+        &start.directory,
+        &chat.agent_id,
+        chat.executor_id.as_deref(),
+        &chat.model,
+    )
 }
 
 #[async_trait(?Send)]
