@@ -13,4 +13,5 @@ workspace = true
 garcon-contract.workspace = true
 memchr.workspace = true
 mlua.workspace = true
+serde.workspace = true
 serde_json.workspace = true

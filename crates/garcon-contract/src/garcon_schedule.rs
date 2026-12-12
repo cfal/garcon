@@ -72,10 +72,24 @@ pub fn parse_garcon_schedule(content: &str) -> Option<GarconScheduleCommand> {
         &["in", "at", "every", "until", "busy"],
     )?;
     let a = &envelope.attributes;
-    let delay = a.get("in");
-    let at = a.get("at");
-    let every = a.get("every");
-    let until = a.get("until");
+    parse_garcon_schedule_fields(
+        a.get("in").map(String::as_str),
+        a.get("at").map(String::as_str),
+        a.get("every").map(String::as_str),
+        a.get("until").map(String::as_str),
+        a.get("busy").map(String::as_str),
+        &envelope.body,
+    )
+}
+
+pub fn parse_garcon_schedule_fields(
+    delay: Option<&str>,
+    at: Option<&str>,
+    every: Option<&str>,
+    until: Option<&str>,
+    busy: Option<&str>,
+    body: &str,
+) -> Option<GarconScheduleCommand> {
     if delay.is_some() && at.is_some()
         || every.is_none() && (delay.is_none() && at.is_none() || until.is_some())
     {
@@ -89,7 +103,7 @@ pub fn parse_garcon_schedule(content: &str) -> Option<GarconScheduleCommand> {
         Some(until) => Some(parse_garcon_schedule_instant(until)?),
         None => None,
     };
-    let busy_behavior = match a.get("busy").map(String::as_str) {
+    let busy_behavior = match busy {
         None | Some("queue") => ScheduledPromptBusyBehavior::Queue,
         Some("skip") => ScheduledPromptBusyBehavior::Skip,
         _ => return None,
@@ -107,7 +121,7 @@ pub fn parse_garcon_schedule(content: &str) -> Option<GarconScheduleCommand> {
     } else {
         ScheduleForChatFirstRun::AfterInterval
     };
-    let action = garcon_schedule_action_content(&envelope.body);
+    let action = garcon_schedule_action_content(body);
     if utf16::len(&action) > SCHEDULED_PROMPT_MAX_LENGTH
         || !scheduled_prompt_fits_rendered_limit(&action, None).ok()?
     {
@@ -119,7 +133,7 @@ pub fn parse_garcon_schedule(content: &str) -> Option<GarconScheduleCommand> {
         interval_minutes,
         end_at_utc,
         busy_behavior,
-        body: envelope.body,
+        body: body.to_owned(),
     })
 }
 

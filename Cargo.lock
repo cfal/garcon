@@ -1815,6 +1815,7 @@ dependencies = [
  "garcon-contract",
  "memchr",
  "mlua",
+ "serde",
  "serde_json",
 ]
 

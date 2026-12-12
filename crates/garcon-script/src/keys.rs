@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use mlua::{Table, Value as LuaValue};
+use mlua::{LuaString, Table, Value as LuaValue};
 
 pub enum EntriesError {
     TooMany,
@@ -9,7 +9,7 @@ pub enum EntriesError {
 
 enum KeyOrder {
     Number(f64, i64),
-    Text(Vec<u8>),
+    Text(LuaString),
     Boolean(bool),
     Unordered(u8),
 }
@@ -19,7 +19,7 @@ impl KeyOrder {
         match key {
             LuaValue::Integer(number) => KeyOrder::Number(*number as f64, *number),
             LuaValue::Number(number) => KeyOrder::Number(*number, 0),
-            LuaValue::String(text) => KeyOrder::Text(text.as_bytes().to_vec()),
+            LuaValue::String(text) => KeyOrder::Text(text.clone()),
             LuaValue::Boolean(flag) => KeyOrder::Boolean(*flag),
             LuaValue::Function(_) => KeyOrder::Unordered(0),
             LuaValue::LightUserData(_) => KeyOrder::Unordered(1),
@@ -44,7 +44,7 @@ impl KeyOrder {
             (KeyOrder::Number(left, left_integer), KeyOrder::Number(right, right_integer)) => {
                 left.total_cmp(right).then(left_integer.cmp(right_integer))
             }
-            (KeyOrder::Text(left), KeyOrder::Text(right)) => left.cmp(right),
+            (KeyOrder::Text(left), KeyOrder::Text(right)) => left.as_bytes().cmp(&right.as_bytes()),
             (KeyOrder::Boolean(left), KeyOrder::Boolean(right)) => left.cmp(right),
             _ => self.rank().cmp(&other.rank()),
         }

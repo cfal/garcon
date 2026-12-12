@@ -4,15 +4,14 @@ use garcon_contract::{
         is_signal_name,
     },
     script::{
-        SCRIPT_MAX_CALLS, SCRIPT_MAX_PREFIX_BYTES, SCRIPT_MAX_STEP_BYTES, SCRIPT_MAX_VALUE_BYTES,
+        SCRIPT_MAX_CALLS, SCRIPT_MAX_EMITTED_BYTES, SCRIPT_MAX_STEP_BYTES, SCRIPT_MAX_VALUE_BYTES,
         ScriptProfile, ScriptReturn, ScriptStepReply, ScriptStepRequest, object_depth_is_valid,
         script_fits_encoded,
     },
 };
 use garcon_js::json::Opaque;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use serde_json::value::RawValue;
 
 const MAX_SCRIPT_ERROR_BYTES: usize = 1024;
 
@@ -40,43 +39,12 @@ fn decode<T: DeserializeOwned>(payload: &Opaque) -> Result<T, InvalidScriptStep>
     serde_json::from_str(json).map_err(|_| InvalidScriptStep)
 }
 
-#[derive(Deserialize)]
-struct WireProfile<'a> {
-    #[serde(borrow)]
-    profile: &'a RawValue,
-}
-
-#[derive(Deserialize)]
-struct WireCall<'a> {
-    #[serde(borrow)]
-    call: &'a RawValue,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TagOnly {
-    #[serde(rename = "kind")]
-    _kind: serde::de::IgnoredAny,
-}
-
-fn check_tag_only(raw: &RawValue) -> Result<(), InvalidScriptStep> {
-    serde_json::from_str::<TagOnly>(raw.get())
-        .map(|_| ())
-        .map_err(|_| InvalidScriptStep)
-}
-
 pub fn encode_request(request: &ScriptStepRequest) -> Result<Opaque, InvalidScriptStep> {
     encode(request)
 }
 
 pub fn decode_request(payload: &Opaque) -> Result<ScriptStepRequest, InvalidScriptStep> {
-    let request: ScriptStepRequest = decode(payload)?;
-    if matches!(request.profile, ScriptProfile::EmitOnly) {
-        let raw: WireProfile<'_> =
-            serde_json::from_str(json_text(payload)?).map_err(|_| InvalidScriptStep)?;
-        check_tag_only(raw.profile)?;
-    }
-    Ok(request)
+    decode(payload)
 }
 
 pub fn encode_reply(reply: &ScriptStepReply) -> Result<Opaque, InvalidScriptStep> {
@@ -113,11 +81,6 @@ impl ScriptReplyShape {
         if !self.accepts(&reply) {
             return Err(InvalidScriptStep);
         }
-        if matches!(reply, ScriptStepReply::Need { .. }) {
-            let raw: WireCall<'_> =
-                serde_json::from_str(json_text(payload)?).map_err(|_| InvalidScriptStep)?;
-            check_tag_only(raw.call)?;
-        }
         Ok(reply)
     }
 
@@ -148,7 +111,7 @@ impl ScriptReplyShape {
             }
             (ReplyProfile::EmitOnly, ScriptStepReply::Emitted { items }) => {
                 items.len() <= WORKFLOW_SIGNALS_PER_MESSAGE_MAX
-                    && script_fits_encoded(items, SCRIPT_MAX_PREFIX_BYTES)
+                    && script_fits_encoded(items, SCRIPT_MAX_EMITTED_BYTES)
                     && items.iter().all(|item| {
                         is_signal_name(&item.name)
                             && is_item_key(&item.key)

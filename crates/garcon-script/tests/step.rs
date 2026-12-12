@@ -112,3 +112,251 @@ fn emit_batches_are_ordered_snapshots_and_discarded_on_failure() {
         }
     ));
 }
+
+#[test]
+fn rejects_forged_profile_and_call_fields_without_changing_the_public_shapes() {
+    use serde_json::{from_str, json, to_value};
+
+    assert_eq!(
+        to_value(ScriptCall::ChatId).unwrap(),
+        json!({"kind":"chat_id"})
+    );
+    assert_eq!(
+        to_value(ScriptProfile::EmitOnly).unwrap(),
+        json!({"kind":"emitOnly"})
+    );
+    for source in [
+        r#"{"kind":"chat_id","origin":"forged"}"#,
+        r#"{"kind":"stop_agent","chat_id":"1700000000000001","remove":false,"origin":"forged"}"#,
+        r#"{"kind":"children","limit":2,"offset":0,"origin":"forged"}"#,
+        r#"{"kind":"list_chats","limit":2,"offset":0,"executorId":"forged"}"#,
+        r#"{"kind":"ticket_read","payload":{"action":"list","query":{}},"origin":"forged"}"#,
+        r#"{"kind":"chat_id","kind":"chat_id"}"#,
+    ] {
+        assert!(from_str::<ScriptCall>(source).is_err(), "{source}");
+    }
+    for source in [
+        r#"{"kind":"emitOnly","persist":{"x":true}}"#,
+        r#"{"kind":"emitOnly","args":{}}"#,
+        r#"{"kind":"interactive","persist":null}"#,
+        r#"{"kind":"interactive","persist":{"x":null}}"#,
+        r#"{"kind":"interactive","persist":{"x":[null]}}"#,
+        r#"{"kind":"interactive","args":{"x":{"nested":null}}}"#,
+        r#"{"kind":"interactive","origin":"forged"}"#,
+    ] {
+        assert!(from_str::<ScriptProfile>(source).is_err(), "{source}");
+    }
+}
+
+fn assert_failed(request: &ScriptStepRequest, code: ScriptErrorCode) {
+    let result = step(request, &Interrupt::new());
+    assert!(
+        matches!(result, ScriptStepReply::Failed { code: actual, .. } if actual == code),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn invalid_host_arguments_and_refusal_do_not_resume_a_pcall() {
+    for source in [
+        "pcall(chat_id, nil); return true",
+        "pcall(stop_agent, '1700000000000001', {remove='true'}); return true",
+        "pcall(stop_agent, '1700000000000001', {sender_id='forged'}); return true",
+        "return send_message({'1700000000000001', '1700000000000001'}, 'hello')",
+        "return children({limit=1.0})",
+        "return start_agent({agent_id='claude', prompt='hi'})",
+        "return schedule({after='2m', at='2030-01-01T00:00:00Z'})",
+        "return tickets.create({title='test', assignee=tickets.clear})",
+        "return tickets.update({ticket_id='G-1', expected_revision=1, patch={title=tickets.clear}})",
+        "return tickets.read({ticketId='G-1'})",
+    ] {
+        assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
+    }
+    let mut request = request("local _ = xpcall(chat_id, function() return true end); return true");
+    for (outcome, code) in [
+        (
+            ScriptOutcome::Refused {
+                message: "Synthetic refusal".into(),
+            },
+            ScriptErrorCode::HostRefused,
+        ),
+        (
+            ScriptOutcome::Unknown {
+                message: "Synthetic uncertainty".into(),
+            },
+            ScriptErrorCode::HostUnknown,
+        ),
+    ] {
+        request.answers = vec![answer(outcome)];
+        assert_failed(&request, code);
+    }
+}
+
+#[test]
+fn replay_prefix_checks_position_length_remaining_answers_and_limits() {
+    let successful = answer(ScriptOutcome::Success(ScriptCallResult::ChatId {
+        chat_id: "1700000000000001".into(),
+    }));
+    let mut script = request("return");
+    script.answers = vec![successful.clone()];
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
+    script.source = "return chat_id()".into();
+    script.answers[0].index = 1;
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
+    script.answers = vec![successful.clone()];
+    script.answers[0].outcome =
+        ScriptOutcome::Success(ScriptCallResult::SendMessage { recipients: vec![] });
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
+
+    script.source = "for i=1,17 do chat_id() end".into();
+    script.answers = (0..16)
+        .map(|index| ScriptAnswer {
+            index,
+            ..successful.clone()
+        })
+        .collect();
+    assert_failed(&script, ScriptErrorCode::InvalidArgument);
+    script.source = "for i=1,16 do chat_id() end".into();
+    assert_eq!(
+        step(&script, &Interrupt::new()),
+        ScriptStepReply::Done {
+            result: ScriptReturn::Silent,
+            persist: None
+        }
+    );
+    script.answers.push(ScriptAnswer {
+        index: 16,
+        ..successful
+    });
+    assert_failed(&script, ScriptErrorCode::InvalidArgument);
+
+    let large = answer(ScriptOutcome::Unknown {
+        message: "x".repeat(60 << 10),
+    });
+    script.answers = (0..5)
+        .map(|index| ScriptAnswer {
+            index,
+            ..large.clone()
+        })
+        .collect();
+    assert_failed(&script, ScriptErrorCode::InvalidArgument);
+
+    script.answers.clear();
+    script.source = "\u{0}".repeat((64 << 10) + 1);
+    assert_failed(&script, ScriptErrorCode::InvalidArgument);
+}
+
+#[test]
+fn the_whole_chunk_is_compiled_before_any_call_and_error_text_stays_private() {
+    let result = step(&request("chat_id()\nlocal = 'secret'"), &Interrupt::new());
+    assert!(
+        matches!(result, ScriptStepReply::Failed {
+        code: ScriptErrorCode::LuaSyntax, line: Some(2), ref message,
+    } if !message.contains("secret")),
+        "{result:?}"
+    );
+    let result = step(&request("error('synthetic secret')"), &Interrupt::new());
+    assert!(
+        matches!(result, ScriptStepReply::Failed {
+        code: ScriptErrorCode::LuaRuntime, line: Some(1), ref message,
+    } if !message.contains("secret")),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn hostile_values_and_ambient_capabilities_do_not_cross_the_sandbox() {
+    for source in [
+        "local t = {}; t.t = t; return t",
+        "return {[2]=true}",
+        "return {1, a=2}",
+        "return {v=math.huge}",
+        "return {v=string.char(255)}",
+        "return tickets.clear",
+        "return {v=function() end}",
+    ] {
+        assert_failed(&request(source), ScriptErrorCode::InvalidResult);
+    }
+    let source = "assert(io==nil and os==nil and debug==nil and require==nil and load==nil and coroutine==nil and package==nil and math.random==nil and string.dump==nil and _G==nil); return false";
+    assert_eq!(
+        step(&request(source), &Interrupt::new()),
+        ScriptStepReply::Done {
+            result: ScriptReturn::Value(ScriptValue::Bool(false)),
+            persist: None,
+        }
+    );
+    assert_failed(
+        &request("return string.format('%p', {})"),
+        ScriptErrorCode::LuaRuntime,
+    );
+    assert_failed(
+        &request("return string.find('aaa', 'a+')"),
+        ScriptErrorCode::LuaRuntime,
+    );
+}
+
+#[test]
+fn state_is_fresh_on_replay_and_root_writes_cannot_be_hidden() {
+    use garcon_contract::script::ScriptObject;
+    use serde_json::json;
+    let mut script = request(
+        "persist.n=(persist.n or 0)+1; chat_id(); return {n=persist.n, empty=persist.empty, array={}}",
+    );
+    script.profile = ScriptProfile::Interactive {
+        persist: Some(serde_json::from_value::<ScriptObject>(json!({"empty":{}})).unwrap()),
+        args: None,
+    };
+    assert!(matches!(
+        step(&script, &Interrupt::new()),
+        ScriptStepReply::Need { index: 0, .. }
+    ));
+    script
+        .answers
+        .push(answer(ScriptOutcome::Success(ScriptCallResult::ChatId {
+            chat_id: "1700000000000001".into(),
+        })));
+    let expected = ScriptStepReply::Done {
+        result: ScriptReturn::Value(
+            serde_json::from_value(json!({"n":1,"empty":{},"array":[]})).unwrap(),
+        ),
+        persist: Some(serde_json::from_value(json!({"n":1,"empty":{}})).unwrap()),
+    };
+    assert_eq!(step(&script, &Interrupt::new()), expected);
+    assert_eq!(step(&script, &Interrupt::new()), expected);
+    script.answers.clear();
+    script.source = "local prior = persist; pcall(function() persist={} end); pcall(function() persist=prior end); return true".into();
+    assert_failed(&script, ScriptErrorCode::InvalidPersist);
+}
+
+#[test]
+fn emit_only_has_no_host_operations_and_enforces_batch_size() {
+    let mut script = request(
+        "assert(chat_id == nil and start_agent == nil and tickets == nil and persist == nil); return true",
+    );
+    script.profile = ScriptProfile::EmitOnly;
+    assert_eq!(
+        step(&script, &Interrupt::new()),
+        ScriptStepReply::Emitted { items: vec![] }
+    );
+    script.source = "emit_signal('finding', 'k1', {}); chat_id()".into();
+    assert_failed(&script, ScriptErrorCode::LuaRuntime);
+    script.source = "for i=1,65 do emit_signal('finding', tostring(i), {}) end".into();
+    assert_failed(&script, ScriptErrorCode::ResultTooLarge);
+    script.source = "local text = ('x'):sub(1,1); for _=1,13 do text=text..text end; for i=1,64 do emit_signal('finding', tostring(i), {text=text}) end".into();
+    assert_failed(&script, ScriptErrorCode::ResultTooLarge);
+}
+
+#[test]
+fn cancellation_and_instruction_budget_survive_protected_calls() {
+    let script = request("while true do pcall(function() for i=1,1000 do end end) end");
+    assert_failed(&script, ScriptErrorCode::InstructionLimit);
+    let cancelled = Interrupt::new();
+    cancelled.cancel();
+    assert!(matches!(
+        step(&script, &cancelled),
+        ScriptStepReply::Failed {
+            code: ScriptErrorCode::Cancelled,
+            ..
+        }
+    ));
+}

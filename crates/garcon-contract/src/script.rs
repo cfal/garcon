@@ -1,9 +1,11 @@
 use std::io::{self, Write};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
+mod operations;
 mod value;
+pub use operations::*;
 pub use value::{ScriptObject, ScriptValue, object_depth_is_valid};
 
 pub const SCRIPT_VERSION: u32 = 1;
@@ -11,6 +13,7 @@ pub const SCRIPT_MAX_CALLS: usize = 16;
 pub const SCRIPT_MAX_SOURCE_BYTES: usize = 64 << 10;
 pub const SCRIPT_MAX_VALUE_BYTES: usize = 64 << 10;
 pub const SCRIPT_MAX_PREFIX_BYTES: usize = 256 << 10;
+pub const SCRIPT_MAX_EMITTED_BYTES: usize = 256 << 10;
 pub const SCRIPT_MAX_STEP_BYTES: usize = 512 << 10;
 pub const SCRIPT_MAX_DEPTH: usize = 32;
 
@@ -27,12 +30,36 @@ pub struct ScriptStepRequest {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ScriptProfile {
     Interactive {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
         persist: Option<ScriptObject>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
         args: Option<ScriptObject>,
     },
+    #[serde(deserialize_with = "empty_variant")]
     EmitOnly,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmptyVariant {}
+
+fn empty_variant<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
+    let EmptyVariant {} = EmptyVariant::deserialize(deserializer)?;
+    Ok(())
+}
+
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -103,7 +130,28 @@ pub enum ScriptErrorCode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ScriptCall {
+    #[serde(deserialize_with = "empty_variant")]
     ChatId,
+    StartAgent(Box<ScriptStartAgent>),
+    ResumeAgent(ScriptResumeAgent),
+    StopAgent(ScriptStopAgent),
+    SendMessage(ScriptSendMessage),
+    Schedule(ScriptSchedule),
+    Children {
+        limit: u32,
+        offset: u64,
+    },
+    ListChats(crate::workspace_reads::ListChatsRequest),
+    TicketWrite {
+        #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
+        reference: Option<String>,
+        payload: crate::ticket_commands::MarkupTicketMutationPayload,
+    },
+    TicketRead {
+        #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
+        reference: Option<String>,
+        payload: crate::ticket_commands::TicketReadPayload,
+    },
 }
 
 impl ScriptCall {
@@ -140,7 +188,22 @@ pub enum ScriptOutcome {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ScriptCallResult {
-    ChatId { chat_id: String },
+    ChatId {
+        chat_id: String,
+    },
+    StartAgent(ScriptAgentTurn),
+    ResumeAgent(ScriptAgentTurn),
+    StopAgent(ScriptStoppedAgent),
+    SendMessage {
+        recipients: Vec<ScriptMessageReceipt>,
+    },
+    Schedule(ScriptScheduledPrompt),
+    Children(crate::workspace_reads::ListChatsPage),
+    ListChats(crate::workspace_reads::ListChatsPage),
+    TicketWrite(crate::garcon_ticket_result::TicketMutationReceipt),
+    TicketList(crate::tickets::TicketPage),
+    TicketRead(Box<crate::tickets::TicketDetail>),
+    TicketHistory(crate::tickets::TicketSequencePage<crate::tickets::TicketActivity>),
 }
 
 struct SizeLimit(usize);
@@ -160,5 +223,11 @@ impl Write for SizeLimit {
 }
 
 pub fn script_fits_encoded(value: &(impl Serialize + ?Sized), max_bytes: usize) -> bool {
-    serde_json::to_writer(SizeLimit(max_bytes), value).is_ok()
+    script_encoded_len(value, max_bytes).is_some()
+}
+
+pub fn script_encoded_len(value: &(impl Serialize + ?Sized), max_bytes: usize) -> Option<usize> {
+    let mut limit = SizeLimit(max_bytes);
+    serde_json::to_writer(&mut limit, value).ok()?;
+    Some(max_bytes - limit.0)
 }

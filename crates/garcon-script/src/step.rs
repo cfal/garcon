@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -7,11 +7,11 @@ use garcon_contract::garcon_workflow_signal::{
     is_signal_name,
 };
 use garcon_contract::script::{
-    SCRIPT_MAX_CALLS, SCRIPT_MAX_DEPTH, SCRIPT_MAX_PREFIX_BYTES, SCRIPT_MAX_SOURCE_BYTES,
-    SCRIPT_MAX_STEP_BYTES, SCRIPT_MAX_VALUE_BYTES, SCRIPT_VERSION, ScriptAnswer, ScriptCall,
-    ScriptCallResult, ScriptErrorCode as Code, ScriptObject, ScriptOutcome, ScriptProfile,
-    ScriptReturn, ScriptSignal, ScriptStepReply, ScriptStepRequest, ScriptValue,
-    object_depth_is_valid, script_fits_encoded,
+    SCRIPT_MAX_CALLS, SCRIPT_MAX_DEPTH, SCRIPT_MAX_EMITTED_BYTES, SCRIPT_MAX_PREFIX_BYTES,
+    SCRIPT_MAX_SOURCE_BYTES, SCRIPT_MAX_STEP_BYTES, SCRIPT_MAX_VALUE_BYTES, SCRIPT_VERSION,
+    ScriptAnswer, ScriptCall, ScriptCallResult, ScriptErrorCode as Code, ScriptObject,
+    ScriptOutcome, ScriptProfile, ScriptReturn, ScriptSignal, ScriptStepReply, ScriptStepRequest,
+    ScriptValue, object_depth_is_valid, script_encoded_len, script_fits_encoded,
 };
 use mlua::chunk::ChunkMode;
 use mlua::thread::ThreadStatus;
@@ -19,6 +19,7 @@ use mlua::{Function, Lua, MultiValue, Table, Value};
 use serde_json::Value as Json;
 
 use crate::budget::{Budget, Interrupt, Termination, VmLimits};
+use crate::calls::{CALLS, Clear, parse_call};
 use crate::codec::{Converter, object_table, to_lua};
 use crate::sandbox::{error_message, load_prelude, new_lua, prelude_functions, root_error};
 
@@ -196,59 +197,44 @@ fn evaluate(request: &ScriptStepRequest, budget: &Rc<Budget>) -> Result<ScriptSt
         |_| "userdata".into(),
     )
     .map_err(from_lua)?;
-    let captured_by_call = Rc::clone(&captured);
-    let capture = lua
-        .create_function(move |lua, args: MultiValue| {
-            let call = if args.is_empty() {
-                Ok(ScriptCall::ChatId)
-            } else {
-                Err(
-                    Failure::new(Code::InvalidArgument, "chat_id takes no arguments.")
-                        .located(source_line(lua)),
-                )
-            };
-            *captured_by_call.borrow_mut() = Some(call);
-            Ok(())
-        })
-        .map_err(from_lua)?;
-    functions
-        .set("capture_chat_id", capture)
-        .map_err(from_lua)?;
     let prelude = load_prelude(&lua, functions, PROFILE).map_err(from_lua)?;
-    let env: Table = prelude.get("env").map_err(from_lua)?;
+    let bindings: Table = prelude.get("env").map_err(from_lua)?;
     let run_branch: Function = prelude.get("run_branch").map_err(from_lua)?;
     budget.attach(&lua).map_err(from_lua)?;
-    env.raw_set(
-        "object",
-        lua.create_function(|lua, args: MultiValue| {
-            if !args.is_empty() {
-                return Err(mlua::Error::runtime("object takes no arguments"));
-            }
-            object_table(lua, 0)
-        })
-        .map_err(from_lua)?,
-    )
-    .map_err(from_lua)?;
+    bindings
+        .raw_set(
+            "object",
+            lua.create_function(|lua, args: MultiValue| {
+                if !args.is_empty() {
+                    return Err(mlua::Error::runtime("object takes no arguments"));
+                }
+                object_table(lua, 0)
+            })
+            .map_err(from_lua)?,
+        )
+        .map_err(from_lua)?;
     let mut persist_root = None;
     let emitted = Rc::new(RefCell::new(Ok(Vec::new())));
     if let ScriptProfile::Interactive { persist, args } = &request.profile {
-        env.raw_set(
-            "chat_id",
-            prelude.get::<Function>("chat_id").map_err(from_lua)?,
-        )
-        .map_err(from_lua)?;
+        let wrap: Function = prelude.get("wrap_call").map_err(from_lua)?;
+        install_calls(&lua, &bindings, &wrap, &captured).map_err(from_lua)?;
         if let Some(state) = persist {
             let root = object_to_lua(&lua, state).map_err(from_lua)?;
-            env.raw_set("persist", root.clone()).map_err(from_lua)?;
+            bindings
+                .raw_set("persist", root.clone())
+                .map_err(from_lua)?;
             persist_root = Some(root);
         }
         if let Some(args) = args {
-            env.raw_set("args", object_to_lua(&lua, args).map_err(from_lua)?)
+            bindings
+                .raw_set("args", object_to_lua(&lua, args).map_err(from_lua)?)
                 .map_err(from_lua)?;
         }
     } else {
-        install_emit(&lua, &env, Rc::clone(&emitted)).map_err(from_lua)?;
+        install_emit(&lua, &bindings, Rc::clone(&emitted)).map_err(from_lua)?;
     }
+    let replaced_persist = Rc::new(Cell::new(false));
+    let env = environment(&lua, bindings, Rc::clone(&replaced_persist)).map_err(from_lua)?;
     let chunk = lua
         .load(request.source.as_str())
         .set_name(format!("={SOURCE_NAME}"))
@@ -264,6 +250,9 @@ fn evaluate(request: &ScriptStepRequest, budget: &Rc<Budget>) -> Result<ScriptSt
             .check_between_steps()
             .map_err(Failure::from_termination)?;
         let returned = thread.resume::<MultiValue>(next);
+        if replaced_persist.get() {
+            return Err(invalid_persist());
+        }
         if let Err(failure) = &*emitted.borrow() {
             return Err(Failure {
                 code: failure.code,
@@ -275,7 +264,6 @@ fn evaluate(request: &ScriptStepRequest, budget: &Rc<Budget>) -> Result<ScriptSt
         budget
             .check_between_steps()
             .map_err(Failure::from_termination)?;
-        check_persist_root(&env, persist_root.as_ref())?;
         if thread.status() != ThreadStatus::Resumable {
             if index != request.answers.len() {
                 return Err(Failure::new(
@@ -316,11 +304,57 @@ fn evaluate(request: &ScriptStepRequest, budget: &Rc<Budget>) -> Result<ScriptSt
     }
 }
 
+fn environment(lua: &Lua, bindings: Table, replaced: Rc<Cell<bool>>) -> mlua::Result<Table> {
+    let env = lua.create_table()?;
+    let meta = lua.create_table()?;
+    meta.raw_set("__index", bindings)?;
+    meta.raw_set(
+        "__newindex",
+        lua.create_function(move |_, (env, key, value): (Table, Value, Value)| {
+            if matches!(&key, Value::String(text) if text.as_bytes().as_ref() == b"persist") {
+                replaced.set(true);
+                return Err(mlua::Error::runtime("the persist binding is read-only"));
+            }
+            env.raw_set(key, value)
+        })?,
+    )?;
+    env.set_metatable(Some(meta))?;
+    Ok(env)
+}
+
+fn install_calls(lua: &Lua, env: &Table, wrap: &Function, captured: &Captured) -> mlua::Result<()> {
+    let bind = |name: String| {
+        let captured = Rc::clone(captured);
+        let capture = lua.create_function(move |lua, args: MultiValue| {
+            *captured.borrow_mut() = Some(parse_call(lua, &name, args).ok_or_else(|| {
+                Failure::new(
+                    Code::InvalidArgument,
+                    format!("Invalid arguments for {name}."),
+                )
+                .located(source_line(lua))
+            }));
+            Ok(())
+        })?;
+        wrap.call::<Function>(capture)
+    };
+    for &name in CALLS {
+        env.raw_set(name, bind(name.to_owned())?)?;
+    }
+    let tickets = lua.create_table()?;
+    for action in garcon_contract::ticket_commands::TICKET_ACTIONS {
+        let name = action.replace('-', "_");
+        tickets.raw_set(name.as_str(), bind(format!("tickets.{name}"))?)?;
+    }
+    tickets.raw_set("clear", lua.create_userdata(Clear)?)?;
+    env.raw_set("tickets", tickets)
+}
+
 fn install_emit(
     lua: &Lua,
     env: &Table,
     emitted: Rc<RefCell<Result<Vec<ScriptSignal>, Failure>>>,
 ) -> mlua::Result<()> {
+    let encoded_bytes = Cell::new(2);
     env.raw_set(
         "emit_signal",
         lua.create_function(move |lua, args: MultiValue| {
@@ -328,8 +362,11 @@ fn install_emit(
             let Ok(batch_items) = batch.as_mut() else {
                 return Err(mlua::Error::runtime("invalid signal batch"));
             };
-            match stage_signal(lua, batch_items, args) {
-                Ok(()) => Ok(true),
+            match stage_signal(lua, batch_items.len(), &encoded_bytes, args) {
+                Ok(item) => {
+                    batch_items.push(item);
+                    Ok(true)
+                }
                 Err(failure) => {
                     *batch = Err(failure.located(source_line(lua)));
                     Err(mlua::Error::runtime("invalid signal batch"))
@@ -341,9 +378,10 @@ fn install_emit(
 
 fn stage_signal(
     lua: &Lua,
-    batch: &mut Vec<ScriptSignal>,
+    count: usize,
+    encoded_bytes: &Cell<usize>,
     mut args: MultiValue,
-) -> Result<(), Failure> {
+) -> Result<ScriptSignal, Failure> {
     let invalid = || {
         Failure::new(
             Code::InvalidArgument,
@@ -356,7 +394,7 @@ fn stage_signal(
             "Emitted signals exceed the size or count limits.",
         )
     };
-    if batch.len() >= WORKFLOW_SIGNALS_PER_MESSAGE_MAX {
+    if count >= WORKFLOW_SIGNALS_PER_MESSAGE_MAX {
         return Err(too_large());
     }
     if args.len() != 3 {
@@ -385,15 +423,16 @@ fn stage_signal(
     if !script_fits_encoded(&data, WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES) {
         return Err(too_large());
     }
-    batch.push(ScriptSignal {
+    let item = ScriptSignal {
         name: name.to_owned(),
         key: key.to_owned(),
         data,
-    });
-    if !script_fits_encoded(batch, SCRIPT_MAX_PREFIX_BYTES) {
-        return Err(too_large());
-    }
-    Ok(())
+    };
+    let separator = usize::from(count != 0);
+    let current = encoded_bytes.get() + separator;
+    let max_bytes = SCRIPT_MAX_EMITTED_BYTES.saturating_sub(current);
+    encoded_bytes.set(current + script_encoded_len(&item, max_bytes).ok_or_else(too_large)?);
+    Ok(item)
 }
 
 fn replay(lua: &Lua, call: &ScriptCall, answer: &ScriptAnswer) -> Result<Value, Failure> {
@@ -413,10 +452,13 @@ fn replay(lua: &Lua, call: &ScriptCall, answer: &ScriptAnswer) -> Result<Value, 
                 .map(Value::String)
                 .map_err(|_| Failure::from_termination(Termination::Memory))
         }
-        (ScriptOutcome::Success(_), _) => Err(Failure::new(
-            Code::HistoryMismatch,
-            "Script received an invalid host result.",
-        )),
+        (ScriptOutcome::Success(result), call) => crate::results::answer_value(lua, call, result)
+            .map_err(|_| {
+                Failure::new(
+                    Code::HistoryMismatch,
+                    "Script received an invalid host result.",
+                )
+            }),
         (ScriptOutcome::Refused { message }, _) => Err(host_failure(Code::HostRefused, message)),
         (ScriptOutcome::Unknown { message }, _) => Err(host_failure(Code::HostUnknown, message)),
     }
@@ -424,17 +466,6 @@ fn replay(lua: &Lua, call: &ScriptCall, answer: &ScriptAnswer) -> Result<Value, 
 
 fn host_failure(code: Code, message: &str) -> Failure {
     Failure::new(code, message.chars().take(256).collect::<String>())
-}
-
-fn check_persist_root(env: &Table, persist: Option<&Table>) -> Result<(), Failure> {
-    let value = env
-        .raw_get::<Value>("persist")
-        .map_err(|_| invalid_persist())?;
-    match (persist, value) {
-        (None, Value::Nil) => Ok(()),
-        (Some(root), Value::Table(table)) if root == &table => Ok(()),
-        _ => Err(invalid_persist()),
-    }
 }
 
 fn invalid_persist() -> Failure {
@@ -566,9 +597,11 @@ return {
   env = env,
   run_branch = run_branch,
   object_shapes = setmetatable({}, { __mode = "k" }),
-  chat_id = function(...)
-    host.capture_chat_id(...)
-    return yield()
+  wrap_call = function(capture)
+    return function(...)
+      capture(...)
+      return yield()
+    end
   end,
 }
 "#;

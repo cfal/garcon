@@ -331,6 +331,13 @@ impl ScriptInvocations {
                         ScriptCall::ChatId => ScriptCallResult::ChatId {
                             chat_id: origin.ledger_key.chat_id().to_owned(),
                         },
+                        _ => {
+                            return Err(diagnostic(
+                                ScriptErrorPhase::Host,
+                                "PERMISSION_DENIED",
+                                "This script operation is disabled.",
+                            ));
+                        }
                     };
                     request.answers.push(ScriptAnswer {
                         index,
