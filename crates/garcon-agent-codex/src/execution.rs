@@ -20,7 +20,7 @@ use garcon_contract::{
     agent_execution::{AgentAttachment, AgentEndpointSelection},
     api_providers::ApiProtocol,
     chat_modes::ThinkingMode,
-    models::GPT_6_3_ASTRA_MODEL,
+    models::validate_model_effort,
     transcript_seed::{CarriedContext, receipt_for_carried_context},
 };
 use garcon_interface::{
@@ -62,16 +62,9 @@ use crate::{
 };
 
 pub(crate) fn validate_effort(model: &str, mode: ThinkingMode) -> ExecutorResult<()> {
-    if mode == ThinkingMode::Persistent && model.rsplit(':').next() != Some(GPT_6_3_ASTRA_MODEL) {
-        return Err(AgentIntegrationError::new(
-            Code::INVALID_SETTINGS,
-            "Persistent reasoning requires GPT-6.3-Astra. Select another effort before switching models.",
-            false,
-            None,
-        )
-        .into());
-    }
-    Ok(())
+    validate_model_effort(model, mode).map_err(|message| {
+        AgentIntegrationError::new(Code::INVALID_SETTINGS, message, false, None).into()
+    })
 }
 
 pub(crate) struct CodexExecution {

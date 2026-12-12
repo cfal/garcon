@@ -16,7 +16,10 @@ use garcon_contract::{
     executors::effective_executor_id,
     project_resolution::ProjectResolution,
 };
-use garcon_interface::{integration::AgentIntegration, resources::ExecutorCallOptions};
+use garcon_interface::{
+    execution::AgentSessionConfiguration, integration::AgentIntegration,
+    resources::ExecutorCallOptions,
+};
 use garcon_js::OptionalNullable;
 use garcon_stores::api_providers::endpoint_resolver::{
     ApiProviderEndpointResolver, ModelSelectionInput,
@@ -150,7 +153,8 @@ impl AgentHandoffTargetResolver {
                 422,
             ));
         }
-        if let Some(endpoint) = to_agent_endpoint_selection(&self.endpoint_resolver, &selection)? {
+        let endpoint = to_agent_endpoint_selection(&self.endpoint_resolver, &selection)?;
+        if let Some(endpoint) = &endpoint {
             let endpoints = integration.endpoints.as_ref().ok_or_else(|| {
                 domain(
                     ErrorCode::VALIDATION_FAILED,
@@ -161,7 +165,7 @@ impl AgentHandoffTargetResolver {
                     422,
                 )
             })?;
-            endpoints.validate(endpoint, Some(read())).await?;
+            endpoints.validate(endpoint.clone(), Some(read())).await?;
         }
         let permission_mode = requested.permission_mode.unwrap_or_else(|| {
             preferred(&catalog.supported_permission_modes, PermissionMode::Default)
@@ -215,6 +219,20 @@ impl AgentHandoffTargetResolver {
                 ),
                 422,
             ));
+        }
+        if let Some(validation) = &integration.configuration_validation {
+            validation
+                .validate(
+                    AgentSessionConfiguration {
+                        model: selection.model.clone(),
+                        permission_mode,
+                        thinking_mode,
+                        settings: agent_settings.clone(),
+                        endpoint,
+                    },
+                    Some(read()),
+                )
+                .await?;
         }
         Ok(ResolvedAgentHandoffTarget {
             executor_id: OptionalNullable::some(executor_id),

@@ -21,6 +21,8 @@ use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     error_codes::ErrorCode,
     execution_defaults::{is_thinking_mode_supported, normalize_supported_thinking_mode},
+    model_routing::raw_model_from_endpoint_option_value,
+    models::validate_model_effort,
 };
 use garcon_interface::{
     execution::{
@@ -60,6 +62,16 @@ pub struct AgentConfigurationInput {
     pub permission_mode: PermissionMode,
     pub thinking_mode: ThinkingMode,
     pub agent_settings: AgentSettingsEnvelope,
+}
+
+pub fn validate_selection_effort(
+    model: &str,
+    endpoint_id: Option<&str>,
+    mode: ThinkingMode,
+) -> Result<(), DomainError> {
+    let raw = endpoint_id.map_or(model, |id| raw_model_from_endpoint_option_value(id, model));
+    validate_model_effort(raw, mode)
+        .map_err(|message| DomainError::new(ErrorCode::VALIDATION_FAILED, message, 422, false))
 }
 
 pub trait SettingsEndpointResolver {

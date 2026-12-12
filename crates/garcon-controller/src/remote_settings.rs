@@ -155,6 +155,9 @@ impl AppSettingsHost for WorkspaceSettings {
                 let previous = &saved[key];
                 let unchanged = selection["agentId"].as_str().is_some()
                     && selection["agentId"] == previous["agentId"]
+                    && ["model", "apiProviderId", "modelEndpointId", "modelProtocol"]
+                        .iter()
+                        .all(|key| selection[*key] == previous[*key])
                     && parse_executor_id(&selection["executorId"])
                         == parse_executor_id(&previous["executorId"])
                     && mode == previous.get("thinkingMode").unwrap_or(&json!("none"));
@@ -199,6 +202,11 @@ impl AppSettingsHost for WorkspaceSettings {
                 )
                 .into());
             }
+            garcon_execution::session_settings_service::validate_selection_effort(
+                &resolved.model,
+                resolved.model_endpoint_id.as_deref(),
+                resolved.thinking_mode,
+            )?;
         }
         Ok(())
     }

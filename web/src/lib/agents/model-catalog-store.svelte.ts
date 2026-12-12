@@ -229,9 +229,9 @@ export class ModelCatalogStore {
 
 	getThinkingModes(agentId: SessionAgentId, model?: string): readonly ThinkingMode[] {
 		const modes = this.agentMetadata[agentId]?.supportedThinkingModes ?? [];
-		return modes.includes('persistent') && !supportsPersistentReasoning(model)
-			? modes.filter((mode) => mode !== 'persistent')
-			: modes;
+		if (!modes.includes('persistent')) return modes;
+		const rawModel = model && (this.getModelForSelection(agentId, model)?.rawModel ?? model);
+		return supportsPersistentReasoning(rawModel) ? modes : modes.filter((mode) => mode !== 'persistent');
 	}
 
 	getModelForSelection(

@@ -625,7 +625,9 @@ export class ModelSelectorState {
 		if (!this.draftAgentId || this.draftModelValue === null || !this.draftModelValue) return;
 		const committedModelValue = currentModelValue(this.modelCatalog, this.value);
 		const committedThinkingMode = normalizeThinkingMode(this.value.thinkingMode);
-		const draftThinkingMode = normalizeThinkingMode(this.draftThinkingMode);
+		const draftThinkingMode = this.draftThinkingMode === 'persistent' && !this.supportedThinkingModes.includes('persistent')
+			? 'none'
+			: normalizeThinkingMode(this.draftThinkingMode);
 		const selection = this.modelCatalog.selectionFor(
 			this.draftAgentId,
 			this.draftModelValue,
@@ -668,9 +670,6 @@ export class ModelSelectorState {
 	): void {
 		this.draftAgentId = agentId;
 		this.draftModelValue = modelValue;
-		if (this.draftThinkingMode === 'persistent' && !this.supportedThinkingModes.includes('persistent')) {
-			this.draftThinkingMode = 'none';
-		}
 		this.activeSourceKey = sourceKey;
 	}
 
