@@ -258,6 +258,9 @@ pub fn assert_cli_grants(
             "Structured question replies are not available through forwarded CLI",
         ));
     }
+    if operation == "POST /api/v1/chats/steer" && body["whenTurnUnavailable"] == "queue" {
+        return Err(denied("Forwarded CLI steering cannot queue input"));
+    }
     match cli_target_check(request.operation) {
         CliTargetCheck::Workspace
             if permissions.scope != CliTargetScope::AllExecutors
@@ -458,6 +461,38 @@ mod grants_tests {
         );
         assert_eq!(
             assert_cli_grants(&request("GET /api/v1/preambles", Value::Null), &partial)
+                .unwrap_err()
+                .code,
+            ErrorCode::CLI_ACCESS_DENIED
+        );
+    }
+
+    #[test]
+    fn forwarded_steer_requires_control_and_never_allows_queue_fallback() {
+        let policy: CliPermissions = serde_json::from_value(json!({
+            "mode":"custom", "rules":{"control":"allow", "execution":"deny"}
+        }))
+        .unwrap();
+        let control = policy.resolve(&CliDefaults::default(), false);
+        let full = CliPermissions::from_legacy(true).resolve(&CliDefaults::default(), false);
+        let steer = "POST /api/v1/chats/steer";
+        for permissions in [&control, &full] {
+            for body in [json!({}), json!({"whenTurnUnavailable":"reject"})] {
+                assert!(assert_cli_grants(&request(steer, body), permissions).is_ok());
+            }
+            let error = assert_cli_grants(
+                &request(steer, json!({"whenTurnUnavailable":"queue"})),
+                permissions,
+            )
+            .unwrap_err();
+            assert_eq!(
+                (error.status, error.code),
+                (403, ErrorCode::CLI_ACCESS_DENIED)
+            );
+        }
+        let off = CliPermissions::from_legacy(false).resolve(&CliDefaults::default(), false);
+        assert_eq!(
+            assert_cli_grants(&request(steer, json!({})), &off)
                 .unwrap_err()
                 .code,
             ErrorCode::CLI_ACCESS_DENIED

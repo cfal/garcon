@@ -338,9 +338,12 @@ Forwarded starts must identify as CLI starts, and a new turn cannot inherit a
 saved bypass mode without explicit permission selection. A fresh direct Run
 that would otherwise be denied inherited bypass reports `SESSION_BUSY` when
 execution is already owned, so the CLI can request a separately authorized
-Steer without starting a new turn. Structured question replies are not
-forwarded. Adding tags to an existing chat during a run requires Chat Metadata
-and Maintenance in addition to the run's grants.
+Steer without starting a new turn. Forwarded Steer requires Control and cannot
+request `whenTurnUnavailable: "queue"`, even with Execution or Full access.
+The controller denies that option before dispatch, independently of the chat's
+current turn state. Structured question replies are not forwarded. Adding tags
+to an existing chat during a run requires Chat Metadata and Maintenance in
+addition to the run's grants.
 
 CLI tag replacement uses `GET chats/tags` for durability recovery and
 `PUT chats/tags` for an atomic desired-state write. Browser optimistic PATCH is
