@@ -177,10 +177,25 @@ pub fn transcript_failure_metadata<'a>(error: &'a (dyn Error + 'static)) -> Erro
     }
 }
 
-fn cause_metadata<'a>(cause: &'a (dyn Error + 'static)) -> ErrorMetadata<'a> {
-    if let Some(error) = cause.downcast_ref::<SqliteError>() {
-        return error.diagnostic_metadata();
+fn ledger_diagnostic<'a>(error: &'a (dyn Error + 'static)) -> Option<ErrorMetadata<'a>> {
+    macro_rules! diagnostic {
+        ($($ty:ty),* $(,)?) => {
+            $(if let Some(error) = error.downcast_ref::<$ty>() {
+                return Some(error.diagnostic_metadata());
+            })*
+        };
     }
+    diagnostic!(
+        LedgerCodecError,
+        LedgerError,
+        SqliteError,
+        TranscriptSinkClosedError,
+        UndecodableLedgerRowError,
+    );
+    None
+}
+
+fn cause_metadata<'a>(cause: &'a (dyn Error + 'static)) -> ErrorMetadata<'a> {
     if let Some(error) = cause.downcast_ref::<QueryFailure>() {
         return cause_metadata(error.0.as_ref());
     }
@@ -192,17 +207,8 @@ fn cause_metadata<'a>(cause: &'a (dyn Error + 'static)) -> ErrorMetadata<'a> {
     {
         return cause_metadata(source);
     }
-    if let Some(error) = cause.downcast_ref::<UndecodableLedgerRowError>() {
-        return error.diagnostic_metadata();
-    }
-    if let Some(error) = cause.downcast_ref::<TranscriptSinkClosedError>() {
-        return error.diagnostic_metadata();
-    }
-    if let Some(error) = cause.downcast_ref::<LedgerError>() {
-        return error.diagnostic_metadata();
-    }
-    if let Some(error) = cause.downcast_ref::<LedgerCodecError>() {
-        return error.diagnostic_metadata();
+    if let Some(metadata) = ledger_diagnostic(cause) {
+        return metadata;
     }
     if let Some(error) = cause.downcast_ref::<TemplateExpansionError>() {
         let name = match error {
@@ -249,8 +255,17 @@ fn safe_identifier(
 #[cfg(test)]
 mod tests {
     use garcon_base::stored_json::parse_stored_json;
+    use garcon_interface::producer::AgentProducerEvent;
+    use garcon_js::Number;
+    use rusqlite::Connection;
 
     use super::*;
+    use crate::{
+        codec::{StoredLedgerRow, decode_ledger_row, decode_stored_ledger_row},
+        producer_lease::ProducerLease,
+        sqlite_operations::{get_transaction_rollback_failure, run_query},
+        staging_views::StagingViews,
+    };
 
     fn variant(error: &LedgerCodecError) -> usize {
         match error {
@@ -298,53 +313,103 @@ mod tests {
 
     #[test]
     fn transcript_failure_metadata_keeps_typed_ledger_identifiers_through_wrappers() {
-        let undecodable = || -> Box<dyn Error> {
-            Box::new(UndecodableLedgerRowError {
-                cause: LedgerCodecError::Type("SYNTHETIC_PRIVATE_ROW".into()),
-            })
+        let row = StoredLedgerRow {
+            view_id: "synthetic-view".into(),
+            ordinal: Number(1.0),
+            kind: "user-input".into(),
+            at: "2026-01-01T00:00:00.000Z".into(),
+            client_message_id: None,
+            payload_json: "{".into(),
         };
-        let cases: [(Box<dyn Error>, &str, Option<&str>); 5] = [
+        let closed_sink = ProducerLease::new(|_, _| Ok(()), |_| Ok(()));
+        closed_sink.close().unwrap();
+        let closed = closed_sink
+            .sink()
+            .publish(AgentProducerEvent::Rows { rows: vec![] })
+            .unwrap_err();
+        assert!(closed.is::<TranscriptSinkClosedError>());
+
+        let staging = StagingViews::default();
+        let generation = staging.generation("synthetic");
+        staging.abandon("synthetic");
+        let abandoned = staging
+            .assert_generation("synthetic", generation)
+            .unwrap_err();
+        assert!(abandoned.is::<LedgerError>());
+
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE witness (id INTEGER PRIMARY KEY); INSERT INTO witness VALUES (1)",
+        )
+        .unwrap();
+        let query_failure = || {
+            let error =
+                run_query(&db, |db| db.execute("INSERT INTO witness VALUES (1)", [])).unwrap_err();
+            assert!(
+                error
+                    .source()
+                    .is_some_and(|cause| cause.is::<SqliteError>())
+            );
+            error
+        };
+        let undecodable =
+            || -> UndecodableLedgerRowError { decode_stored_ledger_row(&row).unwrap_err() };
+        let transaction = TransactionFailure {
+            cause: undecodable().into(),
+            rollback_failure: query_failure(),
+        };
+        let rollback = get_transaction_rollback_failure(&transaction).unwrap();
+        assert_eq!(
+            transcript_failure_metadata(rollback).code,
+            Some("SQLITE_CONSTRAINT_PRIMARYKEY")
+        );
+        let cases: [(Box<dyn Error>, &str, Option<&str>); 6] = [
             (
-                Box::new(TransactionFailure {
-                    cause: undecodable(),
-                    rollback_failure: "SYNTHETIC_PRIVATE_ROLLBACK".into(),
-                }),
+                Box::new(transaction),
                 "UndecodableLedgerRowError",
-                Some(UNDECODABLE_LEDGER_ROW),
+                Some("UNDECODABLE_LEDGER_ROW"),
             ),
             (
-                Box::new(SharedLedgerFailure::new(Box::new(
-                    TranscriptSinkClosedError,
-                ))),
+                query_failure(),
+                "SQLiteError",
+                Some("SQLITE_CONSTRAINT_PRIMARYKEY"),
+            ),
+            (
+                Box::new(SharedLedgerFailure::new(closed)),
                 "TranscriptSinkClosedError",
                 None,
             ),
             (
-                undecodable(),
+                undecodable().into(),
                 "UndecodableLedgerRowError",
-                Some(UNDECODABLE_LEDGER_ROW),
+                Some("UNDECODABLE_LEDGER_ROW"),
             ),
+            (abandoned, "LedgerBulkOperationAbandonedError", None),
             (
-                Box::new(TranscriptSinkClosedError),
-                "TranscriptSinkClosedError",
-                None,
-            ),
-            (
-                Box::new(LedgerCodecError::MalformedStoredJson(
-                    parse_stored_json("{", "Ledger payload").unwrap_err(),
-                )),
+                decode_ledger_row(&row).unwrap_err().into(),
                 "MalformedStoredJsonError",
                 None,
             ),
         ];
-        for (error, name, code) in &cases {
+        for (error, name, code) in cases {
             let metadata = transcript_failure_metadata(error.as_ref());
-            assert_eq!((metadata.name, metadata.code), (*name, *code), "{error:?}");
+            assert_eq!((metadata.name, metadata.code), (name, code), "{error:?}");
+            let fence = LedgerError::Fenced {
+                chat_id: "synthetic".into(),
+                cause: error,
+            };
+            let diagnostic = safe_fence_diagnostic(&fence);
+            assert_eq!(diagnostic.cause_name, name);
+            assert_eq!(diagnostic.cause_code, code.unwrap_or("UNKNOWN"));
         }
     }
 
     #[test]
     fn transcript_failure_metadata_drops_untyped_or_unsafe_identifiers() {
+        #[derive(Debug, thiserror::Error)]
+        #[error("Opaque wrapper")]
+        struct OpaqueWrapper(#[source] Box<dyn Error>);
+
         let erased: Box<dyn Error> = "SYNTHETIC_PRIVATE_MESSAGE".into();
         let metadata = transcript_failure_metadata(erased.as_ref());
         assert_eq!((metadata.name, metadata.code), ("Error", None));
@@ -357,6 +422,16 @@ mod tests {
         let metadata = transcript_failure_metadata(&unsafe_identifiers);
         assert_eq!((metadata.name, metadata.code), ("UnknownError", None));
 
+        let fence = LedgerError::Fenced {
+            chat_id: "synthetic".into(),
+            cause: unsafe_identifiers.into(),
+        };
+        let diagnostic = safe_fence_diagnostic(&fence);
+        assert_eq!(diagnostic.cause_name, "UNKNOWN");
+        assert_eq!(diagnostic.cause_code, "UNKNOWN");
+        let metadata = transcript_failure_metadata(&fence);
+        assert_eq!((metadata.name, metadata.code), ("LedgerFencedError", None));
+
         let safe_identifiers = garcon_interface::diagnostics::NamedError {
             name: "SyntheticNamedError".into(),
             message: "SYNTHETIC_PRIVATE_MESSAGE".into(),
@@ -367,5 +442,8 @@ mod tests {
             (metadata.name, metadata.code),
             ("SyntheticNamedError", Some("SYNTHETIC_CODE"))
         );
+        let wrapped = OpaqueWrapper(safe_identifiers.into());
+        let metadata = transcript_failure_metadata(&wrapped);
+        assert_eq!((metadata.name, metadata.code), ("Error", None));
     }
 }
