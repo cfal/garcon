@@ -362,6 +362,12 @@ Origin and target are different identities. Origin is derived from the authentic
 
 Require explicit executor fields for bridged executor-sensitive requests where omission would otherwise mean Local. Do not repair them by blindly rewriting every executor or path at the gateway. The context default is not an authorization ceiling: an existing chat may legitimately belong to another executor. New cross-executor selection flags are not required to make this bridge useful.
 
+For starts and agent handoffs, the CLI checks inherited reasoning effort
+against the target catalog's resolved model before submission, just as on
+the direct controller path. It sends `none` for incompatible inherited
+Persistent effort. Explicit effort is not replaced; the gateway relays the
+controller's response unchanged.
+
 Preserve existing ownership epochs, transcript-view checks, permission occurrence/control IDs, and stale-result handling. After an awaited chat lookup, a changed owner may require fresh selection or typed rejection; a matching agent name or filesystem path does not identify the same executor. Use portable executor paths at the shared boundary without applying controller-native path resolution to worker paths.
 
 Catalog-dependent ordinary runs need an optional expected ownership epoch. Include it in the command fingerprint and check it under the existing chat mutation lock, after exact-command replay lookup. This prevents same-agent cross-executor handoffs from applying settings selected from the previous executor. Minimal resumes still use atomic server-side selection; handoffs retain their existing epoch fence.

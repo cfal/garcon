@@ -9,6 +9,8 @@ use garcon_cli::{
     errors::CliError,
 };
 use garcon_contract::{
+    chat_modes::ThinkingMode,
+    models::{GPT_6_2_SOL_MODEL, GPT_6_3_ASTRA_MODEL},
     settings::{RemoteSettingsSnapshot, normalize_remote_settings_snapshot},
     start_selection::{ExplicitModes, StartSelectionError},
 };
@@ -71,6 +73,110 @@ fn model_selection_matches_the_original_cli() {
             outcome.map_err(case_error)
         },
     );
+}
+
+#[test]
+fn start_and_handoff_default_effort_follow_the_resolved_catalog_model() {
+    let catalog = value!({"catalog":{
+        "agents":[{
+            "id":"codex","executionPolicy":"conversation","selectionLabel":"Model","inputFormatByModel":{},
+            "models":[
+                {"value":GPT_6_2_SOL_MODEL,"label":"Sol"},
+                {"value":GPT_6_3_ASTRA_MODEL,"label":"Astra"},
+                {"value":"west:gpt-6.3-astra","label":"Routed Astra","rawModel":GPT_6_3_ASTRA_MODEL,"apiProviderId":"acme","endpointId":"west","protocol":"openai-compatible"},
+                {"value":"west:west:gpt-6.3-astra","label":"Literal raw ID","rawModel":"west:gpt-6.3-astra","apiProviderId":"acme","endpointId":"west","protocol":"openai-compatible"}],
+            "defaultModel":GPT_6_2_SOL_MODEL,
+            "supportedPermissionModes":["default"],"supportedThinkingModes":["none","high","persistent"],
+            "supportedProtocols":["openai-compatible"],"acceptsApiProviderEndpoints":true,
+            "requiresStrictModelDiscovery":true,"defaultSettings":{"ownerId":"codex","schemaVersion":1,"values":{}}
+        }],
+        "apiProviders":[{"id":"acme","label":"Acme","endpoints":[{"id":"west","protocol":"openai-compatible"}]}]
+    }});
+    let saved = |effort: ThinkingMode| {
+        settings(value!({"executionDefaults":{
+            "global":{"permissionMode":"default","thinkingMode":"none","agentSettingsById":{}},
+            "byAgent":{"codex":{"thinkingMode":effort}}
+        }}))
+    };
+
+    for (selector, raw_model, provider, inherited) in [
+        (
+            GPT_6_2_SOL_MODEL,
+            GPT_6_2_SOL_MODEL,
+            None,
+            ThinkingMode::None,
+        ),
+        (
+            GPT_6_3_ASTRA_MODEL,
+            GPT_6_3_ASTRA_MODEL,
+            None,
+            ThinkingMode::Persistent,
+        ),
+        (
+            "west:gpt-6.3-astra",
+            GPT_6_3_ASTRA_MODEL,
+            Some("acme"),
+            ThinkingMode::Persistent,
+        ),
+        (
+            "west:west:gpt-6.3-astra",
+            "west:gpt-6.3-astra",
+            Some("acme"),
+            ThinkingMode::None,
+        ),
+    ] {
+        for (default, explicit, expected) in [
+            (ThinkingMode::Persistent, None, inherited),
+            (ThinkingMode::High, None, ThinkingMode::High),
+            (ThinkingMode::Persistent, Some("none"), ThinkingMode::None),
+            (
+                ThinkingMode::None,
+                Some("persistent"),
+                ThinkingMode::Persistent,
+            ),
+        ] {
+            let config = saved(default);
+            let modes = ExplicitModes {
+                thinking_mode: explicit.map(str::to_owned),
+                ..ExplicitModes::default()
+            };
+            let model_selection = RequestedModelSelection {
+                model: selector.to_owned(),
+                provider_id: provider.map(str::to_owned).into(),
+                endpoint_id: provider.map(|_| "west".to_owned()),
+            };
+            let handoff = resolve_handoff_selection(
+                &catalog,
+                &config,
+                "codex",
+                (selector != GPT_6_2_SOL_MODEL).then_some(selector),
+                model_selection.provider_id.clone(),
+                model_selection.endpoint_id.clone(),
+                &modes,
+            )
+            .unwrap();
+            let start = resolve_start_selection(
+                &catalog,
+                &config,
+                &RequestedStartSelection {
+                    agent_id: "codex".to_owned(),
+                    model_selection,
+                    modes,
+                },
+            )
+            .unwrap();
+            assert_eq!(start.model_selection.model, raw_model);
+            assert_eq!(start.model_selection.api_provider_id.as_deref(), provider);
+            assert_eq!(start.thinking_mode, expected, "start on {selector}");
+            assert_eq!(handoff.model, raw_model);
+            assert_eq!(handoff.api_provider_id.as_deref(), provider);
+            assert_eq!(
+                handoff.thinking_mode,
+                Some(expected),
+                "handoff to {selector}"
+            );
+        }
+    }
 }
 
 fn encode(value: impl Serialize) -> Value {

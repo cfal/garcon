@@ -16,6 +16,7 @@ import {
   normalizeSupportedThinkingMode,
 } from './execution-defaults.js';
 import type { ModelCatalogResponse } from './model-catalog.js';
+import { supportsPersistentReasoning } from './models.js';
 import type { RemoteSettingsSnapshot } from './settings.js';
 
 export type StartSelectionErrorCode =
@@ -293,13 +294,9 @@ function strictPermissionMode(
 }
 
 function strictThinkingMode(
-  requested: string | undefined,
+  requested: string,
   agent: AgentCatalogEntry,
-  fallback: ThinkingMode,
 ): ThinkingMode {
-  if (requested === undefined) {
-    return normalizeSupportedThinkingMode(fallback, agent.supportedThinkingModes);
-  }
   if (!isThinkingMode(requested) || !isThinkingModeSupported(requested, agent.supportedThinkingModes)) {
     fail('UNSUPPORTED_REASONING_EFFORT', `reasoning effort ${requested} is not supported by agent ${agent.id}`);
   }
@@ -316,7 +313,7 @@ export function validateExplicitModes(
     strictPermissionMode(requested.permissionMode, agent, 'default');
   }
   if (requested.thinkingMode !== undefined) {
-    strictThinkingMode(requested.thinkingMode, agent, 'none');
+    strictThinkingMode(requested.thinkingMode, agent);
   }
 }
 
@@ -341,18 +338,26 @@ export function resolveStartSelection(
       `configured permission mode ${permissionMode} requires explicit --permissions ${permissionMode}`,
     );
   }
-  const thinkingMode = strictThinkingMode(
-    requested.thinkingMode,
-    agent,
-    executionDefaults.thinkingMode,
-  );
+  let thinkingMode = requested.thinkingMode === undefined
+    ? undefined
+    : strictThinkingMode(requested.thinkingMode, agent);
+  const modelSelection = resolveModelSelectionForAgent(catalog, agent, requested);
+  if (thinkingMode === undefined) {
+    thinkingMode = normalizeSupportedThinkingMode(
+      executionDefaults.thinkingMode,
+      agent.supportedThinkingModes,
+    );
+    if (thinkingMode === 'persistent' && !supportsPersistentReasoning(modelSelection.model)) {
+      thinkingMode = 'none';
+    }
+  }
   const agentSettings = normalizeAgentSettings(
     requested.agentId,
     executionDefaults.agentSettingsById[requested.agentId],
     agent.defaultSettings,
   );
   return {
-    ...resolveModelSelectionForAgent(catalog, agent, requested),
+    ...modelSelection,
     permissionMode,
     thinkingMode,
     agentSettings,

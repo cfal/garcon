@@ -10,15 +10,14 @@ use garcon_interface::{
     execution::AgentExecutionAdmission, execution_v5::AgentExecutionSubmission,
     integration::AgentIntegration,
 };
-use garcon_js::OptionalNullable;
 use garcon_ledger::{
     contracts::{LedgerRow, LedgerRowData, LedgerUserInputDetail},
     service::TranscriptLedgerService,
     store::TranscriptLedgerStore,
 };
 use garcon_stores::api_providers::endpoint_resolver::{
-    ApiProviderEndpointResolver, ModelSelectionInput, PreviousModelSelectionInput,
-    ResolvedModelSelection, assert_same_api_provider_boundary,
+    ApiProviderEndpointResolver, PreviousModelSelectionInput, ResolvedModelSelection,
+    assert_same_api_provider_boundary,
 };
 use indexmap::IndexSet;
 use serde_json::Value;
@@ -55,36 +54,19 @@ pub(super) fn resolve_execution_selection(
     chat: &ChatRegistryEntry,
     opts: &RunAgentTurnOptions,
 ) -> ExecutionOperationResult<ResolvedModelSelection> {
-    let model = opts.model.as_deref().unwrap_or(&chat.model);
+    let input = opts.model_selection(chat);
     let previous = resolver.describe_previous(PreviousModelSelectionInput {
         model: if chat.model.is_empty() {
-            model
+            input.model
         } else {
             &chat.model
         },
         api_provider_id: chat.api_provider_id.as_deref(),
         model_endpoint_id: chat.model_endpoint_id.as_deref(),
     })?;
-    let selection = resolver.resolve_selection(ModelSelectionInput {
-        executor_id: chat.executor_id.as_deref(),
-        agent_id: Some(&chat.agent_id),
-        model,
-        api_provider_id: selected(&opts.api_provider_id, chat.api_provider_id.as_deref()),
-        model_endpoint_id: selected(&opts.model_endpoint_id, chat.model_endpoint_id.as_deref()),
-    })?;
+    let selection = resolver.resolve_selection(input)?;
     assert_same_api_provider_boundary(&previous, &selection)?;
     Ok(selection)
-}
-
-fn selected<'a>(
-    option: &'a OptionalNullable<String>,
-    persisted: Option<&'a str>,
-) -> Option<&'a str> {
-    if option.is_absent() {
-        persisted
-    } else {
-        option.as_deref()
-    }
 }
 
 pub(super) async fn validate_endpoint(

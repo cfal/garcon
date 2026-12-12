@@ -158,6 +158,79 @@ async fn uses_endpoint_scoped_options_and_resolves_raw_models_for_both_protocols
 }
 
 #[tokio::test]
+async fn literal_routed_models_win_over_qualified_aliases_in_either_order() {
+    LocalSet::new()
+        .run_until(async {
+            let Fixture {
+                resolver,
+                access,
+                _root,
+            } = fixture().await;
+            let plain = "gpt-6.3-astra";
+            let literal = "acme_openai:gpt-6.3-astra";
+            let qualified_literal = "acme_openai:acme_openai:gpt-6.3-astra";
+            let alias = "acme_openai:astra-alias";
+            let qualified = "acme_openai:competing-raw";
+            let model = |id: &str, is_local| -> AgentModelOption {
+                serde_json::from_value(json!({"value":id,"label":id,"isLocal":is_local})).unwrap()
+            };
+            let models = [
+                model(plain, false),
+                model(literal, true),
+                AgentModelOption {
+                    raw_model: Some(plain.into()),
+                    ..model(alias, false)
+                },
+                model("competing-raw", false),
+                AgentModelOption {
+                    raw_model: Some("value-winner".into()),
+                    ..model(qualified, true)
+                },
+            ];
+            for models in [models.to_vec(), models.into_iter().rev().collect()] {
+                access
+                    .store
+                    .update_api_provider(
+                        "acme".into(),
+                        UpdateApiProviderInput {
+                            endpoint: Some(UpdateApiProviderEndpointInput {
+                                id: Some("acme_openai".into()),
+                                models: Some(models),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap();
+                for (requested, raw, local) in [
+                    (plain, plain, false),
+                    (literal, literal, true),
+                    (qualified_literal, literal, true),
+                    (alias, plain, false),
+                    (qualified, "value-winner", true),
+                ] {
+                    let input = selection_input("codex", None, requested, "acme", "acme_openai");
+                    let selected = resolver.resolve_selection(input).unwrap();
+                    assert_eq!(selected.model, raw);
+                    assert_eq!(selected.is_local, local);
+                    let previous = resolver
+                        .describe_previous(PreviousModelSelectionInput {
+                            model: requested,
+                            api_provider_id: input.api_provider_id,
+                            model_endpoint_id: input.model_endpoint_id,
+                        })
+                        .unwrap();
+                    assert_eq!(previous.model, requested);
+                    assert_eq!(previous.endpoint.unwrap().model, raw);
+                    assert_eq!(previous.is_local, local);
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn blank_keys_stay_reference_only_and_protocol_errors_keep_their_class() {
     let Fixture { resolver, .. } = fixture().await;
     for (agent, endpoint_name) in [

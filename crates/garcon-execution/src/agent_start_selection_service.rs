@@ -147,6 +147,9 @@ pub fn resolve_agent_start_selection(
         ));
     }
     if inherit_agent {
+        if command.reasoning_effort.is_none() {
+            selection.thinking_mode = model.compatible_inherited_effort(selection.thinking_mode);
+        }
         let catalog_agent = require_catalog_agent(catalog, agent_id)?;
         let fallback = parse_agent_settings_envelope(&catalog_agent.as_value()["defaultSettings"])
             .ok_or_else(|| {

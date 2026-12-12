@@ -69,11 +69,26 @@ async fn workspace_host(
     providers: Option<Rc<ApiProviderStore>>,
 ) -> (tempfile::TempDir, WorkspaceReviewHost) {
     let root = tempfile::tempdir().unwrap();
+    let path = root.path().to_str().unwrap();
+    ApiProviderAssignmentStore::initialize_fresh_workspace(root.path())
+        .await
+        .unwrap();
+    let endpoints = Rc::new(ApiProviderEndpointResolver::new(
+        ApiProviderAccess::new(
+            ApiProviderStore::open(path, Rc::new(SystemClock))
+                .await
+                .unwrap(),
+            ApiProviderAssignmentStore::open(path).await.unwrap(),
+            Rc::new(|id| id == "local"),
+        ),
+        Rc::new(|_, _| vec![]),
+    ));
     let host = WorkspaceReviewHost {
         directory: Rc::new(AgentDirectory::new(Rc::new(Directory {
             ready: Cell::new(ready),
         }))),
         chats: ChatRegistry::open(root.path()).await.unwrap(),
+        endpoints,
         providers,
     };
     (root, host)

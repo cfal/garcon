@@ -304,6 +304,7 @@ pub(super) fn compose_features<'r>(
                 workspace: lease.workspace_dir(),
                 chats: chats.registry(),
                 directory: chats.agent_directory().clone(),
+                endpoints: chats.model_endpoints().clone(),
                 inspect_project: chats.executors().clone(),
                 preambles: catalogs.catalogs.stores.preambles.clone(),
                 commands: chats.scheduled_prompt_commands(),

@@ -3,7 +3,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { effectiveExecutorId } from '../../../contract/executors.js';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
+import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import {
   assistantContents,
   messagesOfType,
@@ -18,7 +20,12 @@ import {
   cliRuntime,
   type IntegrationFixture,
 } from '../../support/cli-fixture.js';
+import { codexAssistantMessage } from '../../support/fake-codex-model.js';
+import { LIVE_TURN_TIMEOUT_MS } from '../../support/live-agent.js';
+import { liveCodexStartRequest } from '../../support/live-codex.js';
 import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
+import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const WORKSPACE = 'cli-integration';
@@ -136,6 +143,94 @@ describe('garcon-cli', () => {
       }
     });
   });
+
+  test('uses an interactive Codex effort default only on compatible CLI start and handoff models', async () => {
+    const environment = await startScriptedCodexTestEnvironment();
+    try {
+      await withCliFixture('garcon-cli-persistent-default', async (fixture) => {
+        const { client } = fixture;
+        const astra = 'gpt-6.3-astra';
+        const sol = 'gpt-6.2-sol';
+        const chatId = fixture.newChatId();
+        const savedEffort = async () => (await client.get<RemoteSettingsSnapshot>('/api/v1/app/settings'))
+          .executionDefaults.byAgent.codex?.thinkingMode;
+        const start = (model: string, ...effort: string[]) => runCli(controlArguments(fixture, [
+          'start', '--cwd', fixture.executionDirs.project, '--agent', 'codex', '--model', model,
+          ...effort, `CLI start on ${model}`,
+        ]));
+
+        environment.model.scriptTurn([codexAssistantMessage('Interactive Astra reply')]);
+        const interactive = await startAndObserveStartupPreferences(client, {
+          ...liveCodexStartRequest({ chatId, projectPath: fixture.executionDirs.project, command: 'Save my Codex effort.' }),
+          model: astra, thinkingMode: 'persistent',
+        });
+        expect(await client.waitForTurnTerminal(chatId, interactive.turnId, { timeoutMs: LIVE_TURN_TIMEOUT_MS }))
+          .toMatchObject({ type: 'agent-run-finished', outcome: 'finished' });
+        expect(await savedEffort()).toBe('persistent');
+
+        const before = (await client.listChats()).sessions.map((chat) => chat.id);
+        const beforeRefusal = environment.model.markRequests();
+        const rejected = await start(sol, '--reasoning-effort', 'persistent');
+        expect(rejected).toMatchObject({ exitCode: 3, stdout: '' });
+        expect(rejected.stderr).toContain('Persistent reasoning requires GPT-6.3-Astra.');
+        expect(rejected.stderr).toContain('(HTTP 422, VALIDATION_FAILED)');
+        expect(environment.model.requestsSince(beforeRefusal)).toEqual([]);
+        expect((await client.listChats()).sessions.map((chat) => chat.id)).toEqual(before);
+
+        for (const [model, thinkingMode] of [[sol, 'none'], [astra, 'persistent']] as const) {
+          const reply = `CLI reply from ${model}`;
+          environment.model.scriptTurn([codexAssistantMessage(reply)]);
+          const result = await start(model);
+          expect(result).toMatchObject({ exitCode: 0, stderr: '' });
+          expect(result.stdout).toContain(reply);
+          const started = result.stdout.match(/^chat id: (\d{16})$/m)?.[1];
+          if (!started) throw new Error('CLI start omitted the chat ID.');
+          const { chat } = await client.getChatSnapshot(started);
+          expect(chat).toMatchObject({ agentId: 'codex', model, thinkingMode });
+          expect(effectiveExecutorId(chat.executorId)).toBe(client.executorId);
+          expect(await savedEffort()).toBe('persistent');
+        }
+
+        const source = fixture.newChatId();
+        const direct = await client.startDirectChat({
+          chatId: source, content: 'Source for a CLI handoff.',
+          projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi,
+        });
+        await client.waitForTurnTerminal(source, direct.turnId);
+        await client.waitForProcessing(source, false);
+        const original = (await client.getChatSnapshot(source)).chat;
+        const handoff = (...effort: string[]) => runCli(controlArguments(fixture, [
+          'resume', source, '--agent', 'codex', '--model', sol, '--permissions', 'default',
+          ...effort, 'Continue on Sol.',
+        ]));
+        const history = await client.getMessages(source);
+        const beforeHandoffRefusal = environment.model.markRequests();
+        const refusedHandoff = await handoff('--reasoning-effort', 'persistent');
+        expect(refusedHandoff).toMatchObject({ exitCode: 3, stdout: '' });
+        expect(refusedHandoff.stderr).toContain('Persistent reasoning requires GPT-6.3-Astra.');
+        expect(refusedHandoff.stderr).toContain('(HTTP 422,');
+        expect(environment.model.requestsSince(beforeHandoffRefusal)).toEqual([]);
+        expect((await client.getChatSnapshot(source)).chat.agentOwnershipEpoch).toBe(original.agentOwnershipEpoch);
+        expect((await client.getMessages(source)).messages).toEqual(history.messages);
+
+        environment.model.scriptTurn([codexAssistantMessage('CLI handoff reply')]);
+        const handedOff = await handoff();
+        expect(handedOff).toMatchObject({ exitCode: 0, stderr: '' });
+        expect(handedOff.stdout).toContain('CLI handoff reply');
+        const updated = (await client.getChatSnapshot(source)).chat;
+        expect(updated).toMatchObject({ agentId: 'codex', model: sol, thinkingMode: 'none' });
+        expect(effectiveExecutorId(updated.executorId)).toBe(client.executorId);
+        expect(updated.agentOwnershipEpoch).not.toBe(original.agentOwnershipEpoch);
+        expect(await savedEffort()).toBe('persistent');
+        environment.model.assertSettled();
+      }, {
+        serverEnvironment: { ...environment.serverEnvironment, OPENAI_API_KEY: 'garcon-scripted-catalog-key' },
+        prepareWorkspace: (directories) => environment.prepareWorkspace(directories, { useFixtureModelCatalog: false }),
+      });
+    } finally {
+      await environment.dispose();
+    }
+  }, 120_000);
 
   test('resolves provider names in catalog queries and starts, rejecting duplicate names', async () => {
     await withCliFixture('garcon-cli-provider-names', async (fixture) => {

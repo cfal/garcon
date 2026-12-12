@@ -7,6 +7,7 @@ use garcon_chats::{
     agent_resume_controller::{
         AgentResumeCommands, AgentResumeFailure, AgentResumeFailureKind, AgentResumeRequest,
     },
+    registry_contracts::ChatRegistryEntry,
 };
 use garcon_contract::{
     chat_command_contracts::{AgentRunCommandRequest, CommandRoutingOverrides},
@@ -14,12 +15,13 @@ use garcon_contract::{
     error_codes::ErrorCode,
     garcon_agent_result::AgentPreambleRejectionReason,
 };
-use garcon_js::OptionalNullable;
+use garcon_js::{OptionalNullable, trim};
 use garcon_ledger::store::{TranscriptLedgerStore, TranscriptReadSignal};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    command_support::{CommandSupport, validation},
+    command_ledger::command_ledger_key,
+    command_support::{CommandSupport, assert_content, validation},
     command_validation_error::CommandValidationError,
     execution_errors::{execution_domain_error, is_recoverable_preamble_admission_error},
     session_commands::{CommandExecutionControlError, SessionCommands},
@@ -41,9 +43,16 @@ impl AgentResumeCommands for SessionCommands {
         signal: &CancellationToken,
         deadline: f64,
     ) -> Result<String, AgentResumeFailure> {
-        let input = prepare_resume(&self.support, &self.transcripts, input, signal)
-            .await
-            .map_err(resume_failure)?;
+        let key = command_ledger_key("agent-run", input.chat_id, trim(&input.client_request_id));
+        let receipt = self.ledger.get_record(&key).await;
+        let input = prepare_resume(&self.support, &self.transcripts, input, signal, |chat| {
+            if receipt.is_none() {
+                self.assert_execution_effort(chat, &Default::default())?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(resume_failure)?;
         let result = self
             .submit_direct_run_locked(input, deadline)
             .await
@@ -57,28 +66,27 @@ async fn prepare_resume(
     transcripts: &TranscriptLedgerStore,
     input: AgentResumeRequest<'_>,
     signal: &CancellationToken,
+    preflight: impl FnOnce(&ChatRegistryEntry) -> ExecutionOperationResult<()>,
 ) -> ExecutionOperationResult<AgentRunCommandRequest> {
     if signal.is_cancelled() {
         return Err(LockAborted.into());
     }
-    let child = support.chats.get_chat(input.chat_id);
-    let parent_id = child
-        .as_ref()
-        .and_then(|child| child.parent_chat_id.as_ref());
-    if !support.chats.has_chat(input.source_chat_id)
-        || !is_direct_delegated_child(
-            input.source_chat_id,
-            input.chat_id,
-            parent_id.map(|id| id.as_str()),
-        )
-    {
+    let child = support.chats.get_chat(input.chat_id).filter(|child| {
+        support.chats.has_chat(input.source_chat_id)
+            && is_direct_delegated_child(
+                input.source_chat_id,
+                input.chat_id,
+                child.parent_chat_id.as_ref().map(|id| id.as_str()),
+            )
+    });
+    let Some(child) = child else {
         return Err(validation(
             ErrorCode::AGENT_RESUME_NOT_DELEGATED,
             "Only a directly delegated child can be resumed",
             403,
         )
         .into());
-    }
+    };
     if transcripts
         .existing_current_view(input.source_chat_id)?
         .as_ref()
@@ -92,6 +100,8 @@ async fn prepare_resume(
         )
         .into());
     }
+    assert_content(input.command, None)?;
+    preflight(&child)?;
     let read_signal = Some(TranscriptReadSignal::new(signal));
     let key = transcripts.capture_chat_key(input.chat_id)?;
     let adopted = support.adoption.ensure(&key, read_signal).await;

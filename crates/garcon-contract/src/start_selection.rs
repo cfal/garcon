@@ -11,6 +11,7 @@ use crate::execution_defaults::{
     execution_defaults_for_agent, is_permission_mode_supported, is_thinking_mode_supported,
     normalize_supported_permission_mode, normalize_supported_thinking_mode,
 };
+use crate::models::validate_model_effort;
 use crate::settings::RemoteExecutionDefaults;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +85,16 @@ pub struct ResolvedModelSelection {
     pub api_provider_id: Option<String>,
     pub model_endpoint_id: Option<String>,
     pub model_protocol: Option<ApiProtocol>,
+}
+
+impl ResolvedModelSelection {
+    pub fn compatible_inherited_effort(&self, effort: ThinkingMode) -> ThinkingMode {
+        if validate_model_effort(&self.model, effort).is_err() {
+            ThinkingMode::None
+        } else {
+            effort
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -525,17 +536,10 @@ fn strict_permission_mode(
 }
 
 fn strict_thinking_mode(
-    requested: Option<&str>,
+    requested: &str,
     agent: &CatalogAgent,
     agent_id: &str,
-    fallback: ThinkingMode,
 ) -> Result<ThinkingMode, StartSelectionError> {
-    let Some(requested) = requested else {
-        return Ok(normalize_supported_thinking_mode(
-            &Value::String(fallback.as_str().to_owned()),
-            &agent.thinking_modes,
-        ));
-    };
     is_thinking_mode(&Value::String(requested.to_owned()))
         .filter(|mode| is_thinking_mode_supported(*mode, &agent.thinking_modes))
         .ok_or_else(|| {
@@ -560,13 +564,8 @@ pub fn validate_explicit_modes(
             PermissionMode::Default,
         )?;
     }
-    if requested.thinking_mode.is_some() {
-        strict_thinking_mode(
-            requested.thinking_mode.as_deref(),
-            &agent,
-            agent_id,
-            ThinkingMode::None,
-        )?;
+    if let Some(thinking_mode) = requested.thinking_mode.as_deref() {
+        strict_thinking_mode(thinking_mode, &agent, agent_id)?;
     }
     Ok(())
 }
@@ -597,24 +596,27 @@ pub fn resolve_start_selection(
             format!("configured permission mode {mode} requires explicit --permissions {mode}"),
         ));
     }
-    let thinking_mode = strict_thinking_mode(
-        requested.modes.thinking_mode.as_deref(),
-        &agent,
-        agent_id,
-        defaults.thinking_mode,
-    )?;
+    let explicit_effort = requested
+        .modes
+        .thinking_mode
+        .as_deref()
+        .map(|effort| strict_thinking_mode(effort, &agent, agent_id))
+        .transpose()?;
+    let model_selection =
+        resolve_model_selection_for_agent(catalog, &agent, agent_id, &requested.model_selection)?;
+    let thinking_mode = explicit_effort.unwrap_or_else(|| {
+        model_selection.compatible_inherited_effort(normalize_supported_thinking_mode(
+            &Value::String(defaults.thinking_mode.as_str().to_owned()),
+            &agent.thinking_modes,
+        ))
+    });
     let agent_settings = normalize_agent_settings(
         agent_id,
         defaults.agent_settings_by_id.get(agent_id),
         &agent.default_settings,
     );
     Ok(ResolvedStartSelection {
-        model_selection: resolve_model_selection_for_agent(
-            catalog,
-            &agent,
-            agent_id,
-            &requested.model_selection,
-        )?,
+        model_selection,
         permission_mode,
         thinking_mode,
         agent_settings,
@@ -624,6 +626,11 @@ pub fn resolve_start_selection(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        agents::AgentId,
+        models::{GPT_6_2_SOL_MODEL, GPT_6_3_ASTRA_MODEL},
+        settings::ExecutionDefaultsPatch,
+    };
     use serde_json::json;
 
     fn catalog() -> Value {
@@ -895,6 +902,46 @@ mod tests {
                     .code,
                 UnsupportedReasoningEffort
             );
+        }
+    }
+
+    #[test]
+    fn inherited_start_effort_depends_on_the_resolved_model() {
+        let mut catalog = catalog();
+        let codex = &mut catalog["catalog"]["agents"][0];
+        codex["supportedThinkingModes"] = json!(["none", "high", "persistent"]);
+        codex["models"] = json!([
+            {"value":"sol-selection", "label":"Sol", "rawModel":GPT_6_2_SOL_MODEL},
+            {"value":"astra-selection", "label":"Astra", "rawModel":GPT_6_3_ASTRA_MODEL}
+        ]);
+        let mut defaults = defaults(PermissionMode::Default);
+        defaults.by_agent.insert(
+            AgentId::new("codex"),
+            ExecutionDefaultsPatch {
+                permission_mode: None,
+                thinking_mode: Some(ThinkingMode::Persistent),
+                agent_settings_by_id: None,
+            },
+        );
+        for (selector, raw_model, expected) in [
+            ("sol-selection", GPT_6_2_SOL_MODEL, ThinkingMode::None),
+            (
+                "astra-selection",
+                GPT_6_3_ASTRA_MODEL,
+                ThinkingMode::Persistent,
+            ),
+        ] {
+            let mut start = RequestedStartSelection {
+                model_selection: request(selector),
+                ..start_request()
+            };
+            let resolved = resolve_start_selection(&catalog, Some(&defaults), &start).unwrap();
+            assert_eq!(resolved.model_selection.model, raw_model);
+            assert_eq!(resolved.thinking_mode, expected);
+
+            start.modes.thinking_mode = Some("persistent".into());
+            let explicit = resolve_start_selection(&catalog, Some(&defaults), &start).unwrap();
+            assert_eq!(explicit.thinking_mode, ThinkingMode::Persistent);
         }
     }
 
