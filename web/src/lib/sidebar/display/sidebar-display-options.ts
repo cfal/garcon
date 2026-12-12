@@ -5,6 +5,10 @@ import type {
 } from '$lib/stores/local-settings.svelte';
 import type { ChatItemLayout } from '$lib/layout/chat-item-layout.js';
 import type { PinnedInsertPosition } from '$shared/settings';
+import {
+	DEFAULT_IDLE_DELEGATE_VISIBILITY,
+	type IdleDelegateVisibility,
+} from './sidebar-idle-delegated-chats';
 import { defaultSidebarGroupingFields, type SidebarGroupingSelection } from './sidebar-preferences';
 
 export interface SidebarDisplayOptions {
@@ -12,6 +16,7 @@ export interface SidebarDisplayOptions {
 	nestDelegatedChats: boolean;
 	separateArchivedBranches: boolean;
 	hideIdleDelegatedChats: boolean;
+	idleDelegateVisibility: IdleDelegateVisibility;
 	inactivityDuration: SidebarInactivityDuration;
 	groupNestedProjectPaths: boolean;
 	chatItemLayout: ChatItemLayout;
@@ -27,6 +32,7 @@ export type SidebarDisplayPreferences = Pick<
 	| 'sidebarNestDelegatedChats'
 	| 'sidebarSeparateArchivedBranches'
 	| 'sidebarHideIdleDelegatedChats'
+	| 'sidebarIdleDelegateVisibility'
 	| 'sidebarInactivityDuration'
 	| 'sidebarGroupNestedProjectPaths'
 	| 'sidebarChatItemLayout'
@@ -39,6 +45,7 @@ export function defaultSidebarDisplayPreferences(): SidebarDisplayPreferences {
 		sidebarNestDelegatedChats: true,
 		sidebarSeparateArchivedBranches: false,
 		sidebarHideIdleDelegatedChats: true,
+		sidebarIdleDelegateVisibility: DEFAULT_IDLE_DELEGATE_VISIBILITY,
 		sidebarInactivityDuration: '3-days',
 		sidebarGroupNestedProjectPaths: false,
 		sidebarChatItemLayout: 'single-line',
@@ -55,6 +62,7 @@ export function sidebarDisplayOptions(
 		nestDelegatedChats: preferences.sidebarNestDelegatedChats,
 		separateArchivedBranches: preferences.sidebarSeparateArchivedBranches,
 		hideIdleDelegatedChats: preferences.sidebarHideIdleDelegatedChats,
+		idleDelegateVisibility: preferences.sidebarIdleDelegateVisibility,
 		inactivityDuration: preferences.sidebarInactivityDuration,
 		groupNestedProjectPaths: preferences.sidebarGroupNestedProjectPaths,
 		chatItemLayout: preferences.sidebarChatItemLayout,

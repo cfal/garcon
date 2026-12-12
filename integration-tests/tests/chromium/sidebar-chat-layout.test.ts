@@ -30,7 +30,7 @@ async function chooseMenuOption(page: Page, name: string): Promise<void> {
     }
   } else {
     await dialog.getByRole('radio', { name, exact: true }).check();
-    await browserExpect(dialog.locator('[data-slot="sidebar-chat-summary"]')).toHaveCount(4);
+    await browserExpect(dialog.locator('[data-slot="sidebar-chat-summary"]')).toHaveCount(5);
   }
   await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
 }
@@ -313,6 +313,7 @@ test('an idle delegated chat read in another tab leaves the sidebar', async () =
     const { a, a1, a2 } = await createSidebarDelegationFixture(integration);
     await page.addInitScript(seedLocalSettings, {
       sidebarNestDelegatedChats: true, sidebarHideIdleDelegatedChats: true,
+      sidebarIdleDelegateVisibility: 'unread',
     });
     await page.goto(`${integration.garcon.baseUrl}/chat/${a}`);
     const child = page.locator(`[data-sidebar-virtual-row="${a1}"]`);

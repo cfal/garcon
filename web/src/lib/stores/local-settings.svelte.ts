@@ -5,6 +5,10 @@ import {
 	type SidebarDisplayPreferences,
 } from '$lib/sidebar/display/sidebar-display-options';
 import {
+	parseIdleDelegateVisibility,
+	type IdleDelegateVisibility,
+} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
+import {
 	defaultSidebarGroupingFields,
 	normalizeSidebarGroupingFields,
 	type SidebarGroupingSelection,
@@ -198,6 +202,7 @@ export interface LocalSettingsSnapshot extends TypographyPreferences, ComposerSt
 	sidebarNestDelegatedChats: boolean;
 	sidebarSeparateArchivedBranches: boolean;
 	sidebarHideIdleDelegatedChats: boolean;
+	sidebarIdleDelegateVisibility: IdleDelegateVisibility;
 	sidebarInactivityDuration: SidebarInactivityDuration;
 	sidebarGroupNestedProjectPaths: boolean;
 	sidebarChatItemLayout: ChatItemLayout;
@@ -440,6 +445,7 @@ const parsers: SettingParsers = {
 	sidebarWidth: parseSidebarWidth,
 	sidebarGroupingFields: normalizeSidebarGroupingFields,
 	sidebarInactivityDuration: parseSidebarInactivityDuration,
+	sidebarIdleDelegateVisibility: parseIdleDelegateVisibility,
 	sidebarChatItemLayout: parseSidebarChatItemLayout,
 	selectedChatBoardId: (value) => (isChatBoardId(value) ? value : null),
 	chatBoardItemLayout: parseStoredChatItemLayout,
@@ -604,6 +610,9 @@ export class LocalSettingsStore implements LocalSettingsSnapshot {
 	sidebarNestDelegatedChats = $state(DEFAULTS.sidebarNestDelegatedChats);
 	sidebarSeparateArchivedBranches = $state(DEFAULTS.sidebarSeparateArchivedBranches);
 	sidebarHideIdleDelegatedChats = $state(DEFAULTS.sidebarHideIdleDelegatedChats);
+	sidebarIdleDelegateVisibility = $state<IdleDelegateVisibility>(
+		DEFAULTS.sidebarIdleDelegateVisibility,
+	);
 	sidebarInactivityDuration = $state<SidebarInactivityDuration>(DEFAULTS.sidebarInactivityDuration);
 	sidebarGroupNestedProjectPaths = $state(DEFAULTS.sidebarGroupNestedProjectPaths);
 	sidebarChatItemLayout = $state<ChatItemLayout>(DEFAULTS.sidebarChatItemLayout);
@@ -677,6 +686,7 @@ export class LocalSettingsStore implements LocalSettingsSnapshot {
 		sidebarNestDelegatedChats,
 		sidebarSeparateArchivedBranches,
 		sidebarHideIdleDelegatedChats,
+		sidebarIdleDelegateVisibility,
 		sidebarInactivityDuration,
 		sidebarGroupNestedProjectPaths,
 		sidebarChatItemLayout,
@@ -688,6 +698,7 @@ export class LocalSettingsStore implements LocalSettingsSnapshot {
 				sidebarNestDelegatedChats: Boolean(sidebarNestDelegatedChats),
 				sidebarSeparateArchivedBranches: Boolean(sidebarSeparateArchivedBranches),
 				sidebarHideIdleDelegatedChats: Boolean(sidebarHideIdleDelegatedChats),
+				sidebarIdleDelegateVisibility: parseIdleDelegateVisibility(sidebarIdleDelegateVisibility),
 				sidebarInactivityDuration,
 				sidebarGroupNestedProjectPaths,
 				sidebarChatItemLayout,

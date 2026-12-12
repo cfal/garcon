@@ -26,11 +26,14 @@
 	const displayRows = $derived(
 		sidebarDisplayRows(projection.rowModel.rows, options.chatItemLayout),
 	);
-	const summary = $derived(
-		projection.rowModel.visibleChatIds.length < SIDEBAR_PREVIEW_CHATS.length
-			? m.sidebar_display_preview_summary_idle_hidden()
-			: m.sidebar_display_preview_summary(),
-	);
+	const summary = $derived.by(() => {
+		const chats = projection.rowModel.rows.filter((row) => row.type === 'chat');
+		return m.sidebar_display_preview_summary({
+			count: chats.length,
+			total: SIDEBAR_PREVIEW_CHATS.length,
+			titles: chats.map((row) => row.chat.title).join(', '),
+		});
+	});
 </script>
 
 <div class="min-w-0" data-sidebar-display-preview>

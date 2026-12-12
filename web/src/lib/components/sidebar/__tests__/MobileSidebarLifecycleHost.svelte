@@ -5,6 +5,10 @@
 	setExecutorsTestContext();
 	import { untrack } from 'svelte';
 	import Sidebar from '../Sidebar.svelte';
+	import {
+		DEFAULT_IDLE_DELEGATE_VISIBILITY,
+		type IdleDelegateVisibility,
+	} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import SidebarDisplayDialog from '../SidebarDisplayDialog.svelte';
 	import { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
 	import { TYPOGRAPHY_DEFAULTS } from '$lib/theme/typography.js';
@@ -46,6 +50,7 @@
 		sidebarNestDelegatedChats?: boolean;
 		sidebarSeparateArchivedBranches?: boolean;
 		sidebarHideIdleDelegatedChats?: boolean;
+		sidebarIdleDelegateVisibility?: IdleDelegateVisibility;
 		sidebarInactivityDuration?: SidebarInactivityDuration;
 		sidebarGroupNestedProjectPaths?: boolean;
 		sidebarChatItemLayout?: ChatItemLayout;
@@ -64,6 +69,7 @@
 		sidebarNestDelegatedChats = false,
 		sidebarSeparateArchivedBranches = false,
 		sidebarHideIdleDelegatedChats = false,
+		sidebarIdleDelegateVisibility = DEFAULT_IDLE_DELEGATE_VISIBILITY,
 		sidebarInactivityDuration = '3-days',
 		sidebarGroupNestedProjectPaths = false,
 		sidebarChatItemLayout = 'detailed',
@@ -146,6 +152,7 @@
 			sidebarNestDelegatedChats = value.sidebarNestDelegatedChats;
 			sidebarSeparateArchivedBranches = value.sidebarSeparateArchivedBranches;
 			sidebarHideIdleDelegatedChats = value.sidebarHideIdleDelegatedChats;
+			sidebarIdleDelegateVisibility = value.sidebarIdleDelegateVisibility;
 			sidebarInactivityDuration = value.sidebarInactivityDuration;
 			sidebarGroupNestedProjectPaths = value.sidebarGroupNestedProjectPaths;
 			sidebarChatItemLayout = value.sidebarChatItemLayout;
@@ -160,6 +167,9 @@
 		},
 		get sidebarHideIdleDelegatedChats() {
 			return sidebarHideIdleDelegatedChats;
+		},
+		get sidebarIdleDelegateVisibility() {
+			return sidebarIdleDelegateVisibility;
 		},
 		get sidebarGroupingFields() {
 			return sidebarGroupingFields;
@@ -240,6 +250,7 @@
 		nestDelegatedChats: sidebarNestDelegatedChats,
 		separateArchivedBranches: sidebarSeparateArchivedBranches,
 		hideIdleDelegatedChats: sidebarHideIdleDelegatedChats,
+		idleDelegateVisibility: sidebarIdleDelegateVisibility,
 		selectedChatId,
 		currentTime: new Date('2025-01-02T00:00:00.000Z'),
 		inactivityDuration: sidebarInactivityDuration,

@@ -12,6 +12,7 @@
 		sidebarNestDelegatedChats: settings.sidebarNestDelegatedChats,
 		sidebarSeparateArchivedBranches: settings.sidebarSeparateArchivedBranches,
 		sidebarHideIdleDelegatedChats: settings.sidebarHideIdleDelegatedChats,
+		sidebarIdleDelegateVisibility: settings.sidebarIdleDelegateVisibility,
 		sidebarInactivityDuration: settings.sidebarInactivityDuration,
 		sidebarGroupNestedProjectPaths: settings.sidebarGroupNestedProjectPaths,
 		sidebarChatItemLayout: settings.sidebarChatItemLayout,

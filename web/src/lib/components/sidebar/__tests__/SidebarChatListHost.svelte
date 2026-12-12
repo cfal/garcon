@@ -113,6 +113,7 @@
 		nestDelegatedChats: displayOptions.nestDelegatedChats,
 		separateArchivedBranches: displayOptions.separateArchivedBranches,
 		hideIdleDelegatedChats: displayOptions.hideIdleDelegatedChats,
+		idleDelegateVisibility: displayOptions.idleDelegateVisibility,
 		selectedChatId,
 		currentTime: new Date('2025-01-01T03:00:00.000Z'),
 		inactivityDuration: displayOptions.inactivityDuration,

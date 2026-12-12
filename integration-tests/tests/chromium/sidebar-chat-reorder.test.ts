@@ -463,6 +463,7 @@ describe('Chromium sidebar chat reorder', () => {
       await page.addInitScript(seedLocalSettings, {
         sidebarSortMode: 'manual',
         sidebarNestDelegatedChats: true,
+        sidebarIdleDelegateVisibility: 'unread',
         collapseDelegatedChatsByDefault: false,
       });
       const { a, b, a1, a2, b1, canonical } = await createSidebarDelegationFixture(integration);

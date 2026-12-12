@@ -55,6 +55,17 @@ export const SIDEBAR_PREVIEW_CHATS: ChatSessionRecord[] = [
 	},
 	{
 		...parent,
+		id: '1794000000000005',
+		title: 'Failed build',
+		projectPath: '/workspace/app/packages/api',
+		parentChatId: parent.id,
+		isUnread: true,
+		activityStatus: 'error',
+		lastActivityAt: '2026-11-15T11:50:00.000Z',
+		lastMessage: 'Build failed.',
+	},
+	{
+		...parent,
 		id: '1794000000000004',
 		title: 'Previous release audit',
 		projectPath: '/workspace/app/packages/api',

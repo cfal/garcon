@@ -6,6 +6,11 @@
 	import { SIDEBAR_INACTIVITY_DURATION_VALUES } from '$lib/stores/local-settings.svelte';
 	import type { SidebarGroupingField } from '$lib/sidebar/display/sidebar-preferences';
 	import type { SidebarDisplayPreferences } from '$lib/sidebar/display/sidebar-display-options';
+	import {
+		IDLE_DELEGATE_VISIBILITY_OPTIONS,
+		parseIdleDelegateVisibility,
+	} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
+	import { idleDelegateLabels } from './sidebar-idle-delegate-labels';
 	import * as m from '$lib/paraglide/messages.js';
 
 	let {
@@ -87,6 +92,23 @@
 				onChange({ ...value, sidebarHideIdleDelegatedChats: event.currentTarget.checked })}
 		/>
 		{m.sidebar_hide_idle_delegated_chats()}
+	</label>
+	<label class="flex flex-col gap-2 pl-14 text-sm">
+		{m.sidebar_idle_delegate_visibility()}
+		<select
+			class="select-native select-native-surface h-11 w-full text-base"
+			disabled={!value.sidebarNestDelegatedChats || !value.sidebarHideIdleDelegatedChats}
+			value={value.sidebarIdleDelegateVisibility}
+			onchange={(event) =>
+				onChange({
+					...value,
+					sidebarIdleDelegateVisibility: parseIdleDelegateVisibility(event.currentTarget.value),
+				})}
+		>
+			{#each IDLE_DELEGATE_VISIBILITY_OPTIONS as mode (mode)}
+				<option value={mode}>{idleDelegateLabels[mode]()}</option>
+			{/each}
+		</select>
 	</label>
 	<fieldset>
 		<legend class="mb-2 text-sm font-medium">{m.sidebar_group_heading()}</legend>
