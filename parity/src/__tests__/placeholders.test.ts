@@ -250,6 +250,14 @@ describe('days relative to the clock', () => {
 });
 
 describe('normalizeCapture', () => {
+  test('keeps the published price date literal when a usage window ends on the same day', () => {
+    const day = '2026-11-27';
+    const capture = exchange('GET', '/api/v1/usage', { kind: 'json', value: { pricingAsOf: day, untilDay: day } });
+    expect(normalizeCapture(capture, server, { days: [[day, '{{today}}']] })).toMatchObject({
+      body: { value: { pricingAsOf: day, untilDay: '{{today}}' } },
+    });
+  });
+
   const text = (value: string): Capture => ({ request: { method: 'GET', path: '/x', auth: 'token' }, status: 200, headers: {}, body: { kind: 'text', value } });
 
   test('shows a value taken from an earlier response under its placeholder, in later responses', () => {

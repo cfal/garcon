@@ -27,6 +27,17 @@ async fn materializes_the_bundled_catalog_privately_for_the_cli_and_cleans_up() 
     let contents: Value = from_slice(&written).unwrap();
     let models = contents["models"].as_array().unwrap();
     let model = |slug| models.iter().find(|model| model["slug"] == slug).unwrap();
+    let astra = model("gpt-6.3-astra");
+    assert_eq!(astra["default_reasoning_level"], "low");
+    assert_eq!(astra["multi_agent_reasoning_effort"], "xhigh");
+    assert_eq!(astra["input_modalities"], json!(["text", "image", "audio"]));
+    let tiers: Vec<_> = astra["service_tiers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tier| &tier["id"])
+        .collect();
+    assert_eq!(tiers, ["priority"]);
     for slug in ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-astra", "gpt-6.1-sol"] {
         assert!(
             model(slug)["service_tiers"]

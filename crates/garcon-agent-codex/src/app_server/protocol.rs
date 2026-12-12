@@ -54,6 +54,8 @@ pub struct ThreadItemEntry {
 pub struct CodexTurn {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_turn_id: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub root_turn_id: Option<Option<String>>,
     pub items: Vec<CodexThreadItem>,
     pub items_view: CodexItemsView,
@@ -159,6 +161,9 @@ const CODEX_ERROR_INFO_STRINGS: &[&str] = &[
     "contextWindowExceeded",
     "sessionBudgetExceeded",
     "usageLimitExceeded",
+    "apiKeySpendLimitExceeded",
+    "projectSpendLimitExceeded",
+    "organizationSpendLimitExceeded",
     "rateLimitExceeded",
     "flexUnavailable",
     "serverOverloaded",
@@ -223,15 +228,18 @@ fn parse_codex_turn(value: &Value, index: usize) -> Result<CodexTurn, CodexProto
         })
         .collect::<Result<_, _>>()?;
     let error = parse_codex_turn_error(turn.get("error"), &format!("Codex turn {id} error"))?;
+    let optional_id = |field: &str| {
+        turn.get(field)
+            .map(|value| {
+                nullable_string(Some(value), format!("turn {id} {field}"))
+                    .map(|id| id.map(str::to_owned))
+            })
+            .transpose()
+    };
     Ok(CodexTurn {
         id: id.to_owned(),
-        root_turn_id: turn
-            .get("rootTurnId")
-            .map(|root| {
-                nullable_string(Some(root), format!("turn {id} rootTurnId"))
-                    .map(|root| root.map(str::to_owned))
-            })
-            .transpose()?,
+        client_turn_id: optional_id("clientTurnId")?,
+        root_turn_id: optional_id("rootTurnId")?,
         items,
         items_view,
         status,
@@ -541,6 +549,9 @@ fn validate_codex_thread_item(
             }
             optional_string("savedPath")?;
             optional_string("generationId")?;
+            if let Some(metadata) = item.get("imageMetadata") {
+                protocol_record(Some(metadata), format!("{label} imageMetadata"))?;
+            }
             if item.contains_key("inputImages") {
                 for (index, value) in array("inputImages")?.iter().enumerate() {
                     let input =
@@ -568,6 +579,21 @@ fn validate_agent_message_moderation(value: &Value, label: &str) -> Result<(), C
     let moderation = protocol_record(Some(value), label)?;
     if !moderation.get("moderated").is_some_and(Value::is_boolean) {
         return Err(invalid(format!("{label} moderated")));
+    }
+    if let Some(results) = moderation
+        .get("promptWellbeingResults")
+        .filter(|value| !value.is_null())
+    {
+        let label = format!("{label} promptWellbeingResults");
+        for result in protocol_array(Some(results), &label)? {
+            let result = protocol_record(Some(result), &label)?;
+            protocol_string(result.get("inputItemId"), format!("{label} inputItemId"))?;
+            protocol_string_array(result.get("labels"), format!("{label} labels"))?;
+            let scores = protocol_record(result.get("scores"), format!("{label} scores"))?;
+            if !scores.values().all(Value::is_number) {
+                return Err(invalid(format!("{label} scores")));
+            }
+        }
     }
     let Some(display) = moderation.get("display").filter(|value| !value.is_null()) else {
         return Ok(());

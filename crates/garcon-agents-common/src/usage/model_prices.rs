@@ -4,7 +4,7 @@ use garcon_js::Number;
 use indexmap::IndexMap;
 use serde::Serialize;
 
-pub const USAGE_PRICING_AS_OF: &str = "2026-11-20";
+pub const USAGE_PRICING_AS_OF: &str = "2026-12-11";
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -189,6 +189,17 @@ pub static MODEL_PRICES: LazyLock<IndexMap<&'static str, ModelPrice>> = LazyLock
             ),
         ),
         ("claude-haiku-4-5", claude(1.0, 5.0, 0.1)),
+        ("gpt-6.3-astra", {
+            let rates = open_ai_rates(8.0, 40.0, 0.4, Some(10.0));
+            open_ai(
+                rates,
+                PriceOptions {
+                    fast: Some(Number(2.0)),
+                    long_context: Some(open_ai_long_context(rates)),
+                    ..Default::default()
+                },
+            )
+        }),
         (
             "gpt-6.2-astra",
             ultrafast_model(open_ai_rates(8.0, 40.0, 0.4, Some(10.0)), None),

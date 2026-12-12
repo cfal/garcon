@@ -140,6 +140,11 @@
                       "value": "gpt-5.5"
                     },
                     {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
+                    },
+                    {
                       "label": "GPT-6.2-Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
@@ -859,7 +864,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:-aYGiZLDitcfkJv_OsnbcMpmLxT-njQNK8FIEx3N2Es\"",
+          "etag": "W/\"model-catalog:LxxhkTn8aHwnVY4f03VLWgf8s6NApFBW4wUdj4KFhaQ\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{uuid1}}"
         },
@@ -1011,6 +1016,11 @@
                       "value": "gpt-5.5"
                     },
                     {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
+                    },
+                    {
                       "label": "GPT-6.2-Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
@@ -1730,7 +1740,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:-aYGiZLDitcfkJv_OsnbcMpmLxT-njQNK8FIEx3N2Es\"",
+          "etag": "W/\"model-catalog:LxxhkTn8aHwnVY4f03VLWgf8s6NApFBW4wUdj4KFhaQ\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{uuid1}}"
         },
@@ -2012,6 +2022,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -2651,6 +2666,11 @@
                       "value": "gpt-5.5"
                     },
                     {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
+                    },
+                    {
                       "label": "GPT-6.2-Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
@@ -3370,7 +3390,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:-aYGiZLDitcfkJv_OsnbcMpmLxT-njQNK8FIEx3N2Es\"",
+          "etag": "W/\"model-catalog:LxxhkTn8aHwnVY4f03VLWgf8s6NApFBW4wUdj4KFhaQ\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{uuid1}}"
         },
@@ -3522,7 +3542,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "etag": "W/\"model-catalog:-aYGiZLDitcfkJv_OsnbcMpmLxT-njQNK8FIEx3N2Es\"",
+          "etag": "W/\"model-catalog:LxxhkTn8aHwnVY4f03VLWgf8s6NApFBW4wUdj4KFhaQ\"",
           "x-garcon-executor-instance": "{{uuid1}}"
         },
         "request": {
@@ -3671,6 +3691,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -4392,7 +4417,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:-aYGiZLDitcfkJv_OsnbcMpmLxT-njQNK8FIEx3N2Es\"",
+          "etag": "W/\"model-catalog:LxxhkTn8aHwnVY4f03VLWgf8s6NApFBW4wUdj4KFhaQ\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{uuid1}}"
         },
@@ -4791,6 +4816,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -5662,6 +5692,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -6561,6 +6596,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -7496,6 +7536,11 @@
                       "value": "gpt-5.5"
                     },
                     {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
+                    },
+                    {
                       "label": "GPT-6.2-Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
@@ -8278,7 +8323,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:1XtzO6wg6ZvtSKzrkz7KvN4M9vKp3ORT1EQp-Kob-No\"",
+          "etag": "W/\"model-catalog:R2_TYlE_uypQRRTTEGiccellxhWuKdggo6AxuSTEJDk\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
         },
@@ -8551,6 +8596,11 @@
                     "label": "GPT-5.5",
                     "supportsImages": true,
                     "value": "gpt-5.5"
+                  },
+                  {
+                    "label": "GPT-6.3-Astra",
+                    "supportsImages": true,
+                    "value": "gpt-6.3-astra"
                   },
                   {
                     "label": "GPT-6.2-Sol",
@@ -9637,6 +9687,11 @@
                       "value": "gpt-5.5"
                     },
                     {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
+                    },
+                    {
                       "label": "GPT-6.2-Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
@@ -10507,6 +10562,11 @@
                     "value": "gpt-5.5"
                   },
                   {
+                    "label": "GPT-6.3-Astra",
+                    "supportsImages": true,
+                    "value": "gpt-6.3-astra"
+                  },
+                  {
                     "label": "GPT-6.2-Sol",
                     "supportsImages": true,
                     "value": "gpt-6.2-sol"
@@ -11315,7 +11375,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13807",
+          "content-length": "13879",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -11486,6 +11546,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -12399,6 +12464,11 @@
                       "value": "gpt-5.5"
                     },
                     {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
+                    },
+                    {
                       "label": "GPT-6.2-Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
@@ -13191,7 +13261,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13807",
+          "content-length": "13879",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -13446,6 +13516,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -15342,7 +15417,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "2248",
+          "content-length": "2320",
           "content-type": "application/json;charset=utf-8",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
         },
@@ -15485,6 +15560,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -16885,7 +16965,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13807",
+          "content-length": "13879",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -17132,6 +17212,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -18825,7 +18910,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13807",
+          "content-length": "13879",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -18996,6 +19081,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -19907,6 +19997,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -21798,7 +21893,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13807",
+          "content-length": "13879",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -22053,6 +22148,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -22847,7 +22947,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13807",
+          "content-length": "13879",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -22998,6 +23098,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -23871,6 +23976,11 @@
                       "value": "gpt-5.5"
                     },
                     {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
+                    },
+                    {
                       "label": "GPT-6.2-Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
@@ -24740,6 +24850,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -25613,6 +25728,11 @@
                       "value": "gpt-5.5"
                     },
                     {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
+                    },
+                    {
                       "label": "GPT-6.2-Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
@@ -26482,6 +26602,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -27479,7 +27604,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13807",
+          "content-length": "13879",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -27650,6 +27775,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -28563,6 +28693,11 @@
                       "value": "gpt-5.5"
                     },
                     {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
+                    },
+                    {
                       "label": "GPT-6.2-Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
@@ -29407,7 +29542,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13807",
+          "content-length": "13879",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -29578,6 +29713,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -30489,6 +30629,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -31532,7 +31677,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "13795",
+          "content-length": "13867",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -31700,6 +31845,11 @@
                     "label": "GPT-5.5",
                     "supportsImages": true,
                     "value": "gpt-5.5"
+                  },
+                  {
+                    "label": "GPT-6.3-Astra",
+                    "supportsImages": true,
+                    "value": "gpt-6.3-astra"
                   },
                   {
                     "label": "GPT-6.2-Sol",
@@ -32606,6 +32756,11 @@
                     "label": "GPT-5.5",
                     "supportsImages": true,
                     "value": "gpt-5.5"
+                  },
+                  {
+                    "label": "GPT-6.3-Astra",
+                    "supportsImages": true,
+                    "value": "gpt-6.3-astra"
                   },
                   {
                     "label": "GPT-6.2-Sol",
@@ -33767,7 +33922,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13807",
+          "content-length": "13879",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -33938,6 +34093,11 @@
                       "label": "GPT-5.5",
                       "supportsImages": true,
                       "value": "gpt-5.5"
+                    },
+                    {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
                     },
                     {
                       "label": "GPT-6.2-Sol",
@@ -34851,6 +35011,11 @@
                       "value": "gpt-5.5"
                     },
                     {
+                      "label": "GPT-6.3-Astra",
+                      "supportsImages": true,
+                      "value": "gpt-6.3-astra"
+                    },
+                    {
                       "label": "GPT-6.2-Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
@@ -35642,7 +35807,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "13795",
+          "content-length": "13867",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -35810,6 +35975,11 @@
                     "label": "GPT-5.5",
                     "supportsImages": true,
                     "value": "gpt-5.5"
+                  },
+                  {
+                    "label": "GPT-6.3-Astra",
+                    "supportsImages": true,
+                    "value": "gpt-6.3-astra"
                   },
                   {
                     "label": "GPT-6.2-Sol",
@@ -36716,6 +36886,11 @@
                     "label": "GPT-5.5",
                     "supportsImages": true,
                     "value": "gpt-5.5"
+                  },
+                  {
+                    "label": "GPT-6.3-Astra",
+                    "supportsImages": true,
+                    "value": "gpt-6.3-astra"
                   },
                   {
                     "label": "GPT-6.2-Sol",

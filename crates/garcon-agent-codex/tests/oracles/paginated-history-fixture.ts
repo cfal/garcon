@@ -13,7 +13,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   let result: unknown;
   switch (method) {
     case 'initialize':
-      result = { userAgent: 'codex/0.171.0', codexHome: '/synthetic', platformFamily: 'unix', platformOs: 'linux' };
+      result = { userAgent: 'codex/0.177.1', codexHome: '/synthetic', platformFamily: 'unix', platformOs: 'linux' };
       break;
     case 'thread/items/list':
       result = mode === 'repeated-cursor'
@@ -22,9 +22,15 @@ for await (const line of createInterface({ input: process.stdin })) {
           ? page([answer('first', 'First reply.')], 'second-page')
           : page(mode === 'ambiguous'
             ? [answer('unanchored', 'Unanchored reply.'), answer('last', 'Last reply.')]
-            : [answer('last', 'Last reply.')], null);
+            : [{ ...answer('last', 'Last reply.'), turnId: mode === 'orphan' ? 'missing-turn' : 'turn' }], null);
       break;
     case 'thread/turns/list':
+      if (mode === 'missing-lineage' || mode === 'cyclic-lineage') {
+        const reason = mode === 'missing-lineage' ? 'missing source rollout' : 'cycle detected';
+        const error = { code: -32600, message: `invalid paginated history lineage for ${params.threadId}: ${reason}` };
+        process.stdout.write(JSON.stringify({ id, error }) + '\n');
+        continue;
+      }
       result = page([{
         id: 'turn', items: [], itemsView: 'notLoaded', status: 'completed', error: null,
         startedAt: 1_753_056_000, completedAt: null, durationMs: null,

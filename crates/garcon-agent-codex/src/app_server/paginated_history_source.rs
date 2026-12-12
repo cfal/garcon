@@ -81,6 +81,7 @@ impl PaginatedCodexHistorySource {
             loaded => loaded,
         };
         client.shutdown().await?;
+        check_aborted(signal)?;
         result
     }
 
@@ -168,8 +169,11 @@ where
         check_aborted(signal)?;
         let (data, next_cursor) = list(cursor).await?;
         check_aborted(signal)?;
+        if data.len() > HISTORY_PAGE_SIZE {
+            return Err(format!("Codex returned an oversized history {kind} page").into());
+        }
         rows.extend(data);
-        let Some(next) = next_cursor.filter(|cursor| !cursor.is_empty()) else {
+        let Some(next) = next_cursor else {
             return Ok(rows);
         };
         if !seen_cursors.insert(next.clone()) {
@@ -424,6 +428,36 @@ mod tests {
     use super::super::protocol::parse_codex_thread_item;
     use super::*;
     use std::{cell::Cell, future::poll_fn, pin::pin};
+
+    #[tokio::test]
+    async fn a_non_null_cursor_cannot_silently_truncate_native_history() {
+        let result =
+            collect_history_pages("turn", &CancellationToken::new(), |cursor| async move {
+                match cursor.as_deref() {
+                    None => Ok((vec![1], Some(String::new()))),
+                    Some("") => Err("invalid native cursor".into()),
+                    _ => panic!("unexpected cursor"),
+                }
+            })
+            .await;
+        assert_eq!(result.unwrap_err().to_string(), "invalid native cursor");
+    }
+
+    #[tokio::test]
+    async fn rejects_pages_over_the_requested_limit_and_aborted_last_pages() {
+        let signal = CancellationToken::new();
+        let oversized = collect_history_pages("item", &signal, |_| async {
+            Ok((vec![(); HISTORY_PAGE_SIZE + 1], None))
+        })
+        .await;
+        assert!(oversized.unwrap_err().to_string().contains("oversized"));
+        let aborted = collect_history_pages("item", &signal, |_| async {
+            signal.cancel();
+            Ok((vec![1], None))
+        })
+        .await;
+        assert!(aborted.unwrap_err().to_string().contains("aborted"));
+    }
 
     async fn run_in_bounded_steps<F: Future>(future: F, clock: &Cell<f64>) -> F::Output {
         let mut future = pin!(future);
