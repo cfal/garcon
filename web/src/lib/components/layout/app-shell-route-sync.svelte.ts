@@ -6,9 +6,12 @@ import {
 	getNotifications,
 	getSingletonSurfaces,
 	getWorkspaceCoordinator,
+	getWorkflowWorkspace,
 } from '$lib/context';
 import * as m from '$lib/paraglide/messages.js';
 import { selectedTicketFromUrl } from '$lib/tickets/catalog/ticket-deep-link.js';
+import { selectedWorkflowRunFromUrl } from '$lib/workflows/runs/workflow-run-link.js';
+import { workflowRunSurface } from '$lib/workspace/surface-types.js';
 import { restoreChatIdForBareRoute, selectedChatIdFromRoute } from './app-shell-route';
 import { shouldSynchronizeFocusedChat } from './app-shell-chat-navigation';
 import type { AppShellChatNavigationController } from './app-shell-chat-navigation-controller.svelte.js';
@@ -18,8 +21,26 @@ export function bindAppShellRoute(chatNavigation: AppShellChatNavigationControll
 	const notifications = getNotifications();
 	const workspace = getWorkspaceCoordinator();
 	const singletonSurfaces = getSingletonSurfaces();
+	const workflows = getWorkflowWorkspace();
 	const routeTicketId = $derived(selectedTicketFromUrl(page.url));
+	const routeWorkflowRunId = $derived(selectedWorkflowRunFromUrl(page.url));
+	let handledWorkflowRun: string | null = null;
 	let handledTicketLink: string | null = null;
+
+	$effect(() => {
+		const id = routeWorkflowRunId;
+		if (!id) {
+			handledWorkflowRun = null;
+			return;
+		}
+		if (id === handledWorkflowRun || !workflows.ownerReady || routeTicketId) return;
+		handledWorkflowRun = id;
+		untrack(() => {
+			workflows.openRun(id);
+			void workspace.openWorkflowSurface(workflowRunSurface(id)).catch((error) =>
+				notifications.error(error instanceof Error ? error.message : m.workspace_open_failed()));
+		});
+	});
 
 	$effect(() => {
 		const id = routeTicketId;
@@ -46,7 +67,7 @@ export function bindAppShellRoute(chatNavigation: AppShellChatNavigationControll
 	});
 
 	$effect(() => {
-		if (routeTicketId) return;
+		if (routeTicketId || routeWorkflowRunId) return;
 		const chatId = page.params.id as string | undefined;
 		const selectedChatId = selectedChatIdFromRoute(appPathname(page.url.pathname), chatId);
 		if (selectedChatId === undefined) return;
@@ -54,7 +75,7 @@ export function bindAppShellRoute(chatNavigation: AppShellChatNavigationControll
 	});
 
 	$effect(() => {
-		if (routeTicketId) return;
+		if (routeTicketId || routeWorkflowRunId) return;
 		const lastSelectedChatId = sessions.lastSelectedChatId;
 		const target = restoreChatIdForBareRoute({
 			pathname: appPathname(page.url.pathname),

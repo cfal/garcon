@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { WORKFLOW_TEMPLATES } from '../simulation/workflow-templates.js';
 import type {
 	WorkflowRun,
+	WorkflowRunOriginKind,
 	WorkflowRunDetail,
 	WorkflowRunResponse,
 	WorkflowRunsResponse,
@@ -109,6 +110,7 @@ describe('workflow workspace ownership', () => {
 
 function listedRun(runId: string, overrides: Partial<WorkflowRun> = {}): WorkflowRun {
 	return {
+		origin: { kind: 'manual' },
 		runId,
 		name: `Synthetic ${runId}`,
 		status: 'running',
@@ -173,6 +175,29 @@ function runListServer(total: number, activeIndex: number) {
 }
 
 describe('workflow workspace run list pages', () => {
+	it('loads a new origin from the head and ignores a late response from another origin', async () => {
+		const { workspace, deps } = harness();
+		const server = runListServer(150, 120);
+		const held = Promise.withResolvers<WorkflowRunsResponse>();
+		const listRuns = vi.fn((cursor: string | undefined, signal: AbortSignal, origin?: WorkflowRunOriginKind) =>
+			origin === 'schedule' ? held.promise : origin === 'manual'
+				? Promise.resolve({ runs: [listedRun('manual-run')] }) : server.listRuns(cursor, signal));
+		deps.listRuns = listRuns;
+		workspace.setOwner('owner-a');
+		await workspace.refreshRunList();
+		await workspace.showOlderRuns();
+		expect(workspace.hasNewerRuns).toBe(true);
+		const previous = workspace.setRunOrigin('schedule');
+		expect(workspace.hasNewerRuns).toBe(false);
+		expect(listRuns.mock.calls.at(-1)).toEqual([undefined, expect.any(AbortSignal), 'schedule']);
+		await workspace.setRunOrigin('manual');
+		held.resolve({ runs: [listedRun('scheduled-run', { origin: { kind: 'schedule', scheduleId: 'schedule-a', slotUtc: '2027-01-01T10:00:00Z' } })] });
+		await previous;
+		expect(workspace.runList.map((run) => run.runId)).toEqual(['manual-run']);
+		expect(listRuns.mock.calls.at(-1)).toEqual([undefined, expect.any(AbortSignal), 'manual']);
+		workspace.destroy();
+	});
+
 	it('reaches an older active run one bounded page at a time and returns to the latest page', async () => {
 		const { workspace, deps } = harness();
 		const server = runListServer(150, 120);

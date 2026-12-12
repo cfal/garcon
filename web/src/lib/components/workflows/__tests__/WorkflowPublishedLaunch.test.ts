@@ -49,6 +49,7 @@ vi.mock('$lib/api/workflows.js', () => ({
 				bundleDigest: 'sha256:bundle-1',
 				journalVersion: 1,
 				isDraftTest: false,
+				origin: { kind: 'manual' },
 				createdAt: '2026-12-11T00:00:00Z',
 				updatedAt: '2026-12-11T00:00:00Z',
 			},

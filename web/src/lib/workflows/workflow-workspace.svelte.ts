@@ -2,6 +2,7 @@ import type {
 	WorkflowBundle,
 	WorkflowDefinition,
 	WorkflowRun,
+	WorkflowRunOriginKind,
 	WorkflowRunsResponse,
 } from '$shared/workflow-types';
 import type { EditorPresentationSettings } from '$lib/files/editor/code-editor-controller.svelte.js';
@@ -36,7 +37,7 @@ export interface WorkflowWorkspaceDeps
 	runViewStorage: WorkflowRunViewStorage;
 	runReceiptStorage: WorkflowRunReceiptStorage;
 	runApi: WorkflowRunApi;
-	listRuns(cursor: string | undefined, signal: AbortSignal): Promise<WorkflowRunsResponse>;
+	listRuns(cursor: string | undefined, signal: AbortSignal, origin?: WorkflowRunOriginKind): Promise<WorkflowRunsResponse>;
 	editorSettings(): Omit<EditorPresentationSettings, 'editorThemeId'>;
 }
 
@@ -46,6 +47,7 @@ export class WorkflowWorkspace {
 	runList = $state.raw<readonly WorkflowRun[]>([]);
 	runListError = $state<string | null>(null);
 	runListLoading = $state(false);
+	runOrigin = $state<WorkflowRunOriginKind | undefined>(undefined);
 	ownerReady = $state(false);
 	#owner: string | null = null;
 	#pendingRestore: WorkflowSurfaceDescriptor[] = [];
@@ -257,6 +259,17 @@ export class WorkflowWorkspace {
 		return this.refreshRunList();
 	}
 
+	setRunOrigin(origin: WorkflowRunOriginKind | undefined): Promise<void> {
+		if (origin === this.runOrigin) return Promise.resolve();
+		this.runOrigin = origin;
+		this.runList = [];
+		this.runListError = null;
+		this.#runPageStarts = [undefined];
+		this.#shownRunPageStarts = null;
+		this.#olderRunsCursor = null;
+		return this.refreshRunList();
+	}
+
 	async refreshRunList(): Promise<void> {
 		this.#runListController?.abort();
 		const controller = new AbortController();
@@ -264,7 +277,7 @@ export class WorkflowWorkspace {
 		const starts = this.#runPageStarts;
 		this.runListLoading = true;
 		try {
-			const page = await this.deps.listRuns(starts.at(-1), controller.signal);
+			const page = await this.deps.listRuns(starts.at(-1), controller.signal, this.runOrigin);
 			if (controller.signal.aborted || starts !== this.#runPageStarts) return;
 			this.runList = page.runs.filter((run) => !run.archived);
 			this.#olderRunsCursor = page.nextCursor ?? null;
@@ -282,11 +295,13 @@ export class WorkflowWorkspace {
 	}
 
 	#purge(): void {
+		this.#runListController?.abort();
 		for (const session of Object.values(this.drafts)) session.dispose();
 		for (const session of Object.values(this.runs)) session.dispose();
 		this.drafts = {};
 		this.runs = {};
 		this.runList = [];
+		this.runOrigin = undefined;
 		this.#runPageStarts = [undefined];
 		this.#shownRunPageStarts = null;
 		this.#olderRunsCursor = null;

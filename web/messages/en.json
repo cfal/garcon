@@ -3822,5 +3822,10 @@
 	"workflow_compare_after": "Current",
 	"workflow_compare_not_present": "Operation not present",
 	"script_permissions_session_grants": "Approvals for this session",
-	"script_permissions_revoke": "Revoke"
+	"script_permissions_revoke": "Revoke",
+	"workflow_run_origin_filter": "Run origin",
+	"workflow_run_origin_all": "All origins",
+	"workflow_run_origin_manual": "Manual",
+	"workflow_run_origin_schedule": "Scheduled",
+	"workflow_run_origin_pr": "Pull request"
 }

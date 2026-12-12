@@ -43,6 +43,7 @@ function run(runId: string): WorkflowRun {
 		bundleDigest: 'sha256:bundle',
 		journalVersion: 1,
 		isDraftTest: true,
+		origin: { kind: 'manual' },
 		createdAt: '2026-12-11T00:00:00Z',
 		updatedAt: '2026-12-11T00:00:00Z',
 	};

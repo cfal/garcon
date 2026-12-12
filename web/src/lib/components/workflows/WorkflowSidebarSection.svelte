@@ -212,7 +212,12 @@
 	</div>
 	{#if expanded}
 		<div class="max-h-48 overflow-auto px-2 pb-2 text-xs">
-			<h3 class="px-1 py-0.5 text-[11px] font-medium text-muted-foreground">{m.workflow_runs_title()}</h3>
+			<div class="flex items-center justify-between gap-1">
+				<h3 class="px-1 py-0.5 text-[11px] font-medium text-muted-foreground">{m.workflow_runs_title()}</h3>
+				{#if workflows.runOrigin}
+					<button class="workflow-button" type="button" onclick={() => void workflows.setRunOrigin(undefined)}>{m.workflow_run_origin_all()}</button>
+				{/if}
+			</div>
 			{#if workflows.runListError}
 				<p class="px-1 text-destructive" role="alert">{workflows.runListError}</p>
 			{:else if workflows.runList.length === 0}

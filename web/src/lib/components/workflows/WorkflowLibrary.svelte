@@ -4,22 +4,25 @@
 	import GitPullRequest from '@lucide/svelte/icons/git-pull-request';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Search from '@lucide/svelte/icons/search';
-	import type { WorkflowRun } from '$shared/workflow-types';
+	import type { WorkflowRun, WorkflowRunOriginKind } from '$shared/workflow-types';
 	import { getNotifications, getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
+	import { appPath } from '$lib/deployment/paths';
 	import * as m from '$lib/paraglide/messages.js';
 	import { workflowDefinitionApi } from '$lib/workflows/definitions/workflow-definition-api.js';
 	import { WorkflowDefinitionBrowser, type WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 	import { WORKFLOW_TEMPLATES, type WorkflowTemplate } from '$lib/workflows/simulation/workflow-templates.js';
+	import { workflowRunHref } from '$lib/workflows/runs/workflow-run-link.js';
 	import { workflowEditorSurface, workflowRunSurface, type PresentationHostId } from '$lib/workspace/surface-types.js';
 	import WorkflowDefinitionsDialog from './WorkflowDefinitionsDialog.svelte';
 	import WorkflowPublishedLaunch from './WorkflowPublishedLaunch.svelte';
-	import { runStatusLabel, statusTone } from './workflow-labels.js';
+	import { runOriginLabel, runStatusLabel, statusTone } from './workflow-labels.js';
 	import './workflows.css';
 
 	let { visible, presentation }: { visible: boolean; presentation: Exclude<PresentationHostId, 'dialog'> } = $props();
 	const workflows = getWorkflowWorkspace();
 	const workspace = getWorkspaceCoordinator();
 	const notifications = getNotifications();
+	const runOrigins = ['manual', 'schedule', 'pullRequest'] as const satisfies readonly WorkflowRunOriginKind[];
 	const catalog = new WorkflowDefinitionBrowser(workflowDefinitionApi);
 	let search = $state('');
 	let selectedDefinitionId = $state<string | null>(null);
@@ -157,20 +160,34 @@
 				{/if}
 			</section>
 			<section aria-label={m.workflow_runs_title()}>
-				<h2 class="mb-1 text-xs font-semibold text-muted-foreground">{m.workflow_runs_title()}</h2>
+				<div class="mb-1 flex flex-wrap items-center justify-between gap-2">
+					<h2 class="text-xs font-semibold text-muted-foreground">{m.workflow_runs_title()}</h2>
+					<select class="workflow-input" value={workflows.runOrigin ?? ''} aria-label={m.workflow_run_origin_filter()}
+						onchange={(event) => void workflows.setRunOrigin(runOrigins.find((origin) => origin === event.currentTarget.value))}
+						data-workflow-run-origin-filter>
+						<option value="">{m.workflow_run_origin_all()}</option>
+						{#each runOrigins as origin (origin)}<option value={origin}>{runOriginLabel(origin)}</option>{/each}
+					</select>
+				</div>
 				{#if workflows.runListError}<p class="text-xs text-destructive" role="alert">{workflows.runListError}</p>
 				{:else if workflows.runListLoading && workflows.runList.length === 0}<p class="text-xs text-muted-foreground" role="status">{m.workflow_loading()}</p>
 				{:else if workflows.runList.length === 0}<p class="text-xs text-muted-foreground">{m.workflow_runs_page_empty()}</p>
 				{:else if shownRuns.length === 0}<p class="text-xs text-muted-foreground">{m.workflow_library_no_matches()}</p>{/if}
 				<ul class="divide-y divide-border border-y border-border" class:hidden={shownRuns.length === 0}>
 					{#each shownRuns as run (run.runId)}
-						<li><button type="button" class="library-row" data-workflow-library-run={run.runId} onclick={() => openRun(run.runId)}>
+						<li><a href={appPath(workflowRunHref(run.runId))} class="library-row" data-workflow-library-run={run.runId}
+							onclick={(event) => {
+								if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+								event.preventDefault();
+								openRun(run.runId);
+							}}>
 							<span class="min-w-0 break-words">{run.name}</span>
 							<span class="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+								<span>{runOriginLabel(run.origin.kind)}</span>
 								{#if run.isDraftTest}<span>{m.workflow_run_draft_test()}</span>{/if}
 								<span class="flex items-center gap-1.5"><span class="workflow-status-shape" data-tone={statusTone(run.status)} aria-hidden="true"></span>{runStatusLabel(run.status)}</span>
 							</span>
-						</button></li>
+						</a></li>
 					{/each}
 				</ul>
 				<div class="mt-2 flex flex-wrap gap-2">

@@ -2,6 +2,7 @@ import type {
 	WorkflowOperationKind,
 	WorkflowOperationStatus,
 	WorkflowRunStatus,
+	WorkflowRunOriginKind,
 	WorkflowSimulateResponse,
 } from '$shared/workflow-types';
 import type { WorkflowRunActionError } from '$lib/workflows/runs/workflow-run-session.svelte.js';
@@ -122,6 +123,14 @@ export function runStatusLabel(status: WorkflowRunStatus): string {
 			return m.workflow_run_status_stopped();
 		case 'abandoned':
 			return m.workflow_run_status_abandoned();
+	}
+}
+
+export function runOriginLabel(origin: WorkflowRunOriginKind): string {
+	switch (origin) {
+		case 'manual': return m.workflow_run_origin_manual();
+		case 'schedule': return m.workflow_run_origin_schedule();
+		case 'pullRequest': return m.workflow_run_origin_pr();
 	}
 }
 
