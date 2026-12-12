@@ -41,6 +41,7 @@ pub mod preambles;
 pub mod registry_contracts;
 pub mod registry_entry_codec;
 pub mod script_invocations;
+pub mod script_state;
 pub mod shares;
 pub mod store;
 pub mod token_fitting;
