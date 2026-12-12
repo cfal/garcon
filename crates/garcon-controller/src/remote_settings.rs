@@ -56,7 +56,7 @@ impl RemoteSettingsSource for WorkspaceSettings {
         let paths = snapshot.paths.as_value();
         Ok(AppSettingsSnapshot {
             version: snapshot.remote_settings_version,
-            features: snapshot.features,
+            features: self.settings.feature_settings(),
             ui: ui.as_object().cloned().unwrap_or_default(),
             ui_effective: effective_settings(ui, self.discovery.as_ref()).await?,
             paths: RemotePathSettings {

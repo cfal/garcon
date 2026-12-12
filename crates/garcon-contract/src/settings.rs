@@ -378,6 +378,8 @@ pub const AGENT_COMMAND_SETTING_KEYS: [&str; 7] = [
 #[serde(rename_all = "camelCase")]
 pub struct AgentCommandsFeatureSettings {
     pub enabled: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub scripts_enabled: bool,
     pub chat_id_discovery: bool,
     pub send_message: bool,
     pub start_agent: bool,
@@ -397,6 +399,7 @@ pub const DEFAULT_REMOTE_FEATURE_SETTINGS: RemoteFeatureSettings = RemoteFeature
     transcript_search: TranscriptSearchFeatureSettings { enabled: false },
     agent_commands: AgentCommandsFeatureSettings {
         enabled: true,
+        scripts_enabled: false,
         chat_id_discovery: true,
         send_message: true,
         start_agent: true,
@@ -837,6 +840,10 @@ pub fn normalize_remote_feature_settings(value: &Value) -> RemoteFeatureSettings
         },
         agent_commands: AgentCommandsFeatureSettings {
             enabled: enabled("enabled"),
+            scripts_enabled: agent_commands
+                .and_then(|commands| commands.get("scriptsEnabled"))
+                .and_then(Value::as_bool)
+                .unwrap_or_default(),
             chat_id_discovery: chat_id_discovery.and_then(Value::as_bool).unwrap_or(true),
             send_message: enabled("sendMessage"),
             start_agent: enabled("startAgent"),

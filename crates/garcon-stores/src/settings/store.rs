@@ -13,6 +13,7 @@ use garcon_base::{
     reference_retention::{ReferenceLease, RetainReferences},
     subscription::Subscription,
 };
+use garcon_contract::script_permissions::WorkspaceScriptPermissions;
 use garcon_contract::settings::{
     AGENT_COMMAND_SETTING_KEYS, DEFAULT_REMOTE_FEATURE_SETTINGS, GENERATION_UI_SETTING_KEYS,
     default_execution_defaults, normalize_remote_feature_settings,
@@ -83,6 +84,10 @@ fn retain(
 }
 
 impl SettingsStore {
+    pub(super) fn confirmed_snapshot(&self) -> Option<Rc<ProjectSettings>> {
+        self.pending.borrow().is_none().then(|| self.snapshot())
+    }
+
     pub fn persistence(&self) -> Persistence {
         self.persistence.clone()
     }
@@ -325,6 +330,7 @@ fn empty_settings() -> ProjectSettings {
     let empty_object = || Opaque::from(Value::Object(Map::new()));
     ProjectSettings {
         features: DEFAULT_REMOTE_FEATURE_SETTINGS,
+        script_permissions: None,
         ui: empty_object(),
         paths: empty_object(),
         chat_names: empty_object(),
@@ -380,10 +386,21 @@ fn sanitize_project_settings(raw: &Value) -> (ProjectSettings, bool) {
             .iter()
             .any(|key| !commands[*key].is_boolean())
         || commands.as_object().is_some_and(|map| {
-            map.keys()
-                .any(|key| !AGENT_COMMAND_SETTING_KEYS.contains(&key.as_str()))
+            map.keys().any(|key| {
+                key != "scriptsEnabled" && !AGENT_COMMAND_SETTING_KEYS.contains(&key.as_str())
+            })
         })
         || features.get("chatIdDiscovery").is_some();
+    let script_permissions = raw.get("scriptPermissions").map(|value| {
+        serde_json::from_value::<WorkspaceScriptPermissions>(value.clone()).unwrap_or_else(|_| {
+            migrated = true;
+            WorkspaceScriptPermissions::default()
+        })
+    });
+    let mut features = normalize_remote_feature_settings(features);
+    features.agent_commands.scripts_enabled = script_permissions
+        .as_ref()
+        .is_some_and(|policy| policy.scripts_enabled);
 
     let chat_folders: Vec<_> = raw["chatFolders"]
         .as_array()
@@ -420,7 +437,8 @@ fn sanitize_project_settings(raw: &Value) -> (ProjectSettings, bool) {
     );
     (
         ProjectSettings {
-            features: normalize_remote_feature_settings(features),
+            features,
+            script_permissions,
             ui: normalize_ui_settings(&raw["ui"]).into(),
             paths: paths.into(),
             chat_names: chat_names.into(),

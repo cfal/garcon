@@ -206,7 +206,9 @@ export const AGENT_COMMAND_SETTING_KEYS = [
 ] as const;
 
 export type AgentCommandSettingKey = typeof AGENT_COMMAND_SETTING_KEYS[number];
-export type AgentCommandsFeatureSettings = Record<AgentCommandSettingKey, boolean>;
+export type AgentCommandsFeatureSettings = Record<AgentCommandSettingKey, boolean> & {
+  readonly scriptsEnabled?: boolean;
+};
 
 export interface RemoteFeatureSettings {
   transcriptSearch: TranscriptSearchFeatureSettings;
@@ -262,7 +264,7 @@ export interface RemoteSettingsSnapshot {
 export interface UpdateRemoteSettingsInput {
   features?: {
     transcriptSearch?: Partial<TranscriptSearchFeatureSettings>;
-    agentCommands?: Partial<AgentCommandsFeatureSettings>;
+    agentCommands?: Partial<Record<AgentCommandSettingKey, boolean>>;
   };
   ui?: Partial<RemoteUiSettings>;
   paths?: RemotePathSettingsPatch;
@@ -625,6 +627,7 @@ export function normalizeRemoteFeatureSettings(value: unknown): RemoteFeatureSet
       enabled: typeof agentCommands?.enabled === 'boolean'
         ? agentCommands.enabled
         : true,
+      ...(agentCommands?.scriptsEnabled === true ? { scriptsEnabled: true } : {}),
       chatIdDiscovery: typeof chatIdDiscoveryEnabled === 'boolean'
         ? chatIdDiscoveryEnabled
         : true,

@@ -550,6 +550,17 @@ impl ExecutorManager {
         })
     }
 
+    pub fn set_script_policy(
+        self: &Rc<Self>,
+        id: String,
+        request: garcon_contract::script_permissions::SetExecutorScriptPermissionsRequest,
+        assert_current: AssertExecutorAuthority,
+    ) -> impl Future<Output = ExecutionOperationResult<RemoteExecutorConfig>> + use<> {
+        self.mutate(Some(assert_current), move |manager, _| async move {
+            Ok(manager.config.set_script_policy(id, request).await?)
+        })
+    }
+
     fn mutate<
         T: 'static,
         F: Future<Output = ExecutionOperationResult<T>> + 'static,

@@ -399,3 +399,71 @@ pub struct ChatScriptPolicySnapshot {
     pub approval: Option<PendingScriptApproval>,
     pub session_grants: Vec<ScriptSessionGrant>,
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceScriptPermissions {
+    pub scripts_enabled: bool,
+    pub script_defaults: ScriptDefaults,
+    pub local_script_limits: ExecutorScriptLimits,
+    pub cli_defaults: CliDefaults,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetWorkspaceScriptPermissionsRequest {
+    pub policy_revision: String,
+    pub scripts_enabled: bool,
+    pub script_defaults: ScriptDefaults,
+    pub local_script_limits: ExecutorScriptLimits,
+    pub cli_defaults: CliDefaults,
+}
+
+impl SetWorkspaceScriptPermissionsRequest {
+    pub fn into_policy(self) -> WorkspaceScriptPermissions {
+        WorkspaceScriptPermissions {
+            scripts_enabled: self.scripts_enabled,
+            script_defaults: self.script_defaults,
+            local_script_limits: self.local_script_limits,
+            cli_defaults: self.cli_defaults,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceScriptPolicySnapshot {
+    pub master_enabled: bool,
+    pub scripts_enabled: bool,
+    pub script_defaults: ScriptDefaults,
+    pub local_script_limits: ExecutorScriptLimits,
+    pub cli_defaults: CliDefaults,
+    pub policy_revision: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExecutorScriptPermissions {
+    pub script_limits: ExecutorScriptLimits,
+    pub cli_permissions: CliPermissions,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetExecutorScriptPermissionsRequest {
+    pub policy_revision: String,
+    pub script_limits: ExecutorScriptLimits,
+    pub cli_permissions: CliPermissions,
+    pub allow_executor_management: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutorScriptPolicySnapshot {
+    pub executor_id: String,
+    pub script_limits: ExecutorScriptLimits,
+    pub cli_permissions: CliPermissions,
+    pub effective_cli_permissions: EffectiveCliPermissions,
+    pub allow_executor_management: bool,
+    pub policy_revision: String,
+}

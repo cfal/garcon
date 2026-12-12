@@ -91,3 +91,27 @@ export interface ChatScriptPolicySnapshot extends SetChatScriptPermissionsReques
 	approval: PendingScriptApproval | null;
 	sessionGrants: ScriptSessionGrant[];
 }
+
+export interface SetWorkspaceScriptPermissionsRequest {
+	policyRevision: string;
+	scriptsEnabled: boolean;
+	scriptDefaults: ScriptDefaults;
+	localScriptLimits: ExecutorScriptLimits;
+	cliDefaults: CliDefaults;
+}
+
+export interface WorkspaceScriptPolicySnapshot extends SetWorkspaceScriptPermissionsRequest {
+	masterEnabled: boolean;
+}
+
+export interface SetExecutorScriptPermissionsRequest {
+	policyRevision: string;
+	scriptLimits: ExecutorScriptLimits;
+	cliPermissions: CliPermissions;
+	allowExecutorManagement: boolean;
+}
+
+export interface ExecutorScriptPolicySnapshot extends SetExecutorScriptPermissionsRequest {
+	executorId: string;
+	effectiveCliPermissions: EffectiveCliPermissions;
+}

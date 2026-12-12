@@ -14,7 +14,11 @@ pub struct SettingsFeaturePatch {
 
 impl SettingsStore {
     pub fn feature_settings(&self) -> RemoteFeatureSettings {
-        self.snapshot().features
+        let mut features = self.snapshot().features;
+        if self.confirmed_snapshot().is_none() {
+            features.agent_commands.scripts_enabled = false;
+        }
+        features
     }
 
     pub async fn set_feature_settings(
@@ -25,7 +29,8 @@ impl SettingsStore {
             if let Some(transcript_search) = patch.transcript_search {
                 settings.features.transcript_search = transcript_search;
             }
-            if let Some(agent_commands) = patch.agent_commands {
+            if let Some(mut agent_commands) = patch.agent_commands {
+                agent_commands.scripts_enabled = settings.features.agent_commands.scripts_enabled;
                 settings.features.agent_commands = agent_commands;
             }
             settings.remote_settings_version += 1;
@@ -159,6 +164,7 @@ mod tests {
                 transcript_search: None,
                 agent_commands: Some(AgentCommandsFeatureSettings {
                     enabled: true,
+                    scripts_enabled: false,
                     chat_id_discovery: false,
                     send_message: false,
                     start_agent: true,

@@ -23,6 +23,9 @@ use garcon_contract::{
         is_executor_secret, is_remote_executor_id, parse_create_executor_request,
         parse_update_executor_request,
     },
+    script_permissions::{
+        CliPermissions, ExecutorScriptLimits, SetExecutorScriptPermissionsRequest,
+    },
 };
 use garcon_js::{path::native, trim, utf16};
 use serde::{Serialize, Serializer, ser::SerializeStruct};
@@ -72,17 +75,24 @@ pub struct RemoteExecutorConfig {
     pub label: String,
     pub enabled: bool,
     pub allow_controller_cli: bool,
+    pub cli_permissions: CliPermissions,
+    pub script_limits: ExecutorScriptLimits,
+    pub script_policy_revision: String,
     pub allow_executor_management: bool,
     pub secret: String,
     pub connection: RemoteExecutorConnection,
     pub no_tls: bool,
     pub allow_unverified_tls: bool,
     created_here: bool,
+    explicit_script_policy: bool,
 }
 
 impl Serialize for RemoteExecutorConfig {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        let mut fields = serializer.serialize_struct("RemoteExecutorConfig", 9)?;
+        let mut fields = serializer.serialize_struct(
+            "RemoteExecutorConfig",
+            if self.explicit_script_policy { 10 } else { 9 },
+        )?;
         fields.serialize_field("id", &self.id)?;
         fields.serialize_field("label", &self.label)?;
         fields.serialize_field("enabled", &self.enabled)?;
@@ -92,7 +102,12 @@ impl Serialize for RemoteExecutorConfig {
             fields.serialize_field("secret", &self.secret)?;
             fields.serialize_field("connection", &self.connection)?;
         }
-        fields.serialize_field("allowControllerCli", &self.allow_controller_cli)?;
+        if self.explicit_script_policy {
+            fields.serialize_field("cliPermissions", &self.cli_permissions)?;
+            fields.serialize_field("scriptLimits", &self.script_limits)?;
+        } else {
+            fields.serialize_field("allowControllerCli", &self.allow_controller_cli)?;
+        }
         fields.serialize_field("allowExecutorManagement", &self.allow_executor_management)?;
         if !self.created_here {
             fields.serialize_field("noTls", &self.no_tls)?;
@@ -268,6 +283,12 @@ impl ExecutorConfigStore {
                 enabled: true,
                 no_tls,
                 allow_controller_cli: request.allow_controller_cli.unwrap_or_default(),
+                cli_permissions: CliPermissions::from_legacy(
+                    request.allow_controller_cli.unwrap_or_default(),
+                ),
+                script_limits: ExecutorScriptLimits::default(),
+                script_policy_revision: uuid::Uuid::new_v4().to_string(),
+                explicit_script_policy: false,
                 allow_executor_management: request.allow_executor_management.unwrap_or_default(),
                 connection,
                 secret,
@@ -298,7 +319,15 @@ impl ExecutorConfigStore {
                 executor.label = label;
             }
             if let Some(enabled) = request.enabled { executor.enabled = enabled; }
-            if let Some(allowed) = request.allow_controller_cli { executor.allow_controller_cli = allowed; }
+            if previous.explicit_script_policy && (request.allow_controller_cli.is_some() || request.allow_executor_management.is_some()) {
+                return Err(DomainError::new(
+                    ErrorCode::SCRIPT_POLICY_CHANGED, "Use the browser CLI policy editor to change executor permissions", 409, false,
+                ).into());
+            }
+            if let Some(allowed) = request.allow_controller_cli {
+                executor.allow_controller_cli = allowed;
+                executor.cli_permissions = CliPermissions::from_legacy(allowed);
+            }
             if let Some(allowed) = request.allow_executor_management { executor.allow_executor_management = allowed; }
             if let Some(change) = request.connection {
                 if change.connection_url.is_none() && change.direction != previous.connection.direction() {
@@ -320,10 +349,50 @@ impl ExecutorConfigStore {
                 resolve_connection_url(&executor, None)?;
             }
             if let Some(guard) = assert_allowed { guard(&previous, &executor)?; }
+            executor.script_policy_revision = uuid::Uuid::new_v4().to_string();
             let candidate = store.list().into_iter().map(|entry| if entry.id == id { executor.clone() } else { entry }).collect();
             store.save(candidate, &id).await?;
             Ok(executor)
         }).await
+    }
+
+    pub async fn set_script_policy(
+        self: &Rc<Self>,
+        id: String,
+        request: SetExecutorScriptPermissionsRequest,
+    ) -> Result<RemoteExecutorConfig> {
+        self.serialized(move |store| async move {
+            let mut executor = store.require(&id)?;
+            if executor.script_policy_revision != request.policy_revision {
+                return Err(DomainError::new(
+                    ErrorCode::SCRIPT_POLICY_CHANGED,
+                    "Executor script policy changed",
+                    409,
+                    false,
+                )
+                .into());
+            }
+            executor.script_limits = request.script_limits;
+            executor.cli_permissions = request.cli_permissions;
+            executor.allow_executor_management = request.allow_executor_management;
+            executor.allow_controller_cli = false;
+            executor.explicit_script_policy = true;
+            executor.script_policy_revision = uuid::Uuid::new_v4().to_string();
+            let candidate = store
+                .list()
+                .into_iter()
+                .map(|entry| {
+                    if entry.id == id {
+                        executor.clone()
+                    } else {
+                        entry
+                    }
+                })
+                .collect();
+            store.save(candidate, &id).await?;
+            Ok(executor)
+        })
+        .await
     }
 
     pub async fn remove(self: &Rc<Self>, id: String) -> Result<()> {
@@ -482,7 +551,17 @@ fn parse_stored_executor(value: &Value) -> Result<RemoteExecutorConfig> {
             value.as_bool().ok_or_else(|| invalid.into())
         })
     };
-    let allow_controller_cli = boolean("allowControllerCli")?;
+    let explicit_script_policy =
+        value.get("cliPermissions").is_some() || value.get("scriptLimits").is_some();
+    let allow_controller_cli = !explicit_script_policy && boolean("allowControllerCli")?;
+    let cli_permissions = match value.get("cliPermissions") {
+        Some(raw) => serde_json::from_value(raw.clone())?,
+        None => CliPermissions::from_legacy(allow_controller_cli),
+    };
+    let script_limits = match value.get("scriptLimits") {
+        Some(raw) => serde_json::from_value(raw.clone())?,
+        None => ExecutorScriptLimits::default(),
+    };
     let allow_executor_management = boolean("allowExecutorManagement")?;
     let allow_unverified_tls = boolean("allowUnverifiedTls")?;
     let stored = value["connection"].as_object().ok_or(invalid)?;
@@ -522,6 +601,10 @@ fn parse_stored_executor(value: &Value) -> Result<RemoteExecutorConfig> {
         secret: secret.into(),
         connection,
         allow_controller_cli,
+        cli_permissions,
+        script_limits,
+        script_policy_revision: uuid::Uuid::new_v4().to_string(),
+        explicit_script_policy,
         allow_executor_management,
         no_tls,
         allow_unverified_tls,

@@ -150,6 +150,12 @@ impl ExecutorManagementRoutes {
             ExecutorManagementOperation::Create => {
                 let request = parse_create_executor_request(&body)
                     .ok_or_else(|| DomainError::new_validation("Invalid executor configuration"))?;
+                if matches!(principal, Some(ServerPrincipal::Executor { .. }))
+                    && (request.allow_controller_cli == Some(true)
+                        || request.allow_executor_management == Some(true))
+                {
+                    return Err(browser_grant_required().into());
+                }
                 let public_base = if matches!(
                     &request.target,
                     ExecutorConnectionTarget::ExecutorConnects {
@@ -192,6 +198,12 @@ impl ExecutorManagementRoutes {
             ExecutorManagementOperation::Update => {
                 let request = parse_update_executor_request(&body)
                     .ok_or_else(|| DomainError::new_validation("Invalid executor update"))?;
+                if matches!(principal, Some(ServerPrincipal::Executor { .. }))
+                    && (request.allow_controller_cli.is_some()
+                        || request.allow_executor_management.is_some())
+                {
+                    return Err(browser_grant_required().into());
+                }
                 if own_executor
                     && (request.enabled.is_some()
                         || request.connection.is_some()
@@ -231,6 +243,15 @@ impl ExecutorManagementRoutes {
             },
         )?)
     }
+}
+
+fn browser_grant_required() -> DomainError {
+    DomainError::new(
+        ErrorCode::CLI_ACCESS_DENIED,
+        "A forwarded executor request cannot change CLI grants",
+        403,
+        false,
+    )
 }
 
 fn executor_id(url: &Url) -> &str {
