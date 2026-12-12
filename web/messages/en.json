@@ -446,6 +446,7 @@
 	"chat_permission_permission_cancelled": "Permission request cancelled",
 	"chat_permission_permission_denied": "Permission denied",
 	"chat_permission_permission_required": "Permission required",
+	"script_approval_title": "Script approval required",
 	"chat_permission_accept_plan": "Accept plan",
 	"chat_permission_cursor_plan_approved": "Plan accepted",
 	"chat_permission_cursor_plan_ready": "Plan approval requested",
