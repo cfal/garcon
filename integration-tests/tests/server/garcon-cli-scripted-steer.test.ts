@@ -227,14 +227,69 @@ describe('scripted Codex CLI steering', () => {
         expect(model.requestsSince(requestCursor)).toHaveLength(1);
         model.assertSettled();
 
-        await client.pauseQueue(chatId);
-        expect(await invoke('controller', { ...steer, clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID() }))
-          .toMatchObject({ status: 202, body: { delivery: 'queued' } });
-        const browserSteer = { ...steer, clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
-          content: marker('BROWSER_QUEUED_STEER') };
-        expect(await client.steer(browserSteer)).toMatchObject({ delivery: 'queued' });
-        expect((await client.getExecutionControl(chatId)).queue.entries.map(entry => entry.content))
-          .toEqual([steer.content, browserSteer.content]);
+        const positiveChatId = fixture.newChatId();
+        const positivePrompt = marker('QUEUE_POSITIVE_PROMPT');
+        const sentinel = marker('QUEUE_SENTINEL');
+        const positiveRequestCursor = model.markRequests();
+        const positiveHeld = model.scriptHeldTurn([codexAssistantMessage(marker('QUEUE_POSITIVE_REPLY'))]);
+        let positiveTurnId: string;
+        let pauseId: string;
+        let sentinelId: string;
+        let positiveCursor: number;
+        try {
+          const positive = await client.startChat(liveCodexStartRequest({
+            chatId: positiveChatId, projectPath: executionDirs.project, command: positivePrompt,
+            permissionMode: 'bypassPermissions',
+          }));
+          if (!positive.turnId) throw new Error('Positive control did not return a turn identity.');
+          positiveTurnId = positive.turnId;
+          await withTimeout(positiveHeld.requested, LIVE_TURN_TIMEOUT_MS,
+            () => 'Codex did not enter the positive-control turn');
+          const queued = await client.enqueueNew(positiveChatId, sentinel);
+          sentinelId = queued.entryId;
+          const { control } = await client.pauseQueue(positiveChatId);
+          const pause = control.queue.pause;
+          if (pause?.kind !== 'manual' || !pause.id) throw new Error('Expected a manual pause on the queued sentinel.');
+          pauseId = pause.id;
+          positiveCursor = client.markEvents();
+        } finally {
+          positiveHeld.release();
+        }
+
+        const positiveWait = { afterIndex: positiveCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS };
+        expectFinished((await client.waitForTurnTerminal(positiveChatId, positiveTurnId, positiveWait)).type);
+        await client.waitForProcessing(positiveChatId, false, positiveWait);
+        const paused = await client.getExecutionControl(positiveChatId);
+        expect(paused.queue.pause).toMatchObject({ kind: 'manual', id: pauseId });
+        const sentinelEntry = { id: sentinelId, kind: 'turn', content: sentinel };
+        expect(paused.queue.entries).toMatchObject([sentinelEntry]);
+
+        const { transcriptViewId } = await client.getMessages(positiveChatId, { limit: 1 });
+        const controllerSteer: SteerCommandRequest = {
+          chatId: positiveChatId, transcriptViewId, whenTurnUnavailable: 'queue',
+          clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+          content: marker('CONTROLLER_QUEUED_STEER'),
+        };
+        expect(await invoke('controller', controllerSteer)).toMatchObject({
+          status: 202, body: { chatId: positiveChatId, delivery: 'queued' },
+        });
+        const browserSteer = {
+          ...controllerSteer, clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+          content: marker('BROWSER_QUEUED_STEER'),
+        };
+        expect(await client.steer(browserSteer)).toMatchObject({ chatId: positiveChatId, delivery: 'queued' });
+        expect((await client.getExecutionControl(positiveChatId)).queue).toMatchObject({
+          pause: { kind: 'manual', id: pauseId },
+          entries: [
+            { kind: 'steer', content: controllerSteer.content },
+            { kind: 'steer', content: browserSteer.content },
+            sentinelEntry,
+          ],
+          recentlyDispatched: [],
+        });
+        expect(userContents((await client.getMessages(positiveChatId)).messages)).toEqual([positivePrompt]);
+        expect(model.requestsSince(positiveRequestCursor)).toHaveLength(1);
+        model.assertSettled();
       }, {
         serverEnvironment,
         async prepareWorkspace(directories) {
