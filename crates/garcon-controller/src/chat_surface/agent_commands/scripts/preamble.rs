@@ -23,7 +23,7 @@ impl ChatScripts {
         {
             return None;
         }
-        let workspace = scope.policy()?;
+        let workspace = scope.policy(false)?;
         let (limits, _) = crate::script_permissions::executor_policy(
             &scope.executors,
             &workspace,
