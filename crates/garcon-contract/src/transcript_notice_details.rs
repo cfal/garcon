@@ -72,6 +72,14 @@ impl Serialize for InterAgentMessageResult {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScriptNoticeStatus {
+    Ok,
+    Error,
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(
     tag = "type",
@@ -92,6 +100,16 @@ pub enum TranscriptNoticeDetail {
     HistoryNotImported,
     HandoffSummary,
     PublicationGap,
+    ScriptOutcome {
+        request_view_id: String,
+        request_ordinal: u64,
+        status: ScriptNoticeStatus,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        line: Option<u32>,
+        effect_count: u32,
+    },
     ChatIdDisclosure,
     ChatIdDiscoveryFailure {
         reason: ChatIdDiscoveryFailureReason,
@@ -269,8 +287,52 @@ pub fn is_inter_agent_message_received_notice_detail(value: &Value) -> bool {
     parse_inter_agent_message_sender(value).is_some()
 }
 
+fn parse_script_outcome(value: &Value) -> Option<TranscriptNoticeDetail> {
+    let raw = value.as_object()?;
+    let request = crate::garcon_command_results::parse_command_correlation(value)?;
+    let integer = |v: &Value| {
+        let number = garcon_js::json::as_number(v)?;
+        (number.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&number))
+            .then_some(number as u32)
+    };
+    let effect_count = integer(&value["effectCount"])?;
+    let status = match value["status"].as_str()? {
+        "ok" => ScriptNoticeStatus::Ok,
+        "error" => ScriptNoticeStatus::Error,
+        "unknown" => ScriptNoticeStatus::Unknown,
+        _ => return None,
+    };
+    let code = match raw.get("code") {
+        None => None,
+        Some(v) => Some(v.as_str()?.to_owned()),
+    };
+    let line = match raw.get("line") {
+        None => None,
+        Some(v) => Some(integer(v)?),
+    };
+    if line == Some(0)
+        || code.as_ref().is_some_and(|s| {
+            s.is_empty() || s.len() > 128 || !s.bytes().all(|b| b.is_ascii_graphic())
+        })
+        || raw.len() != 5 + usize::from(code.is_some()) + usize::from(line.is_some())
+    {
+        return None;
+    }
+    Some(TranscriptNoticeDetail::ScriptOutcome {
+        request_view_id: request.request_view_id,
+        request_ordinal: request.request_ordinal,
+        status,
+        code,
+        line,
+        effect_count,
+    })
+}
+
 pub fn parse_transcript_notice_detail(value: &Value) -> Option<TranscriptNoticeDetail> {
     use TranscriptNoticeDetail::*;
+    if has_type(value, "script-outcome") {
+        return parse_script_outcome(value);
+    }
     if is_publication_gap_notice_detail(value) {
         return Some(PublicationGap);
     }

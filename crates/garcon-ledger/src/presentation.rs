@@ -2,7 +2,6 @@ use std::sync::LazyLock;
 
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_contract::{
-    agent_start_progress::parse_agent_start_progress_notice,
     ask_user_question_response::normalize_ask_user_question_decision_response,
     chat_command_contracts::PermissionDecisionResponse,
     chat_types::{
@@ -112,16 +111,15 @@ fn project(row: &LedgerRow, warn_omitted_request: impl FnOnce()) -> Option<ChatM
                     return None;
                 }
                 let title = detail["title"].as_str();
-                let (title, public) = if detail["type"] == "agent-start-progress" {
-                    let mut detail = detail.clone();
-                    if let Some(fields) = detail.as_object_mut() {
+                let (title, public) = if matches!(
+                    detail["type"].as_str(),
+                    Some("agent-start-progress" | "script-outcome")
+                ) {
+                    let mut fields = detail.clone();
+                    if let Some(fields) = fields.as_object_mut() {
                         fields.shift_remove("title");
                     }
-                    (
-                        title,
-                        parse_agent_start_progress_notice(&detail)
-                            .map(TranscriptNoticeDetail::AgentStartProgress),
-                    )
+                    (title, parse_transcript_notice_detail(&fields))
                 } else {
                     (
                         title.filter(|text| !text.is_empty()),
