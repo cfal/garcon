@@ -349,6 +349,9 @@ impl ManagedTurnObserver {
             return;
         }
         state.signal_rejected |= event.workflow_signal_rejected;
+        if state.signal_rejected {
+            return;
+        }
         let mut signals = event.workflow_signals.iter().peekable();
         let mut scripts = event
             .scripts

@@ -345,6 +345,10 @@ async fn mixed_command_rows_fail_both_intakes_even_with_a_later_final_answer() {
                 "{SIGNAL}\n<garcon-script>emit_signal('finding', 'S-1', {{claim='Synthetic'}})</garcon-script>"
             );
             fixture.rows(vec![assistant(&mixed)]);
+            fixture.rows(vec![assistant(
+                "<garcon-script>emit_signal('finding', 'S-2', {claim='Synthetic'})</garcon-script>",
+            )]);
+            fixture.rows(vec![assistant(SIGNAL)]);
             fixture.rows(vec![assistant("Final answer.")]);
             fixture.end(RUN, AgentRunOutcome::Finished {
                 final_response: Some(AgentFinalResponse::Text { text: "Final answer.".into() }),
