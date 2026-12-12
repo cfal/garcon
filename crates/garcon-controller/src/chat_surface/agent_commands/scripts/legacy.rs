@@ -31,6 +31,7 @@ use garcon_contract::{
         InterAgentMessageFailureReason, InterAgentMessageResult, TranscriptNoticeDetail,
     },
 };
+use garcon_ledger::garcon_command_publication::AgentCommandSource;
 
 use super::*;
 
@@ -310,7 +311,7 @@ impl Ports {
                 (code, error.message.as_str())
             })
             .map(Clone::clone);
-        let source = garcon_ledger::garcon_command_publication::AgentCommandSource {
+        let source = AgentCommandSource {
             chat_id: invocation.origin.ledger_key.chat_id(),
             view_id: &invocation.origin.view_id,
             request_ordinal: invocation.ordinal,

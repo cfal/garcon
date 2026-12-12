@@ -541,7 +541,7 @@ impl Operations {
                             client_message_id: uuid::Uuid::new_v4().to_string(),
                         },
                         request.signal,
-                        garcon_js::performance_now_ms() + deadline.saturating_duration_since(Instant::now()).as_secs_f64() * 1000.0,
+                        dispatch_deadline_ms(deadline),
                         guard,
                         Box::new(|turn| {
                             if let Some(permit) = notify {
@@ -580,8 +580,10 @@ impl Operations {
                         Ok(_) => (Ok(ScriptCallResult::StopAgent(ScriptStoppedAgent {
                             chat_id: chat.clone(), removed: true,
                         })), ScriptEffectStatus::Accepted, Some(true)),
-                        Err(error) if error.is::<garcon_base::keyed_lock::LockAborted>()
-                            || error.is::<garcon_execution::command_validation_error::CommandValidationError>() =>
+                        Err(error) if stop_turn.is_none() && (
+                            error.is::<garcon_base::keyed_lock::LockAborted>()
+                            || error.is::<garcon_execution::command_validation_error::CommandValidationError>()
+                        ) =>
                             (Err(refuse()), ScriptEffectStatus::Rejected, None),
                         Err(_) => (Err(unknown()), ScriptEffectStatus::Unknown, None),
                     };

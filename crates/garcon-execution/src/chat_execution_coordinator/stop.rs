@@ -44,12 +44,12 @@ impl ChatExecutionCoordinator {
         let chat = chat.to_owned();
         self.owned_operation(Box::pin(async move {
             guard.check()?;
+            if owner.capture_script_stop_turn(&chat) != captured {
+                return Ok(ManagedStopOutcome::NotCurrent);
+            }
+            owner.emit(CoordinatorEvent::StopRequested(&chat))?;
             let Some(captured) = captured else {
-                return Ok(if owner.capture_script_stop_turn(&chat).is_none() {
-                    ManagedStopOutcome::AlreadyIdle
-                } else {
-                    ManagedStopOutcome::NotCurrent
-                });
+                return Ok(ManagedStopOutcome::AlreadyIdle);
             };
             owner
                 .stop_exact_turn_checked(&chat, &captured, || Ok(guard.check()?))
