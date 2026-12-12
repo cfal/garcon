@@ -163,7 +163,8 @@ pub fn run_guarded(name: &'static str, test: impl FnOnce()) {
 
 #[macro_export]
 macro_rules! remote_fault_test {
-    (async fn $name:ident() $body:block) => {
+    ($(#[$attribute:meta])* async fn $name:ident() $body:block) => {
+        $(#[$attribute])*
         #[test]
         fn $name() {
             $crate::support::remote_faults::run_guarded(stringify!($name), || {

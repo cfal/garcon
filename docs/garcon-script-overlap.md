@@ -35,18 +35,24 @@ chat identifiers, request references, ticket IDs, or resource targets.
 
 ## Paired-lane latency check
 
-The remote composition tests cover routing and fencing but do not yet
-measure the cumulative round-trip cost. Extend their paired Session/Bulk
-fixture for both dial directions. Intercept only `script.step` requests
-and replies in Bulk and release each after 50 ms, leaving Primary
-undelayed. Complete a Primary round trip while the first Bulk frame is
-held; a saturated or lost Bulk lane must not interrupt it.
+Run the opt-in composition benchmark on an otherwise idle machine:
 
-Drive harmless scripts with 0, 1, 4 and 16 host reads by answering each
-`Need` with the matching index and digest. Check the final result,
-exactly 1, 2, 5 and 17 Bulk RPCs, and no Primary `script.step`. Run the
-matrix both with and without the injected delay. Record elapsed time,
-encoded request and reply bytes, and Primary latency separately; report
-median and p95 over repeated samples without tight CI time thresholds.
-The injected delay alone accounts for 100, 200, 500 and 1,700 ms.
-No measurements are claimed here.
+```sh
+CARGO_BUILD_JOBS=1 cargo test --locked -p garcon-composition-tests --test remote_client \
+  script_step_paired_latency_matrix -- --ignored --nocapture --test-threads=1
+```
+
+The test sends harmless scripts with 0, 1, 4 and 16 host reads across real
+paired sessions in both dial directions. It answers each `Need` with the
+matching index and digest, checks the final result and counts 1, 2, 5 and
+17 Bulk RPCs on the captured worker and session. It holds only `script.step`
+frames, with 50 ms in each direction for the 100 ms RTT case, and completes
+an undelayed Primary RPC during the first hold. The normal tests still check
+Bulk loss and generation fencing without injected delays.
+
+Each row reports median and p95 from ten samples after one warm-up per
+direction. It separates end-to-end and Primary latency and counts encoded
+RPC JSON bytes before Noise/WebSocket framing. The zero-delay rows include
+interception and measurement overhead. The injected delay alone accounts for
+100, 200, 500 and 1,700 ms respectively. The benchmark makes no fixed timing
+assertions and does not use a running user server or an external provider.

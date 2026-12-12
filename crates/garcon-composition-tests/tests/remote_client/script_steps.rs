@@ -26,6 +26,8 @@ use crate::{
     },
 };
 
+mod latency;
+
 fn request(source: &str) -> ScriptStepRequest {
     ScriptStepRequest {
         version: SCRIPT_VERSION,
