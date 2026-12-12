@@ -55,7 +55,9 @@ mod writer {
     use serde::Serialize;
     use std::collections::BTreeMap;
 
-    use super::{ScheduledPrompt, ScheduledPromptWriteError, WorkflowScheduleGrant};
+    use super::{
+        ScheduledPrompt, ScheduledPromptWriteError, WorkflowPromptGrant, WorkflowScheduleGrant,
+    };
 
     #[derive(Clone, Serialize)]
     pub struct ScheduledPromptsFile {

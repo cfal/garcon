@@ -364,6 +364,96 @@ async fn recovery_settles_only_authoritative_receipts_without_resending_the_clai
 }
 
 #[tokio::test]
+async fn a_workflow_prompt_stays_one_off_skip_and_never_falls_back_to_an_ordinary_dispatch_after_restart()
+ {
+    let f = Fixture::new().await;
+    let grant = garcon_stores::scheduled_prompts::store::WorkflowPromptGrant {
+        run_id: "run".into(),
+        operation_id: "operation".into(),
+        attempt: 1,
+        approved_by: "browser:local".into(),
+        chat_id: "123".into(),
+        view_id: "synthetic-view".into(),
+        ownership_epoch: "synthetic-epoch".into(),
+        executor_id: REMOTE.into(),
+        permission_mode: garcon_contract::chat_modes::PermissionMode::Default,
+        script_permissions: garcon_contract::script_permissions::ScriptPermissions::OFF,
+        policy_revision: "synthetic-policy".into(),
+        api_provider_id: Some(PROVIDER.into()),
+    };
+    let mut request = same_chat_request();
+    request.first_run = ScheduleForChatFirstRun::At {
+        at_utc: FIRST.into(),
+    };
+    request.interval_minutes = None;
+    request.end_at_utc = None;
+    request.busy_behavior = ScheduledPromptBusyBehavior::Queue;
+    assert!(
+        f.scheduler
+            .schedule_workflow_prompt(&request, grant.clone(), || Ok(()))
+            .await
+            .is_err()
+    );
+    request.busy_behavior = ScheduledPromptBusyBehavior::Skip;
+    request.interval_minutes = Some(60);
+    assert!(
+        f.scheduler
+            .schedule_workflow_prompt(&request, grant.clone(), || Ok(()))
+            .await
+            .is_err()
+    );
+    request.interval_minutes = None;
+    assert!(
+        f.scheduler
+            .schedule_workflow_prompt(&request, grant.clone(), || Err(
+                "Synthetic stale view".into()
+            ))
+            .await
+            .is_err()
+    );
+    assert_eq!(f.store.revision(), 0);
+    let id = f
+        .scheduler
+        .schedule_workflow_prompt(&request, grant, || Ok(()))
+        .await
+        .unwrap()
+        .scheduled_prompt
+        .id;
+    assert!(f.store.references_workflow_executor(REMOTE));
+    assert!(f.store.references_api_provider(PROVIDER));
+    f.scheduler.stop();
+    let Fixture {
+        workspace, clock, ..
+    } = f;
+    let store = Rc::new(ScheduledPromptStore::new(
+        workspace.path().to_str().unwrap(),
+        ScheduledPromptStoreOptions::default(),
+        clock.clone(),
+    ));
+    let restarted = Fixture::with_store(workspace, store, clock);
+    restarted
+        .scheduler
+        .start(restarted.clock.now_ms())
+        .await
+        .unwrap();
+    assert!(restarted.store.has_workflow_prompt(&id));
+    restarted.time(FIRST);
+    (restarted.cron.at(FIRST).callback)().await;
+    assert!(restarted.dispatcher.calls.borrow().is_empty());
+    assert!(!restarted.store.has_workflow_prompt(&id));
+    assert!(
+        restarted
+            .scheduler
+            .snapshot()
+            .run_log
+            .last()
+            .unwrap()
+            .message
+            .contains("workflow prompt dispatch is unavailable")
+    );
+}
+
+#[tokio::test]
 async fn preview_binds_the_exact_config_and_resume_needs_browser_revalidation() {
     let f = Fixture::new().await;
     let dispatch = bind(&f);
