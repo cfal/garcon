@@ -99,3 +99,115 @@ impl ScriptWorker {
         self.0.close_and_join().await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use garcon_contract::script::{SCRIPT_VERSION, ScriptProfile, ScriptReturn, ScriptValue};
+    use std::sync::mpsc;
+    use tokio::sync::oneshot;
+    use tokio_util::sync::CancellationToken;
+
+    fn request() -> ScriptStepRequest {
+        ScriptStepRequest {
+            version: SCRIPT_VERSION,
+            source: "return false".into(),
+            profile: ScriptProfile::Interactive {
+                persist: None,
+                args: None,
+            },
+            answers: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_running_step_is_interrupted_and_does_not_take_the_next_slot() {
+        let (entered, running) = oneshot::channel();
+        let (read_interrupt, check_interrupt) = mpsc::channel();
+        let (interrupted, observed) = oneshot::channel();
+        let barrier = std::sync::Mutex::new(Some((entered, check_interrupt, interrupted)));
+        let worker = ScriptWorker(TaskWorker::new(
+            "test-script",
+            "Script evaluation",
+            move |job: (ScriptStepRequest, Interrupt), _: Vec<()>, _| {
+                let barrier = barrier.lock().unwrap().take();
+                if let Some((entered, check_interrupt, interrupted)) = barrier {
+                    entered.send(()).unwrap();
+                    check_interrupt
+                        .recv_timeout(Duration::from_secs(2))
+                        .unwrap();
+                    interrupted.send(job.1.is_cancelled()).unwrap();
+                }
+                Ok(garcon_script::step(&job.0, &job.1))
+            },
+        ));
+        let token = CancellationToken::new();
+        let run = worker.step(
+            request(),
+            Some(ExecutorCallOptions {
+                signal: Some(token.clone()),
+                ..Default::default()
+            }),
+        );
+        let cancel = async {
+            running.await.unwrap();
+            token.cancel();
+        };
+        let (result, ()) = tokio::join!(run, cancel);
+        assert!(result.is_err());
+        read_interrupt.send(()).unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), observed)
+                .await
+                .unwrap()
+                .unwrap()
+        );
+        assert_eq!(
+            worker.step(request(), None).await.unwrap(),
+            ScriptStepReply::Done {
+                result: ScriptReturn::Value(ScriptValue::Bool(false)),
+                persist: None,
+            }
+        );
+        worker.close_and_join().await;
+    }
+
+    #[tokio::test]
+    async fn held_script_work_neither_blocks_the_loop_nor_grows_an_unbounded_queue() {
+        let (entered, running) = oneshot::channel();
+        let (release, released) = mpsc::channel();
+        let barrier = std::sync::Mutex::new(Some((entered, released)));
+        let worker = ScriptWorker(TaskWorker::new(
+            "test-script",
+            "Script evaluation",
+            move |job: (ScriptStepRequest, Interrupt), _: Vec<()>, _| {
+                let barrier = barrier.lock().unwrap().take();
+                if let Some((entered, released)) = barrier {
+                    entered.send(()).unwrap();
+                    released.recv_timeout(Duration::from_secs(2)).unwrap();
+                }
+                Ok(garcon_script::step(&job.0, &job.1))
+            },
+        ));
+        let step = worker.step(request(), None);
+        let concurrent = async {
+            running.await.unwrap();
+            tokio::task::yield_now().await;
+            let mut queued: Vec<_> = (0..8)
+                .map(|_| Box::pin(worker.step(request(), None)))
+                .collect();
+            for future in &mut queued {
+                assert!(futures::poll!(future).is_pending());
+            }
+            let error = worker.step(request(), None).await.unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<AgentCallError>().unwrap().code,
+                AgentIntegrationErrorCode::EXECUTOR_BUSY
+            );
+            release.send(()).unwrap();
+        };
+        let (completed, ()) = tokio::join!(step, concurrent);
+        completed.unwrap();
+        worker.close_and_join().await;
+    }
+}

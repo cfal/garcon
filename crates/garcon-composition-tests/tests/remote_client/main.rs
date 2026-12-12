@@ -34,6 +34,7 @@ mod rpc_continuity;
 mod rpc_disconnect;
 mod rpc_output_bounds;
 mod scheduler_isolation;
+mod script_steps;
 mod session_replacement;
 mod terminals;
 mod usage_and_cli_update;
